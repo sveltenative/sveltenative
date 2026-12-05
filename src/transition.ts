@@ -225,6 +225,7 @@ class Motion implements Run {
       this.#target.set("keyframes", { ...tracks, trigger: ++sequence.trigger });
     };
     if (this.#saved != null) {
+      this.#abortPlay?.();
       play();
       return;
     }
