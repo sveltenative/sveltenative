@@ -10,18 +10,27 @@ extension UITestCase {
     }
 
     func screenPixel(at point: CGPoint) throws -> Array<Int> {
+        try screenPixels(at: [point])[0]
+    }
+
+    func screenPixels(at points: Array<CGPoint>) throws -> Array<Array<Int>> {
         let image = XCUIScreen.main.screenshot().image
         let cgImage = try XCTUnwrap(image.cgImage)
-        var pixel: Array<UInt8> = [0, 0, 0, 0]
         let space = CGColorSpaceCreateDeviceRGB()
-        let context = try XCTUnwrap(
-            CGContext(
-                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let x = point.x * image.scale
-        let y = point.y * image.scale
-        context.draw(
-            cgImage, in: CGRect(x: -x, y: y - CGFloat(cgImage.height) + 1, width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
-        return pixel.map(Int.init)
+        var pixels: Array<Array<Int>> = []
+        for point in points {
+            var pixel: Array<UInt8> = [0, 0, 0, 0]
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let x = point.x * image.scale
+            let y = point.y * image.scale
+            context.draw(
+                cgImage,
+                in: CGRect(x: -x, y: y - CGFloat(cgImage.height) + 1, width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
+            pixels.append(pixel.map(Int.init))
+        }
+        return pixels
     }
 }

@@ -8,9 +8,15 @@ final class BackgroundExtensionUITests: UITestCase {
         waitFor(logo)
         waitFor(bar)
         sleep(1)
-        let under = try screenPixel(at: CGPoint(x: bar.frame.midX, y: bar.frame.maxY - 8))
+        let columns = (3...9).map { bar.frame.minX + bar.frame.width * CGFloat($0) / 10 }
+        let pixels = try screenPixels(
+            at: columns.flatMap { [CGPoint(x: $0, y: bar.frame.maxY + 8), CGPoint(x: $0, y: bar.frame.maxY - 8)] })
+        let pairs = stride(from: 0, to: pixels.count, by: 2).map { (image: pixels[$0], under: pixels[$0 + 1]) }
+        let isOrange = { (pixel: Array<Int>) in pixel[0] > 200 && pixel[2] < 180 }
+        let colored = pairs.filter { isOrange($0.image) }
+        XCTAssertFalse(colored.isEmpty, "The hero image has no orange pixel along its top edge: \(pairs.map(\.image)).")
         XCTAssertTrue(
-            under[0] > 200 && under[2] < 180,
-            "The hero image isn't extended under the navigation bar: \(under) at \(bar.frame.maxY - 8).")
+            colored.contains { isOrange($0.under) },
+            "The hero image isn't extended under the navigation bar: \(pairs.map(\.image)) below it, \(pairs.map(\.under)) under it.")
     }
 }
