@@ -16,6 +16,15 @@ const original = path.resolve("scripts/build-hermes.sh");
 const source = readFileSync(original, "utf8");
 const version = /^version=(\S+)$/m.exec(source)?.[1] ?? "";
 const sha256 = /^sha256=(\S+)$/m.exec(source)?.[1] ?? "";
+const intl = /^intl=(\S+)$/m.exec(source)?.[1] ?? "";
+const intlSha256 = /^intl_sha256=(\S+)$/m.exec(source)?.[1] ?? "";
+const triples = [
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "x86_64-apple-ios",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+];
 
 const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>AvailableLibraries</key><array>
@@ -71,6 +80,25 @@ function archive(): string {
   return tarball;
 }
 
+function intlArchive(): string {
+  const sdk = path.join(root, "fixture", "formatjs");
+  for (const triple of triples) {
+    file(path.join(sdk, "lib", triple, "libformatjs_intl_hermes.a"), triple);
+  }
+  file(
+    path.join(sdk, "include/formatjs/hermes/intl.h"),
+    "#include <jsi/jsi.h>\n",
+  );
+  file(path.join(sdk, "src/intl.cpp"), '#include "jsi/jsi.h"\n');
+  file(path.join(sdk, "src/intl.inc"), "");
+  file(path.join(sdk, "src/temporal.cpp"), "");
+  file(path.join(sdk, "LICENSE.md"), "");
+  file(path.join(sdk, "THIRD_PARTY_NOTICES.html"), "");
+  const tarball = path.join(root, "fixture", "formatjs.tar.gz");
+  spawnSync("tar", ["-czf", tarball, "-C", sdk, "."]);
+  return tarball;
+}
+
 function run(): { status: number | null; output: string } {
   const result = spawnSync("sh", [path.join(root, "scripts/build-hermes.sh")], {
     encoding: "utf8",
@@ -87,8 +115,25 @@ beforeEach(() => {
     path.join(root, "package.json"),
     JSON.stringify({ devDependencies: { "hermes-compiler": version } }),
   );
-  tool("curl", `cp "${archive()}" "$3"`);
+  const hermes = archive();
+  const formatjs = intlArchive();
+  tool(
+    "curl",
+    `case "$4" in *formatjs*) cp "${formatjs}" "$3" ;; *) cp "${hermes}" "$3" ;; esac`,
+  );
+  tool("lipo", 'while [ "$1" != "-output" ]; do shift; done; echo fat > "$2"');
+  tool(
+    "xcodebuild",
+    'while [ "$1" != "-output" ]; do shift; done; mkdir -p "$2"',
+  );
 });
+
+function checksums(): void {
+  tool(
+    "shasum",
+    `case "$3" in *formatjs*) echo "${intlSha256}  -" ;; *) echo "${sha256}  -" ;; esac`,
+  );
+}
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
@@ -96,7 +141,7 @@ afterEach(() => {
 
 describe.runIf(process.platform === "darwin")("build-hermes.sh", () => {
   it("assembles the framework and its version stamp", () => {
-    tool("shasum", `echo "${sha256}  -"`);
+    checksums();
     expect(run().status).toBe(0);
     const framework = path.join(root, "Hermes/hermesvm.xcframework");
     expect(
@@ -105,15 +150,29 @@ describe.runIf(process.platform === "darwin")("build-hermes.sh", () => {
     expect(existsSync(path.join(framework, "macos-arm64_x86_64"))).toBe(true);
     expect(existsSync(path.join(framework, "tvos-arm64"))).toBe(false);
     expect(readFileSync(path.join(root, "Hermes/version"), "utf8")).toBe(
-      `${version}\n`,
+      `${version} formatjs-intl ${intl}\n`,
     );
+    const adapter = path.join(root, "Hermes/FormatJSIntl");
+    expect(
+      readFileSync(
+        path.join(adapter, "include/formatjs/hermes/intl.h"),
+        "utf8",
+      ),
+    ).toBe("#include <hermesvm/jsi/jsi.h>\n");
+    expect(readFileSync(path.join(adapter, "src/intl.cpp"), "utf8")).toBe(
+      '#include "hermesvm/jsi/jsi.h"\n',
+    );
+    expect(existsSync(path.join(adapter, "src/temporal.cpp"))).toBe(false);
+    expect(
+      existsSync(path.join(root, "Hermes/FormatJSIntlCore.xcframework")),
+    ).toBe(true);
     expect(existsSync(path.join(root, ".build", `hermes-${version}`))).toBe(
       false,
     );
   });
 
   it("leaves no framework when the script is killed after the download", () => {
-    tool("shasum", `echo "${sha256}  -"`);
+    checksums();
     tool("find", 'kill -9 "$PPID"');
     const result = run();
     expect(result.status).not.toBe(0);
@@ -126,6 +185,14 @@ describe.runIf(process.platform === "darwin")("build-hermes.sh", () => {
     const result = run();
     expect(result.status).not.toBe(0);
     expect(result.output).toContain("pinned SHA-256");
+    expect(existsSync(path.join(root, "Hermes"))).toBe(false);
+  });
+
+  it("rejects a FormatJS Intl download that doesn't match its checksum", () => {
+    tool("shasum", `echo "${sha256}  -"`);
+    const result = run();
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain("FormatJS Intl");
     expect(existsSync(path.join(root, "Hermes"))).toBe(false);
   });
 });

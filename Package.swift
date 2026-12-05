@@ -35,7 +35,17 @@ let testTargets: Array<Target> = [
 
 let hermesTargets: Array<Target> = [
     .binaryTarget(name: "hermesvm", path: "Hermes/hermesvm.xcframework"),
-    .target(name: "HermesShim", dependencies: ["hermesvm"], linkerSettings: [.linkedLibrary("c++")]),
+    .binaryTarget(name: "FormatJSIntlCore", path: "Hermes/FormatJSIntlCore.xcframework"),
+    .target(
+        name: "FormatJSIntl",
+        dependencies: ["hermesvm", "FormatJSIntlCore"],
+        path: "Hermes/FormatJSIntl",
+        exclude: ["LICENSE.md", "THIRD_PARTY_NOTICES.html"],
+        sources: ["src"],
+        publicHeadersPath: "include",
+        linkerSettings: [.linkedLibrary("resolv"), .linkedFramework("CoreFoundation")]
+    ),
+    .target(name: "HermesShim", dependencies: ["hermesvm", "FormatJSIntl"], linkerSettings: [.linkedLibrary("c++")]),
 ]
 
 let package = Package(

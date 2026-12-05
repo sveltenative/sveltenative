@@ -3,6 +3,8 @@ set -eu
 
 version=260318099.0.8
 sha256=2ae13b286699a3a132fd84e516f26ce34121a40b4be4262bc92258f1628b7b7a
+intl=2.3.0
+intl_sha256=4b5346908de27502a6a600525fe8a294db9d17eb75d9a38682fb51f43db8e3d5
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 compiler=$(node -p 'require(process.argv[1]).devDependencies["hermes-compiler"]' "$root/package.json")
 if [ "$compiler" != "$version" ]; then
@@ -12,8 +14,8 @@ fi
 
 output="$root/Hermes"
 stamp="$output/version"
-if [ -d "$output/hermesvm.xcframework" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$version" ]; then
-  echo "Hermes $version is already at $output/hermesvm.xcframework"
+if [ -d "$output/hermesvm.xcframework" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$version formatjs-intl $intl" ]; then
+  echo "Hermes $version with FormatJS Intl $intl is already at $output"
   exit 0
 fi
 
@@ -77,8 +79,42 @@ for slice in "$framework"/*/hermesvm.framework; do
   fi
 done
 
-echo "$version" > "$staging/version"
+intl_name=formatjs-hermes-intl-apple.tar.gz
+intl_url="https://github.com/formatjs/formatjs/releases/download/formatjs-hermes-intl_v$intl/$intl_name"
+curl -fsSL -o "$work/$intl_name" "$intl_url"
+if [ "$(shasum -a 256 "$work/$intl_name" | cut -d ' ' -f 1)" != "$intl_sha256" ]; then
+  echo "The FormatJS Intl $intl download from GitHub doesn't match its pinned SHA-256." >&2
+  exit 1
+fi
+sdk="$work/formatjs-intl"
+mkdir -p "$sdk"
+tar -xmzf "$work/$intl_name" -C "$sdk"
+libraries="$work/formatjs-libraries"
+mkdir -p "$libraries/ios" "$libraries/simulator" "$libraries/macos"
+library=libformatjs_intl_hermes.a
+cp "$sdk/lib/aarch64-apple-ios/$library" "$libraries/ios/$library"
+lipo -create "$sdk/lib/aarch64-apple-ios-sim/$library" "$sdk/lib/x86_64-apple-ios/$library" -output "$libraries/simulator/$library"
+lipo -create "$sdk/lib/aarch64-apple-darwin/$library" "$sdk/lib/x86_64-apple-darwin/$library" -output "$libraries/macos/$library"
+xcodebuild -create-xcframework \
+  -library "$libraries/ios/$library" \
+  -library "$libraries/simulator/$library" \
+  -library "$libraries/macos/$library" \
+  -output "$staging/FormatJSIntlCore.xcframework" > /dev/null
+adapter="$staging/FormatJSIntl"
+mkdir -p "$adapter/src"
+cp -R "$sdk/include" "$adapter/include"
+for file in "$sdk/src/"*.cpp "$sdk/src/"*.inc; do
+  case "$(basename "$file")" in
+    temporal.*) ;;
+    *) cp "$file" "$adapter/src/" ;;
+  esac
+done
+find "$adapter" \( -name '*.h' -o -name '*.cpp' -o -name '*.inc' \) -exec sed -i '' -E 's,#([[:space:]]*)include ([<"])jsi/,#\1include \2hermesvm/jsi/,' {} +
+cp "$sdk/LICENSE.md" "$adapter/LICENSE.md"
+cp "$sdk/THIRD_PARTY_NOTICES.html" "$adapter/THIRD_PARTY_NOTICES.html"
+
+echo "$version formatjs-intl $intl" > "$staging/version"
 rm -rf "$output"
 mv "$staging" "$output"
 rm -rf "$work"
-echo "Assembled Hermes $version from Maven Central at $output/hermesvm.xcframework"
+echo "Assembled Hermes $version from Maven Central and FormatJS Intl $intl from GitHub at $output"

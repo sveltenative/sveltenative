@@ -190,12 +190,6 @@ importers:
 
   .:
     dependencies:
-      '@formatjs/intl-locale':
-        specifier: ^5.5.2
-        version: 5.5.2
-      '@formatjs/intl-pluralrules':
-        specifier: ^7.2.0
-        version: 7.2.0
       '@jridgewell/trace-mapping':
         specifier: ^0.3.31
         version: 0.3.31
@@ -980,27 +974,6 @@ packages:
 
   '@exodus/schemasafe@1.3.0':
     resolution: {integrity: sha512-5Aap/GaRupgNx/feGBwLLTVv8OQFfv3pq2lPRzPg9R+IOBnDgghTGW7l7EuVXOvg5cc/xSAlRW8rBrjIC3Nvqw==}
-
-  '@formatjs/bigdecimal@0.2.12':
-    resolution: {integrity: sha512-KSFLj/KBZfanDW3BpMytGLrZFB8gGvxbtJkB2NBkw3SW0nR8Yno2Ea2s62vCFaJ4GHfGMWDoXfBxzpfKwOfgAg==}
-
-  '@formatjs/fast-memoize@3.1.8':
-    resolution: {integrity: sha512-Y9YFFfeBDkAWmLWD3LVNHbHlyELsP2lYRNoY6+QhtPh1/ujCiX5QYBzAqe0cWdkCxKVezHLt0qjWz1veEUV7UA==}
-
-  '@formatjs/intl-getcanonicallocales@3.4.2':
-    resolution: {integrity: sha512-b0Ywtqh1DS5bc3NXqm2VMbtDN9mYQPVVIEDPkxIi8SlV5eq7NkE0ZET0IHDWgl1lLh74hjGJv8iPy7D/y/SNNA==}
-
-  '@formatjs/intl-locale@5.5.2':
-    resolution: {integrity: sha512-4v0ZW2KQ8874I4L74zTqk1sWwxogxJzvJV3asaIyyAOJAK5Rjwe9r+SGmLm2HleDq60reuaSRxuiUKIFalWlUw==}
-
-  '@formatjs/intl-localematcher@0.10.3':
-    resolution: {integrity: sha512-qHGNMjYbewa1uteT7VFPot2+q9glcBMVRQhmQNXgNYia35Arzln7vJ4Zyj6ktm6POzRc3SW/CTAhhSnMQSFvJg==}
-
-  '@formatjs/intl-pluralrules@7.2.0':
-    resolution: {integrity: sha512-GZcmEVLT+UGBC6WUr1Ns1aR0ag7s7qqZpPcabWAMH+pS1b1gtURB/3/WsK/V92xw3oXh6N/HkSrrwLey0oawPg==}
-
-  '@formatjs/intl-supportedvaluesof@3.1.2':
-    resolution: {integrity: sha512-PKUOWdNCTmQ9JTKdvsmWYwNRb78dfkb4hKY7XqCFc5sPH2c079NTR9G6VeDEnno+BEMAowAvrQcd0fAjziUXIw==}
 
   '@hapi/hoek@9.3.0':
     resolution: {integrity: sha512-/c6rf4UJlmHlC9b5BaNvzAcFv7HZ2QHaV0D4/HNlBdvFnvQq8RI4kYdhyPCl7Xj+oWvTWQ8ujhqS53LIgAe6KQ==}
@@ -5701,30 +5674,6 @@ snapshots:
 
   '@exodus/schemasafe@1.3.0':
     optional: true
-
-  '@formatjs/bigdecimal@0.2.12': {}
-
-  '@formatjs/fast-memoize@3.1.8': {}
-
-  '@formatjs/intl-getcanonicallocales@3.4.2': {}
-
-  '@formatjs/intl-locale@5.5.2':
-    dependencies:
-      '@formatjs/intl-getcanonicallocales': 3.4.2
-      '@formatjs/intl-supportedvaluesof': 3.1.2
-
-  '@formatjs/intl-localematcher@0.10.3':
-    dependencies:
-      '@formatjs/fast-memoize': 3.1.8
-
-  '@formatjs/intl-pluralrules@7.2.0':
-    dependencies:
-      '@formatjs/bigdecimal': 0.2.12
-      '@formatjs/intl-localematcher': 0.10.3
-
-  '@formatjs/intl-supportedvaluesof@3.1.2':
-    dependencies:
-      '@formatjs/fast-memoize': 3.1.8
 
   '@hapi/hoek@9.3.0':
     optional: true

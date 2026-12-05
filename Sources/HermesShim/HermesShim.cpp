@@ -1,5 +1,6 @@
 #include "HermesShim.h"
 
+#include <formatjs/hermes/intl.h>
 #include <hermesvm/hermes/hermes.h>
 #include <hermesvm/jsi/instrumentation.h>
 #include <hermesvm/jsi/jsi.h>
@@ -191,7 +192,9 @@ SNHRuntime *snh_runtime_create(void) {
                                              .withES6BlockScoping(true)
                                              .withEnableAsyncGenerators(true)
                                              .build();
-    return new SNHRuntime{makeHermesRuntime(config)};
+    auto runtime = new SNHRuntime{makeHermesRuntime(config)};
+    formatjs::installIntl(runtime->rt());
+    return runtime;
 }
 
 void snh_runtime_on_error(SNHRuntime *runtime, SNHErrorHandler report, void *user) {

@@ -362,8 +362,6 @@
   },
   "packageManager": "pnpm@12.23.0",
   "dependencies": {
-    "@formatjs/intl-locale": "^5.5.2",
-    "@formatjs/intl-pluralrules": "^7.2.0",
     "@jridgewell/trace-mapping": "^0.3.31",
     "devalue": "^5.9.4",
     "magic-string": "^1.4.5",
