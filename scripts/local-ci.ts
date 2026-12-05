@@ -62,6 +62,7 @@ const passedEnv = [
   "LANG",
   "LOGNAME",
   "PNPM_HOME",
+  "PW_TEST_CONNECT_WS_ENDPOINT",
   "SHELL",
   "SIMULATOR_PREFIX",
   "TMPDIR",
@@ -77,6 +78,10 @@ const token =
   /\s*('(?:[^']|'')*'|\d+(?:\.\d+)?|[!=]=|&&|\|\||[!(),.[\]*]|[a-z_][\w-]*)/giy;
 
 const github = JSON.parse(githubJson) as Context;
+const runner =
+  process.platform === "linux"
+    ? { os: "Linux", label: /^ubuntu-/ }
+    : { os: "macOS", label: /^(?:xcode|macos)/ };
 const temp = path.join(logs, "temp");
 const shims = path.join(temp, "bin");
 const groups: Array<number> = [];
@@ -504,7 +509,7 @@ async function runJob(
   const env: Record<string, string> = {
     CI: "true",
     GITHUB_WORKSPACE: workspace,
-    RUNNER_OS: "macOS",
+    RUNNER_OS: runner.os,
     RUNNER_TEMP: temp,
   };
   for (const name of passedEnv) {
@@ -520,7 +525,7 @@ async function runJob(
     deadline: Date.now() + (job["timeout-minutes"] ?? 360) * 60_000,
   };
   try {
-    await runSteps(steps, context, state);
+    await runSteps(steps, { ...context, env: state.env }, state);
   } finally {
     kill("SIGKILL");
     closeSync(state.log);
@@ -547,7 +552,7 @@ async function runChanges(
   return outputs;
 }
 
-async function runMacJobs(
+async function runJobs(
   jobs: Record<string, Job>,
   outputs: Record<string, string>,
   derivedData: Array<string>,
@@ -561,7 +566,7 @@ async function runMacJobs(
   const entries = Object.entries(jobs);
   for (const [id, job] of entries) {
     const base = { github, needs, job: { status: "success" } };
-    if (!/^(?:xcode|macos)/.test(job["runs-on"] ?? "") || !isMet(job.if, base))
+    if (!runner.label.test(job["runs-on"] ?? "") || !isMet(job.if, base))
       continue;
     const matrices = combinations(job.strategy?.matrix, base);
     for (const matrix of matrices) {
@@ -578,10 +583,10 @@ async function runMacJobs(
         ...base,
         matrix,
         steps: {},
-        runner: { os: "macOS", temp },
+        runner: { os: runner.os, temp },
       };
       const { failed, file } = await runJob(label.join(" "), job, context, [
-        pick,
+        ...(runner.os === "macOS" ? [pick] : []),
         ...(job.steps ?? []),
       ]);
       const seconds = (Date.now() - started) / 1000;
@@ -630,11 +635,11 @@ const outputs = await runChanges(workflow.jobs.changes);
 const totals =
   outputs == null
     ? undefined
-    : await runMacJobs(workflow.jobs, outputs, derivedData);
+    : await runJobs(workflow.jobs, outputs, derivedData);
 if (totals == null) {
   process.exitCode = 1;
 } else if (totals.size === 0) {
-  console.warn("This commit's event runs no macOS jobs.");
+  console.warn(`This commit's event runs no ${runner.os} jobs.`);
 } else {
   let total = 0;
   for (const seconds of totals.values()) total += seconds;

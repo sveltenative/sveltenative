@@ -410,6 +410,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install ${{ matrix.browser }} for Playwright
+        if: ${{ !env.PW_TEST_CONNECT_WS_ENDPOINT }}
         env:
           BROWSER: ${{ matrix.browser }}
         run: pnpm exec playwright install --with-deps "$BROWSER"
