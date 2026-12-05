@@ -10722,6 +10722,13 @@
       }
     },
     {
+      "name": "onintrostart",
+      "description": {
+        "kind": "markdown",
+        "value": "Runs when the element's `in:` or `transition:` directive starts playing."
+      }
+    },
+    {
       "name": "onkeydown",
       "description": {
         "kind": "markdown",
@@ -10733,6 +10740,13 @@
       "description": {
         "kind": "markdown",
         "value": "Runs when the element's `transition` or `out` finishes playing after it's removed, so you can wait for it to leave the screen. It runs right away when the transition doesn't animate."
+      }
+    },
+    {
+      "name": "onoutrostart",
+      "description": {
+        "kind": "markdown",
+        "value": "Runs when the element's `out:` or `transition:` directive starts playing as the element leaves."
       }
     },
     {

@@ -12,7 +12,17 @@
   let growth = $state<string | null>(null);
   let noted = $state(false);
   let note = $state("The note is hidden.");
+  let badged = $state(false);
+  let badge = $state("The badge is hidden.");
   let next = 4;
+
+  function grow(_node: object) {
+    return {
+      duration: 400,
+      css: (t: number) =>
+        `opacity: ${String(t)}; transform: scale(${String(0.5 + t / 2)})`,
+    };
+  }
 </script>
 
 <div class="flex flex-col items-center gap-4 w-fit mx-auto p-4">
@@ -208,6 +218,22 @@
       onoutroend={() => (note = "The note finished fading out.")}
     >
       This note slides in and fades out.
+    </p>
+  {/if}
+  <button variant="bordered" onclick={() => (badged = !badged)}>
+    {badged ? "Hide the badge" : "Show the badge"}
+  </button>
+  <p testid="badge-status" font="footnote" color="secondary">{badge}</p>
+  {#if badged}
+    <p
+      padding={12}
+      background="mint"
+      radius={8}
+      transition:grow
+      onintrostart={() => (badge = "The badge started growing in.")}
+      onoutrostart={() => (badge = "The badge started shrinking away.")}
+    >
+      This badge grows in and shrinks away.
     </p>
   {/if}
   <button testid="zoom-card" onclick={() => (zoomed = true)}>

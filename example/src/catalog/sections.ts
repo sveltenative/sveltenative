@@ -218,6 +218,8 @@ export const modifierGroups: Array<{
       "transition",
       "in",
       "out",
+      "onintrostart",
+      "onoutrostart",
       "onintroend",
       "onoutroend",
     ],

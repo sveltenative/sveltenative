@@ -3,13 +3,6 @@
 
   let isShown = $state(false);
 
-  const lifecycle = {
-    onintrostart: () => events.push("introstart"),
-    onintroend: () => events.push("introend"),
-    onoutrostart: () => events.push("outrostart"),
-    onoutroend: () => events.push("outroend"),
-  };
-
   function grow(_node: object, { duration }: { duration: number }) {
     return {
       duration,
@@ -48,7 +41,14 @@
 
 <button testid="toggle" onclick={() => (isShown = !isShown)}>Toggle</button>
 {#if isShown}
-  <div testid="grow" transition:grow={{ duration: 100 }} {...lifecycle}>
+  <div
+    testid="grow"
+    transition:grow={{ duration: 100 }}
+    onintrostart={() => events.push("introstart")}
+    onintroend={() => events.push("introend")}
+    onoutrostart={() => events.push("outrostart")}
+    onoutroend={() => events.push("outroend")}
+  >
     <p>Grow</p>
   </div>
   <div testid="count" in:count out:later>

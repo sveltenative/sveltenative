@@ -697,6 +697,8 @@ Every element takes these attributes, except the few whose entries say they don'
 | `transition`              | `Transition`                                                        | The transition that plays when the element is added and removed: a part such as `scale`, or an array of parts that play together, such as `[{ move: "top" }, "opacity"]`.                                                                                                                                                                                                                                    |
 | `in`                      | `Transition`                                                        | The transition that plays only when the element is added.                                                                                                                                                                                                                                                                                                                                                    |
 | `out`                     | `Transition`                                                        | The transition that plays only when the element is removed.                                                                                                                                                                                                                                                                                                                                                  |
+| `onintrostart`            | `(event: CustomEvent<null>) => void`                                | Runs when the element's `in:` or `transition:` directive starts playing.                                                                                                                                                                                                                                                                                                                                     |
+| `onoutrostart`            | `(event: CustomEvent<null>) => void`                                | Runs when the element's `out:` or `transition:` directive starts playing as the element leaves.                                                                                                                                                                                                                                                                                                              |
 | `onintroend`              | `(event: CustomEvent<null>) => void`                                | Runs when the element's `transition` or `in` finishes playing after it's added. It runs right away when the transition doesn't animate.                                                                                                                                                                                                                                                                      |
 | `onoutroend`              | `(event: CustomEvent<null>) => void`                                | Runs when the element's `transition` or `out` finishes playing after it's removed, so you can wait for it to leave the screen. It runs right away when the transition doesn't animate.                                                                                                                                                                                                                       |
 
@@ -715,7 +717,17 @@ Every element takes these attributes, except the few whose entries say they don'
   let growth = $state<string | null>(null);
   let noted = $state(false);
   let note = $state("The note is hidden.");
+  let badged = $state(false);
+  let badge = $state("The badge is hidden.");
   let next = 4;
+
+  function grow(_node: object) {
+    return {
+      duration: 400,
+      css: (t: number) =>
+        `opacity: ${String(t)}; transform: scale(${String(0.5 + t / 2)})`,
+    };
+  }
 </script>
 
 <div class="flex flex-col items-center gap-4 w-fit mx-auto p-4">
@@ -911,6 +923,22 @@ Every element takes these attributes, except the few whose entries say they don'
       onoutroend={() => (note = "The note finished fading out.")}
     >
       This note slides in and fades out.
+    </p>
+  {/if}
+  <button variant="bordered" onclick={() => (badged = !badged)}>
+    {badged ? "Hide the badge" : "Show the badge"}
+  </button>
+  <p testid="badge-status" font="footnote" color="secondary">{badge}</p>
+  {#if badged}
+    <p
+      padding={12}
+      background="mint"
+      radius={8}
+      transition:grow
+      onintrostart={() => (badge = "The badge started growing in.")}
+      onoutrostart={() => (badge = "The badge started shrinking away.")}
+    >
+      This badge grows in and shrinks away.
     </p>
   {/if}
   <button testid="zoom-card" onclick={() => (zoomed = true)}>

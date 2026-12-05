@@ -52,7 +52,12 @@ const readByTheParent = new Set(["completion", "id", "positionanchor", "slot"]);
 const readByStateFeedback = new Set(["pressed", "hovered"]);
 const qualifiesOtherAttributes = new Set(["boxsizing"]);
 const dispatchedByTheStore = new Set(["onintroend", "onoutroend"]);
-const dispatchedInJavaScript = new Set(["onfocusin", "onfocusout"]);
+const dispatchedInJavaScript = new Set([
+  "onfocusin",
+  "onfocusout",
+  "onintrostart",
+  "onoutrostart",
+]);
 const bubbledToForms = new Set(["oninput", "onchange"]);
 const htmlAndSvgReaders = new Set(["Markup.swift", "Vector.swift"]);
 const internal = new Set([
@@ -243,6 +248,7 @@ describe("the element schema and the Swift host", () => {
       [...wired].filter(
         (name) =>
           !resolvedInJavaScript.has(name) &&
+          !dispatchedInJavaScript.has(name) &&
           !quoted.has(
             name.startsWith("on")
               ? (hostEvents[name.slice(2)] ?? name.slice(2))
@@ -273,7 +279,8 @@ describe("the element schema and the Swift host", () => {
     const ungrouped = [...wired].filter((name) =>
       name.startsWith("on")
         ? !groupedEvents.has(hostEvents[name.slice(2)] ?? name.slice(2)) &&
-          !dispatchedByTheStore.has(name)
+          !dispatchedByTheStore.has(name) &&
+          !dispatchedInJavaScript.has(name)
         : !groupedAttributes.has(name) &&
           !resolvedInJavaScript.has(name) &&
           !readByTheParent.has(name) &&

@@ -12,6 +12,13 @@ final class TransitionEndUITests: UITestCase {
         XCTAssertTrue(app.staticTexts["The note finished fading out."].appears())
         XCTAssertFalse(app.staticTexts["This note slides in and fades out."].exists)
 
+        let badge = app.staticTexts["badge-status"]
+        XCTAssertEqual(badge.label, "The badge is hidden.")
+        app.buttons["Show the badge"].tap()
+        XCTAssertTrue(app.staticTexts["The badge started growing in."].appears())
+        app.buttons["Hide the badge"].tap()
+        XCTAssertTrue(app.staticTexts["The badge started shrinking away."].appears())
+
         let grow = app.buttons["Grow the cards"]
         if !grow.isHittable { app.swipeUp() }
         XCTAssertTrue(grow.waitForHittable())

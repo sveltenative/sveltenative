@@ -1368,6 +1368,10 @@ type Modifiers = {
   ongesturechange?: EventHandler<GestureEvent>;
   /** Runs when the fingers lift, with the final `scale` and `rotation`. @class html */
   ongestureend?: EventHandler<GestureEvent>;
+  /** Runs when the element's `in:` or `transition:` directive starts playing. @class motion */
+  onintrostart?: DetailHandler;
+  /** Runs when the element's `out:` or `transition:` directive starts playing as the element leaves. @class motion */
+  onoutrostart?: DetailHandler;
   /** Runs when the element's `transition` or `in` finishes playing after it's added. It runs right away when the transition doesn't animate. @class motion */
   onintroend?: DetailHandler;
   /** Runs when the element's `transition` or `out` finishes playing after it's removed, so you can wait for it to leave the screen. It runs right away when the transition doesn't animate. @class motion */
