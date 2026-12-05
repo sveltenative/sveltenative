@@ -34,6 +34,8 @@ run_separately() {
   udid=$(SIMULATOR_PREFIX="${SIMULATOR_PREFIX:-}booted-" GITHUB_ENV=/dev/null scripts/ci-simulator.sh pick iPhone | sed -n 's/^Using simulator //p')
   xcrun simctl boot "$udid" 2> /dev/null || true
   xcrun simctl bootstatus "$udid" -b > /dev/null
+  xcrun simctl install "$udid" build/derived/Build/Products/Debug-iphonesimulator/SvelteHost.app
+  xcrun simctl launch "$udid" com.example.SvelteHost -catalog notifications > /dev/null
   status=0
   SIMULATOR_UDID=$udid run_tests \
     -resultBundlePath build/BootedUITests.xcresult \
@@ -66,7 +68,7 @@ run_ui_tests() {
 
   pid=
   if [ -n "$separate" ]; then
-    echo "xcodebuild's parallel clones boot when the tests start, and on a just-booted simulator the notification center refuses to schedule, so $booted runs at the same time on its own simulator that finished booting first. The notification center can take minutes to answer under load, so the parallel run starts once it has answered."
+    echo "xcodebuild's parallel clones boot when the tests start, and on a just-booted simulator the notification center refuses to schedule, so $booted runs at the same time on its own simulator that finished booting first. The app opens its notifications page there first, because the notification center starts on the first request and refuses to schedule while it loads. It can take minutes to answer under load, so the parallel run starts once it has answered."
     run_separately $separate > build/booted-ui-tests.log 2>&1 &
     pid=$!
     for _ in $(seq 300); do
