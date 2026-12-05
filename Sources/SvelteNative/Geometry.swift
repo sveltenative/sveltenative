@@ -126,15 +126,37 @@ struct Framing: ViewModifier {
             .modifier(frame)
             .padding(padding)
             .padding(border)
-            .ifLet(Geometry.containerFrame(attributes["containerrelativeframe"])) { view, frame in
-                view.containerRelativeFrame(frame.axes, alignment: frame.alignment) { length, _ in frame.length(in: length) }
-            }
+            .ifLet(Geometry.containerFrame(attributes["containerrelativeframe"])) { $0.modifier(ContainerFraming(frame: $1)) }
+    }
+}
+
+struct ContainerFraming: ViewModifier {
+    let frame: Geometry.ContainerFrame
+
+    func body(content: Content) -> some View {
+        ContainerReading {
+            content.containerRelativeFrame(frame.axes, alignment: frame.alignment) { length, _ in frame.length(in: length) }
+        }
+    }
+}
+
+struct ContainerReading: Layout {
+    @MainActor static var count = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout Void) -> CGSize {
+        _ = onMain { Self.count += 1 }
+        return subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout Void) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
 extension Framing {
     private static let sizes: Set<String> = [
         "width", "height", "minwidth", "minheight", "maxwidth", "maxheight", "idealwidth", "idealheight", "aspectratio", "framealignment",
+        "containerrelativeframe",
     ]
 
     static func unsized(_ attributes: [String: JSONValue]) -> [String: JSONValue] {

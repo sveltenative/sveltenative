@@ -47,8 +47,8 @@ struct ScrollingTests {
     }
 
     #if canImport(AppKit)
-        private func element(_ id: Int, _ style: Array<Double>, _ children: Array<Node> = []) -> Node {
-            let node = Node(id: id, kind: .element, name: "div", text: "")
+        private func element(_ id: Int, _ style: Array<Double>, _ children: Array<Node> = [], name: String = "div") -> Node {
+            let node = Node(id: id, kind: .element, name: name, text: "")
             node.setOwnAttribute("boxstyle", self.style(style))
             node.isMeasured = true
             node.children = children
@@ -99,6 +99,19 @@ struct ScrollingTests {
             let frames = try await frames(of: root, ids: [2, 4])
             #expect(frames[2]?.height == 80)
             #expect(frames[4] == CGRect(x: 0, y: 80, width: 300, height: 200))
+        }
+
+        @Test func sizesTheItemsOfARowAgainstTheBoxScrollAroundThem() async throws {
+            let shape = element(3, [20, 1, 80], name: "sn:shape")
+            let box = element(4, [20, 1, 80])
+            for item in [shape, box] { item.setOwnAttribute("containerrelativeframe", .object(["fraction": .number(0.8)])) }
+            let row = element(2, [1, 1, 10, 5, 42, 1, 12], [shape, box])
+            let root = element(1, [4, 3, 19, 1, 200], [row])
+            let frames = try await frames(of: root, ids: [1, 2, 3, 4])
+            #expect(frames[1]?.width == 200)
+            #expect(frames[3] == CGRect(x: 0, y: 0, width: 160, height: 80))
+            #expect(frames[2] == CGRect(x: 0, y: 0, width: 332, height: 80))
+            #expect(frames[4] == CGRect(x: 172, y: 0, width: 160, height: 80))
         }
 
         private func rows() -> Array<Node> {

@@ -218,6 +218,7 @@ nonisolated final class BoxEngine {
     private let tree = sn_layout_tree_new()
     private let root: UInt32
     private var leaves: Array<UInt32> = []
+    private var readers: Set<UInt32> = []
     private var slots: [Key: Slot] = [:]
     private var source: BoxSource?
     private var style: Array<Double>?
@@ -296,6 +297,7 @@ nonisolated final class BoxEngine {
                     slot.revision = state.revision
                     slot.contentRevision = state.contentRevision
                     sn_layout_node_mark_dirty(tree, slot.leaf)
+                    readers.remove(slot.leaf)
                     isChanged = true
                 }
             }
@@ -309,6 +311,7 @@ nonisolated final class BoxEngine {
         }
         for slot in previous.values {
             sn_layout_node_free(tree, slot.leaf)
+            readers.remove(slot.leaf)
         }
         if order != leaves {
             leaves = order
@@ -359,7 +362,7 @@ nonisolated final class BoxEngine {
         let height = Self.Axis(known: Float(roundingUp: bounds.height))
         let flags = UInt32(SNLayoutPerform)
         let resolved = resolve(width, height, flags: flags)
-        if placed != bounds.size {
+        if placed != bounds.size || !readers.isEmpty {
             _ = run(resolved, height, flags: flags, subviews: subviews)
             placed = bounds.size
         }
@@ -453,13 +456,16 @@ nonisolated final class BoxEngine {
     }
 
     private func run(_ width: Axis, _ height: Axis, flags: UInt32, subviews: LayoutSubviews) -> SNSize {
+        for leaf in readers { sn_layout_node_mark_dirty(tree, leaf) }
         var probing = Probing(subviews: subviews)
-        return withUnsafeMutablePointer(to: &probing) { context in
+        let size = withUnsafeMutablePointer(to: &probing) { context in
             sn_layout_compute(
                 tree, root, width.known, height.known, width.available, height.available, width.parent, height.parent,
                 environment?.collapsesMargins == true ? flags | UInt32(SNLayoutCollapsesMargins) : flags, Probing.probe, context
             )
         }
+        for tag in probing.readers where leaves.indices.contains(tag) { readers.insert(leaves[tag]) }
+        return size
     }
 
     private static func apply(_ declared: Array<Double>, to node: UInt32, in tree: OpaquePointer?) {
@@ -470,10 +476,14 @@ nonisolated final class BoxEngine {
 
 nonisolated private struct Probing {
     let subviews: LayoutSubviews
+    var readers: Array<Int> = []
 
     static let probe: SNProbe = { context, tag, width, height, wantsBaseline in
         guard let context else { return sized(0, 0, baseline: .nan, margins: []) }
-        let subview = context.assumingMemoryBound(to: Self.self).pointee.subviews[Int(tag)]
+        let probing = context.assumingMemoryBound(to: Self.self)
+        let subview = probing.pointee.subviews[Int(tag)]
+        let reads = onMain { ContainerReading.count }
+        defer { if onMain({ ContainerReading.count }) != reads { probing.pointee.readers.append(Int(tag)) } }
         let node = subview[BoxItemKey.self]
         #if DEBUG
             _ = onMain { node?.measurements += 1 }
