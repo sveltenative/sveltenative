@@ -72,7 +72,7 @@ struct ModifierSet: OptionSet, Hashable {
         let groups: [Self: Array<String>] = [
             .framing: [
                 "framealignment", "width", "height", "linebox", "minwidth", "idealwidth", "maxwidth", "minheight", "idealheight",
-                "maxheight", "aspectratio", "padding", "fixedsize", "layoutpriority", "boxsizing", "border", "containerrelativeframe",
+                "maxheight", "aspectratio", "padding", "fixedsize", "layoutpriority", "border", "containerrelativeframe",
                 "grow", "shrink",
             ],
             .margins: ["margin"],
@@ -87,8 +87,7 @@ struct ModifierSet: OptionSet, Hashable {
             ],
             .decorations: [
                 "clipshape", "clipped", "backgroundextensioneffect", "border", "shadow", "boxshadow", "blur", "contentshape", "ring",
-                "boxsizing", "radius", "mask",
-                "cornerstyle",
+                "radius", "mask", "cornerstyle",
             ],
             .fonted: ["font", "fontname", "fontfallbacks", "size"],
             .cased: ["textcase"],

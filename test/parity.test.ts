@@ -50,6 +50,7 @@ const resolvedInJavaScript = new Set([
 const readInJavaScript = new Set(["href", "data-sveltekit-replacestate"]);
 const readByTheParent = new Set(["completion", "id", "positionanchor", "slot"]);
 const readByStateFeedback = new Set(["pressed", "hovered"]);
+const qualifiesOtherAttributes = new Set(["boxsizing"]);
 const dispatchedByTheStore = new Set(["onintroend", "onoutroend"]);
 const dispatchedInJavaScript = new Set(["onfocusin", "onfocusout"]);
 const bubbledToForms = new Set(["oninput", "onchange"]);
@@ -276,7 +277,8 @@ describe("the element schema and the Swift host", () => {
         : !groupedAttributes.has(name) &&
           !resolvedInJavaScript.has(name) &&
           !readByTheParent.has(name) &&
-          !readByStateFeedback.has(name),
+          !readByStateFeedback.has(name) &&
+          !qualifiesOtherAttributes.has(name),
     );
     expect(ungrouped).toEqual([]);
   });

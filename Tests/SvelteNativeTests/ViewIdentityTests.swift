@@ -26,7 +26,7 @@
         "scrolltransition": "{ opacity: [0, 1] }", "parallax": "{ factor: 0.2 }", "phases": "[{}, { scale: 1.1 }]",
         "keyframes": "{ x: [{ value: 4, duration: 100 }] }",
         "fixedsize": "true", "layoutpriority": "1", "grow": "true", "shrink": "false",
-        "boxsizing": "\"border-box\"", "border": "\"red\"",
+        "border": "\"red\"",
         "margin": "8", "font": "\"title\"", "fontname": "\"Georgia\"", "fontfallbacks": "[\"Times\"]", "size": "20",
         "design": "\"serif\"", "weight": "\"bold\"", "italic": "true", "textcase": "\"uppercase\"", "imagescale": "\"large\"",
         "color": "\"red\"", "tint": "\"blue\"",

@@ -23,6 +23,8 @@ struct ModifierSetTests {
         "Margins", "BorderBand",
     ]
 
+    nonisolated private static let qualifiers: Set<String> = ["boxsizing"]
+
     private static func source() throws -> String {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources/SvelteNative")
         let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
@@ -65,7 +67,7 @@ struct ModifierSetTests {
     func mapsEveryKeyAModifierReads(name: String) throws {
         let group = try #require(Self.groups[name])
         let body = try #require(Self.body(of: name, in: try Self.source()))
-        for key in try Self.attributes(in: body) {
+        for key in try Self.attributes(in: body).subtracting(Self.qualifiers) {
             #expect(ModifierSet.byAttribute[key]?.contains(group) == true, "\(name) reads \(key)")
         }
         for event in try Self.keys(#"listens\(to: "(\w+)"\)"#, in: body) {
@@ -113,6 +115,14 @@ struct ModifierSetTests {
         #expect(node.modifiers == [.framing, .gestures, .scrollObserved, .layers, .safeArea])
         node.isMeasured = true
         #expect(node.modifiers.contains(.measured))
+    }
+
+    @Test func leavesBoxSizingOutOfTheGroupsTheKeysItQualifiesTurnOn() {
+        let node = Node(id: 1, kind: .element, name: "div", text: "")
+        node.setOwnAttributes(["boxsizing": .string("border-box")])
+        #expect(node.modifiers.isEmpty)
+        node.setOwnAttributes(["boxsizing": .string("border-box"), "border": .string("1 solid #000"), "padding": .number(4)])
+        #expect(node.modifiers.isSuperset(of: [.framing, .decorations]))
     }
 
     @Test func keepsGroupsOnAfterTheirAttributesGo() {
