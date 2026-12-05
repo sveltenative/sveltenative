@@ -24,7 +24,7 @@ ui_test_workers() {
   [ "$workers" -le "$cores" ] || workers=$cores
   [ "$workers" -ge 2 ] || workers=2
   if [ "${GITHUB_ACTIONS:-}" != true ]; then
-    limit=${UI_TEST_WORKERS:-3}
+    limit=${UI_TEST_WORKERS:-4}
     [ "$workers" -le "$limit" ] || workers=$limit
   fi
   echo "This machine has $cores cores and $gigabytes GB of memory, so the UI tests run on $workers simulators."
