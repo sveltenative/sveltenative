@@ -9671,7 +9671,7 @@
       "name": "background",
       "description": {
         "kind": "markdown",
-        "value": "The background style, such as a color, a material, or a gradient, drawn behind the element."
+        "value": "Sets the background of the element, such as a color, a material, or a gradient. Like a CSS background, it stops at the safe area unless you add `ios:ignores-safe-area`, which draws it under the bars too."
       }
     },
     {

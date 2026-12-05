@@ -46,21 +46,40 @@ struct SafeAreaBarTests {
         }
     }
 
-    private func padded(_ attributes: [String: JSONValue], row: Int = 18) throws -> Array<Int> {
-        let red = element("rect", ["width": .number(40), "height": .number(40), "fill": .string("#ff0000")])
-        let rect = element("svg", attributes.merging(["width": .number(40), "height": .number(40)]) { $1 }, [red])
-        let content = VStack { AnyView(NodeShape.view(of: rect)) }.safeAreaPadding(.top, 20).background(Color.white)
+    private func red(_ name: String, _ attributes: [String: JSONValue] = [:]) -> Node {
+        let size: [String: JSONValue] =
+            name == "div" ? ["boxstyle": [19, 1, 40, 20, 1, 40]] : ["width": .number(40), "height": .number(40)]
+        return element(name, size.merging(attributes) { $1 }.merging(["background": .string("#ff0000")]) { $1 })
+    }
+
+    private func padded(_ node: Node, row: Int) throws -> Array<Int> {
+        let runtime = SvelteRuntime(source: .bundle(FileManager.default.temporaryDirectory.appending(path: "padded.js")))
+        let content = VStack { AnyView(NodeShape.view(of: node)) }.safeAreaPadding(.top, 20).background(Color.white)
+            .environment(runtime)
         let renderer = ImageRenderer(content: content)
         renderer.scale = 1
         let pixels = try Pixels(renderer)
         return pixels.pixel(pixels.width / 2, row)
     }
 
+    private func isRed(_ pixel: Array<Int>) -> Bool {
+        pixel[0] > 220 && pixel[1] < 90 && pixel[2] < 90
+    }
+
+    @Test func keepsABackgroundOutOfTheSafeArea() throws {
+        for name in ["div", "sn:shape"] {
+            for row in [0, 10, 19] {
+                #expect(try padded(red(name), row: row) == [255, 255, 255, 255], "\(name) row \(row)")
+            }
+            #expect(isRed(try padded(red(name), row: 30)), "\(name)")
+            #expect(isRed(try padded(red(name, ["ignoressafearea": .bool(true)]), row: 15)), "\(name) ignoring the safe area")
+        }
+    }
+
     @Test func keepsTheContentInPlaceWithTheBackgroundExtension() throws {
-        #expect(try padded([:]) == [255, 255, 255, 255])
         for attributes: [String: JSONValue] in [[:], ["backgroundextensioneffect": .bool(true)]] {
-            let inside = try padded(attributes, row: 40)
-            #expect(inside[0] > 220 && inside[1] < 90 && inside[2] < 90, "\(attributes): \(inside)")
+            let inside = try padded(red("sn:shape", attributes), row: 40)
+            #expect(isRed(inside), "\(attributes): \(inside)")
         }
     }
 }

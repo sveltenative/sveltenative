@@ -9,6 +9,7 @@
   selection={page}
   onselectionchange={({ detail: value }) => (page = value)}
   background="indigo"
+  ios:ignores-safe-area
 >
   {#each pages as title (title)}
     <sn-tab {title} value={title}>

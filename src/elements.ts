@@ -998,7 +998,7 @@ type Modifiers = {
   textcase?: "uppercase" | "lowercase" | "capitalize" | "none";
   /** Sizes the SF Symbols in the element and its children relative to the font: `small`, `medium` (the default), or `large`. Label and button icons take it too. @class ios */
   "ios:image-scale"?: "small" | "medium" | "large";
-  /** The background style, such as a color, a material, or a gradient, drawn behind the element. @class css */
+  /** Sets the background of the element, such as a color, a material, or a gradient. Like a CSS background, it stops at the safe area unless you add `ios:ignores-safe-area`, which draws it under the bars too. @class css */
   background?: ShapeStyle;
   /** Rounds the corners of the element to this radius in points. @class css */
   radius?: number;

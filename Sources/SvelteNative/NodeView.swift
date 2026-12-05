@@ -489,7 +489,7 @@ private struct Appearance: ViewModifier {
         content
             .gated(attributes["drawinggroup"]?.isTrue == true) { $0.drawingGroup() }
             .background { if !inset.isEmpty { BoxShadows(layers: inset, shape: Effects.BoxShape(attributes), isInset: true) } }
-            .background(Palette.style(attributes["background"]) ?? AnyShapeStyle(Color.clear))
+            .background(Palette.style(attributes["background"]) ?? AnyShapeStyle(Color.clear), ignoresSafeAreaEdges: [])
             .clipShape(
                 Unclipped(
                     shape: attributes["radius"]?.number.map {
