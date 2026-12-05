@@ -29,7 +29,9 @@
   children,
 }: Numbered)}{#if node.tag === "#text"}{node.text}{:else}<svelte:element
       this={node.tag ?? "div"}
-      class={node.classes}
+      class={node.equivalent == null
+        ? node.classes
+        : `${node.classes ?? ""} ${node.equivalent}`}
       data-id={inlineTags.has(node.tag ?? "") ? undefined : id}
       >{#if node.text == null}{#each children as child (child.id)}{@render tree(
             child,
