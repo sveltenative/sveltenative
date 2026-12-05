@@ -83,6 +83,35 @@ final class FlexItemTests {
         #expect(!NodeShape.isGrowingGap(element("div", ["boxstyle": [14, 0]])))
     }
 
+    private func text(_ value: String) -> Node {
+        ids += 1
+        return element("p", [:], [Node(id: ids, kind: .text, name: "", text: value)])
+    }
+
+    private func spacer() -> Node {
+        element("div", ["grow": .bool(true), "boxstyle": [14, 1, 15, 1, 16, 2, 0]])
+    }
+
+    private func checkbox(_ label: Array<Node> = []) -> Node {
+        element("label", [:], label + [element("input", ["type": .string("checkbox")])])
+    }
+
+    private func native(_ name: String, _ children: Array<Node>) -> Bool {
+        LoweredStack.isNative(
+            element(name, ["spacing": .number(8), "alignment": .string("center"), "boxitems": .string("native")], children))
+    }
+
+    @Test func stacksAFullRowNativelyAroundOneSpacerAndCheckbox() {
+        #expect(native("sn:row", [text("a"), spacer(), checkbox()]))
+        #expect(native("sn:row", [element("sn-icon"), text("a"), spacer(), checkbox(), checkbox()]))
+        #expect(!native("sn:row", [text("a"), spacer(), spacer()]))
+        #expect(!native("sn:row", [text("a"), spacer(), text("b")]))
+        #expect(!native("sn:row", [text("a"), spacer(), checkbox([text("b")])]))
+        #expect(!native("sn:row", [text("a"), element("div", ["boxstyle": [14, 1, 19, 1, 10]])]))
+        #expect(!native("sn:column", [text("a"), spacer()]))
+        #expect(!native("sn:column", [text("a"), checkbox()]))
+    }
+
     @Test func splitsTheFreeSpaceBetweenAnEmptyGrowingDivAndAGrowingSibling() throws {
         let gap = element("div", ["grow": .bool(true), "boxstyle": [14, 1, 15, 1, 16, 2, 0]])
         let grower = element("sn:column", ["background": .string("blue"), "grow": .bool(true)], [bar("red", 20, 10)])

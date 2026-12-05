@@ -320,6 +320,17 @@ type TemplateNode = AST.Fragment["nodes"][number];
 
 const boxes = new Set(BOXES);
 const sectionSlots = new Set(["header", "footer"]);
+const LIST_HOSTS: ReadonlySet<string> = new Set(["sn-list", "sn-section"]);
+const FLOW_BLOCKS: ReadonlySet<string> = new Set([
+  "IfBlock",
+  "EachBlock",
+  "KeyBlock",
+]);
+const FULL_WIDTH_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "boxstyle",
+  "width",
+  "boxsizing",
+]);
 
 function resolved(
   table: ClassTable,
@@ -685,28 +696,84 @@ function leafKind(
   return isText ? "text" : "icon";
 }
 
+function isFull(layout: Layout): boolean {
+  const [unit, value] = layout.get(WIDTH) ?? [];
+  return unit === PERCENT && value === 1;
+}
+
+function isCheckboxLabel(element: AST.RegularElement): boolean {
+  if (element.name !== "label" || element.attributes.length > 0) return false;
+  const [input, ...rest] = element.fragment.nodes.filter(
+    (node) =>
+      node.type !== "Comment" &&
+      !(node.type === "Text" && node.data.trim() === ""),
+  );
+  if (
+    rest.length > 0 ||
+    input?.type !== "RegularElement" ||
+    input.name !== "input" ||
+    input.fragment.nodes.length > 0
+  )
+    return false;
+  let isCheckbox = false;
+  for (const attribute of input.attributes) {
+    if (attribute.type === "BindDirective") continue;
+    if (attribute.type !== "Attribute") return false;
+    const { name } = attribute;
+    if (name === "type") isCheckbox = textOf(attribute.value) === "checkbox";
+    else if (name === "class" || FRAMING_ATTRIBUTES.has(name)) return false;
+  }
+  return isCheckbox;
+}
+
+type NativeRow = { element: AST.RegularElement; isFilling: boolean };
+
 function isNativeStack(
   table: ClassTable,
   layout: Layout,
   stack: Stack,
+  element: AST.RegularElement,
   flow: Array<AST.RegularElement>,
   isNativeChild: NativeChild,
 ): boolean {
+  const row = stack.tag === ROW ? { element, isFilling: isFull(layout) } : null;
   if (
     stack.items !== "fit" ||
     stack.justify != null ||
-    unitOf(layout, WIDTH) !== FIT_CONTENT
+    (row?.isFilling !== true && unitOf(layout, WIDTH) !== FIT_CONTENT)
   )
     return false;
   let flexible = 0;
+  let spacers = 0;
   for (const child of flow) {
-    const kind = leafKind(table, child);
-    if (kind === "icon") continue;
-    if (kind == null && !(boxes.has(child.name) && isNativeChild(child)))
-      return false;
-    flexible += 1;
+    const role = nativeRole(table, child, row, isNativeChild);
+    if (role == null) return false;
+    if (role === "spacer") spacers += 1;
+    else if (role === "flexible") flexible += 1;
   }
-  return stack.tag === COLUMN || flexible <= 1;
+  return row == null || (flexible <= 1 && spacers === (row.isFilling ? 1 : 0));
+}
+
+function nativeRole(
+  table: ClassTable,
+  child: AST.RegularElement,
+  row: NativeRow | null,
+  isNativeChild: NativeChild,
+): "spacer" | "fixed" | "flexible" | null {
+  const layout = childLayout(table, child);
+  if (
+    typeof layout !== "string" &&
+    row?.isFilling === true &&
+    isSpacer(child, layout) &&
+    row.element.fragment.nodes.includes(child)
+  )
+    return "spacer";
+  if (row != null && isCheckboxLabel(child)) return "fixed";
+  const kind = leafKind(table, child);
+  if (kind === "icon") return "fixed";
+  if (kind === "text" || (boxes.has(child.name) && isNativeChild(child)))
+    return "flexible";
+  return null;
 }
 
 function stackOf(
@@ -737,7 +804,7 @@ function stackOf(
     if (refusal != null) return refusal;
   }
   return layers.length === 0 &&
-    isNativeStack(table, container.layout, stack, flow, isNativeChild)
+    isNativeStack(table, container.layout, stack, element, flow, isNativeChild)
     ? { ...stack, items: "native" }
     : stack;
 }
@@ -787,6 +854,7 @@ function keptClasses(
   table: ClassTable,
   classes: string,
   isNative: boolean,
+  isListed: boolean,
 ): string | null {
   const kept: Array<string> = [];
   for (const token of classes.split(/\s+/)) {
@@ -795,12 +863,18 @@ function keptClasses(
     if (single == null) return null;
     const isOnly = (tag: number, unit: number): boolean =>
       single.layout.size === 1 && unitOf(single.layout, tag) === unit;
+    const keys = Object.keys(single.attrs);
     const isContainerOnly =
-      Object.keys(single.attrs).every((key) => key === "boxstyle") &&
+      keys.every((key) => key === "boxstyle") &&
       (hasOnlyTags(single.layout, CONTAINER_TAGS) ||
         isOnly(POSITION, RELATIVE) ||
         (isNative && isOnly(WIDTH, FIT_CONTENT)));
-    if (isContainerOnly) continue;
+    const isFilling =
+      isListed &&
+      single.layout.size === 1 &&
+      isFull(single.layout) &&
+      keys.every((key) => FULL_WIDTH_ATTRIBUTES.has(key));
+    if (isContainerOnly || isFilling) continue;
     if (hasAnyTag(single.layout, CONTAINER_TAGS)) return null;
     kept.push(token);
   }
@@ -818,6 +892,7 @@ type Visit = {
   output: MagicString;
   verdicts: Array<LoweringVerdict>;
   nested: Set<AST.RegularElement>;
+  listed: Set<AST.RegularElement>;
 };
 
 function renamed(
@@ -862,19 +937,27 @@ function loweringOf(
   subjects: Subjects,
   classes: string | null | undefined,
   isNested = false,
+  isListed = false,
 ): string | { stack: Stack; kept: string } {
   if (classes === undefined) return "a dynamic class, style, or directive";
   if (classes == null) return "no classes";
   if (isSelected(subjects, classes)) return "a stylesheet rule selects it";
   const stack = stackOf(table, element, classes, (child) => {
     const lowering = loweringOf(table, child, subjects, staticClass(child));
-    return typeof lowering !== "string" && lowering.stack.items === "native";
+    const layout = layoutOf(table, child);
+    return (
+      typeof lowering !== "string" &&
+      lowering.stack.items === "native" &&
+      layout != null &&
+      unitOf(layout, WIDTH) === FIT_CONTENT
+    );
   });
   if (typeof stack === "string") return stack;
   const kept = keptClasses(
     table,
     classes,
     isNested && stack.items === "native",
+    isListed,
   );
   return kept == null
     ? "classes that mix container and box styles"
@@ -893,6 +976,7 @@ function lowerElement(
     context.subjects,
     classes,
     context.nested.has(element),
+    context.listed.has(element),
   );
   const isLowered = typeof lowering !== "string";
   const isShaped =
@@ -912,22 +996,36 @@ function lowerElement(
   for (const child of flow) context.nested.add(child);
 }
 
+function hostOf(node: TemplateNode, host?: string): string | undefined {
+  if (node.type === "RegularElement") return node.name;
+  return FLOW_BLOCKS.has(node.type) ? host : undefined;
+}
+
 function visit(
   table: ClassTable,
   fragment: AST.Fragment,
   context: Visit,
   parent?: string,
+  host?: string,
 ): void {
   for (const node of fragment.nodes) {
     const isElement = node.type === "RegularElement";
+    if (isElement && host != null && LIST_HOSTS.has(host))
+      context.listed.add(node);
     if (
       isElement &&
       boxes.has(node.name) &&
       !(parent === "sn-section" && sectionSlots.has(node.name))
     )
       lowerElement(table, node, context);
-    for (const inner of nestedFragments(node))
-      visit(table, inner, context, isElement ? node.name : parent);
+    for (const nested of nestedFragments(node))
+      visit(
+        table,
+        nested,
+        context,
+        isElement ? node.name : parent,
+        hostOf(node, host),
+      );
   }
 }
 
@@ -944,6 +1042,7 @@ function lowered(
     output: new MagicString(source),
     verdicts: [],
     nested: new Set(),
+    listed: new Set(),
   };
   if (root != null) {
     const own = subjectsOf(root);

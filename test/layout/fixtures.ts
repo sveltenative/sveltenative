@@ -805,6 +805,31 @@ const authored: Array<LayoutFixture> = [
     ]),
   },
   {
+    name: "native full rows push their end with a flex-1 spacer",
+    category: "lowered",
+    width: 200,
+    isLowered: true,
+    root: box("p-2", [
+      box("flex items-center gap-2 w-full", [text("aa"), box("flex-1")]),
+      box("flex items-end gap-3 w-full", [
+        text(`${words} ${words}`),
+        box("flex-1"),
+      ]),
+      box("flex items-start gap-2 w-full", [box("flex-1"), text("bbb c")]),
+      box("flex items-center gap-1 w-full", [
+        text("aaaaaaaaaaaaaaaaaaaaaaa"),
+        box("flex-1"),
+      ]),
+    ]),
+  },
+  {
+    name: "a native full row at the root wraps its text before its spacer",
+    category: "lowered",
+    width: 160,
+    isLowered: true,
+    root: box("flex items-center gap-2 w-full", [text(words), box("flex-1")]),
+  },
+  {
     name: "a w-fit row at the root clamps to the available width",
     category: "lowered",
     width: 160,

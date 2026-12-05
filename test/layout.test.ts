@@ -84,6 +84,38 @@ describe("lowering", async () => {
       '<div class="flex items-center gap-2 w-fit"><div class="size-2 rounded-full bg-green-500"></div><p>a</p></div>',
       '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-fit"><sn:shape class="size-2 rounded-full bg-green-500"></sn:shape><p>a</p></sn:row>',
     ],
+    [
+      '<sn-list>{#each rows as row (row.id)}<div class="flex items-center gap-2 w-full"><p>{row.label}</p><div class="flex-1"></div><label><input type="checkbox" checked={row.done} /></label></div>{/each}</sn-list>',
+      '<sn-list>{#each rows as row (row.id)}<sn:row spacing={8} alignment="center" boxitems="native"><p>{row.label}</p><div class="flex-1"></div><label><input type="checkbox" checked={row.done} /></label></sn:row>{/each}</sn-list>',
+    ],
+    [
+      '<sn-section><div class="flex items-center gap-2 w-full p-1"><p>a</p><div class="flex-1"></div><p>b</p></div></sn-section>',
+      '<sn-section><sn:row spacing={8} alignment="center" boxitems="fit" class="p-1"><p>a</p><div class="flex-1"></div><p>b</p></sn:row></sn-section>',
+    ],
+    [
+      '<div class="p-2"><div class="flex items-center gap-2 w-full"><sn-icon name="sf:star" /><p>a</p><div class="flex-1"></div><label><input type="checkbox" bind:checked={on} /></label></div></div>',
+      '<div class="p-2"><sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><sn-icon name="sf:star" /><p>a</p><div class="flex-1"></div><label><input type="checkbox" bind:checked={on} /></label></sn:row></div>',
+    ],
+    [
+      '<sn-list>{#snippet row()}<div class="flex items-center gap-2 w-full"><p>a</p><div class="flex-1"></div></div>{/snippet}</sn-list>',
+      '<sn-list>{#snippet row()}<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>a</p><div class="flex-1"></div></sn:row>{/snippet}</sn-list>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>a</p>{#if on}<div class="flex-1"></div>{/if}</div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p>{#if on}<div class="flex-1"></div>{/if}</sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-fit"><p>a</p><div class="flex-1"></div></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-fit"><p>a</p><div class="flex-1"></div></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>a</p><div class="flex-1"></div><label>b<input type="checkbox" /></label></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p><div class="flex-1"></div><label>b<input type="checkbox" /></label></sn:row>',
+    ],
+    [
+      '<div class="flex flex-col items-start gap-1 w-fit"><p>a</p><div class="flex items-center gap-2 w-full"><p>b</p><div class="flex-1"></div></div></div>',
+      '<sn:column spacing={4} alignment="leading" boxitems="fit" class="w-fit"><p>a</p><sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>b</p><div class="flex-1"></div></sn:row></sn:column>',
+    ],
   ];
   const unshaped = [
     '<div class="size-10"></div>',

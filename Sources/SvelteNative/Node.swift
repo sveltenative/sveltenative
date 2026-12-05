@@ -46,10 +46,13 @@ final class Node: Identifiable {
             if removed != isRemoved { isRemoved = removed }
             let slotted = ownAttributes["slot"] != nil
             if slotted != isSlotted { isSlotted = slotted }
+            let checkbox = name == "input" && ownAttributes["type"]?.string == "checkbox"
+            if checkbox != isCheckbox { isCheckbox = checkbox }
         }
     }
     private(set) var isRemoved = false
     private(set) var isSlotted = false
+    private(set) var isCheckbox = false
     private(set) var isPositioned = false
     var children: Array<Node> = [] {
         didSet {
