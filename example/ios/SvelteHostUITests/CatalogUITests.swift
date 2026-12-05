@@ -1,26 +1,50 @@
 import XCTest
 
-final class CatalogFirstQuarterUITests: CatalogUITestCase {
-    func testOpensTheFirstQuarterOfTheCatalog() {
-        openCatalog(from: 0, to: 25)
+final class CatalogFirstEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheFirstEighthOfTheCatalog() throws {
+        try auditCatalog(part: 1)
     }
 }
 
-final class CatalogSecondQuarterUITests: CatalogUITestCase {
-    func testOpensTheSecondQuarterOfTheCatalog() {
-        openCatalog(from: 25, to: 49)
+final class CatalogSecondEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheSecondEighthOfTheCatalog() throws {
+        try auditCatalog(part: 2)
     }
 }
 
-final class CatalogThirdQuarterUITests: CatalogUITestCase {
-    func testOpensTheThirdQuarterOfTheCatalog() {
-        openCatalog(from: 49, to: 74)
+final class CatalogThirdEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheThirdEighthOfTheCatalog() throws {
+        try auditCatalog(part: 3)
     }
 }
 
-final class CatalogFourthQuarterUITests: CatalogUITestCase {
-    func testOpensTheFourthQuarterOfTheCatalog() {
-        openCatalog(from: 74)
+final class CatalogFourthEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheFourthEighthOfTheCatalog() throws {
+        try auditCatalog(part: 4)
+    }
+}
+
+final class CatalogFifthEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheFifthEighthOfTheCatalog() throws {
+        try auditCatalog(part: 5)
+    }
+}
+
+final class CatalogSixthEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheSixthEighthOfTheCatalog() throws {
+        try auditCatalog(part: 6)
+    }
+}
+
+final class CatalogSeventhEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheSeventhEighthOfTheCatalog() throws {
+        try auditCatalog(part: 7)
+    }
+}
+
+final class CatalogEighthEighthUITests: AccessibilityAuditUITests {
+    func testOpensAndAuditsTheEighthEighthOfTheCatalog() throws {
+        try auditCatalog(part: 8)
     }
 }
 
@@ -33,7 +57,7 @@ struct CatalogScreen {
 class CatalogUITestCase: UITestCase {
     static let rowCount = 98
 
-    func openCatalog(from start: Int = 0, to end: Int? = nil, visit: (String) -> Void = { _ in }) {
+    func openCatalog(from start: Int, to end: Int?, visit: (String) -> Void) {
         tab("Catalog")
         waitFor(app.navigationBars["Catalog"])
         var rows: Array<String> = []

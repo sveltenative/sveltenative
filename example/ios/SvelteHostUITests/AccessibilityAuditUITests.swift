@@ -21,54 +21,6 @@ struct Excuse {
     let reason: String
 }
 
-final class DefaultSizeAuditFirstEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheFirstEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 1)
-    }
-}
-
-final class DefaultSizeAuditSecondEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheSecondEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 2)
-    }
-}
-
-final class DefaultSizeAuditThirdEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheThirdEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 3)
-    }
-}
-
-final class DefaultSizeAuditFourthEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheFourthEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 4)
-    }
-}
-
-final class DefaultSizeAuditFifthEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheFifthEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 5)
-    }
-}
-
-final class DefaultSizeAuditSixthEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheSixthEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 6)
-    }
-}
-
-final class DefaultSizeAuditSeventhEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheSeventhEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 7)
-    }
-}
-
-final class DefaultSizeAuditEighthEighthUITests: AccessibilityAuditUITests {
-    func testAuditsTheEighthEighthOfTheCatalogAtTheDefaultTextSize() throws {
-        try auditCatalog(part: 8)
-    }
-}
-
 final class LargestSizeAuditFirstEighthUITests: AccessibilityAuditUITests {
     func testAuditsTheFirstEighthOfTheCatalogAtTheLargestTextSize() throws {
         try auditCatalog(part: 1, size: Self.largestSize)
@@ -374,12 +326,15 @@ class AccessibilityAuditUITests: CatalogUITestCase {
 
     func auditCatalog(part: Int, size: String? = nil) throws {
         let device = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? ""
-        try XCTSkipUnless(
-            UIDevice.current.userInterfaceIdiom == .phone && !device.contains("Duo"), "The excuses describe an iPhone's layout.")
-        if let size { launch(["-resetStorage", "-UIPreferredContentSizeCategoryName", size]) }
+        let audits = UIDevice.current.userInterfaceIdiom == .phone && !device.contains("Duo")
+        if let size {
+            try XCTSkipUnless(audits, "The excuses describe an iPhone's layout.")
+            launch(["-resetStorage", "-UIPreferredContentSizeCategoryName", size])
+        }
         var findings: Array<String> = []
         let rows = Self.rowCount
         openCatalog(from: rows * (part - 1) / Self.parts, to: part == Self.parts ? nil : rows * part / Self.parts) { page in
+            guard audits else { return }
             let found = self.audit(page)
             if !found.isEmpty {
                 RunLoop.current.run(until: Date().addingTimeInterval(1))

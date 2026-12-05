@@ -4,15 +4,17 @@ set -eu
 . "$(dirname "$0")/ui-test-lib.sh"
 
 device=${1:-iPhone}
+catalog="OpensAndAuditsTheFirstEighthOfTheCatalog OpensAndAuditsTheSecondEighthOfTheCatalog
+  OpensAndAuditsTheThirdEighthOfTheCatalog OpensAndAuditsTheFourthEighthOfTheCatalog
+  OpensAndAuditsTheFifthEighthOfTheCatalog OpensAndAuditsTheSixthEighthOfTheCatalog
+  OpensAndAuditsTheSeventhEighthOfTheCatalog OpensAndAuditsTheEighthEighthOfTheCatalog"
 case "$device" in
   duo)
-    tests="OpensTheFirstQuarterOfTheCatalog OpensTheSecondQuarterOfTheCatalog OpensTheThirdQuarterOfTheCatalog
-      OpensTheFourthQuarterOfTheCatalog ArrangesTwoPartsForTheSpaceItGets ReportsTheCameraOutsideTheSafeArea
+    tests="$catalog ArrangesTwoPartsForTheSpaceItGets ReportsTheCameraOutsideTheSafeArea
       ShowsTheHingeOnlyOnAFoldableIPhone KeepsTheSceneAccessoryOutOfTheAppWindow"
     ;;
   ipad)
-    tests="OpensTheFirstQuarterOfTheCatalog OpensTheSecondQuarterOfTheCatalog OpensTheThirdQuarterOfTheCatalog
-      OpensTheFourthQuarterOfTheCatalog ShowsTabSectionsInTheSidebar BrowsesASplitView RunsATabSectionActionFromTheSidebar
+    tests="$catalog ShowsTabSectionsInTheSidebar BrowsesASplitView RunsATabSectionActionFromTheSidebar
       SelectsAndSortsTheRowsOfATable ShowsEveryPresentation RunsButtonsFromTheirKeyboardShortcuts
       SendsKeyPressesToTheFocusedElement"
     ;;
