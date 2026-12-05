@@ -219,31 +219,61 @@ struct SyncChannelTests {
         #expect(width.children.first?.text == "80")
     }
 
-    @Test func stopsWaitingAtTheDeadlineAndAppliesTheReplyLater() async throws {
-        let (runtime, root) = try fixture("SyncCells", props: #"{"ahead":0}"#)
-        let list = try #require(find("list", in: root))
+    @Test func fallsBackAtTheTimeLimitAndAppliesTheLateBatchesInOrder() async throws {
+        let runtime = try runtime(
+            mountScript + """
+                const events = [];
+                const log = (entry) => {
+                  events.push(entry);
+                  attr(1, "events", events.join(" "));
+                };
+                globalThis.__svelteDispatch = (id, type, payload) => {
+                  log(`${type}:${payload}`);
+                  if (type === "input") attr(id, "value", payload.toUpperCase());
+                  return type === "click";
+                };
+                globalThis.__svelteDragStart = () => {
+                  log("drag");
+                  return JSON.stringify({ text: "card" });
+                };
+
+                """)
+        let field = try #require(runtime.store.node(1))
+        #expect(runtime.dispatchCancelable(1, "click"))
+        #expect(runtime.dragData(1) == DragPayload(value: ["text": "card"]))
+        let applied = field.attributes["events"]
         let busy: @Sendable (isolated ScriptEngine) -> Void = { _ in
             let end = CACurrentMediaTime() + 0.3
             while CACurrentMediaTime() < end {}
         }
-        runtime.engine.async(busy)
-        var start = CACurrentMediaTime()
-        runtime.call("__svelteCell", [JSONValue(0)], waits: true)
-        let blocked = (CACurrentMediaTime() - start) * 1000
-        #expect(list.children.count == 1)
-        runtime.engine.async(busy)
-        start = CACurrentMediaTime()
-        let reply = request(
-            runtime, "__svelteRequest", [.json("cell"), .json(JSONValue(list.id)), .json(.string(#"{"index":1}"#))],
-            within: .milliseconds(8))
-        let capped = (CACurrentMediaTime() - start) * 1000
-        #expect(reply == nil)
-        #expect(list.children.count == 1)
-        try await eventually { list.children.count == 2 }
+        func timed<Result>(_ call: () -> Result) -> (result: Result, milliseconds: Double) {
+            runtime.engine.async(busy)
+            let start = CACurrentMediaTime()
+            let result = call()
+            return (result, (CACurrentMediaTime() - start) * 1000)
+        }
+        field.setOwnAttribute("value", .string("ab"))
+        let typing = timed { runtime.sendInput(1, "ab") }
+        #expect(typing.milliseconds < 8 + 1)
+        #expect(field.attributes["value"] == .string("ab"))
+        #expect(field.attributes["events"] == applied)
+        let cancelable = timed { runtime.dispatchCancelable(1, "click") }
+        #expect(cancelable.milliseconds < 100 + 1)
+        #expect(!cancelable.result)
+        let drag = timed { runtime.dragData(1) }
+        #expect(drag.milliseconds < 100 + 1)
+        #expect(drag.result == DragPayload(value: [:]))
+        let action = timed { runtime.call("__svelteDispatch", [JSONValue(1), "tap", .null], waits: true) }
+        #expect(action.milliseconds < 100 + 1)
+        #expect(field.attributes["events"]?.string?.contains("tap") != true)
+        try await eventually { field.attributes["events"]?.string?.hasSuffix("tap:null") == true }
+        #expect(field.attributes["events"] == .string("click:null drag input:ab click:null drag tap:null"))
+        #expect(field.attributes["value"] == .string("AB"))
         print(
             String(
                 format:
-                    "SYNC %@ busy JavaScript thread: a call that waits blocked %.0f ms, a request with an 8 ms deadline blocked %.0f ms",
-                JavaScriptEngine.default == .hermes ? "hermes" : "jsc", blocked, capped))
+                    "SYNC %@ busy JavaScript thread: text input returned after %.2f ms, a cancelable event after %.2f ms, a drag start after %.2f ms, a call that waits after %.2f ms",
+                JavaScriptEngine.default == .hermes ? "hermes" : "jsc", typing.milliseconds, cancelable.milliseconds,
+                drag.milliseconds, action.milliseconds))
     }
 }

@@ -119,6 +119,10 @@ actor ScriptEngine {
         thread.performAndWait { assumeIsolated(body) }
     }
 
+    nonisolated func sync<T: Sendable>(within limit: Duration, _ body: @escaping @Sendable (isolated ScriptEngine) -> T) -> T? {
+        thread.performAndWait(within: limit) { self.assumeIsolated(body) }
+    }
+
     nonisolated func async(_ body: @escaping @Sendable (isolated ScriptEngine) -> Void) {
         thread.perform { self.assumeIsolated(body) }
     }

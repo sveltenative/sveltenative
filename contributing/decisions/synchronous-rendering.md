@@ -1,6 +1,6 @@
 # Synchronous rendering
 
-Status: accepted, December 2026. The time limit and `__svelteRequest` are planned changes to protocol 6, listed in Section 11 of [the host protocol](../protocol.md).
+Status: accepted, December 2026. The iOS host follows the time limit that is part of protocol 6. `__svelteRequest` is a planned change to protocol 6, listed in Section 11 of [the host protocol](../protocol.md).
 
 ## Decision
 
@@ -17,7 +17,7 @@ The wait goes one way only. The bundle never waits for the UI thread, because th
 
 ## The channel
 
-Section 2.1 of the host protocol specifies how a synchronous call works today. Section 11 lists the two parts that are planned.
+Section 2.1 of the host protocol specifies how a synchronous call works today, including its time limit. Section 11 lists the part that is still planned.
 
 - **Request.** `__svelteRequest(type, id, payload)` will take a type string, a node ID, and a JSON payload, and return a JSON string or `null`. Its first type is `cell`, whose payload is `{ "index": n }` and whose reply names the node of row `n`. The synchronous calls that already exist, `__svelteDispatch` for a cancelable event and `__svelteDragStart`, follow the same rules with their own arguments.
 - **Who waits.** The UI thread waits while the engine's thread runs the call. Before sending the request, the host sends every call it has queued, in order, so that the request can't overtake an earlier event.

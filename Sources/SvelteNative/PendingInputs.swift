@@ -86,6 +86,6 @@ extension SvelteRuntime {
 
     func flushInputs() {
         queueInputs()
-        sendQueuedCalls()
+        sendQueuedCalls(within: Self.typingLimit)
     }
 }

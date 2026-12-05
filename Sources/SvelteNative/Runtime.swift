@@ -27,6 +27,9 @@ public final class SvelteRuntime {
     private(set) var bundleIdentity: BundleIdentity?
     private(set) var loads = 0
 
+    nonisolated static let typingLimit = Duration.milliseconds(8)
+    nonisolated static let actionLimit = Duration.milliseconds(100)
+
     @ObservationIgnored let engine: ScriptEngine
     @ObservationIgnored private let storage: (name: String, group: String?)
     @ObservationIgnored var snapshot: Snapshot?
@@ -460,7 +463,7 @@ extension SvelteRuntime {
         }
     }
 
-    func sendQueuedCalls(waits: Bool = true) {
+    func sendQueuedCalls(waits: Bool = true, within limit: Duration = SvelteRuntime.actionLimit) {
         guard !queuedCalls.isEmpty else { return }
         let calls = queuedCalls
         queuedCalls.removeAll()
@@ -470,7 +473,7 @@ extension SvelteRuntime {
             }
             return
         }
-        engine.sync { engine in
+        _ = engine.sync(within: limit) { engine in
             for call in calls { engine.call(call.function, call.arguments) }
         }
         drain()
