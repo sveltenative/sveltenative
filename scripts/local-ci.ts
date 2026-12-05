@@ -79,7 +79,8 @@ const token =
 
 const github = JSON.parse(githubJson) as Context;
 const runner =
-  process.platform === "linux"
+  (process.env.LOCAL_CI_OS ??
+    (process.platform === "linux" ? "Linux" : "macOS")) === "Linux"
     ? { os: "Linux", label: /^ubuntu-/ }
     : { os: "macOS", label: /^(?:xcode|macos)/ };
 const temp = path.join(logs, "temp");
