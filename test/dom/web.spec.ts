@@ -101,6 +101,38 @@ test.describe("layout", () => {
     expect(frame(box)).toEqual([4, 4, 16, 16]);
     expect(frame(filler)).toEqual([28, 8, 128, 8]);
   });
+
+  test("a link's classes override the standalone link's tap target", async ({
+    page,
+  }) => {
+    await open(page, "/");
+    const styles = await page.getByTestId("column").evaluate((column) =>
+      ["a", "div"].flatMap((tag) =>
+        ["", "flex flex-col items-start"].map((classes) => {
+          const block = document.createElement("div");
+          const element = document.createElement(tag);
+          element.setAttribute("href", "/settings");
+          element.className = classes;
+          block.append(element);
+          column.append(block);
+          const { display, alignItems, minBlockSize } =
+            getComputedStyle(element);
+          block.remove();
+          return { tag, classes, display, alignItems, minBlockSize };
+        }),
+      ),
+    );
+    const [link, styledLink, , styledDiv] = styles;
+    expect(link).toMatchObject({
+      display: "inline-flex",
+      alignItems: "center",
+      minBlockSize: "24px",
+    });
+    expect(styledLink).toMatchObject({
+      display: styledDiv?.display,
+      alignItems: styledDiv?.alignItems,
+    });
+  });
 });
 
 test.describe("hydration", () => {

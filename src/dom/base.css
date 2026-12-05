@@ -112,13 +112,15 @@ body {
   text-decoration: underline;
 }
 
-:where(.sn-app)
-  :where(a[href]):not(
-    :where(p, dd, blockquote, h1, h2, h3, h4, h5, h6, label, span) a
-  ) {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 1.5rem;
+@layer base {
+  :where(.sn-app)
+    :where(a[href]):not(
+      :where(p, dd, blockquote, h1, h2, h3, h4, h5, h6, label, span) a
+    ) {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
+  }
 }
 
 :where(.sn-app) :where(:focus-visible) {
