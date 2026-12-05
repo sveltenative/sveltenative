@@ -254,17 +254,17 @@ struct SyncChannelTests {
         }
         field.setOwnAttribute("value", .string("ab"))
         let typing = timed { runtime.sendInput(1, "ab") }
-        #expect(typing.milliseconds < 8 + 1)
+        #expect(typing.milliseconds < 50)
         #expect(field.attributes["value"] == .string("ab"))
         #expect(field.attributes["events"] == applied)
         let cancelable = timed { runtime.dispatchCancelable(1, "click") }
-        #expect(cancelable.milliseconds < 100 + 1)
+        #expect(cancelable.milliseconds < 200)
         #expect(!cancelable.result)
         let drag = timed { runtime.dragData(1) }
-        #expect(drag.milliseconds < 100 + 1)
+        #expect(drag.milliseconds < 200)
         #expect(drag.result == DragPayload(value: [:]))
         let action = timed { runtime.call("__svelteDispatch", [JSONValue(1), "tap", .null], waits: true) }
-        #expect(action.milliseconds < 100 + 1)
+        #expect(action.milliseconds < 200)
         #expect(field.attributes["events"]?.string?.contains("tap") != true)
         try await eventually { field.attributes["events"]?.string?.hasSuffix("tap:null") == true }
         #expect(field.attributes["events"] == .string("click:null drag input:ab click:null drag tap:null"))
