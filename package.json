@@ -24,7 +24,11 @@
     "access": "public"
   },
   "files": [
+    "Frameworks",
+    "Package.swift",
+    "Sources",
     "dist",
+    "scripts/build-hermes.sh",
     "template"
   ],
   "exports": {
@@ -213,7 +217,7 @@
     "elements": "node scripts/elements.ts && oxfmt src/known.ts src/html-data.json",
     "wpt": "node scripts/wpt.ts && oxfmt test/web/wpt.json",
     "encodings": "node scripts/encodings.ts && oxfmt test/web/encodings.json && xcrun swift-format format --in-place Sources/SvelteNative/TextEncodingNames.swift",
-    "template": "xcodegen generate --spec template/ios/project.yml",
+    "template": "scripts/template-project.sh",
     "differential": "vitest run --config vitest.differential.config.ts",
     "test:svelte": "vitest run --config vitest.svelte.config.ts",
     "svelte:expected": "node scripts/svelte-expected.ts && oxfmt test/svelte/expected.json",

@@ -46,6 +46,8 @@ const edited = new Set([
   "vite.config.ts",
   "tsconfig.json",
   "ios/bundle-javascript.sh",
+  "ios/__APP_NAME__.xcodeproj/project.pbxproj",
+  "ios/project.yml",
 ]);
 
 const tools = [
@@ -86,11 +88,7 @@ export default defineAddon({
       return;
     }
     const named = names(cwd, name === "" ? undefined : name);
-    const replace = placeholders({
-      ...named,
-      manager: packageManager(agent),
-      version: manifest.version,
-    });
+    const replace = placeholders({ ...named, manager: packageManager(agent) });
     const write = (file: string, text: string): void => {
       sv.file(`native/${replace(file, "")}`, () => replace(text, file));
     };
@@ -124,6 +122,25 @@ export default defineAddon({
         ),
         'exec "$runner" run build',
         'exec "$runner" run native:build',
+      ),
+    );
+
+    const local = '"../node_modules/@sveltenative/core"';
+    const nested = '"../../node_modules/@sveltenative/core"';
+    write(
+      "ios/__APP_NAME__.xcodeproj/project.pbxproj",
+      edit(
+        source("ios/__APP_NAME__.xcodeproj/project.pbxproj"),
+        local,
+        nested,
+      ).replaceAll(local, () => nested),
+    );
+    write(
+      "ios/project.yml",
+      edit(
+        source("ios/project.yml"),
+        "path: ../node_modules/@sveltenative/core",
+        "path: ../../node_modules/@sveltenative/core",
       ),
     );
 

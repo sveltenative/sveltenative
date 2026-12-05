@@ -518,20 +518,20 @@ jobs:
       - name: Check that the template's Xcode project matches project.yml
         if: matrix.device == 'iPhone'
         run: |
-          xcodegen generate --spec template/ios/project.yml
+          pnpm run template
           git diff --exit-code -- template/ios
 
       - name: Pack the npm packages
         run: |
-          mkdir -p build/template
-          pnpm pack --pack-destination build/template
-          (cd packages/cli && pnpm pack --pack-destination ../../build/template)
+          mkdir -p "$RUNNER_TEMP/template"
+          pnpm pack --pack-destination "$RUNNER_TEMP/template"
+          (cd packages/cli && pnpm pack --pack-destination "$RUNNER_TEMP/template")
 
       - name: Create an app
         run: |
-          tarball="$(ls "$PWD"/build/template/sveltenative-core-[0-9]*.tgz)"
-          cli="$(ls "$PWD"/build/template/sveltenative-cli-*.tgz)"
-          cd build/template
+          tarball="$(ls "$RUNNER_TEMP"/template/sveltenative-core-[0-9]*.tgz)"
+          cli="$(ls "$RUNNER_TEMP"/template/sveltenative-cli-*.tgz)"
+          cd "$RUNNER_TEMP/template"
           npx --yes --package "$tarball" --package "$cli" sveltenative create hello-app
           cd hello-app
           npm pkg set "devDependencies.@sveltenative/core=file:$tarball" "devDependencies.@sveltenative/cli=file:$cli"
@@ -539,7 +539,7 @@ jobs:
 
       - name: Type-check a new route before the first build
         if: matrix.device == 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         run: |
           mkdir -p "src/routes/items/[id]"
           cat > "src/routes/items/[id]/+page.ts" <<'EOF'
@@ -560,27 +560,12 @@ jobs:
 
       - name: Build, check, and lint the app
         if: matrix.device == 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         run: npm run build && npm run check && npm run lint
-
-      - name: Check that the app's Swift package URL resolves
-        working-directory: build/template/hello-app/ios
-        run: |
-          url="$(sed -n 's/.*repositoryURL = "\(.*\)";/\1/p' HelloApp.xcodeproj/project.pbxproj)"
-          git ls-remote --exit-code "$url" refs/heads/main
-
-      - name: Point the app's Xcode project at this commit
-        working-directory: build/template/hello-app/ios
-        run: |
-          sed -i '' \
-            -e 's/XCRemoteSwiftPackageReference/XCLocalSwiftPackageReference/g' \
-            -e 's#repositoryURL = "https://github.com/sveltenative/sveltenative";#relativePath = "../../../..";#' \
-            -e '/requirement = {/,/};/d' \
-            HelloApp.xcodeproj/project.pbxproj
 
       - name: Launch a Release build with sveltenative ios --release
         if: matrix.device == 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         run: |
           npm run ios -- --release
           app=.sveltenative/ios/Build/Products/Release-iphonesimulator/HelloApp.app
@@ -598,30 +583,30 @@ jobs:
 
       - name: Build, install, and launch the app with sveltenative ios
         if: matrix.device == 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         run: npm run ios
 
       - name: Launch the app on the ${{ matrix.device }} and open it from its URL scheme
         if: matrix.device != 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         env:
           DEVICE: ${{ matrix.device }}
         run: |
-          ../../../scripts/ci-simulator.sh wait "$DEVICE" DEVICE_UDID
+          "$GITHUB_WORKSPACE/scripts/ci-simulator.sh" wait "$DEVICE" DEVICE_UDID
           npx sveltenative ios --simulator "$DEVICE_UDID"
           xcrun simctl openurl "$DEVICE_UDID" helloapp://items/2
 
       - name: Check the app with sveltenative doctor
         if: matrix.device == 'iPhone'
-        working-directory: build/template/hello-app
+        working-directory: ${{ runner.temp }}/template/hello-app
         run: npx sveltenative doctor
 
       - name: Create apps with the other layouts and with tests
         if: matrix.device == 'iPhone'
         run: |
-          tarball="$(ls "$PWD"/build/template/sveltenative-core-[0-9]*.tgz)"
-          cli="$(ls "$PWD"/build/template/sveltenative-cli-*.tgz)"
-          cd build/template
+          tarball="$(ls "$RUNNER_TEMP"/template/sveltenative-core-[0-9]*.tgz)"
+          cli="$(ls "$RUNNER_TEMP"/template/sveltenative-cli-*.tgz)"
+          cd "$RUNNER_TEMP/template"
           npx --yes --package "$tarball" --package "$cli" sveltenative create smörgås --layout tabs --tests < /dev/null
           npx --yes --package "$tarball" --package "$cli" sveltenative create 2048-game --layout split --tests
           for app in smörgås 2048-game; do

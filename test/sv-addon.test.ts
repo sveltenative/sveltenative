@@ -76,9 +76,14 @@ describe("the sv add-on", () => {
     expect(read("native/ios/project.yml")).toContain(
       "PRODUCT_BUNDLE_IDENTIFIER: com.example.weatherapp",
     );
-    expect(
-      read("native/ios/WeatherApp.xcodeproj/project.pbxproj"),
-    ).not.toContain("__APP_NAME__");
+    const xcodeproj = read("native/ios/WeatherApp.xcodeproj/project.pbxproj");
+    expect(xcodeproj).not.toContain("__APP_NAME__");
+    expect(xcodeproj).toContain(
+      'relativePath = "../../node_modules/@sveltenative/core";',
+    );
+    expect(read("native/ios/project.yml")).toContain(
+      "path: ../../node_modules/@sveltenative/core",
+    );
     const script = read("native/ios/bundle-javascript.sh");
     expect(script).toContain('cd "$SRCROOT/../.."');
     expect(script).toContain('exec "$runner" run native:build');

@@ -220,13 +220,11 @@ export function placeholders({
   displayName,
   bundleID,
   manager,
-  version,
 }: {
   app: string;
   displayName: string;
   bundleID: string;
   manager: PackageManager;
-  version: string;
 }): (text: string, file: string) => string {
   const { install, frozen, run, setup } = commands(manager);
   const replacements: Array<[string, string]> = [
@@ -237,7 +235,6 @@ export function placeholders({
     ["__INSTALL__", install],
     ["__FROZEN_INSTALL__", frozen],
     ["__RUN__", run],
-    ["99.99.99", version],
   ];
   return (text, file) => {
     const escape = escapes[path.extname(file)] ?? ((value: string) => value);
@@ -275,13 +272,7 @@ export function create(
   const names_ = names(directory, name);
   const { app, displayName, packageName } = names_;
   const bundleID = requestedBundleID ?? names_.bundleID;
-  const replace = placeholders({
-    app,
-    displayName,
-    bundleID,
-    manager,
-    version,
-  });
+  const replace = placeholders({ app, displayName, bundleID, manager });
   const template = path.join(root, "template");
   copy(template, target, replace);
   const override = (from: string, to: string): void => {

@@ -9,7 +9,9 @@ __INSTALL__
 __RUN__ ios
 ```
 
-`__RUN__ ios` builds the app, installs it on a simulator, and opens it. Keep `__RUN__ dev` running while you work, and the simulator reloads when you save a file in `src`.
+`__RUN__ ios` builds the app, installs it on a simulator, and opens it. Keep `__RUN__ dev` running while you work; the simulator reloads when you save a file in `src`.
+
+The Xcode project gets the SvelteNative Swift package from `node_modules/@sveltenative/core`, so install the dependencies before you open the project in Xcode.
 
 ## Scripts
 

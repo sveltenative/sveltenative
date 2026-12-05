@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { DeviceList, Run } from "./ios.ts";
+import { bytecodeFile } from "./hermes.ts";
 import { pickSimulator, project } from "./ios.ts";
 import { protocol, version } from "./protocol.ts";
 import { pluginApi } from "./sync.ts";
@@ -14,14 +14,10 @@ type Options = {
   root: string;
   run: Run;
   node: string;
-  home: string;
   print: (line: string) => void;
 };
 
-type SwiftPackage =
-  | { kind: "version"; version: string; sources: Array<string> }
-  | { kind: "local"; version: string | null; folder: string }
-  | { kind: "pinned"; pin: string; sources: Array<string> };
+type SwiftPackage = { folder: string; version: string | null };
 
 const marks = { ok: "✓", warn: "!", fail: "✗" } as const;
 
@@ -198,131 +194,61 @@ function swiftVersion(folder: string): string | null {
   return /version = "([^"]+)"/.exec(readFileSync(file, "utf8"))?.[1] ?? null;
 }
 
-function checkouts(
-  root: string,
-  home: string,
-  name: string,
-  folder: string,
-): Array<string> {
-  const derived = path.join(
-    home,
-    "Library",
-    "Developer",
-    "Xcode",
-    "DerivedData",
-  );
-  const builds = existsSync(derived)
-    ? readdirSync(derived)
-        .filter((entry) => entry.startsWith(`${name}-`))
-        .map((entry) => path.join(derived, entry))
-    : [];
-  return [path.join(root, ".sveltenative", "ios"), ...builds]
-    .map((build) => path.join(build, "SourcePackages", "checkouts", folder))
-    .filter((checkout) => existsSync(checkout));
+function swiftPackage(xcodeproj: string): SwiftPackage | null {
+  const pbxproj = readFileSync(path.join(xcodeproj, "project.pbxproj"), "utf8");
+  const relative =
+    /isa = XCLocalSwiftPackageReference;[^}]*?relativePath = "?([^";]+)"?;/.exec(
+      pbxproj,
+    )?.[1];
+  if (relative == null) return null;
+  const folder = path.resolve(path.dirname(xcodeproj), relative);
+  return { folder, version: swiftVersion(folder) };
 }
 
-function swiftPackage(
-  xcodeproj: string,
-  root: string,
-  home: string,
-): SwiftPackage | null {
-  const pbxproj = readFileSync(path.join(xcodeproj, "project.pbxproj"), "utf8");
-  for (const [, relative = ""] of pbxproj.matchAll(
-    /isa = XCLocalSwiftPackageReference;[^}]*?relativePath = "?([^";]+)"?;/g,
-  )) {
-    const folder = path.resolve(path.dirname(xcodeproj), relative);
-    if (existsSync(path.join(folder, "Sources", "SvelteNative")))
-      return { kind: "local", version: swiftVersion(folder), folder };
-  }
-  const resolved = path.join(
-    xcodeproj,
-    "project.xcworkspace",
-    "xcshareddata",
-    "swiftpm",
-    "Package.resolved",
-  );
-  if (!existsSync(resolved)) return null;
-  const { pins = [] } = JSON.parse(readFileSync(resolved, "utf8")) as {
-    pins?: Array<{
-      identity?: string;
-      location?: string;
-      state?: { version?: string; branch?: string; revision?: string };
-    }>;
-  };
-  const pin = pins.find(
-    ({ identity, location }) =>
-      identity === "sveltenative" ||
-      location?.includes("github.com/sveltenative/sveltenative") === true,
-  );
-  if (pin == null) return null;
-  const sources = checkouts(
-    root,
-    home,
-    path.basename(xcodeproj, ".xcodeproj"),
-    path.basename(pin.location ?? "sveltenative", ".git"),
-  );
-  if (pin.state?.version != null)
-    return { kind: "version", version: pin.state.version, sources };
-  const what = pin.state?.branch ?? pin.state?.revision?.slice(0, 7) ?? "";
-  return { kind: "pinned", pin: what, sources };
-}
+const pointAtPackage =
+  "point the Xcode project's local package at node_modules/@sveltenative/core, the Swift package that comes with the npm package.";
 
 function swiftCheck(swift: SwiftPackage | null): Check {
   if (swift == null)
     return {
       status: "fail",
       title:
-        "The Xcode project doesn't depend on the SvelteNative package, or Xcode hasn't resolved it yet.",
-      fix: "add https://github.com/sveltenative/sveltenative as a package dependency, or build the app once so Xcode resolves it.",
+        "The Xcode project doesn't depend on the SvelteNative Swift package in node_modules/@sveltenative/core.",
+      fix: "add node_modules/@sveltenative/core to the project with Xcode's Add Package Dependencies, Add Local.",
     };
-  if (swift.kind === "pinned")
+  if (!existsSync(path.join(swift.folder, "Sources", "SvelteNative")))
     return {
-      status: "warn",
-      title: `The Swift package is pinned to ${swift.pin}, not a version, so doctor can't compare it with the npm package.`,
-      fix: `pin the Swift package to version ${version}.`,
+      status: "fail",
+      title: `There's no SvelteNative Swift package at ${swift.folder}.`,
+      fix: "install the app's dependencies. If a workspace installs @sveltenative/core in another node_modules folder, point the Xcode project's local package there.",
     };
-  if (swift.kind === "local")
-    return swift.version === version
-      ? {
-          status: "ok",
-          title: `The Swift package at ${swift.folder} is ${version}, the same as the npm package`,
-        }
-      : {
-          status: "fail",
-          title: `The Swift package at ${swift.folder} is ${swift.version ?? "unknown"}, but the npm package is ${version}.`,
-          fix: "use the same Svelte Native checkout for both, or install the npm package from it.",
-        };
   return swift.version === version
     ? {
         status: "ok",
-        title: `The Swift package resolves to ${version}, the same as the npm package`,
+        title: `The Swift package at ${swift.folder} is ${version}, the same as the npm package`,
       }
     : {
         status: "fail",
-        title: `The Swift package resolves to ${swift.version}, but the npm package is ${version}.`,
-        fix: `run npm install -D @sveltenative/core@${swift.version} to match the Swift package, or update the Swift package to ${version} in Xcode's Package Dependencies (or from: in project.yml).`,
+        title: `The Swift package at ${swift.folder} is ${swift.version ?? "unknown"}, but the npm package is ${version}.`,
+        fix: pointAtPackage,
       };
 }
 
 function protocolCheck(swift: SwiftPackage | null): Check | null {
   if (swift == null) return null;
-  const folders = swift.kind === "local" ? [swift.folder] : swift.sources;
-  const [folder] = folders;
-  if (folder == null) return null;
-  const file = path.join(folder, "Sources", "SvelteNative", "NodeStore.swift");
+  const file = path.join(
+    swift.folder,
+    "Sources",
+    "SvelteNative",
+    "NodeStore.swift",
+  );
   if (!existsSync(file)) return null;
   const found = /protocolVersion = (\d+)/.exec(readFileSync(file, "utf8"))?.[1];
-  const isSameVersion =
-    (swift.kind === "version" || swift.kind === "local") &&
-    swift.version === version;
-  const fix = isSameVersion
-    ? `the Swift and npm packages both say ${version} but come from different commits. Pin the Swift package to the commit the npm package came from, or install a release where both match.`
-    : `update the Swift package to ${version}.`;
   if (found == null)
     return {
       status: "fail",
       title: `The Swift package predates bridge protocol checks, so it can't run a bundle that needs protocol ${String(protocol)}.`,
-      fix,
+      fix: pointAtPackage,
     };
   return Math.trunc(Number(found)) === protocol
     ? {
@@ -332,7 +258,32 @@ function protocolCheck(swift: SwiftPackage | null): Check | null {
     : {
         status: "fail",
         title: `The Swift package speaks bridge protocol ${found}, but the bundle needs protocol ${String(protocol)}.`,
-        fix,
+        fix: pointAtPackage,
+      };
+}
+
+function hermesCheck(
+  swift: SwiftPackage | null,
+  outFile: string | null,
+  root: string,
+): Check | null {
+  if (
+    swift == null ||
+    outFile == null ||
+    !existsSync(bytecodeFile(path.resolve(root, outFile)))
+  )
+    return null;
+  return existsSync(path.join(swift.folder, "Hermes", "hermesvm.xcframework"))
+    ? {
+        status: "ok",
+        title:
+          "The Swift package includes Hermes, which runs the bundle's bytecode",
+      }
+    : {
+        status: "fail",
+        title:
+          "The bundle is Hermes bytecode, but the Swift package has no Hermes, so the app can't run it.",
+        fix: "run npm run build, which adds Hermes to the Swift package, then build the app again. If Xcode has the project open, run File > Packages > Reset Package Caches first.",
       };
 }
 
@@ -425,10 +376,7 @@ function idiomCheck(root: string, xcodeproj: string): Check | null {
   };
 }
 
-async function appChecks(
-  root: string,
-  home: string,
-): Promise<Array<Check | null>> {
+async function appChecks(root: string): Promise<Array<Check | null>> {
   let xcodeproj: string;
   try {
     xcodeproj = project(root);
@@ -448,7 +396,7 @@ async function appChecks(
   } catch {
     outFile = null;
   }
-  const swift = swiftPackage(xcodeproj, root, home);
+  const swift = swiftPackage(xcodeproj);
   return [
     outFile == null
       ? {
@@ -461,6 +409,7 @@ async function appChecks(
     outFile == null ? null : resourcesCheck(xcodeproj, outFile, root),
     swiftCheck(swift),
     protocolCheck(swift),
+    hermesCheck(swift, outFile, root),
     schemeCheck(root, xcodeproj),
     dragTypeCheck(root, xcodeproj),
     idiomCheck(root, xcodeproj),
@@ -476,19 +425,18 @@ function system(): Options {
         stdio: ["ignore", "pipe", "ignore"],
       }),
     node: process.versions.node,
-    home: os.homedir(),
     print: (line) => process.stdout.write(`${line}\n`),
   };
 }
 
 export async function doctor(
-  { root, run, node, home, print }: Options = system(),
+  { root, run, node, print }: Options = system(),
 ): Promise<{ isHealthy: boolean }> {
   const checks = [
     nodeCheck(node),
     xcodeCheck(run),
     simulatorCheck(run),
-    ...(await appChecks(root, home)),
+    ...(await appChecks(root)),
   ];
   let isHealthy = true;
   for (const check of checks) {

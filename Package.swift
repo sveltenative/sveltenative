@@ -2,10 +2,36 @@
 import Foundation
 import PackageDescription
 
-let hermesFramework = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Hermes/hermesvm.xcframework")
-let usesHermes =
-    FileManager.default.fileExists(atPath: hermesFramework.path(percentEncoded: false))
-    || ProcessInfo.processInfo.environment["SVELTE_NATIVE_HERMES"] == "1"
+func ships(_ path: String) -> Bool {
+    FileManager.default.fileExists(
+        atPath: URL(filePath: #filePath).deletingLastPathComponent().appending(path: path).path(percentEncoded: false))
+}
+
+let usesHermes = ships("Hermes/hermesvm.xcframework") || ProcessInfo.processInfo.environment["SVELTE_NATIVE_HERMES"] == "1"
+
+let testTargets: Array<Target> = [
+    .testTarget(
+        name: "SvelteNativeTests",
+        dependencies: ["SvelteNative"],
+        resources: [.copy("Fixtures"), .process("Shaders")],
+        swiftSettings: [.defaultIsolation(MainActor.self)]
+    ),
+    .testTarget(
+        name: "SvelteNativeChartsTests",
+        dependencies: ["SvelteNativeCharts", "SvelteNative"],
+        swiftSettings: [.defaultIsolation(MainActor.self)]
+    ),
+    .testTarget(
+        name: "SvelteNativeMapsTests",
+        dependencies: ["SvelteNativeMaps", "SvelteNative"],
+        swiftSettings: [.defaultIsolation(MainActor.self)]
+    ),
+    .testTarget(
+        name: "SvelteNativeNotificationsTests",
+        dependencies: ["SvelteNativeNotifications", "SvelteNative"],
+        swiftSettings: [.defaultIsolation(MainActor.self)]
+    ),
+]
 
 let hermesTargets: Array<Target> = [
     .binaryTarget(name: "hermesvm", path: "Hermes/hermesvm.xcframework"),
@@ -22,7 +48,7 @@ let package = Package(
         .library(name: "SvelteNativeMaps", targets: ["SvelteNativeMaps"]),
         .library(name: "SvelteNativeNotifications", targets: ["SvelteNativeNotifications"]),
     ],
-    targets: (usesHermes ? hermesTargets : []) + [
+    targets: (usesHermes ? hermesTargets : []) + (ships("Tests") ? testTargets : []) + [
         .binaryTarget(name: "SvelteNativeLayout", path: "Frameworks/SvelteNativeLayout.xcframework"),
         .target(
             name: "SvelteNative",
@@ -43,27 +69,6 @@ let package = Package(
         .target(
             name: "SvelteNativeNotifications",
             dependencies: ["SvelteNative"],
-            swiftSettings: [.defaultIsolation(MainActor.self)]
-        ),
-        .testTarget(
-            name: "SvelteNativeTests",
-            dependencies: ["SvelteNative"],
-            resources: [.copy("Fixtures"), .process("Shaders")],
-            swiftSettings: [.defaultIsolation(MainActor.self)]
-        ),
-        .testTarget(
-            name: "SvelteNativeChartsTests",
-            dependencies: ["SvelteNativeCharts", "SvelteNative"],
-            swiftSettings: [.defaultIsolation(MainActor.self)]
-        ),
-        .testTarget(
-            name: "SvelteNativeMapsTests",
-            dependencies: ["SvelteNativeMaps", "SvelteNative"],
-            swiftSettings: [.defaultIsolation(MainActor.self)]
-        ),
-        .testTarget(
-            name: "SvelteNativeNotificationsTests",
-            dependencies: ["SvelteNativeNotifications", "SvelteNative"],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
     ],

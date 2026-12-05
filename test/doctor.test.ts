@@ -21,30 +21,19 @@ const devices: DeviceList = {
 const pbxproj = `
 		10 /* JavaScript in Resources */ = {isa = PBXBuildFile; fileRef = 11 /* JavaScript */; };
 		11 /* JavaScript */ = {isa = PBXFileReference; lastKnownFileType = folder; name = JavaScript; path = HelloApp/JavaScript; sourceTree = SOURCE_ROOT; };
-		22 /* SvelteNative */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/sveltenative/sveltenative"; };
+		22 /* XCLocalSwiftPackageReference "../node_modules/@sveltenative/core" */ = {isa = XCLocalSwiftPackageReference; relativePath = "../node_modules/@sveltenative/core"; };
 `;
 
-function resolved(pin: Record<string, string>): string {
-  return JSON.stringify({
-    pins: [
-      {
-        identity: "swift-collections",
-        location: "https://github.com/apple/swift-collections",
-        state: { version: "1.0.0" },
-      },
-      {
-        identity: "sveltenative",
-        location: "https://github.com/sveltenative/sveltenative",
-        state: pin,
-      },
-    ],
-    version: 3,
-  });
+function packageFolder(root: string): string {
+  return path.join(root, "node_modules", "@sveltenative", "core");
 }
 
 function app({
   bundle = `globalThis.__svelteBundle={version:jg,protocol:${String(protocol)}};var a=1,jg=\`${version}\`,Mg=2;`,
-  pin = { version, revision: "abc" },
+  swift = {
+    version,
+    store: `nonisolated static let protocolVersion = ${String(protocol)}`,
+  },
   project = pbxproj,
   router = false,
   scheme = false,
@@ -52,7 +41,7 @@ function app({
   dragType = false,
 }: {
   bundle?: string | null;
-  pin?: Record<string, string> | null;
+  swift?: { version: string; store: string } | null;
   project?: string;
   router?: boolean;
   scheme?: boolean;
@@ -85,21 +74,20 @@ function app({
       path.join(root, "ios", "HelloApp", "JavaScript", "app.js"),
       bundle,
     );
-  const swiftpm = path.join(
-    root,
-    "ios",
-    "HelloApp.xcodeproj",
-    "project.xcworkspace",
-    "xcshareddata",
-    "swiftpm",
-  );
-  mkdirSync(swiftpm, { recursive: true });
+  mkdirSync(path.join(root, "ios", "HelloApp.xcodeproj"));
   writeFileSync(
     path.join(root, "ios", "HelloApp.xcodeproj", "project.pbxproj"),
     project,
   );
-  if (pin != null)
-    writeFileSync(path.join(swiftpm, "Package.resolved"), resolved(pin));
+  if (swift != null) {
+    const sources = path.join(packageFolder(root), "Sources", "SvelteNative");
+    mkdirSync(sources, { recursive: true });
+    writeFileSync(
+      path.join(sources, "Version.swift"),
+      `public nonisolated static let version = "${swift.version}"`,
+    );
+    writeFileSync(path.join(sources, "NodeStore.swift"), swift.store);
+  }
   writeFileSync(
     path.join(root, "ios", "HelloApp", "Info.plist"),
     [
@@ -144,7 +132,6 @@ async function report(
     root,
     run: options.run ?? machine(),
     node: options.node ?? "24.1.0",
-    home: root,
     print: (line: string) => {
       lines.push(line);
     },
@@ -154,28 +141,39 @@ async function report(
 
 describe("sveltenative doctor", () => {
   it("passes a healthy app and prints one line per check", async () => {
-    const { isHealthy, lines } = await report(app());
+    const root = app();
+    const { isHealthy, lines } = await report(root);
     expect(lines).toEqual([
       "✓ Node 24.1.0",
       "✓ Xcode 27.2",
       "✓ A simulator to run on: iPhone 18 Pro",
       `✓ The bundle at ios/HelloApp/JavaScript/app.js, built with @sveltenative/core ${version} (protocol ${String(protocol)})`,
       "✓ The bundle's folder is in the app's resources",
-      `✓ The Swift package resolves to ${version}, the same as the npm package`,
+      `✓ The Swift package at ${packageFolder(root)} is ${version}, the same as the npm package`,
+      `✓ The Swift package speaks bridge protocol ${String(protocol)}, like the bundle`,
     ]);
     expect(isHealthy).toBe(true);
   }, 60_000);
 
-  it("names the version mismatch and the npm version a broken app needs", async () => {
-    const { isHealthy, lines } = await report(
-      app({ pin: { version: "0.1.0", revision: "abc" } }),
-    );
+  it("names a Swift package that doesn't match the npm package", async () => {
+    const root = app({
+      swift: { version: "0.1.0", store: "final class NodeStore {}" },
+    });
+    const { isHealthy, lines } = await report(root);
     expect(isHealthy).toBe(false);
     expect(lines).toContain(
-      `✗ The Swift package resolves to 0.1.0, but the npm package is ${version}.`,
+      `✗ The Swift package at ${packageFolder(root)} is 0.1.0, but the npm package is ${version}.`,
     );
     expect(lines).toContain(
-      `  Fix: run npm install -D @sveltenative/core@0.1.0 to match the Swift package, or update the Swift package to ${version} in Xcode's Package Dependencies (or from: in project.yml).`,
+      `✗ The Swift package predates bridge protocol checks, so it can't run a bundle that needs protocol ${String(protocol)}.`,
+    );
+    expect(lines.at(-1)).toBe(
+      "  Fix: point the Xcode project's local package at node_modules/@sveltenative/core, the Swift package that comes with the npm package.",
+    );
+    const missing = app({ swift: null });
+    const unresolved = await report(missing);
+    expect(unresolved.lines).toContain(
+      `✗ There's no SvelteNative Swift package at ${packageFolder(missing)}.`,
     );
   }, 60_000);
 
@@ -202,12 +200,12 @@ describe("sveltenative doctor", () => {
     expect(file.lines).toContain(
       "✓ The bundle's folder is in the app's resources",
     );
-    const outside = await report(app({ project: "", pin: null }));
+    const outside = await report(app({ project: "" }));
     expect(outside.lines).toContain(
       "✗ The Xcode project doesn't include the bundle's folder, ios/HelloApp/JavaScript, so the app can't load app.js.",
     );
     expect(outside.lines).toContain(
-      "✗ The Xcode project doesn't depend on the SvelteNative package, or Xcode hasn't resolved it yet.",
+      "✗ The Xcode project doesn't depend on the SvelteNative Swift package in node_modules/@sveltenative/core.",
     );
   }, 60_000);
 
@@ -227,69 +225,35 @@ describe("sveltenative doctor", () => {
     ]);
   }, 60_000);
 
-  it("compares the bridge protocol of a local or checked-out Swift package", async () => {
+  it("compares the bridge protocol of the Swift package", async () => {
     const root = app({
-      project: `${pbxproj}\t\t33 /* local */ = {isa = XCLocalSwiftPackageReference; relativePath = ../swift; };\n`,
+      swift: { version, store: "nonisolated static let protocolVersion = 3" },
     });
-    const sources = path.join(root, "swift", "Sources", "SvelteNative");
-    mkdirSync(sources, { recursive: true });
-    writeFileSync(
-      path.join(sources, "Version.swift"),
-      `public nonisolated static let version = "${version}"`,
-    );
-    writeFileSync(
-      path.join(sources, "NodeStore.swift"),
-      "nonisolated static let protocolVersion = 3",
-    );
-    const local = await report(root);
-    expect(local.lines).toContain(
-      `✓ The Swift package at ${path.join(root, "swift")} is ${version}, the same as the npm package`,
-    );
-    expect(local.lines).toContain(
+    const { lines } = await report(root);
+    expect(lines).toContain(
       `✗ The Swift package speaks bridge protocol 3, but the bundle needs protocol ${String(protocol)}.`,
     );
-    const tagged = app({ pin: { version: "0.1.0", revision: "abc" } });
-    const checkout = path.join(
-      tagged,
-      ".sveltenative",
-      "ios",
-      "SourcePackages",
-      "checkouts",
-      "sveltenative",
-      "Sources",
-      "SvelteNative",
-    );
-    mkdirSync(checkout, { recursive: true });
+  }, 60_000);
+
+  it("checks that the Swift package has Hermes when the bundle is bytecode", async () => {
+    const root = app();
     writeFileSync(
-      path.join(checkout, "NodeStore.swift"),
-      "final class NodeStore {}",
+      path.join(root, "ios", "HelloApp", "JavaScript", "app.hbc"),
+      "",
     );
-    const old = await report(tagged);
-    expect(old.lines).toContain(
-      `✗ The Swift package predates bridge protocol checks, so it can't run a bundle that needs protocol ${String(protocol)}.`,
+    const without = await report(root);
+    expect(without.isHealthy).toBe(false);
+    expect(without.lines).toContain(
+      "✗ The bundle is Hermes bytecode, but the Swift package has no Hermes, so the app can't run it.",
     );
-    expect(old.lines).toContain(
-      `  Fix: update the Swift package to ${version}.`,
+    mkdirSync(
+      path.join(packageFolder(root), "Hermes", "hermesvm.xcframework"),
+      { recursive: true },
     );
-    const same = app();
-    const sameCheckout = path.join(
-      same,
-      ".sveltenative",
-      "ios",
-      "SourcePackages",
-      "checkouts",
-      "sveltenative",
-      "Sources",
-      "SvelteNative",
-    );
-    mkdirSync(sameCheckout, { recursive: true });
-    writeFileSync(
-      path.join(sameCheckout, "NodeStore.swift"),
-      "final class NodeStore {}",
-    );
-    const sameReport = await report(same);
-    expect(sameReport.lines.at(-1)).toBe(
-      `  Fix: the Swift and npm packages both say ${version} but come from different commits. Pin the Swift package to the commit the npm package came from, or install a release where both match.`,
+    const found = await report(root);
+    expect(found.isHealthy).toBe(true);
+    expect(found.lines.at(-1)).toBe(
+      "✓ The Swift package includes Hermes, which runs the bundle's bytecode",
     );
   }, 60_000);
 

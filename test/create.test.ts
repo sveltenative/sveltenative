@@ -206,10 +206,13 @@ describe("the app template", () => {
     );
     expect(plist).toContain("<string>com.example.weatherapp</string>");
     const project = read(directory, "ios/WeatherApp.xcodeproj/project.pbxproj");
+    expect(project).toContain(
+      'relativePath = "../node_modules/@sveltenative/core";',
+    );
+    expect(project).not.toContain("repositoryURL");
     const { version } = JSON.parse(readFileSync("package.json", "utf8")) as {
       version: string;
     };
-    expect(project).toContain(`minimumVersion = ${version};`);
     expect(project).toContain(
       "PRODUCT_BUNDLE_IDENTIFIER = com.example.weatherapp;",
     );

@@ -1,7 +1,7 @@
 import type { Plugin } from "vite";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { execFile, execFileSync } from "node:child_process";
-import { renameSync } from "node:fs";
+import { existsSync, renameSync, utimesSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -47,6 +47,27 @@ function hermesc(root: string): string {
   }
   const name = process.platform === "win32" ? "hermesc.exe" : "hermesc";
   return path.join(path.dirname(entry), "hermesc", folder, name);
+}
+
+const packageRoot = path.resolve(import.meta.dirname, "..");
+
+export function assembleHermes(): void {
+  if (
+    process.platform !== "darwin" ||
+    existsSync(path.join(packageRoot, ".git"))
+  )
+    return;
+  const isNew = !existsSync(
+    path.join(packageRoot, "Hermes", "hermesvm.xcframework"),
+  );
+  execFileSync(
+    "/bin/sh",
+    [path.join(packageRoot, "scripts", "build-hermes.sh")],
+    { stdio: ["ignore", "ignore", "inherit"] },
+  );
+  if (!isNew) return;
+  const now = new Date();
+  utimesSync(path.join(packageRoot, "Package.swift"), now, now);
 }
 
 export function compileBytecode(root: string, bundle: string): void {

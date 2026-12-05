@@ -16,6 +16,7 @@ import type { IconsOptions } from "./icons/types.ts";
 import type { Platform } from "./platform.ts";
 import type { PrerenderOptions } from "./prerender.ts";
 import {
+  assembleHermes,
   asyncGeneratorLowering,
   bytecodeFile,
   compileBytecode,
@@ -335,6 +336,7 @@ export function svelteNative({
         );
       }
       entryId = realpathSync(path.resolve(root, entry));
+      if (hermes && !isTest) assembleHermes();
       const { command, plugins } = this.environment.config;
       if (
         command === "build" &&
