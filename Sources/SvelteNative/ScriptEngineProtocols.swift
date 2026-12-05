@@ -89,10 +89,6 @@ nonisolated protocol ScriptContext: AnyObject {
 typealias ScriptFunction = (any ScriptContext, Array<any ScriptValue>) -> any ScriptValue
 
 nonisolated extension ScriptContext {
-    func evaluateScript(_ source: String) -> (any ScriptValue)? {
-        evaluate(.source(source), url: nil)
-    }
-
     func json(_ value: JSONValue) -> any ScriptValue {
         let text = (try? BridgeJSON.encoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return json(text)

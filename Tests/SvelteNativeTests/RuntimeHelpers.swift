@@ -4,6 +4,12 @@ import Testing
 
 @testable import SvelteNative
 
+nonisolated extension ScriptContext {
+    func evaluateScript(_ source: String) -> (any ScriptValue)? {
+        evaluate(.source(source), url: nil)
+    }
+}
+
 extension SvelteRuntime {
     func settle() {
         for _ in 0..<10 {
