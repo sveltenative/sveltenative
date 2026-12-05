@@ -81,9 +81,9 @@
 </div>
 <div class="relative mt-2">
   <div class="flex items-center w-fit gap-4">
-    <circleshape fill="orange" width={64} height={64} />
-    <circleshape fill="teal" width={64} height={64} />
-    <circleshape fill="purple" width={64} height={64} />
+    <div class="size-16 rounded-full" background="orange"></div>
+    <div class="size-16 rounded-full" background="teal"></div>
+    <div class="size-16 rounded-full" background="purple"></div>
   </div>
   <p
     class="absolute inset-x-0 top-4 mx-auto w-fit rounded-xl bg-white/30 px-4 py-2 backdrop-blur-md"

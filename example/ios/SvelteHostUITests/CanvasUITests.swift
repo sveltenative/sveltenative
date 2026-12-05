@@ -2,7 +2,7 @@ import XCTest
 
 final class CanvasUITests: UITestCase {
     func testDrawsFiveHundredCirclesOnOneCanvas() throws {
-        launch(["-resetStorage", "-catalog", "canvasview"])
+        launch(["-resetStorage", "-catalog", "svg"])
         let canvas = app.images["A sunflower made of 500 dots"]
         waitFor(canvas)
         XCTAssertEqual(canvas.frame.height, 260, accuracy: 1)

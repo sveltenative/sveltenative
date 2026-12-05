@@ -1,4 +1,5 @@
 export const COLUMN = "sn:column";
 export const ROW = "sn:row";
+export const SHAPE = "sn:shape";
 
-export const loweredStacks: ReadonlySet<string> = new Set([COLUMN, ROW]);
+export const loweredNames: ReadonlySet<string> = new Set([COLUMN, ROW, SHAPE]);

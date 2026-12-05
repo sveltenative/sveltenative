@@ -5,11 +5,11 @@
 </script>
 
 <div class="relative size-full">
-  <rectangle
+  <div
     class="absolute inset-0 -z-10"
-    fill="secondarySystemBackground"
+    background="secondarySystemBackground"
     ios:ignores-safe-area
-  />
+  ></div>
   <div class="overflow-y-auto">
     <div class="flex flex-col items-center gap-3 w-full px-5 py-3">
       <p
@@ -60,7 +60,10 @@
       >
         Flexible frame
       </p>
-      <roundedrectangle class="aspect-video w-full max-w-50" fill="indigo" />
+      <div
+        class="aspect-video w-full max-w-50 rounded-lg"
+        background="indigo"
+      ></div>
       <div
         class="overflow-x-auto self-stretch"
         snap="view"
@@ -70,31 +73,26 @@
       >
         <div class="flex items-center gap-3 w-fit">
           {#each pages as color (color)}
-            <roundedrectangle
-              fill={color}
-              height={80}
-              cornerradius={16}
+            <div
+              class="h-20 rounded-2xl"
+              background={color}
               ios:container-relative-frame={{ fraction: 0.8 }}
-            />
+            ></div>
           {/each}
         </div>
       </div>
       <div class="grid place-items-center self-stretch">
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="red"
-          width={60}
-          height={60}
+        <div
+          class="col-start-1 row-start-1 size-15 rounded-full"
+          background="red"
           offset={{ x: -15 }}
           zindex={1}
-        />
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="blue"
-          width={60}
-          height={60}
+        ></div>
+        <div
+          class="col-start-1 row-start-1 size-15 rounded-full"
+          background="blue"
           offset={{ x: 15 }}
-        />
+        ></div>
       </div>
       <div class="relative self-stretch">
         <div class="flex items-center gap-2 w-fit">

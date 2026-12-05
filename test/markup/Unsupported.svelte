@@ -7,3 +7,4 @@
 <svg><path d="M0 0" fill="chartreuse-ish" /></svg>
 <sn:column spacing={8}><p>Lowered</p></sn:column>
 <sn:row spacing={8}><p>Lowered</p></sn:row>
+<sn:shape class="size-4 bg-red-500"></sn:shape>

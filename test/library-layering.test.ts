@@ -12,7 +12,6 @@ import { encodeLayout } from "../src/tailwind/layout-encoding.ts";
 import {
   byTestId,
   dispatch,
-  find,
   findAll,
   mountComponent,
   reset,
@@ -89,7 +88,9 @@ describe("the library's layers, built without the tailwind() plugin", () => {
     dispatch(byTestId("open"), "click");
     flushSync();
     await settle();
-    const scrim = find("rectangle");
+    const scrim = findAll("div").find((node) =>
+      node.attributes.has("background"),
+    );
     expect(layout(scrim?.parent)).toEqual(box(cover));
     expect(layout(scrim)).toEqual(box(cover));
     expect(layout(byTestId("first")?.parent)).toEqual(

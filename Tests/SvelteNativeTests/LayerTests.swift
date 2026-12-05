@@ -67,11 +67,11 @@ final class LayerTests {
     }
 
     @Test func layersAStackBehindAndInFrontOfItsContent() throws {
-        let content = element("rectangle", ["fill": .string("#00ff00"), "width": .number(20), "height": .number(20)])
+        let content = element("sn:shape", ["background": .string("#00ff00"), "width": .number(20), "height": .number(20)])
         let behind = box("#ff0000", insetZero, z: -10)
         let badge = box("#0000ff", [2, 2, 19, 1, 8, 20, 1, 8, 37, 1, 0, 40, 1, 0])
         let stack = element("sn:column", ["width": .number(40), "height": .number(40)], [behind, content, badge])
-        #expect(stack.renderedChildren.map(\.name) == ["rectangle"])
+        #expect(stack.renderedChildren.map(\.name) == ["sn:shape"])
         #expect(stack.modifiers.contains(.layers))
         let pixels = try pixels(of: stack)
         #expect(color(pixels.pixel(20, 20)) == "green")
@@ -82,11 +82,11 @@ final class LayerTests {
 
     @Test func laysOutAgainstAnAnchorThatAnotherElementNames() throws {
         let anchor = element(
-            "rectangle", ["fill": .string("#00ff00"), "width": .number(10), "height": .number(10), "anchorname": .string("a")])
+            "sn:shape", ["background": .string("#00ff00"), "width": .number(10), "height": .number(10), "anchorname": .string("a")])
         let badge = box("#ff0000", [2, 2, 37, 1, 0, 38, 1, 0, 39, 1, 0, 40, 1, 0, 19, 1, 6, 20, 1, 6])
         badge.setOwnAttribute("positionanchor", .string("a"))
         let parent = element("div", ["boxstyle": [2, 1, 19, 1, 40, 20, 1, 40, 29, 1, 20, 30, 1, 20]], [anchor, badge])
-        #expect(parent.renderedChildren.map(\.name) == ["rectangle"])
+        #expect(parent.renderedChildren.map(\.name) == ["sn:shape"])
         let pixels = try pixels(of: parent)
         #expect(color(pixels.pixel(22, 22)) == "red")
         #expect(color(pixels.pixel(28, 28)) == "green")
@@ -113,7 +113,7 @@ final class LayerTests {
             ["linear": [["color": "#000000", "location": 0.5], ["color": "#00000000", "location": 1]], "angle": 180]
         ]
         let rect = element(
-            "rectangle", ["fill": .string("#ff0000"), "width": .number(40), "height": .number(40), "mask": mask])
+            "sn:shape", ["background": .string("#ff0000"), "width": .number(40), "height": .number(40), "mask": mask])
         let pixels = try pixels(of: rect)
         #expect(color(pixels.pixel(20, 10)) == "red")
         #expect(color(pixels.pixel(20, 39)) == "white")

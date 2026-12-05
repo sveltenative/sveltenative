@@ -10,8 +10,8 @@ struct MeshGradientTests {
     }
 
     private func pixels(_ fill: JSONValue, at points: Array<(Int, Int)>) throws -> Array<Array<Int>> {
-        let node = Node(id: 1, kind: .element, name: "rectangle", text: "")
-        node.setOwnAttributes(["fill": fill, "width": .number(40), "height": .number(40)])
+        let node = Node(id: 1, kind: .element, name: "sn:shape", text: "")
+        node.setOwnAttributes(["background": fill, "width": .number(40), "height": .number(40)])
         let renderer = ImageRenderer(content: AnyView(NodeShape.view(of: node)).background(.black))
         renderer.scale = 1
         let pixels = try Pixels(renderer)

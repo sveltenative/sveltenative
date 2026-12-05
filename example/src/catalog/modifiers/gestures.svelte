@@ -51,16 +51,13 @@
       >
         Tap under the cover
       </p>
-      <rectangle
-        class="col-start-1 row-start-1"
-        fill="red"
-        width={180}
-        height={44}
-        radius={8}
+      <div
+        class="col-start-1 row-start-1 w-45 h-11 rounded-lg"
+        background="red"
         opacity={0.3}
         hittestable={false}
         onclick={() => (last = "Cover")}
-      />
+      ></div>
     </div>
     <p
       padding
@@ -115,7 +112,7 @@
         drag = { x: 0, y: 0 };
       }}
     >
-      <circleshape fill="blue" width={48} height={48} offset={drag} />
+      <div class="size-12 rounded-full" background="blue" offset={drag}></div>
     </div>
     <div
       class="flex flex-col items-center justify-center gap-0.5 w-fit"
@@ -186,14 +183,13 @@
       width={240}
       height={80}
     >
-      <circleshape
+      <div
+        class="size-10 rounded-full"
         {@attach knob}
         ios:drag-distance={0}
-        fill="orange"
-        width={40}
-        height={40}
+        background="orange"
         offset={knob.translation}
-      />
+      ></div>
     </div>
     <div
       class="flex flex-col items-center justify-center gap-0.5"
@@ -212,13 +208,12 @@
         angle = 0;
       }}
     >
-      <roundedrectangle
-        fill="green"
-        width={80}
-        height={80}
+      <div
+        class="size-20 rounded-lg"
+        background="green"
         scale={zoom}
         rotation={angle}
-      />
+      ></div>
     </div>
     <div class="overflow-x-auto self-stretch" height={56} indicators={false}>
       <div class="flex items-center gap-2 w-fit p-4">

@@ -100,10 +100,10 @@ describe("transitions and animations", () => {
   it("rejects transitions and animations that have no native equivalent", () => {
     expect(
       rejects(
-        '<script>import { draw } from "svelte/transition";</script><pathshape transition:draw />',
+        '<script>import { draw } from "svelte/transition";</script><svg transition:draw></svg>',
       ),
     ).toBe(
-      "A.svelte:1:70: transition:draw has no native equivalent, and Svelte's own version reads getComputedStyle, which native apps don't have. Use fade, fly, scale, slide, or blur from svelte/transition, a transition function of your own, or the transition attribute, which takes opacity, scale, slide, blur, move, and push.",
+      "A.svelte:1:64: transition:draw has no native equivalent, and Svelte's own version reads getComputedStyle, which native apps don't have. Use fade, fly, scale, slide, or blur from svelte/transition, a transition function of your own, or the transition attribute, which takes opacity, scale, slide, blur, move, and push.",
     );
     expect(
       rejects(

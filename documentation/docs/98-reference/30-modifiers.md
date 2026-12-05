@@ -80,7 +80,7 @@ Every element takes these attributes, except the few whose entries say they don'
 | `blur`                   | `number`                                                                         | Blurs the element by this radius in points.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `mask`                   | `Array<MaskLayer>`                                                               | Masks the element with gradients, as CSS `mask-image` does with Tailwind's `mask-*` classes: where the mask is transparent, the element is hidden. Several layers intersect.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `radius`                 | `number`                                                                         | Rounds the corners of the element to this radius in points.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `cornerstyle`            | `"continuous" \| "circular"`                                                     | The style of the corners that `radius` rounds, and of the corners of `roundedrectangle`, `unevenroundedrectangle`, and `capsule`: `"continuous"` (the default, Apple's smooth squircle curve) or `"circular"` (quarter-circle arcs).                                                                                                                                                                                                                                                                                                                                                                                              |
+| `cornerstyle`            | `"continuous" \| "circular"`                                                     | The style of the corners that `radius` rounds: `"continuous"` (the default, Apple's smooth squircle curve) or `"circular"` (quarter-circle arcs).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `ios:control-size`       | `"mini" \| "small" \| "regular" \| "large" \| "extraLarge"`                      | The size of the controls inside the element: `mini`, `small`, `regular`, `large`, or `extraLarge`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ```svelte
@@ -183,102 +183,88 @@ Every element takes these attributes, except the few whose entries say they don'
     </div>
     <div class="flex items-start gap-3 w-fit" testid="filter-swatches">
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
-        />
+        ></div>
         <p font="caption2">Original</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           grayscale
-        />
+        ></div>
         <p font="caption2">Grayscale</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           saturation={1.8}
-        />
+        ></div>
         <p font="caption2">Saturated</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           contrast={0.5}
-        />
+        ></div>
         <p font="caption2">Low contrast</p>
       </div>
     </div>
     <div class="flex items-start gap-3 w-fit" testid="filter-swatches">
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           huerotation={120}
-        />
+        ></div>
         <p font="caption2">Hue +120°</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           colorinvert
-        />
+        ></div>
         <p font="caption2">Inverted</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           ios:luminance-to-alpha
-        />
+        ></div>
         <p font="caption2">Luminance</p>
       </div>
     </div>
@@ -289,17 +275,16 @@ Every element takes these attributes, except the few whose entries say they don'
       hovered={{ "ios:lighten": 0.125 }}
     >
       <p>Lightened on hover</p>
-      <rectangle
-        class="flex-1 self-stretch"
-        fill="clear"
-        radius={12}
+      <div
+        class="flex-1 self-stretch rounded-xl"
+        background="clear"
         boxshadow={{
           inset: true,
           y: 2,
           blur: 6,
           color: "light-dark(#00000026, #00000080)",
         }}
-      />
+      ></div>
     </div>
     <p
       padding
@@ -313,10 +298,9 @@ Every element takes these attributes, except the few whose entries say they don'
       Two-layer box shadow
     </p>
     <p ring={{ width: 2, color: "orange" }} radius={8} padding={8}>Ringed</p>
-    <rectangle
-      fill="indigo"
-      width={160}
-      height={40}
+    <div
+      class="w-40 h-10"
+      background="indigo"
       mask={[
         {
           linear: [
@@ -326,7 +310,7 @@ Every element takes these attributes, except the few whose entries say they don'
           angle: 90,
         },
       ]}
-    />
+    ></div>
     <div
       class="grid place-items-center"
       ios:drawing-group
@@ -334,14 +318,12 @@ Every element takes these attributes, except the few whose entries say they don'
       height={60}
     >
       {#each Array.from({ length: 24 }, (_, index) => index) as index (index)}
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="purple"
+        <div
+          class="col-start-1 row-start-1 size-[30px] rounded-full"
+          background="purple"
           opacity={0.15}
-          width={30}
-          height={30}
           offset={{ x: index * 5 - 58, y: Math.sin(index / 3) * 14 }}
-        />
+        ></div>
       {/each}
     </div>
     <div class="flex items-center gap-3 w-fit">
@@ -354,7 +336,7 @@ Every element takes these attributes, except the few whose entries say they don'
         color="black"
         testid="clipped-group"
       >
-        <rectangle width={40} height={40} fill="red" offset={{ x: 30, y: 0 }} />
+        <div class="size-10" background="red" offset={{ x: 30, y: 0 }}></div>
       </div>
       <p font="footnote" color="secondary">
         A drawing group cuts off what's outside its frame
@@ -408,11 +390,11 @@ Every element takes these attributes, except the few whose entries say they don'
 </script>
 
 <div class="relative size-full">
-  <rectangle
+  <div
     class="absolute inset-0 -z-10"
-    fill="secondarySystemBackground"
+    background="secondarySystemBackground"
     ios:ignores-safe-area
-  />
+  ></div>
   <div class="overflow-y-auto">
     <div class="flex flex-col items-center gap-3 w-full px-5 py-3">
       <p
@@ -463,7 +445,10 @@ Every element takes these attributes, except the few whose entries say they don'
       >
         Flexible frame
       </p>
-      <roundedrectangle class="aspect-video w-full max-w-50" fill="indigo" />
+      <div
+        class="aspect-video w-full max-w-50 rounded-lg"
+        background="indigo"
+      ></div>
       <div
         class="overflow-x-auto self-stretch"
         snap="view"
@@ -473,31 +458,26 @@ Every element takes these attributes, except the few whose entries say they don'
       >
         <div class="flex items-center gap-3 w-fit">
           {#each pages as color (color)}
-            <roundedrectangle
-              fill={color}
-              height={80}
-              cornerradius={16}
+            <div
+              class="h-20 rounded-2xl"
+              background={color}
               ios:container-relative-frame={{ fraction: 0.8 }}
-            />
+            ></div>
           {/each}
         </div>
       </div>
       <div class="grid place-items-center self-stretch">
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="red"
-          width={60}
-          height={60}
+        <div
+          class="col-start-1 row-start-1 size-15 rounded-full"
+          background="red"
           offset={{ x: -15 }}
           zindex={1}
-        />
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="blue"
-          width={60}
-          height={60}
+        ></div>
+        <div
+          class="col-start-1 row-start-1 size-15 rounded-full"
+          background="blue"
           offset={{ x: 15 }}
-        />
+        ></div>
       </div>
       <div class="relative self-stretch">
         <div class="flex items-center gap-2 w-fit">
@@ -585,21 +565,19 @@ Every element takes these attributes, except the few whose entries say they don'
 <div class="overflow-y-auto">
   <div class="flex flex-col items-center gap-8 w-full p-4">
     <div class="flex items-center gap-8 w-fit">
-      <roundedrectangle fill="orange" width={60} height={60} rotation={30} />
-      <roundedrectangle
-        fill="pink"
-        width={60}
-        height={60}
+      <div class="size-15 rounded-lg" background="orange" rotation={30}></div>
+      <div
+        class="size-15 rounded-lg"
+        background="pink"
         rotation={-15}
         rotationanchor="bottomLeading"
-      />
-      <roundedrectangle
-        fill="purple"
-        width={60}
-        height={60}
+      ></div>
+      <div
+        class="size-15 rounded-lg"
+        background="purple"
         scale={{ x: 1.2, y: 0.8 }}
         scaleanchor="bottom"
-      />
+      ></div>
     </div>
     <div
       class="relative"
@@ -608,20 +586,16 @@ Every element takes these attributes, except the few whose entries say they don'
       background="quaternarySystemFill"
       radius={12}
     >
-      <circleshape
-        class="absolute"
-        fill="teal"
-        width={24}
-        height={24}
+      <div
+        class="absolute size-6 rounded-full"
+        background="teal"
         position={{ x: 40, y: 40 }}
-      />
-      <circleshape
-        class="absolute inset-0 m-auto"
-        fill="teal"
-        width={24}
-        height={24}
+      ></div>
+      <div
+        class="absolute inset-0 m-auto size-6 rounded-full"
+        background="teal"
         offset={{ x: 40 }}
-      />
+      ></div>
     </div>
     <img
       src="asset:Logo"
@@ -641,7 +615,11 @@ Every element takes these attributes, except the few whose entries say they don'
           testid="unclipped-box"
           aria-label="Circle that overflows its box"
         >
-          <circleshape fill="orange" width={50} height={50} scale={2} />
+          <div
+            class="size-[50px] rounded-full"
+            background="orange"
+            scale={2}
+          ></div>
         </div>
         <p font="caption">Not clipped</p>
       </div>
@@ -655,7 +633,11 @@ Every element takes these attributes, except the few whose entries say they don'
           testid="clipped-box"
           aria-label="Circle clipped to its box"
         >
-          <circleshape fill="orange" width={50} height={50} scale={2} />
+          <div
+            class="size-[50px] rounded-full"
+            background="orange"
+            scale={2}
+          ></div>
         </div>
         <p font="caption">Clipped</p>
       </div>
@@ -1036,16 +1018,13 @@ Every element takes these attributes, except the few whose entries say they don'
       >
         Tap under the cover
       </p>
-      <rectangle
-        class="col-start-1 row-start-1"
-        fill="red"
-        width={180}
-        height={44}
-        radius={8}
+      <div
+        class="col-start-1 row-start-1 w-45 h-11 rounded-lg"
+        background="red"
         opacity={0.3}
         hittestable={false}
         onclick={() => (last = "Cover")}
-      />
+      ></div>
     </div>
     <p
       padding
@@ -1100,7 +1079,7 @@ Every element takes these attributes, except the few whose entries say they don'
         drag = { x: 0, y: 0 };
       }}
     >
-      <circleshape fill="blue" width={48} height={48} offset={drag} />
+      <div class="size-12 rounded-full" background="blue" offset={drag}></div>
     </div>
     <div
       class="flex flex-col items-center justify-center gap-0.5 w-fit"
@@ -1171,14 +1150,13 @@ Every element takes these attributes, except the few whose entries say they don'
       width={240}
       height={80}
     >
-      <circleshape
+      <div
+        class="size-10 rounded-full"
         {@attach knob}
         ios:drag-distance={0}
-        fill="orange"
-        width={40}
-        height={40}
+        background="orange"
         offset={knob.translation}
-      />
+      ></div>
     </div>
     <div
       class="flex flex-col items-center justify-center gap-0.5"
@@ -1197,13 +1175,12 @@ Every element takes these attributes, except the few whose entries say they don'
         angle = 0;
       }}
     >
-      <roundedrectangle
-        fill="green"
-        width={80}
-        height={80}
+      <div
+        class="size-20 rounded-lg"
+        background="green"
         scale={zoom}
         rotation={angle}
-      />
+      ></div>
     </div>
     <div class="overflow-x-auto self-stretch" height={56} indicators={false}>
       <div class="flex items-center gap-2 w-fit p-4">
@@ -1299,19 +1276,18 @@ Every element takes these attributes, except the few whose entries say they don'
       onscroll={({ detail: scroll }) => (scrolled = Math.round(scroll.x))}
     >
       <div class="flex items-center gap-2 w-fit p-4">
-        <circleshape
+        <div
+          class="size-14 rounded-full"
           testid="knob"
           touchaction="none"
           aria-label="Knob"
-          fill="blue"
-          width={56}
-          height={56}
+          background="blue"
           onpointerdown={(event) => (knobStart = event.clientX)}
           onpointermove={(event) => {
             if (knobStart != null) knob = Math.round(event.clientX - knobStart);
           }}
           onpointerup={() => (knobStart = null)}
-        />
+        ></div>
         {#each Array.from({ length: 10 }, (_, index) => index + 1) as item (item)}
           <p padding background="quaternarySystemFill" radius={8}>{item}</p>
         {/each}
@@ -2621,9 +2597,9 @@ Every element takes these attributes, except the few whose entries say they don'
 </div>
 <div class="relative mt-2">
   <div class="flex items-center w-fit gap-4">
-    <circleshape fill="orange" width={64} height={64} />
-    <circleshape fill="teal" width={64} height={64} />
-    <circleshape fill="purple" width={64} height={64} />
+    <div class="size-16 rounded-full" background="orange"></div>
+    <div class="size-16 rounded-full" background="teal"></div>
+    <div class="size-16 rounded-full" background="purple"></div>
   </div>
   <p
     class="absolute inset-x-0 top-4 mx-auto w-fit rounded-xl bg-white/30 px-4 py-2 backdrop-blur-md"

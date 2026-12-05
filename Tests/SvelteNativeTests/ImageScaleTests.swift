@@ -30,7 +30,7 @@ struct ImageScaleTests {
         let empty = try size(element("sn-label", iconOnly))
         let symbol = try size(element("sn-label", iconOnly.merging(["name": .string("star.fill")]) { $1 }))
         let drawn = try size(element("sn-label", iconOnly.merging(["vector": .string(vector)]) { $1 }))
-        let shape = element("rectangle", ["width": .number(30), "height": .number(30)])
+        let shape = element("sn:shape", ["width": .number(30), "height": .number(30)])
         let child = try size(element("sn-label", iconOnly, [element("sn-icon", [:], [shape])]))
         #expect(symbol.width > empty.width)
         #expect(drawn.width > empty.width)

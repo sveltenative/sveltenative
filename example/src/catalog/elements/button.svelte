@@ -58,14 +58,13 @@
         <p color="black" pressed={{ color: "red" }}>Nested press</p>
         <sn-icon name="sf:arrow.right" hovered={{ offset: { x: 2 } }} />
       </div>
-      <rectangle
-        class="absolute inset-0"
+      <div
+        class="absolute inset-0 rounded-xl"
         background="clear"
-        radius={12}
         boxshadow={{ inset: true, y: 2, blur: 6, color: "#00000026" }}
         opacity={0}
         pressed={{ opacity: 1 }}
-      />
+      ></div>
     </div>
   </button>
   <p

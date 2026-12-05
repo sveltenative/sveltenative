@@ -39,19 +39,18 @@
       onscroll={({ detail: scroll }) => (scrolled = Math.round(scroll.x))}
     >
       <div class="flex items-center gap-2 w-fit p-4">
-        <circleshape
+        <div
+          class="size-14 rounded-full"
           testid="knob"
           touchaction="none"
           aria-label="Knob"
-          fill="blue"
-          width={56}
-          height={56}
+          background="blue"
           onpointerdown={(event) => (knobStart = event.clientX)}
           onpointermove={(event) => {
             if (knobStart != null) knob = Math.round(event.clientX - knobStart);
           }}
           onpointerup={() => (knobStart = null)}
-        />
+        ></div>
         {#each Array.from({ length: 10 }, (_, index) => index + 1) as item (item)}
           <p padding background="quaternarySystemFill" radius={8}>{item}</p>
         {/each}

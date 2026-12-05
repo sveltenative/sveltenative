@@ -468,9 +468,11 @@ describe("the web preprocess", () => {
 
   it("turns an element without a web version into a placeholder with its children", async () => {
     const code = await transform(
-      '<script lang="ts">\n  let shape: HTMLElement | undefined = $state();\n</script>\n<rectangle bind:this={shape} fill="red" /><sn-bar><p>Bar</p></sn-bar>',
+      '<script lang="ts">\n  let shape: HTMLElement | undefined = $state();\n</script>\n<sn-tab-group bind:this={shape} /><sn-bar><p>Bar</p></sn-bar>',
     );
-    expect(code).toContain('<SvelteNative_Placeholder name={"rectangle"}   />');
+    expect(code).toContain(
+      '<SvelteNative_Placeholder name={"sn-tab-group"}  />',
+    );
     expect(code).toContain(
       '<SvelteNative_Placeholder name={"sn-bar"}><p>Bar</p></SvelteNative_Placeholder>',
     );

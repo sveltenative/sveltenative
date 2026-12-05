@@ -43,7 +43,7 @@ struct ScrollEffectTests {
 
     #if canImport(AppKit)
         private func pixel(_ attributes: [String: JSONValue], at point: CGPoint) throws -> NSColor {
-            let node = Node(id: 1, kind: .element, name: "rectangle", text: "")
+            let node = Node(id: 1, kind: .element, name: "sn:shape", text: "")
             node.setOwnAttributes(attributes)
             let view = ScrollView {
                 VStack(spacing: 0) {

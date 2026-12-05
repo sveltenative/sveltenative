@@ -117,12 +117,7 @@
     onscroll={({ detail: scroll }) => (offset = Math.round(scroll.x))}
   >
     {#each colors as color (color)}
-      <roundedrectangle
-        fill={color}
-        width={220}
-        height={140}
-        cornerradius={20}
-      />
+      <div class="w-55 h-35 rounded-[20px]" background={color}></div>
     {/each}
   </div>
   <p font="caption" color="secondary">Scrolled {offset} points</p>

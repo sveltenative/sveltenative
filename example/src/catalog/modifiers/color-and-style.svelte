@@ -97,102 +97,88 @@
     </div>
     <div class="flex items-start gap-3 w-fit" testid="filter-swatches">
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
-        />
+        ></div>
         <p font="caption2">Original</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           grayscale
-        />
+        ></div>
         <p font="caption2">Grayscale</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           saturation={1.8}
-        />
+        ></div>
         <p font="caption2">Saturated</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           contrast={0.5}
-        />
+        ></div>
         <p font="caption2">Low contrast</p>
       </div>
     </div>
     <div class="flex items-start gap-3 w-fit" testid="filter-swatches">
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           huerotation={120}
-        />
+        ></div>
         <p font="caption2">Hue +120°</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           colorinvert
-        />
+        ></div>
         <p font="caption2">Inverted</p>
       </div>
       <div class="flex flex-col items-center gap-1 w-fit">
-        <rectangle
-          width={56}
-          height={56}
-          radius={12}
-          fill={{
+        <div
+          class="size-14 rounded-xl"
+          background={{
             linear: ["orange", "pink", "purple"],
             start: "topLeading",
             end: "bottomTrailing",
           }}
           ios:luminance-to-alpha
-        />
+        ></div>
         <p font="caption2">Luminance</p>
       </div>
     </div>
@@ -203,17 +189,16 @@
       hovered={{ "ios:lighten": 0.125 }}
     >
       <p>Lightened on hover</p>
-      <rectangle
-        class="flex-1 self-stretch"
-        fill="clear"
-        radius={12}
+      <div
+        class="flex-1 self-stretch rounded-xl"
+        background="clear"
         boxshadow={{
           inset: true,
           y: 2,
           blur: 6,
           color: "light-dark(#00000026, #00000080)",
         }}
-      />
+      ></div>
     </div>
     <p
       padding
@@ -227,10 +212,9 @@
       Two-layer box shadow
     </p>
     <p ring={{ width: 2, color: "orange" }} radius={8} padding={8}>Ringed</p>
-    <rectangle
-      fill="indigo"
-      width={160}
-      height={40}
+    <div
+      class="w-40 h-10"
+      background="indigo"
       mask={[
         {
           linear: [
@@ -240,7 +224,7 @@
           angle: 90,
         },
       ]}
-    />
+    ></div>
     <div
       class="grid place-items-center"
       ios:drawing-group
@@ -248,14 +232,12 @@
       height={60}
     >
       {#each Array.from({ length: 24 }, (_, index) => index) as index (index)}
-        <circleshape
-          class="col-start-1 row-start-1"
-          fill="purple"
+        <div
+          class="col-start-1 row-start-1 size-[30px] rounded-full"
+          background="purple"
           opacity={0.15}
-          width={30}
-          height={30}
           offset={{ x: index * 5 - 58, y: Math.sin(index / 3) * 14 }}
-        />
+        ></div>
       {/each}
     </div>
     <div class="flex items-center gap-3 w-fit">
@@ -268,7 +250,7 @@
         color="black"
         testid="clipped-group"
       >
-        <rectangle width={40} height={40} fill="red" offset={{ x: 30, y: 0 }} />
+        <div class="size-10" background="red" offset={{ x: 30, y: 0 }}></div>
       </div>
       <p font="footnote" color="secondary">
         A drawing group cuts off what's outside its frame

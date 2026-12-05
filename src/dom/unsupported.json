@@ -1,17 +1,9 @@
 {
   "elements": {
-    "canvasview": "no web equivalent for a SwiftUI Canvas",
-    "capsule": "no web equivalent for a SwiftUI shape",
-    "circleshape": "no web equivalent for a SwiftUI shape",
-    "ellipseshape": "no web equivalent for a SwiftUI shape",
-    "pathshape": "no web equivalent for a SwiftUI shape",
     "primary": "a part of ios:arrangement, which has no web version",
-    "rectangle": "no web equivalent for a SwiftUI shape",
-    "roundedrectangle": "no web equivalent for a SwiftUI shape",
     "secondary": "a part of ios:arrangement, which has no web version",
     "sn-bar": "no web version",
-    "sn-tab-group": "no web version",
-    "unevenroundedrectangle": "no web equivalent for a SwiftUI shape"
+    "sn-tab-group": "no web version"
   },
   "modifiers": {
     "animated": "Swift runs this animation; on the web, use Svelte transitions or CSS animations",

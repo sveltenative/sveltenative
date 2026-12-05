@@ -57,7 +57,7 @@ struct ButtonFeedbackTests {
     }
 
     @Test func stateFeedbackOverridesLabelFeedback() {
-        let node = Node(id: 1, kind: .element, name: "rectangle", text: "")
+        let node = Node(id: 1, kind: .element, name: "sn:shape", text: "")
         node.setOwnAttributes(["opacity": .number(0)])
         node.feedback.label = ["opacity": .number(0.5)]
         node.feedback.state = ["opacity": .number(1)]

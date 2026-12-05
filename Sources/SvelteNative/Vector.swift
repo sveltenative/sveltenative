@@ -25,18 +25,6 @@ struct VectorGraphic: View {
     }
 }
 
-struct CanvasElement: View {
-    let node: Node
-
-    var body: some View {
-        let tree = Vector.Item(node)
-        VectorCanvas(
-            items: tree.children, style: Vector.Style(), viewBox: SVGShape.viewBox(node.attributes["viewBox"]?.string),
-            preservesAspectRatio: true
-        )
-    }
-}
-
 private struct VectorCanvas: View {
     let items: Array<Vector.Item>
     let style: Vector.Style
@@ -70,8 +58,6 @@ struct VectorAccessibility: ViewModifier {
 }
 
 enum Vector {
-    static let elements: Set<String> = ["svg", "canvasview"]
-
     static func rootStyle(_ tree: Item) -> Style {
         Style().merged(tree.attributes)
     }

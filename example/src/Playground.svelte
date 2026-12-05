@@ -393,51 +393,47 @@
           <p design="monospaced">div lazy</p>
         </div>
         <div class="flex items-center gap-2 w-fit" testid="shapes">
-          <roundedrectangle
-            cornerradius={10}
-            fill={{
+          <div
+            class="size-10 rounded-[10px]"
+            background={{
               linear: ["#ff3e00", "orange"],
               start: "topLeading",
               end: "bottomTrailing",
             }}
-            width={40}
-            height={40}
-          />
-          <circleshape
-            fill="mint"
-            stroke="teal"
-            linewidth={3}
-            dash={[5, 3]}
-            width={40}
-            height={40}
-          />
-          <capsule
-            fill="regularMaterial"
-            stroke="separator"
-            width={40}
-            height={24}
-          />
-          <unevenroundedrectangle
-            topleading={20}
-            bottomtrailing={20}
-            fill="hsl(260 80% 60%)"
-            width={40}
-            height={40}
-          />
-          <pathshape
-            d="M12 21C5 16 2 12.5 2 8.5 2 5.4 4.4 3 7.5 3c1.8 0 3.5.9 4.5 2.3C13 3.9 14.7 3 16.5 3 19.6 3 22 5.4 22 8.5 22 12.5 19 16 12 21z"
-            viewBox="0 0 24 24"
-            fill="rgb(255 45 85)"
-            width={40}
-            height={40}
-          />
-          <pathshape
-            d="M12 12V2a10 10 0 1 1-10 10z"
-            viewBox="0 0 24 24"
-            fill={{ angular: ["blue", "purple", "blue"] }}
-            width={40}
-            height={40}
-          />
+          ></div>
+          <svg width="40" height="40" viewBox="0 0 40 40">
+            <circle
+              cx="20"
+              cy="20"
+              r="18.5"
+              fill="mint"
+              stroke="teal"
+              stroke-width="3"
+              stroke-dasharray="5 3"
+            />
+          </svg>
+          <div
+            class="h-6 w-10 rounded-full border border-gray-400/50"
+            background="regularMaterial"
+          ></div>
+          <div
+            class="size-10 rounded-tl-[20px] rounded-br-[20px]"
+            background="hsl(260 80% 60%)"
+          ></div>
+          <svg width="40" height="40" viewBox="0 0 24 24">
+            <path
+              d="M12 21C5 16 2 12.5 2 8.5 2 5.4 4.4 3 7.5 3c1.8 0 3.5.9 4.5 2.3C13 3.9 14.7 3 16.5 3 19.6 3 22 5.4 22 8.5 22 12.5 19 16 12 21z"
+              fill="rgb(255 45 85)"
+            />
+          </svg>
+          <div
+            class="size-10"
+            clipshape={{
+              d: "M12 12V2a10 10 0 1 1-10 10z",
+              viewBox: "0 0 24 24",
+            }}
+            background={{ angular: ["blue", "purple", "blue"] }}
+          ></div>
         </div>
         <div class="flex items-center gap-5 w-fit py-1.5" testid="transforms">
           <p
@@ -468,13 +464,15 @@
             Raised
           </p>
         </div>
-        <rectangle
-          fill={{ linear: ["mint", "teal"], start: "leading", end: "trailing" }}
-          aspectratio={4}
-          maxwidth="infinity"
-          radius={8}
+        <div
+          class="aspect-4/1 w-full rounded-lg"
+          background={{
+            linear: ["mint", "teal"],
+            start: "leading",
+            end: "trailing",
+          }}
           onresize={({ detail: size }) => (ratioSize = size)}
-        />
+        ></div>
         <p font="caption" color="secondary" testid="ratio">
           {Math.round(ratioSize.width)} × {Math.round(ratioSize.height)} pt at 4:1
         </p>
@@ -494,13 +492,15 @@
           >
             Bordered
           </p>
-          <circleshape fill="pink" width={24} height={24} blur={3} />
-          <rectangle
-            class="mask-radial-from-40% mask-radial-to-70%"
-            fill={{ linear: ["red", "purple"], start: "top", end: "bottom" }}
-            width={32}
-            height={32}
-          />
+          <div class="size-6 rounded-full" background="pink" blur={3}></div>
+          <div
+            class="size-8 mask-radial-from-40% mask-radial-to-70%"
+            background={{
+              linear: ["red", "purple"],
+              start: "top",
+              end: "bottom",
+            }}
+          ></div>
         </div>
         <div class="flex items-center gap-3 w-full">
           <label class="flex-1">
@@ -773,7 +773,7 @@
           <input type="color" bind:value={highlight} />
         </label>
         <div class="flex items-center gap-2 w-fit">
-          <circleshape fill={highlight} width={20} height={20} />
+          <div class="size-5 rounded-full" background={highlight}></div>
           <p testid="highlight" font="caption" color="secondary">{highlight}</p>
         </div>
         <meter value={0.6} current="60%">

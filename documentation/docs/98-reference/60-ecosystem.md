@@ -151,7 +151,7 @@ The **Components** column says how many of the package's `.svelte` files compile
 | [`@neoconfetti/svelte`](https://www.npmjs.com/package/@neoconfetti/svelte)                     | Doesn't run |            |             | Its action animates DOM elements. Use `keyframes` or `phases` animations instead.                           |
 | [`svelte-motion`](https://www.npmjs.com/package/svelte-motion)                                 | Doesn't run | None       |             | Its Svelte 4 components animate DOM styles. Use transitions, `animation`, `keyframes`, or `phases` instead. |
 | [`@lottiefiles/dotlottie-svelte`](https://www.npmjs.com/package/@lottiefiles/dotlottie-svelte) | Doesn't run | All        |             | It plays animations on a `canvas` with WebAssembly; use lottie-ios through a native component instead.      |
-| [`@tsparticles/svelte`](https://www.npmjs.com/package/@tsparticles/svelte)                     | Doesn't run | None       |             | It's written in Svelte 4 syntax and draws particles on a `canvas`; draw them with `canvasview` instead.     |
+| [`@tsparticles/svelte`](https://www.npmjs.com/package/@tsparticles/svelte)                     | Doesn't run | None       |             | It's written in Svelte 4 syntax and draws particles on a `canvas`; draw them in an `svg` instead.           |
 | [`@animotion/core`](https://www.npmjs.com/package/@animotion/core)                             | Doesn't run | Some       |             | Its slides are built on HTML elements and Reveal.js.                                                        |
 
 ## SEO

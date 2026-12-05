@@ -31,9 +31,9 @@
   <div style="position:absolute;inset:0">
     {#each store.stack as entry (entry.id)}
       {#if platform === "ios"}
-        <rectangle
+        <div
           style="position:absolute;inset:0"
-          fill={scrim}
+          background={scrim}
           ios:ignores-safe-area
           transition="opacity"
           {animation}
@@ -43,11 +43,11 @@
           onclick={() => {
             if (entry.dismissible) entry.close();
           }}
-        ></rectangle>
+        ></div>
       {:else}
-        <rectangle
+        <div
           style="position:absolute;inset:0"
-          fill={scrim}
+          background={scrim}
           transition="opacity"
           {animation}
           aria-label={label}
@@ -56,7 +56,7 @@
           onclick={() => {
             if (entry.dismissible) entry.close();
           }}
-        ></rectangle>
+        ></div>
       {/if}
       <Layer {entry} {transition} {animation} />
     {/each}

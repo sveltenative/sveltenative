@@ -6,8 +6,8 @@ import Testing
 @MainActor
 struct ColorFilterTests {
     private func pixel(_ attributes: [String: JSONValue], fill: String = "#ff0000", backdrop: Color? = .white) throws -> Array<Int> {
-        let node = Node(id: 1, kind: .element, name: "rectangle", text: "")
-        node.setOwnAttributes(attributes.merging(["fill": .string(fill), "width": .number(20), "height": .number(20)]) { $1 })
+        let node = Node(id: 1, kind: .element, name: "sn:shape", text: "")
+        node.setOwnAttributes(attributes.merging(["background": .string(fill), "width": .number(20), "height": .number(20)]) { $1 })
         let content = AnyView(NodeShape.view(of: node))
         let renderer = ImageRenderer(content: content.background(backdrop ?? .clear))
         renderer.scale = 1

@@ -100,19 +100,7 @@ export const sections: Array<{
       "sn-date-picker",
     ],
   },
-  {
-    title: "Shapes",
-    elements: [
-      "rectangle",
-      "roundedrectangle",
-      "unevenroundedrectangle",
-      "circleshape",
-      "ellipseshape",
-      "capsule",
-      "pathshape",
-      "canvasview",
-    ],
-  },
+  { title: "Drawing", elements: ["svg"] },
   { title: "Liquid Glass", elements: ["ios:glass-effect"] },
 ];
 

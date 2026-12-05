@@ -14,10 +14,11 @@ struct SafeAreaBarTests {
 
     private func redLength(edge: String) throws -> Int {
         let across = edge == "top" || edge == "bottom"
-        let content = element("rectangle", ["fill": .string("#ff0000"), "maxwidth": .string("infinity"), "maxheight": .string("infinity")])
+        let content = element(
+            "sn:shape", ["background": .string("#ff0000"), "maxwidth": .string("infinity"), "maxheight": .string("infinity")])
         let bar = element(
             "sn-bar", ["edge": .string(edge), "spacing": .number(0)],
-            [element("rectangle", ["fill": .string("#0000ff"), across ? "height" : "width": .number(30)])])
+            [element("sn:shape", ["background": .string("#0000ff"), across ? "height" : "width": .number(30)])])
         let parent = element(
             "sn:column", ["width": .number(across ? 40 : 100), "height": .number(across ? 100 : 40)], [content, bar])
         let renderer = ImageRenderer(content: AnyView(NodeShape.view(of: parent)).background(Color.white))
@@ -46,8 +47,8 @@ struct SafeAreaBarTests {
     }
 
     private func padded(_ attributes: [String: JSONValue], row: Int = 18) throws -> Array<Int> {
-        let rect = element(
-            "rectangle", attributes.merging(["fill": .string("#ff0000"), "width": .number(40), "height": .number(40)]) { $1 })
+        let red = element("rect", ["width": .number(40), "height": .number(40), "fill": .string("#ff0000")])
+        let rect = element("svg", attributes.merging(["width": .number(40), "height": .number(40)]) { $1 }, [red])
         let content = VStack { AnyView(NodeShape.view(of: rect)) }.safeAreaPadding(.top, 20).background(Color.white)
         let renderer = ImageRenderer(content: content)
         renderer.scale = 1

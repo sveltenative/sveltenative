@@ -3049,643 +3049,6 @@
       ]
     },
     {
-      "name": "rectangle",
-      "description": { "kind": "markdown", "value": "A `Rectangle` shape." },
-      "attributes": [
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        }
-      ]
-    },
-    {
-      "name": "roundedrectangle",
-      "description": {
-        "kind": "markdown",
-        "value": "A `RoundedRectangle` shape."
-      },
-      "attributes": [
-        {
-          "name": "cornerradius",
-          "description": {
-            "kind": "markdown",
-            "value": "The corner radius in points. Defaults to 8."
-          }
-        },
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        }
-      ]
-    },
-    {
-      "name": "unevenroundedrectangle",
-      "description": {
-        "kind": "markdown",
-        "value": "An `UnevenRoundedRectangle` shape, with its own radius for each corner."
-      },
-      "attributes": [
-        {
-          "name": "bottomleading",
-          "description": {
-            "kind": "markdown",
-            "value": "The radius in points of the bottom leading corner. Defaults to 0."
-          }
-        },
-        {
-          "name": "bottomtrailing",
-          "description": {
-            "kind": "markdown",
-            "value": "The radius in points of the bottom trailing corner. Defaults to 0."
-          }
-        },
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        },
-        {
-          "name": "topleading",
-          "description": {
-            "kind": "markdown",
-            "value": "The radius in points of the top leading corner. Defaults to 0."
-          }
-        },
-        {
-          "name": "toptrailing",
-          "description": {
-            "kind": "markdown",
-            "value": "The radius in points of the top trailing corner. Defaults to 0."
-          }
-        }
-      ]
-    },
-    {
-      "name": "circleshape",
-      "description": { "kind": "markdown", "value": "A `Circle` shape." },
-      "attributes": [
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        }
-      ]
-    },
-    {
-      "name": "ellipseshape",
-      "description": { "kind": "markdown", "value": "An `Ellipse` shape." },
-      "attributes": [
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        }
-      ]
-    },
-    {
-      "name": "capsule",
-      "description": {
-        "kind": "markdown",
-        "value": "A `Capsule` shape, with fully rounded ends."
-      },
-      "attributes": [
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        }
-      ]
-    },
-    {
-      "name": "pathshape",
-      "description": {
-        "kind": "markdown",
-        "value": "A `Path` shape drawn from SVG path data."
-      },
-      "attributes": [
-        {
-          "name": "d",
-          "description": {
-            "kind": "markdown",
-            "value": "SVG path data for the shape. Every path command is supported, including arcs."
-          }
-        },
-        {
-          "name": "dash",
-          "description": {
-            "kind": "markdown",
-            "value": "The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`."
-          }
-        },
-        {
-          "name": "dashphase",
-          "description": {
-            "kind": "markdown",
-            "value": "The offset in points into the dash pattern where the outline starts. Defaults to 0."
-          }
-        },
-        {
-          "name": "fill",
-          "description": {
-            "kind": "markdown",
-            "value": "The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style."
-          }
-        },
-        {
-          "name": "fillrule",
-          "description": {
-            "kind": "markdown",
-            "value": "How the fill decides which areas are inside the shape: `nonzero` or `evenodd`."
-          },
-          "values": [{ "name": "nonzero" }, { "name": "evenodd" }]
-        },
-        {
-          "name": "linecap",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's ends: `butt`, `round`, or `square`."
-          },
-          "values": [
-            { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
-          ]
-        },
-        {
-          "name": "linejoin",
-          "description": {
-            "kind": "markdown",
-            "value": "The shape of the outline's corners: `miter`, `round`, or `bevel`."
-          },
-          "values": [
-            { "name": "round" },
-            { "name": "miter" },
-            { "name": "bevel" }
-          ]
-        },
-        {
-          "name": "linewidth",
-          "description": {
-            "kind": "markdown",
-            "value": "The width of the outline in points. Defaults to 1."
-          }
-        },
-        {
-          "name": "stroke",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, centered on the shape's edge."
-          }
-        },
-        {
-          "name": "strokeborder",
-          "description": {
-            "kind": "markdown",
-            "value": "The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`."
-          }
-        },
-        {
-          "name": "viewBox",
-          "description": {
-            "kind": "markdown",
-            "value": "The SVG `viewBox`, such as `0 0 24 24`. With it, the path scales to fit the frame. Without it, the path is drawn at its own coordinates."
-          }
-        }
-      ]
-    },
-    {
-      "name": "canvasview",
-      "description": {
-        "kind": "markdown",
-        "value": "A `Canvas` that draws its SVG children, such as `path`, `rect`, `circle`, and `text`, in one pass, the same way an `svg` does. It fills the space it's offered, like SwiftUI's `Canvas`, and draws in points from its top-left corner. To give several children the same `fill` or `stroke`, wrap them in a `g`."
-      },
-      "attributes": [
-        {
-          "name": "viewBox",
-          "description": {
-            "kind": "markdown",
-            "value": "The coordinates of the drawing, such as `0 0 100 100`. They scale to fit the canvas, keep their aspect ratio, and are centered. Without it, the children draw in points."
-          }
-        }
-      ]
-    },
-    {
       "name": "sn-control-group",
       "description": {
         "kind": "markdown",
@@ -4283,34 +3646,34 @@
           "values": [
             { "name": "rectangle" },
             { "name": "circle" },
-            { "name": "square" },
             { "name": "fill" },
             { "name": "slash" },
+            { "name": "square" },
             { "name": "rectangle rectangle" },
             { "name": "rectangle circle" },
-            { "name": "rectangle square" },
             { "name": "rectangle fill" },
             { "name": "rectangle slash" },
+            { "name": "rectangle square" },
             { "name": "circle rectangle" },
             { "name": "circle circle" },
-            { "name": "circle square" },
             { "name": "circle fill" },
             { "name": "circle slash" },
-            { "name": "square rectangle" },
-            { "name": "square circle" },
-            { "name": "square square" },
-            { "name": "square fill" },
-            { "name": "square slash" },
+            { "name": "circle square" },
             { "name": "fill rectangle" },
             { "name": "fill circle" },
-            { "name": "fill square" },
             { "name": "fill fill" },
             { "name": "fill slash" },
+            { "name": "fill square" },
             { "name": "slash rectangle" },
             { "name": "slash circle" },
-            { "name": "slash square" },
             { "name": "slash fill" },
-            { "name": "slash slash" }
+            { "name": "slash slash" },
+            { "name": "slash square" },
+            { "name": "square rectangle" },
+            { "name": "square circle" },
+            { "name": "square fill" },
+            { "name": "square slash" },
+            { "name": "square square" }
           ]
         },
         {
@@ -5082,9 +4445,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -8518,9 +7881,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -8685,9 +8048,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -8853,9 +8216,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9028,9 +8391,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9215,9 +8578,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9401,9 +8764,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9562,9 +8925,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9752,9 +9115,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -9914,9 +9277,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -10089,9 +9452,9 @@
             "value": "The shape of the stroke's ends: `butt`, `round`, or `square`."
           },
           "values": [
+            { "name": "square" },
             { "name": "butt" },
-            { "name": "round" },
-            { "name": "square" }
+            { "name": "round" }
           ]
         },
         {
@@ -10455,7 +9818,7 @@
       "name": "cornerstyle",
       "description": {
         "kind": "markdown",
-        "value": "The style of the corners that `radius` rounds, and of the corners of `roundedrectangle`, `unevenroundedrectangle`, and `capsule`: `\"continuous\"` (the default, Apple's smooth squircle curve) or `\"circular\"` (quarter-circle arcs)."
+        "value": "The style of the corners that `radius` rounds: `\"continuous\"` (the default, Apple's smooth squircle curve) or `\"circular\"` (quarter-circle arcs)."
       },
       "values": [{ "name": "continuous" }, { "name": "circular" }]
     },

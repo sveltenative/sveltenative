@@ -6,8 +6,8 @@ import Testing
 @MainActor
 struct ClippedTests {
     private func pixel(_ attributes: [String: JSONValue], at point: (Int, Int)) throws -> Array<Int> {
-        let child = Node(id: 2, kind: .element, name: "rectangle", text: "")
-        child.setOwnAttributes(["fill": .string("#ff0000"), "width": .number(20), "height": .number(20), "scale": .number(2)])
+        let child = Node(id: 2, kind: .element, name: "sn:shape", text: "")
+        child.setOwnAttributes(["background": .string("#ff0000"), "width": .number(20), "height": .number(20), "scale": .number(2)])
         let parent = Node(id: 1, kind: .element, name: "sn:column", text: "")
         parent.setOwnAttributes(attributes.merging(["width": .number(20), "height": .number(20)]) { $1 })
         parent.children = [child]

@@ -37,13 +37,6 @@ const allowed: Array<{
       "SuperDebug from sveltekit-superforms draws its copy button without a name.",
   },
   {
-    page: "capsule",
-    rule: "color-contrast",
-    target: /(?:^| › )\.relative > p$/,
-    reason:
-      "<capsule> has no web version, so the white label the page puts on the capsule sits on the page background.",
-  },
-  {
     page: "sn-swipe-actions",
     rule: "color-contrast",
     target: /\.sn-swipe\[data-edge="leading"\] > button/,

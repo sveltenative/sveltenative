@@ -6,21 +6,19 @@
 <div class="overflow-y-auto">
   <div class="flex flex-col items-center gap-8 w-full p-4">
     <div class="flex items-center gap-8 w-fit">
-      <roundedrectangle fill="orange" width={60} height={60} rotation={30} />
-      <roundedrectangle
-        fill="pink"
-        width={60}
-        height={60}
+      <div class="size-15 rounded-lg" background="orange" rotation={30}></div>
+      <div
+        class="size-15 rounded-lg"
+        background="pink"
         rotation={-15}
         rotationanchor="bottomLeading"
-      />
-      <roundedrectangle
-        fill="purple"
-        width={60}
-        height={60}
+      ></div>
+      <div
+        class="size-15 rounded-lg"
+        background="purple"
         scale={{ x: 1.2, y: 0.8 }}
         scaleanchor="bottom"
-      />
+      ></div>
     </div>
     <div
       class="relative"
@@ -29,20 +27,16 @@
       background="quaternarySystemFill"
       radius={12}
     >
-      <circleshape
-        class="absolute"
-        fill="teal"
-        width={24}
-        height={24}
+      <div
+        class="absolute size-6 rounded-full"
+        background="teal"
         position={{ x: 40, y: 40 }}
-      />
-      <circleshape
-        class="absolute inset-0 m-auto"
-        fill="teal"
-        width={24}
-        height={24}
+      ></div>
+      <div
+        class="absolute inset-0 m-auto size-6 rounded-full"
+        background="teal"
         offset={{ x: 40 }}
-      />
+      ></div>
     </div>
     <img
       src="asset:Logo"
@@ -62,7 +56,11 @@
           testid="unclipped-box"
           aria-label="Circle that overflows its box"
         >
-          <circleshape fill="orange" width={50} height={50} scale={2} />
+          <div
+            class="size-[50px] rounded-full"
+            background="orange"
+            scale={2}
+          ></div>
         </div>
         <p font="caption">Not clipped</p>
       </div>
@@ -76,7 +74,11 @@
           testid="clipped-box"
           aria-label="Circle clipped to its box"
         >
-          <circleshape fill="orange" width={50} height={50} scale={2} />
+          <div
+            class="size-[50px] rounded-full"
+            background="orange"
+            scale={2}
+          ></div>
         </div>
         <p font="caption">Clipped</p>
       </div>

@@ -17,7 +17,7 @@ final class RemovedTests {
     }
 
     private func bar(_ color: String, _ attributes: [String: JSONValue] = [:]) -> Node {
-        element("rectangle", attributes.merging(["fill": .string(color), "width": .number(10), "height": .number(10)]) { $1 })
+        element("sn:shape", attributes.merging(["background": .string(color), "width": .number(10), "height": .number(10)]) { $1 })
     }
 
     private func firstGreenRow(_ middle: [String: JSONValue]) throws -> Int? {

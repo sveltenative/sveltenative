@@ -1,8 +1,8 @@
 import XCTest
 
 final class MeshGradientUITests: UITestCase {
-    func testFillsARoundedRectangleWithAMeshGradient() throws {
-        launch(["-resetStorage", "-catalog", "roundedrectangle"])
+    func testFillsARoundedDivWithAMeshGradient() throws {
+        launch(["-resetStorage", "-catalog", "svg"])
         let mesh = app.descendants(matching: .any)["mesh-rectangle"]
         waitFor(mesh)
         let frame = mesh.frame

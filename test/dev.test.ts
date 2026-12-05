@@ -196,7 +196,7 @@ describe("development checks", () => {
     expect(modifiers.has("padding")).toBe(true);
     expect(modifiers.has("onclick")).toBe(true);
     expect(elements.button).toContain("type");
-    expect(Object.keys(elements).length).toBeGreaterThan(70);
+    expect(Object.keys(elements).length).toBeGreaterThan(60);
   });
 
   it("warns once about an app svg with role img and no name", async () => {

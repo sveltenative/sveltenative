@@ -4,7 +4,7 @@
   <sn-label testid="logo-label" title="Svelte Native" src="asset:Logo" />
   <sn-label title="Online">
     <sn-icon>
-      <circleshape fill="green" width={10} height={10} />
+      <div class="size-[10px] rounded-full" background="green"></div>
     </sn-icon>
   </sn-label>
   <sn-label title="Alerts" icon="sf:bell" variant="iconOnly" />

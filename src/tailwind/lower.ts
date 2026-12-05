@@ -4,7 +4,7 @@ import MagicString from "magic-string";
 import { parse } from "svelte/compiler";
 import type { Attributes, ClassTable, State } from "./runtime.ts";
 import { TAG_OF } from "./layout-encoding.ts";
-import { COLUMN, ROW } from "./lowered.ts";
+import { COLUMN, ROW, SHAPE } from "./lowered.ts";
 import { resolveClasses } from "./runtime.ts";
 import { BOXES } from "./utilities.ts";
 
@@ -54,6 +54,7 @@ const ITEMS = 10;
 const GROW = 14;
 const SHRINK = 15;
 const BASIS = 16;
+const ASPECT = 18;
 const WIDTH = 19;
 const HEIGHT = 20;
 const ROW_GAP = 41;
@@ -93,6 +94,13 @@ const INNER_TAGS: ReadonlySet<number> = new Set([
   51,
 ]);
 const SPACER_TAGS: ReadonlySet<number> = new Set([GROW, SHRINK, BASIS]);
+const SHAPE_TAGS: ReadonlySet<number> = new Set([
+  BOX_SIZING,
+  ASPECT,
+  WIDTH,
+  HEIGHT,
+  ...BORDERS,
+]);
 const EMITTED: ReadonlySet<string> = new Set([
   "spacing",
   "alignment",
@@ -145,6 +153,7 @@ const SIZING_ATTRIBUTES: ReadonlySet<string> = new Set([
   "boxsizing",
   "layoutpriority",
 ]);
+const CONTAINER_FRAME = "containerrelativeframe";
 const FRAMING_ATTRIBUTES: ReadonlySet<string> = new Set([
   ...SIZING_ATTRIBUTES,
   "padding",
@@ -153,7 +162,7 @@ const FRAMING_ATTRIBUTES: ReadonlySet<string> = new Set([
   "framealignment",
   "aspectratio",
   "linebox",
-  "containerrelativeframe",
+  CONTAINER_FRAME,
   "grow",
   "shrink",
   "fixedsize",
@@ -733,6 +742,47 @@ function stackOf(
     : stack;
 }
 
+function isShape(
+  table: ClassTable,
+  element: AST.RegularElement,
+  subjects: Subjects,
+  classes: string | null | undefined,
+): boolean {
+  if (classes == null || element.name !== "div" || !isEmpty(element))
+    return false;
+  const names = attributeNames(element).map((name) =>
+    name.startsWith("ios:") ? name.slice(4).replaceAll("-", "") : name,
+  );
+  const isRelative = names.includes(CONTAINER_FRAME);
+  if (
+    isSelected(subjects, classes) ||
+    names.some(
+      (name) =>
+        (FRAMING_ATTRIBUTES.has(name) && name !== CONTAINER_FRAME) ||
+        name.startsWith("on"),
+    )
+  )
+    return false;
+  const shape = resolved(table, element.name, classes);
+  if (shape == null) return false;
+  const { attrs, layout } = shape;
+  for (const [tag, [unit = 0]] of layout) {
+    if (tag === SHRINK && unit === 0) continue;
+    if (
+      !SHAPE_TAGS.has(tag) ||
+      (tag !== ASPECT && tag !== BOX_SIZING && unit !== LENGTH)
+    )
+      return false;
+  }
+  return (
+    (layout.has(WIDTH) || isRelative) &&
+    (layout.has(HEIGHT) || layout.has(ASPECT)) &&
+    (attrs.background !== undefined ||
+      attrs.border !== undefined ||
+      names.includes("background"))
+  );
+}
+
 function keptClasses(
   table: ClassTable,
   classes: string,
@@ -770,6 +820,18 @@ type Visit = {
   nested: Set<AST.RegularElement>;
 };
 
+function renamed(
+  { source, output }: Pick<Visit, "source" | "output">,
+  element: AST.RegularElement,
+  tag: string,
+): void {
+  const nameStart = element.start + 1;
+  output.overwrite(nameStart, nameStart + element.name.length, tag);
+  const closing = `</${element.name}>`;
+  if (source.slice(element.end - closing.length, element.end) === closing)
+    output.overwrite(element.end - closing.length + 2, element.end - 1, tag);
+}
+
 function rewrite(
   { source, output }: Visit,
   element: AST.RegularElement,
@@ -777,14 +839,7 @@ function rewrite(
   kept: string,
 ): void {
   const nameStart = element.start + 1;
-  output.overwrite(nameStart, nameStart + element.name.length, stack.tag);
-  const closing = `</${element.name}>`;
-  if (source.slice(element.end - closing.length, element.end) === closing)
-    output.overwrite(
-      element.end - closing.length + 2,
-      element.end - 1,
-      stack.tag,
-    );
+  renamed({ source, output }, element, stack.tag);
   for (const attribute of element.attributes) {
     if (attribute.type !== "Attribute" || attribute.name !== "class") continue;
     if (kept === "")
@@ -840,12 +895,15 @@ function lowerElement(
     context.nested.has(element),
   );
   const isLowered = typeof lowering !== "string";
+  const isShaped =
+    !isLowered && isShape(table, element, context.subjects, classes);
   context.verdicts.push({
     start: element.start,
     name: element.name,
     classes: classes ?? null,
-    reason: isLowered ? null : lowering,
+    reason: isLowered || isShaped ? null : lowering,
   });
+  if (isShaped) renamed(context, element, SHAPE);
   if (!isLowered) return;
   rewrite(context, element, lowering.stack, lowering.kept);
   if (lowering.stack.items !== "native") return;

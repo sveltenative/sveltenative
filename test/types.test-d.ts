@@ -187,17 +187,21 @@ export const stack: SvelteHTMLElements["div"] = { balanced: true };
 export const column: svelteNative.IntrinsicElements["sn:column"] = {};
 // @ts-expect-error sn:row is the lowering pass's stack node, which apps don't write
 export const lowered: svelteNative.IntrinsicElements["sn:row"] = {};
+// @ts-expect-error sn:shape is the lowering pass's shape node, which apps don't write
+export const loweredShape: svelteNative.IntrinsicElements["sn:shape"] = {};
 // @ts-expect-error vstack was replaced by a div with flex classes
 export const removed: svelteNative.IntrinsicElements["vstack"] = {};
 export const box: SvelteHTMLElements["div"] = { class: "flex gap-2" };
 // @ts-expect-error a CSS box reads its layout from classes and style, not from a direction
 export const row: SvelteHTMLElements["div"] = { direction: "vertical" };
-export const anyColorGradient: SvelteHTMLElements["roundedrectangle"] = {
-  fill: "#ff3e00.gradient",
+// @ts-expect-error roundedrectangle was replaced by a div with rounded classes
+export const shape: svelteNative.IntrinsicElements["roundedrectangle"] = {};
+export const anyColorGradient: NativeElements["div"] = {
+  background: "#ff3e00.gradient",
 };
-export const radial: SvelteHTMLElements["circleshape"] = {
+export const radial: NativeElements["div"] = {
   // @ts-expect-error a radial gradient needs endRadius, because it doesn't scale to the frame
-  fill: { radial: ["red", "blue"] },
+  background: { radial: ["red", "blue"] },
 };
 export const impact: MarkupElements["p"] = {
   // @ts-expect-error the object form of ios:sensory-feedback is always an impact
@@ -227,10 +231,10 @@ export const combined: MarkupElements["p"] = {
   in: { push: "leading" },
   out: "scale",
 };
-export const scrollTransition: SvelteHTMLElements["roundedrectangle"] = {
+export const scrollTransition: NativeElements["div"] = {
   scrolltransition: { opacity: [0, 1], y: [-20, 0, 40], threshold: 0.5 },
 };
-export const unknownScrollEffect: SvelteHTMLElements["roundedrectangle"] = {
+export const unknownScrollEffect: NativeElements["div"] = {
   // @ts-expect-error scrolltransition takes only the effects that Swift draws on each frame
   scrolltransition: { hue: [0, 1] },
 };

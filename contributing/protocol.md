@@ -50,7 +50,7 @@ Every other call into the engine is asynchronous: the UI thread queues it and go
 The bundle builds a tree of nodes. There are three kinds:
 
 - **Fragment.** A container with no native representation. The root of each mounted app is a fragment.
-- **Element.** A named node with attributes and children. Its name is one of the element names in `src/elements.ts`, one of the lowered stack names in Section 9.10, or the name of a registered native component (Section 6.3.3).
+- **Element.** A named node with attributes and children. Its name is one of the element names in `src/elements.ts`, one of the lowered names in Sections 9.10 and 9.11, or the name of a registered native component (Section 6.3.3).
 - **Text.** A string node. Comments are never sent to the host.
 
 Every node has an integer ID. The bundle allocates IDs from a counter that starts at 1 and only increases, so within one engine instance an ID never names a different node. A node that the bundle removes and later inserts again keeps its ID (Section 3.4.2). The host must treat IDs as opaque keys. The host must not assume that IDs are dense or ordered.
@@ -974,6 +974,12 @@ The plugin lowers a `div` only when its classes describe a flex column or row th
 - `boxitems` is `stretch` when the children stretch across the cross axis, as with `align-items: stretch`, and `alignment` then names the start edge. It is `fit` when the children keep their own size and `alignment` places them. It is `native` when, in addition, the node fits its content, has no `boxjustify`, and holds only text, icons, and other `native` stacks, with at most one child that isn't an icon in a row, so that a native stack gives the same frames on its own.
 - `boxjustify`, when present, distributes the children along the main axis as `justify-content` does: `center`, `end`, `between`, `around`, or `evenly` in a row, and `center` or `end` in a column. Without it, the children start at the top or leading edge.
 - The node's other attributes mean what they mean on a `div`, including the padding, border, and width that its remaining classes resolve to, its events, and its accessibility attributes. Absolutely positioned children that cover the node are layered over or behind the stacked children, as in a `div`.
+
+### 9.11 Lowered shapes
+
+The Vite plugin also compiles an empty `div` that only paints a fixed-size box into an `sn:shape` node (`src/tailwind/lower.ts`). Like the lowered stacks, `sn:shape` is part of the protocol but not of the element vocabulary; every host must render it.
+
+The plugin lowers a `div` only when it has no children, no event handlers, and no sizing attributes other than `ios:container-relative-frame`. Its width must come from a fixed width class or from that attribute, and its height from a fixed height class or an aspect ratio. The only other layout property its classes may set is `flex-shrink: 0`. It must paint something: a background (set by its classes or by its `background` attribute) or a border (set by its classes). Because the node keeps its classes, its attributes mean what they mean on a `div` (such as `width`, `height`, `aspectratio`, `background`, `radius`, `clipshape`, and `border`). A host draws it as a leaf without a layout box. The node fills the background in the shape that `radius` or `clipshape` describes. It draws the border inside the edge, in the same frame that the `div` would get.
 
 ## 10. Versioning
 

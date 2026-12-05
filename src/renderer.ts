@@ -449,8 +449,7 @@ function isInteractiveDrawing(element: ElementNode): boolean {
 }
 
 function checkDrawing(element: ElementNode): void {
-  if (element.localName !== "svg" && element.localName !== "canvasview") return;
-  if (isNamedDrawing(element)) return;
+  if (element.localName !== "svg" || isNamedDrawing(element)) return;
   const isInteractive = isInteractiveDrawing(element);
   if (!isInteractive && effective(element, "role") !== "img") return;
   const location = locationOf(element);

@@ -17,7 +17,7 @@ Descriptions that end in _iOS-specific_ use iOS names or features, so a host for
 - [Controls](#Controls): [`button`](#Controls-button), [`a`](html-and-svg#a), [`sn-share`](#Controls-sn-share), [`sn-menu`](#Controls-sn-menu), [`ios:tip`](#Controls-ios:tip), [`input`](#Controls-input), [`progress`](#Controls-progress), [`meter`](#Controls-meter)
 - [Text input](#Text-input): [`textarea`](#Text-input-textarea)
 - [Pickers](#Pickers): [`select`](#Pickers-select), [`sn-date-picker`](#Pickers-sn-date-picker)
-- [Shapes](#Shapes): [`rectangle`](#Shapes-rectangle), [`roundedrectangle`](#Shapes-roundedrectangle), [`unevenroundedrectangle`](#Shapes-unevenroundedrectangle), [`circleshape`](#Shapes-circleshape), [`ellipseshape`](#Shapes-ellipseshape), [`capsule`](#Shapes-capsule), [`pathshape`](#Shapes-pathshape), [`canvasview`](#Shapes-canvasview)
+- [Drawing](#Drawing): [`svg`](html-and-svg#svg)
 - [Liquid Glass](#Liquid-Glass): [`ios:glass-effect`](#Liquid-Glass-ios:glass-effect)
 - [HTML and SVG](html-and-svg)
 - [Modifiers](modifiers): [typography](modifiers#Typography), [color and style](modifiers#Color-and-style), [frame and layout](modifiers#Frame-and-layout), [transforms and shapes](modifiers#Transforms-and-shapes), [animation and transitions](modifiers#Animation-and-transitions), [gestures](modifiers#Gestures), [gesture composition](modifiers#Gesture-composition), [drag and drop](modifiers#Drag-and-drop), [hardware keyboards](modifiers#Hardware-keyboards), [focus across fields](modifiers#Focus-across-fields), [size and visibility](modifiers#Size-and-visibility), [accessibility](modifiers#Accessibility), [list rows](modifiers#List-rows), [environment and feedback](modifiers#Environment-and-feedback), [liquid glass](modifiers#Liquid-Glass), [phases and keyframes](modifiers#Phases-and-keyframes), [metal shaders](modifiers#Metal-shaders), [popover tips](modifiers#Popover-tips), [toolbar roles and customization](modifiers#Toolbar-roles-and-customization), [search suggestions](modifiers#Search-suggestions), [css](modifiers#CSS), [tailwind css](modifiers#Tailwind-CSS), [tailwind native utilities](modifiers#Tailwind-native-utilities)
@@ -1074,12 +1074,7 @@ A CSS box that lays out its children with block, flexbox, or grid layout, based 
     onscroll={({ detail: scroll }) => (offset = Math.round(scroll.x))}
   >
     {#each colors as color (color)}
-      <roundedrectangle
-        fill={color}
-        width={220}
-        height={140}
-        cornerradius={20}
-      />
+      <div class="w-55 h-35 rounded-[20px]" background={color}></div>
     {/each}
   </div>
   <p font="caption" color="secondary">Scrolled {offset} points</p>
@@ -2160,7 +2155,7 @@ A `Label` shows a title with an icon, which it takes from its `icon` attribute o
   <sn-label testid="logo-label" title="Svelte Native" src="asset:Logo" />
   <sn-label title="Online">
     <sn-icon>
-      <circleshape fill="green" width={10} height={10} />
+      <div class="size-[10px] rounded-full" background="green"></div>
     </sn-icon>
   </sn-label>
   <sn-label title="Alerts" icon="sf:bell" variant="iconOnly" />
@@ -2337,14 +2332,13 @@ A `Button`: runs `onclick` when tapped.
         <p color="black" pressed={{ color: "red" }}>Nested press</p>
         <sn-icon name="sf:arrow.right" hovered={{ offset: { x: 2 } }} />
       </div>
-      <rectangle
-        class="absolute inset-0"
+      <div
+        class="absolute inset-0 rounded-xl"
         background="clear"
-        radius={12}
         boxshadow={{ inset: true, y: 2, blur: 6, color: "#00000026" }}
         opacity={0}
         pressed={{ opacity: 1 }}
-      />
+      ></div>
     </div>
   </button>
   <p
@@ -2856,273 +2850,7 @@ Shows a calendar where the user picks one day, or several days when `multiple` i
 </form>
 ```
 
-## Shapes
-
-### `rectangle`
-
-A `Rectangle` shape.
-
-| Attribute      | Type                            | Description                                                                                                                             |
-| -------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-
-```svelte
-<rectangle
-  fill={{
-    linear: ["teal", "blue"],
-    start: "topLeading",
-    end: "bottomTrailing",
-  }}
-  width={160}
-  height={100}
-/>
-```
-
-### `roundedrectangle`
-
-A `RoundedRectangle` shape.
-
-| Attribute      | Type                            | Description                                                                                                                             |
-| -------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-| `cornerradius` | `number`                        | The corner radius in points. Defaults to 8.                                                                                             |
-
-```svelte
-<div class="flex flex-col items-center gap-4 w-fit">
-  <roundedrectangle
-    cornerradius={16}
-    fill="secondarySystemBackground"
-    stroke="separator"
-    linewidth={2}
-    width={160}
-    height={100}
-  />
-  <roundedrectangle
-    testid="mesh-rectangle"
-    aria-label="Mesh gradient"
-    cornerradius={16}
-    fill={{
-      mesh: [
-        "#ff3b30",
-        "#ff9500",
-        "#ffcc00",
-        "#af52de",
-        "#ffffff",
-        "#34c759",
-        "#5856d6",
-        "#007aff",
-        "#5ac8fa",
-      ],
-      width: 3,
-      points: [
-        [0, 0],
-        [0.5, 0],
-        [1, 0],
-        [0, 0.5],
-        [0.65, 0.35],
-        [1, 0.5],
-        [0, 1],
-        [0.5, 1],
-        [1, 1],
-      ],
-    }}
-    width={160}
-    height={100}
-  />
-</div>
-```
-
-### `unevenroundedrectangle`
-
-An `UnevenRoundedRectangle` shape, with its own radius for each corner.
-
-| Attribute        | Type                            | Description                                                                                                                             |
-| ---------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`           | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`         | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder`   | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`      | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`        | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`       | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`           | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`      | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`       | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-| `topleading`     | `number`                        | The radius in points of the top leading corner. Defaults to 0.                                                                          |
-| `toptrailing`    | `number`                        | The radius in points of the top trailing corner. Defaults to 0.                                                                         |
-| `bottomleading`  | `number`                        | The radius in points of the bottom leading corner. Defaults to 0.                                                                       |
-| `bottomtrailing` | `number`                        | The radius in points of the bottom trailing corner. Defaults to 0.                                                                      |
-
-```svelte
-<unevenroundedrectangle
-  topleading={32}
-  bottomtrailing={32}
-  fill="purple"
-  width={160}
-  height={100}
-/>
-```
-
-### `circleshape`
-
-A `Circle` shape.
-
-| Attribute      | Type                            | Description                                                                                                                             |
-| -------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-
-```svelte
-<div class="flex items-center gap-4 w-fit">
-  <circleshape
-    stroke="teal"
-    linewidth={4}
-    linecap="round"
-    dash={[8, 6]}
-    width={100}
-    height={100}
-  />
-  <circleshape strokeborder="teal" linewidth={4} width={100} height={100} />
-</div>
-```
-
-### `ellipseshape`
-
-An `Ellipse` shape.
-
-| Attribute      | Type                            | Description                                                                                                                             |
-| -------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-
-```svelte
-<ellipseshape fill="orange.gradient" width={160} height={90} />
-```
-
-### `capsule`
-
-A `Capsule` shape, with fully rounded ends.
-
-| Attribute      | Type                            | Description                                                                                                                             |
-| -------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                           |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                         |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                      |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                          |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                       |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                          |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                     |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                          |
-
-```svelte
-<div class="relative inline-flex px-8 py-3">
-  <capsule class="absolute inset-0 -z-10" fill="#15803d" />
-  <p color="white" weight="semibold">Capsule</p>
-</div>
-```
-
-### `pathshape`
-
-A `Path` shape drawn from SVG path data.
-
-| Attribute      | Type                            | Description                                                                                                                              |
-| -------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `fill`         | `ShapeStyle`                    | The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style.                                            |
-| `stroke`       | `ShapeStyle`                    | The style of the shape's outline, centered on the shape's edge.                                                                          |
-| `strokeborder` | `ShapeStyle`                    | The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`.  |
-| `linewidth`    | `number`                        | The width of the outline in points. Defaults to 1.                                                                                       |
-| `linecap`      | `"butt" \| "round" \| "square"` | The shape of the outline's ends: `butt`, `round`, or `square`.                                                                           |
-| `linejoin`     | `"miter" \| "round" \| "bevel"` | The shape of the outline's corners: `miter`, `round`, or `bevel`.                                                                        |
-| `dash`         | `Array<number>`                 | The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`.                                                           |
-| `dashphase`    | `number`                        | The offset in points into the dash pattern where the outline starts. Defaults to 0.                                                      |
-| `fillrule`     | `"nonzero" \| "evenodd"`        | How the fill decides which areas are inside the shape: `nonzero` or `evenodd`.                                                           |
-| `d`            | `string`                        | SVG path data for the shape. Every path command is supported, including arcs.                                                            |
-| `viewBox`      | `string`                        | The SVG `viewBox`, such as `0 0 24 24`. With it, the path scales to fit the frame. Without it, the path is drawn at its own coordinates. |
-
-```svelte
-<pathshape
-  d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"
-  viewBox="0 0 24 24"
-  fill="yellow"
-  stroke="orange"
-  linejoin="round"
-  width={100}
-  height={100}
-/>
-```
-
-### `canvasview`
-
-A `Canvas` that draws its SVG children, such as `path`, `rect`, `circle`, and `text`, in one pass, the same way an `svg` does. It fills the space it's offered, like SwiftUI's `Canvas`, and draws in points from its top-left corner. To give several children the same `fill` or `stroke`, wrap them in a `g`.
-
-| Attribute | Type     | Description                                                                                                                                                              |
-| --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `viewBox` | `string` | The coordinates of the drawing, such as `0 0 100 100`. They scale to fit the canvas, keep their aspect ratio, and are centered. Without it, the children draw in points. |
-
-```svelte
-<script lang="ts">
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const dots = Array.from({ length: 500 }, (_, index) => {
-    const radius = 5.6 * Math.sqrt(index);
-    const angle = index * golden;
-    return {
-      color: `hsl(${(index * 0.6) % 360} 80% 55%)` as const,
-      index,
-      size: 2 + index / 160,
-      x: 130 + radius * Math.cos(angle),
-      y: 130 + radius * Math.sin(angle),
-    };
-  });
-</script>
-
-<div class="flex flex-col items-start gap-3 w-full p-4">
-  <p font="title" weight="bold">Canvas</p>
-  <canvasview
-    class="self-stretch"
-    testid="sunflower-canvas"
-    height={260}
-    viewBox="0 0 260 260"
-  >
-    <title>A sunflower made of 500 dots</title>
-    {#each dots as dot (dot.index)}
-      <circle cx={dot.x} cy={dot.y} r={dot.size} fill={dot.color} />
-    {/each}
-  </canvasview>
-  <p font="caption" color="secondary">
-    500 circles, drawn in one pass by a single Canvas.
-  </p>
-</div>
-```
+## Drawing
 
 ## Liquid Glass
 

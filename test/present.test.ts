@@ -27,10 +27,12 @@ async function tap(id: string): Promise<void> {
   await settle();
 }
 
+function scrimNodes(): ReturnType<typeof findAll> {
+  return findAll("div").filter((node) => node.attributes.has("background"));
+}
+
 function scrims(): Array<string> {
-  return findAll("rectangle").map((node) =>
-    String(node.attributes.get("fill")),
-  );
+  return scrimNodes().map((node) => String(node.attributes.get("background")));
 }
 
 beforeEach(() => {
@@ -68,21 +70,21 @@ describe("present", () => {
     await settle();
     expect(byTestId("first")).toBeUndefined();
     expect(effects).toEqual(["first closed"]);
-    expect(findAll("rectangle")).toHaveLength(0);
+    expect(scrimNodes()).toHaveLength(0);
   });
 
   it("closes when the scrim is tapped, unless the presentation isn't dismissible", async () => {
     await render({ dismissible: false });
     await tap("open");
-    const [scrim] = findAll("rectangle");
+    const [scrim] = scrimNodes();
     dispatch(scrim, "tap");
     flushSync();
     await settle();
     expect(byTestId("first")).toBeDefined();
     expect(scrim?.attributes.get("aria-hidden")).toBe(true);
     await tap("first lock");
-    expect(findAll("rectangle")[0]?.attributes.get("aria-hidden")).toBe(false);
-    dispatch(findAll("rectangle")[0], "tap");
+    expect(scrimNodes()[0]?.attributes.get("aria-hidden")).toBe(false);
+    dispatch(scrimNodes()[0], "tap");
     flushSync();
     await settle();
     expect(byTestId("first")).toBeUndefined();

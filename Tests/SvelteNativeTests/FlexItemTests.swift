@@ -16,7 +16,7 @@ final class FlexItemTests {
     }
 
     private func bar(_ color: String, _ width: Double, _ height: Double) -> Node {
-        element("rectangle", ["fill": .string(color), "width": .number(width), "height": .number(height)])
+        element("sn:shape", ["background": .string(color), "width": .number(width), "height": .number(height)])
     }
 
     private func blues(in stack: Node, width: CGFloat, height: CGFloat, along axis: Axis) throws -> Int {

@@ -361,26 +361,6 @@ export type ShapeStyle =
       /** Whether colors blend between the points with cubic interpolation, which hides the seams between the grid's cells. Defaults to `true`. With `false`, they blend linearly. */
       smooth?: boolean;
     };
-type ShapeAttributes = Modifiers & {
-  /** The fill style of the shape. Without `fill` or `stroke`, the shape uses the foreground style. */
-  fill?: ShapeStyle;
-  /** The style of the shape's outline, centered on the shape's edge. */
-  stroke?: ShapeStyle;
-  /** The style of the shape's outline, drawn inside the shape's edge, so the outline stays within the frame. Takes precedence over `stroke`. */
-  strokeborder?: ShapeStyle;
-  /** The width of the outline in points. Defaults to 1. */
-  linewidth?: number;
-  /** The shape of the outline's ends: `butt`, `round`, or `square`. */
-  linecap?: "butt" | "round" | "square";
-  /** The shape of the outline's corners: `miter`, `round`, or `bevel`. */
-  linejoin?: "miter" | "round" | "bevel";
-  /** The lengths in points of the dashes and gaps in the outline, such as `[5, 3]`. */
-  dash?: Array<number>;
-  /** The offset in points into the dash pattern where the outline starts. Defaults to 0. */
-  dashphase?: number;
-  /** How the fill decides which areas are inside the shape: `nonzero` or `evenodd`. */
-  fillrule?: "nonzero" | "evenodd";
-};
 type BlendMode =
   | "normal"
   | "multiply"
@@ -1022,7 +1002,7 @@ type Modifiers = {
   background?: ShapeStyle;
   /** Rounds the corners of the element to this radius in points. @class css */
   radius?: number;
-  /** The style of the corners that `radius` rounds, and of the corners of `roundedrectangle`, `unevenroundedrectangle`, and `capsule`: `"continuous"` (the default, Apple's smooth squircle curve) or `"circular"` (quarter-circle arcs). @class css */
+  /** The style of the corners that `radius` rounds: `"continuous"` (the default, Apple's smooth squircle curve) or `"circular"` (quarter-circle arcs). @class css */
   cornerstyle?: "continuous" | "circular";
   /** The opacity of the element, from 0 (transparent) to 1 (opaque). Defaults to 1. @class css */
   opacity?: number;
@@ -2210,43 +2190,6 @@ export interface NativeElements {
   article: BoxModifiers;
   /** Content related to what's around it, such as a sidebar, which lays out like a `div`. */
   aside: BoxModifiers;
-  /** A `Rectangle` shape. */
-  rectangle: ShapeAttributes;
-  /** A `RoundedRectangle` shape. */
-  roundedrectangle: ShapeAttributes & {
-    /** The corner radius in points. Defaults to 8. */
-    cornerradius?: number;
-  };
-  /** An `UnevenRoundedRectangle` shape, with its own radius for each corner. */
-  unevenroundedrectangle: ShapeAttributes & {
-    /** The radius in points of the top leading corner. Defaults to 0. */
-    topleading?: number;
-    /** The radius in points of the top trailing corner. Defaults to 0. */
-    toptrailing?: number;
-    /** The radius in points of the bottom leading corner. Defaults to 0. */
-    bottomleading?: number;
-    /** The radius in points of the bottom trailing corner. Defaults to 0. */
-    bottomtrailing?: number;
-  };
-  /** A `Circle` shape. */
-  circleshape: ShapeAttributes;
-  /** An `Ellipse` shape. */
-  ellipseshape: ShapeAttributes;
-  /** A `Capsule` shape, with fully rounded ends. */
-  capsule: ShapeAttributes;
-  /** A `Path` shape drawn from SVG path data. */
-  pathshape: ShapeAttributes & {
-    /** SVG path data for the shape. Every path command is supported, including arcs. */
-    d: string;
-    /** The SVG `viewBox`, such as `0 0 24 24`. With it, the path scales to fit the frame. Without it, the path is drawn at its own coordinates. */
-    viewBox?: string;
-  };
-  /** A `Canvas` that draws its SVG children, such as `path`, `rect`, `circle`, and `text`, in one pass, the same way an `svg` does. It fills the space it's offered, like SwiftUI's `Canvas`, and draws in points from its top-left corner. To give several children the same `fill` or `stroke`, wrap them in a `g`. */
-  canvasview: Modifiers & {
-    /** The coordinates of the drawing, such as `0 0 100 100`. They scale to fit the canvas, keep their aspect ratio, and are centered. Without it, the children draw in points. */
-    viewBox?: string;
-  };
-
   /** A `ControlGroup`: joins its controls, such as buttons, into one control. */
   "sn-control-group": Modifiers & {
     /** The title of the group, which a `label` child that holds no control replaces when you want a custom title. */

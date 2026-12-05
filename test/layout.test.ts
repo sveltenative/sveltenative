@@ -53,8 +53,8 @@ describe("lowering", async () => {
       '<sn:row spacing={8} alignment="bottom" boxitems="fit" class="w-full"><p>a</p><div class="flex-1"></div><div class="h-4 w-4 shrink-0"></div></sn:row>',
     ],
     [
-      '<div class="flex items-start justify-between gap-4 w-fit"><circleshape width={40} height={40} /><p class="grow basis-8">a</p></div>',
-      '<sn:row spacing={16} alignment="top" boxitems="fit" boxjustify="between" class="w-fit"><circleshape width={40} height={40} /><p class="grow basis-8">a</p></sn:row>',
+      '<div class="flex items-start justify-between gap-4 w-fit"><sn-icon name="sf:star" /><p class="grow basis-8">a</p></div>',
+      '<sn:row spacing={16} alignment="top" boxitems="fit" boxjustify="between" class="w-fit"><sn-icon name="sf:star" /><p class="grow basis-8">a</p></sn:row>',
     ],
     [
       '<div class="flex flex-col items-start gap-1 w-fit p-2"><h2>a</h2>{#each items as item}<div class="flex flex-col items-center gap-1 w-fit"><p>{item}</p><div class="flex items-center gap-2 w-fit"><sn-icon name="sf:book" /><p>b</p></div></div>{/each}</div>',
@@ -64,6 +64,42 @@ describe("lowering", async () => {
       '<div class="flex items-center gap-2 w-fit"><p>a</p><p>b</p></div>',
       '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-fit"><p>a</p><p>b</p></sn:row>',
     ],
+    [
+      '<div class="h-20 rounded-2xl bg-teal-500" ios:container-relative-frame={{ fraction: 0.8 }}></div>',
+      '<sn:shape class="h-20 rounded-2xl bg-teal-500" ios:container-relative-frame={{ fraction: 0.8 }}></sn:shape>',
+    ],
+    [
+      '<div class="size-10 shrink-0 rounded-full bg-teal-500"></div>',
+      '<sn:shape class="size-10 shrink-0 rounded-full bg-teal-500"></sn:shape>',
+    ],
+    [
+      '<div class="aspect-square w-10 rounded-lg" background={tone}></div>',
+      '<sn:shape class="aspect-square w-10 rounded-lg" background={tone}></sn:shape>',
+    ],
+    [
+      '<div class="h-24 w-40 rounded-2xl border-2 border-gray-300" aria-label="Card"></div>',
+      '<sn:shape class="h-24 w-40 rounded-2xl border-2 border-gray-300" aria-label="Card"></sn:shape>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-fit"><div class="size-2 rounded-full bg-green-500"></div><p>a</p></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-fit"><sn:shape class="size-2 rounded-full bg-green-500"></sn:shape><p>a</p></sn:row>',
+    ],
+  ];
+  const unshaped = [
+    '<div class="size-10"></div>',
+    '<div class="h-2 w-full bg-gray-200"></div>',
+    '<div class="h-10 bg-red-500"></div>',
+    '<div class="size-10 bg-red-500 p-2"></div>',
+    '<div class="size-10 grow bg-red-500"></div>',
+    '<div class="size-10 bg-red-500" ios:ideal-width={40}></div>',
+    '<div class="size-10 bg-red-500 absolute inset-0"></div>',
+    '<div class="size-10 bg-red-500" onclick={go}></div>',
+    '<div class="size-10 bg-red-500" width={40}></div>',
+    '<div class="size-10 bg-red-500" style="opacity: 0.5"></div>',
+    '<div class="size-10 bg-red-500" {...rest}></div>',
+    "<div class={tone}></div>",
+    '<div class="size-10 bg-red-500"><p>a</p></div>',
+    '<p class="size-10 bg-red-500"></p>',
   ];
   const refused: Array<[string, string]> = [
     ['<div class="flex flex-col gap-2">text</div>', "text among the children"],
@@ -156,7 +192,7 @@ describe("lowering", async () => {
       "a hidden child",
     ],
     [
-      '<div class="flex items-center gap-2"><circleshape width={size} /></div>',
+      '<div class="flex items-center gap-2"><sn-icon name="sf:star" width={size} /></div>',
       "a width attribute on a child",
     ],
     [
@@ -176,6 +212,7 @@ describe("lowering", async () => {
       layered,
       ...lowered.map(([source]) => source),
       ...refused.map(([source]) => source),
+      ...unshaped,
     ].join("\n"),
   );
   const { table } = await buildClassTable({
@@ -211,6 +248,12 @@ describe("lowering", async () => {
   it.each(refused)("refuses %s because of %s", (source, reason) => {
     expect(explainMarkup(source, table)[0]?.reason).toBe(reason);
     expect(lowerMarkup(source, table)).toBeNull();
+  });
+
+  it.each(unshaped)("keeps %s a div", (source) => {
+    expect(lowerMarkup(source, table)?.code ?? source).not.toContain(
+      "sn:shape",
+    );
   });
 
   it("lowers sectioning boxes but not a section's header or footer slot", () => {

@@ -160,7 +160,7 @@ enum NodeShape {
         let attributes = node.attributes
         var view = shaped
         if modifiers.contains(.accessible) { view = Accessible.applied(to: view, node, modifiers) }
-        if Vector.elements.contains(node.name) { view = view.applying(VectorAccessibility(node: node)) }
+        if node.name == "svg" { view = view.applying(VectorAccessibility(node: node)) }
         if modifiers.contains(.accessibilityFocused) { view = view.applying(AccessibilityFocus(node: node)) }
         if modifiers.contains(.intersected) { view = view.applying(Intersection(node: node)) }
         if modifiers.contains(.gestures) { view = view.applying(GestureHandlers(node: node)) }
@@ -256,8 +256,7 @@ enum NodeShape {
         case LoweredStack.row: return HStack(alignment: Styles.verticalAlignment(alignment), spacing: spacing) { Children(node: node) }
         case "fieldset", "sn-control-group":
             return Container(node: node)
-        case "rectangle", "roundedrectangle", "unevenroundedrectangle", "circleshape", "ellipseshape", "capsule", "pathshape":
-            return ShapeElement(node: node)
+        case LoweredShape.name: return Color.clear
         case "ios:arrangement": return ArrangementElement(node: node)
         case "sn-list": return ListElement(node: node)
         case "ios:glass-effect": return GlassContainer(node: node)
@@ -288,7 +287,6 @@ enum NodeShape {
         case "sn-menu": return MenuElement(node: node)
         case "progress": return ProgressControl(node: node)
         case "svg": return VectorGraphic(node: node)
-        case "canvasview": return CanvasElement(node: node)
         case "ul", "ol": return MarkupList(node: node)
         case "table": return MarkupTable(node: node)
         case "sn-table": return TableElement(node: node)

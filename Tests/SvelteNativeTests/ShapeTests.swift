@@ -3,6 +3,7 @@ import Testing
 
 @testable import SvelteNative
 
+@MainActor
 struct ShapeTests {
     private func bounds(_ data: String) -> CGRect {
         SVGPath.parse(data).boundingRect
@@ -54,12 +55,66 @@ struct ShapeTests {
         expectClose(raw.path(in: CGRect(x: 0, y: 0, width: 100, height: 100)).boundingRect, CGRect(x: 2, y: 2, width: 2, height: 0))
     }
 
-    @Test func readsStrokeStyles() {
-        let style = ShapeElement.strokeStyle([
-            "linewidth": .number(3), "linecap": .string("round"), "linejoin": .string("bevel"),
-            "dash": .array([.number(4), .number(2)]), "dashphase": .number(1),
+    private func pixels(_ view: some View) throws -> Pixels {
+        let renderer = ImageRenderer(content: view.padding(4).background(.white))
+        renderer.scale = 2
+        return try Pixels(renderer)
+    }
+
+    private func lowered(_ attributes: [String: JSONValue], width: Double, height: Double) throws -> Pixels {
+        let node = Node(id: 1, kind: .element, name: LoweredShape.name, text: "")
+        node.setOwnAttributes(attributes.merging(["width": .number(width), "height": .number(height)]) { $1 })
+        return try pixels(AnyView(NodeShape.view(of: node)))
+    }
+
+    private func drawn(_ shape: some Shape, _ fill: JSONValue, width: CGFloat, height: CGFloat) throws -> Pixels {
+        try pixels(shape.fill(Palette.style(fill) ?? AnyShapeStyle(.clear)).frame(width: width, height: height))
+    }
+
+    private func largestDifference(_ a: Pixels, _ b: Pixels) -> Int {
+        guard a.bytes.count == b.bytes.count else { return .max }
+        var largest = 0
+        for (left, right) in zip(a.bytes, b.bytes) { largest = max(largest, abs(Int(left) - Int(right))) }
+        return largest
+    }
+
+    @Test func fillsTheSameShapesAsSwiftUI() throws {
+        let blue = JSONValue.string("#3366cc")
+        let gradient = JSONValue.object([
+            "linear": .array([.string("teal"), .string("blue")]), "start": .string("topLeading"), "end": .string("bottomTrailing"),
         ])
-        #expect(style == StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .bevel, dash: [4, 2], dashPhase: 1))
-        #expect(ShapeElement.strokeStyle([:]) == StrokeStyle(lineWidth: 1))
+        let corners = RectangleCornerRadii(topLeading: 32, bottomLeading: 0, bottomTrailing: 32, topTrailing: 0)
+        let uneven = JSONValue.object(["topLeading": .number(32), "bottomTrailing": .number(32)])
+        let pairs: Array<(Pixels, Pixels)> = [
+            (
+                try lowered(["background": blue, "radius": .number(16)], width: 160, height: 100),
+                try drawn(RoundedRectangle(cornerRadius: 16, style: .continuous), blue, width: 160, height: 100)
+            ),
+            (try lowered(["background": gradient], width: 160, height: 100), try drawn(Rectangle(), gradient, width: 160, height: 100)),
+            (
+                try lowered(["background": blue, "clipshape": uneven], width: 160, height: 100),
+                try drawn(UnevenRoundedRectangle(cornerRadii: corners, style: .continuous), blue, width: 160, height: 100)
+            ),
+            (
+                try lowered(["background": blue, "clipshape": .string("ellipse")], width: 160, height: 90),
+                try drawn(Ellipse(), blue, width: 160, height: 90)
+            ),
+            (
+                try lowered(["background": blue, "clipshape": .string("circle")], width: 100, height: 100),
+                try drawn(Circle(), blue, width: 100, height: 100)
+            ),
+        ]
+        for (index, (lowered, drawn)) in pairs.enumerated() {
+            #expect(largestDifference(lowered, drawn) <= 1, "shape \(index)")
+        }
+    }
+
+    @Test func roundsFullyIntoCirclesAndCapsules() throws {
+        let green = JSONValue.string("#15803d")
+        let full = JSONValue.number(33_554_428)
+        let circle = try lowered(["background": green, "radius": full], width: 100, height: 100)
+        let capsule = try lowered(["background": green, "radius": full], width: 160, height: 48)
+        #expect(largestDifference(circle, try drawn(Circle(), green, width: 100, height: 100)) <= 1)
+        #expect(largestDifference(capsule, try drawn(Capsule(style: .continuous), green, width: 160, height: 48)) <= 1)
     }
 }

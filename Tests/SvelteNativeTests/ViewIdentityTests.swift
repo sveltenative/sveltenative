@@ -134,7 +134,7 @@
             element("button", {}, [element("sn-icon", { name: "star" })]),
             element("sn:row", { weight: "bold", design: "serif" }, [element("span", {}, [text("Bold")])]),
             element("sn:row", { alignment: "top", spacing: 16 }, [
-              element("circleshape", { fill: "teal", width: 12, height: 12 }),
+              element("sn:shape", { background: "teal", radius: 6, width: 12, height: 12 }),
               element("span", {}, [text("Wrote the first published algorithm for a computing machine.")]),
             ]),
           ]);

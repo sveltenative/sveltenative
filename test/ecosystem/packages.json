@@ -175,7 +175,7 @@
     },
     "@tsparticles/svelte": {
       "status": "none",
-      "note": "It's written in Svelte 4 syntax and draws particles on a `canvas`; draw them with `canvasview` instead."
+      "note": "It's written in Svelte 4 syntax and draws particles on a `canvas`; draw them in an `svg` instead."
     },
     "@unocss/preset-icons": {
       "status": "none",

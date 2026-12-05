@@ -85,6 +85,7 @@ describe("the markup subset", () => {
       "Unsupported.svelte:7 chartreuse-ish",
       "Unsupported.svelte:8 sn:column",
       "Unsupported.svelte:9 sn:row",
+      "Unsupported.svelte:10 sn:shape",
     ]);
   }, 60_000);
 

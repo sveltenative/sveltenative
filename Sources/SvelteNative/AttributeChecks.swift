@@ -7,8 +7,7 @@
 enum AttributeChecks {
     static let styles: Set<String> = [
         "background", "border", "color", "colormultiply", "containerbackground", "fill", "navbarbackground", "placeholdercolor",
-        "presentationbackground", "rowbackground", "rowseparatortint", "stroke", "strokeborder", "tint",
-        "underlinecolor",
+        "presentationbackground", "rowbackground", "rowseparatortint", "stroke", "tint", "underlinecolor",
     ]
 
     private static let vector: Set<String> = [
