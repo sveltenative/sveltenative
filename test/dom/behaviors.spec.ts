@@ -72,7 +72,7 @@ test.describe("onresize", () => {
       .toEqual(["column", "row", "div"]);
     const reported = await sizes(page);
     expect(reported.column).toEqual(
-      await borderBox(page.getByTestId("column")),
+      await borderBox(page.getByTestId("resized-column")),
     );
     expect(reported.row).toEqual({ width: 50, height: 20 });
     expect(reported.div).toEqual(
@@ -105,7 +105,7 @@ test.describe("onresize", () => {
       })
       .toBeLessThan(before);
     expect(await sizeOf(page, "column")).toEqual(
-      await borderBox(page.getByTestId("column")),
+      await borderBox(page.getByTestId("resized-column")),
     );
   });
 
@@ -115,7 +115,7 @@ test.describe("onresize", () => {
       .poll(async () => Object.keys(await sizes(page)))
       .toHaveLength(3);
     await page.getByTestId("toggle-shown").click();
-    await expect(page.getByTestId("column")).toHaveCount(0);
+    await expect(page.getByTestId("resized-column")).toHaveCount(0);
     const count = await page.getByTestId("resizes").textContent();
     const viewport = page.viewportSize() ?? { width: 1280, height: 720 };
     await page.setViewportSize({

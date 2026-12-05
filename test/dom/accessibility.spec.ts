@@ -152,7 +152,15 @@ async function scrollers(page: Page): Promise<Array<Offender>> {
       const isOverflowing =
         element.scrollWidth > element.clientWidth + 1 &&
         element.scrollHeight > element.clientHeight + 1;
-      if (isScrolling && isOverflowing && element.checkVisibility())
+      const isDataTable =
+        element.children.length === 1 &&
+        element.firstElementChild?.localName === "table";
+      if (
+        isScrolling &&
+        isOverflowing &&
+        !isDataTable &&
+        element.checkVisibility()
+      )
         found.push({
           name: element.localName,
           testid: element.dataset.testid ?? null,

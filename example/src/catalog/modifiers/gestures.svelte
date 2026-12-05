@@ -215,7 +215,7 @@
         rotation={angle}
       ></div>
     </div>
-    <div class="overflow-x-auto self-stretch" height={56} indicators={false}>
+    <div class="overflow-x-auto self-stretch" indicators={false}>
       <div class="flex items-center gap-2 w-fit p-4">
         {#each Array.from({ length: 12 }, (_, index) => index + 1) as item (item)}
           <p

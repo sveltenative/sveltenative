@@ -39,7 +39,7 @@
 {#if isShown}
   <div
     class="flex flex-col items-center gap-0.5"
-    testid="column"
+    testid="resized-column"
     onresize={measure("column")}
   >
     <p>Stack</p>
