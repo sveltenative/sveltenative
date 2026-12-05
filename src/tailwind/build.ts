@@ -1,14 +1,11 @@
 import type { AtRule, Container, Root, Rule } from "postcss";
+import type { compile } from "tailwindcss";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import postcss from "postcss";
 import { parse } from "svelte/compiler";
-import {
-  compile,
-  __unstable__loadDesignSystem as loadDesignSystem,
-} from "tailwindcss";
 import { parseSync } from "vite";
 import type {
   Attributes,
@@ -865,7 +862,8 @@ async function compileStyles(
   root: string,
   universe: ReadonlySet<string>,
 ): Promise<Root> {
-  const compiler = await compile(readFileSync(cssPath, "utf8"), {
+  const tailwind = await import("tailwindcss");
+  const compiler = await tailwind.compile(readFileSync(cssPath, "utf8"), {
     base: path.dirname(cssPath),
     loadStylesheet: stylesheetLoader(root),
     loadModule: moduleLoader(),
@@ -879,6 +877,8 @@ async function themeTokens(
   variables: Variables,
   fonts: Record<string, string>,
 ): Promise<Array<Token>> {
+  const { __unstable__loadDesignSystem: loadDesignSystem } =
+    await import("tailwindcss");
   const design = await loadDesignSystem(readFileSync(cssPath, "utf8"), {
     base: path.dirname(cssPath),
     loadStylesheet: stylesheetLoader(root),
