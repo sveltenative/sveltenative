@@ -142,7 +142,8 @@ enum BoxScroll {
     }
 
     static func sources(of node: Node) -> (frame: BoxSource, content: BoxSource) {
-        let parts = [BoxStyle.declared(node), BoxStyle.attributed(node.attributes)].map(split)
+        let declared = BoxStyle.declared(node)
+        let parts = [declared, BoxStyle.attributed(node.attributes, over: declared)].map(split)
         let queries = BoxQuery.all(of: node).map { ($0, split($0.style)) }
         return (
             BoxSource(

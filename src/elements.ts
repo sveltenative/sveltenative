@@ -1044,23 +1044,23 @@ type Modifiers = {
   linebox?: number;
   /** The minimum width in points, or `infinity` to fill the available width. @class css */
   minwidth?: Length;
-  /** The ideal width in points, or `infinity`, used as the preferred size in a flexible frame. @class ios */
+  /** The ideal width in points, or `infinity`, used as the preferred size in a flexible frame. Inside a `div`, a number sets the CSS `width` when the element has no `width` of its own. @class ios */
   "ios:ideal-width"?: Length;
-  /** The maximum width in points, or `infinity` to grow to fill the available width. @class css */
+  /** The maximum width in points, or `infinity` to grow to fill the available width. In a flex `div`, `infinity` takes the leftover space along a row (like `flex-1`) and stretches across a column (like `self-stretch`), as do `width` and `minwidth`. @class css */
   maxwidth?: Length;
   /** The minimum height in points, or `infinity` to fill the available height. @class css */
   minheight?: Length;
-  /** The ideal height in points, or `infinity`, used as the preferred size in a flexible frame. @class ios */
+  /** The ideal height in points, or `infinity`, used as the preferred size in a flexible frame. Inside a `div`, a number sets the CSS `height` when the element has no `height` of its own. @class ios */
   "ios:ideal-height"?: Length;
-  /** The maximum height in points, or `infinity` to grow to fill the available height. @class css */
+  /** The maximum height in points, or `infinity` to grow to fill the available height. In a flex `div`, `infinity` takes the leftover space down a column (like `flex-1`) and stretches across a row (like `self-stretch`). @class css */
   maxheight?: Length;
-  /** Where the content sits inside a flexible frame, such as `center` or `topLeading`. @class css */
+  /** Sets where the content sits inside a flexible frame, such as `center` or `topLeading`. Inside a `div`, content starts at the top leading corner, as it does in CSS. Setting this attribute places it like `text-align` and `align-content`. @class css */
   framealignment?: LayerAlignment;
   /** The ratio of width to height that the element keeps. @class css */
   aspectratio?: number;
-  /** Keeps the element at its ideal size instead of letting its parent shrink it: `true` for both axes, or `horizontal` or `vertical`. @class ios */
+  /** Keeps the element at its ideal size instead of letting its parent shrink it: `true` for both axes, or `horizontal` or `vertical`. Inside a `div`, it sets the width or height to `max-content` and keeps a flex parent from shrinking it. @class ios */
   "ios:fixed-size"?: boolean | "horizontal" | "vertical";
-  /** The priority the element has when its parent doesn't have room for every child. Higher values keep their size first. @class ios */
+  /** The priority the element gets when its parent doesn't have room for every child. A higher value keeps its size first. Inside a `div`, a positive priority keeps the element from shrinking, like `shrink-0`. A negative one has no effect. @class ios */
   "ios:layout-priority"?: number;
   /** Grows the element along its parent's main axis to fill the space left over, like CSS `flex-grow`. Tailwind's `flex-1` and `grow` set it. @class css */
   grow?: boolean;

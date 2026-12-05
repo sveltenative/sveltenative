@@ -16,6 +16,8 @@ export type LayoutNode = {
   classes?: string;
   text?: string;
   isMarkdown?: boolean;
+  attributes?: Record<string, unknown>;
+  equivalent?: string;
   children?: Array<LayoutNode>;
 };
 
@@ -48,6 +50,12 @@ const inline = (tag: "span" | "strong" | "a", value: string): LayoutNode => ({
   tag,
   text: value,
 });
+
+const native = (
+  node: LayoutNode,
+  attributes: Record<string, unknown>,
+  equivalent: string,
+): LayoutNode => ({ ...node, attributes, equivalent });
 
 const tagged = (
   tag: NonNullable<LayoutNode["tag"]>,
@@ -1128,6 +1136,122 @@ const authored: Array<LayoutFixture> = [
       box("@container", [box("h-5 w-20")]),
       box("@container grow", [box("h-5 w-10 @[100px]:w-20")]),
       box("h-5 w-10"),
+    ]),
+  },
+  {
+    name: "grow and shrink attributes on flex row children",
+    category: "attributes",
+    width: 200,
+    root: box("flex gap-2", [
+      native(text("aa bbb c"), { shrink: false }, "shrink-0"),
+      native(text("dd"), { grow: true }, "grow"),
+      box("h-5 w-10"),
+    ]),
+  },
+  {
+    name: "a positive layout priority keeps a row child from shrinking",
+    category: "attributes",
+    width: 120,
+    root: box("flex gap-2", [
+      text(words),
+      native(text("aa bbb c"), { layoutpriority: 1 }, "shrink-0"),
+    ]),
+  },
+  {
+    name: "infinite widths stretch across a column",
+    category: "attributes",
+    width: 300,
+    root: box("flex flex-col items-center gap-2", [
+      native(text("aa bbb"), { maxwidth: "infinity" }, "self-stretch"),
+      native(box("h-5"), { minwidth: "infinity" }, "self-stretch"),
+      native(box("h-5"), { width: "infinity" }, "self-stretch"),
+      native(text("cc", "self-end"), { maxwidth: "infinity" }, ""),
+    ]),
+  },
+  {
+    name: "infinite widths share the rest of a row",
+    category: "attributes",
+    width: 300,
+    root: box("flex flex-col gap-2", [
+      box("flex gap-2", [
+        text("aa bbb c dddd"),
+        native(text("ee"), { maxwidth: "infinity" }, "flex-1"),
+        box("h-5 w-8"),
+      ]),
+      box("flex", [
+        native(text("aa"), { maxwidth: "infinity" }, "flex-1"),
+        native(text("bbbbbb"), { width: "infinity" }, "flex-1"),
+      ]),
+    ]),
+  },
+  {
+    name: "infinite heights follow the parent's axis",
+    category: "attributes",
+    width: 200,
+    root: box("flex flex-col h-40 gap-2", [
+      box("flex h-16 items-start gap-2", [
+        text("aa"),
+        native(text("bb"), { maxheight: "infinity" }, "self-stretch"),
+      ]),
+      native(text("cc"), { maxheight: "infinity" }, "flex-1"),
+      box("h-10", [native(box("h-2"), { maxheight: "infinity" }, "")]),
+    ]),
+  },
+  {
+    name: "infinite widths fill block flow",
+    category: "attributes",
+    width: 200,
+    root: box("p-2", [
+      native(box("h-5"), { maxwidth: "infinity" }, "w-[stretch]"),
+      native(text("aa bbb"), { maxwidth: "infinity" }, "w-[stretch]"),
+    ]),
+  },
+  {
+    name: "aspect ratio attribute sizes the open dimension",
+    category: "attributes",
+    width: 200,
+    root: box("flex items-start gap-2", [
+      native(box("w-20"), { aspectratio: 2 }, "aspect-[2]"),
+      native(box("h-10"), { aspectratio: 0.5 }, "aspect-[0.5]"),
+    ]),
+  },
+  {
+    name: "ideal sizes are preferred sizes",
+    category: "attributes",
+    width: 300,
+    root: box("flex flex-col items-start gap-2", [
+      native(
+        text("aa"),
+        {
+          minwidth: 80,
+          idealwidth: 160,
+          maxwidth: 240,
+          minheight: 32,
+          idealheight: 44,
+          maxheight: 60,
+        },
+        "min-w-20 w-40 max-w-60 min-h-8 h-11 max-h-15",
+      ),
+      native(text("aa bbb"), { idealwidth: 30 }, "w-[30px]"),
+      native(text("aa", "w-12"), { idealwidth: 90 }, ""),
+    ]),
+  },
+  {
+    name: "fixed size keeps the max-content size",
+    category: "attributes",
+    width: 100,
+    root: box("flex flex-col gap-2", [
+      box("flex gap-2", [
+        native(
+          text("aa bbb c dddd"),
+          { fixedsize: true },
+          "w-max h-max shrink-0",
+        ),
+        text("ee ff gg"),
+      ]),
+      box("flex flex-col items-stretch", [
+        native(text("aa bbb c"), { fixedsize: "horizontal" }, "w-max"),
+      ]),
     ]),
   },
 ];

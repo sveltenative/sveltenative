@@ -31,6 +31,7 @@
       <p
         width={40}
         height={40}
+        framealignment="center"
         color="white"
         background="#1d4ed8"
         radius={8}
@@ -65,6 +66,7 @@
     <p
       minwidth={96}
       minheight={40}
+      framealignment="center"
       padding={{ horizontal: 8 }}
       color="white"
       background="#0f766e"
@@ -77,6 +79,7 @@
       disablesanimations
       minwidth={96}
       minheight={40}
+      framealignment="center"
       padding={{ horizontal: 8 }}
       color="white"
       background="#c2410c"
@@ -96,6 +99,7 @@
   <p
     minwidth={96}
     minheight={40}
+    framealignment="center"
     padding={{ horizontal: 8 }}
     color="white"
     background="#be185d"

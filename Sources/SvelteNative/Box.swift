@@ -39,6 +39,9 @@ struct BoxElement: View {
         let outcomes = containers.outcomes(of: [node]) + scope.inner.outcomes(of: node.children)
         laidOut(environment: environment, scope: scope, outcomes: outcomes)
             .environment(\.queryContainers, scope.inner)
+            #if DEBUG
+                .onAppear { warnAboutPriorities() }
+            #endif
             .ifLet(own) { view, own in
                 view.onGeometryChange(
                     for: BoxPlacement.self, of: { BoxPlacement(width: MainActor.assumeIsolated { own.placedWidth }, size: $0.size) },
@@ -65,6 +68,16 @@ struct BoxElement: View {
             ScrollBox(node: node, axes: axes, environment: environment, isNested: isNested, scope: scope, outcomes: outcomes)
         }
     }
+
+    #if DEBUG
+        private func warnAboutPriorities() {
+            for child in node.children where (child.attributes["layoutpriority"]?.number ?? 0) < 0 {
+                runtime.store.diagnostics.report(
+                    "<\(child.name)> A negative ios:layout-priority has no effect inside a <div>, because CSS layout has no priorities. Give the other children the shrink-0 class instead, or give this child grow to let it take only the leftover space.",
+                    element: child.name, attribute: "ios:layout-priority", location: child.location)
+            }
+        }
+    #endif
 
     private func settle(_ own: QueryContainer, at placement: BoxPlacement) {
         own.settledWidth = placement.width
@@ -116,58 +129,6 @@ nonisolated struct BoxEnvironment: Equatable, Sendable {
 
 extension EnvironmentValues {
     @Entry var collapsesBoxMargins = false
-}
-
-enum BoxStyle {
-    static let inline: Set<String> = [
-        "span", "a", "button", "img", "input", "select", "textarea", "label", "strong", "em", "code",
-        "small", "time", "output", "sn-icon", "iframe", "progress", "meter", "svg", "canvas",
-    ]
-    private static let fitContent: Array<Double> = [19, 5, 0]
-
-    static func of(_ node: Node) -> Array<Double> {
-        guard node.kind == .element else { return [] }
-        let style = declared(node) + attributed(node.attributes)
-        return inline.contains(node.name) ? fitContent + style : style
-    }
-
-    static func source(of node: Node) -> BoxSource {
-        BoxSource(base: of(node), queries: BoxQuery.all(of: node))
-    }
-
-    static func attributed(_ attributes: [String: JSONValue]) -> Array<Double> {
-        var style: Array<Double> = []
-        switch attributes["boxsizing"]?.string {
-        case "border-box": style += [3, 0]
-        case "content-box": style += [3, 1]
-        default: break
-        }
-        for (name, tag) in [("width", 19.0), ("height", 20), ("minwidth", 21), ("minheight", 22), ("maxwidth", 23), ("maxheight", 24)] {
-            switch attributes[name] {
-            case let .number(points): style += [tag, 1, points]
-            case .string("infinity") where tag < 21: style += [tag, 2, 1]
-            default: break
-            }
-        }
-        guard let margin = Edges(attributes["margin"]) else { return style }
-        for (edge, tag) in [(margin.top, 25.0), (margin.leading, 26), (margin.bottom, 27), (margin.trailing, 28)] {
-            switch edge {
-            case let .number(points): style += [tag, 1, points]
-            case .string("auto"): style += [tag, 0, 0]
-            default: break
-            }
-        }
-        return style
-    }
-
-    nonisolated static func isBlock(_ style: Array<Double>) -> Bool {
-        !(style.count > 1 && style[0] == 1 && style[1] != 0)
-    }
-
-    static func declared(_ node: Node) -> Array<Double> {
-        guard case let .array(values) = node.attributes["boxstyle"] else { return [] }
-        return values.compactMap(\.number)
-    }
 }
 
 struct BoxLayout: Layout {
@@ -274,7 +235,7 @@ nonisolated final class BoxEngine {
         }
         let isRemeasured = environment != self.environment
         self.environment = environment
-        let items = Self.items(of: subviews, in: scope.inner, isFlow: BoxStyle.isBlock(self.style ?? []))
+        let items = Self.items(of: subviews, in: scope.inner, flow: BoxFlow(self.style ?? []))
         var previous = slots
         var occurrences: [Int?: Int] = [:]
         var order: Array<UInt32> = []
@@ -321,7 +282,7 @@ nonisolated final class BoxEngine {
         if isChanged { placed = nil }
     }
 
-    private static func items(of subviews: LayoutSubviews, in inner: QueryContainers, isFlow: Bool) -> Array<Item> {
+    private static func items(of subviews: LayoutSubviews, in inner: QueryContainers, flow: BoxFlow) -> Array<Item> {
         onMain {
             subviews.map { subview in
                 if let run = subview[BoxRunKey.self] {
@@ -333,8 +294,8 @@ nonisolated final class BoxEngine {
                         ))
                 }
                 let node = subview[BoxItemKey.self]
-                var source = node.map(BoxStyle.source) ?? BoxSource()
-                if isFlow, subview[BoxFitKey.self] { source.base = FitSlot.unfitted(source.base) }
+                var source = node.map { BoxStyle.source(of: $0, in: flow) } ?? BoxSource()
+                if flow == .block, subview[BoxFitKey.self] { source.base = FitSlot.unfitted(source.base) }
                 return Item(
                     id: node?.id, isScroller: subview[BoxScrollerKey.self],
                     state: State(
@@ -579,11 +540,32 @@ struct BoxItem: ViewModifier {
         let alignment = node.attributes["alignment"]?.string
         let isLowered = LoweredStack.isLowered(node)
         let isRow = isLowered && node.name == LoweredStack.row
+        let frame = isLowered || BoxElement.isBox(node) ? nil : node.attributes["framealignment"]?.string.map(Styles.alignment)
         let fill = BoxFill(
-            node: node, alignment: isRow ? .leading : Self.alignment(alignment),
-            verticalFactor: isLowered ? BoxFrame.factor(of: isRow ? alignment : node.attributes["boxjustify"]?.string) : 0,
+            node: node, alignment: isRow ? .leading : frame?.horizontal ?? Self.alignment(alignment),
+            verticalFactor: isLowered
+                ? BoxFrame.factor(of: isRow ? alignment : node.attributes["boxjustify"]?.string)
+                : frame.map { Self.factor(of: $0.vertical) } ?? Self.contentFactor(of: node),
             centersContent: node.name == "img" && node.attributes["fit"]?.string != "tile")
         fill { content }
+    }
+
+    private static func factor(of alignment: VerticalAlignment) -> CGFloat {
+        switch alignment {
+        case .center: 0.5
+        case .bottom: 1
+        default: 0
+        }
+    }
+
+    private static func contentFactor(of node: Node) -> CGFloat {
+        guard !BoxElement.isBox(node) else { return 0 }
+        let content = BoxScroll.segments(of: BoxStyle.declared(node)).last { $0.count == 2 && $0.first == BoxTag.alignContent }
+        switch content?.last {
+        case 5: return 0.5
+        case 2, 4: return 1
+        default: return 0
+        }
     }
 
     private static func alignment(_ name: String?) -> HorizontalAlignment {

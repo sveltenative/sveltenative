@@ -84,7 +84,7 @@ struct Sizing: ViewModifier {
         content.fixedSize(horizontal: axes?.horizontal ?? false, vertical: axes?.vertical ?? false)
     }
 
-    private static func fixedAxes(_ value: JSONValue?) -> (horizontal: Bool, vertical: Bool)? {
+    static func fixedAxes(_ value: JSONValue?) -> (horizontal: Bool, vertical: Bool)? {
         switch value?.string {
         case "", "true", "both": (true, true)
         case "horizontal": (true, false)

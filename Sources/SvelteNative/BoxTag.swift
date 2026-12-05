@@ -9,12 +9,17 @@ nonisolated enum BoxTag {
     static let justifyContent: Double = 8
     static let alignContent: Double = 9
     static let alignItems: Double = 10
+    static let alignSelf: Double = 11
     static let justifyItems: Double = 12
     static let flexGrow: Double = 14
     static let flexShrink: Double = 15
     static let flexBasis: Double = 16
+    static let aspectRatio: Double = 18
     static let width: Double = 19
     static let height: Double = 20
+    static let minWidth: Double = 21
+    static let minHeight: Double = 22
+    static let maxWidth: Double = 23
     static let maxHeight: Double = 24
     static let marginStart: Double = 26
     static let marginEnd: Double = 28

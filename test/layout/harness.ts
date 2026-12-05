@@ -122,7 +122,9 @@ function classesOf(fixtures: Array<LayoutFixture>): Array<string> {
   const classes = new Set<string>();
   for (const fixture of fixtures)
     walk(fixture.root, (node) => {
-      const names = (node.classes ?? "").split(/\s+/);
+      const names = `${node.classes ?? ""} ${node.equivalent ?? ""}`.split(
+        /\s+/,
+      );
       for (const name of names) if (name !== "") classes.add(name);
     });
   return [...classes];
@@ -166,6 +168,7 @@ export async function resolveFixtures(
           ...(classes !== "" &&
             resolveClasses(table, tag, classes, state).attrs),
           ...(node.isMarkdown === true && { markdown: true }),
+          ...node.attributes,
         },
         children: (node.children ?? []).map((child) => resolve(child)),
       };
@@ -183,9 +186,10 @@ function markup(node: LayoutNode, ids: { next: number }): string {
   const children =
     node.text ??
     (node.children ?? []).map((child) => markup(child, ids)).join("");
+  const classes = `${node.classes ?? ""} ${node.equivalent ?? ""}`.trim();
   if (node.tag != null && inlineTags.has(node.tag))
-    return `<${node.tag} class="${node.classes ?? ""}">${children}</${node.tag}>`;
-  return `<div data-id="${String(id)}" class="${node.classes ?? ""}">${children}</div>`;
+    return `<${node.tag} class="${classes}">${children}</${node.tag}>`;
+  return `<div data-id="${String(id)}" class="${classes}">${children}</div>`;
 }
 
 async function stylesheet(fixtures: Array<LayoutFixture>): Promise<string> {

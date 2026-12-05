@@ -16,6 +16,7 @@
         testid="fixed-frame"
         width={200}
         height={44}
+        framealignment="center"
         background="mint"
         color="black"
       >
@@ -55,6 +56,7 @@
         minheight={32}
         ios:ideal-height={44}
         maxheight={60}
+        framealignment="center"
         background="cyan"
         color="black"
       >

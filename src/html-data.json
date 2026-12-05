@@ -9931,7 +9931,7 @@
       "name": "framealignment",
       "description": {
         "kind": "markdown",
-        "value": "Where the content sits inside a flexible frame, such as `center` or `topLeading`."
+        "value": "Sets where the content sits inside a flexible frame, such as `center` or `topLeading`. Inside a `div`, content starts at the top leading corner, as it does in CSS. Setting this attribute places it like `text-align` and `align-content`."
       },
       "values": [
         { "name": "center" },
@@ -10162,7 +10162,7 @@
       "name": "ios:fixed-size",
       "description": {
         "kind": "markdown",
-        "value": "Keeps the element at its ideal size instead of letting its parent shrink it: `true` for both axes, or `horizontal` or `vertical`."
+        "value": "Keeps the element at its ideal size instead of letting its parent shrink it: `true` for both axes, or `horizontal` or `vertical`. Inside a `div`, it sets the width or height to `max-content` and keeps a flex parent from shrinking it."
       },
       "values": [{ "name": "horizontal" }, { "name": "vertical" }]
     },
@@ -10215,7 +10215,7 @@
       "name": "ios:ideal-height",
       "description": {
         "kind": "markdown",
-        "value": "The ideal height in points, or `infinity`, used as the preferred size in a flexible frame."
+        "value": "The ideal height in points, or `infinity`, used as the preferred size in a flexible frame. Inside a `div`, a number sets the CSS `height` when the element has no `height` of its own."
       },
       "values": [{ "name": "infinity" }]
     },
@@ -10223,7 +10223,7 @@
       "name": "ios:ideal-width",
       "description": {
         "kind": "markdown",
-        "value": "The ideal width in points, or `infinity`, used as the preferred size in a flexible frame."
+        "value": "The ideal width in points, or `infinity`, used as the preferred size in a flexible frame. Inside a `div`, a number sets the CSS `width` when the element has no `width` of its own."
       },
       "values": [{ "name": "infinity" }]
     },
@@ -10278,7 +10278,7 @@
       "name": "ios:layout-priority",
       "description": {
         "kind": "markdown",
-        "value": "The priority the element has when its parent doesn't have room for every child. Higher values keep their size first."
+        "value": "The priority the element gets when its parent doesn't have room for every child. A higher value keeps its size first. Inside a `div`, a positive priority keeps the element from shrinking, like `shrink-0`. A negative one has no effect."
       }
     },
     {
@@ -10567,7 +10567,7 @@
       "name": "maxheight",
       "description": {
         "kind": "markdown",
-        "value": "The maximum height in points, or `infinity` to grow to fill the available height."
+        "value": "The maximum height in points, or `infinity` to grow to fill the available height. In a flex `div`, `infinity` takes the leftover space down a column (like `flex-1`) and stretches across a row (like `self-stretch`)."
       },
       "values": [{ "name": "infinity" }]
     },
@@ -10575,7 +10575,7 @@
       "name": "maxwidth",
       "description": {
         "kind": "markdown",
-        "value": "The maximum width in points, or `infinity` to grow to fill the available width."
+        "value": "The maximum width in points, or `infinity` to grow to fill the available width. In a flex `div`, `infinity` takes the leftover space along a row (like `flex-1`) and stretches across a column (like `self-stretch`), as do `width` and `minwidth`."
       },
       "values": [{ "name": "infinity" }]
     },
