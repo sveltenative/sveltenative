@@ -386,7 +386,7 @@ async function didScriptPass(
       ? ["--noprofile", "--norc", "-eo", "pipefail", script]
       : ["-e", script],
     {
-      cwd: path.join(
+      cwd: path.resolve(
         workspace,
         interpolate(step["working-directory"] ?? ".", context),
       ),
@@ -404,7 +404,11 @@ async function didScriptPass(
       },
       Math.max(state.deadline - Date.now(), 0),
     );
-    child.on("error", () => resolve(null));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      writeSync(state.log, `\nlocal-ci: ${error.message}\n`);
+      resolve(null);
+    });
     child.on("exit", (exitCode) => {
       clearTimeout(timer);
       resolve(exitCode);
