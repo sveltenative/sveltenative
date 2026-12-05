@@ -1,7 +1,13 @@
 import type { Plugin } from "vite";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, renameSync, utimesSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  utimesSync,
+} from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -50,6 +56,55 @@ function hermesc(root: string): string {
 }
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
+
+export function intlPolyfills(): string {
+  const require = createRequire(import.meta.url);
+  const locale = require.resolve("@formatjs/intl-locale/polyfill.js");
+  const polyfill = require.resolve("@formatjs/intl-pluralrules/polyfill.js");
+  const folder = path.join(path.dirname(polyfill), "locale-data");
+  const rules: Array<string> = [];
+  const indices = new Map<string, number>();
+  const locales: Array<string> = [];
+  const files = readdirSync(folder).toSorted((a, b) => a.localeCompare(b));
+  for (const file of files) {
+    if (!file.endsWith(".js")) continue;
+    const text = readFileSync(path.join(folder, file), "utf8");
+    const data = text.slice(text.indexOf("})(") + 3, text.lastIndexOf(");"));
+    const start = data.indexOf('"fn":') + '"fn":'.length;
+    const ranges = data.indexOf(',"pluralRanges"', start);
+    const end = ranges === -1 ? data.lastIndexOf('},"locale"') : ranges;
+    const rule = data.slice(start, end);
+    if (!rule.startsWith("function")) {
+      throw new Error(
+        `svelteNative(): @formatjs/intl-pluralrules/locale-data/${file} has a layout that the Hermes build doesn't recognize.`,
+      );
+    }
+    const index = indices.get(rule) ?? rules.length;
+    if (index === rules.length) {
+      indices.set(rule, index);
+      rules.push(rule);
+    }
+    locales.push(`${data.slice(0, start)}rules[${index}]${data.slice(end)}`);
+  }
+  return `import ${JSON.stringify(locale)};
+import ${JSON.stringify(polyfill)};
+const plural = Intl.PluralRules;
+const descriptor = Object.getOwnPropertyDescriptor(Intl, "PluralRules");
+if (typeof plural.__addLocaleData === "function") {
+  Object.defineProperty(Intl, "PluralRules", {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get() {
+      Object.defineProperty(Intl, "PluralRules", descriptor);
+      const rules = [${rules.join(",\n")}];
+      plural.__addLocaleData(${locales.join(",\n")});
+      plural.__defaultLocale = new Intl.NumberFormat().resolvedOptions().locale;
+      return plural;
+    },
+  });
+}
+`;
+}
 
 export function assembleHermes(): void {
   if (

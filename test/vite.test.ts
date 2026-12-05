@@ -687,11 +687,12 @@ describe("a production build", () => {
     ) as { sources: Array<string>; mappings: string };
     expect(map.sources).toEqual([path.join(outDir, "app.js")]);
     expect(map.mappings).not.toBe("");
-    expect(readFileSync(path.join(outDir, "app.js"), "utf8")).toContain(
-      '"toSorted"',
-    );
+    const source = readFileSync(path.join(outDir, "app.js"), "utf8");
+    expect(source).toContain('"toSorted"');
+    expect(source).toContain("__addLocaleData");
     const { code } = await bundle();
     expect(code).not.toContain('"toSorted"');
+    expect(code).not.toContain("__addLocaleData");
   }, 60_000);
 });
 

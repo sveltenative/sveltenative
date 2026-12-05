@@ -21,6 +21,7 @@ import {
   bytecodeFile,
   compileBytecode,
   compileModule,
+  intlPolyfills,
   vFlagCheck,
 } from "./hermes.ts";
 import {
@@ -88,6 +89,7 @@ function sibling(name: string): string {
 }
 
 const iconsId = "virtual:sveltenative/icons";
+const intlId = "virtual:sveltenative/intl";
 
 export function svelteNative({
   entry = "src/main.ts",
@@ -257,7 +259,7 @@ export function svelteNative({
               ? `import { installDevtools } from ${JSON.stringify(sibling("devtools/app"))};\nif (typeof __nativeInspect === "function") installDevtools();\n`
               : "";
           return {
-            code: `import "@sveltenative/core/renderer";\n${inspector}import "${iconsId}";\n${code}`,
+            code: `${hermes && !isTest ? `import "${intlId}";\n` : ""}import "@sveltenative/core/renderer";\n${inspector}import "${iconsId}";\n${code}`,
             map: null,
           };
         }
@@ -305,9 +307,11 @@ export function svelteNative({
     },
     resolveId: (id) => {
       if (id === iconsId) return `\0${iconsId}`;
+      if (id === intlId) return `\0${intlId}`;
       return id === routesModuleId ? `\0${routesModuleId}` : undefined;
     },
     load(id) {
+      if (id === `\0${intlId}`) return intlPolyfills();
       if (id === `\0${iconsId}`) {
         const { code, problems } = iconsTable();
         if (problems.length > 0) throw new Error(problems.join("\n"));
