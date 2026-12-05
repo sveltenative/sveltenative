@@ -514,6 +514,7 @@ struct BoxFill: Layout {
     let node: Node
     let alignment: HorizontalAlignment
     var verticalFactor: CGFloat = 0
+    var centersContent = false
 
     func updateCache(_: inout Void, subviews _: Subviews) {
         _ = onMain { node.contentRevision += 1 }
@@ -529,6 +530,10 @@ struct BoxFill: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout Void) {
         guard let content = subviews.first else { return }
+        guard !centersContent else {
+            content.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(bounds.size))
+            return
+        }
         let natural = content.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
         let isNatural = Float(roundingUp: natural) == Float(roundingUp: bounds.height)
         let proposal = ProposedViewSize(width: bounds.width, height: isNatural ? nil : bounds.height)
@@ -566,7 +571,8 @@ struct BoxItem: ViewModifier {
         let isRow = isLowered && node.name == LoweredStack.row
         let fill = BoxFill(
             node: node, alignment: isRow ? .leading : Self.alignment(alignment),
-            verticalFactor: isLowered ? BoxFrame.factor(of: isRow ? alignment : node.attributes["boxjustify"]?.string) : 0)
+            verticalFactor: isLowered ? BoxFrame.factor(of: isRow ? alignment : node.attributes["boxjustify"]?.string) : 0,
+            centersContent: node.name == "img" && node.attributes["fit"]?.string != "tile")
         fill { content }
     }
 
