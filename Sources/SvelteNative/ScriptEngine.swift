@@ -350,23 +350,27 @@ actor ScriptEngine {
                 level: arguments.argument(0, in: context).toString() ?? "")
             return context.undefined()
         }
-        let engine = engine
+        #if DEBUG
+            let engine = engine
+        #endif
         let evaluate = context.function { [weak self] context, arguments in
             let code = arguments.argument(0, in: context).toString() ?? ""
             let url = arguments.argument(1, in: context).toString() ?? ""
-            let encoded = arguments.argument(2, in: context)
             let map = arguments.argument(3, in: context)
             self?.modulesByURL.withLock {
                 $0[url] = EvaluatedModule(code: code, bytecodeMap: map.isString ? map.toString() : nil)
             }
-            guard engine == .hermes, encoded.isString else {
-                return context.evaluate(.source(code), url: URL(string: url)) ?? context.undefined()
-            }
-            guard let bytecode = encoded.toString().flatMap({ Data(base64Encoded: $0) }), bytecode.isHermesBytecode else {
-                context.exception = context.typeError("__nativeEvaluate got module bytecode for \(url) that isn't Hermes bytecode.")
-                return context.undefined()
-            }
-            return context.evaluate(.bytecode(bytecode), url: URL(string: url)) ?? context.undefined()
+            #if DEBUG
+                let encoded = arguments.argument(2, in: context)
+                if engine == .hermes, encoded.isString {
+                    guard let bytecode = encoded.toString().flatMap({ Data(base64Encoded: $0) }), bytecode.isHermesBytecode else {
+                        context.exception = context.typeError("__nativeEvaluate got module bytecode for \(url) that isn't Hermes bytecode.")
+                        return context.undefined()
+                    }
+                    return context.evaluate(.bytecode(bytecode), url: URL(string: url)) ?? context.undefined()
+                }
+            #endif
+            return context.evaluate(.source(code), url: URL(string: url)) ?? context.undefined()
         }
         let diagnostic = context.function { [weak self] context, arguments in
             self?.diagnostics.report(json: arguments.argument(0, in: context).toString() ?? "")
