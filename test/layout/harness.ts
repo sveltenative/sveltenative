@@ -10,8 +10,16 @@ import { compile } from "tailwindcss";
 import type { ClassTable, State } from "../../src/tailwind/runtime.ts";
 import type { LayoutFixture, LayoutNode } from "./fixtures.ts";
 import { buildClassTable } from "../../src/tailwind/build.ts";
-import { LOWERING_STATE, lowerMarkup } from "../../src/tailwind/lower.ts";
-import { resolveClasses } from "../../src/tailwind/runtime.ts";
+import {
+  componentTable,
+  LOWERING_STATE,
+  lowerMarkup,
+} from "../../src/tailwind/lower.ts";
+import {
+  resolveClasses,
+  styleKey,
+  styleToken,
+} from "../../src/tailwind/runtime.ts";
 
 type Frame = [number, number, number, number];
 
@@ -52,7 +60,13 @@ function source(node: LayoutNode): string {
   const children =
     node.text ?? (node.children ?? []).map((child) => source(child)).join("");
   const markdown = node.isMarkdown === true ? " markdown" : "";
-  return `<${tag} class="${node.classes ?? ""}"${markdown}>${children}</${tag}>`;
+  const style = node.style == null ? "" : ` style="${node.style}"`;
+  return `<${tag} class="${node.classes ?? ""}"${style}${markdown}>${children}</${tag}>`;
+}
+
+function styledTokens(classes: string, style: string): string {
+  const key = styleKey(style);
+  return key === "" ? classes : `${classes} ${styleToken(key)}`.trim();
 }
 
 function literal(value: AST.Attribute["value"]): unknown {
@@ -70,19 +84,24 @@ function lowered(
   table: ClassTable,
   state: State,
 ): ResolvedNode {
-  const markup = source(fixture.root);
-  const code = lowerMarkup(markup, table)?.code;
+  const css = fixture.css == null ? "" : `\n<style>${fixture.css}</style>`;
+  const code = lowerMarkup(`${source(fixture.root)}${css}`, table)?.code;
   if (code == null) throw new Error(`${fixture.name} doesn't lower`);
+  const styled = componentTable(code, table);
   let next = 0;
   const resolve = (element: AST.RegularElement): ResolvedNode => {
     const attributes: Record<string, unknown> = {};
     let classes = "";
+    let style = "";
     for (const attribute of element.attributes)
       if (attribute.type === "Attribute") {
         if (attribute.name === "class")
           classes = String(literal(attribute.value));
+        else if (attribute.name === "style")
+          style = String(literal(attribute.value));
         else attributes[attribute.name] = literal(attribute.value);
       }
+    const tokens = styledTokens(classes, style);
     const { nodes } = element.fragment;
     const isText = textTags.has(element.name) || inlineTags.has(element.name);
     const isMixed =
@@ -93,8 +112,8 @@ function lowered(
       tag: element.name,
       text: isText && !isMixed ? text?.data : undefined,
       attributes: {
-        ...(classes !== "" &&
-          resolveClasses(table, element.name, classes, state).attrs),
+        ...(tokens !== "" &&
+          resolveClasses(styled, element.name, tokens, state).attrs),
         ...attributes,
       },
       children: nodes.flatMap((node): Array<ResolvedNode> => {
@@ -198,6 +217,7 @@ function markup(
     node.text ??
     (node.children ?? []).map((child) => markup(child, ids, inked)).join("");
   const classes = `${node.classes ?? ""} ${node.equivalent ?? ""}`.trim();
+  const style = node.style == null ? "" : ` style="${node.style}"`;
   if (node.tag != null && inlineTags.has(node.tag))
     return `<${node.tag} class="${classes}">${children}</${node.tag}>`;
   if (node.tag === "img") {
@@ -206,7 +226,7 @@ function markup(
     );
     return `<img data-id="${String(id)}" class="${classes}" src="data:image/png;base64,${data}">`;
   }
-  return `<div data-id="${String(id)}" class="${classes}">${children}</div>`;
+  return `<div data-id="${String(id)}" class="${classes}"${style}>${children}</div>`;
 }
 
 async function stylesheet(fixtures: Array<LayoutFixture>): Promise<string> {
@@ -247,6 +267,7 @@ export async function measureFixtures(
 body { margin: 0; }
 #root { font: 10px/1 Ahem; width: ${String(fixture.width)}px; ${height} }
 #root a { color: inherit; text-decoration: none; }
+${source.css ?? ""}
 </style></head><body><div id="root" dir="${fixture.isRightToLeft === true ? "rtl" : "ltr"}">${body}</div></body></html>`);
     await page.evaluate(async () => {
       await document.fonts.ready;

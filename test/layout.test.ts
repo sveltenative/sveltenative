@@ -26,6 +26,23 @@ describe("layout differential fixtures", () => {
       ),
     ).toEqual(structuredClone(current));
   });
+
+  it("lower the stylesheet and style string twins to the tree and frames of their Tailwind fixture", async () => {
+    const committed = JSON.parse(readFileSync(OUTPUT, "utf8")) as {
+      fixtures: Array<{ name: string; frames?: unknown }>;
+    };
+    const frames = new Map(
+      committed.fixtures.map(({ name, frames }) => [name, frames]),
+    );
+    const current = await resolveFixtures(fixtures);
+    const roots = new Map(current.map(({ name, root }) => [name, root]));
+    const twins = current.filter(({ twin }) => twin != null);
+    expect(twins).toHaveLength(4);
+    for (const { name, twin = "", root } of twins) {
+      expect(root).toEqual(roots.get(twin));
+      expect(frames.get(name)).toEqual(frames.get(twin));
+    }
+  });
 });
 
 describe("lowering", async () => {
@@ -208,7 +225,7 @@ describe("lowering", async () => {
     ],
     [
       '<div class={classes}><div class="h-5"></div></div>',
-      "a dynamic class, style, or directive",
+      "a dynamic class, spread, or directive",
     ],
     [
       '<div class="flex flex-col gap-2 md:flex-row"><div class="h-5"></div></div>',
@@ -295,6 +312,93 @@ describe("lowering", async () => {
       "a sn-toolbar child",
     ],
   ];
+  const SHARED =
+    "a stylesheet rule shared with an element that doesn't lower the same way";
+  const styleTwin =
+    "display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: fit-content";
+  const twins: Array<[string, string]> = [
+    [
+      '<div class="flex flex-col items-start gap-1 w-fit"><p>a</p><button>b</button></div>',
+      '<sn:column loweredfrom="div" spacing={4} alignment="leading" boxitems="fit" class="w-fit"><p>a</p><button>b</button></sn:column>',
+    ],
+    [
+      `<div style="${styleTwin}"><p>a</p><button>b</button></div>`,
+      '<sn:column loweredfrom="div" spacing={4} alignment="leading" boxitems="fit" style="width: fit-content"><p>a</p><button>b</button></sn:column>',
+    ],
+    [
+      `<div class="stack"><p>a</p><button>b</button></div>\n<style>\n  .stack { ${styleTwin}; }\n</style>`,
+      '<sn:column loweredfrom="div" spacing={4} alignment="leading" boxitems="fit" class="stack"><p>a</p><button>b</button></sn:column>\n<style>\n  .stack { width: fit-content; }\n</style>',
+    ],
+  ];
+  const styled: Array<[string, string]> = [
+    [
+      '<div class="row"><sn-icon name="sf:book" /><p>a</p></div>\n<style>\n  .row { display: flex; align-items: center; gap: 8px; }\n</style>',
+      '<sn:row loweredfrom="div" spacing={8} alignment="center" boxitems="fit"><sn-icon name="sf:book" /><p>a</p></sn:row>\n<style>\n  \n</style>',
+    ],
+    [
+      '<div class="stack"><p>a</p></div>\n<style>\n  .stack { display: flex; flex-direction: column; gap: 8px; }\n  .stack p { color: red; }\n</style>',
+      '<sn:column loweredfrom="div" spacing={8} alignment="leading" boxitems="stretch" class="stack"><p>a</p></sn:column>\n<style>\n  \n  .stack p { color: red; }\n</style>',
+    ],
+    [
+      '<div class="flex flex-col gap-2" style="padding: 16px"><p style="padding: 4px">a</p></div>',
+      '<sn:column loweredfrom="div" spacing={8} alignment="leading" boxitems="stretch" style="padding: 16px"><p style="padding: 4px">a</p></sn:column>',
+    ],
+    [
+      '<div class="a b"><p>a</p></div><div class="a"><p>b</p></div>\n<style>\n  .a { display: flex; flex-direction: column; }\n  .a.b { gap: 8px; }\n</style>',
+      '<sn:column loweredfrom="div" spacing={8} alignment="leading" boxitems="stretch"><p>a</p></sn:column><sn:column loweredfrom="div" spacing={0} alignment="leading" boxitems="stretch"><p>b</p></sn:column>\n<style>\n  \n  \n</style>',
+    ],
+  ];
+  const styledRefusals: Array<[string, string]> = [
+    [
+      '<div style="display: flex; gap: {gap}px"><p>a</p></div>',
+      "a dynamic style",
+    ],
+    ["<div style={css}><p>a</p></div>", "a dynamic style"],
+    [
+      '<div class="flex flex-col gap-2" style:padding="4px"><p>a</p></div>',
+      "a style: directive",
+    ],
+    [
+      '<div class="stack"><p>a</p></div><style>.list .stack { display: flex; flex-direction: column; }</style>',
+      "a stylesheet rule the build can't resolve selects it",
+    ],
+    [
+      '<div class="stack"><p>a</p></div><style>.stack { display: flex; flex-direction: column; } .stack:hover { gap: 4px; }</style>',
+      "a stylesheet rule the build can't resolve selects it",
+    ],
+    [
+      '<div class="stack"><p>a</p></div><style>.stack { display: flex; flex-direction: column; } @media (min-width: 400px) { .stack { flex-direction: row; } }</style>',
+      "a stylesheet rule the build can't resolve selects it",
+    ],
+    [
+      '<div class="stack"><p>a</p></div><style>div.stack { display: flex; flex-direction: column; }</style>',
+      "a stylesheet rule selects it by tag",
+    ],
+    [
+      '<div class="flex flex-col gap-2"><p>a</p></div><style>div > p { color: red; }</style>',
+      "a stylesheet rule selects it by tag",
+    ],
+    [
+      '<div class="stack"><p>a</p></div><div class="stack">text</div><style>.stack { display: flex; flex-direction: column; gap: 8px; }</style>',
+      SHARED,
+    ],
+    [
+      '<div class="stack"><p>a</p></div><p class={tone}>b</p><style>.stack { display: flex; flex-direction: column; }</style>',
+      SHARED,
+    ],
+    [
+      '<div class="flex flex-col gap-2"><p>a</p></div><style>p { margin: 4px; }</style>',
+      "a child with margin-top in a column",
+    ],
+    [
+      '<div class="flex items-center gap-2"><p class="half">a</p></div><style>.half { width: 50%; }</style>',
+      "a child with this width",
+    ],
+    [
+      '<div class="flex flex-col gap-2"><p style="width: {w}px">a</p></div>',
+      "a child with a dynamic class or style",
+    ],
+  ];
   writeFileSync(path.join(dir, "app.css"), '@import "tailwindcss";\n');
   writeFileSync(
     path.join(dir, "Lowering.svelte"),
@@ -303,6 +407,7 @@ describe("lowering", async () => {
       layered,
       ...lowered.map(([source]) => source),
       ...refused.map(([source]) => source),
+      ...[...twins, ...styled, ...styledRefusals].map(([source]) => source),
       ...unshaped,
     ].join("\n"),
   );
@@ -356,10 +461,17 @@ describe("lowering", async () => {
     expect(production).toContain("<sn:column");
   });
 
-  it.each(refused)("refuses %s because of %s", (source, reason) => {
-    expect(explainMarkup(source, table)[0]?.reason).toBe(reason);
-    expect(lowerMarkup(source, table)).toBeNull();
+  it.each([...twins, ...styled])("lowers %s", (source, code) => {
+    expect(lowerMarkup(source, table)?.code).toBe(code);
   });
+
+  it.each([...refused, ...styledRefusals])(
+    "refuses %s because of %s",
+    (source, reason) => {
+      expect(explainMarkup(source, table)[0]?.reason).toBe(reason);
+      expect(lowerMarkup(source, table)).toBeNull();
+    },
+  );
 
   it.each(unshaped)("keeps %s a div", (source) => {
     expect(lowerMarkup(source, table)?.code ?? source).not.toContain(
@@ -386,7 +498,7 @@ describe("lowering", async () => {
     expect(lowerMarkup(a, table, "A.svelte")?.code).toContain("<sn:column");
     expect(lowerMarkup(a, table, "A.svelte", global)).toBeNull();
     expect(explainMarkup(a, table, "A.svelte", global)[0]?.reason).toBe(
-      "a stylesheet rule selects it",
+      "a global stylesheet rule selects it",
     );
     expect(
       lowerMarkup(

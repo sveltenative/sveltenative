@@ -529,6 +529,65 @@ async function loadTable(isStrict: boolean): Promise<unknown> {
   }
 }
 
+describe("tailwind lowering in a build", () => {
+  it("lowers stacks that a scoped rule or a fixed style string lays out, after the preprocess and before the style compile", async () => {
+    const root = tempRoot();
+    mkdirSync(path.join(root, "src"));
+    const files: Record<string, string> = {
+      "app.css": '@import "tailwindcss";\n',
+      "main.ts":
+        'import { mountApp } from "@sveltenative/core";\nimport App from "./App.svelte";\nmountApp(App);\n',
+      "App.svelte":
+        '<div class="stack"><p>a</p></div>\n<div style="display: flex; flex-direction: column; gap: 4px; padding: 8px"><p>b</p></div>\n<style>\n  .stack { display: flex; flex-direction: column; gap: 8px; padding: 16px; }\n</style>\n',
+    };
+    for (const [name, text] of Object.entries(files))
+      writeFileSync(path.join(root, "src", name), text);
+    vi.stubEnv("NODE_ENV", "development");
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      mode: "development",
+      plugins: [
+        svelte({ configFile: svelteConfig }),
+        tailwind({ css: "src/app.css" }),
+        svelteNative({ entry: "src/main.ts", outFile: "out/app.js" }),
+      ],
+      build: { write: false },
+      resolve: {
+        alias: {
+          "@sveltenative/core": path.resolve(import.meta.dirname, "../src"),
+        },
+      },
+    });
+    vi.unstubAllEnvs();
+    const outputs = Array.isArray(result) ? result : [result];
+    const code = outputs
+      .flatMap((output) => ("output" in output ? output.output : []))
+      .map((file) => (file.type === "chunk" ? file.code : ""))
+      .join("\n");
+    expect(code).toMatch(
+      /"sn:column",\s*\{\s*loweredfrom: "div",\s*alignment: "leading",\s*boxitems: "stretch",\s*"data-loc": "src\/App\.svelte:1:1",\s*class: "stack svelte-\w+"/,
+    );
+    expect(code).toMatch(
+      /"sn:column",\s*\{\s*loweredfrom: "div",\s*alignment: "leading",\s*boxitems: "stretch",\s*"data-loc": "src\/App\.svelte:2:1",\s*style: "padding: 8px"/,
+    );
+    expect(code).toMatch(/set_attribute\(sn_column, "spacing", 8\)/);
+    expect(code).toMatch(
+      /set_attribute\(sibling\(sn_column, 2\), "spacing", 4\)/,
+    );
+    const registered = code.slice(
+      code.lastIndexOf("registerStyles("),
+      code.lastIndexOf("registerInlineStyles("),
+    );
+    expect(registered).toContain('"stack": [{');
+    expect(registered).toContain('"padding-top"');
+    expect(registered).not.toContain("display");
+    expect(registered).not.toContain("row-gap");
+    expect(code).toMatch(/registerInlineStyles\(\{\s*"padding: 8px": \[/);
+  }, 60_000);
+});
+
 describe("tailwind strict mode", () => {
   it("fails to load the class table with every unsupported class named", async () => {
     await expect(loadTable(true)).rejects.toThrow(

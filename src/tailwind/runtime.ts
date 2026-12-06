@@ -77,20 +77,18 @@ const registry: {
   contextual: boolean;
 } = { classes: EMPTY, sheets: new Map(), table: EMPTY, contextual: false };
 
-function merge(): void {
-  const { classes, sheets } = registry;
-  registry.contextual = false;
-  for (const sheet of sheets.values())
-    for (const rules of Object.values(sheet))
-      registry.contextual ||= rules.some((rule) => rule.context != null);
-  if (sheets.size === 0) {
-    registry.table = classes;
-    return;
-  }
+export function withSheets(
+  classes: ClassTable,
+  sheets: Iterable<Record<string, Array<Rule>>>,
+): ClassTable {
   const tokens: Record<string, Array<Rule>> = { ...classes.tokens };
-  for (const sheet of sheets.values())
+  let isMerged = false;
+  for (const sheet of sheets) {
+    isMerged = true;
     for (const [token, rules] of Object.entries(sheet))
       tokens[token] = [...(tokens[token] ?? []), ...rules];
+  }
+  if (!isMerged) return classes;
   const statics = Object.fromEntries(
     Object.entries(classes.statics).filter(([key]) =>
       key
@@ -99,7 +97,16 @@ function merge(): void {
         .every((word) => classes.tokens[word] === tokens[word]),
     ),
   );
-  registry.table = { ...classes, tokens, statics };
+  return { ...classes, tokens, statics };
+}
+
+function merge(): void {
+  const { classes, sheets } = registry;
+  registry.contextual = false;
+  for (const sheet of sheets.values())
+    for (const rules of Object.values(sheet))
+      registry.contextual ||= rules.some((rule) => rule.context != null);
+  registry.table = withSheets(classes, sheets.values());
 }
 
 export function registerClasses(next: ClassTable): void {
@@ -143,6 +150,14 @@ export function registerStyleMapper(mapper: StyleMapper): void {
   inline.mapped.clear();
 }
 
+export function styleToken(key: string): string {
+  return `style:${key.replaceAll(/\s/g, "\u{1}")}`;
+}
+
+export function inlineOrdered(rules: Array<Rule>): Array<Rule> {
+  return rules.map((rule) => ({ ...rule, order: INLINE_ORDER + rule.order }));
+}
+
 function inlineMapping(key: string): StyleMapping | null {
   if (inline.mapped.has(key)) return inline.mapped.get(key) ?? null;
   const fixed = inline.fixed.get(key);
@@ -153,13 +168,7 @@ function inlineMapping(key: string): StyleMapping | null {
   const mapping =
     mapped == null
       ? null
-      : {
-          problems: mapped.problems,
-          rules: mapped.rules.map((rule) => ({
-            ...rule,
-            order: INLINE_ORDER + rule.order,
-          })),
-        };
+      : { problems: mapped.problems, rules: inlineOrdered(mapped.rules) };
   if (inline.mapped.size >= INLINE_LIMIT) inline.mapped.clear();
   inline.mapped.set(key, mapping);
   return mapping;
@@ -184,10 +193,7 @@ export function inlineToken(text: string): {
         `"${text}" wasn't compiled at build time, and the app doesn't include the style mapper. Import "@sveltenative/core/style" in the app's entry file.`,
       ],
     };
-  return {
-    token: `style:${key.replaceAll(/\s/g, "\u{1}")}`,
-    problems: mapping.problems,
-  };
+  return { token: styleToken(key), problems: mapping.problems };
 }
 
 export function hasContextRules(): boolean {

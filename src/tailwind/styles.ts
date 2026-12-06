@@ -58,15 +58,17 @@ function cssOf(meta: unknown): string {
     : "";
 }
 
+export function fixedStyle(text: string): ReturnType<typeof styleRules> {
+  return styleRules(parseDeclarations(text), { order: 0 });
+}
+
 function inlineRules(
   fixed: Array<string>,
   warn: (message: string) => void,
 ): Record<string, Array<Rule>> {
   const compiled: Record<string, Array<Rule>> = {};
   for (const text of fixed) {
-    const { rules, problems } = styleRules(parseDeclarations(text), {
-      order: 0,
-    });
+    const { rules, problems } = fixedStyle(text);
     compiled[styleKey(text)] = rules;
     for (const { declaration, reason } of problems)
       warn(`"${declaration}" isn't supported by Svelte Native: ${reason}.`);

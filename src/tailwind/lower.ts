@@ -2,10 +2,21 @@ import type { SourceMap } from "magic-string";
 import type { AST } from "svelte/compiler";
 import MagicString from "magic-string";
 import { parse } from "svelte/compiler";
-import type { Attributes, ClassTable, State } from "./runtime.ts";
+import type { Attributes, ClassTable, Rule, State } from "./runtime.ts";
+import type { Declaration } from "./utilities.ts";
+import { parseDeclarations, splitOutside } from "./css-declarations.ts";
+import { styleRules } from "./css-rules.ts";
 import { TAG_OF } from "./layout-encoding.ts";
 import { COLUMN, ROW, SHAPE, SOURCE } from "./lowered.ts";
-import { resolveClasses } from "./runtime.ts";
+import {
+  inlineOrdered,
+  resolveClasses,
+  styleKey,
+  styleToken,
+  withSheets,
+} from "./runtime.ts";
+import { fixedStyle } from "./styles.ts";
+import { compileStylesheet } from "./stylesheet.ts";
 import { BOXES } from "./utilities.ts";
 
 export const LOWERING_STATE: State = {
@@ -30,6 +41,7 @@ export type LoweringVerdict = {
   start: number;
   name: string;
   classes: string | null;
+  style: string | null;
   reason: string | null;
 };
 
@@ -225,7 +237,43 @@ function decode(layout: unknown): Layout | null {
 
 export type Subjects = Array<ReadonlyArray<string>>;
 
-type Found = { scoped: Subjects; global: Subjects };
+type Subject = { tag: string | null; classes: ReadonlyArray<string> };
+
+type SheetRule = {
+  node: AST.CSS.Rule;
+  selectors: Subjects;
+  declarations: Array<AST.CSS.Declaration>;
+};
+
+type Sheet = {
+  simple: Array<SheetRule>;
+  complex: Array<Subject>;
+  tagged: Array<Subject>;
+  bare: Array<{ tag: string; declarations: Array<AST.CSS.Declaration> }>;
+  names: Map<AST.CSS.Rule, Set<string>>;
+};
+
+type Found = { global: Subjects; sheet: Sheet };
+
+type Scope = {
+  table: ClassTable;
+  base: ClassTable;
+  sheet: Sheet;
+  globals: Subjects;
+  named: ReadonlySet<string>;
+  refused: Set<AST.RegularElement>;
+  declarations: Map<AST.CSS.Declaration, Resolved | null>;
+  source: string;
+  scoped: string;
+};
+
+type Kept = {
+  classes: Array<string>;
+  style: string | null;
+  drops: Map<SheetRule, ReadonlySet<number>>;
+};
+
+type Lowering = { stack: Stack; kept: Kept };
 
 function parseMarkup(source: string, filename?: string): AST.Root | null {
   try {
@@ -273,7 +321,80 @@ function collectRelative(
   if (relative.selectors.some((selector) => isGlobalPseudo(selector))) return;
   if (type != null && type !== "div" && type !== "*") return;
   if (isGlobal) found.global.push(classes);
-  else if (type === "div") found.scoped.push(classes);
+}
+
+function compoundOf(relative: AST.CSS.RelativeSelector): Subject | null {
+  if (relative.selectors.some((selector) => isGlobalPseudo(selector)))
+    return null;
+  let tag: string | null = null;
+  const classes: Array<string> = [];
+  for (const selector of relative.selectors)
+    if (selector.type === "TypeSelector" && selector.name !== "*")
+      tag = selector.name;
+    else if (selector.type === "ClassSelector") classes.push(selector.name);
+  return { tag, classes };
+}
+
+function namesOf(list: AST.CSS.SelectorList, names: Set<string>): Set<string> {
+  for (const complex of list.children)
+    for (const relative of complex.children)
+      for (const selector of relative.selectors)
+        if (selector.type === "ClassSelector") names.add(selector.name);
+        else if (
+          selector.type === "PseudoClassSelector" &&
+          selector.args != null
+        )
+          namesOf(selector.args, names);
+  return names;
+}
+
+function isSimple(node: AST.CSS.Rule, isNested: boolean): boolean {
+  return (
+    !isNested &&
+    node.block.children.every((child) => child.type === "Declaration") &&
+    node.prelude.children.every(({ children }) => {
+      const relative = children[0];
+      return (
+        children.length === 1 &&
+        relative != null &&
+        relative.selectors.length > 0 &&
+        relative.selectors.every(
+          (selector) => selector.type === "ClassSelector",
+        )
+      );
+    })
+  );
+}
+
+function collectScoped(
+  node: AST.CSS.Rule,
+  isNested: boolean,
+  sheet: Sheet,
+): void {
+  sheet.names.set(node, namesOf(node.prelude, new Set()));
+  const declarations = node.block.children.filter(
+    (child): child is AST.CSS.Declaration => child.type === "Declaration",
+  );
+  if (isSimple(node, isNested)) {
+    sheet.simple.push({
+      node,
+      selectors: node.prelude.children.map(({ children }) =>
+        children.flatMap((relative) => compoundOf(relative)?.classes ?? []),
+      ),
+      declarations,
+    });
+    return;
+  }
+  for (const complex of node.prelude.children) {
+    const compounds = complex.children.map((relative) => compoundOf(relative));
+    for (const compound of compounds)
+      if (compound?.tag != null) sheet.tagged.push(compound);
+    const subject = compounds.at(-1);
+    if (subject == null) continue;
+    sheet.complex.push(subject);
+    if (subject.tag != null && subject.classes.length === 0)
+      sheet.bare.push({ tag: subject.tag, declarations });
+  }
 }
 
 function collectSubjects(
@@ -291,24 +412,26 @@ function collectSubjects(
 function collectRules(
   children: Array<AST.CSS.Declaration | AST.CSS.Rule | AST.CSS.Atrule>,
   isGlobal: boolean,
+  isNested: boolean,
   found: Found,
 ): void {
   for (const node of children) {
     if (node.type === "Rule") {
       collectSubjects(node.prelude, isGlobal, found);
-      collectRules(
-        node.block.children,
-        isGlobal || hasBareGlobal(node.prelude.children),
-        found,
-      );
+      const isRuleGlobal = isGlobal || hasBareGlobal(node.prelude.children);
+      if (!isRuleGlobal) collectScoped(node, isNested, found.sheet);
+      collectRules(node.block.children, isRuleGlobal, true, found);
     } else if (node.type === "Atrule" && node.block != null)
-      collectRules(node.block.children, isGlobal, found);
+      collectRules(node.block.children, isGlobal, true, found);
   }
 }
 
 function subjectsOf({ css }: AST.Root): Found {
-  const found: Found = { scoped: [], global: [] };
-  if (css != null) collectRules(css.children, false, found);
+  const found: Found = {
+    global: [],
+    sheet: { simple: [], complex: [], tagged: [], bare: [], names: new Map() },
+  };
+  if (css != null) collectRules(css.children, false, false, found);
   return found;
 }
 
@@ -361,39 +484,62 @@ function textOf(value: AST.Attribute["value"]): string | undefined {
   return text;
 }
 
-function staticClass(element: AST.RegularElement): string | null | undefined {
-  let classes: string | null = null;
-  for (const attribute of element.attributes) {
-    if (
-      attribute.type !== "Attribute" ||
-      attribute.name === "style" ||
-      EMITTED.has(attribute.name)
-    )
-      return undefined;
-    if (attribute.name !== "class") continue;
-    const text = textOf(attribute.value);
-    if (text == null) return undefined;
-    classes = text;
-  }
-  return classes;
+type Styling = { classes: string | null; style: string | null };
+
+const STYLED: ReadonlySet<string> = new Set(["class", "style"]);
+const DYNAMIC_CLASS = "a dynamic class, spread, or directive";
+const SCOPE_CLASS = "svelte-lowering";
+const SHEET_ORDER = 1e9;
+const SHARED_RULE =
+  "a stylesheet rule shared with an element that doesn't lower the same way";
+
+function styled(styling: Styling, attribute: AST.Attribute): string | null {
+  const text = textOf(attribute.value);
+  if (text == null)
+    return attribute.name === "style" ? "a dynamic style" : DYNAMIC_CLASS;
+  if (attribute.name === "class") styling.classes = text;
+  else styling.style = text;
+  return null;
 }
 
-function childClass(element: AST.RegularElement): string | null | undefined {
-  let classes: string | null = null;
+function stylingOf(element: AST.RegularElement): Styling | string {
+  const styling: Styling = { classes: null, style: null };
   for (const attribute of element.attributes) {
-    if (
-      attribute.type === "SpreadAttribute" ||
-      attribute.type === "ClassDirective" ||
-      attribute.type === "StyleDirective" ||
-      (attribute.type === "Attribute" && attribute.name === "style")
-    )
-      return undefined;
-    if (attribute.type !== "Attribute" || attribute.name !== "class") continue;
-    const text = textOf(attribute.value);
-    if (text == null) return undefined;
-    classes = text;
+    if (attribute.type === "StyleDirective") return "a style: directive";
+    if (attribute.type !== "Attribute" || EMITTED.has(attribute.name))
+      return DYNAMIC_CLASS;
+    if (!STYLED.has(attribute.name)) continue;
+    const reason = styled(styling, attribute);
+    if (reason != null) return reason;
   }
-  return classes;
+  return styling;
+}
+
+const UNSTYLED_CHILD: ReadonlySet<string> = new Set([
+  "SpreadAttribute",
+  "ClassDirective",
+  "StyleDirective",
+]);
+
+function childStyling(element: AST.RegularElement): Styling | undefined {
+  const styling: Styling = { classes: null, style: null };
+  for (const attribute of element.attributes) {
+    if (UNSTYLED_CHILD.has(attribute.type)) return undefined;
+    if (attribute.type !== "Attribute" || !STYLED.has(attribute.name)) continue;
+    if (styled(styling, attribute) != null) return undefined;
+  }
+  return styling;
+}
+
+function classList(classes: string | null): Array<string> {
+  return (classes ?? "").split(/\s+/).filter((token) => token !== "");
+}
+
+function tokensOf(scope: Scope, { classes, style }: Styling): string {
+  const key = style == null ? "" : styleKey(style);
+  return [classes ?? "", key === "" ? "" : styleToken(key), scope.scoped]
+    .filter((part) => part !== "")
+    .join(" ");
 }
 
 function attributeNames(element: AST.RegularElement): Array<string> {
@@ -532,23 +678,23 @@ function listElements(
   return null;
 }
 
-function layoutOf(
-  table: ClassTable,
-  element: AST.RegularElement,
-): Layout | null {
-  const classes = staticClass(element);
-  if (classes == null) return null;
-  return resolved(table, element.name, classes)?.layout ?? null;
+function layoutOf(scope: Scope, element: AST.RegularElement): Layout | null {
+  const styling = stylingOf(element);
+  if (typeof styling === "string") return null;
+  return (
+    resolved(scope.table, element.name, tokensOf(scope, styling))?.layout ??
+    null
+  );
 }
 
-function isPositioned(table: ClassTable, element: AST.RegularElement): boolean {
-  const layout = layoutOf(table, element);
+function isPositioned(scope: Scope, element: AST.RegularElement): boolean {
+  const layout = layoutOf(scope, element);
   return layout != null && unitOf(layout, POSITION) === ABSOLUTE;
 }
 
-function isLayer(table: ClassTable, element: AST.RegularElement): boolean {
+function isLayer(scope: Scope, element: AST.RegularElement): boolean {
   if (!boxes.has(element.name)) return false;
-  const layout = layoutOf(table, element);
+  const layout = layoutOf(scope, element);
   if (layout == null || unitOf(layout, DISPLAY) === NONE) return false;
   const isSet = (tag: number): boolean => {
     const unit = unitOf(layout, tag);
@@ -568,21 +714,21 @@ function isSpacer(element: AST.RegularElement, layout: Layout): boolean {
   return (
     element.name === "div" &&
     isEmpty(element) &&
-    attributeNames(element).every((name) => name === "class") &&
+    attributeNames(element).every((name) => STYLED.has(name)) &&
     hasOnlyTags(layout, SPACER_TAGS) &&
     (layout.get(GROW)?.[0] ?? 0) > 0
   );
 }
 
 function childLayout(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
 ): Layout | string {
   const { name } = element;
   if (GROUPED.has(name)) return `a ${name} child`;
-  const classes = childClass(element);
-  if (classes === undefined) return "a child with a dynamic class or style";
-  const child = resolved(table, name, classes ?? "");
+  const styling = childStyling(element);
+  if (styling == null) return "a child with a dynamic class or style";
+  const child = resolved(scope.table, name, tokensOf(scope, styling));
   if (child == null) return "a child whose classes don't resolve statically";
   const sizing = sizingAttribute(element);
   return sizing == null ? child.layout : `a ${sizing} attribute on a child`;
@@ -604,11 +750,11 @@ function childTagReason(
 }
 
 function childOf(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
   isColumn: boolean,
 ): string | null {
-  const layout = childLayout(table, element);
+  const layout = childLayout(scope, element);
   if (typeof layout === "string") return layout;
   if (isColumn && isSpacer(element, layout))
     return "a flex-1 spacer in a column";
@@ -687,12 +833,12 @@ function axisOf(layout: Layout): Stack | string {
 type NativeChild = (element: AST.RegularElement) => boolean;
 
 function leafKind(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
 ): "text" | "icon" | null {
   const isText = TEXTS.has(element.name);
   if (!isText && element.name !== "sn-icon") return null;
-  const layout = childLayout(table, element);
+  const layout = childLayout(scope, element);
   if (typeof layout === "string" || layout.size > 0) return null;
   const names = attributeNames(element);
   if (
@@ -736,7 +882,7 @@ function isCheckboxLabel(element: AST.RegularElement): boolean {
   return isCheckbox;
 }
 
-function isIconButton(table: ClassTable, element: AST.RegularElement): boolean {
+function isIconButton(scope: Scope, element: AST.RegularElement): boolean {
   if (element.name !== "button") return false;
   for (const attribute of element.attributes)
     if (
@@ -753,7 +899,7 @@ function isIconButton(table: ClassTable, element: AST.RegularElement): boolean {
   return (
     icon?.type === "RegularElement" &&
     icon.fragment.nodes.length === 0 &&
-    leafKind(table, icon) === "icon"
+    leafKind(scope, icon) === "icon"
   );
 }
 
@@ -762,7 +908,7 @@ function spacerGrowth(layout: Layout): number {
 }
 
 function isNativeStack(
-  table: ClassTable,
+  scope: Scope,
   layout: Layout,
   stack: Stack,
   flow: Array<AST.RegularElement>,
@@ -778,7 +924,7 @@ function isNativeStack(
     return false;
   const growths = new Set<number>();
   for (const child of flow) {
-    const role = nativeRole(table, child, isRow, isNativeChild);
+    const role = nativeRole(scope, child, isRow, isNativeChild);
     if (role == null || (typeof role === "number" && !isFilling)) return false;
     if (typeof role === "number") growths.add(role);
   }
@@ -786,19 +932,19 @@ function isNativeStack(
 }
 
 function nativeRole(
-  table: ClassTable,
+  scope: Scope,
   child: AST.RegularElement,
   isRow: boolean,
   isNativeChild: NativeChild,
 ): number | "fixed" | "flexible" | null {
-  const layout = childLayout(table, child);
+  const layout = childLayout(scope, child);
   if (isRow && typeof layout !== "string" && isSpacer(child, layout)) {
     const growth = spacerGrowth(layout);
     return growth > 0 ? growth : null;
   }
-  if (isRow && (isCheckboxLabel(child) || isIconButton(table, child)))
+  if (isRow && (isCheckboxLabel(child) || isIconButton(scope, child)))
     return "fixed";
-  const kind = leafKind(table, child);
+  const kind = leafKind(scope, child);
   if (kind === "icon") return "fixed";
   if (kind === "text" || (boxes.has(child.name) && isNativeChild(child)))
     return "flexible";
@@ -806,21 +952,21 @@ function nativeRole(
 }
 
 function canFillWithoutWidth(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
   stack: Stack,
 ): boolean {
   if (stack.items !== "native") return true;
   for (const node of element.fragment.nodes) {
     if (node.type !== "RegularElement") continue;
-    const layout = childLayout(table, node);
+    const layout = childLayout(scope, node);
     if (typeof layout !== "string" && isSpacer(node, layout)) return true;
   }
   return false;
 }
 
 function stackOf(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
   classes: string,
   isNativeChild: NativeChild,
@@ -828,42 +974,67 @@ function stackOf(
   const flow: Array<AST.RegularElement> = [];
   const content = listElements(element.fragment, flow);
   if (content != null) return content;
-  const container = resolved(table, element.name, classes);
+  const container = resolved(scope.table, element.name, classes);
   if (container == null) return "classes that don't resolve statically";
-  const layers = flow.filter((child) => isPositioned(table, child));
+  const layers = flow.filter((child) => isPositioned(scope, child));
   const reason = containerReason(
     container.layout,
     layers.length > 0,
     attributeNames(element),
   );
   if (reason != null) return reason;
-  if (layers.some((layer) => !isLayer(table, layer)))
+  if (layers.some((layer) => !isLayer(scope, layer)))
     return "an absolute child that doesn't cover the container";
   const stack = axisOf(container.layout);
   if (typeof stack === "string") return stack;
   for (const child of flow) {
     if (layers.includes(child)) continue;
-    const refusal = childOf(table, child, stack.tag === COLUMN);
+    const refusal = childOf(scope, child, stack.tag === COLUMN);
     if (refusal != null) return refusal;
   }
   return layers.length === 0 &&
-    isNativeStack(table, container.layout, stack, flow, isNativeChild)
+    isNativeStack(scope, container.layout, stack, flow, isNativeChild)
     ? { ...stack, items: "native" }
     : stack;
 }
 
-function isShape(
-  table: ClassTable,
+function isSelected(subjects: Subjects, tokens: Array<string>): boolean {
+  const present = new Set(tokens);
+  return subjects.some((subject) => subject.every((name) => present.has(name)));
+}
+
+function isSelectedBy(
+  subjects: Array<Subject>,
   element: AST.RegularElement,
-  subjects: Subjects,
-  classes: string | null | undefined,
+  tokens: Array<string>,
 ): boolean {
-  if (classes == null || element.name !== "div" || !isEmpty(element))
+  return isSelected(
+    subjects
+      .filter(({ tag }) => tag == null || tag === element.name)
+      .map(({ classes }) => classes),
+    tokens,
+  );
+}
+
+function isShape(
+  scope: Scope,
+  element: AST.RegularElement,
+  styling: Styling | string,
+): boolean {
+  if (
+    typeof styling === "string" ||
+    styling.classes == null ||
+    styling.style != null ||
+    element.name !== "div" ||
+    !isEmpty(element)
+  )
     return false;
+  const tokens = classList(styling.classes);
   const names = attributeNames(element);
   const isRelative = names.includes(CONTAINER_FRAME);
   if (
-    isSelected(subjects, classes) ||
+    isSelected(scope.globals, tokens) ||
+    isSelectedBy(scope.sheet.tagged, element, tokens) ||
     names.some(
       (name) =>
         (FRAMING_ATTRIBUTES.has(name) && name !== CONTAINER_FRAME) ||
@@ -871,7 +1042,7 @@ function isShape(
     )
   )
     return false;
-  const shape = resolved(table, element.name, classes);
+  const shape = resolved(scope.base, element.name, styling.classes);
   if (shape == null) return false;
   const { attrs, layout } = shape;
   for (const [tag, [unit = 0]] of layout) {
@@ -891,58 +1062,147 @@ function isShape(
   );
 }
 
-function keptClasses(
-  table: ClassTable,
-  classes: string,
+function isDropped(
+  single: Resolved | null,
   isNative: boolean,
   canDropFullWidth: boolean,
-): string | null {
-  const kept: Array<string> = [];
-  for (const token of classes.split(/\s+/)) {
-    if (token === "") continue;
-    const single = resolved(table, "div", token);
-    if (single == null) return null;
-    const isOnly = (tag: number, unit: number): boolean =>
-      single.layout.size === 1 && unitOf(single.layout, tag) === unit;
-    const keys = Object.keys(single.attrs);
-    const isContainerOnly =
-      keys.every((key) => key === "boxstyle") &&
-      (hasOnlyTags(single.layout, CONTAINER_TAGS) ||
-        isOnly(POSITION, RELATIVE) ||
-        (isNative && isOnly(WIDTH, FIT_CONTENT)));
-    const isFilling =
-      canDropFullWidth &&
-      single.layout.size === 1 &&
-      isFull(single.layout) &&
-      keys.every((key) => FULL_WIDTH_ATTRIBUTES.has(key));
-    if (isContainerOnly || isFilling) continue;
-    if (hasAnyTag(single.layout, CONTAINER_TAGS)) return null;
-    kept.push(token);
-  }
-  return kept.join(" ");
+): boolean | null {
+  if (single == null) return null;
+  const isOnly = (tag: number, unit: number): boolean =>
+    single.layout.size === 1 && unitOf(single.layout, tag) === unit;
+  const keys = Object.keys(single.attrs);
+  const isContainerOnly =
+    keys.every((key) => key === "boxstyle") &&
+    (hasOnlyTags(single.layout, CONTAINER_TAGS) ||
+      isOnly(POSITION, RELATIVE) ||
+      (isNative && isOnly(WIDTH, FIT_CONTENT)));
+  const isFilling =
+    canDropFullWidth &&
+    single.layout.size === 1 &&
+    isFull(single.layout) &&
+    keys.every((key) => FULL_WIDTH_ATTRIBUTES.has(key));
+  if (isContainerOnly || isFilling) return true;
+  return hasAnyTag(single.layout, CONTAINER_TAGS) ? null : false;
 }
 
-function isSelected(subjects: Subjects, classes: string): boolean {
-  const tokens = new Set(classes.split(/\s+/));
-  return subjects.some((subject) => subject.every((name) => tokens.has(name)));
+function pieceOf(declarations: Array<Declaration>): Resolved | null {
+  const { rules } = styleRules(declarations, { order: 0 });
+  return resolved(
+    { tokens: { piece: rules }, statics: {}, breakpoints: [] },
+    "div",
+    "piece",
+  );
 }
+
+function declarationPiece(
+  scope: Scope,
+  declaration: AST.CSS.Declaration,
+): Resolved | null {
+  const known = scope.declarations.get(declaration);
+  if (known !== undefined) return known;
+  const piece = pieceOf(
+    parseDeclarations(scope.source.slice(declaration.start, declaration.end)),
+  );
+  scope.declarations.set(declaration, piece);
+  return piece;
+}
+
+function isMatched(rule: SheetRule, tokens: ReadonlySet<string>): boolean {
+  return rule.selectors.some((selector) =>
+    selector.every((name) => tokens.has(name)),
+  );
+}
+
+type Verdict = (single: Resolved | null) => boolean | null;
+
+function keptClasses(
+  scope: Scope,
+  tokens: Array<string>,
+  verdict: Verdict,
+): Array<string> | null {
+  const classes: Array<string> = [];
+  for (const token of tokens) {
+    const isNamed = scope.named.has(token);
+    if (isNamed && scope.base.tokens[token] == null) {
+      classes.push(token);
+      continue;
+    }
+    const isDropping = verdict(resolved(scope.base, "div", token));
+    if (isDropping == null || (isNamed && isDropping)) return null;
+    if (!isDropping) classes.push(token);
+  }
+  return classes;
+}
+
+function droppedOf(
+  scope: Scope,
+  rule: SheetRule,
+  verdict: Verdict,
+): Set<number> | null {
+  const dropped = new Set<number>();
+  for (const [index, declaration] of rule.declarations.entries()) {
+    const isDropping = verdict(declarationPiece(scope, declaration));
+    if (isDropping == null) return null;
+    if (isDropping) dropped.add(index);
+  }
+  return dropped;
+}
+
+function keptDrops(
+  scope: Scope,
+  tokens: Array<string>,
+  verdict: Verdict,
+): Map<SheetRule, ReadonlySet<number>> | null {
+  const present = new Set(tokens);
+  const drops = new Map<SheetRule, ReadonlySet<number>>();
+  for (const rule of scope.sheet.simple) {
+    if (!isMatched(rule, present)) continue;
+    const dropped = droppedOf(scope, rule, verdict);
+    if (dropped == null) return null;
+    if (dropped.size > 0) drops.set(rule, dropped);
+  }
+  return drops;
+}
+
+function keptStyle(style: string, verdict: Verdict): string | null {
+  const parts: Array<string> = [];
+  for (const part of splitOutside(style, ";")) {
+    const isDropping = verdict(pieceOf(parseDeclarations(part)));
+    if (isDropping == null) return null;
+    if (!isDropping) parts.push(part);
+  }
+  return parts.join("; ");
+}
+
+function keptOf(
+  scope: Scope,
+  styling: Styling,
+  isNative: boolean,
+  canDropFullWidth: boolean,
+): Kept | null {
+  const verdict: Verdict = (single) =>
+    isDropped(single, isNative, canDropFullWidth);
+  const tokens = classList(styling.classes);
+  const classes = keptClasses(scope, tokens, verdict);
+  const drops = keptDrops(scope, tokens, verdict);
+  if (classes == null || drops == null) return null;
+  if (styling.style == null) return { classes, style: null, drops };
+  const style = keptStyle(styling.style, verdict);
+  return style == null ? null : { classes, style, drops };
+}
+
+type Writer = { source: string; output: MagicString; isProduction: boolean };
 
 type Visit = {
-  source: string;
-  isProduction: boolean;
-  subjects: Subjects;
-  output: MagicString;
   verdicts: Array<LoweringVerdict>;
   nested: Set<AST.RegularElement>;
   listed: Set<AST.RegularElement>;
+  lowerings: Map<AST.RegularElement, Lowering>;
+  shapes: Array<AST.RegularElement>;
 };
 
 function renamed(
-  {
-    source,
-    output,
-    isProduction,
-  }: Pick<Visit, "source" | "output" | "isProduction">,
+  { source, output, isProduction }: Writer,
   element: AST.RegularElement,
   tag: string,
 ): void {
@@ -958,44 +1218,66 @@ function renamed(
     output.overwrite(element.end - closing.length + 2, element.end - 1, tag);
 }
 
+function replaced(
+  { source, output }: Writer,
+  attribute: AST.Attribute,
+  value: string,
+): void {
+  if (value === "") {
+    output.remove(
+      attribute.start - (source[attribute.start - 1] === " " ? 1 : 0),
+      attribute.end,
+    );
+    return;
+  }
+  const quote = value.includes('"') ? "'" : '"';
+  output.overwrite(
+    attribute.start,
+    attribute.end,
+    `${attribute.name}=${quote}${value}${quote}`,
+  );
+}
+
 function rewrite(
-  { source, output, isProduction }: Visit,
+  writer: Writer,
   element: AST.RegularElement,
   stack: Stack,
-  kept: string,
+  kept: Styling,
 ): void {
   const nameStart = element.start + 1;
-  renamed({ source, output, isProduction }, element, stack.tag);
+  renamed(writer, element, stack.tag);
   for (const attribute of element.attributes) {
-    if (attribute.type !== "Attribute" || attribute.name !== "class") continue;
-    if (kept === "")
-      output.remove(
-        attribute.start - (source[attribute.start - 1] === " " ? 1 : 0),
-        attribute.end,
-      );
-    else output.overwrite(attribute.start, attribute.end, `class="${kept}"`);
+    if (attribute.type !== "Attribute" || !STYLED.has(attribute.name)) continue;
+    const value = attribute.name === "class" ? kept.classes : kept.style;
+    if (value != null) replaced(writer, attribute, value);
   }
   const justify = stack.justify == null ? "" : ` boxjustify="${stack.justify}"`;
-  output.appendLeft(
+  writer.output.appendLeft(
     nameStart + element.name.length,
     ` spacing={${String(stack.spacing)}} alignment="${stack.alignment}" boxitems="${stack.items}"${justify}`,
   );
 }
 
 function loweringOf(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
-  subjects: Subjects,
-  classes: string | null | undefined,
+  styling: Styling | string,
   isNested = false,
   isListed = false,
-): string | { stack: Stack; kept: string } {
-  if (classes === undefined) return "a dynamic class, style, or directive";
-  if (classes == null) return "no classes";
-  if (isSelected(subjects, classes)) return "a stylesheet rule selects it";
-  const stack = stackOf(table, element, classes, (child) => {
-    const lowering = loweringOf(table, child, subjects, staticClass(child));
-    const layout = layoutOf(table, child);
+): string | Lowering {
+  if (typeof styling === "string") return styling;
+  if (styling.classes == null && styling.style == null) return "no classes";
+  const tokens = classList(styling.classes);
+  if (isSelected(scope.globals, tokens))
+    return "a global stylesheet rule selects it";
+  if (isSelectedBy(scope.sheet.tagged, element, tokens))
+    return "a stylesheet rule selects it by tag";
+  if (isSelectedBy(scope.sheet.complex, element, tokens))
+    return "a stylesheet rule the build can't resolve selects it";
+  if (scope.refused.has(element)) return SHARED_RULE;
+  const stack = stackOf(scope, element, tokensOf(scope, styling), (child) => {
+    const lowering = loweringOf(scope, child, stylingOf(child));
+    const layout = layoutOf(scope, child);
     return (
       typeof lowering !== "string" &&
       lowering.stack.items === "native" &&
@@ -1004,11 +1286,11 @@ function loweringOf(
     );
   });
   if (typeof stack === "string") return stack;
-  const kept = keptClasses(
-    table,
-    classes,
+  const kept = keptOf(
+    scope,
+    styling,
     isNested && stack.items === "native",
-    isListed && canFillWithoutWidth(table, element, stack),
+    isListed && canFillWithoutWidth(scope, element, stack),
   );
   return kept == null
     ? "classes that mix container and box styles"
@@ -1016,31 +1298,31 @@ function loweringOf(
 }
 
 function lowerElement(
-  table: ClassTable,
+  scope: Scope,
   element: AST.RegularElement,
   context: Visit,
 ): void {
-  const classes = staticClass(element);
+  const styling = stylingOf(element);
   const lowering = loweringOf(
-    table,
+    scope,
     element,
-    context.subjects,
-    classes,
+    styling,
     context.nested.has(element),
     context.listed.has(element),
   );
   const isLowered = typeof lowering !== "string";
-  const isShaped =
-    !isLowered && isShape(table, element, context.subjects, classes);
+  const isShaped = !isLowered && isShape(scope, element, styling);
+  const given = typeof styling === "string" ? null : styling;
   context.verdicts.push({
     start: element.start,
     name: element.name,
-    classes: classes ?? null,
+    classes: given?.classes ?? null,
+    style: given?.style ?? null,
     reason: isLowered || isShaped ? null : lowering,
   });
-  if (isShaped) renamed(context, element, SHAPE);
+  if (isShaped) context.shapes.push(element);
   if (!isLowered) return;
-  rewrite(context, element, lowering.stack, lowering.kept);
+  context.lowerings.set(element, lowering);
   if (lowering.stack.items !== "native") return;
   const flow: Array<AST.RegularElement> = [];
   listElements(element.fragment, flow);
@@ -1053,7 +1335,7 @@ function hostOf(node: TemplateNode, host?: string): string | undefined {
 }
 
 function visit(
-  table: ClassTable,
+  scope: Scope,
   fragment: AST.Fragment,
   context: Visit,
   parent?: string,
@@ -1068,16 +1350,217 @@ function visit(
       boxes.has(node.name) &&
       !(parent === "sn-section" && sectionSlots.has(node.name))
     )
-      lowerElement(table, node, context);
+      lowerElement(scope, node, context);
     for (const nested of nestedFragments(node))
       visit(
-        table,
+        scope,
         nested,
         context,
         isElement ? node.name : parent,
         hostOf(node, host),
       );
   }
+}
+
+type Carrier = { element: TemplateNode; tokens: ReadonlySet<string> | null };
+
+function carriedTokens(
+  element: AST.RegularElement | AST.SvelteElement,
+): Set<string> | null {
+  const tokens = new Set<string>();
+  for (const attribute of element.attributes) {
+    if (attribute.type === "SpreadAttribute") return null;
+    if (attribute.type === "ClassDirective") tokens.add(attribute.name);
+    if (attribute.type !== "Attribute" || attribute.name !== "class") continue;
+    const text = textOf(attribute.value);
+    if (text == null) return null;
+    for (const token of classList(text)) tokens.add(token);
+  }
+  return tokens;
+}
+
+function carriersOf(
+  fragment: AST.Fragment,
+  carriers: Array<Carrier>,
+): Array<Carrier> {
+  for (const node of fragment.nodes) {
+    if (node.type === "RegularElement" || node.type === "SvelteElement")
+      carriers.push({ element: node, tokens: carriedTokens(node) });
+    for (const nested of nestedFragments(node)) carriersOf(nested, carriers);
+  }
+  return carriers;
+}
+
+function conflictsOfRule(
+  rule: SheetRule,
+  carriers: Array<Carrier>,
+  lowerings: Map<AST.RegularElement, Lowering>,
+): Array<AST.RegularElement> {
+  const drops = new Set<string>();
+  const lowered: Array<AST.RegularElement> = [];
+  for (const { element, tokens } of carriers) {
+    if (tokens != null && !isMatched(rule, tokens)) continue;
+    const lowering =
+      element.type === "RegularElement" ? lowerings.get(element) : undefined;
+    if (lowering != null && element.type === "RegularElement")
+      lowered.push(element);
+    drops.add([...(lowering?.kept.drops.get(rule) ?? [])].join(" "));
+  }
+  return drops.size > 1 ? lowered : [];
+}
+
+function conflictsOf(
+  sheet: Sheet,
+  carriers: Array<Carrier>,
+  lowerings: Map<AST.RegularElement, Lowering>,
+): Array<AST.RegularElement> {
+  return sheet.simple.flatMap((rule) =>
+    conflictsOfRule(rule, carriers, lowerings),
+  );
+}
+
+function rewrittenRules(
+  scope: Scope,
+  writer: Writer,
+  context: Visit,
+): Set<AST.CSS.Rule> {
+  const removed = new Set<AST.CSS.Rule>();
+  const rewritten = new Set<SheetRule>();
+  for (const { kept } of context.lowerings.values())
+    for (const [rule, dropped] of kept.drops) {
+      if (rewritten.has(rule)) continue;
+      rewritten.add(rule);
+      const declarations = rule.declarations
+        .filter((_, index) => !dropped.has(index))
+        .map(({ start, end }) => `${scope.source.slice(start, end).trim()};`);
+      if (declarations.length === 0) {
+        writer.output.remove(rule.node.start, rule.node.end);
+        removed.add(rule.node);
+      } else
+        writer.output.overwrite(
+          rule.node.block.start,
+          rule.node.block.end,
+          `{ ${declarations.join(" ")} }`,
+        );
+    }
+  return removed;
+}
+
+function written(scope: Scope, writer: Writer, context: Visit): void {
+  const removed = rewrittenRules(scope, writer, context);
+  const remaining = new Set<string>();
+  for (const [node, names] of scope.sheet.names)
+    if (!removed.has(node)) for (const name of names) remaining.add(name);
+  for (const [element, { stack, kept }] of context.lowerings)
+    rewrite(writer, element, stack, {
+      classes: kept.classes
+        .filter(
+          (token) =>
+            !scope.named.has(token) ||
+            remaining.has(token) ||
+            scope.base.tokens[token] != null,
+        )
+        .join(" "),
+      style: kept.style,
+    });
+  for (const element of context.shapes) renamed(writer, element, SHAPE);
+}
+
+function sheetTokens(
+  css: string,
+  filename: string,
+): Record<string, Array<Rule>> {
+  try {
+    return compileStylesheet(css, filename).tokens;
+  } catch {
+    return {};
+  }
+}
+
+function collectStyle(
+  element: AST.RegularElement,
+  styles: Record<string, Array<Rule>>,
+): void {
+  for (const attribute of element.attributes) {
+    if (attribute.type !== "Attribute" || attribute.name !== "style") continue;
+    const text = textOf(attribute.value) ?? "";
+    const key = styleKey(text);
+    if (key !== "")
+      styles[styleToken(key)] = inlineOrdered(fixedStyle(text).rules);
+  }
+}
+
+function collectStyles(
+  fragment: AST.Fragment,
+  styles: Record<string, Array<Rule>>,
+): Record<string, Array<Rule>> {
+  for (const node of fragment.nodes) {
+    if (node.type === "RegularElement") collectStyle(node, styles);
+    for (const nested of nestedFragments(node)) collectStyles(nested, styles);
+  }
+  return styles;
+}
+
+function visited(scope: Scope, root: AST.Root): Visit {
+  const context: Visit = {
+    verdicts: [],
+    nested: new Set(),
+    listed: new Set(),
+    lowerings: new Map(),
+    shapes: [],
+  };
+  visit(scope, root.fragment, context);
+  return context;
+}
+
+function scopeOf(
+  source: string,
+  root: AST.Root,
+  table: ClassTable,
+  filename = "",
+  globals: Subjects = [],
+): Scope {
+  const { global, sheet } = subjectsOf(root);
+  const tagged: Array<Rule> = [];
+  for (const { tag, declarations } of sheet.bare)
+    tagged.push(
+      ...styleRules(
+        declarations.flatMap(({ start, end }) =>
+          parseDeclarations(source.slice(start, end)),
+        ),
+        { order: SHEET_ORDER, only: [tag] },
+      ).rules,
+    );
+  const named = new Set<string>();
+  for (const names of sheet.names.values())
+    for (const name of names) named.add(name);
+  const sheets = [
+    Object.fromEntries([...named].map((name) => [name, []])),
+    collectStyles(root.fragment, {}),
+    tagged.length === 0 ? {} : { [SCOPE_CLASS]: tagged },
+  ];
+  if (root.css != null)
+    sheets.push(sheetTokens(root.css.content.styles, filename));
+  return {
+    table: withSheets(table, sheets),
+    base: table,
+    sheet,
+    globals: [...globals, ...global],
+    named,
+    refused: new Set(),
+    declarations: new Map(),
+    source,
+    scoped: tagged.length === 0 ? "" : SCOPE_CLASS,
+  };
+}
+
+export function componentTable(
+  source: string,
+  table: ClassTable,
+  filename?: string,
+): ClassTable {
+  const root = parseMarkup(source, filename);
+  return root == null ? table : scopeOf(source, root, table, filename).table;
 }
 
 function lowered(
@@ -1087,22 +1570,22 @@ function lowered(
   globals: Subjects,
   isProduction: boolean,
 ): { output: MagicString; verdicts: Array<LoweringVerdict> } {
+  const output = new MagicString(source);
   const root = parseMarkup(source, filename);
-  const context: Visit = {
-    source,
-    isProduction,
-    subjects: [...globals],
-    output: new MagicString(source),
-    verdicts: [],
-    nested: new Set(),
-    listed: new Set(),
-  };
-  if (root != null) {
-    const own = subjectsOf(root);
-    context.subjects.push(...own.global, ...own.scoped);
-    visit(table, root.fragment, context);
+  if (root == null) return { output, verdicts: [] };
+  const scope = scopeOf(source, root, table, filename, globals);
+  const { sheet } = scope;
+  const carriers =
+    sheet.simple.length === 0 ? [] : carriersOf(root.fragment, []);
+  let context = visited(scope, root);
+  let refused = conflictsOf(sheet, carriers, context.lowerings);
+  while (refused.length > 0) {
+    for (const element of refused) scope.refused.add(element);
+    context = visited(scope, root);
+    refused = conflictsOf(sheet, carriers, context.lowerings);
   }
-  return context;
+  written(scope, { source, output, isProduction }, context);
+  return { output, verdicts: context.verdicts };
 }
 
 export function explainMarkup(

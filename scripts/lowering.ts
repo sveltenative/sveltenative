@@ -33,8 +33,9 @@ for (const file of files) {
     else reasons.set(verdict.reason, (reasons.get(verdict.reason) ?? 0) + 1);
     if (!isDumped) continue;
     const line = code.slice(0, verdict.start).split("\n").length;
+    const style = verdict.style == null ? "" : ` style="${verdict.style}"`;
     process.stdout.write(
-      `${file}:${String(line)} <${verdict.name} class="${verdict.classes ?? ""}"> ${verdict.reason ?? "lowered"}\n`,
+      `${file}:${String(line)} <${verdict.name} class="${verdict.classes ?? ""}"${style}> ${verdict.reason ?? "lowered"}\n`,
     );
   }
 }

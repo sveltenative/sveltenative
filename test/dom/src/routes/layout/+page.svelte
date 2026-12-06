@@ -21,6 +21,16 @@
     fixture,
     root: numbered(fixture.root, { next: 0 }),
   }));
+
+  function stylesheet(css: string | undefined) {
+    return () => {
+      if (css == null) return;
+      const sheet = document.createElement("style");
+      sheet.textContent = css;
+      document.head.append(sheet);
+      return () => sheet.remove();
+    };
+  }
 </script>
 
 {#snippet tree({
@@ -36,6 +46,7 @@
       class={node.equivalent == null
         ? node.classes
         : `${node.classes ?? ""} ${node.equivalent}`}
+      style={node.style}
       data-id={inlineTags.has(node.tag ?? "") ? undefined : id}
       >{#if node.text == null}{#each children as child (child.id)}{@render tree(
             child,
@@ -49,6 +60,7 @@
     style:font="10px/1 Ahem"
     style:width="{fixture.width}px"
     style:height={fixture.height == null ? undefined : `${fixture.height}px`}
+    {@attach stylesheet(fixture.css)}
   >
     {@render tree(root)}
   </div>

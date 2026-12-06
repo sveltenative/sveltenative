@@ -21,6 +21,7 @@ export type LayoutNode = {
     | "strong"
     | "a";
   classes?: string;
+  style?: string;
   text?: string;
   src?: string;
   isInked?: boolean;
@@ -37,6 +38,8 @@ export type LayoutFixture = {
   height?: number;
   isRightToLeft?: boolean;
   isLowered?: boolean;
+  css?: string;
+  twin?: string;
   root: LayoutNode;
 };
 
@@ -79,6 +82,57 @@ const image = (classes: string): LayoutNode => ({
 });
 
 const inked = (node: LayoutNode): LayoutNode => ({ ...node, isInked: true });
+
+const styled = (style: string, children?: Array<LayoutNode>): LayoutNode => ({
+  style,
+  children,
+});
+
+const nestedColumns = {
+  outer: "display: flex; flex-direction: column; gap: 16px",
+  inner: "display: flex; flex-direction: column; gap: 4px; padding: 8px",
+};
+
+const pageColumns = {
+  root: "padding: 4px",
+  page: "display: flex; flex-direction: column; align-items: flex-start; gap: 12px; width: fit-content; padding: 16px",
+  entry:
+    "display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: fit-content",
+  meta: "display: flex; align-items: center; gap: 6px; width: fit-content",
+  centered:
+    "display: flex; flex-direction: column; align-items: center; gap: 4px; width: fit-content",
+};
+
+const stylesheet = (rules: Record<string, string>): string =>
+  Object.entries(rules)
+    .map(([name, declarations]) => `.${name} { ${declarations}; }`)
+    .join("\n");
+
+const nestedColumnsOf = (
+  node: (
+    name: keyof typeof nestedColumns,
+    children?: Array<LayoutNode>,
+  ) => LayoutNode,
+): LayoutNode =>
+  node("outer", [node("inner", [box("h-5"), box("h-5 w-10")]), box("h-8")]);
+
+const pageColumnsOf = (
+  node: (
+    name: keyof typeof pageColumns,
+    children?: Array<LayoutNode>,
+  ) => LayoutNode,
+): LayoutNode =>
+  node("root", [
+    node("page", [
+      text("aa"),
+      node("entry", [
+        text("bbb"),
+        text(`${words} cc`),
+        node("meta", [text("dddd ee")]),
+      ]),
+      node("centered", [text("c"), text("dd ee")]),
+    ]),
+  ]);
 
 const tagged = (
   tag: NonNullable<LayoutNode["tag"]>,
@@ -1005,6 +1059,44 @@ const authored: Array<LayoutFixture> = [
     ]),
   },
   {
+    name: "lowered column nested in a column from a stylesheet",
+    category: "lowered",
+    width: 300,
+    isLowered: true,
+    twin: "lowered column nested in a column",
+    css: stylesheet(nestedColumns),
+    root: nestedColumnsOf((name, children) => box(name, children)),
+  },
+  {
+    name: "lowered column nested in a column from style strings",
+    category: "lowered",
+    width: 300,
+    isLowered: true,
+    twin: "lowered column nested in a column",
+    root: nestedColumnsOf((name, children) =>
+      styled(nestedColumns[name], children),
+    ),
+  },
+  {
+    name: "native columns nest the way a page does from a stylesheet",
+    category: "lowered",
+    width: 300,
+    isLowered: true,
+    twin: "native columns nest the way a page does",
+    css: stylesheet(pageColumns),
+    root: pageColumnsOf((name, children) => box(name, children)),
+  },
+  {
+    name: "native columns nest the way a page does from style strings",
+    category: "lowered",
+    width: 300,
+    isLowered: true,
+    twin: "native columns nest the way a page does",
+    root: pageColumnsOf((name, children) =>
+      styled(pageColumns[name], children),
+    ),
+  },
+  {
     name: "native columns shrink in a parent row by their longest word",
     category: "lowered",
     width: 200,
@@ -1464,7 +1556,7 @@ const authored: Array<LayoutFixture> = [
 export const fixtures: Array<LayoutFixture> = [
   ...authored,
   ...authored
-    .filter((fixture) => fixture.isLowered === true)
+    .filter((fixture) => fixture.isLowered === true && fixture.twin == null)
     .map((fixture) => ({
       ...fixture,
       name: `${fixture.name} on the flexbox engine`,

@@ -968,7 +968,7 @@ The host draws the shapes in order and scales the view box to fit a square of `s
 
 The Vite plugin compiles some `div` elements into `sn:column` and `sn:row` nodes (`src/tailwind/lower.ts`). These two names belong to the protocol but not to the element vocabulary: `src/elements.ts` doesn't define them, apps don't write them, and the type checker rejects them in markup, and every host must render both without reporting them as unsupported (Section 9.5).
 
-The plugin lowers a `div` only when its classes describe a flex column or row that a platform stack reproduces. A host may lay these nodes out with its flexbox engine or with a native stack (`VStack` and `HStack` in SwiftUI, `Column` and `Row` in Compose), as long as the frames match the flexbox layout of the `div` they came from:
+The plugin lowers a `div` only when its styles describe a flex column or row that a platform stack can reproduce. Those styles are its static classes, a fixed `style` attribute, and the rules of its component's own `<style>` block, which the plugin resolves through the same mapper the runtime uses. A host may lay these nodes out with its flexbox engine or with a native stack (`VStack` and `HStack` in SwiftUI, `Column` and `Row` in Compose), as long as the frames match the flexbox layout of the `div` they came from:
 
 - `sn:column` lays out its children from top to bottom, like `display: flex; flex-direction: column`. `sn:row` lays them out from the leading edge, like `display: flex` in a row.
 - `spacing` is the gap between children, in points.

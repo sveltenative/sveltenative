@@ -251,13 +251,13 @@
       </div>
     {:else if page === "page-flex"}
       <div class="overflow-y-auto">
-        <div class="flex flex-col items-start gap-3 w-fit p-4">
+        <div class="page">
           <p font="headline">{status}</p>
           {#each entries as entry (entry.id)}
-            <div class="flex flex-col items-start gap-1 w-fit">
+            <div class="entry">
               <p font="headline">{entry.title}</p>
               <p color="secondary">{entry.body}</p>
-              <div class="flex items-center gap-1.5 w-fit">
+              <div class="meta">
                 <sn-icon name="sf:book" />
                 <p font="caption">Source {entry.id}</p>
               </div>
@@ -305,3 +305,29 @@
     {/if}
   </sn-screen>
 </sn-stack>
+
+<style>
+  .page {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    width: fit-content;
+    padding: 16px;
+  }
+
+  .entry {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: fit-content;
+  }
+
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+  }
+</style>
