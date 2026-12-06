@@ -6,9 +6,11 @@ import {
   checkValue,
 } from "@sveltenative/core/dev";
 import { elements, modifiers } from "@sveltenative/core/known";
+import { registerClasses } from "@sveltenative/core/renderer";
 import { byTestId, dispatch, mountComponent, settle } from "./bridge.ts";
 import Drawing from "./components/Drawing.svelte";
 import FontSize from "./components/FontSize.svelte";
+import Labels from "./components/Labels.svelte";
 import Located from "./components/Located.svelte";
 import Lowered from "./components/Lowered.svelte";
 import Typo from "./components/Typo.svelte";
@@ -50,6 +52,29 @@ describe("development checks", () => {
     checkAttribute("div", "zzzzzzzzzz");
     expect(warn).toHaveBeenCalledWith(
       `<div> doesn't have an attribute named "zzzzzzzzzz".`,
+    );
+  });
+
+  it("gives a label's explicit and class-derived layout the same silent verdict", async () => {
+    registerClasses({
+      tokens: {
+        "w-full": [{ order: 1, attrs: { boxstyle: [19, 1, 120] } }],
+        "flex-1": [{ order: 2, attrs: { grow: true } }],
+      },
+      statics: {},
+      breakpoints: [],
+    });
+    const stop = mountComponent(Labels);
+    flushSync();
+    await settle();
+    stop();
+    registerClasses({ tokens: {}, statics: {}, breakpoints: [] });
+    checkAttribute("label", "width");
+    checkAttribute("label", "for");
+    expect(warn).not.toHaveBeenCalled();
+    checkAttribute("label", "zzzzzzzzzz");
+    expect(warn).toHaveBeenCalledWith(
+      `<label> doesn't have an attribute named "zzzzzzzzzz".`,
     );
   });
 

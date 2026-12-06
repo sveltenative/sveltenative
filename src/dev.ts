@@ -118,14 +118,6 @@ export function attributeProblems(
   name: string,
 ): Array<Problem> {
   const key = `<${element}> ${name}`;
-  if (element === "label" && name !== "for")
-    return [
-      {
-        key,
-        message: `<label> only holds the custom label of the element around it, so its "${name}" attribute does nothing. Put the attribute on an element inside the <label>.`,
-        attribute: name,
-      },
-    ];
   if (
     markupElements[element] != null &&
     (name === "role" ||

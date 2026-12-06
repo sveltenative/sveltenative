@@ -1285,7 +1285,6 @@ function reportClass(element: ElementNode, resolution: Resolution): void {
 
 function reportResolution(element: ElementNode, resolution: Resolution): void {
   reportClass(element, resolution);
-  if (element.localName === "label") return;
   for (const key of Object.keys(resolution.attrs))
     if (key !== "boxstyle" && key !== "boxqueries")
       checkAttribute(element.localName, key, locationOf(element));
