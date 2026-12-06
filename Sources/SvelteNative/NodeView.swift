@@ -151,10 +151,14 @@ enum NodeShape {
             return containerFramed(view.applying(BoxItem(node: node)), attributes)
         }
         if BoxElement.isBox(node) { return containerFramed(element, attributes) }
-        guard modifiers.contains(.framing) || stretches else { return element }
-        let sized = FlexItem.resolved(attributes, along: flow, stretching: stretches)
-        let isBounded = modifiers.contains(.bounded) || ModifierSet(attributes: sized).contains(.bounded)
-        return element.applying(Framing(attributes: sized, isBounded: isBounded)).applying(Sizing(attributes: sized))
+        var view = element
+        if modifiers.contains(.framing) || stretches {
+            let sized = FlexItem.resolved(attributes, along: flow, stretching: stretches)
+            let isBounded = modifiers.contains(.bounded) || ModifierSet(attributes: sized).contains(.bounded)
+            view = view.applying(Framing(attributes: sized, isBounded: isBounded)).applying(Sizing(attributes: sized))
+        }
+        guard let declared = DeclaredFrame(node: node) else { return view }
+        return declared { AnyView(view) }
     }
 
     private static func containerFramed(_ view: any View, _ attributes: [String: JSONValue]) -> any View {

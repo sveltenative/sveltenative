@@ -6,6 +6,8 @@ Status: accepted, December 2026.
 
 `div` lays out with [Taffy](https://github.com/DioxusLabs/taffy) 0.16.1, a Rust implementation of CSS block, flexbox, and grid layout, and the crate in `crates/layout` wraps it in a C interface. `pnpm run layout` builds it into `Frameworks/SvelteNativeLayout.xcframework` for iOS, the iOS simulator, macOS, Mac Catalyst, and visionOS, and each `div` is a SwiftUI `Layout` that owns one level of the tree, with leaf children that the engine measures through a callback, which calls `sizeThatFits` on the real SwiftUI subview.
 
+If an element's parent is neither a `div` nor a lowered stack, the element isn't part of any engine tree, as with a row of `sn-section` or the root of a screen. A fixed size class still sizes it, because the class sends the plain attribute (`width`, `minwidth`, and so on) along with `boxstyle`. Sizes that have no attribute form, such as a percentage, `w-fit`, `w-min`, `w-max`, or `max-w-full`, only arrive in `boxstyle`, so `DeclaredFrame` applies them to the element the way CSS does. A percentage takes its share of the size that SwiftUI proposes. The content sizes come from `sizeThatFits` with a zero width and with no width, the same probes the engine sends to a leaf. An attribute on the element wins over the class, as it does inside a `div`.
+
 The Android and web renderers will link the same crate, through JNI and WebAssembly, behind the same C interface, so that every platform computes the same frames.
 
 ## Candidates
