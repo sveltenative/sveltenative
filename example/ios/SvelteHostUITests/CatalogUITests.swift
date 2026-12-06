@@ -52,6 +52,7 @@ struct CatalogScreen {
     let rows: Array<(identifier: String, frame: CGRect)>
     let top: CGFloat
     let bottom: CGFloat
+    var covered: Set<String> = []
 }
 
 class CatalogUITestCase: UITestCase {
@@ -59,7 +60,8 @@ class CatalogUITestCase: UITestCase {
 
     func openCatalog(from start: Int, to end: Int?, visit: (String) -> Void) {
         tab("Catalog")
-        waitFor(app.navigationBars["Catalog"])
+        waitFor(host.navigationBars["Catalog"])
+        XCTAssertTrue(soon { !catalogScreen().rows.isEmpty }, "The catalog shows no rows")
         var rows: Array<String> = []
         var opened: Set<String> = []
         var reveals: Dictionary<String, Int> = [:]
@@ -86,10 +88,13 @@ class CatalogUITestCase: UITestCase {
             rows.append(contentsOf: fresh)
             let pending = rows.indices.filter { $0 >= start && $0 < end ?? .max && !opened.contains(rows[$0]) }.map { rows[$0] }
             if let next = pending.first, let row = screen.rows.first(where: { $0.identifier == next }) {
-                let offset = min(row.frame.minY - screen.top - 8, 0) + max(row.frame.maxY - screen.bottom + 8, 0)
+                var offset = min(row.frame.minY - screen.top - 8, 0) + max(row.frame.maxY - screen.bottom + 8, 0)
+                if offset == 0, screen.covered.contains(next) {
+                    offset = row.frame.midY > (screen.top + screen.bottom) / 2 ? row.frame.height : -row.frame.height
+                }
                 reveals[next, default: 0] += 1
                 if offset == 0 || reveals[next, default: 0] > 2 || scroll(screen, by: offset) == 0 {
-                    app.buttons[next].tap()
+                    host.buttons[next].tap()
                     open(next, visit: visit)
                     opened.insert(next)
                 }
@@ -109,6 +114,7 @@ class CatalogUITestCase: UITestCase {
             guard scroll(screen, by: max(distance, height / 3)) != 0 else { break }
         }
         if end == nil { XCTAssertEqual(rows.count, Self.rowCount, "Found \(rows)") }
+        XCTAssertEqual(opened.count, min(end ?? rows.count, rows.count) - start, "Opened \(opened.sorted())")
     }
 
     private func scroll(_ screen: CatalogScreen, by distance: CGFloat) -> CGFloat {
@@ -123,36 +129,41 @@ class CatalogUITestCase: UITestCase {
     }
 
     private func catalogScreen() -> CatalogScreen {
-        guard let root = try? app.snapshot() else { return CatalogScreen(rows: [], top: 0, bottom: 0) }
+        let nodes = Host.snapshot().elements
+        guard let root = nodes.first?.rect else { return CatalogScreen(rows: [], top: 0, bottom: 0) }
         var rows: Array<(identifier: String, frame: CGRect)> = []
-        var top = root.frame.minY
-        var bottom = root.frame.maxY
-        var pending = [root]
-        while let node = pending.popLast() {
+        var top = root.minY
+        var bottom = root.maxY
+        var covered: Set<String> = []
+        for node in nodes {
             switch node.elementType {
             case .navigationBar, .tabBar:
-                if node.frame.midY < root.frame.midY {
-                    top = max(top, node.frame.maxY)
+                if node.rect.midY < root.midY {
+                    top = max(top, node.rect.maxY)
                 } else {
-                    bottom = min(bottom, node.frame.minY)
+                    bottom = min(bottom, node.rect.minY)
                 }
             case .button where node.identifier.hasPrefix("catalog-") && node.identifier != "catalog-close":
-                rows.append((node.identifier, node.frame))
+                rows.append((node.identifier, node.rect))
+                if !node.reachable { covered.insert(node.identifier) }
             default:
                 break
             }
-            pending.append(contentsOf: node.children)
         }
         return CatalogScreen(
             rows: rows.filter { $0.frame.maxY > top && $0.frame.minY < bottom }.sorted { $0.frame.minY < $1.frame.minY }, top: top,
-            bottom: bottom)
+            bottom: bottom, covered: covered)
     }
 
     private func open(_ identifier: String, visit: (String) -> Void) {
-        let close = app.buttons["catalog-close"]
-        let titled = app.navigationBars.buttons["Catalog"]
-        let vertical = app.buttons["BackButton"].firstMatch
-        if !soon({ close.exists || titled.exists || vertical.exists }) {
+        let close = host.buttons["catalog-close"]
+        let titled = host.navigationBars.buttons["Catalog"]
+        let vertical = host.buttons["BackButton"].firstMatch
+        let page = { () -> HostElement? in
+            let snapshot = Host.snapshot()
+            return [close, titled, vertical].first { $0.exists(in: snapshot) }
+        }
+        if !soon({ page() != nil }) {
             attachScreenshot("\(identifier) didn't open")
             XCTFail("\(identifier) didn't open")
         }
@@ -160,9 +171,9 @@ class CatalogUITestCase: UITestCase {
             app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Unknown element'")).firstMatch.exists,
             "\(identifier) has an unknown element")
         visit(String(identifier.dropFirst("catalog-".count)))
-        let leave = { close.exists ? close.tap() : (titled.exists ? titled : vertical).tap() }
+        let leave = { (page() ?? vertical).tap() }
         leave()
-        if !app.navigationBars["Catalog"].appears(timeout: 2), close.exists || titled.exists || vertical.exists { leave() }
-        XCTAssertTrue(app.navigationBars["Catalog"].appears(), "\(identifier) didn't close")
+        if !host.navigationBars["Catalog"].appears(timeout: 2), page() != nil { leave() }
+        XCTAssertTrue(host.navigationBars["Catalog"].appears(), "\(identifier) didn't close")
     }
 }

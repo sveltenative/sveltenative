@@ -179,6 +179,8 @@ struct HostElement: HostScope {
 
     var firstMatch: Self { Self(query: query, pick: .first, xcui: xcui.firstMatch) }
 
+    func exists(in snapshot: HostSnapshot) -> Bool { !indices(snapshot).isEmpty }
+
     private func indices(_ snapshot: HostSnapshot) -> Array<Int> {
         let matches = query.matches(snapshot)
         switch pick {
@@ -221,7 +223,13 @@ struct HostElement: HostScope {
             xcui.tap()
             return
         }
-        if let refusal = HostLink.shared.activate(target.index, in: target.snapshot.id) {
+        var refusal = HostLink.shared.activate(target.index, in: target.snapshot.id)
+        let deadline = Date.now.addingTimeInterval(1)
+        while refusal?.hasPrefix("The element is covered") == true, Date.now < deadline, let retry = resolve() {
+            RunLoop.current.run(until: .now.addingTimeInterval(0.1))
+            refusal = HostLink.shared.activate(retry.index, in: retry.snapshot.id)
+        }
+        if let refusal {
             print("HostElement taps \(xcui) with XCUITest because \(refusal)")
             xcui.tap()
         }
