@@ -137,6 +137,18 @@ class SvelteAppTest {
         assertEquals(expected.map { it.replace('\u202F', ' ') }, actual)
     }
 
+    @Test
+    fun runsTheTeardownChainOfALongListWithBindThisOnEveryRow() {
+        show(
+            "let depth = 0; let outcome;" +
+                "try { let teardown = () => {};" +
+                "for (let row = 0; row < 30000; row++) { const original = teardown; teardown = () => { depth++; original(); }; }" +
+                "teardown(); outcome = String(depth); } catch (error) { outcome = error.name + \" at \" + depth; }" +
+                mountText("\"Teardown depth \" + outcome"),
+        )
+        awaitText("Teardown depth 30000")
+    }
+
     private companion object {
         const val TIMEOUT_MS = 10_000L
         const val CLOSED_WAIT_MS = 500L

@@ -229,6 +229,7 @@ class Engine {
                                      .withES6BlockScoping(true)
                                      .withEnableAsyncGenerators(true)
                                      .withIntl(false)
+                                    .withMaxNumRegisters(1024 * 1024)
                                      .build());
     formatjs::installIntl(*runtime_);
     install();
