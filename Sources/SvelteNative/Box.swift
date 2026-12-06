@@ -547,7 +547,7 @@ struct BoxItem: ViewModifier {
                 ? BoxFrame.factor(of: isRow ? alignment : node.attributes["boxjustify"]?.string)
                 : frame.map { Self.factor(of: $0.vertical) } ?? Self.contentFactor(of: node),
             centersContent: node.name == "img" && node.attributes["fit"]?.string != "tile")
-        fill { content }
+        fill { content }.gated(node.name == "img") { $0.clipped() }
     }
 
     private static func factor(of alignment: VerticalAlignment) -> CGFloat {

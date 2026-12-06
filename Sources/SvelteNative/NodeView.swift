@@ -125,7 +125,7 @@ enum NodeShape {
             view = view.applying(BorderBand(attributes: attributes, isInset: !BoxElement.isBox(node)))
         }
         if modifiers.contains(.layers) { view = view.applying(Layers(node: node)) }
-        if modifiers.contains(.typography) { view = view.applying(Typography(node: node)) }
+        if modifiers.contains(.typography) || Markup.heading(node.name) != nil { view = view.applying(Typography(node: node)) }
         if modifiers.contains(.appearance) { view = view.applying(Appearance(attributes: attributes)) }
         if modifiers.contains(.decorations) { view = view.applying(Decorations(node: node)) }
         if modifiers.contains(.glass) { view = view.applying(GlassSurface(attributes: attributes)) }
@@ -451,8 +451,9 @@ private struct Typography: ViewModifier {
     }
 
     private func styled(_ content: Content) -> any View {
-        let attributes = node.attributes
-        let modifiers = node.modifiers
+        let implied = Markup.heading(node.name) == nil ? [:] : Markup.implied(node.name)
+        let attributes = implied.merging(node.attributes) { _, own in own }
+        let modifiers = node.modifiers.union(ModifierSet(attributes: implied))
         let merged = textBase.merged(attributes)
         var view: any View = content
         if modifiers.contains(.fonted) {
