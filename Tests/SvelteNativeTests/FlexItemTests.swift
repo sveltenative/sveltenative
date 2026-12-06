@@ -96,20 +96,29 @@ final class FlexItemTests {
         element("label", [:], label + [element("input", ["type": .string("checkbox")])])
     }
 
-    private func native(_ name: String, _ children: Array<Node>) -> Bool {
-        LoweredStack.isNative(
-            element(name, ["spacing": .number(8), "alignment": .string("center"), "boxitems": .string("native")], children))
+    private func iconButton(_ attributes: [String: JSONValue] = [:]) -> Node {
+        element("button", attributes, [element("sn-icon", ["name": .string("sf:xmark")])])
     }
 
-    @Test func stacksAFullRowNativelyAroundOneSpacerAndCheckbox() {
-        #expect(native("sn:row", [text("a"), spacer(), checkbox()]))
-        #expect(native("sn:row", [element("sn-icon"), text("a"), spacer(), checkbox(), checkbox()]))
-        #expect(!native("sn:row", [text("a"), spacer(), spacer()]))
-        #expect(!native("sn:row", [text("a"), spacer(), text("b")]))
-        #expect(!native("sn:row", [text("a"), spacer(), checkbox([text("b")])]))
-        #expect(!native("sn:row", [text("a"), element("div", ["boxstyle": [14, 1, 19, 1, 10]])]))
-        #expect(!native("sn:column", [text("a"), spacer()]))
-        #expect(!native("sn:column", [text("a"), checkbox()]))
+    private func native(_ name: String, _ children: Array<Node>) -> LoweredStack.NativeChildren? {
+        LoweredStack.nativeChildren(
+            of: element(name, ["spacing": .number(8), "alignment": .string("center"), "boxitems": .string("native")], children))
+    }
+
+    @Test func stacksRowsOfTextsIconsFixedControlsAndSpacersNatively() {
+        #expect(native("sn:row", [text("a"), spacer(), checkbox()])?.flexible == 1)
+        #expect(native("sn:row", [element("sn-icon"), text("a"), spacer(), checkbox(), checkbox()])?.fixed == 2)
+        #expect(native("sn:row", [spacer(), text("a"), spacer()])?.spacers == 2)
+        #expect(native("sn:row", [text("a"), spacer(), text("b"), text("c")])?.flexible == 3)
+        #expect(native("sn:row", [element("sn-icon"), text("a"), spacer(), iconButton(["variant": .string("plain")])])?.fixed == 1)
+        #expect(native("sn:row", [text("a"), spacer(), checkbox([text("b")])]) == nil)
+        #expect(native("sn:row", [text("a"), spacer(), element("button", [:], [text("b")])]) == nil)
+        #expect(native("sn:row", [text("a"), spacer(), iconButton(["padding": .number(4)])]) == nil)
+        #expect(native("sn:row", [text("a"), element("div", ["grow": .bool(true), "boxstyle": [14, 1, 16, 1, 16]])]) == nil)
+        #expect(native("sn:row", [text("a"), element("div", ["boxstyle": [14, 1, 19, 1, 10]])]) == nil)
+        #expect(native("sn:row", [element("p", ["testid": .string("a")], [Node(id: 0, kind: .text, name: "", text: "a")])])?.flexible == 1)
+        #expect(native("sn:column", [text("a"), spacer()]) == nil)
+        #expect(native("sn:column", [text("a"), checkbox()]) == nil)
     }
 
     @Test func splitsTheFreeSpaceBetweenAnEmptyGrowingDivAndAGrowingSibling() throws {

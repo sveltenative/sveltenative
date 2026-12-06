@@ -8,17 +8,27 @@ struct LoweredStack: View {
     let isBoxItem: Bool
 
     static func view(of node: Node, isBoxItem: Bool) -> any View {
-        guard let items = nativeItems(of: node) else { return Self(node: node, isBoxItem: isBoxItem) }
+        guard let children = nativeChildren(of: node) else { return Self(node: node, isBoxItem: isBoxItem) }
         let alignment = node.attributes["alignment"]?.string
         let spacing = CGFloat(node.attributes["spacing"]?.number ?? 0)
+        let fills = children.spacers > 0 || isFull(node)
+        if children.isRow, children.flexible > 1 {
+            return FlexRow(
+                spacing: spacing, alignment: BoxFrame.factor(of: alignment), inset: spec(of: node, stretches: false).inset,
+                justify: nil, fitsContent: !fills
+            ) {
+                NativeRowItems(node: node, isFlex: true)
+            }
+        }
         let stack: any View =
-            if node.name == Self.column {
+            if !children.isRow {
                 VStack(alignment: Styles.horizontalAlignment(alignment), spacing: spacing) { NativeItems(node: node) }
-            } else if items == .plain {
+            } else if children.spacers + children.fixed == 0 {
                 HStack(alignment: Styles.verticalAlignment(alignment), spacing: spacing) { NativeItems(node: node) }
             } else {
-                HStack(alignment: Styles.verticalAlignment(alignment), spacing: spacing) { NativeRowItems(node: node) }
+                HStack(alignment: Styles.verticalAlignment(alignment), spacing: spacing) { NativeRowItems(node: node, isFlex: false) }
             }
+        if fills, children.spacers == 0 { return AnyView(stack).frame(maxWidth: .infinity, alignment: .leading) }
         return !isBoxItem && isRoot(node) ? NativeRoot { AnyView(stack) } : stack
     }
 
@@ -58,36 +68,38 @@ struct LoweredStack: View {
         node.attributes["boxitems"] != nil && (node.name == column || node.name == row)
     }
 
-    enum NativeItemKinds {
-        case plain
-        case spacedOrFixed
-    }
-
-    static func isNative(_ node: Node) -> Bool {
-        nativeItems(of: node) != nil
-    }
-
-    static func nativeItems(of node: Node) -> NativeItemKinds? {
-        guard node.attributes["boxitems"]?.string == "native", isLowered(node) else { return nil }
-        let isRow = node.name == Self.row
+    struct NativeChildren {
+        let isRow: Bool
         var flexible = 0
         var spacers = 0
         var fixed = 0
+    }
+
+    static func isNative(_ node: Node) -> Bool {
+        nativeChildren(of: node) != nil
+    }
+
+    static func nativeChildren(of node: Node) -> NativeChildren? {
+        guard node.attributes["boxitems"]?.string == "native", isLowered(node) else { return nil }
+        var children = NativeChildren(isRow: node.name == Self.row)
         for child in node.renderedChildren {
             if child.attributes["boxitems"]?.string == "native" {
-                flexible += 1
-            } else if isLean(child, isMeasured: true), child.attributes["boxstyle"] == nil {
-                if child.name != "sn-icon" { flexible += 1 }
-            } else if isRow, isSpacer(child) {
-                spacers += 1
-            } else if isRow, isCheckboxLabel(child) {
-                fixed += 1
+                children.flexible += 1
+            } else if isLean(child, isNative: true), child.attributes["boxstyle"] == nil {
+                if child.name != "sn-icon" { children.flexible += 1 }
+            } else if children.isRow, isSpacer(child) {
+                children.spacers += 1
+            } else if children.isRow, isFixed(child) {
+                children.fixed += 1
             } else {
                 return nil
             }
         }
-        guard !isRow || (flexible <= 1 && spacers <= 1) else { return nil }
-        return spacers + fixed == 0 ? .plain : .spacedOrFixed
+        return children
+    }
+
+    private static func isFull(_ node: Node) -> Bool {
+        BoxScroll.segments(of: BoxStyle.declared(node)).contains { $0.first == BoxTag.width && $0.dropFirst().elementsEqual([2, 1]) }
     }
 
     private static let spacerAttributes: Set<String> = ["grow", "shrink", "boxstyle"]
@@ -96,23 +108,36 @@ struct LoweredStack: View {
     private static func isSpacer(_ node: Node) -> Bool {
         NodeShape.isGrowingGap(node) && node.attributes.keys.allSatisfy(spacerAttributes.contains)
             && node.modifiers.subtracting([.traits, .measured, .framing]).isEmpty
-            && BoxScroll.segments(of: BoxStyle.declared(node)).allSatisfy { spacerTags.contains($0.first ?? 0) }
+            && BoxScroll.segments(of: BoxStyle.declared(node)).allSatisfy { segment in
+                guard let tag = segment.first, spacerTags.contains(tag) else { return false }
+                return tag != BoxTag.flexBasis || segment.last == 0
+            }
     }
 
-    static func isCheckboxLabel(_ node: Node) -> Bool {
-        guard node.kind == .element, node.name == "label", node.attributes.isEmpty,
-            node.modifiers.subtracting([.traits, .measured]).isEmpty
-        else { return false }
+    static func isFixed(_ node: Node) -> Bool {
+        guard node.kind == .element, node.modifiers.subtracting(fixedModifiers).isEmpty else { return false }
         let children = node.renderedChildren
-        return children.count == 1 && children.first?.isCheckbox == true
+        guard children.count == 1, let child = children.first else { return false }
+        switch node.name {
+        case "label": return node.attributes.isEmpty && child.isCheckbox
+        case "button": return node.attributes["boxstyle"] == nil && child.name == "sn-icon" && isLean(child)
+        default: return false
+        }
     }
 
+    private static let fixedModifiers: ModifierSet = [
+        .traits, .measured, .typography, .tinted, .appearance, .gestures, .pointer, .keyboard, .availability, .controlSized,
+        .imageScaled, .accessible, .described, .acted, .identified, .a11yHidden, .navigated,
+    ]
     private static let leanTags: Set<String> = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "sn-icon"]
     private static let leanModifiers: ModifierSet = [.typography, .tinted, .weighted, .designed, .italicized, .colored, .fonted]
+    private static let nativeModifiers: ModifierSet = [
+        .traits, .measured, .accessible, .described, .acted, .identified, .a11yHidden, .navigated,
+    ]
 
-    static func isLean(_ node: Node, isMeasured: Bool = false) -> Bool {
+    static func isLean(_ node: Node, isNative: Bool = false) -> Bool {
         node.kind == .element && leanTags.contains(node.name) && node.attributes["alignment"] == nil
-            && node.modifiers.subtracting(isMeasured ? [.traits, .measured] : .traits).isSubset(of: leanModifiers)
+            && node.modifiers.subtracting(isNative ? nativeModifiers : .traits).isSubset(of: leanModifiers)
     }
 
     static func spec(of node: Node, stretches: Bool) -> FlexSpec {
@@ -180,23 +205,27 @@ private struct NativeItems: View {
 
     var body: some View {
         ForEach(node.renderedChildren(isRemoved: containers.isRemoved)) { child in
-            NodeView(node: child, isLean: LoweredStack.isLean(child, isMeasured: true))
+            NodeView(node: child, isLean: LoweredStack.isLean(child, isNative: true))
         }
     }
 }
 
 private struct NativeRowItems: View {
     let node: Node
+    let isFlex: Bool
     @Environment(\.queryContainers) private var containers
 
     var body: some View {
         ForEach(node.renderedChildren(isRemoved: containers.isRemoved)) { child in
-            if LoweredStack.isCheckboxLabel(child) {
+            if LoweredStack.isFixed(child) {
                 NodeView(node: child).fixedSize(horizontal: true, vertical: false)
-            } else if NodeShape.isGrowingGap(child) {
-                NodeView(node: child).layoutPriority(-1)
+            } else if !NodeShape.isGrowingGap(child) {
+                NodeView(node: child, isLean: LoweredStack.isLean(child, isNative: true))
+            } else if isFlex {
+                NodeView(node: child, isBoxItem: true)
+                    .layoutValue(key: FlexSpecKey.self, value: LoweredStack.spec(of: child, stretches: false))
             } else {
-                NodeView(node: child, isLean: LoweredStack.isLean(child, isMeasured: true))
+                NodeView(node: child).layoutPriority(-1)
             }
         }
     }

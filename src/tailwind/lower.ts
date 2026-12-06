@@ -701,15 +701,19 @@ function isFull(layout: Layout): boolean {
   return unit === PERCENT && value === 1;
 }
 
-function isCheckboxLabel(element: AST.RegularElement): boolean {
-  if (element.name !== "label" || element.attributes.length > 0) return false;
-  const [input, ...rest] = element.fragment.nodes.filter(
+function onlyElement(element: AST.RegularElement): TemplateNode | undefined {
+  const [only, ...rest] = element.fragment.nodes.filter(
     (node) =>
       node.type !== "Comment" &&
       !(node.type === "Text" && node.data.trim() === ""),
   );
+  return rest.length > 0 ? undefined : only;
+}
+
+function isCheckboxLabel(element: AST.RegularElement): boolean {
+  if (element.name !== "label" || element.attributes.length > 0) return false;
+  const input = onlyElement(element);
   if (
-    rest.length > 0 ||
     input?.type !== "RegularElement" ||
     input.name !== "input" ||
     input.fragment.nodes.length > 0
@@ -726,54 +730,87 @@ function isCheckboxLabel(element: AST.RegularElement): boolean {
   return isCheckbox;
 }
 
-type NativeRow = { element: AST.RegularElement; isFilling: boolean };
+function isIconButton(table: ClassTable, element: AST.RegularElement): boolean {
+  if (element.name !== "button") return false;
+  for (const attribute of element.attributes)
+    if (
+      attribute.type === "SpreadAttribute" ||
+      attribute.type === "ClassDirective" ||
+      attribute.type === "StyleDirective" ||
+      (attribute.type === "Attribute" &&
+        (attribute.name === "class" ||
+          attribute.name === "style" ||
+          FRAMING_ATTRIBUTES.has(attribute.name)))
+    )
+      return false;
+  const icon = onlyElement(element);
+  return (
+    icon?.type === "RegularElement" &&
+    icon.fragment.nodes.length === 0 &&
+    leafKind(table, icon) === "icon"
+  );
+}
+
+function spacerGrowth(layout: Layout): number {
+  return (layout.get(BASIS)?.[1] ?? 0) === 0 ? (layout.get(GROW)?.[0] ?? 0) : 0;
+}
 
 function isNativeStack(
   table: ClassTable,
   layout: Layout,
   stack: Stack,
-  element: AST.RegularElement,
   flow: Array<AST.RegularElement>,
   isNativeChild: NativeChild,
 ): boolean {
-  const row = stack.tag === ROW ? { element, isFilling: isFull(layout) } : null;
+  const isRow = stack.tag === ROW;
+  const isFilling = isRow && isFull(layout);
   if (
     stack.items !== "fit" ||
     stack.justify != null ||
-    (row?.isFilling !== true && unitOf(layout, WIDTH) !== FIT_CONTENT)
+    (!isFilling && unitOf(layout, WIDTH) !== FIT_CONTENT)
   )
     return false;
-  let flexible = 0;
-  let spacers = 0;
+  const growths = new Set<number>();
   for (const child of flow) {
-    const role = nativeRole(table, child, row, isNativeChild);
-    if (role == null) return false;
-    if (role === "spacer") spacers += 1;
-    else if (role === "flexible") flexible += 1;
+    const role = nativeRole(table, child, isRow, isNativeChild);
+    if (role == null || (typeof role === "number" && !isFilling)) return false;
+    if (typeof role === "number") growths.add(role);
   }
-  return row == null || (flexible <= 1 && spacers === (row.isFilling ? 1 : 0));
+  return growths.size <= 1;
 }
 
 function nativeRole(
   table: ClassTable,
   child: AST.RegularElement,
-  row: NativeRow | null,
+  isRow: boolean,
   isNativeChild: NativeChild,
-): "spacer" | "fixed" | "flexible" | null {
+): number | "fixed" | "flexible" | null {
   const layout = childLayout(table, child);
-  if (
-    typeof layout !== "string" &&
-    row?.isFilling === true &&
-    isSpacer(child, layout) &&
-    row.element.fragment.nodes.includes(child)
-  )
-    return "spacer";
-  if (row != null && isCheckboxLabel(child)) return "fixed";
+  if (isRow && typeof layout !== "string" && isSpacer(child, layout)) {
+    const growth = spacerGrowth(layout);
+    return growth > 0 ? growth : null;
+  }
+  if (isRow && (isCheckboxLabel(child) || isIconButton(table, child)))
+    return "fixed";
   const kind = leafKind(table, child);
   if (kind === "icon") return "fixed";
   if (kind === "text" || (boxes.has(child.name) && isNativeChild(child)))
     return "flexible";
   return null;
+}
+
+function canFillWithoutWidth(
+  table: ClassTable,
+  element: AST.RegularElement,
+  stack: Stack,
+): boolean {
+  if (stack.items !== "native") return true;
+  for (const node of element.fragment.nodes) {
+    if (node.type !== "RegularElement") continue;
+    const layout = childLayout(table, node);
+    if (typeof layout !== "string" && isSpacer(node, layout)) return true;
+  }
+  return false;
 }
 
 function stackOf(
@@ -804,7 +841,7 @@ function stackOf(
     if (refusal != null) return refusal;
   }
   return layers.length === 0 &&
-    isNativeStack(table, container.layout, stack, element, flow, isNativeChild)
+    isNativeStack(table, container.layout, stack, flow, isNativeChild)
     ? { ...stack, items: "native" }
     : stack;
 }
@@ -854,7 +891,7 @@ function keptClasses(
   table: ClassTable,
   classes: string,
   isNative: boolean,
-  isListed: boolean,
+  canDropFullWidth: boolean,
 ): string | null {
   const kept: Array<string> = [];
   for (const token of classes.split(/\s+/)) {
@@ -870,7 +907,7 @@ function keptClasses(
         isOnly(POSITION, RELATIVE) ||
         (isNative && isOnly(WIDTH, FIT_CONTENT)));
     const isFilling =
-      isListed &&
+      canDropFullWidth &&
       single.layout.size === 1 &&
       isFull(single.layout) &&
       keys.every((key) => FULL_WIDTH_ATTRIBUTES.has(key));
@@ -957,7 +994,7 @@ function loweringOf(
     table,
     classes,
     isNested && stack.items === "native",
-    isListed,
+    isListed && canFillWithoutWidth(table, element, stack),
   );
   return kept == null
     ? "classes that mix container and box styles"

@@ -7111,7 +7111,7 @@
        ],
        "spacing": 8,
        "alignment": "top",
-       "boxitems": "fit"
+       "boxitems": "native"
       },
       "children": [
        {
@@ -7141,7 +7141,7 @@
        ],
        "spacing": 8,
        "alignment": "center",
-       "boxitems": "fit"
+       "boxitems": "native"
       },
       "children": [
        {
@@ -9421,6 +9421,1086 @@
      73,
      0,
      0
+    ]
+   }
+  },
+  {
+   "name": "native full rows shrink several texts around a spacer by their widths",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": true,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 5,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 6,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "top",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 7,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "aa bbb c dddd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 10,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 12,
+       "alignment": "bottom",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 11,
+        "tag": "p",
+        "text": "aa bbb",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 12,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 13,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 14,
+        "tag": "p",
+        "text": "c dd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 15,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 4,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 16,
+        "tag": "p",
+        "text": "aaaaaaaaaaaaaaaaaaaa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 17,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 18,
+        "tag": "p",
+        "text": "bbb cc",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     146
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     36,
+     13,
+     118,
+     0
+    ],
+    "5": [
+     162,
+     8,
+     30,
+     10
+    ],
+    "6": [
+     8,
+     18,
+     184,
+     30
+    ],
+    "7": [
+     8,
+     18,
+     114.73,
+     30
+    ],
+    "8": [
+     130.73,
+     18,
+     0,
+     0
+    ],
+    "9": [
+     138.73,
+     18,
+     53.27,
+     30
+    ],
+    "10": [
+     8,
+     48,
+     184,
+     70
+    ],
+    "11": [
+     8,
+     98,
+     30,
+     20
+    ],
+    "12": [
+     50,
+     118,
+     0,
+     0
+    ],
+    "13": [
+     62,
+     48,
+     98,
+     70
+    ],
+    "14": [
+     172,
+     98,
+     20,
+     20
+    ],
+    "15": [
+     8,
+     118,
+     184,
+     20
+    ],
+    "16": [
+     8,
+     123,
+     200,
+     10
+    ],
+    "17": [
+     212,
+     128,
+     0,
+     0
+    ],
+    "18": [
+     216,
+     118,
+     30,
+     20
+    ]
+   }
+  },
+  {
+   "name": "native full rows without a spacer start at the leading edge",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": true,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 4,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 5,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 6,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 7,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "top",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 8,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "aa bbb c dddd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     66
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     8,
+     18,
+     184,
+     10
+    ],
+    "5": [
+     8,
+     18,
+     20,
+     10
+    ],
+    "6": [
+     36,
+     18,
+     30,
+     10
+    ],
+    "7": [
+     8,
+     28,
+     184,
+     30
+    ],
+    "8": [
+     8,
+     28,
+     120.19,
+     30
+    ],
+    "9": [
+     136.19,
+     28,
+     55.81,
+     30
+    ]
+   }
+  },
+  {
+   "name": "native full rows split their space between equal spacers",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": true,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 5,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 6,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 7,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 10,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 11,
+        "tag": "p",
+        "text": "c",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 12,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 13,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 14,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 15,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1
+         ]
+        },
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     76
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     13,
+     74,
+     0
+    ],
+    "4": [
+     90,
+     8,
+     20,
+     10
+    ],
+    "5": [
+     118,
+     13,
+     74,
+     0
+    ],
+    "6": [
+     8,
+     18,
+     184,
+     10
+    ],
+    "7": [
+     8,
+     18,
+     20,
+     10
+    ],
+    "8": [
+     36,
+     23,
+     46,
+     0
+    ],
+    "9": [
+     90,
+     18,
+     30,
+     10
+    ],
+    "10": [
+     128,
+     23,
+     46,
+     0
+    ],
+    "11": [
+     182,
+     18,
+     10,
+     10
+    ],
+    "12": [
+     8,
+     28,
+     184,
+     40
+    ],
+    "13": [
+     8,
+     48,
+     0,
+     0
+    ],
+    "14": [
+     16,
+     28,
+     168,
+     40
+    ],
+    "15": [
+     192,
+     48,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "native full rows lay out right to left",
+   "category": "lowered",
+   "width": 200,
+   "isRightToLeft": true,
+   "isLowered": true,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 5,
+      "tag": "sn:row",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        19,
+        2,
+        1
+       ],
+       "spacing": 8,
+       "alignment": "center",
+       "boxitems": "native"
+      },
+      "children": [
+       {
+        "id": 6,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 7,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     46
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     172,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     134,
+     8,
+     30,
+     10
+    ],
+    "5": [
+     8,
+     18,
+     184,
+     20
+    ],
+    "6": [
+     172,
+     23,
+     20,
+     10
+    ],
+    "7": [
+     164,
+     28,
+     0,
+     0
+    ],
+    "8": [
+     8,
+     18,
+     148,
+     20
+    ]
+   }
+  },
+  {
+   "name": "a native full row at the root shrinks two texts around its spacer",
+   "category": "lowered",
+   "width": 160,
+   "isLowered": true,
+   "root": {
+    "id": 1,
+    "tag": "sn:row",
+    "attributes": {
+     "width": "infinity",
+     "boxsizing": "border-box",
+     "boxstyle": [
+      19,
+      2,
+      1
+     ],
+     "spacing": 8,
+     "alignment": "center",
+     "boxitems": "native"
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "p",
+      "text": "aa bbb c dddd ee fff gggg hh",
+      "attributes": {},
+      "children": []
+     },
+     {
+      "id": 3,
+      "tag": "div",
+      "attributes": {
+       "grow": true,
+       "boxstyle": [
+        14,
+        1,
+        15,
+        1,
+        16,
+        2,
+        0
+       ]
+      },
+      "children": []
+     },
+     {
+      "id": 4,
+      "tag": "p",
+      "text": "aa bbb c",
+      "attributes": {},
+      "children": []
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     160,
+     30
+    ],
+    "2": [
+     0,
+     0,
+     112,
+     30
+    ],
+    "3": [
+     120,
+     15,
+     0,
+     0
+    ],
+    "4": [
+     128,
+     0,
+     32,
+     30
     ]
    }
   },
@@ -19330,6 +20410,1177 @@
      73,
      0,
      0
+    ]
+   }
+  },
+  {
+   "name": "native full rows shrink several texts around a spacer by their widths on the flexbox engine",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": false,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 5,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 6,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        3,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 7,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "aa bbb c dddd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 10,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        4,
+        19,
+        2,
+        1,
+        41,
+        1,
+        12,
+        42,
+        1,
+        12
+       ]
+      },
+      "children": [
+       {
+        "id": 11,
+        "tag": "p",
+        "text": "aa bbb",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 12,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 13,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 14,
+        "tag": "p",
+        "text": "c dd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 15,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        4,
+        42,
+        1,
+        4
+       ]
+      },
+      "children": [
+       {
+        "id": 16,
+        "tag": "p",
+        "text": "aaaaaaaaaaaaaaaaaaaa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 17,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 18,
+        "tag": "p",
+        "text": "bbb cc",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     146
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     36,
+     13,
+     118,
+     0
+    ],
+    "5": [
+     162,
+     8,
+     30,
+     10
+    ],
+    "6": [
+     8,
+     18,
+     184,
+     30
+    ],
+    "7": [
+     8,
+     18,
+     114.73,
+     30
+    ],
+    "8": [
+     130.73,
+     18,
+     0,
+     0
+    ],
+    "9": [
+     138.73,
+     18,
+     53.27,
+     30
+    ],
+    "10": [
+     8,
+     48,
+     184,
+     70
+    ],
+    "11": [
+     8,
+     98,
+     30,
+     20
+    ],
+    "12": [
+     50,
+     118,
+     0,
+     0
+    ],
+    "13": [
+     62,
+     48,
+     98,
+     70
+    ],
+    "14": [
+     172,
+     98,
+     20,
+     20
+    ],
+    "15": [
+     8,
+     118,
+     184,
+     20
+    ],
+    "16": [
+     8,
+     123,
+     200,
+     10
+    ],
+    "17": [
+     212,
+     128,
+     0,
+     0
+    ],
+    "18": [
+     216,
+     118,
+     30,
+     20
+    ]
+   }
+  },
+  {
+   "name": "native full rows without a spacer start at the leading edge on the flexbox engine",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": false,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 4,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 5,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 6,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 7,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        3,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 8,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "aa bbb c dddd",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     66
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     8,
+     18,
+     184,
+     10
+    ],
+    "5": [
+     8,
+     18,
+     20,
+     10
+    ],
+    "6": [
+     36,
+     18,
+     30,
+     10
+    ],
+    "7": [
+     8,
+     28,
+     184,
+     30
+    ],
+    "8": [
+     8,
+     28,
+     120.19,
+     30
+    ],
+    "9": [
+     136.19,
+     28,
+     55.81,
+     30
+    ]
+   }
+  },
+  {
+   "name": "native full rows split their space between equal spacers on the flexbox engine",
+   "category": "lowered",
+   "width": 200,
+   "isLowered": false,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 5,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 6,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 7,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 9,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 10,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 11,
+        "tag": "p",
+        "text": "c",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 12,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 13,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 14,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 15,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1
+         ]
+        },
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     76
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     8,
+     13,
+     74,
+     0
+    ],
+    "4": [
+     90,
+     8,
+     20,
+     10
+    ],
+    "5": [
+     118,
+     13,
+     74,
+     0
+    ],
+    "6": [
+     8,
+     18,
+     184,
+     10
+    ],
+    "7": [
+     8,
+     18,
+     20,
+     10
+    ],
+    "8": [
+     36,
+     23,
+     46,
+     0
+    ],
+    "9": [
+     90,
+     18,
+     30,
+     10
+    ],
+    "10": [
+     128,
+     23,
+     46,
+     0
+    ],
+    "11": [
+     182,
+     18,
+     10,
+     10
+    ],
+    "12": [
+     8,
+     28,
+     184,
+     40
+    ],
+    "13": [
+     8,
+     48,
+     0,
+     0
+    ],
+    "14": [
+     16,
+     28,
+     168,
+     40
+    ],
+    "15": [
+     192,
+     48,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "native full rows lay out right to left on the flexbox engine",
+   "category": "lowered",
+   "width": 200,
+   "isRightToLeft": true,
+   "isLowered": false,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "padding": {
+      "top": 8,
+      "leading": 8,
+      "bottom": 8,
+      "trailing": 8
+     },
+     "boxstyle": [
+      29,
+      1,
+      8,
+      30,
+      1,
+      8,
+      31,
+      1,
+      8,
+      32,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 3,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 4,
+        "tag": "p",
+        "text": "bbb",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     },
+     {
+      "id": 5,
+      "tag": "div",
+      "attributes": {
+       "width": "infinity",
+       "boxsizing": "border-box",
+       "boxstyle": [
+        1,
+        1,
+        10,
+        5,
+        19,
+        2,
+        1,
+        41,
+        1,
+        8,
+        42,
+        1,
+        8
+       ]
+      },
+      "children": [
+       {
+        "id": 6,
+        "tag": "p",
+        "text": "aa",
+        "attributes": {},
+        "children": []
+       },
+       {
+        "id": 7,
+        "tag": "div",
+        "attributes": {
+         "grow": true,
+         "boxstyle": [
+          14,
+          1,
+          15,
+          1,
+          16,
+          2,
+          0
+         ]
+        },
+        "children": []
+       },
+       {
+        "id": 8,
+        "tag": "p",
+        "text": "aa bbb c dddd ee fff gggg hh",
+        "attributes": {},
+        "children": []
+       }
+      ]
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     200,
+     46
+    ],
+    "2": [
+     8,
+     8,
+     184,
+     10
+    ],
+    "3": [
+     172,
+     8,
+     20,
+     10
+    ],
+    "4": [
+     134,
+     8,
+     30,
+     10
+    ],
+    "5": [
+     8,
+     18,
+     184,
+     20
+    ],
+    "6": [
+     172,
+     23,
+     20,
+     10
+    ],
+    "7": [
+     164,
+     28,
+     0,
+     0
+    ],
+    "8": [
+     8,
+     18,
+     148,
+     20
+    ]
+   }
+  },
+  {
+   "name": "a native full row at the root shrinks two texts around its spacer on the flexbox engine",
+   "category": "lowered",
+   "width": 160,
+   "isLowered": false,
+   "root": {
+    "id": 1,
+    "tag": "div",
+    "attributes": {
+     "width": "infinity",
+     "boxsizing": "border-box",
+     "boxstyle": [
+      1,
+      1,
+      10,
+      5,
+      19,
+      2,
+      1,
+      41,
+      1,
+      8,
+      42,
+      1,
+      8
+     ]
+    },
+    "children": [
+     {
+      "id": 2,
+      "tag": "p",
+      "text": "aa bbb c dddd ee fff gggg hh",
+      "attributes": {},
+      "children": []
+     },
+     {
+      "id": 3,
+      "tag": "div",
+      "attributes": {
+       "grow": true,
+       "boxstyle": [
+        14,
+        1,
+        15,
+        1,
+        16,
+        2,
+        0
+       ]
+      },
+      "children": []
+     },
+     {
+      "id": 4,
+      "tag": "p",
+      "text": "aa bbb c",
+      "attributes": {},
+      "children": []
+     }
+    ]
+   },
+   "frames": {
+    "1": [
+     0,
+     0,
+     160,
+     30
+    ],
+    "2": [
+     0,
+     0,
+     112,
+     30
+    ],
+    "3": [
+     120,
+     15,
+     0,
+     0
+    ],
+    "4": [
+     128,
+     0,
+     32,
+     30
     ]
    }
   },

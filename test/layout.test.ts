@@ -62,7 +62,7 @@ describe("lowering", async () => {
     ],
     [
       '<div class="flex items-center gap-2 w-fit"><p>a</p><p>b</p></div>',
-      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-fit"><p>a</p><p>b</p></sn:row>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-fit"><p>a</p><p>b</p></sn:row>',
     ],
     [
       '<div class="h-20 rounded-2xl bg-teal-500" ios:container-relative-frame={{ fraction: 0.8 }}></div>',
@@ -90,7 +90,7 @@ describe("lowering", async () => {
     ],
     [
       '<sn-section><div class="flex items-center gap-2 w-full p-1"><p>a</p><div class="flex-1"></div><p>b</p></div></sn-section>',
-      '<sn-section><sn:row spacing={8} alignment="center" boxitems="fit" class="p-1"><p>a</p><div class="flex-1"></div><p>b</p></sn:row></sn-section>',
+      '<sn-section><sn:row spacing={8} alignment="center" boxitems="native" class="p-1"><p>a</p><div class="flex-1"></div><p>b</p></sn:row></sn-section>',
     ],
     [
       '<div class="p-2"><div class="flex items-center gap-2 w-full"><sn-icon name="sf:star" /><p>a</p><div class="flex-1"></div><label><input type="checkbox" bind:checked={on} /></label></div></div>',
@@ -102,7 +102,59 @@ describe("lowering", async () => {
     ],
     [
       '<div class="flex items-center gap-2 w-full"><p>a</p>{#if on}<div class="flex-1"></div>{/if}</div>',
-      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p>{#if on}<div class="flex-1"></div>{/if}</sn:row>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>a</p>{#if on}<div class="flex-1"></div>{/if}</sn:row>',
+    ],
+    [
+      '<sn-list>{#each rows as row (row.id)}<div class="flex items-center gap-2 w-full"><p>{row.label}</p>{#if row.flagged}<div class="flex-1"></div>{/if}</div>{/each}</sn-list>',
+      '<sn-list>{#each rows as row (row.id)}<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>{row.label}</p>{#if row.flagged}<div class="flex-1"></div>{/if}</sn:row>{/each}</sn-list>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>{label}</p><div class="flex-1"></div><p color="secondary">{value}</p></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>{label}</p><div class="flex-1"></div><p color="secondary">{value}</p></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>Total</p><div class="flex-1"></div><p class="font-semibold" testid="total-price">$42.00</p></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>Total</p><div class="flex-1"></div><p class="font-semibold" testid="total-price">$42.00</p></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full p-4" ios:content-shape="rectangle" onclick={() => taps++}><p>Tap anywhere in this row</p><div class="flex-1"></div><p>{taps}</p></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-full p-4" ios:content-shape="rectangle" onclick={() => taps++}><p>Tap anywhere in this row</p><div class="flex-1"></div><p>{taps}</p></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-3 w-full px-4 py-3" radius={20} background="regularMaterial"><sn-icon name="sf:sparkles" font="title3" /><p font="headline">{title}</p><div class="flex-1"></div><button variant="plain" onclick={close}><sn-icon name="sf:xmark" font="footnote" /></button></div>',
+      '<sn:row spacing={12} alignment="center" boxitems="native" class="w-full px-4 py-3" radius={20} background="regularMaterial"><sn-icon name="sf:sparkles" font="title3" /><p font="headline">{title}</p><div class="flex-1"></div><button variant="plain" onclick={close}><sn-icon name="sf:xmark" font="footnote" /></button></sn:row>',
+    ],
+    [
+      '<sn-list><div class="flex items-center gap-2 w-full"><sn-icon name="sf:star" /><p>a</p></div></sn-list>',
+      '<sn-list><sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><sn-icon name="sf:star" /><p>a</p></sn:row></sn-list>',
+    ],
+    [
+      '<sn-list><div class="flex items-center gap-2 w-full"><p>a</p><p>b</p></div></sn-list>',
+      '<sn-list><sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><p>a</p><p>b</p></sn:row></sn-list>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><div class="flex-1"></div><p>a</p><p>b</p><div class="flex-1"></div></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-full"><div class="flex-1"></div><p>a</p><p>b</p><div class="flex-1"></div></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>a</p><div class="grow"></div><p>b</p><div class="grow-2"></div></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p><div class="grow"></div><p>b</p><div class="grow-2"></div></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>a</p><div class="grow basis-4"></div></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p><div class="grow basis-4"></div></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><button onclick={go}>Scroll</button><div class="flex-1"></div><p>{memory}</p></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><button onclick={go}>Scroll</button><div class="flex-1"></div><p>{memory}</p></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-full"><p>a</p><div class="flex-1"></div><button class="p-2"><sn-icon name="sf:xmark" /></button></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="fit" class="w-full"><p>a</p><div class="flex-1"></div><button class="p-2"><sn-icon name="sf:xmark" /></button></sn:row>',
+    ],
+    [
+      '<div class="flex items-center gap-2 w-fit"><sn-icon name="sf:star" /><p>a</p><button><sn-icon name="sf:xmark" /></button></div>',
+      '<sn:row spacing={8} alignment="center" boxitems="native" class="w-fit"><sn-icon name="sf:star" /><p>a</p><button><sn-icon name="sf:xmark" /></button></sn:row>',
     ],
     [
       '<div class="flex items-center gap-2 w-fit"><p>a</p><div class="flex-1"></div></div>',

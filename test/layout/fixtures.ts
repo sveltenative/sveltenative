@@ -831,6 +831,100 @@ const authored: Array<LayoutFixture> = [
     ]),
   },
   {
+    name: "native full rows shrink several texts around a spacer by their widths",
+    category: "lowered",
+    width: 200,
+    isLowered: true,
+    root: box("p-2", [
+      box("flex items-center gap-2 w-full", [
+        text("aa"),
+        box("flex-1"),
+        text("bbb"),
+      ]),
+      box("flex items-start gap-2 w-full", [
+        text(words),
+        box("flex-1"),
+        text("aa bbb c dddd"),
+      ]),
+      box("flex items-end gap-3 w-full", [
+        text("aa bbb"),
+        box("flex-1"),
+        text(`${words} ${words}`),
+        text("c dd"),
+      ]),
+      box("flex items-center gap-1 w-full", [
+        text("aaaaaaaaaaaaaaaaaaaa"),
+        box("flex-1"),
+        text("bbb cc"),
+      ]),
+    ]),
+  },
+  {
+    name: "native full rows without a spacer start at the leading edge",
+    category: "lowered",
+    width: 200,
+    isLowered: true,
+    root: box("p-2", [
+      box("flex items-center gap-2 w-full", [text("aa")]),
+      box("flex items-center gap-2 w-full", [text("aa"), text("bbb")]),
+      box("flex items-start gap-2 w-full", [
+        text(words),
+        text("aa bbb c dddd"),
+      ]),
+    ]),
+  },
+  {
+    name: "native full rows split their space between equal spacers",
+    category: "lowered",
+    width: 200,
+    isLowered: true,
+    root: box("p-2", [
+      box("flex items-center gap-2 w-full", [
+        box("flex-1"),
+        text("aa"),
+        box("flex-1"),
+      ]),
+      box("flex items-center gap-2 w-full", [
+        text("aa"),
+        box("flex-1"),
+        text("bbb"),
+        box("flex-1"),
+        text("c"),
+      ]),
+      box("flex items-center gap-2 w-full", [
+        box("grow"),
+        text(`${words} ${words}`),
+        box("grow"),
+      ]),
+    ]),
+  },
+  {
+    name: "native full rows lay out right to left",
+    category: "lowered",
+    width: 200,
+    isRightToLeft: true,
+    isLowered: true,
+    root: box("p-2", [
+      box("flex items-center gap-2 w-full", [text("aa"), text("bbb")]),
+      box("flex items-center gap-2 w-full", [
+        text("aa"),
+        box("flex-1"),
+        text(words),
+      ]),
+    ]),
+  },
+  {
+    name: "a native full row at the root shrinks two texts around its spacer",
+    category: "lowered",
+    width: 160,
+    isLowered: true,
+    root: box("flex items-center gap-2 w-full", [
+      text(words),
+      box("flex-1"),
+      text("aa bbb c"),
+    ]),
+  },
+  {
     name: "a native full row at the root wraps its text before its spacer",
     category: "lowered",
     width: 160,
