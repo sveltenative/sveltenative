@@ -40,8 +40,8 @@ class UITestCase: XCTestCase {
 
     func tab(_ title: String) {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
-            let bar = app.tabBars.buttons[title]
-            (bar.exists ? bar : app.buttons[title].firstMatch).tap()
+            let bar = host.tabBars.buttons[title]
+            (bar.exists ? bar : host.buttons[title].firstMatch).tap()
             return
         }
         let cell = app.cells.containing(.staticText, identifier: title).firstMatch
@@ -76,6 +76,10 @@ class UITestCase: XCTestCase {
         add(attachment)
     }
 
+    func dismissSheet(from element: HostElement) {
+        dismissSheet(from: element.xcui)
+    }
+
     func dismissSheet(from element: XCUIElement? = nil) {
         let start =
             element?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
@@ -85,9 +89,17 @@ class UITestCase: XCTestCase {
             withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    func scroll(to element: HostElement, attempts: Int = 8) {
+        scroll(to: element.xcui, attempts: attempts)
+    }
+
     func scroll(to element: XCUIElement, attempts: Int = 8) {
         for _ in 0..<attempts where !element.isHittable { app.swipeUp() }
         settle(element)
+    }
+
+    func scrollToMiddle(_ element: HostElement, attempts: Int = 8) {
+        scrollToMiddle(element.xcui, attempts: attempts)
     }
 
     func scrollToMiddle(_ element: XCUIElement, attempts: Int = 8) {
@@ -104,9 +116,17 @@ class UITestCase: XCTestCase {
         settle(element)
     }
 
+    func flip(_ toggle: HostElement) {
+        toggle.tap()
+    }
+
     func flip(_ toggle: XCUIElement) {
         settle(toggle)
         toggle.switches.firstMatch.tap()
+    }
+
+    func settle(_ element: HostElement, timeout: TimeInterval = 3) {
+        settle(element.xcui, timeout: timeout)
     }
 
     func settle(_ element: XCUIElement, timeout: TimeInterval = 3) {
@@ -131,6 +151,6 @@ class UITestCase: XCTestCase {
     }
 
     func cancelSearch() {
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Close"])).firstMatch.tap()
+        host.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Close"])).firstMatch.tap()
     }
 }

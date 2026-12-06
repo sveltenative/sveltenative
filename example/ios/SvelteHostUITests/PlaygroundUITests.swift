@@ -3,57 +3,57 @@ import XCTest
 final class PlaygroundUITests: UITestCase {
     func testCountsGreetsAndPresentsASheet() {
         tab("Playground")
-        waitFor(app.staticTexts["0"])
-        app.buttons["Increase"].tap()
-        app.buttons["Increase"].tap()
-        app.buttons["Decrease"].tap()
-        waitFor(app.staticTexts["1"])
-        XCTAssertEqual(app.progressIndicators.firstMatch.value as? String, "10%")
+        waitFor(host.staticTexts["0"])
+        host.buttons["Increase"].tap()
+        host.buttons["Increase"].tap()
+        host.buttons["Decrease"].tap()
+        waitFor(host.staticTexts["1"])
+        XCTAssertEqual(host.progressIndicators.firstMatch.value as? String, "10%")
         attachScreenshot("playground")
 
         let name = app.textFields["Your name"]
         name.tap()
         name.typeText("Ada")
-        waitFor(app.staticTexts["Hello, Ada!"])
-        waitFor(app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Keyboard: [1-9][0-9]* pt'")).firstMatch)
+        waitFor(host.staticTexts["Hello, Ada!"])
+        waitFor(host.staticTexts.matching(NSPredicate(format: "label MATCHES 'Keyboard: [1-9][0-9]* pt'")).firstMatch)
         name.typeText(" Lovelace, Countess")
-        waitFor(app.staticTexts["Hello, Ada Lovelace!"])
+        waitFor(host.staticTexts["Hello, Ada Lovelace!"])
         XCTAssertEqual(name.value as? String, "Ada Lovelace")
-        app.buttons["Done editing"].tap()
-        XCTAssertTrue(app.buttons["Done editing"].disappears(timeout: 5))
+        host.buttons["Done editing"].tap()
+        XCTAssertTrue(host.buttons["Done editing"].disappears(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.disappears(timeout: 5))
 
-        XCTAssertTrue(app.images["Verified"].exists)
-        app.buttons["Show a sheet"].tap()
-        waitFor(app.staticTexts["Hello from a sheet"])
-        XCTAssertTrue(app.staticTexts["The counter is at 1."].exists)
-        XCTAssertTrue(app.staticTexts["Rendered by Svelte as native SwiftUI."].exists)
-        app.buttons["Celebrate"].tap()
-        waitFor(app.images["Party popper"])
-        app.buttons["Calm down"].tap()
-        XCTAssertTrue(app.images["Party popper"].disappears(timeout: 5))
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["Hello from a sheet"].disappears(timeout: 5))
+        XCTAssertTrue(host.images["Verified"].exists)
+        host.buttons["Show a sheet"].tap()
+        waitFor(host.staticTexts["Hello from a sheet"])
+        XCTAssertTrue(host.staticTexts["The counter is at 1."].exists)
+        XCTAssertTrue(host.staticTexts["Rendered by Svelte as native SwiftUI."].exists)
+        host.buttons["Celebrate"].tap()
+        waitFor(host.images["Party popper"])
+        host.buttons["Calm down"].tap()
+        XCTAssertTrue(host.images["Party popper"].disappears(timeout: 5))
+        host.buttons["Done"].tap()
+        XCTAssertTrue(host.staticTexts["Hello from a sheet"].disappears(timeout: 5))
     }
 
     func testExpandsLayouts() {
         tab("Playground")
         app.swipeUp()
-        let layouts = app.buttons["Layouts"]
+        let layouts = host.buttons["Layouts"]
         waitFor(layouts)
-        XCTAssertFalse(app.staticTexts["div lazy"].exists)
+        XCTAssertFalse(host.staticTexts["div lazy"].exists)
         layouts.tap()
-        waitFor(app.staticTexts["div lazy"])
-        for number in 1...10 { XCTAssertTrue(app.staticTexts["\(number)"].exists, "swatch \(number)") }
-        let eager = app.staticTexts["column"].frame
-        let lazy = app.staticTexts["div lazy"].frame
+        waitFor(host.staticTexts["div lazy"])
+        for number in 1...10 { XCTAssertTrue(host.staticTexts["\(number)"].exists, "swatch \(number)") }
+        let eager = host.staticTexts["column"].xcui.frame
+        let lazy = host.staticTexts["div lazy"].xcui.frame
         XCTAssertEqual(eager.midY, lazy.midY, accuracy: 1)
         XCTAssertLessThan(eager.maxX, lazy.minX)
 
-        let ratio = app.staticTexts["ratio"]
+        let ratio = host.staticTexts["ratio"]
         scroll(to: ratio)
-        let scaled = app.staticTexts["Scaled"].frame
-        XCTAssertLessThan(app.staticTexts["Raised"].frame.midY, scaled.midY - 3)
+        let scaled = host.staticTexts["Scaled"].xcui.frame
+        XCTAssertLessThan(host.staticTexts["Raised"].xcui.frame.midY, scaled.midY - 3)
         let size = ratio.label.split(separator: " ").compactMap { Double($0) }
         XCTAssertEqual(size.count, 2, ratio.label)
         if size.count == 2 {
@@ -61,19 +61,19 @@ final class PlaygroundUITests: UITestCase {
             XCTAssertGreaterThan(size[0], scaled.width * 3)
         }
 
-        let caption = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Scrolled'")).firstMatch
+        let caption = host.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Scrolled'")).firstMatch
         scroll(to: caption)
         XCTAssertTrue(caption.label.hasPrefix("Scrolled 0 pt across a "))
         XCTAssertFalse(caption.label.hasSuffix(" 0 pt carousel"))
-        app.staticTexts["Card 2"].swipeLeft()
+        host.staticTexts["Card 2"].xcui.swipeLeft()
         let scrolled = NSPredicate(format: "NOT (label BEGINSWITH 'Scrolled 0 pt')")
-        expectation(for: scrolled, evaluatedWith: caption)
+        expectation(for: scrolled, evaluatedWith: caption.xcui)
         waitForExpectations(timeout: 5)
 
-        let groupBox = app.staticTexts["Content inside a GroupBox."]
+        let groupBox = host.staticTexts["Content inside a GroupBox."]
         scroll(to: groupBox)
-        let long = app.staticTexts["This whole sentence shows when it fits on one line."]
-        let short = app.staticTexts["A shorter fallback"]
+        let long = host.staticTexts["This whole sentence shows when it fits on one line."]
+        let short = host.staticTexts["A shorter fallback"]
         XCTAssertNotEqual(long.exists, short.exists)
         attachScreenshot("layouts")
     }
@@ -81,41 +81,41 @@ final class PlaygroundUITests: UITestCase {
     func testShowsImagesSymbolsAndLinks() {
         tab("Playground")
         app.swipeUp()
-        let content = app.buttons["Content"]
+        let content = host.buttons["Content"]
         waitFor(content)
         content.tap()
-        waitFor(app.images["Svelte Native logo"])
+        waitFor(host.images["Svelte Native logo"])
         app.swipeUp()
-        XCTAssertTrue(app.images["Wi-Fi at half strength"].exists)
-        XCTAssertTrue(app.images["Bell"].exists)
-        app.buttons["Ring the bell"].tap()
-        XCTAssertTrue(app.staticTexts["Inbox"].exists)
-        XCTAssertTrue(app.links["Svelte docs"].exists)
-        XCTAssertTrue(app.buttons["Share this project"].exists)
+        XCTAssertTrue(host.images["Wi-Fi at half strength"].exists)
+        XCTAssertTrue(host.images["Bell"].exists)
+        host.buttons["Ring the bell"].tap()
+        XCTAssertTrue(host.staticTexts["Inbox"].exists)
+        XCTAssertTrue(host.links["Svelte docs"].exists)
+        XCTAssertTrue(host.buttons["Share this project"].exists)
         app.swipeUp()
         attachScreenshot("content")
-        let caption = app.staticTexts["The image didn't load, so its failure view is showing."]
+        let caption = host.staticTexts["The image didn't load, so its failure view is showing."]
         XCTAssertTrue(caption.appears(timeout: 15), "the failure caption never appeared")
-        XCTAssertTrue(app.images["Missing avatar"].exists)
+        XCTAssertTrue(host.images["Missing avatar"].exists)
     }
 
     func testEditsInputs() {
         tab("Playground")
-        let inputs = app.buttons["Inputs"]
-        for _ in 0..<6 where !inputs.isHittable { app.swipeUp() }
+        let inputs = host.buttons["Inputs"]
+        for _ in 0..<6 where !inputs.xcui.isHittable { app.swipeUp() }
         inputs.tap()
-        let repeatButton = app.buttons["Hold to repeat"]
-        for _ in 0..<6 where !repeatButton.isHittable { app.swipeUp() }
-        XCTAssertTrue(app.buttons["Glass"].exists)
-        XCTAssertTrue(app.buttons["Prominent glass"].exists)
-        repeatButton.press(forDuration: 2)
+        let repeatButton = host.buttons["Hold to repeat"]
+        for _ in 0..<6 where !repeatButton.xcui.isHittable { app.swipeUp() }
+        XCTAssertTrue(host.buttons["Glass"].exists)
+        XCTAssertTrue(host.buttons["Prominent glass"].exists)
+        repeatButton.xcui.press(forDuration: 2)
         attachScreenshot("buttons")
-        let repeats = app.staticTexts["repeats"].label
+        let repeats = host.staticTexts["repeats"].label
         let count = Int(repeats.split(separator: " ")[1]) ?? 0
         XCTAssertGreaterThan(count, 2, repeats)
-        let favorite = app.switches["favorite"]
+        let favorite = host.switches["favorite"]
         XCTAssertEqual(favorite.value as? String, "0")
-        favorite.staticTexts["Favorite"].tap()
+        favorite.xcui.staticTexts["Favorite"].tap()
         XCTAssertEqual(favorite.value as? String, "1")
         XCTAssertTrue(app.images["star.fill"].exists)
         let email = app.textFields["email"]
@@ -130,37 +130,37 @@ final class PlaygroundUITests: UITestCase {
         let price = app.textFields["price"]
         price.tap()
         price.typeText("12.5\n")
-        XCTAssertTrue(app.staticTexts["Price: 12.5"].appears(timeout: 3))
+        XCTAssertTrue(host.staticTexts["Price: 12.5"].appears(timeout: 3))
         for _ in 0..<3 where !app.textViews["journal"].isHittable { app.swipeUp() }
         let journal = app.textViews["journal"]
         journal.tap()
         journal.typeText("Hello")
-        XCTAssertTrue(app.staticTexts["5 characters"].appears(timeout: 3))
+        XCTAssertTrue(host.staticTexts["5 characters"].appears(timeout: 3))
         attachScreenshot("inputs")
     }
 
     func testPicksAndOpensMenus() {
         tab("Playground")
-        let section = app.buttons["Pickers and menus"]
+        let section = host.buttons["Pickers and menus"]
         scroll(to: section)
         section.tap()
-        let toppings = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Toppings'")).firstMatch
+        let toppings = host.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Toppings'")).firstMatch
         scroll(to: toppings, attempts: 3)
         toppings.tap()
-        let olives = app.buttons["Olives"]
+        let olives = host.buttons["Olives"]
         waitFor(olives)
-        XCTAssertTrue(app.buttons["Cheese"].isSelected)
+        XCTAssertTrue(host.buttons["Cheese"].isSelected)
         XCTAssertFalse(olives.isSelected)
         olives.tap()
         XCTAssertTrue(olives.isSelected)
         attachScreenshot("multiple selection")
-        app.navigationBars.buttons.firstMatch.tap()
+        host.navigationBars.buttons.firstMatch.tap()
         waitFor(app.staticTexts["Cheese and Olives"])
 
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sides'")).firstMatch.tap()
-        waitFor(app.buttons["Salad"])
-        app.buttons["Salad"].tap()
-        app.buttons["Soup"].tap()
+        host.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sides'")).firstMatch.tap()
+        waitFor(host.buttons["Salad"])
+        host.buttons["Salad"].tap()
+        host.buttons["Soup"].tap()
         attachScreenshot("menu selection")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
         waitFor(app.staticTexts["Salad and Soup"])
@@ -169,87 +169,87 @@ final class PlaygroundUITests: UITestCase {
         scroll(to: actions, attempts: 3)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '1.0.0'")).firstMatch.exists)
         actions.tap()
-        waitFor(app.buttons["Copy"])
+        waitFor(host.buttons["Copy"])
         attachScreenshot("menu")
-        app.buttons["Copy"].tap()
-        waitFor(app.staticTexts["Last action: Copy"])
+        host.buttons["Copy"].tap()
+        waitFor(host.staticTexts["Last action: Copy"])
         actions.tap()
-        app.buttons["Share"].tap()
-        waitFor(app.buttons["Mail"])
-        app.buttons["Mail"].tap()
-        waitFor(app.staticTexts["Last action: Mail"])
+        host.buttons["Share"].tap()
+        waitFor(host.buttons["Mail"])
+        host.buttons["Mail"].tap()
+        waitFor(host.staticTexts["Last action: Mail"])
 
         let add = app.buttons["Add"]
         add.tap()
-        waitFor(app.staticTexts["Last action: Add"])
+        waitFor(host.staticTexts["Last action: Add"])
         add.press(forDuration: 1)
-        waitFor(app.buttons["Photo"])
-        app.buttons["Photo"].tap()
-        waitFor(app.staticTexts["Last action: Photo"])
+        waitFor(host.buttons["Photo"])
+        host.buttons["Photo"].tap()
+        waitFor(host.staticTexts["Last action: Photo"])
 
         let day = app.buttons.matching(NSPredicate(format: "label CONTAINS ' 15'")).firstMatch
         scroll(to: day, attempts: 4)
         day.tap()
         XCTAssertTrue(day.isSelected)
-        let browse = app.buttons["Browse items"]
+        let browse = host.buttons["Browse items"]
         scroll(to: browse, attempts: 4)
-        XCTAssertEqual(app.staticTexts["delivery-days"].label, "1 day picked")
-        XCTAssertTrue(app.staticTexts["No favorites"].exists)
+        XCTAssertEqual(host.staticTexts["delivery-days"].label, "1 day picked")
+        XCTAssertTrue(host.staticTexts["No favorites"].exists)
         attachScreenshot("pickers and menus")
     }
 
     func testShowsEveryPresentation() {
         tab("Playground")
-        let section = app.buttons["Presentations"]
+        let section = host.buttons["Presentations"]
         scroll(to: section)
         section.tap()
-        let coverButton = app.buttons["Show a full-screen cover"]
-        scroll(to: app.buttons["Show a short sheet"], attempts: 3)
+        let coverButton = host.buttons["Show a full-screen cover"]
+        scroll(to: host.buttons["Show a short sheet"], attempts: 3)
 
         coverButton.tap()
-        let coverTitle = app.staticTexts["A full-screen cover"]
+        let coverTitle = host.staticTexts["A full-screen cover"]
         waitFor(coverTitle)
-        coverTitle.swipeDown()
+        coverTitle.xcui.swipeDown()
         XCTAssertTrue(coverTitle.exists, "a swipe closed the full-screen cover")
         attachScreenshot("full-screen cover")
-        app.buttons["Close"].tap()
+        host.buttons["Close"].tap()
         XCTAssertTrue(coverTitle.disappears(timeout: 5))
 
-        app.buttons["Show a popover"].tap()
-        let popoverText = app.staticTexts["Popovers point at the button that opened them."]
+        host.buttons["Show a popover"].tap()
+        let popoverText = host.staticTexts["Popovers point at the button that opened them."]
         waitFor(popoverText)
         attachScreenshot("popover")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         XCTAssertTrue(popoverText.disappears(timeout: 5))
-        app.buttons["Show a popover"].tap()
+        host.buttons["Show a popover"].tap()
         waitFor(popoverText)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         XCTAssertTrue(popoverText.disappears(timeout: 5))
 
-        app.buttons["Show the inspector"].tap()
-        let inspectorText = app.staticTexts["On iPad, this opens as a column beside the content."]
+        host.buttons["Show the inspector"].tap()
+        let inspectorText = host.staticTexts["On iPad, this opens as a column beside the content."]
         waitFor(inspectorText)
         attachScreenshot("inspector")
         if UIDevice.current.userInterfaceIdiom == .pad {
-            app.buttons["Hide the inspector"].tap()
+            host.buttons["Hide the inspector"].tap()
         } else {
             dismissSheet()
         }
         XCTAssertTrue(inspectorText.disappears(timeout: 5))
 
-        app.buttons["Delete all photos"].tap()
+        host.buttons["Delete all photos"].tap()
         let delete = app.buttons["Delete"]
         waitFor(delete)
         attachScreenshot("confirmation dialog")
         delete.tap()
-        waitFor(app.staticTexts["Photos deleted"])
+        waitFor(host.staticTexts["Photos deleted"])
 
-        app.buttons["Show a short sheet"].tap()
-        let sheetText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drag the handle'")).firstMatch
+        host.buttons["Show a short sheet"].tap()
+        let sheetText = host.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drag the handle'")).firstMatch
         waitFor(sheetText)
         XCTAssertTrue(sheetText.label.hasSuffix("You can still use the list behind it."), sheetText.label)
         attachScreenshot("short sheet")
-        XCTAssertTrue(app.buttons["Show a full-screen cover"].isHittable, "the list behind the short sheet isn't usable")
+        XCTAssertTrue(host.buttons["Show a full-screen cover"].xcui.isHittable, "the list behind the short sheet isn't usable")
         dismissSheet(from: sheetText)
         XCTAssertTrue(sheetText.disappears(timeout: 5))
     }

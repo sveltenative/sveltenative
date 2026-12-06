@@ -3,12 +3,12 @@ import XCTest
 final class FocusUITests: UITestCase {
     func testMovesFocusBetweenFieldsByValue() {
         launch(["-resetStorage", "-catalog", "focus"])
-        let result = app.staticTexts["focus-result"]
+        let result = host.staticTexts["focus-result"]
         let email = app.textFields["email-field"]
         let password = app.secureTextFields["password-field"]
         waitFor(email)
         XCTAssertEqual(result.label, "Focused: none")
-        app.buttons["Edit email"].tap()
+        host.buttons["Edit email"].tap()
         XCTAssertTrue(result.waitForLabel("Focused: email"), "Setting focus didn't report email: \(result.label).")
         XCTAssertTrue(email.waitForFocus(), "Setting focus to email didn't focus the email field.")
         app.typeText("ada@example.com\n")
@@ -24,7 +24,7 @@ final class FocusUITests: UITestCase {
 
     func testReportsFocusChangesWithTheFieldsValue() {
         launch(["-resetStorage", "-catalog", "focus"])
-        let result = app.staticTexts["follow-result"]
+        let result = host.staticTexts["follow-result"]
         let filter = app.textFields["filter-field"]
         waitFor(filter)
         filter.tap()

@@ -50,7 +50,7 @@ enum HostAccessibility {
                         label: object.accessibilityLabel ?? "",
                         identifier: identifier,
                         value: object.accessibilityValue,
-                        frame: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init),
+                        frame: [frame.minX, frame.minY, frame.width, frame.height].map { $0.isFinite ? Double($0) : 0 },
                         traits: object.accessibilityTraits.rawValue,
                         parent: parent,
                         reachable: !isBlocked && window.bounds.contains(center)
@@ -129,10 +129,7 @@ enum HostAccessibility {
             hasher.combine(object.accessibilityValue)
             hasher.combine(object.accessibilityTraits.rawValue)
             let frame = object.accessibilityFrame
-            hasher.combine(Int(frame.minX))
-            hasher.combine(Int(frame.minY))
-            hasher.combine(Int(frame.width))
-            hasher.combine(Int(frame.height))
+            for edge in [frame.minX, frame.minY, frame.width, frame.height] { hasher.combine(edge.rounded()) }
             return
         }
         for child in children(of: object) { fingerprint(child, into: &hasher) }

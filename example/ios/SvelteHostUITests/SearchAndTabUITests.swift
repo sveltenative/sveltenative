@@ -3,32 +3,32 @@ import XCTest
 final class SearchAndTabUITests: UITestCase {
     func testWaitsForTypingToStopBeforeSearching() {
         launch(["-resetStorage", "-catalog", "sn-search"])
-        let count = app.staticTexts["search-count"]
+        let count = host.staticTexts["search-count"]
         waitFor(count)
         XCTAssertEqual(count.label, "Searches: 0")
         let search = app.searchFields["Fruits"]
-        if !search.waitForHittable(timeout: 2) { count.swipeDown() }
+        if !search.waitForHittable(timeout: 2) { count.xcui.swipeDown() }
         XCTAssertTrue(search.waitForHittable())
         search.tap()
         search.typeText("ap")
         XCTAssertEqual(count.label, "Searches: 0")
-        XCTAssertTrue(app.staticTexts["Searches: 1"].appears())
-        XCTAssertTrue(app.staticTexts["Apple"].exists)
-        XCTAssertFalse(app.staticTexts["Banana"].exists)
-        XCTAssertFalse(app.staticTexts["Searches: 2"].appears(timeout: 2))
+        XCTAssertTrue(host.staticTexts["Searches: 1"].appears())
+        XCTAssertTrue(host.staticTexts["Apple"].exists)
+        XCTAssertFalse(host.staticTexts["Banana"].exists)
+        XCTAssertFalse(host.staticTexts["Searches: 2"].appears(timeout: 2))
     }
 
     func testKeepsTheSelectedTabWhenATabIsInsertedBeforeIt() {
         launch(["-resetStorage", "-catalog", "sn-tab"])
-        let archive = app.tabBars.buttons["Archive"].exists ? app.tabBars.buttons["Archive"] : app.buttons["Archive"].firstMatch
+        let archive = host.tabBars.buttons["Archive"].exists ? host.tabBars.buttons["Archive"] : host.buttons["Archive"].firstMatch
         waitFor(archive)
         archive.tap()
-        let add = app.buttons["Add a Drafts tab"]
+        let add = host.buttons["Add a Drafts tab"]
         waitFor(add)
         add.tap()
         XCTAssertTrue(add.disappears())
-        XCTAssertTrue(app.staticTexts["Nothing archived"].exists)
-        XCTAssertFalse(app.buttons["Mark all as read"].exists)
-        XCTAssertTrue(app.buttons["Drafts"].firstMatch.exists)
+        XCTAssertTrue(host.staticTexts["Nothing archived"].exists)
+        XCTAssertFalse(host.buttons["Mark all as read"].exists)
+        XCTAssertTrue(host.buttons["Drafts"].firstMatch.exists)
     }
 }

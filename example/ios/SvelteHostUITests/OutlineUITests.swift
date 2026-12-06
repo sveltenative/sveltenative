@@ -6,9 +6,9 @@ final class OutlineUITests: UITestCase {
         let status = host.staticTexts["outline-status"]
         waitFor(status)
         XCTAssertEqual(status.label, "Selected: nothing, recents shown")
-        XCTAssertFalse(host.staticTexts["Taxes"].exists)
+        XCTAssertFalse(app.staticTexts["Taxes"].exists)
         host.buttons["Documents"].firstMatch.tap()
-        waitFor(host.staticTexts["Taxes"])
+        waitFor(app.staticTexts["Taxes"])
         host.buttons["Taxes"].firstMatch.tap()
         waitFor(host.staticTexts["2026.pdf"])
         host.staticTexts["2026.pdf"].tap()

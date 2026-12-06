@@ -19,21 +19,21 @@ final class ScrollIntoViewUITests: UITestCase {
 
     private func addRows(in kind: String, with title: String) {
         tab("Playground")
-        let section = app.buttons["Navigation"]
+        let section = host.buttons["Navigation"]
         scroll(to: section)
         section.tap()
-        let open = app.buttons["Open a list that scrolls to new rows"]
+        let open = host.buttons["Open a list that scrolls to new rows"]
         scroll(to: open)
         open.tap()
-        waitFor(app.staticTexts["Row 1"])
-        app.buttons[kind].tap()
-        waitFor(app.staticTexts["Row 1"])
-        let target = app.staticTexts["scroll-target"]
+        waitFor(host.staticTexts["Row 1"])
+        host.buttons[kind].tap()
+        waitFor(host.staticTexts["Row 1"])
+        let target = host.staticTexts["scroll-target"]
         for round in 1...10 {
             let last = 30 + 20 * round
-            app.buttons[title].tap()
+            host.buttons[title].tap()
             XCTAssertTrue(target.waitForLabel("Scrolled to row \(last)"), "The page reported \(target.label).")
-            guard app.staticTexts["Row \(last)"].waitForHittable() else {
+            guard host.staticTexts["Row \(last)"].xcui.waitForHittable() else {
                 XCTFail("\(kind): scrollIntoView didn't reach Row \(last), which the same tap added, in round \(round).")
                 return
             }

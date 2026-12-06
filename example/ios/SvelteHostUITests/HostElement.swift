@@ -64,6 +64,9 @@ extension HostScope {
     var collectionViews: HostQuery { descendants(matching: .collectionView) }
     var segmentedControls: HostQuery { descendants(matching: .segmentedControl) }
     var progressIndicators: HostQuery { descendants(matching: .progressIndicator) }
+    var pageIndicators: HostQuery { descendants(matching: .pageIndicator) }
+    var datePickers: HostQuery { descendants(matching: .datePicker) }
+    var toolbars: HostQuery { descendants(matching: .toolbar) }
 }
 
 struct Host: HostScope {
@@ -112,8 +115,6 @@ struct HostQuery: HostScope {
     func containing(_ type: XCUIElement.ElementType, identifier: String?) -> Self {
         adding(.containing(type, identifier), xcui.containing(type, identifier: identifier))
     }
-
-    var count: Int { matches(Host.snapshot()).count }
 
     private func adding(_ filter: Filter, _ query: XCUIElementQuery) -> Self {
         Self(scope: scope, filters: filters + [filter], xcui: query)
@@ -199,7 +200,15 @@ struct HostElement: HostScope {
 
     private var node: HostNode? { resolve().map { $0.snapshot.elements[$0.index] } }
 
-    var exists: Bool { !indices(Host.snapshot()).isEmpty }
+    var exists: Bool { isPresent || isOnlyInXCUITest() }
+
+    private var isPresent: Bool { !indices(Host.snapshot()).isEmpty }
+
+    private func isOnlyInXCUITest() -> Bool {
+        guard xcui.exists else { return false }
+        XCTFail("XCUITest finds \(xcui), but the app's snapshot doesn't.")
+        return true
+    }
     var label: String { node?.label ?? xcui.label }
     var identifier: String { node?.identifier ?? xcui.identifier }
     var value: Any? { node.map { $0.value as Any? } ?? xcui.value }
@@ -207,7 +216,8 @@ struct HostElement: HostScope {
     var isEnabled: Bool { node?.isEnabled ?? xcui.isEnabled }
 
     func tap() {
-        guard appears(timeout: 5), let target = resolve() else {
+        guard poll(1, { isPresent }), let target = resolve() else {
+            print("HostElement taps \(xcui) with XCUITest because the app's snapshot doesn't have it.")
             xcui.tap()
             return
         }
@@ -218,11 +228,11 @@ struct HostElement: HostScope {
     }
 
     func appears(timeout: TimeInterval = 5) -> Bool {
-        poll(timeout) { exists }
+        poll(timeout) { isPresent } || isOnlyInXCUITest()
     }
 
     func disappears(timeout: TimeInterval = 5) -> Bool {
-        poll(timeout) { !exists }
+        poll(timeout) { !isPresent } && !isOnlyInXCUITest()
     }
 
     func waitForLabel(_ label: String, timeout: TimeInterval = 5) -> Bool {
@@ -245,7 +255,7 @@ struct HostElement: HostScope {
         let deadline = Date.now.addingTimeInterval(timeout)
         while !condition() {
             guard Date.now < deadline else { return false }
-            RunLoop.current.run(until: .now.addingTimeInterval(0.05))
+            RunLoop.current.run(until: .now.addingTimeInterval(0.1))
         }
         return true
     }

@@ -3,27 +3,27 @@ import XCTest
 final class MemoryUITests: UITestCase {
     func testLongListsKeepMemoryFlatWhileScrolling() {
         tab("Playground")
-        let section = app.buttons["Navigation"]
+        let section = host.buttons["Navigation"]
         scroll(to: section)
         section.tap()
         for title in ["Open 10,000 rows in a list", "Open 10,000 rows in a scrolling div"] {
-            let open = app.buttons[title]
+            let open = host.buttons[title]
             scroll(to: open)
             open.tap()
-            let label = app.staticTexts.matching(NSPredicate(format: "label == 'Not measured' OR label ENDSWITH ' MB'")).firstMatch
+            let label = host.staticTexts.matching(NSPredicate(format: "label == 'Not measured' OR label ENDSWITH ' MB'")).firstMatch
             if !label.appears(timeout: 60) {
                 print(app.debugDescription)
                 XCTFail("The memory label never appeared")
                 return
             }
-            app.buttons["Scroll through 3,000 rows"].tap()
+            host.buttons["Scroll through 3,000 rows"].tap()
             let measured = NSPredicate { _, _ in label.label.contains("→") }
             XCTAssertEqual(
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: measured, object: nil)], timeout: 120), .completed,
                 "\(title) never finished measuring: \(label.label)")
             print("\(title): \(label.label)")
             attachScreenshot("\(title) after scrolling")
-            XCTAssertTrue(app.staticTexts["Row 3000"].exists, "\(title) didn't scroll to Row 3000: \(label.label)")
+            XCTAssertTrue(host.staticTexts["Row 3000"].exists, "\(title) didn't scroll to Row 3000: \(label.label)")
             let values = label.label.dropLast(3).components(separatedBy: " → ").compactMap(Double.init)
             XCTAssertEqual(values.count, 4, "\(title) reported \(label.label)")
             if values.count == 4 {
@@ -35,22 +35,22 @@ final class MemoryUITests: UITestCase {
                     "\(report); it grew \((values[3] - values[1]).formatted(.number.precision(.fractionLength(1)))) MB, over the 80 MB limit"
                 )
             }
-            app.navigationBars.buttons["Playground"].tap()
+            host.navigationBars.buttons["Playground"].tap()
             waitFor(section)
         }
     }
 
     func testPushingAndPoppingAScreenKeepsMemoryFlat() {
         tab("Playground")
-        let section = app.buttons["Navigation"]
+        let section = host.buttons["Navigation"]
         scroll(to: section)
         section.tap()
-        let start = app.buttons["Push and pop a screen 30 times"]
+        let start = host.buttons["Push and pop a screen 30 times"]
         scroll(to: start)
         start.tap()
-        let label = app.staticTexts["soak"]
+        let label = host.staticTexts["soak"]
         let finished = NSPredicate(format: "label BEGINSWITH 'Soaked' OR label BEGINSWITH 'The soak stopped'")
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: finished, object: label)], timeout: 600)
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: finished, object: label.xcui)], timeout: 600)
         XCTAssertEqual(result, .completed, label.label)
         print(label.label)
         let numbers = label.label.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }

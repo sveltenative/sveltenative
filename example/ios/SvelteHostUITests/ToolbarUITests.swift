@@ -3,9 +3,9 @@ import XCTest
 final class ToolbarUITests: UITestCase {
     func testRunsTheItemsOfACustomizableToolbar() {
         launch(["-resetStorage", "-catalog", "toolbar-roles"])
-        let style = app.staticTexts["text-style"]
+        let style = host.staticTexts["text-style"]
         waitFor(style)
-        XCTAssertTrue(app.buttons["Add one"].firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(host.buttons["Add one"].firstMatch.exists, app.debugDescription)
         let more = app.buttons["More"].firstMatch
         XCTAssertTrue(more.appears(), app.debugDescription)
         more.tap()

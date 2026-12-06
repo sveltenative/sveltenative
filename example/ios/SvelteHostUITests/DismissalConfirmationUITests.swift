@@ -3,14 +3,14 @@ import XCTest
 final class DismissalConfirmationUITests: UITestCase {
     func testAsksBeforeASwipeDiscardsAnEditedSheet() {
         launch(["-resetStorage", "-catalog", "dialog"])
-        let outcome = app.staticTexts["draft-outcome"]
+        let outcome = host.staticTexts["draft-outcome"]
         let field = app.textFields["draft-field"]
-        let title = app.navigationBars["New note"]
-        let open = app.buttons["Write a note"]
-        let discard = app.buttons["Discard"]
+        let title = host.navigationBars["New note"]
+        let open = host.buttons["Write a note"]
+        let discard = host.buttons["Discard"]
         waitFor(outcome)
         func dragDown() {
-            title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            title.xcui.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(
                     forDuration: 0.3, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -26,12 +26,12 @@ final class DismissalConfirmationUITests: UITestCase {
         waitFor(field)
         XCTAssertEqual(field.value as? String, "Buy milk")
         dragDown()
-        if !discard.waitForExistence(timeout: 2) { dragDown() }
+        if !discard.xcui.waitForExistence(timeout: 2) { dragDown() }
         waitFor(discard)
-        XCTAssertTrue(app.staticTexts["Discard this note?"].exists)
-        XCTAssertTrue(app.staticTexts["The note hasn't been saved."].exists)
-        if app.buttons["Keep editing"].exists {
-            app.buttons["Keep editing"].tap()
+        XCTAssertTrue(host.staticTexts["Discard this note?"].exists)
+        XCTAssertTrue(host.staticTexts["The note hasn't been saved."].exists)
+        if host.buttons["Keep editing"].exists {
+            host.buttons["Keep editing"].tap()
         } else {
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         }
@@ -50,9 +50,9 @@ final class DismissalConfirmationUITests: UITestCase {
         dragDown()
         reopen()
 
-        let top = title.frame.minY
-        app.collectionViews.firstMatch.swipeUp()
+        let top = title.xcui.frame.minY
+        host.collectionViews.firstMatch.xcui.swipeUp()
         sleep(1)
-        XCTAssertEqual(title.frame.minY, top, accuracy: 1, "the content scrolls instead of growing the sheet")
+        XCTAssertEqual(title.xcui.frame.minY, top, accuracy: 1, "the content scrolls instead of growing the sheet")
     }
 }
