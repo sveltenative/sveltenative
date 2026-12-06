@@ -73,8 +73,8 @@ struct BoxElement: View {
         private func warnAboutPriorities() {
             for child in node.children where (child.attributes["layoutpriority"]?.number ?? 0) < 0 {
                 runtime.store.diagnostics.report(
-                    "<\(child.name)> A negative ios:layout-priority has no effect inside a <div>, because CSS layout has no priorities. Give the other children the shrink-0 class instead, or give this child grow to let it take only the leftover space.",
-                    element: child.name, attribute: "ios:layout-priority", location: child.location)
+                    "<\(child.tag)> A negative ios:layout-priority has no effect inside a <div>, because CSS layout has no priorities. Give the other children the shrink-0 class instead, or give this child grow to let it take only the leftover space.",
+                    element: child.tag, attribute: "ios:layout-priority", location: child.location)
             }
         }
     #endif

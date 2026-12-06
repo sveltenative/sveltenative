@@ -106,8 +106,8 @@ private struct LazyRows: View {
                 let ignored = BoxScroll.ignored(by: axis, source: source, rows: rows)
                 guard !ignored.isEmpty else { return }
                 runtime.store.diagnostics.report(
-                    "A lazy <\(node.name)> ignores \(ignored.joined(separator: ", ")), so it looks different here than on the web. Set lazy={false} on it to build every child up front with its full CSS layout.",
-                    element: node.name, attribute: "lazy", location: node.location)
+                    "A lazy <\(node.tag)> ignores \(ignored.joined(separator: ", ")), so it looks different here than on the web. Set lazy={false} on it to build every child up front with its full CSS layout.",
+                    element: node.tag, attribute: "lazy", location: node.location)
             }
         #endif
     }
@@ -261,7 +261,7 @@ enum BoxScroll {
         @MainActor static func noteLazy(_ node: Node, axis: Axis) {
             guard noted.insert(node.id).inserted else { return }
             Diagnostics.logger.debug(
-                "A scrolling <\(node.name, privacy: .public)> builds its children lazily in a \(axis == .horizontal ? "LazyHStack" : "LazyVStack", privacy: .public). Set lazy={false} on it to build them all up front."
+                "A scrolling <\(node.tag, privacy: .public)> builds its children lazily in a \(axis == .horizontal ? "LazyHStack" : "LazyVStack", privacy: .public). Set lazy={false} on it to build them all up front."
             )
         }
     #endif

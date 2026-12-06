@@ -9,6 +9,7 @@ public struct NativeElement {
     public var id: Int { node.id }
 
     public var name: String { node.name }
+    public var tag: String { node.tag }
 
     public var elements: Array<Self> {
         node.renderedChildren.filter { $0.kind == .element }.map { Self(node: $0, runtime: runtime) }
@@ -51,7 +52,7 @@ public struct NativeElement {
         let attribute = AttributeNames.path(error)
         let value = attribute.flatMap { node.nativeAttributes[$0] }.flatMap { try? BridgeJSON.encoder().encode($0) }
             .flatMap { String(bytes: $0, encoding: .utf8) }
-        warn(AttributeNames.describe(error, in: node.name), attribute: attribute, value: value)
+        warn(AttributeNames.describe(error, in: node.tag), attribute: attribute, value: value)
     }
 
     public func warn(_ message: String) {
@@ -59,7 +60,7 @@ public struct NativeElement {
     }
 
     private func warn(_ message: String, attribute: String?, value: String?) {
-        runtime.store.diagnostics.report(message, element: node.name, attribute: attribute, value: value, location: node.location)
+        runtime.store.diagnostics.report(message, element: node.tag, attribute: attribute, value: value, location: node.location)
     }
 
     public var children: some View {

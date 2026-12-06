@@ -78,7 +78,7 @@ struct MapMarker: Identifiable {
         var problems: Array<() -> Void> = []
         for element in elements {
             guard element.name == "mapmarker" else {
-                problems.append { element.warn("<mapview> shows only <mapmarker> elements, so it skips <\(element.name)>.") }
+                problems.append { element.warn("<mapview> shows only <mapmarker> elements, so it skips <\(element.tag)>.") }
                 continue
             }
             do {

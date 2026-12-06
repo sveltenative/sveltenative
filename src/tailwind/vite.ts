@@ -135,6 +135,7 @@ export function tailwindCheck(
 
 export function tailwind(options: TailwindOptions): Plugin {
   const check = classCheck(options);
+  let isProduction = false;
   let lowering: Promise<{ result: BuildResult; globals: Subjects }> | null =
     null;
   const scan = async (): Promise<{
@@ -156,7 +157,7 @@ export function tailwind(options: TailwindOptions): Plugin {
     const { lowerMarkup } = await import("./lower.ts");
     lowering ??= scan();
     const { result, globals } = await lowering;
-    return lowerMarkup(code, result.table, id, globals);
+    return lowerMarkup(code, result.table, id, globals, isProduction);
   };
   return {
     name: "sveltenative:tailwind",
@@ -166,7 +167,10 @@ export function tailwind(options: TailwindOptions): Plugin {
         await check.build();
       },
     },
-    configResolved: check.configResolved,
+    configResolved(config) {
+      ({ isProduction } = config);
+      check.configResolved(config);
+    },
     configureServer: check.configureServer,
     resolveId(source) {
       return source === ID ? RESOLVED_ID : null;

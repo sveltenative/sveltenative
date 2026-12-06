@@ -68,6 +68,7 @@ const internal = new Set([
   "boxqueries",
   "boxitems",
   "boxjustify",
+  "loweredfrom",
   "icons",
   "vector",
 ]);

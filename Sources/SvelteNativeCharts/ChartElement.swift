@@ -219,7 +219,7 @@ private struct MisplacedMark: View {
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0).onAppear {
-            element.warn("<\(element.name)> only draws inside a <chart>, so it shows nothing here.")
+            element.warn("<\(element.tag)> only draws inside a <chart>, so it shows nothing here.")
         }
     }
 }

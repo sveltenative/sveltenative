@@ -10,6 +10,7 @@ import { byTestId, dispatch, mountComponent, settle } from "./bridge.ts";
 import Drawing from "./components/Drawing.svelte";
 import FontSize from "./components/FontSize.svelte";
 import Located from "./components/Located.svelte";
+import Lowered from "./components/Lowered.svelte";
 import Typo from "./components/Typo.svelte";
 
 function fontSizeMessage(element: string): string {
@@ -132,6 +133,44 @@ describe("development checks", () => {
           "There's no element named <pq>. Did you mean <p>? If <pq> is a native component, register it with SvelteView(components:).",
       },
     ]);
+  });
+
+  it("names the element the author wrote when a warning is about a lowered stack", async () => {
+    const native = vi.fn<(json: string) => void>();
+    vi.stubGlobal("__nativeDiagnostic", native);
+    try {
+      for (const [tag, source] of [
+        ["sn:column", "article"],
+        ["sn:row", "section"],
+      ] as const) {
+        const stop = mountComponent(Lowered, { tag, source });
+        flushSync();
+        await settle();
+        stop();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const reports = native.mock.calls.map(([json]): unknown =>
+      JSON.parse(json),
+    );
+    expect(reports).toEqual([
+      {
+        element: "article",
+        attribute: "font",
+        value: "headline",
+        location: "src/Lowered.svelte:6:1",
+        message: fontSizeMessage("article"),
+      },
+      {
+        element: "section",
+        attribute: "font",
+        value: "headline",
+        location: "src/Lowered.svelte:6:1",
+        message: fontSizeMessage("section"),
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toMatch(/sn:(column|row)/);
   });
 
   it("warns once about a string that isn't one of an attribute's values", async () => {

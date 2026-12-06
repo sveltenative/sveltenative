@@ -121,7 +121,7 @@ enum AttributeChecks {
     private static func report(_ problem: String, _ key: String, _ value: String, on node: Node, diagnostics: Diagnostics) {
         let attribute = spelled[key] ?? key
         diagnostics.report(
-            "<\(node.name)> \(attribute)=\"\(value)\" \(problem)", element: node.name, attribute: attribute, value: value,
+            "<\(node.tag)> \(attribute)=\"\(value)\" \(problem)", element: node.tag, attribute: attribute, value: value,
             location: node.location)
     }
 

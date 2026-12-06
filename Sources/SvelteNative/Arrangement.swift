@@ -56,7 +56,7 @@ enum Arrangement {
         while let id = parentID, let parent = store.node(id) {
             let isScrolling = !BoxScroll.axes(of: parent).isEmpty
             if isScrolling || unsupportedAncestors.contains(parent.name) {
-                let name = isScrolling ? "scrolling <\(parent.name)>" : "<\(parent.name)>"
+                let name = isScrolling ? "scrolling <\(parent.tag)>" : "<\(parent.tag)>"
                 problems.append(
                     "An <ios:arrangement> is inside a \(name), which SwiftUI doesn't support, so it can't size its two parts. Put it outside the \(name), and put the \(name) inside a <primary> or <secondary> instead."
                 )

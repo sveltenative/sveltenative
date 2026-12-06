@@ -25,6 +25,7 @@ import { bindings, sharedBindings } from "./known.ts";
 import { textContainers } from "./markup.ts";
 import { links } from "./native.ts";
 import { opcodes, protocol, version, wireName } from "./protocol.ts";
+import { SOURCE as sourceAttribute } from "./tailwind/lowered.ts";
 import { hasNativeStyle } from "./tailwind/native-style.ts";
 import {
   attributesOf,
@@ -233,10 +234,10 @@ function sendable(element: ElementNode, name: string, given: unknown): unknown {
   } catch {
     if (isDevelopment)
       warnOnce(
-        `<${element.localName}> ${name} unsendable`,
-        `<${element.localName}> ${name} isn't sent to the app, so the element renders without it. The value refers to itself, nests arrays or objects more than ${maximumDepth} levels deep, or can't be converted to JSON. Pass a plain value instead.`,
+        `<${element.tag}> ${name} unsendable`,
+        `<${element.tag}> ${name} isn't sent to the app, so the element renders without it. The value refers to itself, nests arrays or objects more than ${maximumDepth} levels deep, or can't be converted to JSON. Pass a plain value instead.`,
         {
-          element: element.localName,
+          element: element.tag,
           attribute: name,
           location: locationOf(element),
         },
@@ -400,7 +401,7 @@ function encodeAttributes(node: ElementNode, record: Array<unknown>): void {
     (record[count] as number)++;
   }
   if (!isDevelopment) return;
-  checkElement(node.localName, locationOf(node));
+  checkElement(node.tag, locationOf(node));
   checkFonts(node);
 }
 
@@ -469,7 +470,7 @@ function checkDrawing(element: ElementNode): void {
 
 function checkFonts(element: ElementNode): void {
   checkFont(
-    element.localName,
+    element.tag,
     effective(element, "font"),
     effective(element, "size"),
     effective(element, "fontname"),
@@ -1264,7 +1265,7 @@ function classInputs(value: HostEnvironment): string {
 }
 
 function reportClass(element: ElementNode, resolution: Resolution): void {
-  const tag = element.localName;
+  const tag = element.tag;
   const location = locationOf(element);
   for (const token of resolution.unmatched) {
     warnOnce(
@@ -1323,7 +1324,7 @@ function applyStyle(element: ElementNode, text: string | null): void {
     if (isDevelopment)
       for (const problem of result.problems)
         warnOnce(`style ${problem}`, `style ${problem}`, {
-          element: element.localName,
+          element: element.tag,
           attribute: "style",
           value: text,
           location: locationOf(element),
@@ -1598,7 +1599,7 @@ const renderer = createRenderer<{
       return;
     if (isDevelopment && name !== "data-loc") {
       checkAttribute(element.localName, name, locationOf(element));
-      checkValue(element.localName, name, value, locationOf(element));
+      checkValue(element.tag, name, value, locationOf(element));
     }
     if (controlledNames.has(name)) {
       index(element);
@@ -2373,6 +2374,11 @@ class ElementNode extends EventTargetShim implements Container, Linked {
     invoke(this, "setPointerCapture");
   }
 
+  get tag(): string {
+    const source = this.attrs?.[sourceAttribute];
+    return typeof source === "string" ? source : this.localName;
+  }
+
   get tagName(): string {
     return this.localName.toUpperCase();
   }
@@ -2815,11 +2821,11 @@ function warnOnGaps(): void {
       return;
     const member =
       Reflect.get(handleGaps, name) === "method" ? `${name}()` : name;
-    const element = `<${handle.localName}>`;
+    const element = `<${handle.tag}>`;
     warnOnce(
       `handle ${element} ${member}`,
       `Svelte Native doesn't implement ${member} on the ${element} handle from bind:this, so the handle returns undefined for it, as in production builds.`,
-      { element: handle.localName },
+      { element: handle.tag },
     );
   };
   Object.setPrototypeOf(

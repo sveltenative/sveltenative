@@ -214,7 +214,7 @@ struct Marks {
         for element in elements {
             guard let kind = MarkKind(rawValue: element.name) else {
                 problems.append(
-                    Self.problem(element, "<chart> draws only marks, such as <barmark> and <linemark>, so it skips <\(element.name)>."))
+                    Self.problem(element, "<chart> draws only marks, such as <barmark> and <linemark>, so it skips <\(element.tag)>."))
                 continue
             }
             let attributes: MarkAttributes
@@ -252,7 +252,7 @@ struct Marks {
         let y = PlotValue(attributes.y)
         for (name, value, plotted) in [("x", attributes.x, x), ("y", attributes.y, y)] where value != nil && plotted == nil {
             problems.append(
-                problem(element, "<\(element.name)>'s \(name) should be a number, a string, or a date, so the chart skips the mark."))
+                problem(element, "<\(element.tag)>'s \(name) should be a number, a string, or a date, so the chart skips the mark."))
             return nil
         }
         let shape: MarkShape
@@ -273,7 +273,7 @@ struct Marks {
         case .area: shape = .area
         }
         guard let x, let y else {
-            problems.append(problem(element, "<\(element.name)> needs both x and y, so the chart skips it."))
+            problems.append(problem(element, "<\(element.tag)> needs both x and y, so the chart skips it."))
             return nil
         }
         return .plotted(shape, x: x, y: y)
@@ -288,7 +288,7 @@ struct Marks {
                 element,
                 isSector
                     ? "<sectormark> draws a pie, so it can't share a <chart> with marks on x and y axes. The chart skips it."
-                    : "<\(element.name)> needs x and y axes, but this <chart> draws a pie of <sectormark>s. The chart skips the mark.")
+                    : "<\(element.tag)> needs x and y axes, but this <chart> draws a pie of <sectormark>s. The chart skips the mark.")
         }
         isPie = isSector
         for (axis, value) in [("x", mark.x), ("y", mark.y)] {
@@ -296,7 +296,7 @@ struct Marks {
             if let expected = axes[axis], expected != kind {
                 return problem(
                     element,
-                    "<\(element.name)>'s \(axis) is a \(kind.rawValue), but the chart's \(axis) axis already shows \(expected.rawValue) values, and one axis can't mix them. The chart skips the mark."
+                    "<\(element.tag)>'s \(axis) is a \(kind.rawValue), but the chart's \(axis) axis already shows \(expected.rawValue) values, and one axis can't mix them. The chart skips the mark."
                 )
             }
             axes[axis] = kind

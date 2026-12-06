@@ -4,7 +4,7 @@ import MagicString from "magic-string";
 import { parse } from "svelte/compiler";
 import type { Attributes, ClassTable, State } from "./runtime.ts";
 import { TAG_OF } from "./layout-encoding.ts";
-import { COLUMN, ROW, SHAPE } from "./lowered.ts";
+import { COLUMN, ROW, SHAPE, SOURCE } from "./lowered.ts";
 import { resolveClasses } from "./runtime.ts";
 import { BOXES } from "./utilities.ts";
 
@@ -106,6 +106,7 @@ const EMITTED: ReadonlySet<string> = new Set([
   "alignment",
   "boxitems",
   "boxjustify",
+  SOURCE,
   "boxstyle",
 ]);
 const LITERAL_SIZES: ReadonlySet<string> = new Set(["width", "height"]);
@@ -925,6 +926,7 @@ function isSelected(subjects: Subjects, classes: string): boolean {
 
 type Visit = {
   source: string;
+  isProduction: boolean;
   subjects: Subjects;
   output: MagicString;
   verdicts: Array<LoweringVerdict>;
@@ -933,25 +935,34 @@ type Visit = {
 };
 
 function renamed(
-  { source, output }: Pick<Visit, "source" | "output">,
+  {
+    source,
+    output,
+    isProduction,
+  }: Pick<Visit, "source" | "output" | "isProduction">,
   element: AST.RegularElement,
   tag: string,
 ): void {
   const nameStart = element.start + 1;
   output.overwrite(nameStart, nameStart + element.name.length, tag);
+  if (!isProduction)
+    output.appendLeft(
+      nameStart + element.name.length,
+      ` ${SOURCE}="${element.name}"`,
+    );
   const closing = `</${element.name}>`;
   if (source.slice(element.end - closing.length, element.end) === closing)
     output.overwrite(element.end - closing.length + 2, element.end - 1, tag);
 }
 
 function rewrite(
-  { source, output }: Visit,
+  { source, output, isProduction }: Visit,
   element: AST.RegularElement,
   stack: Stack,
   kept: string,
 ): void {
   const nameStart = element.start + 1;
-  renamed({ source, output }, element, stack.tag);
+  renamed({ source, output, isProduction }, element, stack.tag);
   for (const attribute of element.attributes) {
     if (attribute.type !== "Attribute" || attribute.name !== "class") continue;
     if (kept === "")
@@ -1071,10 +1082,12 @@ function lowered(
   table: ClassTable,
   filename: string | undefined,
   globals: Subjects,
+  isProduction: boolean,
 ): { output: MagicString; verdicts: Array<LoweringVerdict> } {
   const root = parseMarkup(source, filename);
   const context: Visit = {
     source,
+    isProduction,
     subjects: [...globals],
     output: new MagicString(source),
     verdicts: [],
@@ -1095,7 +1108,7 @@ export function explainMarkup(
   filename?: string,
   globals: Subjects = [],
 ): Array<LoweringVerdict> {
-  return lowered(source, table, filename, globals).verdicts;
+  return lowered(source, table, filename, globals, false).verdicts;
 }
 
 export function lowerMarkup(
@@ -1103,8 +1116,9 @@ export function lowerMarkup(
   table: ClassTable,
   filename?: string,
   globals: Subjects = [],
+  isProduction = false,
 ): LoweredMarkup | null {
-  const { output } = lowered(source, table, filename, globals);
+  const { output } = lowered(source, table, filename, globals, isProduction);
   if (!output.hasChanged()) return null;
   return {
     code: output.toString(),
