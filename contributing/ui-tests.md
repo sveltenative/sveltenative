@@ -58,7 +58,7 @@ Each host element keeps its XCUITest element in `xcui`. Use that element for wha
 
 ## The catalog walk
 
-`openCatalog(from:to:visit:)` walks the catalog list once, from the top. It reads the rows on screen from the app's accessibility snapshot, opens each row in its range through `host`, and closes the page the same way. To move the list, it asks the app over the same loopback link to scroll by an exact distance, with no drag, fling, or animation. The walk scrolls a row that is only partly on screen fully into view before the tap. It also scrolls a row clear when a touch at its center wouldn't reach it (as happens under the tab bar). If a scroll leaves a gap between the rows it has already seen and the rows now on screen, the walk scrolls back instead of skipping rows. Every walk checks that it opened each row in its range. A walk that reaches the end also checks the number of rows.
+`openCatalog(from:to:visit:)` walks the catalog list once, from the top. It reads the rows on screen from one accessibility snapshot and opens each row in its range with a real tap. To move the list, it asks the app over the same loopback link to scroll by an exact distance, with no drag, fling, or animation. The walk scrolls a row that is only partly on screen fully into view before the tap. If a scroll leaves a gap between the rows it has already seen and the rows now on screen, the walk scrolls back instead of skipping rows. A walk to the end still checks the number of rows.
 
 At the largest text size, the catalog list re-measures its rows when a page closes. The list can land several screens away from the last row the walk saw (often at a section header). The walk then scrolls back half a screen at a time until that row is on screen again.
 

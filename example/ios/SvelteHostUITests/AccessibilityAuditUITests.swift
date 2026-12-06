@@ -346,10 +346,10 @@ class AccessibilityAuditUITests: CatalogUITestCase {
     }
 
     private func dismissDiagnostics() {
-        let tray = host.buttons["svelte-diagnostics"]
-        guard tray.exists(in: Host.snapshot()) else { return }
+        let tray = app.buttons["svelte-diagnostics"]
+        guard tray.exists else { return }
         tray.tap()
-        host.buttons["Dismiss"].tap()
+        app.buttons["Dismiss"].tap()
         XCTAssertTrue(tray.disappears())
     }
 

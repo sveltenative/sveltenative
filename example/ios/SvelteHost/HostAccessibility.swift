@@ -89,9 +89,7 @@ enum HostAccessibility {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         guard window.bounds.contains(center) else { return "The element is off screen." }
         let hit = window.hitTest(center, with: nil)
-        guard isReachable(object, from: hit) else {
-            return "The element is covered by \(hit.map { String(describing: type(of: $0)) } ?? "nothing")."
-        }
+        guard isReachable(object, from: hit) else { return "The element is covered." }
         if object.accessibilityActivate() { return nil }
         var view = hit
         while let current = view, !(current is UIControl) { view = current.superview }
