@@ -191,6 +191,7 @@ SNHRuntime *snh_runtime_create(void) {
                                              .withMicrotaskQueue(true)
                                              .withES6BlockScoping(true)
                                              .withEnableAsyncGenerators(true)
+                                             .withMaxNumRegisters(1024 * 1024)
                                              .build();
     auto runtime = new SNHRuntime{makeHermesRuntime(config)};
     formatjs::installIntl(runtime->rt());

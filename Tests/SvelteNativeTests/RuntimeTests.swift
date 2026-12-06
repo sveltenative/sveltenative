@@ -14,6 +14,30 @@ struct RuntimeTests {
         #expect(kind == (JavaScriptEngine.default == .hermes ? "object" : "undefined"))
     }
 
+    @Test func runsTheTeardownChainOfALongListWithBindThisOnEveryRow() throws {
+        let runtime = try runtime(mountScript)
+        let depth = runtime.evaluate {
+            $0.evaluateScript(
+                """
+                (() => {
+                  let depth = 0;
+                  let teardown = () => {};
+                  for (let row = 0; row < 30000; row++) {
+                    const original = teardown;
+                    teardown = () => {
+                      depth++;
+                      original();
+                    };
+                  }
+                  teardown();
+                  return depth;
+                })()
+                """)?.toInt32()
+        }
+        #expect(depth == 30000)
+        #expect(runtime.error == nil)
+    }
+
     @Test func appliesCommitsFromTheBundle() throws {
         let runtime = try runtime(mountScript)
         #expect(runtime.store.root?.children.first?.name == "span")
