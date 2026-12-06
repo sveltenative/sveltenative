@@ -49,6 +49,13 @@ class UITestCase: XCTestCase {
         cell.tap()
     }
 
+    var host: Host { Host(app: app) }
+
+    func waitFor(_ element: HostElement, file: StaticString = #filePath, line: UInt = #line) {
+        guard !element.appears(timeout: 5) else { return }
+        waitFor(element.xcui, file: file, line: line)
+    }
+
     func waitFor(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         guard !element.appears(timeout: 5) else { return }
         let screenshot = XCTAttachment(screenshot: app.screenshot())

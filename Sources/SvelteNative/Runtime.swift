@@ -632,6 +632,13 @@ extension SvelteRuntime {
         mounts.keys.contains { store.root(for: $0) != nil }
     }
 
+    @_spi(Diagnostics) public func idle() async {
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        let engine = engine
+        await withCheckedContinuation { continuation in engine.async { _ in continuation.resume() } }
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+
     func phase(of mount: Int?, isOverdue: Bool) -> MountPhase {
         if !store.isCompatible { return .incompatible }
         if let root = store.root(for: mount) { return .mounted(root) }

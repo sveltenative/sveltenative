@@ -15,9 +15,16 @@ final class HostControl {
             let by: Double
         }
 
+        struct Activate: Decodable {
+            let snapshot: Int
+            let index: Int
+        }
+
         let reset: Reset?
         let scroll: Scroll?
         let inspect: String?
+        let snapshot: Bool?
+        let activate: Activate?
     }
 
     private struct Reply: Encodable {
@@ -25,6 +32,8 @@ final class HostControl {
         var refused: String?
         var scrolled: Double?
         var inspected: String?
+        var snapshot: HostAccessibility.Snapshot?
+        var activated: Bool?
     }
 
     private let connection: NWConnection
@@ -78,6 +87,28 @@ final class HostControl {
             send(Reply(refused: await session.reset(catalog: reset.catalog)))
         } else if let json = command.inspect {
             send(Reply(inspected: await session.inspect(json)))
+        } else if command.snapshot == true {
+            send(Reply(snapshot: HostAccessibility.snapshot()))
+        } else if let activate = command.activate {
+            if let refusal = HostAccessibility.activate(activate.index, in: activate.snapshot) {
+                send(Reply(refused: refusal))
+            } else {
+                await settle()
+                send(Reply(activated: true))
+            }
+        }
+    }
+
+    private func settle() async {
+        await session.idle()
+        var last = HostAccessibility.signature
+        var stable = 0
+        for _ in 0..<90 {
+            try? await Task.sleep(for: .milliseconds(16))
+            let current = HostAccessibility.signature
+            stable = !HostAccessibility.isTransitioning && current == last ? stable + 1 : 0
+            last = current
+            if stable >= 3 { return }
         }
     }
 
@@ -139,6 +170,10 @@ final class HostSession {
         spare = nil
         claimed = claimed.filter { $0.runtime != nil } + [Claimed(runtime: runtime)]
         return runtime
+    }
+
+    func idle() async {
+        await claimed.last?.runtime?.idle()
     }
 
     func inspect(_ json: String) async -> String {

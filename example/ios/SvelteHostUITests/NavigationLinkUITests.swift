@@ -3,18 +3,18 @@ import XCTest
 final class NavigationLinkUITests: UITestCase {
     func testPushesAndPopsScreensFromLinkRows() {
         launch(["-resetStorage", "-catalog", "sn-stack"])
-        let pears = app.buttons["Pears"]
+        let pears = host.buttons["Pears"]
         waitFor(pears)
         pears.tap()
-        let detail = app.staticTexts["Pears are in season."]
+        let detail = host.staticTexts["Pears are in season."]
         waitFor(detail)
-        XCTAssertTrue(app.navigationBars["Pears"].exists)
-        app.navigationBars.buttons["Fruits"].tap()
+        XCTAssertTrue(host.navigationBars["Pears"].exists)
+        host.navigationBars.buttons["Fruits"].tap()
         XCTAssertTrue(detail.disappears())
-        waitFor(app.buttons["Plums"])
-        app.buttons["Plums"].tap()
-        waitFor(app.staticTexts["Plums are in season."])
-        app.navigationBars.buttons["Fruits"].tap()
+        waitFor(host.buttons["Plums"])
+        host.buttons["Plums"].tap()
+        waitFor(host.staticTexts["Plums are in season."])
+        host.navigationBars.buttons["Fruits"].tap()
         waitFor(pears)
         pears.tap()
         waitFor(detail)
@@ -22,18 +22,18 @@ final class NavigationLinkUITests: UITestCase {
 
     func testFollowsLinksTwoScreensDeep() {
         launch(["-resetStorage", "-catalog", "sn-link"])
-        let documents = app.buttons["Documents"]
+        let documents = host.buttons["Documents"]
         waitFor(documents)
         documents.tap()
-        let archive = app.buttons["Archive"]
+        let archive = host.buttons["Archive"]
         waitFor(archive)
         archive.tap()
-        waitFor(app.navigationBars["Documents archive"])
-        app.navigationBars.buttons["Documents"].tap()
+        waitFor(host.navigationBars["Documents archive"])
+        host.navigationBars.buttons["Documents"].tap()
         waitFor(archive)
-        app.navigationBars.buttons["Files"].tap()
-        waitFor(app.buttons["Photos"])
-        app.buttons["Photos"].tap()
-        waitFor(app.navigationBars["Photos"])
+        host.navigationBars.buttons["Files"].tap()
+        waitFor(host.buttons["Photos"])
+        host.buttons["Photos"].tap()
+        waitFor(host.navigationBars["Photos"])
     }
 }

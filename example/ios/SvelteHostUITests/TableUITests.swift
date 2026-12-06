@@ -3,16 +3,16 @@ import XCTest
 final class TableUITests: UITestCase {
     func testSelectsAndSortsTheRowsOfATable() {
         launch(["-resetStorage", "-catalog", "sn-table"])
-        let status = app.staticTexts["table-status"]
+        let status = host.staticTexts["table-status"]
         waitFor(status)
         XCTAssertEqual(status.label, "Selected: nothing, first: Budget.numbers")
-        app.staticTexts["Notes.txt"].firstMatch.tap()
+        host.staticTexts["Notes.txt"].firstMatch.tap()
         XCTAssertTrue(status.waitForLabel("Selected: Notes.txt, first: Budget.numbers"))
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        XCTAssertTrue(app.staticTexts["1200 KB"].exists)
-        app.buttons["Size"].firstMatch.tap()
+        XCTAssertTrue(host.staticTexts["1200 KB"].exists)
+        host.buttons["Size"].firstMatch.tap()
         XCTAssertTrue(status.waitForLabel("Selected: Notes.txt, first: Notes.txt"))
-        app.buttons["Size"].firstMatch.tap()
+        host.buttons["Size"].firstMatch.tap()
         XCTAssertTrue(status.waitForLabel("Selected: Notes.txt, first: Trip.key"))
     }
 }

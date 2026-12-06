@@ -3,19 +3,19 @@ import XCTest
 final class DiagnosticsUITests: UITestCase {
     func testListsDevelopmentWarningsInATrayUntilDismissed() {
         launch(["-resetStorage", "-catalog", "button"])
-        let tray = app.buttons["svelte-diagnostics"]
+        let tray = host.buttons["svelte-diagnostics"]
         waitFor(tray)
         XCTAssertTrue(tray.label.hasSuffix("warning") || tray.label.hasSuffix("warnings"), tray.label)
         tray.tap()
-        let message = app.staticTexts.matching(
+        let message = host.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "A <p> has pressed styles that never apply")
         ).firstMatch
         waitFor(message)
-        app.buttons["Hide"].firstMatch.tap()
+        host.buttons["Hide"].firstMatch.tap()
         XCTAssertTrue(message.disappears())
         tray.tap()
         waitFor(message)
-        app.buttons["Dismiss"].firstMatch.tap()
+        host.buttons["Dismiss"].firstMatch.tap()
         XCTAssertTrue(tray.disappears())
     }
 }

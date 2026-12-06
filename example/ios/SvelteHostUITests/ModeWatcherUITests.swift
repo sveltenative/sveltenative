@@ -5,17 +5,17 @@ final class ModeWatcherUITests: UITestCase {
         let device = ProcessInfo.processInfo.environment["DEVICE_APPEARANCE"] ?? "light"
         launch(["-resetStorage", "-catalog", "mode-watcher"])
 
-        app.buttons["Dark"].tap()
-        waitFor(app.staticTexts["The app is showing dark mode."])
-        waitFor(app.staticTexts["The device is set to \(device) mode."])
+        host.buttons["Dark"].tap()
+        waitFor(host.staticTexts["The app is showing dark mode."])
+        waitFor(host.staticTexts["The device is set to \(device) mode."])
 
-        app.buttons["System"].tap()
-        waitFor(app.staticTexts["The app is showing \(device) mode."])
-        waitFor(app.staticTexts["The device is set to \(device) mode."])
+        host.buttons["System"].tap()
+        waitFor(host.staticTexts["The app is showing \(device) mode."])
+        waitFor(host.staticTexts["The device is set to \(device) mode."])
 
         let opposite = device == "dark" ? "light" : "dark"
-        app.buttons[opposite.capitalized].tap()
-        waitFor(app.staticTexts["The app is showing \(opposite) mode."])
-        waitFor(app.staticTexts["The device is set to \(device) mode."])
+        host.buttons[opposite.capitalized].tap()
+        waitFor(host.staticTexts["The app is showing \(opposite) mode."])
+        waitFor(host.staticTexts["The device is set to \(device) mode."])
     }
 }

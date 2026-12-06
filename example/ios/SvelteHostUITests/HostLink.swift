@@ -6,6 +6,13 @@ final class HostLink: @unchecked Sendable {
         var reset: Reset?
         var scroll: Scroll?
         var inspect: String?
+        var snapshot: Bool?
+        var activate: Activate?
+    }
+
+    struct Activate: Encodable {
+        let snapshot: Int
+        let index: Int
     }
 
     struct Reset: Encodable {
@@ -23,6 +30,8 @@ final class HostLink: @unchecked Sendable {
         let refused: String?
         let scrolled: Double?
         let inspected: String?
+        let snapshot: HostSnapshot?
+        let activated: Bool?
     }
 
     static let shared = HostLink()
@@ -88,6 +97,18 @@ final class HostLink: @unchecked Sendable {
     func inspect(_ json: String) -> String? {
         if !isConnected { _ = greeted.wait(timeout: .now() + 2) }
         return send(Command(inspect: json), timeout: 30)?.inspected
+    }
+
+    func snapshot() -> HostSnapshot? {
+        if !isConnected { _ = greeted.wait(timeout: .now() + 2) }
+        return send(Command(snapshot: true), timeout: 10)?.snapshot
+    }
+
+    func activate(_ index: Int, in snapshot: Int) -> String? {
+        guard let reply = send(Command(activate: Activate(snapshot: snapshot, index: index)), timeout: 10) else {
+            return "The app didn't answer within 10 seconds."
+        }
+        return reply.activated == true ? nil : reply.refused ?? "The app refused."
     }
 
     private func send(_ command: Command, timeout: TimeInterval) -> Message? {
