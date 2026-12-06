@@ -1,5 +1,6 @@
 #include <android/log.h>
 #include <fbjni/fbjni.h>
+#include <formatjs/hermes/intl.h>
 #include <hermes/hermes.h>
 #include <jni.h>
 #include <jsi/instrumentation.h>
@@ -227,7 +228,9 @@ class Engine {
                                      .withMicrotaskQueue(true)
                                      .withES6BlockScoping(true)
                                      .withEnableAsyncGenerators(true)
+                                     .withIntl(false)
                                      .build());
+    formatjs::installIntl(*runtime_);
     install();
   }
 

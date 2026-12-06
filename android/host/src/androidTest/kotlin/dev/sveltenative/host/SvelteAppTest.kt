@@ -2,10 +2,14 @@ package dev.sveltenative.host
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -113,6 +117,24 @@ class SvelteAppTest {
         awaitText("Ticking")
         rule.runOnUiThread { apps.single().close() }
         SystemClock.sleep(CLOSED_WAIT_MS)
+    }
+
+    @Test
+    fun answersEveryIntlApi() {
+        val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("intl-cases.json")
+            .bufferedReader().use { JSONArray(it.readText()) }
+        val expressions = (0 until cases.length()).map { cases.getJSONArray(it).getString(0) }
+        val expected = (0 until cases.length()).map { cases.getJSONArray(it).getString(1) }
+        val answers = expressions.joinToString(",") { "() => ($it)" }
+        show(
+            "const answers = [$answers].map((answer) => { try { return String(answer()); } catch (error) { return \"throws \" + error.name; } });" +
+                mountText("[\"Intl answers\", ...answers].join(\"\\n\")"),
+        )
+        awaitText("Intl answers")
+        val text = rule.onAllNodesWithText("Intl answers", substring = true).fetchSemanticsNodes().single()
+            .config[SemanticsProperties.Text].joinToString("") { it.text }
+        val actual = text.split("\n").drop(1).map { it.replace('\u202F', ' ') }
+        assertEquals(expected.map { it.replace('\u202F', ' ') }, actual)
     }
 
     private companion object {

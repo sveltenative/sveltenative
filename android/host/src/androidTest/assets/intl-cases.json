@@ -1,0 +1,140 @@
+[
+  ["new Intl.PluralRules(\"en\").select(1)", "one"],
+  ["new Intl.PluralRules(\"en\").select(2)", "other"],
+  ["new Intl.PluralRules(\"en\", { type: \"ordinal\" }).select(22)", "two"],
+  ["new Intl.PluralRules(\"ar\").select(3)", "few"],
+  ["new Intl.PluralRules(\"ar\").select(11)", "many"],
+  ["new Intl.PluralRules(\"tr\").select(1)", "one"],
+  [
+    "new Intl.PluralRules(\"en\", { minimumFractionDigits: 1 }).select(1)",
+    "other"
+  ],
+  ["new Intl.PluralRules(\"ru\").select(1.5)", "other"],
+  ["new Intl.PluralRules(\"pt-PT\").select(0)", "other"],
+  ["new Intl.PluralRules(\"de-AT\").select(1)", "one"],
+  ["new Intl.PluralRules([\"zz\", \"ar\"]).select(3)", "few"],
+  ["new Intl.PluralRules(\"en\").resolvedOptions().locale", "en"],
+  [
+    "new Intl.PluralRules(\"en\").resolvedOptions().pluralCategories.join()",
+    "one,other"
+  ],
+  ["new Intl.Locale(\"en-Latn-US\").language", "en"],
+  ["new Intl.Locale(\"en-Latn-US\").region", "US"],
+  ["new Intl.Locale(\"ar\").maximize().toString()", "ar-Arab-EG"],
+  ["new Intl.Locale(\"zh-TW\").maximize().script", "Hant"],
+  ["new Intl.Locale(\"en-Latn-US\").minimize().toString()", "en"],
+  ["new Intl.ListFormat(\"en\").format([\"a\", \"b\", \"c\"])", "a, b, and c"],
+  [
+    "new Intl.ListFormat(\"en\", { type: \"disjunction\" }).format([\"a\", \"b\", \"c\"])",
+    "a, b, or c"
+  ],
+  [
+    "new Intl.ListFormat(\"en\", { style: \"short\", type: \"unit\" }).format([\"1 h\", \"2 min\"])",
+    "1 h, 2 min"
+  ],
+  [
+    "new Intl.ListFormat(\"de\").format([\"Rot\", \"Grün\", \"Blau\"])",
+    "Rot, Grün und Blau"
+  ],
+  [
+    "new Intl.RelativeTimeFormat(\"en\", { numeric: \"auto\" }).format(-1, \"day\")",
+    "yesterday"
+  ],
+  [
+    "new Intl.RelativeTimeFormat(\"en\", { style: \"short\" }).format(3, \"month\")",
+    "in 3 mo."
+  ],
+  [
+    "new Intl.RelativeTimeFormat(\"fr\").format(-2, \"hour\")",
+    "il y a 2 heures"
+  ],
+  [
+    "new Intl.RelativeTimeFormat(\"en\").formatToParts(100, \"day\").map((part) => `${part.type}:${part.value}`).join(\"|\")",
+    "literal:in |integer:100|literal: days"
+  ],
+  ["new Intl.DisplayNames(\"en\", { type: \"region\" }).of(\"DE\")", "Germany"],
+  [
+    "new Intl.DisplayNames(\"en\", { type: \"language\" }).of(\"pt-BR\")",
+    "Brazilian Portuguese"
+  ],
+  [
+    "new Intl.DisplayNames(\"en\", { type: \"currency\" }).of(\"JPY\")",
+    "Japanese Yen"
+  ],
+  [
+    "new Intl.DisplayNames(\"en\", { type: \"script\" }).of(\"Cyrl\")",
+    "Cyrillic"
+  ],
+  [
+    "new Intl.DisplayNames(\"ja\", { type: \"region\" }).of(\"US\")",
+    "アメリカ合衆国"
+  ],
+  [
+    "[...new Intl.Segmenter(\"en\", { granularity: \"grapheme\" }).segment(\"e\\u0301👍🏽a\")].map((part) => part.segment).join(\"|\")",
+    "é|👍🏽|a"
+  ],
+  [
+    "[...new Intl.Segmenter(\"en\", { granularity: \"word\" }).segment(\"Hello, world!\")].map((part) => `${part.segment}:${part.isWordLike}`).join(\"|\")",
+    "Hello:true|,:false| :false|world:true|!:false"
+  ],
+  [
+    "[...new Intl.Segmenter(\"en\", { granularity: \"sentence\" }).segment(\"One. Two? Three!\")].map((part) => part.segment).join(\"|\")",
+    "One. |Two? |Three!"
+  ],
+  [
+    "new Intl.NumberFormat(\"de-DE\", { style: \"currency\", currency: \"EUR\" }).format(1234.5)",
+    "1.234,50\u00a0€"
+  ],
+  [
+    "new Intl.NumberFormat(\"en\", { notation: \"compact\" }).format(12345)",
+    "12K"
+  ],
+  [
+    "new Intl.NumberFormat(\"en\", { style: \"unit\", unit: \"kilometer-per-hour\" }).format(50)",
+    "50 km/h"
+  ],
+  ["new Intl.NumberFormat(\"ar-EG\").format(1234.5)", "١٬٢٣٤٫٥"],
+  [
+    "new Intl.DateTimeFormat(\"en-US\", { timeZone: \"UTC\", dateStyle: \"long\" }).format(new Date(Date.UTC(2026, 0, 2)))",
+    "January 2, 2026"
+  ],
+  [
+    "new Intl.DateTimeFormat(\"de\", { timeZone: \"Europe/Berlin\", year: \"numeric\", month: \"2-digit\", day: \"2-digit\", hour: \"2-digit\", minute: \"2-digit\" }).format(new Date(Date.UTC(2026, 6, 1, 12, 30)))",
+    "01.07.2026, 14:30"
+  ],
+  [
+    "new Intl.DateTimeFormat(\"en-US\", { timeZone: \"America/New_York\", timeZoneName: \"short\", hour: \"numeric\" }).format(new Date(Date.UTC(2026, 0, 2, 15)))",
+    "10 AM EST"
+  ],
+  [
+    "new Intl.DateTimeFormat(\"ja-JP-u-ca-japanese\", { timeZone: \"UTC\", era: \"long\", year: \"numeric\" }).format(new Date(Date.UTC(2026, 0, 2)))",
+    "令和8年"
+  ],
+  [
+    "[\"b\", \"a\", \"ä\", \"z\"].sort(new Intl.Collator(\"de\").compare).join()",
+    "a,ä,b,z"
+  ],
+  [
+    "[\"b\", \"a\", \"ä\", \"z\"].sort(new Intl.Collator(\"sv\").compare).join()",
+    "a,b,z,ä"
+  ],
+  [
+    "new Intl.Collator(\"en\", { sensitivity: \"base\" }).compare(\"a\", \"A\")",
+    "0"
+  ],
+  [
+    "Intl.getCanonicalLocales([\"EN-us\", \"zh-hant-tw\"]).join()",
+    "en-US,zh-Hant-TW"
+  ],
+  ["Intl.supportedValuesOf(\"currency\").includes(\"EUR\")", "true"],
+  [
+    "new Intl.DurationFormat(\"en\", { style: \"long\" }).format({ hours: 1, minutes: 30 })",
+    "1 hour, 30 minutes"
+  ],
+  ["(1234.5).toLocaleString(\"de-DE\")", "1.234,5"],
+  [
+    "new Date(Date.UTC(2026, 0, 2)).toLocaleDateString(\"en-GB\", { timeZone: \"UTC\" })",
+    "02/01/2026"
+  ],
+  ["\"a\".localeCompare(\"b\", \"en\")", "-1"]
+]

@@ -50,5 +50,26 @@ target_compile_options(jsi PRIVATE -Wno-non-virtual-dtor)
 find_package(hermes-engine REQUIRED CONFIG)
 find_package(fbjni REQUIRED CONFIG)
 
+set(FORMATJS_INTL_VERSION 2.3.0)
+set(FORMATJS_INTL_SHA256 a57f4957bb7b773d574bd65d0aaa930bcbbb7ebb9b870f66fa3b9e9da6ac5971)
+set(FORMATJS_INTL_ROOT "${CMAKE_BINARY_DIR}/../formatjs-intl-${FORMATJS_INTL_VERSION}")
+if(NOT EXISTS "${FORMATJS_INTL_ROOT}/cmake/FormatJSIntl.cmake")
+  set(archive "${FORMATJS_INTL_ROOT}.tar.gz")
+  file(DOWNLOAD
+    "https://github.com/formatjs/formatjs/releases/download/formatjs-hermes-intl_v${FORMATJS_INTL_VERSION}/formatjs-hermes-intl-android.tar.gz"
+    "${archive}.part"
+    STATUS status TLS_VERIFY ON EXPECTED_HASH SHA256=${FORMATJS_INTL_SHA256})
+  list(GET status 0 code)
+  if(NOT code EQUAL 0)
+    message(FATAL_ERROR "Could not download FormatJS Intl ${FORMATJS_INTL_VERSION}: ${status}")
+  endif()
+  file(RENAME "${archive}.part" "${archive}")
+  file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${FORMATJS_INTL_ROOT}.part")
+  file(RENAME "${FORMATJS_INTL_ROOT}.part" "${FORMATJS_INTL_ROOT}")
+  file(REMOVE "${archive}")
+endif()
+include("${FORMATJS_INTL_ROOT}/cmake/FormatJSIntl.cmake")
+
 add_library(svelte_native SHARED hermes_bridge.cpp)
-target_link_libraries(svelte_native PRIVATE jsi hermes-engine::hermesvm fbjni::fbjni log)
+formatjs_intl(svelte_native)
+target_link_libraries(svelte_native jsi hermes-engine::hermesvm fbjni::fbjni log)
