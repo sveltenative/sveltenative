@@ -399,7 +399,12 @@ function childClass(element: AST.RegularElement): string | null | undefined {
 function attributeNames(element: AST.RegularElement): Array<string> {
   const names: Array<string> = [];
   for (const attribute of element.attributes)
-    if (attribute.type === "Attribute") names.push(attribute.name);
+    if (attribute.type === "Attribute")
+      names.push(
+        attribute.name.startsWith("ios:")
+          ? attribute.name.slice(4).replaceAll("-", "")
+          : attribute.name,
+      );
   return names;
 }
 
@@ -855,9 +860,7 @@ function isShape(
 ): boolean {
   if (classes == null || element.name !== "div" || !isEmpty(element))
     return false;
-  const names = attributeNames(element).map((name) =>
-    name.startsWith("ios:") ? name.slice(4).replaceAll("-", "") : name,
-  );
+  const names = attributeNames(element);
   const isRelative = names.includes(CONTAINER_FRAME);
   if (
     isSelected(subjects, classes) ||

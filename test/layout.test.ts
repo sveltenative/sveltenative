@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { rewriteMarkup } from "../src/preprocess.ts";
 import { buildClassTable } from "../src/tailwind/build.ts";
 import { TAG_OF } from "../src/tailwind/layout-encoding.ts";
 import {
@@ -244,6 +245,10 @@ describe("lowering", async () => {
       "a padding attribute on the container",
     ],
     [
+      '<div class="flex flex-col gap-2" ios:layout-priority={1}><div class="h-5"></div></div>',
+      "a layoutpriority attribute on the container",
+    ],
+    [
       '<div class="flex flex-col gap-2"><div class="absolute inset-0"></div><div class="h-5"></div></div>',
       "absolute children without a relative container",
     ],
@@ -322,6 +327,17 @@ describe("lowering", async () => {
   it("lowers a relative column and keeps its absolute children as layers", () => {
     expect(lowerMarkup(layered, table)?.code).toBe(
       '<sn:column loweredfrom="div" spacing={8} alignment="leading" boxitems="stretch" class="p-4"><div class="absolute inset-0 -z-10 bg-blue-500"></div><div class="h-5"></div><div class="absolute -top-1 -right-1 size-2"></div></sn:column>',
+    );
+  });
+
+  it("lowers a row whose ios: attribute the preprocess kept", () => {
+    const source =
+      rewriteMarkup(
+        '<div class="flex items-center gap-2 w-fit" ios:rotor="Rows"><p>a</p></div>',
+        "A.svelte",
+      )?.code ?? "";
+    expect(lowerMarkup(source, table)?.code).toBe(
+      '<!-- svelte-ignore attribute_illegal_colon --><sn:row loweredfrom="div" spacing={8} alignment="center" boxitems="native" class="w-fit" ios:rotor="Rows"><p>a</p></sn:row>',
     );
   });
 

@@ -269,15 +269,25 @@ function compiles(source: string): void {
 }
 
 describe("the platform attribute preprocess", () => {
-  it("spreads ios: attributes so Svelte passes their names through", () => {
-    expect(
+  it("keeps ios: attributes static and silences Svelte's colon warning", () => {
+    const code =
       rewriteMarkup(
         '<p ios:rotor="Warnings" ios:traits={traits} ios:linked-group="row {index}" ios:accessibility-focused class="ios:text-blue-600">Low</p>',
         "A.svelte",
-      )?.code,
-    ).toBe(
-      `<p {...{ "ios:rotor": "Warnings" }} {...{ "ios:traits": traits }} {...{ "ios:linked-group": \`row \${index}\` }} {...{ "ios:accessibility-focused": true }} class="ios:text-blue-600">Low</p>`,
+      )?.code ?? "";
+    expect(code).toBe(
+      '<!-- svelte-ignore attribute_illegal_colon --><p ios:rotor="Warnings" ios:traits={traits} ios:linked-group="row {index}" ios:accessibility-focused={true} class="ios:text-blue-600">Low</p>',
     );
+    const compiled = compile(
+      `<script>let traits = $state("header"); let index = $state(1);</script>${code}`,
+      {
+        filename: "A.svelte",
+        experimental: { customRenderer: "@sveltenative/core/renderer" },
+      },
+    );
+    expect(compiled.warnings).toEqual([]);
+    expect(compiled.js.code).toContain("'ios:rotor': 'Warnings'");
+    expect(compiled.js.code).not.toContain("attribute_effect");
     expect(
       rewriteMarkup('<p class="ios:text-blue-600">Low</p>', "A.svelte"),
     ).toBeNull();
