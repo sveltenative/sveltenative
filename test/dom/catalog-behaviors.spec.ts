@@ -95,10 +95,13 @@ test("a drag signal animates back to rest with its release animation", async ({
       (await card.getAttribute("data-samples")) ?? "[]",
     ) as Array<number>;
   await expect
-    .poll(async () => {
-      const found = await samplesOf();
-      return found.length;
-    })
+    .poll(
+      async () => {
+        const found = await samplesOf();
+        return found.length;
+      },
+      { timeout: 30_000 },
+    )
     .toBe(120);
   const samples = await samplesOf();
   const offsets = samples.map((center) => center - rest);

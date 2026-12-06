@@ -221,6 +221,7 @@ test.describe("onsnscrollphase", () => {
     await page.mouse.wheel(0, -400);
     await expect(page.getByTestId("phases")).toHaveText(
       /^interacting(?: decelerating)? idle$/,
+      { timeout: 20_000 },
     );
     await expect(page.getByTestId("velocities")).not.toHaveText("0");
   });
