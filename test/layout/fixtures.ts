@@ -2,6 +2,13 @@ export type LayoutNode = {
   tag?:
     | "div"
     | "p"
+    | "h1"
+    | "h2"
+    | "h3"
+    | "h4"
+    | "h5"
+    | "h6"
+    | "img"
     | "section"
     | "header"
     | "footer"
@@ -15,6 +22,8 @@ export type LayoutNode = {
     | "a";
   classes?: string;
   text?: string;
+  src?: string;
+  isInked?: boolean;
   isMarkdown?: boolean;
   attributes?: Record<string, unknown>;
   equivalent?: string;
@@ -56,6 +65,20 @@ const native = (
   attributes: Record<string, unknown>,
   equivalent: string,
 ): LayoutNode => ({ ...node, attributes, equivalent });
+
+const heading = (
+  tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6",
+  value: string,
+  equivalent: string,
+): LayoutNode => ({ tag, text: value, equivalent });
+
+const image = (classes: string): LayoutNode => ({
+  tag: "img",
+  classes,
+  src: "layout-image.png",
+});
+
+const inked = (node: LayoutNode): LayoutNode => ({ ...node, isInked: true });
 
 const tagged = (
   tag: NonNullable<LayoutNode["tag"]>,
@@ -1347,6 +1370,94 @@ const authored: Array<LayoutFixture> = [
         native(text("aa bbb c"), { fixedsize: "horizontal" }, "w-max"),
       ]),
     ]),
+  },
+  {
+    name: "headings take their text style sizes in a flex column",
+    category: "typography",
+    width: 300,
+    root: native(
+      box("flex flex-col items-start gap-1", [
+        heading("h1", "aa", "text-[28px] font-bold"),
+        heading("h2", "aa", "text-[22px] font-bold"),
+        heading("h3", "aa", "text-[20px] font-bold"),
+        heading("h4", "aa", "text-[17px]"),
+        heading("h5", "aa", "text-[15px] font-bold"),
+        heading("h6", "aa", "text-[13px] font-bold"),
+        text("aa"),
+      ]),
+      { fontname: "Ahem" },
+      "text-[17px]",
+    ),
+  },
+  {
+    name: "headings wrap at their text style sizes in a flex row",
+    category: "typography",
+    width: 150,
+    root: native(
+      box("flex gap-2", [
+        heading("h2", "aa bbb", "text-[22px] font-bold"),
+        heading("h4", "aa bbb c", "text-[17px]"),
+        text("dd ee"),
+      ]),
+      { fontname: "Ahem" },
+      "text-[17px]",
+    ),
+  },
+  {
+    name: "frame alignment places a sized p's text",
+    category: "text placement",
+    width: 200,
+    root: box("flex flex-col items-start gap-2", [
+      inked(text("aa", "w-20 h-10")),
+      inked(
+        native(
+          text("aa", "w-20 h-10"),
+          { framealignment: "center" },
+          "text-center content-center",
+        ),
+      ),
+      inked(
+        native(
+          text("aa", "w-20 h-10"),
+          { framealignment: "bottomTrailing" },
+          "text-right content-end",
+        ),
+      ),
+      inked(
+        native(
+          text("aa bbb", "w-12 h-12"),
+          { framealignment: "center" },
+          "text-center content-center",
+        ),
+      ),
+    ]),
+  },
+  {
+    name: "align-content places a sized p's text",
+    category: "text placement",
+    width: 200,
+    root: box("flex flex-col items-start gap-2", [
+      inked(text("aa", "w-20 h-10 content-center")),
+      inked(text("aa", "w-20 h-10 content-end")),
+      inked(text("aa bbb", "w-12 h-12 content-center")),
+    ]),
+  },
+  {
+    name: "object-fit places an image in its box",
+    category: "images",
+    width: 300,
+    root: box("flex items-start gap-2", [
+      inked(image("w-10 h-20 object-contain")),
+      inked(image("w-24 h-8 object-contain")),
+      inked(image("w-10 h-20 object-cover")),
+      inked(image("w-24 h-16 object-cover")),
+    ]),
+  },
+  {
+    name: "a covering image stays inside its box",
+    category: "images",
+    width: 100,
+    root: inked(box("p-4", [image("size-10 object-cover")])),
   },
 ];
 

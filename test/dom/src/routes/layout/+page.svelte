@@ -27,7 +27,11 @@
   id,
   node,
   children,
-}: Numbered)}{#if node.tag === "#text"}{node.text}{:else}<svelte:element
+}: Numbered)}{#if node.tag === "#text"}{node.text}{:else if node.tag === "img"}<img
+      class={`${node.classes ?? ""} ${node.equivalent ?? ""}`}
+      data-id={id}
+      alt=""
+    />{:else}<svelte:element
       this={node.tag ?? "div"}
       class={node.equivalent == null
         ? node.classes

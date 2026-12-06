@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
             let isRightToLeft: Bool?
             let root: FixtureNode
             let frames: [String: Array<CGFloat>]
+            let inks: [String: Array<CGFloat>]?
         }
 
         nonisolated struct FixtureNode: Decodable, Sendable {
@@ -52,7 +53,12 @@ import UniformTypeIdentifiers
         private func node(_ fixture: FixtureNode, into nodes: inout [Int: Node]) -> Node {
             if fixture.tag == "#text" { return Node(id: fixture.id, kind: .text, name: "", text: fixture.text ?? "") }
             let node = Node(id: fixture.id, kind: .element, name: fixture.tag, text: "")
-            node.setOwnAttributes(fixture.attributes)
+            var attributes = fixture.attributes
+            if fixture.tag == "img", let src = attributes["src"]?.string {
+                let url = Bundle.module.url(forResource: src, withExtension: nil, subdirectory: "Fixtures")
+                attributes["src"] = url.map { .string($0.absoluteString) }
+            }
+            node.setOwnAttributes(attributes)
             if !Markup.inline.contains(fixture.tag) {
                 node.isMeasured = true
                 nodes[fixture.id] = node
@@ -66,7 +72,7 @@ import UniformTypeIdentifiers
             return node
         }
 
-        private func render(_ fixture: Fixture) async throws -> [Int: CGRect] {
+        private func render(_ fixture: Fixture) async throws -> (frames: [Int: CGRect], inks: [Int: CGRect]) {
             _ = Self.font
             var nodes: [Int: Node] = [:]
             let root = node(fixture.root, into: &nodes)
@@ -87,27 +93,73 @@ import UniformTypeIdentifiers
             host.layoutSubtreeIfNeeded()
             try await eventually { nodes.values.allSatisfy { $0.frame != nil } }
             let origin = root.frame?.origin ?? .zero
-            return nodes.mapValues { node in
+            let frames = nodes.mapValues { node in
                 let frame = node.frame ?? .zero
                 return frame.offsetBy(dx: -origin.x, dy: -origin.y)
             }
+            let expected = fixture.inks ?? [:]
+            var inks: [Int: CGRect] = [:]
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !Self.mismatches(expected, inks).isEmpty, ContinuousClock.now < deadline {
+                pumpRunLoop()
+                try await Task.sleep(for: .milliseconds(20))
+                inks = Self.inks(in: host, of: expected.keys.compactMap { Int($0) }, nodes).mapValues {
+                    $0.offsetBy(dx: -origin.x, dy: -origin.y)
+                }
+            }
+            return (frames, inks)
+        }
+
+        private static func inks(in host: NSView, of ids: Array<Int>, _ nodes: [Int: Node]) -> [Int: CGRect] {
+            let scale = 2
+            guard
+                let bitmap = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width) * scale, pixelsHigh: Int(host.bounds.height) * scale,
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0, bitsPerPixel: 0)
+            else { return [:] }
+            bitmap.size = host.bounds.size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            guard let data = bitmap.bitmapData else { return [:] }
+            var inks: [Int: CGRect] = [:]
+            for id in ids {
+                guard let frame = nodes[id]?.frame else { continue }
+                var ink = CGRect.null
+                let rows = max(Int(frame.minY) * scale, 0)..<min(Int(frame.maxY.rounded(.up)) * scale, bitmap.pixelsHigh)
+                let columns = max(Int(frame.minX) * scale, 0)..<min(Int(frame.maxX.rounded(.up)) * scale, bitmap.pixelsWide)
+                for y in rows {
+                    for x in columns {
+                        guard data[y * bitmap.bytesPerRow + x * 4 + 3] >= 128 else { continue }
+                        ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+                    }
+                }
+                guard !ink.isNull else { continue }
+                let factor = 1 / CGFloat(scale)
+                inks[id] = ink.applying(CGAffineTransform(scaleX: factor, y: factor))
+            }
+            return inks
+        }
+
+        private static func mismatches(_ expected: [String: Array<CGFloat>], _ actual: [Int: CGRect]) -> Array<String> {
+            var mismatches: Array<String> = []
+            for (id, rect) in expected.sorted(by: { $0.key < $1.key }) {
+                guard let key = Int(id), let frame = actual[key], rect.count == 4 else {
+                    mismatches.append("#\(id) has no frame")
+                    continue
+                }
+                let measured = [frame.minX, frame.minY, frame.width, frame.height]
+                if zip(measured, rect).contains(where: { abs($0 - $1) > 0.5 }) {
+                    mismatches.append("#\(id) \(measured) != \(rect)")
+                }
+            }
+            return mismatches
         }
 
         @Test(arguments: names)
         func matchesChromium(_ name: String) async throws {
             let fixture = try #require(Self.loaded.get().first { $0.name == name })
-            let frames = try await render(fixture)
-            var mismatches: Array<String> = []
-            for (id, expected) in fixture.frames.sorted(by: { $0.key < $1.key }) {
-                guard let key = Int(id), let frame = frames[key], expected.count == 4 else {
-                    mismatches.append("#\(id) has no frame")
-                    continue
-                }
-                let actual = [frame.minX, frame.minY, frame.width, frame.height]
-                if zip(actual, expected).contains(where: { abs($0 - $1) > 0.5 }) {
-                    mismatches.append("#\(id) \(actual) != \(expected)")
-                }
-            }
+            let (frames, inks) = try await render(fixture)
+            let mismatches = Self.mismatches(fixture.frames, frames) + Self.mismatches(fixture.inks ?? [:], inks).map { "ink \($0)" }
             #expect(mismatches.isEmpty, "\(name): \(mismatches.joined(separator: ", "))")
         }
 

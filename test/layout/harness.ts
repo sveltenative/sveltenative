@@ -26,16 +26,19 @@ type ResolvedNode = {
 export type ResolvedFixture = Omit<LayoutFixture, "root"> & {
   root: ResolvedNode;
   frames?: Record<string, Frame>;
+  inks?: Record<string, Frame>;
 };
 
 const root = path.resolve(import.meta.dirname, "../..");
-const AHEM = path.join(root, "Tests/SvelteNativeTests/Fixtures/Ahem.ttf");
+const FIXTURES = path.join(root, "Tests/SvelteNativeTests/Fixtures");
+const AHEM = path.join(FIXTURES, "Ahem.ttf");
 export const OUTPUT = path.join(
   root,
   "Tests/SvelteNativeTests/Fixtures/layout-differential.json",
 );
 
 const inlineTags = new Set(["span", "strong", "a"]);
+const textTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
 function walk(node: LayoutNode, visit: (node: LayoutNode) => void): void {
   visit(node);
@@ -81,7 +84,7 @@ function lowered(
         else attributes[attribute.name] = literal(attribute.value);
       }
     const { nodes } = element.fragment;
-    const isText = element.name === "p" || inlineTags.has(element.name);
+    const isText = textTags.has(element.name) || inlineTags.has(element.name);
     const isMixed =
       isText && nodes.some((node) => node.type === "RegularElement");
     const text = nodes.find((node) => node.type === "Text");
@@ -138,7 +141,9 @@ export async function resolveFixtures(
   const tags = fixtures.flatMap((fixture) => {
     const lines: Array<string> = [];
     walk(fixture.root, (node) => {
-      if (node.tag !== "#text")
+      if (node.tag === "img")
+        lines.push(`<img class="${node.classes ?? ""}" />`);
+      else if (node.tag !== "#text")
         lines.push(
           `<${node.tag ?? "div"} class="${node.classes ?? ""}"></${node.tag ?? "div"}>`,
         );
@@ -168,6 +173,7 @@ export async function resolveFixtures(
           ...(classes !== "" &&
             resolveClasses(table, tag, classes, state).attrs),
           ...(node.isMarkdown === true && { markdown: true }),
+          ...(node.src != null && { src: node.src }),
           ...node.attributes,
         },
         children: (node.children ?? []).map((child) => resolve(child)),
@@ -177,18 +183,29 @@ export async function resolveFixtures(
   });
 }
 
-function markup(node: LayoutNode, ids: { next: number }): string {
+function markup(
+  node: LayoutNode,
+  ids: { next: number },
+  inked: Array<string>,
+): string {
   if (node.tag === "#text") {
     ids.next += 1;
     return node.text ?? "";
   }
   const id = ++ids.next;
+  if (node.isInked === true) inked.push(String(id));
   const children =
     node.text ??
-    (node.children ?? []).map((child) => markup(child, ids)).join("");
+    (node.children ?? []).map((child) => markup(child, ids, inked)).join("");
   const classes = `${node.classes ?? ""} ${node.equivalent ?? ""}`.trim();
   if (node.tag != null && inlineTags.has(node.tag))
     return `<${node.tag} class="${classes}">${children}</${node.tag}>`;
+  if (node.tag === "img") {
+    const data = readFileSync(path.join(FIXTURES, node.src ?? "")).toString(
+      "base64",
+    );
+    return `<img data-id="${String(id)}" class="${classes}" src="data:image/png;base64,${data}">`;
+  }
   return `<div data-id="${String(id)}" class="${classes}">${children}</div>`;
 }
 
@@ -216,20 +233,25 @@ export async function measureFixtures(
 ): Promise<Array<ResolvedFixture>> {
   const css = await stylesheet(sources);
   const font = readFileSync(AHEM).toString("base64");
-  const page = await browser.newPage();
+  const page = await browser.newPage({ deviceScaleFactor: 2 });
   const measured: Array<ResolvedFixture> = [];
   for (const [index, fixture] of fixtures.entries()) {
     const source = sources[index];
     if (source == null) continue;
     const height =
       fixture.height == null ? "" : `height:${String(fixture.height)}px;`;
+    const inked: Array<string> = [];
+    const body = markup(source.root, { next: 0 }, inked);
     await page.setContent(`<!doctype html><html><head><style>${css}
 @font-face { font-family: Ahem; src: url(data:font/ttf;base64,${font}); }
 body { margin: 0; }
 #root { font: 10px/1 Ahem; width: ${String(fixture.width)}px; ${height} }
 #root a { color: inherit; text-decoration: none; }
-</style></head><body><div id="root" dir="${fixture.isRightToLeft === true ? "rtl" : "ltr"}">${markup(source.root, { next: 0 })}</div></body></html>`);
-    await page.evaluate(async () => document.fonts.ready);
+</style></head><body><div id="root" dir="${fixture.isRightToLeft === true ? "rtl" : "ltr"}">${body}</div></body></html>`);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      for (const image of document.images) await image.decode();
+    });
     const frames = await page.evaluate(() => {
       const origin = document
         .querySelector('[data-id="1"]')
@@ -247,7 +269,59 @@ body { margin: 0; }
       }
       return result;
     });
-    measured.push({ ...fixture, frames });
+    if (inked.length === 0) {
+      measured.push({ ...fixture, frames });
+      continue;
+    }
+    const screenshot = await page.screenshot({ omitBackground: true });
+    const inks = await page.evaluate(
+      async ({ png, ids }) => {
+        const response = await fetch(`data:image/png;base64,${png}`);
+        const bitmap = await createImageBitmap(await response.blob());
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d");
+        context?.drawImage(bitmap, 0, 0);
+        const data =
+          context?.getImageData(0, 0, bitmap.width, bitmap.height).data ?? [];
+        const scale = bitmap.width / window.innerWidth;
+        const pixels = (start: number, end: number): Array<number> =>
+          Array.from(
+            { length: Math.ceil(end * scale) - Math.floor(start * scale) },
+            (_, index) => Math.floor(start * scale) + index,
+          );
+        const origin = document
+          .querySelector('[data-id="1"]')
+          ?.getBoundingClientRect();
+        const result: Record<string, [number, number, number, number]> = {};
+        for (const id of ids) {
+          const rect = document
+            .querySelector(`[data-id="${CSS.escape(id)}"]`)
+            ?.getBoundingClientRect();
+          if (rect == null) continue;
+          const ink = { left: Infinity, top: Infinity, right: 0, bottom: 0 };
+          const rows = pixels(rect.top, rect.bottom);
+          const columns = pixels(rect.left, rect.right);
+          for (const y of rows)
+            for (const x of columns) {
+              if ((data[(y * bitmap.width + x) * 4 + 3] ?? 0) < 128) continue;
+              ink.left = Math.min(ink.left, x / scale);
+              ink.top = Math.min(ink.top, y / scale);
+              ink.right = Math.max(ink.right, (x + 1) / scale);
+              ink.bottom = Math.max(ink.bottom, (y + 1) / scale);
+            }
+          if (ink.left === Infinity) throw new Error(`#${id} has no ink`);
+          result[id] = [
+            Math.round((ink.left - (origin?.x ?? 0)) * 100) / 100,
+            Math.round((ink.top - (origin?.y ?? 0)) * 100) / 100,
+            Math.round((ink.right - ink.left) * 100) / 100,
+            Math.round((ink.bottom - ink.top) * 100) / 100,
+          ];
+        }
+        return result;
+      },
+      { png: screenshot.toString("base64"), ids: inked },
+    );
+    measured.push({ ...fixture, frames, inks });
   }
   await page.close();
   return measured;

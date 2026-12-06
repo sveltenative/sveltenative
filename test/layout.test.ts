@@ -17,11 +17,13 @@ import { OUTPUT, resolveFixtures } from "./layout/harness.ts";
 describe("layout differential fixtures", () => {
   it("match the fixtures and the class table they were measured with", async () => {
     const committed = JSON.parse(readFileSync(OUTPUT, "utf8")) as {
-      fixtures: Array<{ frames?: unknown }>;
+      fixtures: Array<{ frames?: unknown; inks?: unknown }>;
     };
     const current = await resolveFixtures(fixtures);
     expect(
-      committed.fixtures.map(({ frames: _frames, ...rest }) => rest),
+      committed.fixtures.map(
+        ({ frames: _frames, inks: _inks, ...rest }) => rest,
+      ),
     ).toEqual(structuredClone(current));
   });
 });
