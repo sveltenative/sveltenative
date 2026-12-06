@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import SvelteNative
+@_spi(Diagnostics) @testable import SvelteNative
 
 #if canImport(UIKit)
     import UIKit
@@ -68,6 +68,18 @@ struct RuntimeTests {
         runtime.receiveMemoryWarning()
         runtime.settle()
         #expect(runtime.store.node(2)?.attributes["memorywarning"] == .bool(true))
+    }
+
+    @MainActor @Test func idlesOnlyOnceAQueuedCallHasRunAndItsCommitsApply() async throws {
+        let runtime = try runtime(
+            mountScript + """
+                globalThis.__svelteAppEvent = (type) => attr(2, type, true);
+                """)
+        runtime.receiveMemoryWarning()
+        #expect(runtime.store.node(2)?.attributes["memorywarning"] == nil)
+        await runtime.idle()
+        #expect(runtime.store.node(2)?.attributes["memorywarning"] == .bool(true))
+        #expect(runtime.error == nil)
     }
 
     #if canImport(UIKit)
