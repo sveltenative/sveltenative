@@ -452,6 +452,7 @@ jobs:
 
       - name: Pack the npm packages and build the add-on
         run: |
+          rm -rf build/sv
           mkdir -p build/sv
           pnpm pack --pack-destination build/sv
           (cd packages/cli && pnpm pack --pack-destination ../../build/sv)
