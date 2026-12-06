@@ -1,5 +1,8 @@
 package dev.sveltenative.host
 
+import com.facebook.soloader.nativeloader.NativeLoader
+import com.facebook.soloader.nativeloader.SystemDelegate
+
 internal interface NativeHost {
     fun onCommit(json: ByteArray, animation: ByteArray?, hasCompletion: Boolean, completion: Int)
     fun onInvoke(id: Int, method: ByteArray, json: ByteArray)
@@ -15,6 +18,7 @@ internal interface NativeHost {
 
 internal object NativeRuntime {
     init {
+        if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())
         System.loadLibrary("svelte_native")
     }
 

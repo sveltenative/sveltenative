@@ -80,6 +80,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.hermes.android) { version { strictly(hermesVersion) } }
     implementation(libs.fbjni)
+    implementation(libs.nativeloader)
 
     testImplementation(libs.junit)
 
