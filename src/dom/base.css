@@ -1,3 +1,5 @@
+@layer theme, base, components, utilities;
+
 :root {
   color-scheme: light dark;
   --sn-background: light-dark(#ffffff, #000000);
@@ -67,51 +69,6 @@ body {
   min-block-size: 0;
 }
 
-:where(.sn-app) :where(button) {
-  font: inherit;
-  color: var(--sn-tint);
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-
-:where(.sn-app) :where(button[variant="bordered"], button[variant="glass"]) {
-  padding: 0.4375rem 0.875rem;
-  border-radius: 999px;
-  background: var(--sn-fill);
-}
-
-:where(.sn-app) :where(input[type="file"])::file-selector-button {
-  margin-inline-end: 0.5rem;
-  padding: 0.4375rem 0.875rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--sn-fill);
-  color: var(--sn-tint);
-  font: inherit;
-}
-
-:where(.sn-app) :where(select:not([multiple], [size])) {
-  block-size: max(1.5rem, 1lh + 0.25rem);
-}
-
-:where(.sn-app)
-  :where(input[type="checkbox"]:not([switch]), input[type="radio"]) {
-  inline-size: 1.5rem;
-  block-size: 1.5rem;
-  margin: 0;
-}
-
-:where(.sn-app) :where(a) {
-  color: var(--sn-tint);
-  text-decoration: none;
-}
-
-:where(.sn-app) :where(p, dd, blockquote) :where(a[href]) {
-  text-decoration: underline;
-}
-
 @layer base {
   :where(.sn-app)
     :where(a[href]):not(
@@ -123,30 +80,81 @@ body {
   }
 }
 
-:where(.sn-app) :where(:focus-visible) {
-  outline: 2px solid var(--sn-tint);
-  outline-offset: 2px;
-}
+@layer components {
+  :where(.sn-app) :where(button) {
+    font: inherit;
+    color: var(--sn-tint);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
 
-:where(.sn-app)
-  :where(
-    input:not([type]),
-    input[type="text"],
-    input[type="search"],
-    input[type="email"],
-    input[type="password"],
-    input[type="url"],
-    input[type="tel"],
-    input[type="number"],
-    textarea,
-    select
-  ) {
-  font: inherit;
-  color: inherit;
-  background: var(--sn-fill);
-  border: 0;
-  border-radius: 0.5rem;
-  padding: 0.4375rem 0.5rem;
+  :where(.sn-app) :where(button[variant="bordered"], button[variant="glass"]) {
+    padding: 0.4375rem 0.875rem;
+    border-radius: 999px;
+    background: var(--sn-fill);
+  }
+
+  :where(.sn-app) :where(input[type="file"])::file-selector-button {
+    margin-inline-end: 0.5rem;
+    padding: 0.4375rem 0.875rem;
+    border: 0;
+    border-radius: 999px;
+    background: var(--sn-fill);
+    color: var(--sn-tint);
+    font: inherit;
+  }
+
+  :where(.sn-app) :where(select:not([multiple], [size])) {
+    block-size: max(1.5rem, 1lh + 0.25rem);
+  }
+
+  :where(.sn-app)
+    :where(input[type="checkbox"]:not([switch]), input[type="radio"]) {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin: 0;
+  }
+
+  :where(.sn-app) :where(a) {
+    color: var(--sn-tint);
+    text-decoration: none;
+  }
+
+  :where(.sn-app) :where(p, dd, blockquote) :where(a[href]) {
+    text-decoration: underline;
+  }
+
+  :where(.sn-app) :where(:focus-visible) {
+    outline: 2px solid var(--sn-tint);
+    outline-offset: 2px;
+  }
+
+  :where(.sn-app)
+    :where(
+      input:not([type]),
+      input[type="text"],
+      input[type="search"],
+      input[type="email"],
+      input[type="password"],
+      input[type="url"],
+      input[type="tel"],
+      input[type="number"],
+      textarea,
+      select
+    ) {
+    font: inherit;
+    color: inherit;
+    background: var(--sn-fill);
+    border: 0;
+    border-radius: 0.5rem;
+    padding: 0.4375rem 0.5rem;
+  }
+
+  :where(.sn-app) :where(img) {
+    object-fit: contain;
+  }
 }
 
 .sn-visually-hidden {
@@ -177,10 +185,6 @@ li.sn-row:not(:has(> .sn-row-control))
     1 of :not(.sn-row-part)
   ) {
   display: flex;
-}
-
-:where(.sn-app) :where(img) {
-  object-fit: contain;
 }
 
 img[data-sn-missing] {

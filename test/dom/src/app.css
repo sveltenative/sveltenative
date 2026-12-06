@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @source "../../layout/fixtures.ts";
+@source inline("bg-black p-4 text-white size-4 object-cover");
 
 @utility hairline {
   border-width: hairlineWidth();

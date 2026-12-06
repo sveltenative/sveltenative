@@ -133,6 +133,62 @@ test.describe("layout", () => {
       alignItems: styledDiv?.alignItems,
     });
   });
+
+  test("an element's classes override its default styles", async ({ page }) => {
+    await open(page, "/");
+    const styles = await page.getByTestId("column").evaluate((column) => {
+      const measure = (
+        tag: string,
+        attributes: Record<string, string>,
+        classes: string,
+      ): Record<string, string> => {
+        const element = document.createElement(tag);
+        for (const [name, value] of Object.entries(attributes))
+          element.setAttribute(name, value);
+        element.className = classes;
+        column.append(element);
+        const { color, backgroundColor, paddingTop, width, objectFit } =
+          getComputedStyle(element);
+        element.remove();
+        return { color, backgroundColor, paddingTop, width, objectFit };
+      };
+      const classes = "bg-black p-4 text-white size-4 object-cover";
+      const tint = document.createElement("span");
+      tint.style.color = "var(--sn-tint)";
+      column.append(tint);
+      const tinted = getComputedStyle(tint).color;
+      tint.remove();
+      return {
+        tinted,
+        plainButton: measure("button", {}, ""),
+        button: measure("button", {}, classes),
+        plainInput: measure("input", { type: "text" }, ""),
+        input: measure("input", { type: "text" }, classes),
+        plainCheckbox: measure("input", { type: "checkbox" }, ""),
+        checkbox: measure("input", { type: "checkbox" }, classes),
+        plainImage: measure("img", { src: "data:," }, ""),
+        image: measure("img", { src: "data:," }, classes),
+      };
+    });
+    expect(styles.plainButton).toMatchObject({
+      color: styles.tinted,
+      paddingTop: "0px",
+    });
+    expect(styles.button).toMatchObject({
+      color: "rgb(255, 255, 255)",
+      backgroundColor: "rgb(0, 0, 0)",
+      paddingTop: "16px",
+    });
+    expect(styles.plainInput.paddingTop).toBe("7px");
+    expect(styles.input).toMatchObject({
+      backgroundColor: "rgb(0, 0, 0)",
+      paddingTop: "16px",
+    });
+    expect(styles.plainCheckbox.width).toBe("24px");
+    expect(styles.checkbox.width).toBe("16px");
+    expect(styles.plainImage.objectFit).toBe("contain");
+    expect(styles.image.objectFit).toBe("cover");
+  });
 });
 
 test.describe("hydration", () => {
