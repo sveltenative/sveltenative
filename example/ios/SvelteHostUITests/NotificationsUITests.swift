@@ -9,6 +9,7 @@ final class NotificationsUITests: UITestCase {
         .firstMatch
         var attempts = 0
         repeat {
+            if attempts > 0 { app.terminate() }
             attempts += 1
             launch(["-resetStorage", "-catalog", "notifications"])
         } while !answered.appears(timeout: 60) && attempts < 3
