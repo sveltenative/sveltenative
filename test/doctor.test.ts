@@ -250,6 +250,12 @@ describe("sveltenative doctor", () => {
       path.join(packageFolder(root), "Hermes", "hermesvm.xcframework"),
       { recursive: true },
     );
+    const stale = await report(root);
+    expect(stale.isHealthy).toBe(false);
+    mkdirSync(
+      path.join(packageFolder(root), "Hermes", "FormatJSIntlCore.xcframework"),
+      { recursive: true },
+    );
     const found = await report(root);
     expect(found.isHealthy).toBe(true);
     expect(found.lines.at(-1)).toBe(

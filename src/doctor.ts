@@ -273,7 +273,9 @@ function hermesCheck(
     !existsSync(bytecodeFile(path.resolve(root, outFile)))
   )
     return null;
-  return existsSync(path.join(swift.folder, "Hermes", "hermesvm.xcframework"))
+  return ["hermesvm.xcframework", "FormatJSIntlCore.xcframework"].every(
+    (framework) => existsSync(path.join(swift.folder, "Hermes", framework)),
+  )
     ? {
         status: "ok",
         title:

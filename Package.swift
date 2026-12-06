@@ -7,7 +7,9 @@ func ships(_ path: String) -> Bool {
         atPath: URL(filePath: #filePath).deletingLastPathComponent().appending(path: path).path(percentEncoded: false))
 }
 
-let usesHermes = ships("Hermes/hermesvm.xcframework") || ProcessInfo.processInfo.environment["SVELTE_NATIVE_HERMES"] == "1"
+let usesHermes =
+    (ships("Hermes/hermesvm.xcframework") && ships("Hermes/FormatJSIntlCore.xcframework"))
+    || ProcessInfo.processInfo.environment["SVELTE_NATIVE_HERMES"] == "1"
 
 let testTargets: Array<Target> = [
     .testTarget(
