@@ -176,7 +176,7 @@ public func Function<each A: Decodable>(_ name: String, _ body: @escaping @MainA
     }, async: nil)
 }
 
-public func AsyncFunction<each A: Decodable, R: Encodable>(
+public func AsyncFunction<each A: Decodable & Sendable, R: Encodable & Sendable>(
   _ name: String, _ body: @escaping @Sendable (repeat each A) async throws -> R
 ) -> FunctionItem {
   FunctionItem(
@@ -188,7 +188,7 @@ public func AsyncFunction<each A: Decodable, R: Encodable>(
 }
 
 @_disfavoredOverload
-public func AsyncFunction<each A: Decodable>(
+public func AsyncFunction<each A: Decodable & Sendable>(
   _ name: String, _ body: @escaping @Sendable (repeat each A) async throws -> Void
 ) -> FunctionItem {
   FunctionItem(

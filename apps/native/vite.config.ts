@@ -1,4 +1,8 @@
 import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: sveltenative() });
+export default defineConfig({
+  plugins: sveltenative({
+    app: { name: "Native", id: "dev.sveltenative.nativeexample" },
+  }),
+});
