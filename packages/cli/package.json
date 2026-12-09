@@ -3,8 +3,18 @@
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "directory": "packages/cli"
+  },
+  "engines": {
+    "node": ">=26"
+  },
   "exports": {
+    "./android": "./src/android.ts",
     "./build": "./src/build.ts",
+    "./ios": "./src/ios.ts",
     "./stamp": "./src/stamp.ts"
   },
   "bin": {
@@ -12,10 +22,25 @@
   },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",
+    "@sveltenative/android": "workspace:*",
     "@sveltenative/core": "workspace:*",
+    "@sveltenative/ios": "workspace:*",
     "create-sveltenative": "workspace:*",
     "hermes-compiler": "260318099.0.9",
-    "playwright-core": "^1.65.2",
+    "playwright-core": "^1.65.2"
+  },
+  "peerDependencies": {
     "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "files": [
+    "assets",
+    "src"
+  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false
   }
 }

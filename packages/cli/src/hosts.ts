@@ -1,0 +1,63 @@
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+
+const SKIPPED = /^main\.js$|\.map$|^\.vite(?:\/|$)/;
+
+export type NativePlatform = "ios" | "android";
+
+export type Host = {
+  directory: string;
+  version: string;
+  checkout: string | null;
+};
+
+export function host(platform: NativePlatform): Host {
+  const manifest = createRequire(import.meta.url).resolve(
+    `@sveltenative/${platform}/package.json`,
+  );
+  const directory = path.dirname(manifest);
+  const checkout = path.resolve(directory, "..", "..");
+  return {
+    directory,
+    version: (JSON.parse(readFileSync(manifest, "utf8")) as { version: string })
+      .version,
+    checkout: existsSync(path.join(checkout, "crates", "core"))
+      ? checkout
+      : null,
+  };
+}
+
+export function run(command: string, args: Array<string>, cwd: string): void {
+  execFileSync(command, args, { cwd, stdio: "inherit" });
+}
+
+export function write(file: string, text: string | Uint8Array): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+export function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+export function stage(bundle: string, target: string): void {
+  rmSync(target, { recursive: true, force: true });
+  cpSync(bundle, target, {
+    recursive: true,
+    filter: (file) =>
+      !SKIPPED.test(path.relative(bundle, file).replaceAll("\\", "/")),
+  });
+}

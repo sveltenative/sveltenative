@@ -65,6 +65,7 @@ Options:
 
 - `--simulator`: Builds for the iOS simulator instead of a device.
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
+- `--driver`: Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-SNServer <url>` on iOS or `--es server <url>` on Android.
 
 ## sveltenative create
 

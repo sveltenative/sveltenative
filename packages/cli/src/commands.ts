@@ -7,6 +7,7 @@ import {
 export const OPTIONS = {
   ...CREATE_OPTIONS,
   simulator: { type: "boolean", default: false },
+  driver: { type: "boolean", default: false },
   team: { type: "string" },
   headless: { type: "boolean", default: false },
   web: { type: "boolean", default: false },
@@ -24,6 +25,10 @@ type Flag = keyof typeof OPTIONS;
 export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   ...CREATE_FLAGS,
   simulator: { summary: "Builds for the iOS simulator instead of a device." },
+  driver: {
+    summary:
+      "Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-SNServer <url>` on iOS or `--es server <url>` on Android.",
+  },
   team: {
     value: "<id>",
     summary:
@@ -82,7 +87,7 @@ export const COMMANDS: Record<
   },
   build: {
     args: "<ios|android>",
-    flags: ["simulator", "team"],
+    flags: ["simulator", "team", "driver"],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
   },

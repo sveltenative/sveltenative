@@ -32,13 +32,18 @@ public final class SvelteNativeSceneDelegate: UIResponder, UIWindowSceneDelegate
 public final class SvelteNativeViewController: UIViewController {
   private let files: URL
   private let origin: URL
+  private let server: URL?
   private var script: Data?
+  private var hub: HubSession?
 
   public init(bundle: Bundle = .main) {
     files = bundle.bundleURL.appending(path: "app")
     origin =
       (bundle.object(forInfoDictionaryKey: "SNOrigin") as? String).flatMap(URL.init(string:))
       ?? URL(string: "https://localhost")!
+    server =
+      bundle.object(forInfoDictionaryKey: "SNDriver") as? Bool == true
+      ? UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:)) : nil
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -51,12 +56,21 @@ public final class SvelteNativeViewController: UIViewController {
     let base = URL(string: "/", relativeTo: origin)!.absoluteURL
     let view = SvelteNativeView(
       origin: origin.absoluteString, baseURL: base, url: base, files: files)
+    self.view = view
+    if let server {
+      let file = files.appending(path: "main.hbc")
+      let hub = HubSession(server: server, view: view) { _ in
+        (try Data(contentsOf: file, options: .alwaysMapped), "main.js")
+      }
+      self.hub = hub
+      hub.start()
+      return
+    }
     view.onReload = { [weak view, weak self] in
       guard let view, let self else { return }
       view.reset()
       run(view)
     }
-    self.view = view
     run(view)
   }
 

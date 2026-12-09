@@ -29,25 +29,13 @@ type File = string | { from: string };
 
 const root = path.resolve(import.meta.dirname, "..");
 const template = path.join(root, "template");
-const repo = path.resolve(root, "..", "..");
-const isLinked = existsSync(path.join(repo, "crates", "core"));
 const manifest = JSON.parse(
   readFileSync(path.join(root, "package.json"), "utf8"),
 ) as { version: string; devDependencies: Record<string, string> };
 
-function installed(name: string): string | null {
-  const file = path.join(root, "node_modules", name, "package.json");
-  if (!isLinked || !existsSync(file)) return null;
-  return (JSON.parse(readFileSync(file, "utf8")) as { version: string })
-    .version;
-}
-
 function version(name: string): string {
-  if (name.startsWith("@sveltenative/"))
-    return isLinked
-      ? `link:${path.join(repo, "packages", name.slice("@sveltenative/".length))}`
-      : `^${manifest.version}`;
-  const found = installed(name) ?? manifest.devDependencies[name];
+  if (name.startsWith("@sveltenative/")) return `^${manifest.version}`;
+  const found = manifest.devDependencies[name];
   if (found == null) throw new Error(`no version for ${name}`);
   return found;
 }
@@ -138,6 +126,7 @@ function files(name: string, options: Options): Record<string, File> {
     ".gitignore":
       "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.sveltenative/\n",
     "package.json": packageJson(name, options),
+    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
     "vite.config.ts": viteConfig(name, options),
     ...(options.tailwind && { "src/app.css": { from: "app.css" } }),
   };

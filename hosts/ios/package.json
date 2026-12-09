@@ -1,0 +1,16 @@
+{
+  "name": "@sveltenative/ios",
+  "version": "0.0.0",
+  "license": "MIT",
+  "files": [
+    "DevApp/App",
+    "Frameworks",
+    "Package.swift",
+    "Sources"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "directory": "hosts/ios"
+  }
+}

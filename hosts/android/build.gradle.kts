@@ -1,10 +1,13 @@
+import groovy.json.JsonSlurper
+
 plugins {
   id("com.android.library") version "9.5.3"
-  id("com.android.application") version "9.5.3" apply false
   id("org.jetbrains.kotlin.android") version "2.5.0" apply false
+  `maven-publish`
 }
 
 group = "dev.sveltenative"
+version = (JsonSlurper().parse(file("package.json")) as Map<*, *>)["version"] as String
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
 val abis = providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")
@@ -54,6 +57,24 @@ android {
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
+  }
+
+  publishing {
+    singleVariant("release")
+  }
+}
+
+publishing {
+  publications {
+    register<MavenPublication>("release") {
+      afterEvaluate { from(components["release"]) }
+    }
+  }
+  repositories {
+    maven {
+      name = "package"
+      url = uri(layout.projectDirectory.dir("maven"))
+    }
   }
 }
 

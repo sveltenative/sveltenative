@@ -20,6 +20,9 @@ it("stamps each host from its own sources and names the rebuild command", () => 
   } finally {
     rmSync(probe);
   }
+  expect(rebuildCommand("ios", "sn-test")).toBe(
+    "SN_SIMULATOR=sn-test pnpm dev-app:ios",
+  );
   expect(rebuildCommand("android", "sn-test")).toBe(
     "SN_EMULATOR=sn-test pnpm dev-app:android",
   );

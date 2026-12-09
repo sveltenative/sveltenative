@@ -15,6 +15,8 @@ packages:
   - packages/*
   - apps/*
   - tools/*
+  - hosts/*
+  - crates/node/npm/*
 
 overrides:
   katex: ^0.18.2

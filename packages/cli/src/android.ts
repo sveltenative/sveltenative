@@ -1,0 +1,149 @@
+import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import type { App, Shell } from "./build.ts";
+import type { Host } from "./hosts.ts";
+import { escapeXml, host, run, stage, write } from "./hosts.ts";
+
+const ABIS =
+  'providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")';
+
+function gradle(android: Host, project: string, tasks: Array<string>): void {
+  const gradlew = path.join(android.directory, "gradlew");
+  try {
+    run(gradlew, ["-p", project, ...tasks, "--quiet"], project);
+  } finally {
+    run(gradlew, ["-p", project, "--stop", "--quiet"], project);
+  }
+}
+
+function settings(shell: Shell, android: Host): string {
+  const local =
+    android.checkout == null
+      ? `\n    maven { url = uri(${JSON.stringify(path.join(android.directory, "maven"))}) }`
+      : "";
+  const included =
+    android.checkout == null
+      ? ""
+      : `includeBuild(${JSON.stringify(android.directory)})\n`;
+  return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
+}
+
+function appBuild(shell: Shell, android: Host): string {
+  const isDev = shell.stamp != null;
+  const dependency =
+    android.checkout == null
+      ? `dev.sveltenative:sveltenative:${android.version}`
+      : "dev.sveltenative:sveltenative";
+  const devapp = path.join(android.directory, "devapp", "src", "main");
+  const sources = isDev
+    ? `\n  sourceSets.getByName("main") {\n    manifest.srcFile(${JSON.stringify(path.join(devapp, "AndroidManifest.xml"))})\n    kotlin.srcDir(${JSON.stringify(path.join(devapp, "kotlin"))})\n    res.srcDir(${JSON.stringify(path.join(devapp, "res"))})\n  }\n`
+    : "";
+  const release = isDev
+    ? ""
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("snKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("snKeyAlias").orNull\n        keyPassword = providers.gradleProperty("snKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n  }\n`;
+  return `plugins {\n  id("com.android.application")\n}\n\nval keystore = providers.gradleProperty("snKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})\n}\n`;
+}
+
+function manifest(shell: Shell): string {
+  const metadata = [
+    `    <meta-data\n      android:name="dev.sveltenative.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
+    ...(shell.driver
+      ? [
+          '    <meta-data\n      android:name="dev.sveltenative.driver"\n      android:value="true" />',
+        ]
+      : []),
+  ].join("\n");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.sveltenative.SvelteNativeActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>\n    </activity>\n  </application>\n</manifest>\n`;
+}
+
+function theme(items: string): string {
+  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <style name="Theme.App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">\n    <item name="android:windowLightStatusBar">true</item>\n    <item name="android:windowLightNavigationBar">true</item>\n${items}  </style>\n</resources>\n`;
+}
+
+function resources(shell: Shell): Record<string, string> {
+  return {
+    "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${escapeXml(shell.name).replaceAll("'", String.raw`\'`)}</string>\n</resources>\n`,
+    "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
+    "values/themes.xml": theme(
+      '    <item name="android:windowBackground">@drawable/launch</item>\n',
+    ),
+    "values-v31/themes.xml": theme(
+      '    <item name="android:windowBackground">@drawable/launch</item>\n    <item name="android:windowSplashScreenBackground">@color/launch_background</item>\n',
+    ),
+    "drawable/launch.xml": `<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n  <item android:drawable="@color/launch_background" />\n  <item\n    android:width="80dp"\n    android:height="80dp"\n    android:gravity="center"\n    android:drawable="@drawable/launch_image" />\n</layer-list>\n`,
+    "mipmap-anydpi/ic_launcher.xml": `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <background android:drawable="@android:color/white" />\n  <foreground>\n    <inset\n      android:drawable="@drawable/ic_launcher_image"\n      android:inset="16.7%" />\n  </foreground>\n</adaptive-icon>\n`,
+  };
+}
+
+function generate(shell: Shell, android: Host, project: string): void {
+  const properties = readFileSync(
+    path.join(android.directory, "gradle.properties"),
+    "utf8",
+  )
+    .split("\n")
+    .filter((line) => !line.startsWith("hermesVersion="))
+    .join("\n");
+  const files: Record<string, string> = {
+    "settings.gradle.kts": settings(shell, android),
+    "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version "2.5.0" apply false\n}\n`,
+    "gradle.properties": properties,
+    "gradle/gradle-daemon-jvm.properties": readFileSync(
+      path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
+      "utf8",
+    ),
+    "app/build.gradle.kts": appBuild(shell, android),
+  };
+  for (const [file, text] of Object.entries(files))
+    write(path.join(project, file), text);
+  if (shell.stamp != null) return;
+  const main = path.join(project, "app", "src", "main");
+  const res = path.join(main, "res");
+  rmSync(res, { recursive: true, force: true });
+  write(path.join(main, "AndroidManifest.xml"), manifest(shell));
+  const generated = Object.entries(resources(shell));
+  for (const [file, text] of generated) write(path.join(res, file), text);
+  mkdirSync(path.join(res, "drawable-nodpi"), { recursive: true });
+  cpSync(shell.icon, path.join(res, "drawable-nodpi", "ic_launcher_image.png"));
+  cpSync(
+    shell.splash.image,
+    path.join(res, "drawable-nodpi", "launch_image.png"),
+  );
+}
+
+export function buildAndroid(app: App): Array<string> {
+  const android = host("android");
+  const project = path.join(app.root, ".sveltenative", "android");
+  generate(app, android, project);
+  stage(app.bundle, path.join(project, "app", "src", "main", "assets", "app"));
+  gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);
+  const outputs = path.join(project, "app", "build", "outputs");
+  const out = path.join(app.root, "dist", "android");
+  mkdirSync(out, { recursive: true });
+  const apk = path.join(out, `${app.product}.apk`);
+  const aab = path.join(out, `${app.product}.aab`);
+  cpSync(path.join(outputs, "apk", "release", "app-release.apk"), apk);
+  cpSync(path.join(outputs, "bundle", "release", "app-release.aab"), aab);
+  return [apk, aab];
+}
+
+export function buildAndroidDevApp(
+  shell: Shell,
+  abis: Array<string> = [],
+): string {
+  const android = host("android");
+  const project = path.join(shell.root, ".sveltenative", "dev-android");
+  generate(shell, android, project);
+  gradle(android, project, [
+    ":app:assembleDebug",
+    ...(abis.length > 0 ? [`-PsnAbis=${abis.join(",")}`] : []),
+  ]);
+  return path.join(
+    project,
+    "app",
+    "build",
+    "outputs",
+    "apk",
+    "debug",
+    "app-debug.apk",
+  );
+}

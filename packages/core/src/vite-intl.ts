@@ -18,7 +18,8 @@ type Spec = {
 
 export const INTL_MODULE = "virtual:sveltenative/intl";
 const RESOLVED = `\0${INTL_MODULE}`;
-const RUNTIME = fileURLToPath(new URL("intl.ts", import.meta.url));
+const EXT = path.extname(import.meta.filename);
+const RUNTIME = fileURLToPath(new URL(`intl${EXT}`, import.meta.url));
 const SPECS: Array<Spec> = [
   {
     name: "Locale",

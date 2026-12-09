@@ -15,6 +15,7 @@ import path from "node:path";
 import process from "node:process";
 
 const HERMES_VERSION = "260318099.0.9";
+const HERMES_SLICES = "ios-arm64,ios-arm64_x86_64-simulator";
 const HERMES_URL = `https://repo1.maven.org/maven2/com/facebook/hermes/hermes-ios/${HERMES_VERSION}/hermes-ios-${HERMES_VERSION}-hermes-ios-release.tar.gz`;
 const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
 
@@ -28,6 +29,18 @@ function run(command: string, args: Array<string>): void {
     stdio: "inherit",
     env: { ...process.env, IPHONEOS_DEPLOYMENT_TARGET: "26.0" },
   });
+}
+
+function stripped(target: string, scratch: string): string {
+  const library = path.join(scratch, target, "libsveltenative_core.a");
+  mkdirSync(path.dirname(library), { recursive: true });
+  run("strip", [
+    "-S",
+    "-o",
+    library,
+    path.join(root, "target", target, "release", "libsveltenative_core.a"),
+  ]);
+  return library;
 }
 
 function buildCore(): void {
@@ -49,9 +62,10 @@ function buildCore(): void {
     ]);
   }
 
-  const headers = mkdtempSync(path.join(tmpdir(), "sveltenative-headers-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-core-"));
+  const headers = path.join(scratch, "headers");
   const module = path.join(headers, "SvelteNativeCore");
-  mkdirSync(module);
+  mkdirSync(module, { recursive: true });
   cpSync(
     path.join(root, "crates", "core", "include", "sveltenative.h"),
     path.join(module, "sveltenative.h"),
@@ -67,19 +81,22 @@ function buildCore(): void {
     "-create-xcframework",
     ...RUST_TARGETS.flatMap((target) => [
       "-library",
-      path.join(root, "target", target, "release", "libsveltenative_core.a"),
+      stripped(target, scratch),
       "-headers",
       headers,
     ]),
     "-output",
     output,
   ]);
-  rmSync(headers, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
 }
 
 async function fetchHermes(): Promise<void> {
   const stamp = path.join(hermes, "VERSION");
-  if (existsSync(stamp) && readFileSync(stamp, "utf8") === HERMES_VERSION)
+  if (
+    existsSync(stamp) &&
+    readFileSync(stamp, "utf8") === `${HERMES_VERSION} ${HERMES_SLICES}`
+  )
     return;
 
   const [archive, checksum] = await Promise.all(
@@ -110,18 +127,23 @@ async function fetchHermes(): Promise<void> {
     recursive: true,
     force: true,
   });
-  cpSync(
-    path.join(
-      destroot,
-      "Library",
-      "Frameworks",
-      "universal",
-      "hermesvm.xcframework",
-    ),
-    path.join(frameworks, "hermesvm.xcframework"),
-    { recursive: true, verbatimSymlinks: true },
+  const universal = path.join(
+    destroot,
+    "Library",
+    "Frameworks",
+    "universal",
+    "hermesvm.xcframework",
   );
-  writeFileSync(stamp, HERMES_VERSION);
+  run("xcodebuild", [
+    "-create-xcframework",
+    ...HERMES_SLICES.split(",").flatMap((slice) => [
+      "-framework",
+      path.join(universal, slice, "hermesvm.framework"),
+    ]),
+    "-output",
+    path.join(frameworks, "hermesvm.xcframework"),
+  ]);
+  writeFileSync(stamp, `${HERMES_VERSION} ${HERMES_SLICES}`);
   rmSync(scratch, { recursive: true, force: true });
 }
 
