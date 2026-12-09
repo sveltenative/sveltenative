@@ -36,6 +36,14 @@ internal class WebFace(
   }
 
   var state: State = State.Idle
+  var index = 0
+  val status: Int
+    get() = when (state) {
+      State.Idle -> 0
+      State.Loading -> 1
+      is State.Loaded -> 2
+      State.Failed -> 3
+    }
   private val typefaces = HashMap<Int, Typeface>()
 
   val identity = "$family|${sources.joinToString { it.url }}|$weight|$style|$ranges"
@@ -120,16 +128,24 @@ internal class Fonts(
   private val directory = context.cacheDir.resolve("sveltenative-fonts")
   private var scheduled = false
 
+  private var all: List<WebFace> = emptyList()
+
   fun show(list: List<WebFace>) {
-    val previous = faces.values.flatten().associate { it.identity to it.state }
-    for (face in list) previous[face.identity]?.let { face.state = it }
-    faces = list.groupBy { it.family }
+    val previous = all.associateBy { it.identity }
+    all = list.mapIndexed { index, face -> (previous[face.identity] ?: face).also { it.index = index } }
+    faces = all.groupBy { it.family }
     onChange()
+  }
+
+  fun load(index: Int) {
+    all.getOrNull(index)?.let(::load)
   }
 
   fun load(face: WebFace) {
     if (face.state != WebFace.State.Idle) return
     face.state = WebFace.State.Loading
+    host().fontStatus(face.index, face.status)
+    handler.post { host().fontsChanged() }
     attempt(face, 0)
   }
 
@@ -137,14 +153,14 @@ internal class Fonts(
     val source = face.sources.getOrNull(index)
     if (source == null) {
       face.state = WebFace.State.Failed
-      loaded()
+      loaded(face)
       return
     }
     if (source.local) {
       val typeface = Typeface.create(source.url, Typeface.NORMAL).takeIf { it !== Typeface.DEFAULT }
       if (typeface == null) return attempt(face, index + 1)
       face.state = WebFace.State.Loaded(null, typeface)
-      loaded()
+      loaded(face)
       return
     }
     if (source.format !in FORMATS) return attempt(face, index + 1)
@@ -175,10 +191,11 @@ internal class Fonts(
     }.getOrNull()
     if (written == null) return attempt(face, index + 1)
     face.state = WebFace.State.Loaded(file, null, runCatching { coverage(decoded) }.getOrNull())
-    loaded()
+    loaded(face)
   }
 
-  private fun loaded() {
+  private fun loaded(face: WebFace) {
+    host().fontStatus(face.index, face.status)
     if (scheduled) return
     scheduled = true
     handler.post {

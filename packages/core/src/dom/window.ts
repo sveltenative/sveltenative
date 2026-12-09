@@ -36,6 +36,7 @@ import {
   UIEvent,
 } from "#web/events";
 import { installAnimations } from "./animation.ts";
+import { installFonts } from "./fonts.ts";
 import { computedStyle } from "./style.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -411,7 +412,7 @@ onLayout(() => {
   });
 });
 
-function getComputedStyle(
+export function getComputedStyle(
   element: SNElement,
 ): ReturnType<typeof computedStyle> {
   return computedStyle((name) => {
@@ -642,6 +643,7 @@ export function installWindow(): void {
     ErrorEvent,
     EventTarget,
     ...installAnimations(),
+    ...installFonts(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

@@ -91,6 +91,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var textAlign = 0
   private var accent = 0
   private var placeholderColor = 0
+  private var placeholderFamily = ""
+  private var placeholderSize = 0f
+  private var placeholderWeight = 400
+  private var placeholderItalic = false
+  private var placeholderLetterSpacing = 0f
   private var caretColor = 0
   private var decoration = 0
   private var decorationStyle = 0
@@ -162,6 +167,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     tag: String?,
     image: String?,
     features: String?,
+    placeholderFamily: String?,
     parent: NodeView?,
   ) {
     parentId = frame[at + 1]
@@ -188,6 +194,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     control = frame[at + 31]
     accent = frame[at + 32]
     placeholderColor = frame[at + 33]
+    placeholderSize = Float.fromBits(frame[at + 69])
+    placeholderWeight = frame[at + 70] and 0xffff
+    placeholderItalic = frame[at + 70] shr 16 != 0
+    placeholderLetterSpacing = Float.fromBits(frame[at + 71])
+    this.placeholderFamily = placeholderFamily ?: ""
     caretColor = frame[at + 34]
     scrollAxes = frame[at + 35]
     contentWidth = Float.fromBits(frame[at + 36])
@@ -349,6 +360,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it, 0) }
     val attribute = { name: String -> root.attribute(nodeId, name) }
     val paint = textPaint()
+    val hint = root.typesetter.paint(placeholderFamily, placeholderSize, placeholderWeight, placeholderItalic, placeholderLetterSpacing)
     input.configure(
       TextField.Options(
         multiline = control == TEXT_AREA,
@@ -370,6 +382,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
         color = color,
         caretColor = caretColor,
         placeholderColor = placeholderColor,
+        placeholderTypeface = hint.typeface,
+        placeholderTextSize = hint.textSize,
         textAlign = textAlign,
       ),
       attribute("value"),
@@ -774,8 +788,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 69
-    const val SLOTS = 5
+    const val STRIDE = 72
+    const val SLOTS = 6
     const val BOX = 0
     const val TEXT = 1
     const val FIELD = 2

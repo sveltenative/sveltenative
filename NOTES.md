@@ -17,6 +17,13 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: Tier 2 overlays
+
+- An element with `data-sn-surface` (`fit` or `fill`) is a separate layout root. It leaves the main flow and lays out at the width the host sets with `sn_core_set_surface`, with its own safe-area insets and a height that matches its content. Hit testing stays inside each surface. Because the native container draws the chrome, a UA rule drops position, inset, margin, max sizes, transforms, borders, radius, and shadow from a surface root. The host fills the container with the root's background color. Prior art checked: RN Modal and react-native-screens (a separate native root per modal) and Flutter's `Overlay`.
+- The Tier 3 seam is one call each way. JS calls `host.native(handle, name, method, json)`, and the host answers with `nativeEvent(handle, type, detail)`, whose string result lets JS answer synchronously. Hosts register factories by name (`sheet`, `dialog`, `alert`, `popover`, and `menu`). Dismiss requests and menu building run synchronously; `dismissed`, `select`, and `detent` reach the component as DOM events. Prior art checked: Expo Modules views and events, plus the synchronous JSI calls of React Native's new architecture.
+- `@sveltenative/ui` mirrors Bits UI part for part, so moving from `bits-ui` is an import change and shadcn-svelte wrappers keep working. The Vite plugin's `ui` option resolves `bits-ui` and `vaul-svelte` to it in the native environment only, when the app has `@sveltenative/ui` installed. Parts without a native version re-export Bits UI. It is on by default, because it changes nothing in the web build and nothing for apps without the package. Prior art checked: Zeego and the Bits UI source.
+- Sheets use UISheetPresentationController with custom detents from vaul snap points (a fit detent from the content height when there are none) and BottomSheetDialog. Dialogs use a sheet with a fit detent on iOS and a Material card on Android. Alerts use a centered card. Popovers, tooltips, and link previews use UIPopoverPresentationController with the `.none` adaptive style and PopupWindow. Menus whose items are plain data are fully native (UIMenu and PopupMenu). Context menus open from UIContextMenuInteraction and a long press. Prior art checked: Expo UI, @gorhom/bottom-sheet, react-native-ios-context-menu, NativeScript modals, and Flutter's `showModalBottomSheet`.
+
 ### 2026-12-09: implementation calls for rung 3
 
 - `sn_core_changes` replaces the full render. It returns the render nodes added or changed since the last call, in tree order with each node's index among its siblings, plus the IDs of removed nodes. The core compares every node's fingerprint only after layout has run. Otherwise it reports the restyled nodes and the nodes whose attributes changed. Because each host keeps its own model of the render tree, a flush costs the host time in proportion to what changed.
@@ -36,6 +43,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ### 2026-12-09: implementation calls for rung 2
 
 - Svelte's custom renderer does not support `bind:` on elements yet, so a pre-transform in the native Vite environment rewrites `bind:value`, `bind:checked`, and `bind:group` into an attribute and an event handler. The pre-transform parses each component with `svelte/compiler` and edits the source with magic-string. It handles function bindings, turns the values of number and range inputs into numbers, and runs the component's own `oninput` or `onchange` handler after the write. We delete it when Svelte gives custom renderers a binding hook. Prior art checked: NativeScript's svelte-native, which also rewrites bindings in a preprocessor.
+- Native `{@html}`, `innerHTML`, `outerHTML`, and `insertAdjacentHTML` parse markup with parse5, which follows the HTML spec's fragment parsing algorithm. The native pre-transform rewrites `{@html expr}` into a small block that inserts the parsed nodes before Svelte's anchor and removes them when the markup changes, because Svelte's custom renderer rejects `{@html}`. We delete the block once Svelte supports `{@html}` in custom renderers. Prior art checked: parse5 (MIT, used by jsdom), htmlparser2 (faster, but it does not build the spec's tree), and html5ever in the Rust core (spec-compliant, but the JS mirror would need the parsed tree sent back across the bridge).
 - A form control keeps its state in attributes (`value` and `checked`). JS owns the behavior a browser gives controls: checkbox and radio toggling (which a click handler can undo with `preventDefault`), label activation, submit and reset buttons, implicit submission (under the HTML rule, Enter submits a form that has no submit button only when the form has a single text field), focus and blur events, and `change` (which fires only after the user edits a field).
 - A native tap fires `pointerdown`, `touchstart`, `pointerup`, `touchend`, then the compatibility mouse events and `click`, with real coordinates, in the order mobile Chromium uses. A drag fires `pointermove` and `touchmove`. When a scroll view takes over the gesture, the target gets `pointercancel` and `touchcancel`. Canceling `pointerdown` skips the mouse events; canceling `touchstart` or `touchend` also skips `click`.
 - `localStorage` and `sessionStorage` are synchronous in-memory maps. `localStorage` loads once from the host's SQLite store at launch and writes each change through to it, with a quota of 5,000,000 characters. Prior art checked: expo-sqlite's `localStorage`.
@@ -77,6 +85,17 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
+- The Android driver screenshot captures only the host view, which leaves presented overlays out of it.
+- On Android, a non-modal sheet still blocks touches outside it.
+- Android menus don't show item shortcuts.
+- On Android, a dialog card taller than the screen is clipped.
+- On Android, a sheet's grabber and theme are fixed when the sheet is created.
+- An open popover doesn't follow its anchor when the anchor moves.
+- On Android, the sheet loses its accessibility dismiss action.
+- On iOS, context menus inside a surface are not supported.
+- On iOS, dashed borders draw solid.
+- Select and Combobox have no native versions yet.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -114,8 +133,11 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
-- Setting `innerHTML` to anything but the empty string throws.
-- Element nodes have no `cloneNode`, and `FormData` leaves out file inputs.
+- On native, `FormData` leaves out file inputs.
+- On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
+- Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
+- The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
+- SvelteKit's router handling of GET forms is untested on native.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
 - Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
@@ -137,7 +159,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Background position and size lists of different lengths animate discretely.
 - `animation-timeline` with scroll and view timelines is not supported.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
-- `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
@@ -145,9 +166,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
-- On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
-- `{@html}` outside `<svelte:head>` fails at runtime on native, because Svelte's custom renderer does not support it.
-- Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).
+- On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
+- The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
+- The `width` and `height` attributes of an image do not produce Chromium's `aspect-ratio: auto <width> / <height>`.
+- The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.
+- A relatively positioned inline element ignores a percentage `top` or `bottom`.
+- `getComputedStyle` reports the sizes of `min-content`, `max-content`, and `fit-content` as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`. It also drops the `unsafe` alignment keyword. Both happen because the core collapses some values when it parses them.
+- `getComputedStyle` returns an empty string for `cursor`, `float`, `text-shadow`, or `text-decoration-thickness`, because the core does not store them. The core also does not serialize the `grid` or `list-style` shorthands.
+- An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
 - The core ignores images in `content` and `@counter-style` rules.
 - A `::before` or `::after` with only spaces as its content gets an empty accessible name, while Chromium keeps the spaces.
 - An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.

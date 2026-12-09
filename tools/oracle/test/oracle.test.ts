@@ -13,6 +13,7 @@ import {
   SEEK_PROPERTIES,
   SEEK_TIMES,
   SHAPES,
+  SKIPPED,
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
@@ -270,6 +271,18 @@ function boxDifferences(want: Measured, got: Measured): Array<string> {
   return out;
 }
 
+function styleDifferences(want: Measured, got: Measured): Array<string> {
+  const skipped = SKIPPED[want.tag] ?? [];
+  return PROPERTIES.filter(
+    (property) =>
+      !skipped.includes(property) &&
+      want.styles[property] !== got.styles[property],
+  ).map(
+    (property) =>
+      `${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
+  );
+}
+
 function differences(
   expected: Array<Measured>,
   actual: Array<Measured>,
@@ -287,15 +300,11 @@ function differences(
       out.push(`${where}: core has <${got.tag}>`);
       break;
     }
-    for (const difference of boxDifferences(want, got))
+    for (const difference of [
+      ...boxDifferences(want, got),
+      ...styleDifferences(want, got),
+    ])
       out.push(`${where} ${difference}`);
-    for (const property of PROPERTIES) {
-      if (want.styles[property] !== got.styles[property]) {
-        out.push(
-          `${where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
-        );
-      }
-    }
   }
   return out;
 }

@@ -169,7 +169,7 @@ impl Default for Paint {
             shadows: Vec::new(),
             images: vec![Image::None],
             sizes: vec![Size::Explicit(None, None)],
-            positions: vec![[ZERO_PERCENT; 2]],
+            positions: vec![[Len::ZERO_PERCENT; 2]],
             repeats: vec![[0, 0]],
             clips: vec![0],
             origins: vec![1],
@@ -428,14 +428,12 @@ fn transform_origin(value: &str, units: &Units) -> Option<([Len; 2], f32)> {
     Some((position(&xy, units)?, z))
 }
 
-const ZERO_PERCENT: Len = Len { px: 0.0, pct: -0.0 };
-
 fn edge(word: &str) -> Option<(Option<bool>, Len)> {
     let percent = |pct: f32| Len { px: 0.0, pct };
     Some(match word {
-        "left" => (Some(true), ZERO_PERCENT),
+        "left" => (Some(true), Len::ZERO_PERCENT),
         "right" => (Some(true), percent(100.0)),
-        "top" => (Some(false), ZERO_PERCENT),
+        "top" => (Some(false), Len::ZERO_PERCENT),
         "bottom" => (Some(false), percent(100.0)),
         "center" => (None, percent(50.0)),
         _ => return None,
@@ -445,7 +443,7 @@ fn edge(word: &str) -> Option<(Option<bool>, Len)> {
 fn offset(word: &str, units: &Units) -> Option<Len> {
     let len = values::length(word, units)?;
     Some(if len == Len::ZERO && word.ends_with('%') {
-        ZERO_PERCENT
+        Len::ZERO_PERCENT
     } else {
         len
     })
@@ -503,14 +501,6 @@ fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
         index += 1;
     }
     Some([out[0]?, out[1]?])
-}
-
-fn len_css(len: Len) -> String {
-    if len.px == 0.0 && len.pct == 0.0 && len.pct.is_sign_negative() {
-        "0%".to_owned()
-    } else {
-        len.css()
-    }
 }
 
 type Interpolation = (String, Option<String>);
@@ -1100,7 +1090,7 @@ pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
 }
 
 fn position_css(at: [Len; 2]) -> String {
-    format!("{} {}", len_css(at[0]), len_css(at[1]))
+    format!("{} {}", Len::css(at[0]), Len::css(at[1]))
 }
 
 fn is_center(at: [Len; 2]) -> bool {
@@ -1326,7 +1316,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "transform" => transform_css(paint, [0.0, 0.0]),
         "transform-origin" => {
             let ([x, y], z) = paint.origin;
-            let mut parts = vec![len_css(x), len_css(y)];
+            let mut parts = vec![Len::css(x), Len::css(y)];
             if z != 0.0 {
                 parts.push(format!("{}px", values::serialize_number(z)));
             }

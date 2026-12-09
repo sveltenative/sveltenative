@@ -115,6 +115,10 @@ export default antfu(
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
   {
+    files: ["packages/core/test/fixtures/*.svelte"],
+    rules: { "svelte/no-at-html-tags": "off" },
+  },
+  {
     files: ["packages/core/test/fixtures/dom-probes.ts"],
     rules: {
       "slop/no-chained-type-assertions": "off",

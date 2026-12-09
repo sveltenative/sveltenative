@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -395,6 +396,45 @@ function nativeModules(): Plugin {
   };
 }
 
+const UI_ALIASES = new Map([
+  ["bits-ui", "@sveltenative/ui/bits"],
+  ["vaul-svelte", "@sveltenative/ui/vaul"],
+]);
+
+function uiAliases(): Plugin {
+  let uiRoot: string | null = null;
+  return {
+    name: "sveltenative:ui",
+    enforce: "pre",
+    configResolved(config) {
+      try {
+        uiRoot = path.join(
+          path.dirname(
+            createRequire(path.join(config.root, "package.json")).resolve(
+              "@sveltenative/ui/package.json",
+            ),
+          ),
+          "src",
+        );
+      } catch {
+        uiRoot = null;
+      }
+    },
+    async resolveId(id, importer, options) {
+      const target = UI_ALIASES.get(id);
+      if (
+        target == null ||
+        uiRoot == null ||
+        importer == null ||
+        importer.includes("/node_modules/") ||
+        importer.startsWith(uiRoot)
+      )
+        return null;
+      return this.resolve(target, importer, { ...options, skipSelf: true });
+    },
+  };
+}
+
 function inlineCss(): Plugin {
   return {
     name: "sveltenative:inline-css",
@@ -622,11 +662,13 @@ export function nativePlugins({
   web,
   svelteOptions = {},
   kit = null,
+  ui = true,
 }: {
   entry: string;
   web: Array<Plugin>;
   svelteOptions?: Parameters<typeof svelte>[0];
   kit?: KitNative | null;
+  ui?: boolean;
 }): Array<Plugin> {
   let isServe = false;
   const nativeSvelte = svelte({
@@ -649,6 +691,7 @@ export function nativePlugins({
     ...web,
     ...scoped(
       [
+        ...(ui ? [uiAliases()] : []),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
@@ -665,6 +708,7 @@ export function nativePlugins({
 
 export function sveltenative({
   entry = "/src/main.ts",
-}: { entry?: string } = {}): Array<Plugin> {
-  return nativePlugins({ entry, web: scoped(svelte(), "client") });
+  ui = true,
+}: { entry?: string; ui?: boolean } = {}): Array<Plugin> {
+  return nativePlugins({ entry, web: scoped(svelte(), "client"), ui });
 }

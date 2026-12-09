@@ -92,7 +92,7 @@ export class Hub {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly pending = new Map<
     number,
-    { socket: WebSocket; id: number }
+    { socket: WebSocket; id: number; device: WebSocket }
   >();
   private readonly server = new WebSocketServer({ noServer: true });
   private nextId = 0;
@@ -133,6 +133,15 @@ export class Hub {
       this.connections.delete(socket);
       this.controllers.delete(socket);
       if (connection == null) return;
+      for (const [id, pending] of this.pending) {
+        if (pending.device !== socket) continue;
+        this.pending.delete(id);
+        this.post(pending.socket, {
+          channel: "result",
+          id: pending.id,
+          error: `${connection.device.name} disconnected`,
+        });
+      }
       this.logger().info(`${connection.device.name} disconnected`);
       this.emit("vite:client:disconnect", undefined, connection.client);
     });
@@ -193,7 +202,7 @@ export class Hub {
           return;
         }
         const id = ++this.nextId;
-        this.pending.set(id, { socket, id: message.id });
+        this.pending.set(id, { socket, id: message.id, device: target });
         this.post(target, { ...message, id });
         return;
       }

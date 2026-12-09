@@ -1117,8 +1117,11 @@ impl Accessibility {
                             ) || style.display == Display::Inline && space::is_replaced(tag)
                         })
                     || !matches!(tag, "span" | "label")
-                        && (scroller
-                            || scroll_container(style) && !space::is_replaced(tag)
+                        && ((scroller || scroll_container(style) && !space::is_replaced(tag))
+                            && tree.children(id).any(|child| match tree.node(child).kind {
+                                Kind::Text(_) => space::has_layout(core, child),
+                                _ => true,
+                            })
                             || positioned(style)
                             || inline_content(core, id))
             });
@@ -1639,9 +1642,12 @@ impl Accessibility {
                 } else if index.is_none()
                     && id != HTML
                     && id != crate::tree::BODY
-                    && core
-                        .render_node(id)
-                        .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
+                    && core.render_node(id).is_some_and(|node| {
+                        let axes = core.scroll_axes(node);
+                        node.id == id
+                            && (axes & 1 != 0 && node.content[0] > node.frame.width + 0.5
+                                || axes & 2 != 0 && node.content[1] > node.frame.height + 0.5)
+                    })
                 {
                     scrollers.push((found.len(), id));
                 }

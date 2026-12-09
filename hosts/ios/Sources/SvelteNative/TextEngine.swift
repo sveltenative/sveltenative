@@ -32,14 +32,17 @@ final class TextEngine {
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
+  private(set) var all: Array<WebFace> = []
 
   func show(_ list: Array<WebFace>) {
-    var previous: Dictionary<String, WebFace.State> = [:]
-    for face in faces.values.joined() { previous[face.identity] = face.state }
-    for face in list {
-      if let state = previous[face.identity] { face.state = state }
+    var previous: Dictionary<String, WebFace> = [:]
+    for face in all { previous[face.identity] = face }
+    all = list.enumerated().map { index, face in
+      let kept = previous[face.identity] ?? face
+      kept.index = index
+      return kept
     }
-    faces = Dictionary(grouping: list, by: \.family)
+    faces = Dictionary(grouping: all, by: \.family)
     reset()
   }
 

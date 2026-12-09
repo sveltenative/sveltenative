@@ -104,7 +104,7 @@ final class Renderer {
     var canvas = false
     for raw in UnsafeBufferPointer(start: changes.nodes, count: changes.count) {
       let node = Node(raw)
-      if node.parent == noNode { top = node.id }
+      if node.parent == noNode, node.id == 0 { top = node.id }
       if node.id == 0 || node.id == 1 { canvas = true }
       if let entry = entries[node.id] {
         let old = entry.node
@@ -202,6 +202,20 @@ final class Renderer {
     cull(entry)
     CATransaction.commit()
     isBusy = false
+  }
+
+  func attachSurface(_ id: UInt32) {
+    guard let entry = entries[id], entry.view == nil else { return }
+    begin()
+    defer { isBusy = false }
+    realize(entry)
+  }
+
+  func detachSurface(_ id: UInt32) {
+    guard let entry = entries[id], entry.view != nil else { return }
+    begin()
+    defer { isBusy = false }
+    unrealize(entry)
   }
 
   func layout(_ core: OpaquePointer) -> Data {
@@ -302,7 +316,8 @@ final class Renderer {
 
   private func shows(_ entry: Entry) -> Bool {
     let node = entry.node
-    if node.parent == noNode || node.kind == .scroller || pinned.contains(node.id) { return true }
+    if node.parent == noNode { return node.id == top || owner.surfaceContainer(node.id) != nil }
+    if node.kind == .scroller || pinned.contains(node.id) { return true }
     let region = region(node.parent)
     let reach = entry.effects.shadows.map(\.reach).max() ?? 0
     let frame = node.paintedFrame.insetBy(dx: -reach - node.outlineWidth, dy: -reach - node.outlineWidth)
@@ -315,7 +330,9 @@ final class Renderer {
     guard let entry = entries[id] else { return .null }
     let node = entry.node
     let found: CGRect =
-      if node.parent == noNode {
+      if node.parent == noNode, node.id != top {
+        .infinite
+      } else if node.parent == noNode {
         visible(root, inset: .zero, axes: node.scroll).offsetBy(dx: -node.frame.minX, dy: -node.frame.minY)
       } else if !node.transform.isIdentity {
         .infinite
@@ -401,7 +418,8 @@ final class Renderer {
     let field =
       node.isTextControl
       ? FieldConfig(
-        node, font: text.font(for: node.textStyle) as UIFont, inForm: isInForm(entry),
+        node, font: text.font(for: node.textStyle) as UIFont,
+        placeholderFont: text.font(for: node.placeholderStyle) as UIFont, inForm: isInForm(entry),
         attribute: { owner.attribute(node.id, $0) })
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
@@ -415,7 +433,7 @@ final class Renderer {
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale) { owner.svg(node.id) }
-    if node.parent == noNode { root.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll) }
+    if node.id == top { root.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll) }
   }
 
   private func snap(_ value: CGFloat) -> CGFloat {
@@ -442,7 +460,9 @@ final class Renderer {
 
   private func attach(_ entry: Entry, _ view: NodeView) {
     let parent = entries[entry.node.parent]
-    let container = parent?.view?.contentView ?? root.content
+    let container =
+      parent?.view?.contentView ?? (entry.node.id == top ? root.content : owner.surfaceContainer(entry.node.id))
+    guard let container else { return }
     guard let siblings = parent?.children else {
       container.addSubview(view)
       return

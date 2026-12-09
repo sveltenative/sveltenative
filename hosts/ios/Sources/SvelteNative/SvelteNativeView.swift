@@ -28,6 +28,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let edge = UIScreenEdgePanGestureRecognizer()
   private let transport = Transport()
   private var renderer: Renderer!
+  private lazy var overlays = Overlays(owner: self)
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var engine: SNEngine?
@@ -55,6 +56,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     textEngine.want = { [weak self] face in self?.fonts.load(face) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
+    fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     renderer = Renderer(owner: self, root: root, text: textEngine)
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
@@ -128,6 +130,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     transport.cancelAll()
     sweep?.stop()
     sweep = nil
+    overlays.reset()
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
@@ -229,6 +232,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     guard isEvaluated else { return }
     render()
     renderer.refreshControls()
+    engine?.fontsChanged()
+  }
+
+  private func fontStatus(_ face: WebFace) {
+    sn_core_set_font_status(core, UInt32(face.index), face.status)
+    guard face.status == 1 else { return }
+    DispatchQueue.main.async { [weak self] in self?.engine?.fontsChanged() }
   }
 
   private func syncFonts() {
@@ -256,11 +266,74 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       pendingFocus = nil
       programmatic { _ = control.becomeFirstResponder() }
     }
+    if overlays.didRender() { render() }
   }
 
-  override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    guard isEvaluated, self.point(inside: point, with: event) else { return super.hitTest(point, with: event) }
-    let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
+  func scheduleRender() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, isEvaluated else { return }
+      render()
+    }
+  }
+
+  func surfaceContainer(_ id: UInt32) -> UIView? {
+    overlays.container(id)
+  }
+
+  func setSurface(_ id: UInt32, width: CGFloat, insets: Array<Float>?) {
+    if let insets {
+      insets.withUnsafeBufferPointer { sn_core_set_surface(core, id, Float(width), $0.baseAddress) }
+    } else {
+      sn_core_set_surface(core, id, Float(width), nil)
+    }
+  }
+
+  func rect(_ id: UInt32) -> CGRect? {
+    var values: Array<Float> = [0, 0, 0, 0]
+    guard sn_core_rect(core, id, &values) else { return nil }
+    return CGRect(x: CGFloat(values[0]), y: CGFloat(values[1]), width: CGFloat(values[2]), height: CGFloat(values[3]))
+  }
+
+  func attachSurface(_ id: UInt32) {
+    renderer.attachSurface(id)
+  }
+
+  func detachSurface(_ id: UInt32) {
+    renderer.detachSurface(id)
+  }
+
+  func background(_ id: UInt32) -> UIColor? {
+    guard let color = renderer.node(id)?.background, color.a > 0 else { return nil }
+    return UIColor(snColor: color)
+  }
+
+  func nodeView(_ id: UInt32) -> NodeView? {
+    renderer.view(id)
+  }
+
+  func parentNode(of id: UInt32) -> UInt32 {
+    renderer.parent(of: id)
+  }
+
+  func placeMenuButton(_ button: UIButton, anchor: UInt32) -> Bool {
+    guard let view = renderer.view(anchor), view.window != nil else { return false }
+    if button.superview !== self { addSubview(button) }
+    button.frame = view.convert(view.bounds, to: self)
+    return true
+  }
+
+  func nativeEvent(_ handle: Double, type: String, detail: String) -> String {
+    engine?.nativeEvent(handle, type: type, detail: detail) ?? ""
+  }
+
+  func hit(at point: CGPoint, surface: UInt32) -> UInt32 {
+    surface == noNode
+      ? sn_core_hit_test(core, Float(point.x), Float(point.y))
+      : sn_core_hit_test_surface(core, surface, Float(point.x), Float(point.y))
+  }
+
+  func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
+    let target = hit(at: point, surface: surface)
     var id = target
     while id != noNode {
       if let view = renderer.view(id) {
@@ -269,11 +342,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       }
       id = renderer.parent(of: id)
     }
-    return root
+    return nil
   }
 
-  private func press(at point: CGPoint) -> UInt32 {
-    let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
+  override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard isEvaluated, self.point(inside: point, with: event) else { return super.hitTest(point, with: event) }
+    return hitView(at: point, surface: noNode) ?? root
+  }
+
+  func press(at point: CGPoint, surface: UInt32 = noNode) -> UInt32 {
+    let target = hit(at: point, surface: surface)
     sn_core_press(core, target)
     lastTouch = point
     touchStart = point
@@ -282,14 +360,14 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     return target
   }
 
-  private func move(_ target: UInt32, to point: CGPoint) {
+  func move(_ target: UInt32, to point: CGPoint) {
     guard target != noNode, point != lastTouch else { return }
     lastTouch = point
     _ = engine?.dispatch(target, type: "pointermove", x: point.x, y: point.y)
     render()
   }
 
-  private func release(_ target: UInt32, at point: CGPoint?) {
+  func release(_ target: UInt32, at point: CGPoint?, surface: UInt32 = noNode) {
     sn_core_press(core, noNode)
     let at = point ?? lastTouch
     if target != noNode {
@@ -297,7 +375,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
     render()
     guard target != noNode, let point, hypot(point.x - touchStart.x, point.y - touchStart.y) <= tapSlop,
-      sn_core_hit_test(core, Float(point.x), Float(point.y)) == target
+      hit(at: point, surface: surface) == target
     else { return }
     _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
   }
@@ -327,7 +405,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   private func revealFocused() {
-    guard let control = focusedControl, keyboardInset > 0 else { return }
+    guard let control = focusedControl, keyboardInset > 0, control.isDescendant(of: root) else { return }
     let rect = control.convert(control.bounds, to: root)
     let margin: CGFloat = 8
     let top = safeAreaInsets.top
@@ -446,6 +524,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     transport.cancel(request)
   }
 
+  public func engineLoadFont(_ index: UInt32) {
+    syncFonts()
+    guard Int(index) < textEngine.all.count else { return }
+    fonts.load(textEngine.all[Int(index)])
+  }
+
   public func engineStats() -> Dictionary<String, NSNumber> {
     renderer.stats
   }
@@ -469,17 +553,28 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     format.preferredRange = .standard
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
-      if window == nil || !drawHierarchy(in: bounds, afterScreenUpdates: true) {
+      if let window, overlays.isPresenting {
+        let origin = convert(CGPoint.zero, to: window)
+        let frame = CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: window.bounds.size)
+        let windows = (window.windowScene?.windows ?? [window]).filter { !$0.isHidden }
+        for each in windows.sorted(by: { $0.windowLevel < $1.windowLevel }) {
+          _ = each.drawHierarchy(in: frame, afterScreenUpdates: true)
+        }
+      } else if window == nil || !drawHierarchy(in: bounds, afterScreenUpdates: true) {
         layer.render(in: context.cgContext)
       }
     }
     return png.base64EncodedString()
   }
 
-  public func engineTap(x: Double, y: Double) {
+  public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
+    overlays.call(handle, name: name, method: method, props: props)
+  }
+
+  public func engineTap(x: Double, y: Double, surface: UInt32) {
     let point = CGPoint(x: x, y: y)
-    let target = press(at: point)
-    release(target, at: point)
+    let target = press(at: point, surface: surface)
+    release(target, at: point, surface: surface)
     if let control = renderer.view(target)?.control, control.isUsable, !control.isFirstResponder {
       _ = control.becomeFirstResponder()
     }

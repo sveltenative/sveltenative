@@ -1,0 +1,34 @@
+{
+  "name": "@sveltenative/ui",
+  "type": "module",
+  "version": "0.0.0",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "sveltenative": "./src/native/index.ts",
+      "default": "./src/web/index.ts"
+    },
+    "./bits": {
+      "sveltenative": "./src/native/bits.ts",
+      "default": "./src/web/bits.ts"
+    },
+    "./vaul": {
+      "sveltenative": "./src/native/vaul.ts",
+      "default": "./src/web/vaul.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "svelte": "^5.60.0"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "bits-ui": "2.24.0",
+    "vaul-svelte": "1.0.0-next.7"
+  },
+  "imports": {
+    "#shared": "./src/native/shared.ts",
+    "#presentation": "./src/native/presentation.svelte.ts",
+    "#*": "./src/native/*"
+  }
+}

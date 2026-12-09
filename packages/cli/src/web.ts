@@ -82,6 +82,14 @@ async function sweepInPage([selector, dy, milliseconds]: readonly [
   };
 }
 
+function followLink(url: string): void {
+  const link = document.createElement("a");
+  link.href = url;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
   const normalize = (text: string | null): string =>
     (text ?? "").replaceAll(/\s+/g, " ").trim();
@@ -370,6 +378,76 @@ export class WebDevice {
       case "prefer": {
         await this.prefer(this.started, args);
         return args;
+      }
+      case "goto": {
+        const url = new URL(args.join(" ") || "/", page.url()).href;
+        await page.evaluate(followLink, url);
+        await page.waitForURL(url, { waitUntil: "commit" });
+        return { url: page.url() };
+      }
+      case "back": {
+        await page.goBack({ waitUntil: "commit" });
+        return { url: page.url() };
+      }
+      case "url": {
+        return { url: page.url() };
+      }
+      case "surfaces":
+      case "dismiss":
+      case "select":
+      case "longpress": {
+        return this.overlay(page, op, args);
+      }
+    }
+  }
+
+  private async overlay(
+    page: Page,
+    op: "surfaces" | "dismiss" | "select" | "longpress",
+    args: Array<string>,
+  ): Promise<unknown> {
+    switch (op) {
+      case "surfaces": {
+        return page.evaluate(() =>
+          [
+            ...document.querySelectorAll(
+              "[data-state=open][role=dialog], [data-state=open][role=alertdialog], [role=menu], [role=tooltip], [data-state=open][data-popover-content], [data-state=open][data-link-preview-content]",
+            ),
+          ].map((element) => ({
+            name: element.getAttribute("role") ?? "popover",
+            text: element.textContent
+              .replaceAll(/\s+/g, " ")
+              .trim()
+              .slice(0, 120),
+          })),
+        );
+      }
+      case "dismiss": {
+        const [reason = "outside"] = args;
+        if (reason === "escape") await page.keyboard.press("Escape");
+        else await page.touchscreen.tap(2, 2);
+        return { dismissed: reason };
+      }
+      case "select": {
+        const title = args.join(" ");
+        await page
+          .locator(
+            "[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option]",
+          )
+          .filter({ hasText: title })
+          .first()
+          .click();
+        return { selected: title };
+      }
+      case "longpress": {
+        const element = page.locator(args.join(" ")).first();
+        const box = await element.boundingBox();
+        if (box == null) throw new Error(`${args.join(" ")} is not visible`);
+        await element.dispatchEvent("contextmenu", {
+          clientX: box.x + box.width / 2,
+          clientY: box.y + box.height / 2,
+        });
+        return { pressed: args.join(" ") };
       }
     }
   }

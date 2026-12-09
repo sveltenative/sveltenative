@@ -4,6 +4,8 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { Host, HostEnv, HostStorage } from "#host";
+import { loadFontFace } from "#headless-fonts";
+import { HeadlessNatives } from "#headless-natives";
 import { imageSize } from "#image-size";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
@@ -17,6 +19,12 @@ type NativeCore = {
   attribute: (id: number, name: string) => string | null;
   layout: () => Array<number>;
   hitTest: (x: number, y: number) => number | null;
+  hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  setSurface: (
+    id: number,
+    width?: number | null,
+    insets?: Array<number> | null,
+  ) => void;
   press: (id: number | null) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
@@ -25,6 +33,9 @@ type NativeCore = {
   tick: (now: number) => number;
   animating: () => boolean;
   animations: (request: string) => string;
+  fonts: () => string;
+  fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
+  setFontStatus: (index: number, status: number) => void;
 };
 
 const native = createRequire(import.meta.url)(
@@ -101,6 +112,7 @@ function hermesGlobals(
 
 export class HeadlessHost {
   private readonly url: string;
+  private page: string | null = null;
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
@@ -181,20 +193,43 @@ export class HeadlessHost {
         })();
       }
     };
+    const natives = new HeadlessNatives(core, () => this.env);
+    let isStepping = false;
+    const step = (): void => {
+      if (isStepping) return;
+      isStepping = true;
+      setTimeout(() => {
+        isStepping = false;
+        if (natives.step()) step();
+      }, 0);
+    };
     const host: Host = {
       platform: "headless",
       name: this.name,
       baseURL: new URL("/", this.url).href,
+      ...(this.page != null && { url: this.page }),
       viewport: () => [this.env.width, this.env.height],
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
         this.wake(core, host);
+        step();
+      },
+      native: (handle, name, method, props) => {
+        const result = natives.call(handle, name, method, props);
+        step();
+        return result;
       },
       animations: (request) => {
         const result = core.animations(request);
         this.wake(core, host);
         return result;
+      },
+      fonts: () => core.fonts(),
+      loadFont: (index) => {
+        void loadFontFace(core, index, this.page ?? this.url).then(() => {
+          host.fontsChanged?.();
+        });
       },
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
@@ -253,8 +288,11 @@ export class HeadlessHost {
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       mediaMatches: (query) => core.mediaMatches(query),
-      tap: (x, y) => {
-        const id = core.hitTest(x, y);
+      tap: (x, y, surface) => {
+        const id =
+          surface == null
+            ? core.hitTest(x, y)
+            : core.hitTestSurface(surface, x, y);
         if (id == null) return;
         core.press(id);
         host.dispatch?.(id, "pointerdown", x, y);
@@ -286,11 +324,13 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket.send(text),
-      reload: () => {
+      reload: (url) => {
+        this.page = url ?? this.page;
         this.close();
         void this.start();
       },
     };
+    natives.connect(host);
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => host.receive?.(event.data), this.latency);
     });

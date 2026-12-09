@@ -1,4 +1,111 @@
 export const probes: Record<string, () => unknown> = {
+  async fonts() {
+    const style = document.createElement("style");
+    style.textContent = [
+      "@font-face { font-family: 'Probe Sans'; src: url(/missing.woff2) format('woff2'); font-weight: 300 700; font-display: swap; unicode-range: U+0000-00FF, U+0131; }",
+      "@font-face { font-family: Probe Sans; src: url(/missing-italic.woff2); font-style: italic; font-stretch: condensed; }",
+    ].join("\n");
+    document.head.append(style);
+    const faces = [...document.fonts].filter((face) =>
+      face.family.includes("Probe"),
+    );
+    const described = faces.map((face) => [
+      face.family,
+      face.weight,
+      face.style,
+      face.stretch,
+      face.unicodeRange,
+      face.display,
+      face.status,
+    ]);
+    const before = [
+      document.fonts.has(faces[0]!),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.check("16px Unknown"),
+      document.fonts.status,
+    ];
+    const events: Array<string> = [];
+    for (const type of ["loading", "loadingdone", "loadingerror"])
+      document.fonts.addEventListener(type, (event) => {
+        events.push(
+          `${type} ${(event as FontFaceSetLoadEvent).fontfaces.length}`,
+        );
+      });
+    let failure = "";
+    try {
+      await document.fonts.load("italic 16px 'Probe Sans'", "a");
+    } catch (error) {
+      failure = (error as Error).name;
+    }
+    const during = document.fonts.status;
+    await document.fonts.ready;
+    let invalid = "";
+    try {
+      document.fonts.check("Probe Sans");
+    } catch (error) {
+      invalid = (error as Error).name;
+    }
+    const after = [
+      faces.map((face) => face.status),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.status,
+    ];
+    style.remove();
+    return { described, before, failure, during, after, events, invalid };
+  },
+  computedStyle() {
+    const element = document.createElement("div");
+    element.setAttribute(
+      "style",
+      [
+        "position: absolute",
+        "width: 40px",
+        "height: 10px",
+        "top: 5px",
+        "margin: 1px 2px 3px",
+        "font-family: Helvetica Neue, 'Inter', serif",
+        "font-feature-settings: 'tnum', 'liga' 0",
+        "overflow: hidden auto",
+        "aspect-ratio: 16 / 9",
+        "flex: 1",
+        "letter-spacing: 0",
+        "text-decoration: underline dotted",
+        "transition: opacity 1s",
+        "--space: 4px 2px",
+      ].join("; "),
+    );
+    document.body.append(element);
+    const style = getComputedStyle(element);
+    const out = [
+      style.fontFamily,
+      style.getPropertyValue("font-feature-settings"),
+      style.font,
+      style.overflow,
+      style.overflowY,
+      style.aspectRatio,
+      style.flex,
+      style.flexBasis,
+      style.letterSpacing,
+      style.getPropertyValue("--space"),
+      style.margin,
+      style.inlineSize,
+      style.textDecoration,
+      style.transition,
+      style.minWidth,
+      style.top,
+      style.left,
+      style.whiteSpace,
+      style.webkitLineClamp,
+      style.alignSelf,
+      style[0],
+      [...style][1],
+      style.item(2),
+      style[style.length] === undefined,
+      style.length > 100,
+    ];
+    element.remove();
+    return out;
+  },
   shadowedCurrentTarget() {
     const log: Array<string> = [];
     const outer = document.createElement("div");
@@ -373,5 +480,63 @@ export const probes: Record<string, () => unknown> = {
     ];
     form.remove();
     return out;
+  },
+
+  cloneNode() {
+    const form = document.createElement("form");
+    form.setAttribute("method", "POST");
+    form.setAttribute("action", "/save?/add");
+    form.setAttribute("class", "editor");
+    const input = document.createElement("input");
+    input.setAttribute("name", "title");
+    input.setAttribute("value", "milk");
+    form.append(input, document.createTextNode("note"));
+    document.body.append(form);
+    const shallow = HTMLFormElement.prototype.cloneNode.call(form) as Element;
+    const deep = form.cloneNode(true) as HTMLFormElement;
+    deep.setAttribute("class", "copy");
+    const out = [
+      shallow instanceof HTMLFormElement,
+      shallow.childNodes.length,
+      shallow.isConnected,
+      shallow.parentNode,
+      (shallow as HTMLFormElement).method,
+      new URL((shallow as HTMLFormElement).action).pathname,
+      (shallow as HTMLFormElement).enctype,
+      deep.outerHTML,
+      form.className,
+      deep.firstChild === input,
+      document.createTextNode("text").cloneNode().textContent,
+      document.createDocumentFragment().cloneNode().nodeType,
+    ];
+    form.remove();
+    return out;
+  },
+
+  relativeURLs() {
+    history.replaceState(null, "", "/lists/one?page=2");
+    const form = document.createElement("form");
+    form.setAttribute("action", "?/clear");
+    const image = document.createElement("img");
+    image.setAttribute("src", "photo.png");
+    const button = document.createElement("button");
+    const before = [button.formAction === location.href, button.formMethod];
+    button.setAttribute("formaction", "../all");
+    button.setAttribute("formmethod", "POST");
+    button.setAttribute("formenctype", "Multipart/Form-Data");
+    button.setAttribute("formtarget", "_self");
+    const path = (url: string): string => {
+      const parsed = new URL(url);
+      return parsed.pathname + parsed.search;
+    };
+    return [
+      ...before,
+      path(form.action),
+      path(image.src),
+      path(button.formAction),
+      button.formMethod,
+      button.formEnctype,
+      button.formTarget,
+    ];
   },
 };

@@ -1,7 +1,7 @@
 import type { ConfigPluginContext, Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { sveltekitNative } from "#kit/vite";
+import { sveltekitNative, templateOf } from "#kit/vite";
 import { lowerUnicodeSets, scoped } from "#vite";
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
@@ -64,4 +64,33 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
   } finally {
     process.chdir(cwd);
   }
+});
+
+it("reads the document attributes and the mount target from the app template", () => {
+  expect(
+    templateOf(`<!doctype html>
+<html lang="en" class='dark'>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.png" />
+    %sveltekit.head%
+  </head>
+  <body data-sveltekit-preload-data="hover" hidden>
+    <div class="banner"></div>
+    <div id="app" style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>`),
+  ).toEqual({
+    html: { lang: "en", class: "dark" },
+    body: { "data-sveltekit-preload-data": "hover", hidden: "" },
+    target: {
+      tag: "div",
+      attributes: { id: "app", style: "display: contents" },
+    },
+  });
+  expect(
+    templateOf(
+      '<html><body nonce="%sveltekit.nonce%">%sveltekit.body%</body></html>',
+    ),
+  ).toEqual({ html: {}, body: {}, target: null });
 });

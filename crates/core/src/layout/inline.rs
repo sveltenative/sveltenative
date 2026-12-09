@@ -533,7 +533,7 @@ impl Layout<'_> {
                 let Some(style) = self.style(node) else {
                     return;
                 };
-                if style.display == Display::None {
+                if style.display == Display::None || self.state.surfaces.contains(&node) {
                     return;
                 }
                 let style_of = builder.boxes[usize::from(owner)].element;
@@ -1733,7 +1733,7 @@ impl Layout<'_> {
         let align_right = match root_style.text_align {
             TextAlign::Left => Some(false),
             TextAlign::Right => Some(true),
-            TextAlign::Center => None,
+            TextAlign::Center | TextAlign::WebkitCenter => None,
             TextAlign::Start | TextAlign::Justify => Some(rtl),
             TextAlign::End => Some(!rtl),
         };

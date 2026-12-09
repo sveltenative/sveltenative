@@ -1,0 +1,188 @@
+export type MenuEntry =
+  | { kind: "section"; title?: string | undefined; children: Array<MenuEntry> }
+  | {
+      kind: "item" | "checkbox" | "radio";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      destructive?: boolean;
+      checked?: boolean;
+      shortcut?: string;
+    }
+  | {
+      kind: "submenu";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      children: Array<MenuEntry>;
+    };
+
+type SectionEntry = Extract<MenuEntry, { kind: "section" }>;
+
+function isSection(entry: MenuEntry): entry is SectionEntry {
+  return entry.kind === "section";
+}
+
+type Section = { title?: string | undefined; children: Array<MenuEntry> };
+type Text = { title: string; shortcut: string };
+
+function isShortcut(element: HTMLElement): boolean {
+  return (
+    element.dataset.snMenu === "shortcut" ||
+    (element.dataset.slot ?? "").endsWith("shortcut")
+  );
+}
+
+function collapse(text: string): string {
+  return text.replaceAll(/\s+/g, " ").trim();
+}
+
+function collect(element: HTMLElement, text: Text): void {
+  for (const node of element.childNodes) {
+    if (!(node instanceof HTMLElement)) text.title += node.textContent ?? "";
+    else if (node.getAttribute("aria-hidden") === "true") continue;
+    else if (isShortcut(node)) text.shortcut += node.textContent;
+    else collect(node, text);
+  }
+}
+
+function textOf(element: HTMLElement): Text {
+  const text = { title: "", shortcut: "" };
+  collect(element, text);
+  return { title: collapse(text.title), shortcut: collapse(text.shortcut) };
+}
+
+function* elements(root: Element): Generator<HTMLElement> {
+  for (const candidate of root.children) {
+    if (candidate instanceof HTMLElement) yield candidate;
+  }
+}
+
+function descendant(root: Element, role: string): HTMLElement | null {
+  for (const candidate of elements(root)) {
+    if (candidate.dataset.snMenu === role) return candidate;
+    const nested = descendant(candidate, role);
+    if (nested != null) return nested;
+  }
+  return null;
+}
+
+function item(
+  element: HTMLElement,
+  kind: "item" | "checkbox" | "radio",
+): MenuEntry {
+  const { title, shortcut } = textOf(element);
+  return {
+    kind,
+    id: element.id,
+    title: element.dataset.snTitle ?? title,
+    ...("disabled" in element.dataset && { disabled: true }),
+    ...(element.dataset.variant === "destructive" && { destructive: true }),
+    ...(kind !== "item" && { checked: element.dataset.state === "checked" }),
+    ...(shortcut !== "" && { shortcut }),
+  };
+}
+
+function submenu(element: HTMLElement): MenuEntry | null {
+  const trigger = descendant(element, "sub-trigger");
+  if (trigger == null) return null;
+  const content = descendant(element, "sub-content");
+  return {
+    kind: "submenu",
+    id: trigger.id,
+    title: textOf(trigger).title,
+    ...("disabled" in trigger.dataset && { disabled: true }),
+    children: content == null ? [] : entries(content),
+  };
+}
+
+class Sections {
+  private current: Section = { children: [] };
+  private readonly all: Array<Section> = [this.current];
+
+  add(...entries: Array<MenuEntry>): void {
+    this.current.children.push(...entries);
+  }
+
+  start(title?: string): void {
+    this.current = { title, children: [] };
+    this.all.push(this.current);
+  }
+
+  nest(nested: Array<MenuEntry>): void {
+    const sections = nested.filter((entry) => isSection(entry));
+    if (sections.length !== nested.length) {
+      this.add(...nested);
+      return;
+    }
+    for (const entry of sections) {
+      this.start(entry.title);
+      this.add(...entry.children);
+    }
+    this.start();
+  }
+
+  entries(): Array<MenuEntry> {
+    const filled = this.all.filter((section) => section.children.length > 0);
+    const [only] = filled;
+    if (filled.length === 1 && only?.title == null) return only?.children ?? [];
+    return filled.map((section) => ({ kind: "section", ...section }));
+  }
+}
+
+export function entries(root: Element): Array<MenuEntry> {
+  const sections = new Sections();
+  for (const element of elements(root)) {
+    const role = element.dataset.snMenu;
+    switch (role) {
+      case "item":
+      case "checkbox":
+      case "radio": {
+        sections.add(item(element, role));
+        break;
+      }
+      case "separator": {
+        sections.start();
+        break;
+      }
+      case "label": {
+        sections.start(textOf(element).title);
+        break;
+      }
+      case "sub": {
+        const entry = submenu(element);
+        if (entry != null) sections.add(entry);
+
+        break;
+      }
+      default: {
+        sections.nest(entries(element));
+      }
+    }
+  }
+  return sections.entries();
+}
+
+export function findById(root: Element, id: string): HTMLElement | null {
+  for (const candidate of elements(root)) {
+    if (candidate.id === id) return candidate;
+    const nested = findById(candidate, id);
+    if (nested != null) return nested;
+  }
+  return null;
+}
+
+export class Handlers {
+  private readonly handlers = new Map<string, (event: Event) => void>();
+
+  register(id: string, handler: (event: Event) => void): () => void {
+    this.handlers.set(id, handler);
+    return () => {
+      if (this.handlers.get(id) === handler) this.handlers.delete(id);
+    };
+  }
+
+  get(id: string): ((event: Event) => void) | undefined {
+    return this.handlers.get(id);
+  }
+}

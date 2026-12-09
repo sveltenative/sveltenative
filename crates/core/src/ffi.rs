@@ -6,7 +6,9 @@ use crate::paint;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign};
+use crate::style::{
+    BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
+};
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
 use crate::values::ColorValue;
@@ -134,6 +136,7 @@ pub struct SnNode {
     pub appearance: bool,
     pub accent: SnColor,
     pub placeholder_color: SnColor,
+    pub placeholder_font: SnFont,
     pub caret_color: SnColor,
     pub dark: bool,
     pub decoration: u8,
@@ -284,6 +287,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
     text(&mut hasher, node.font.features);
+    text(&mut hasher, node.placeholder_font.family);
     text(&mut hasher, node.image);
     floats(
         &mut hasher,
@@ -296,6 +300,8 @@ fn fingerprint(node: &SnNode) -> u64 {
             node.font.size,
             node.font.letter_spacing,
             node.font.line_height,
+            node.placeholder_font.size,
+            node.placeholder_font.letter_spacing,
             node.baseline,
             node.word_spacing,
             node.content_width,
@@ -313,6 +319,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
     (node.paint_order, node.stacking, node.effects_key, node.svg).hash(&mut hasher);
+    (node.placeholder_font.weight, node.placeholder_font.italic).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -407,6 +414,17 @@ fn font_of(style: &ComputedStyle) -> SnFont {
         },
         numeric: style.numeric,
         features: SnStr::of(&style.font_features),
+    }
+}
+
+fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont {
+    SnFont {
+        family: SnStr::of(&placeholder.font_family),
+        size: placeholder.font_size,
+        weight: placeholder.font_weight,
+        italic: placeholder.italic,
+        letter_spacing: placeholder.letter_spacing,
+        ..font_of(style)
     }
 }
 
@@ -647,7 +665,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         color: style.color.into(),
         font: font_of(style),
         text_align: match style.text_align {
-            TextAlign::Center => 1,
+            TextAlign::Center | TextAlign::WebkitCenter => 1,
             TextAlign::Right | TextAlign::End => 2,
             TextAlign::Justify => 3,
             _ => 0,
@@ -656,16 +674,28 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         checked,
         focused,
         readonly,
-        appearance: control.is_some() && style.appearance && !style.author_box,
+        appearance: style.appearance
+            && match control {
+                Some(Control::Checkbox | Control::Radio) => true,
+                Some(_) => !style.author_box,
+                None => false,
+            },
         accent: style
             .accent_color
             .map_or(transparent, |color| color.resolve(style.color).into()),
-        placeholder_color: SnColor {
-            r: 117.0 / 255.0,
-            g: 117.0 / 255.0,
-            b: 117.0 / 255.0,
-            a: 1.0,
-        },
+        placeholder_color: style.placeholder.as_ref().map_or(
+            SnColor {
+                r: 117.0 / 255.0,
+                g: 117.0 / 255.0,
+                b: 117.0 / 255.0,
+                a: 1.0,
+            },
+            |placeholder| placeholder.color.into(),
+        ),
+        placeholder_font: style.placeholder.as_ref().map_or_else(
+            || font_of(style),
+            |placeholder| placeholder_font(style, placeholder),
+        ),
         caret_color: style
             .caret_color
             .unwrap_or(ColorValue::Current)
@@ -934,6 +964,44 @@ pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> 
 }
 
 /// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_hit_test_surface(
+    core: *mut SnCore,
+    surface: u32,
+    x: f32,
+    y: f32,
+) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core
+        .hit_test_surface(surface, x, y)
+        .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `core` must be live and `insets` must be null or point to four floats (top, right, bottom,
+/// left). A negative `width` forgets the surface's size.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_surface(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    insets: *const f32,
+) {
+    let core = unsafe { &mut *core };
+    let insets = if insets.is_null() {
+        [0.0; 4]
+    } else {
+        let values = unsafe { std::slice::from_raw_parts(insets, 4) };
+        [values[0], values[1], values[2], values[3]]
+    };
+    core.core.set_surface(
+        id,
+        (width >= 0.0).then_some(crate::Surface { width, insets }),
+    );
+}
+
+/// # Safety
 /// `core` must be live. Pass `u32::MAX` to release.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {
@@ -1073,6 +1141,24 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
         count: faces.len(),
         generation: core.font_generation(),
     }
+}
+
+/// # Safety
+/// `core` must be live. The result is JSON and stays valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
+    let core = unsafe { &mut *core };
+    core.value = core.core.fonts_report();
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live. `status` is 0 (unloaded), 1 (loading), 2 (loaded), or 3 (error) for the
+/// face at `index` in `sn_core_font_faces` order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, status: u8) {
+    let core = unsafe { &mut *core };
+    core.core.set_font_status(index as usize, status);
 }
 
 /// # Safety

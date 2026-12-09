@@ -27,8 +27,8 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 69;
-constexpr int SLOTS = 5;
+constexpr int STRIDE = 72;
+constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
 constexpr uint32_t TICK_CHANGED = 4;
@@ -176,6 +176,7 @@ struct Node {
   std::string text;
   std::string family;
   std::string features;
+  std::string placeholderFamily;
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
@@ -341,6 +342,8 @@ struct Host {
   jmethodID request;
   jmethodID cancelRequest;
   jmethodID fontFaces;
+  jmethodID loadFont;
+  jmethodID overlay;
   uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
@@ -362,6 +365,7 @@ struct Host {
   bool hasEnv = false;
   std::unordered_map<uint32_t, Node> model;
   std::vector<uint32_t> roots;
+  std::unordered_set<uint32_t> shown;
   uint32_t focusedId = NONE;
   std::unordered_set<uint32_t> pinned;
   std::unordered_set<uint32_t> reorder;
@@ -467,11 +471,12 @@ struct Host {
     }
     node.data = source;
     node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
-        SnStr{nullptr, 0};
+        node.data.placeholder_font.family = node.data.placeholder_font.features = SnStr{nullptr, 0};
     node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
     node.features = copy(source.font.features);
+    node.placeholderFamily = copy(source.placeholder_font.family);
     node.changed = true;
     if (source.focused) {
       focusedId = source.id;
@@ -657,7 +662,29 @@ struct Host {
     uint8_t axes = static_cast<uint8_t>((html == nullptr ? 0 : html->data.scroll) | 2);
     Area enter = around(scrollX, scrollY, viewportWidth, viewportHeight, axes, 1.0f);
     Area keep = around(scrollX, scrollY, viewportWidth, viewportHeight, axes, 1.5f);
-    for (uint32_t id : roots) visit(model[id], 0, 0, enter, keep);
+    const Area everywhere{-INFINITY, -INFINITY, INFINITY, INFINITY};
+    for (uint32_t id : roots) {
+      Node& root = model[id];
+      if (id == 0) {
+        visit(root, 0, 0, enter, keep);
+      } else if (shown.count(id) > 0) {
+        visit(root, 0, 0, everywhere, everywhere);
+      } else if (root.realized) {
+        unrealize(root, true);
+      }
+    }
+  }
+
+  void surface(uint32_t id, float width, const float* insets) {
+    sn_core_set_surface(core, id, width, insets);
+    if (width < 0) {
+      shown.erase(id);
+      Node* node = find(id);
+      if (node != nullptr && node->realized) unrealize(*node, true);
+    } else {
+      shown.insert(id);
+    }
+    sync(true);
   }
 
   void sync(bool changes) {
@@ -754,10 +781,14 @@ struct Host {
       out[66] = node.effects;
       out[67] = static_cast<int32_t>(node.effects_key & 0xffffffffu);
       out[68] = static_cast<int32_t>(node.effects_key >> 32);
+      out[69] = bits(node.placeholder_font.size);
+      out[70] = node.placeholder_font.weight | (node.placeholder_font.italic ? 1 << 16 : 0);
+      out[71] = bits(node.placeholder_font.letter_spacing);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
+      if (node.control != 0) put(i * SLOTS + 5, item.placeholderFamily);
       if (item.text.empty() && node.control == 0) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
@@ -1007,6 +1038,15 @@ struct Host {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "fonts", function("fonts", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      SnStr value = sn_core_fonts(core);
+      return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
+    }));
+    bridge.setProperty(rt, "loadFont", function("loadFont", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      syncFonts();
+      if (count > 0 && args[0].isNumber()) call(rt, loadFont, static_cast<jint>(args[0].asNumber()));
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "animations", function("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 1) return jsi::Value::null();
       std::string text = args[0].asString(rt).utf8(rt);
@@ -1050,12 +1090,29 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "tap", function("tap", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "tap", function("tap", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::undefined();
+      jint surface = count > 2 && args[2].isNumber() ? static_cast<jint>(args[2].asNumber()) : -1;
       JNIEnv* e = env();
-      e->CallVoidMethod(owner, tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()));
+      e->CallVoidMethod(owner, tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()), surface);
       check(rt, e);
       return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "native", function("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 4) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+      JNIEnv* e = env();
+      jstring name = javaString(e, args[1].asString(rt).utf16(rt));
+      jstring method = javaString(e, args[2].asString(rt).utf16(rt));
+      jstring props = javaString(e, args[3].asString(rt).utf16(rt));
+      auto text = static_cast<jstring>(
+          e->CallObjectMethod(owner, overlay, static_cast<jint>(args[0].asNumber()), name, method, props));
+      e->DeleteLocalRef(name);
+      e->DeleteLocalRef(method);
+      e->DeleteLocalRef(props);
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
     bridge.setProperty(rt, "setEnv", function("setEnv", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 1 || !args[0].isObject()) return jsi::Value::undefined();
@@ -1291,6 +1348,18 @@ struct Host {
     return result;
   }
 
+  std::u16string nativeEvent(int32_t handle, const std::u16string& type, const std::u16string& detail) {
+    std::u16string out;
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      jsi::Value value = callBridge("nativeEvent", static_cast<double>(handle),
+                                    jsi::String::createFromUtf16(rt, type.data(), type.size()),
+                                    jsi::String::createFromUtf16(rt, detail.data(), detail.size()));
+      if (value.isString()) out = value.getString(rt).utf16(rt);
+    });
+    return out;
+  }
+
   void receive(const std::u16string& text) {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
   }
@@ -1449,7 +1518,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
   host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
-  host->tap = env->GetMethodID(type, "tap", "(FF)V");
+  host->tap = env->GetMethodID(type, "tap", "(FFI)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
   host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");
@@ -1466,6 +1535,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "()V");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
+  host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
+  host->overlay = env->GetMethodID(type, "overlay",
+                                   "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
@@ -1650,11 +1722,39 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JN
   Host* host = from(handle);
   sn_core_invalidate_fonts(host->core);
   host->sync(true);
+  host->enter([&] { host->callBridge("fontsChanged"); });
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
+                                                                         jint status) {
+  sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  host->enter([&] { host->callBridge("fontsChanged"); });
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
+                                                                             jint surface, jfloat x, jfloat y) {
+  return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSurface(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                      jfloat width, jfloatArray insets) {
+  float values[4] = {0, 0, 0, 0};
+  if (insets != nullptr) env->GetFloatArrayRegion(insets, 0, 4, values);
+  from(handle)->surface(static_cast<uint32_t>(id), width, insets == nullptr ? nullptr : values);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                       jstring type, jstring detail) {
+  return javaString(env, from(handle)->nativeEvent(id, nativeString(env, type), nativeString(env, detail)));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {

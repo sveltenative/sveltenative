@@ -145,3 +145,65 @@ fn host_drives_the_core_through_the_c_abi() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn checkboxes_keep_native_appearance_under_author_borders() {
+    let strings = [
+        "input { border: 1px solid rgb(0 0 0); background: rgb(255 255 255); }",
+        "input",
+        "type",
+        "checkbox",
+        "text",
+    ];
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::SET_ATTR,
+        2,
+        2,
+        3,
+        op::INSERT,
+        1,
+        2,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        3,
+        1,
+        op::SET_ATTR,
+        3,
+        2,
+        4,
+        op::INSERT,
+        1,
+        3,
+        op::NONE,
+    ];
+    let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        ));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let appearance = |id: u32| {
+            nodes
+                .iter()
+                .find(|node| node.id == id)
+                .expect("input rendered")
+                .appearance
+        };
+        assert!(appearance(2));
+        assert!(!appearance(3));
+        sn_core_free(core);
+    }
+}
