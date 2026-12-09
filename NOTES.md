@@ -185,3 +185,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
 - `text-align: -webkit-center` on captions centers their text but not their block children.
+- Because `innerText` returns `textContent`, it includes the text of `display: none` elements, which Chromium leaves out.
+- `scrollY` and `scrollTop` keep their old value after `scrollTo()` until the host reports the scroll, while Chromium updates them synchronously.
+- On a page whose content is taller than the viewport, `document.documentElement.scrollHeight` returns the viewport height, while Chromium returns the content height.
+- The DOM facade has no `document.scrollingElement`.
+- Hermes has no `Intl.Locale`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.DisplayNames`, or `Intl.Segmenter`, so a library that constructs one of them throws on native. React Native apps load the @formatjs polyfills for these.
