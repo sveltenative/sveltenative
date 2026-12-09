@@ -22,6 +22,8 @@ internal class SvgDrawing(values: FloatArray) {
 
   private val commands = ArrayList<Command>()
 
+  val isEmpty get() = commands.isEmpty()
+
   init {
     val reader = Reader(values)
     repeat(reader.int()) {

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
+import { preferredLocale } from "#intl";
 import { intlSource } from "#vite-intl";
 
 const MISSING = [
@@ -33,10 +34,54 @@ function sample(): Array<unknown> {
   ];
 }
 
+const DATE = new Date(Date.UTC(2026, 11, 7, 15, 5, 9));
+
+function deficientOf<T extends object>(
+  Native: new (locales?: string, options?: object) => T,
+  methods: Array<string>,
+): unknown {
+  return Object.assign(
+    (locales?: string, options?: object): object => {
+      const instance = new Native(locales, options);
+      return Object.fromEntries(
+        methods.map((method) => [
+          method,
+          (...args: Array<unknown>) =>
+            Reflect.apply(
+              Reflect.get(instance, method) as (
+                ...values: Array<unknown>
+              ) => unknown,
+              instance,
+              args,
+            ),
+        ]),
+      );
+    },
+    {
+      supportedLocalesOf: (locales: Array<string>) =>
+        Reflect.apply(
+          Reflect.get(Native, "supportedLocalesOf") as (
+            values: Array<string>,
+          ) => Array<string>,
+          Native,
+          [locales],
+        ),
+    },
+  );
+}
+
+it("matches the preferred languages against the bundled locales", () => {
+  expect(preferredLocale(["tr-TR"], ["tr", "en"])).toBe("tr-TR");
+  expect(preferredLocale(["fr-FR", "en-GB"], ["tr", "en"])).toBe("en-GB");
+  expect(preferredLocale(["de-DE"], ["tr", "en"])).toBe("en");
+  expect(preferredLocale(["zh-Hant-TW"], ["zh-Hant", "en"])).toBe("zh-Hant-TW");
+  expect(preferredLocale([], ["tr"])).toBe("tr");
+});
+
 it("installs the missing Intl APIs lazily, with the app's locale data", async () => {
   const expected = sample();
   const saved = new Map(
-    [...MISSING, "NumberFormat"].map((name) => [
+    [...MISSING, "NumberFormat", "DateTimeFormat"].map((name) => [
       name,
       Object.getOwnPropertyDescriptor(Intl, name),
     ]),
@@ -48,42 +93,67 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
   const directory = mkdtempSync(path.join(tmpdir(), "sn-intl-"));
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(["tr"]));
-  const Native = Intl.NumberFormat;
-  const deficient = Object.assign(
-    (
-      locales?: string,
-      options?: Intl.NumberFormatOptions,
-    ): Intl.NumberFormat => {
-      return Object.assign(Object.create(null) as Intl.NumberFormat, {
-        format: (value: number) => new Native(locales, options).format(value),
-        resolvedOptions: () => new Native(locales, options).resolvedOptions(),
-      });
-    },
-    {
-      supportedLocalesOf: (locales: Array<string>) =>
-        Native.supportedLocalesOf(locales),
-    },
-  );
+  const deficient = {
+    NumberFormat: deficientOf(Intl.NumberFormat, ["format", "resolvedOptions"]),
+    DateTimeFormat: deficientOf(Intl.DateTimeFormat, [
+      "format",
+      "formatToParts",
+      "resolvedOptions",
+    ]),
+  };
+  const expectedDate = new Intl.DateTimeFormat("tr", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(DATE);
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const NativeLocale = Intl.Locale;
+  const hostDefault = Symbol.for("@formatjs/intlHostDefaultLocale");
   try {
     for (const name of MISSING) Reflect.deleteProperty(Intl, name);
-    Object.defineProperty(Intl, "NumberFormat", {
-      value: deficient,
-      writable: true,
+    for (const [name, value] of Object.entries(deficient))
+      Object.defineProperty(Intl, name, {
+        value,
+        writable: true,
+        configurable: true,
+      });
+    Object.defineProperty(globalThis, "navigator", {
+      value: { languages: ["fr-FR", "tr-TR"] },
       configurable: true,
     });
     await import(pathToFileURL(file).href);
-    for (const name of [...MISSING, "NumberFormat"])
-      expect(
-        typeof Object.getOwnPropertyDescriptor(Intl, name)?.get,
+    const stubs = new Map(
+      [...MISSING, "NumberFormat", "DateTimeFormat"].map((name) => [
         name,
-      ).toBe("function");
-    expect((1234.5).toLocaleString("tr")).toBe(expected.at(-1));
-    expect(Intl.NumberFormat).not.toBe(deficient);
-    expect(sample()).toEqual(expected);
-    expect(typeof Object.getOwnPropertyDescriptor(Intl, "Locale")?.get).toBe(
-      "undefined",
+        Object.getOwnPropertyDescriptor(Intl, name)?.value as unknown,
+      ]),
     );
+    for (const [name, stub] of stubs)
+      expect(typeof stub, name).toBe("function");
+    Reflect.set(Intl, "Locale", NativeLocale);
+    expect(
+      new Intl.DateTimeFormat("tr", {
+        dateStyle: "long",
+        timeZone: "UTC",
+      }).format(DATE),
+    ).toBe(expectedDate);
+    expect(Intl.ListFormat).toBe(stubs.get("ListFormat"));
+    expect(Intl.DateTimeFormat).not.toBe(stubs.get("DateTimeFormat"));
+    expect((1234.5).toLocaleString("tr")).toBe(expected.at(-1));
+    expect(Intl.NumberFormat).not.toBe(deficient.NumberFormat);
+    expect(sample()).toEqual(expected);
+    expect(Intl.Locale).toBe(NativeLocale);
+    expect(Intl.ListFormat).not.toBe(stubs.get("ListFormat"));
+    expect(new Intl.PluralRules().resolvedOptions().locale).toBe("tr-TR");
+    expect(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: "long",
+        timeZone: "UTC",
+      }).format(DATE),
+    ).toBe(expectedDate);
   } finally {
+    Reflect.deleteProperty(Intl, hostDefault);
+    if (navigator == null) Reflect.deleteProperty(globalThis, "navigator");
+    else Reflect.defineProperty(globalThis, "navigator", navigator);
     for (const [name, descriptor] of saved)
       if (descriptor == null) Reflect.deleteProperty(Intl, name);
       else Reflect.defineProperty(Intl, name, descriptor);

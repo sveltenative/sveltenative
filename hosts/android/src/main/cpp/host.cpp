@@ -374,6 +374,7 @@ struct Host {
   std::string name;
   std::string baseURL;
   std::string url;
+  std::string languages;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
@@ -1080,6 +1081,16 @@ struct Host {
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "baseURL", jsi::String::createFromUtf8(rt, baseURL));
+    std::vector<std::string> tags;
+    for (size_t start = 0; start <= languages.size();) {
+      size_t end = languages.find(',', start);
+      if (end == std::string::npos) end = languages.size();
+      if (end > start) tags.push_back(languages.substr(start, end - start));
+      start = end + 1;
+    }
+    jsi::Array languageList(rt, tags.size());
+    for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
+    bridge.setProperty(rt, "languages", languageList);
     bridge.setProperty(rt, "request", function("request", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 3) throw jsi::JSError(rt, "request takes an id, a method, and a URL");
       startRequest(rt, args, count);
@@ -1595,7 +1606,8 @@ Host* from(jlong handle) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
-                                                                      jstring name, jstring baseURL, jstring url) {
+                                                                      jstring name, jstring baseURL, jstring url,
+                                                                      jstring languages) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
   const char* chars = env->GetStringUTFChars(name, nullptr);
@@ -1607,6 +1619,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   chars = env->GetStringUTFChars(url, nullptr);
   host->url = chars;
   env->ReleaseStringUTFChars(url, chars);
+  chars = env->GetStringUTFChars(languages, nullptr);
+  host->languages = chars;
+  env->ReleaseStringUTFChars(languages, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
@@ -1831,6 +1846,19 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeCompleted(JNIEnv* 
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
   std::vector<float> values = encodeSvg(sn_core_svg(from(handle)->core, static_cast<uint32_t>(id)));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
+  return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                            jfloat width, jfloat height) {
+  std::vector<float> values =
+      encodeSvg(sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;

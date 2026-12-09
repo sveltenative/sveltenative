@@ -1090,6 +1090,17 @@ impl Core {
         self.drawings.get(&id).map_or(0, |drawing| drawing.key)
     }
 
+    pub fn svg_image(&mut self, id: NodeId, size: [f32; 2]) -> Option<vector::DisplayList> {
+        self.update();
+        self.tree
+            .element(id)
+            .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
+        Some(vector::build(
+            &vector::markup(&self.tree, &self.styles, id, size),
+            [0.0, 0.0],
+        ))
+    }
+
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
         self.update();
         let drawing = self.drawings.get_mut(&id)?;

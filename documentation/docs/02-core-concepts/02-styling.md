@@ -1,3 +1,118 @@
 ---
 title: Styling
 ---
+
+You style a Svelte Native component the way you style any Svelte component, with `class`, `style`, and `<style>`:
+
+```svelte
+<!--- file: TodoItem.svelte --->
+<script lang="ts">
+  let { text, done, color }: { text: string; done: boolean; color: string } =
+    $props();
+</script>
+
+<li class={{ done }} style="border-color: {color}">{text}</li>
+
+<style>
+  li {
+    padding: 12px 16px;
+    border-left: 4px solid;
+    list-style: none;
+  }
+
+  .done {
+    color: gray;
+    text-decoration: line-through;
+  }
+</style>
+```
+
+There are no style props and no native-named elements. On the web this is an ordinary component; on a device, the same CSS goes to the core, which applies it the way Chromium would.
+
+## How styles reach the core
+
+Svelte scopes the `<style>` block of a component as usual. In the native build, the Vite plugin runs the compiled CSS through Lightning CSS (which flattens nesting and rewrites range syntax in media queries) and hands the result to the core as a stylesheet. A `.css` file that you import from JavaScript takes the same path. During development, hot module replacement swaps the stylesheet in place.
+
+The core, which is written in Rust, owns the styles from there. It parses each stylesheet, matches selectors with the same engine and specificity rules as a browser, and runs the cascade: the user-agent stylesheet before yours, `!important`, `@layer` order, specificity, and source order, with a `style` attribute winning over rules. It then computes each element's style, including inheritance and `var()`, and lays the tree out.
+
+Because the core keeps the computed styles, `getComputedStyle` reads them straight from it and serializes them as Chrome does. When an element's classes or attributes change, the core restyles only the elements that the change can reach.
+
+## The user-agent stylesheet
+
+The core applies Chromium's user-agent stylesheet, so markup you haven't styled looks as it would in Chrome: an `<h1>` is bold and twice the body size, a `<ul>` has bullets and an indent, `a[href]` is underlined, and a `<button>` is an inline block. If you reset these on the web (with Tailwind's preflight, for example), the same reset works on a device.
+
+[Known differences](known-differences) lists the handful of rules that still differ from Chromium.
+
+## Dark mode
+
+`prefers-color-scheme` follows the system appearance, and the core supports `color-scheme`, `light-dark()`, and the dark system colors:
+
+```css
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(white, #111);
+}
+```
+
+As in Chromium, form controls and the root background stay light until the page opts into dark with `color-scheme`.
+
+## Tailwind
+
+Tailwind works on a device because it's just CSS. The core applies the stylesheet that Tailwind generates, just as it applies any other. Add its Vite plugin next to Svelte Native's...
+
+```ts
+/// file: vite.config.ts
+import { sveltenative } from "@sveltenative/core/vite";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [tailwindcss(), ...sveltenative()] });
+```
+
+...import Tailwind in a stylesheet (`src/app.css` here):
+
+```css
+@import "tailwindcss";
+```
+
+...and import that stylesheet from your entry:
+
+```ts
+/// file: src/main.ts
+import { start } from "@sveltenative/core";
+import App from "./App.svelte";
+import "./app.css";
+
+start(App);
+```
+
+Utilities, theme variables, `dark:`, responsive variants, and arbitrary values all reach the core as plain CSS. That includes values like `pt-[calc(env(safe-area-inset-top)+1rem)]`, which [safe areas](units-and-safe-areas#safe-areas) explains.
+
+## Unsupported CSS
+
+The core supports a large subset of CSS, and the gaps show up while you build rather than on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
+
+```svelte
+<style>
+  .badge {
+    mix-blend-mode: multiply;
+  }
+</style>
+```
+
+```
+mix-blend-mode: multiply is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
+```
+
+The build carries on. On the web the declaration stays, but the native app drops it, just as a browser drops a property it doesn't know.
+
+The check covers the `<style>` blocks and static `style` attributes of your own components. It skips custom properties and values that use `var()`, since those aren't known until the cascade runs. It doesn't look at `.css` files, Tailwind classes, or components in `node_modules`.
+
+Selectors and at-rules follow the browser's rules for what the core doesn't understand. A rule whose selector the core can't parse is dropped as a whole. An at-rule the core doesn't apply is skipped along with everything inside it.
+
+These references, generated from the core itself, list exactly what the core supports:
+
+- [CSS properties](css-properties)
+- [CSS selectors](css-selectors)
+- [At-rules and queries](css-at-rules)
+- [Compiler warnings](compiler-warnings)

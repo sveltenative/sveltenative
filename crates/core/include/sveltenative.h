@@ -305,6 +305,8 @@ SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
+SnColor sn_core_background_color(SnCore *core, uint32_t id);
+
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
@@ -324,6 +326,8 @@ SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
+
+SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
 
 SnBytes sn_core_a11y_tree(SnCore *core);
 

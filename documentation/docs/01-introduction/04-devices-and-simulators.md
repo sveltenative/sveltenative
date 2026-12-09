@@ -1,3 +1,55 @@
 ---
 title: Devices and simulators
 ---
+
+`sveltenative dev` runs one Vite dev server that any number of _devices_ can connect to. Each device runs your app from the same module graph, so a save updates all of them at once. There are four kinds:
+
+- `ios` is the Svelte Native dev app on an iOS simulator
+- `android` is the dev app on an Android emulator
+- `web` is a headless Chromium page, which runs the web version of the app
+- `headless` runs the app in Node, where the Rust core lays it out with fixed text metrics instead of a platform's text engine
+
+Pass a flag for each device you want:
+
+```sh
+pnpm sveltenative dev --ios --android --web
+```
+
+A browser tab that you open at the dev server's address shows the web version too, but it isn't a device: the driver commands below can't reach it.
+
+## iOS simulators
+
+`--ios` launches the dev app on the simulator that's booted. If more than one is booted, or you want one that isn't, name it with `--device` (by name or by UDID). The command boots it if it needs to:
+
+```sh
+pnpm sveltenative dev --ios --device "iPhone 17"
+```
+
+Use `xcrun simctl list devices` to list the simulators you have, and open Xcode's Devices and Simulators window to create new ones. Svelte Native needs iOS 26 or later.
+
+## Android emulators
+
+Start one first (from Android Studio's Device Manager, or with `emulator -avd <name>`), because `--android` launches the dev app on the running emulator. If more than one is running, pick one by its serial from `adb devices`:
+
+```sh
+pnpm sveltenative dev --android --device emulator-5556
+```
+
+The command also runs `adb reverse` for the dev server's port, so that the emulator reaches the server at `localhost` like the simulator does. Svelte Native needs Android 9 (API level 28) or later.
+
+> [!NOTE]
+> The dev app runs on simulators and emulators. To try the app on a phone, [build it for release](building-for-release).
+
+## Web and headless
+
+The `web` and `headless` devices have no window. They're useful when you want to check a change without a simulator running. `sveltenative drive` and `sveltenative verify` work on them as they do on a phone, with the `web` device for Chromium and the `headless` device for the core. To run the core in a test without a dev server, see [headless tests](headless-tests).
+
+## Seeing what's connected
+
+While the dev server runs, other `sveltenative` commands in the same directory talk to it. `sveltenative devices` lists the connected devices, with each one's name and platform:
+
+```sh
+pnpm sveltenative devices
+```
+
+`sveltenative drive` runs a single operation on a device, such as a tap, a screenshot, or a dump of the accessibility tree. `sveltenative verify` checks every device in light mode, dark mode, and at the largest text size. Both take `--on` to target one device by name or platform. [Driving a device](driving-a-device) and [verifying an app](verifying-an-app) cover them.

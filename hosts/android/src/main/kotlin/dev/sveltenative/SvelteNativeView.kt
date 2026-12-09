@@ -273,6 +273,10 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun svg(id: Int): FloatArray = host.svg(id)
 
+  internal fun computedBackground(id: Int): Int = host.backgroundColor(id)
+
+  internal fun svgImage(id: Int, width: Float, height: Float): FloatArray = host.svgImage(id, width, height)
+
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)

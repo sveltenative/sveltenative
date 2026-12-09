@@ -1,3 +1,86 @@
 ---
 title: Fonts
 ---
+
+On iOS and Android, the platform's own text engine (Core Text on iOS) draws your text in the system fonts by default. To use your own typeface, declare it with `@font-face`, the same way you would on the web:
+
+```css
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  font-family: Inter, system-ui, sans-serif;
+}
+```
+
+## Where font files live
+
+The host fetches each face at runtime, the way a browser does, and resolves its URL against the app's page origin. In development, the page origin is the dev server. In a release build, it's the `app.origin` option of the Vite plugin (`https://localhost` by default). The host answers requests to that origin from the files bundled into the app. A font in your public folder therefore loads offline, while a font on another origin (a font CDN, for example) downloads over the network.
+
+We recommend putting fonts in your public folder (`static` in a SvelteKit app) and pointing at them with a root-relative path like `/fonts/Inter.woff2`. That path resolves the same way on the web and on a device, but Vite rewrites a path relative to a component for the web build only.
+
+## Formats
+
+A `src` can list `url()` and `local()` sources, which the host tries in order. It accepts a `url()` source with no `format()` hint, or with one of `woff`, `woff2`, `truetype`, `opentype`, or their `-variations` forms, and skips any other format. Because the core unpacks WOFF and WOFF2 before it hands the font to the platform, WOFF2 is the best choice for download size. A `local()` source matches a font that is already installed on the device, by name.
+
+## Loading and `font-display`
+
+A face downloads when some text first needs it or when you call `document.fonts.load()`. Until it arrives, the text draws in the next family in the stack. Once it does, the core lays the text out again in the new face.
+
+Every `font-display` value behaves as `swap`: there's no invisible block period and no `optional` cutoff.
+
+If you need to wait for a face (before you measure text, for example), [`document.fonts`](web-apis#documentfonts) has the same statuses and events as in Chromium:
+
+```ts
+await document.fonts.load("600 16px Inter");
+```
+
+## Matching faces
+
+The hosts pick a face from a family by `font-weight` and `font-style`, following the CSS font matching rules. Because matching works this way, you can declare several static files for one family:
+
+```css
+@font-face {
+  font-family: Lora;
+  src: url("/fonts/Lora-Regular.woff2") format("woff2");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: Lora;
+  src: url("/fonts/Lora-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+}
+```
+
+`unicode-range` limits a face to the characters it lists. Any character that a face doesn't cover falls back to the next family in the stack, one character at a time.
+
+On Android, a face's coverage comes from its `cmap` table only when that table is in one of the common formats (4 and 12). For any other font, every character in its `unicode-range` counts as covered.
+
+## Variable fonts
+
+For a variable font, declare its weight range in `font-weight` (`100 900` in the first example). The hosts set the font's `wght` axis from each element's `font-weight`, clamped to that range, so a single file covers every weight.
+
+`font-weight` is the only axis you can drive. Since `font-variation-settings` isn't supported, other axes (like `opsz` or a custom one) stay at their defaults. `font-feature-settings` and `font-variant-numeric` do work.
+
+## System fonts
+
+The generic families map to each platform's own fonts:
+
+- `system-ui`, `-apple-system`, `BlinkMacSystemFont`, `sans-serif`, and `ui-sans-serif` draw San Francisco on iOS and Roboto on Android
+- `serif` and `ui-serif` draw the system serif (New York on iOS)
+- `monospace` and `ui-monospace` draw the system monospace font
+- `ui-rounded` draws SF Pro Rounded on iOS, and falls through to the next family on Android
+
+Any other name matches a font family the device has installed. An element with no `font-family` at all draws `system-ui`, which is also what `getComputedStyle` reports (Chromium reports its own default font there). Buttons inherit `font-family` from their parent rather than getting Chromium's `Arial`.
+
+Font sizes in `rem` follow the system text size (see [units and safe areas](units-and-safe-areas)).
+
+## Fonts in headless tests
+
+The headless host measures text with Ahem-style test metrics rather than real fonts, so that layouts match the [Chromium oracle](chromium-oracle) exactly. It still downloads each `@font-face` source and checks that it's a font file, which means `document.fonts` reports `loaded` or `error` as it would on a device. The face itself never changes the layout.

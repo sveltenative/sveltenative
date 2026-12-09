@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { DrawerContentProps } from "vaul-svelte";
   import Modal from "#modal.svelte";
+  import { nodeId } from "#shared";
   import { getDrawer } from "./context.ts";
 
   let {
@@ -37,6 +38,8 @@
       selected,
       dismissible: drawer.dismissible,
       modal: drawer.modal,
+      overlay: drawer.modal ? nodeId(drawer.overlay) : null,
+      fade: drawer.fadeFromIndex ?? 0,
       grabber: true,
     };
   }}

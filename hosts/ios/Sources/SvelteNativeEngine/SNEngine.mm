@@ -316,6 +316,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   host.setProperty(rt, "name", jsString(rt, name));
   host.setProperty(rt, "baseURL", jsString(rt, baseURL));
   host.setProperty(rt, "url", jsString(rt, url));
+  NSArray<NSString *> *preferred = NSLocale.preferredLanguages;
+  jsi::Array languages(rt, preferred.count);
+  for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
+  host.setProperty(rt, "languages", languages);
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);
     return jsi::Value::undefined();
