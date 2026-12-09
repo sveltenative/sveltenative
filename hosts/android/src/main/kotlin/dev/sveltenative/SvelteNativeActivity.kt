@@ -17,7 +17,7 @@ open class SvelteNativeActivity : ComponentActivity() {
   }
   private val origin by lazy { metaData?.getString(ORIGIN)?.trimEnd('/') ?: DEFAULT_ORIGIN }
   private val server by lazy {
-    if (metaData?.getBoolean(DRIVER) == true) intent.getStringExtra("server")?.toHttpUrlOrNull() else null
+    if (metaData?.getBoolean(DRIVER) == true) intent.getStringExtra("sveltenativeServer")?.toHttpUrlOrNull() else null
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

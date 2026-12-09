@@ -69,7 +69,7 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   .trim()
   .split(/\s+/);
 
-export function kebab(name: string): string {
+function kebab(name: string): string {
   if (name === "cssFloat") return "float";
   if (name.startsWith("--")) return name;
   const dashed = name.replaceAll(
@@ -122,7 +122,7 @@ function split(text: string, separator: string): Array<string> {
   return parts;
 }
 
-export function parseDeclarations(text: string): Array<Declaration> {
+function parseDeclarations(text: string): Array<Declaration> {
   const declarations: Array<Declaration> = [];
   for (const part of split(text, ";")) {
     const colon = part.indexOf(":");

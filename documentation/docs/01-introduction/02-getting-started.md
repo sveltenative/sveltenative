@@ -27,7 +27,7 @@ pnpm dev:ios
 pnpm dev:android
 ```
 
-Each command starts the dev server and opens your app in the Svelte Native _dev app_ on that device, which loads your code from the server. The first time you run a command, and again after you update Svelte Native, it builds the dev app from the native hosts that come with `@sveltenative/cli` and installs it, which takes about a minute. To run the app on both platforms from one server, use `pnpm sveltenative dev --ios --android`. When you save a component, every connected device updates and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
+Each command starts the dev server and opens your app in the Svelte Native _dev app_ on that device, which loads your code from the server. The first time you run a command, and again after you update Svelte Native, it builds the dev app from the native hosts that come with `@sveltenative/cli` and installs it, which takes about a minute. To run the app on both platforms from one server, use `pnpm sveltenative dev ios android`. Saving a component updates every connected device and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
 
 You'll need:
 

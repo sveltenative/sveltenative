@@ -485,7 +485,7 @@ svg:not(:root) {
   overflow: hidden;
 }
 
-[data-sn-surface] {
+[data-sveltenative-surface] {
   position: relative !important;
   inset: auto !important;
   margin: 0 !important;

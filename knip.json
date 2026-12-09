@@ -3,7 +3,14 @@
   "workspaces": {
     ".": { "entry": ["scripts/*.ts"] },
     "packages/cli": { "entry": ["test/fixtures/**/main.js"] },
-    "packages/core": { "entry": ["test/fixtures/**/main.ts"] }
+    "packages/core": {
+      "entry": [
+        "test/fixtures/**/main.ts",
+        "src/dev/{client,device,driver,remote}.ts",
+        "src/kit/{start,svelte,vite-client}.ts",
+        "src/web/globals.ts"
+      ]
+    }
   },
   "ignoreBinaries": ["cbindgen", "rustfmt", "rustup"]
 }

@@ -32,7 +32,7 @@ type Text = { title: string; shortcut: string; icon: number | null };
 
 function isShortcut(element: HTMLElement): boolean {
   return (
-    element.dataset.snMenu === "shortcut" ||
+    element.dataset.sveltenativeMenu === "shortcut" ||
     (element.dataset.slot ?? "").endsWith("shortcut")
   );
 }
@@ -72,7 +72,7 @@ function* elements(root: Element): Generator<HTMLElement> {
 
 function descendant(root: Element, role: string): HTMLElement | null {
   for (const candidate of elements(root)) {
-    if (candidate.dataset.snMenu === role) return candidate;
+    if (candidate.dataset.sveltenativeMenu === role) return candidate;
     const nested = descendant(candidate, role);
     if (nested != null) return nested;
   }
@@ -87,7 +87,7 @@ function item(
   return {
     kind,
     id: element.id,
-    title: element.dataset.snTitle ?? title,
+    title: element.dataset.sveltenativeTitle ?? title,
     ...("disabled" in element.dataset && { disabled: true }),
     ...(element.dataset.variant === "destructive" && { destructive: true }),
     ...(kind !== "item" && { checked: element.dataset.state === "checked" }),
@@ -148,7 +148,7 @@ class Sections {
 export function entries(root: Element): Array<MenuEntry> {
   const sections = new Sections();
   for (const element of elements(root)) {
-    const role = element.dataset.snMenu;
+    const role = element.dataset.sveltenativeMenu;
     switch (role) {
       case "item":
       case "checkbox":

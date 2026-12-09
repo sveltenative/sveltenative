@@ -8,8 +8,8 @@ import {
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
-import type { Op } from "@sveltenative/core/dev";
-import { Controller, HeadlessHost } from "@sveltenative/core/dev";
+import type { Op } from "#dev/index";
+import { Controller, HeadlessHost } from "#dev/index";
 import { sveltenative } from "@sveltenative/core/vite";
 
 type Tree = {

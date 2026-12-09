@@ -8,7 +8,7 @@ it("resolves bits-ui and vaul-svelte to the native components on native and keep
   const content = app.find(
     (element) => element.attributes.get("class") === "aliased",
   );
-  expect(content.attributes.get("data-sn-surface")).toBe("fill");
+  expect(content.attributes.get("data-sveltenative-surface")).toBe("fill");
   expect(app.surfaces()[0]?.name).toBe("dialog");
   expect(
     app.find((element) => element.attributes.get("class") === "drawer").tag,

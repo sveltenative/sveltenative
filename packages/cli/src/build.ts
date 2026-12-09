@@ -1,6 +1,6 @@
-import type { NativeApi } from "@sveltenative/core/vite";
+import type { NativeApi } from "@sveltenative/core/internal/dev";
 import remapping from "@jridgewell/remapping";
-import { RELEASE_DRIVER } from "@sveltenative/core/vite";
+import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

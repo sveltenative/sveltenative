@@ -1,38 +1,158 @@
-import { expect, it } from "vitest";
-import {
-  checkNames,
-  chooseEmulator,
-  chooseSimulator,
-} from "@sveltenative/cli/devices";
+import { describe, expect, it } from "vitest";
+import type { Run } from "#devices";
+import { launches, nativeDevices, targets } from "#devices";
 
-const sims = [
-  { name: "iPhone 17", udid: "A", state: "Booted" },
-  { name: "iPad Air", udid: "B", state: "Booted" },
-  { name: "iPhone 17e", udid: "C", state: "Shutdown" },
-];
-const serials = ["emulator-5554", "emulator-5556"];
-
-it("picks one simulator and one emulator from a repeated --device", () => {
-  const names = ["iPad Air", "emulator-5556"];
-  expect(() => checkNames(names, sims, serials)).not.toThrow();
-  expect(chooseSimulator(sims, names).udid).toBe("B");
-  expect(chooseEmulator(serials, names)).toBe("emulator-5556");
+const SIMCTL = JSON.stringify({
+  devices: {
+    "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [
+      { name: "iPhone 17", udid: "AAAA-1111", state: "Booted" },
+      { name: "iPhone 17 Pro", udid: "BBBB-2222", state: "Shutdown" },
+      { name: "iPad Air", udid: "CCCC-3333", state: "Shutdown" },
+    ],
+    "com.apple.CoreSimulator.SimRuntime.iOS-26-1": [
+      { name: "iPad Air", udid: "DDDD-4444", state: "Shutdown" },
+    ],
+  },
 });
 
-it("names a simulator that is shut down, or falls back to the booted one", () => {
-  expect(chooseSimulator(sims, ["C"]).name).toBe("iPhone 17e");
-  expect(chooseSimulator(sims.slice(1), ["emulator-5554"]).udid).toBe("B");
-  expect(chooseEmulator(["emulator-5554"], ["iPhone 17"])).toBe(
-    "emulator-5554",
-  );
+function mock(outputs: Record<string, string>): Run {
+  return async (command, args) => {
+    const output = outputs[[command, ...args].join(" ")];
+    if (output == null)
+      throw new Error(`unexpected ${command} ${args.join(" ")}`);
+    return output;
+  };
+}
+
+const failing: Run = async () => {
+  throw new Error("ENOENT");
+};
+
+const run = mock({
+  "xcrun simctl list devices available -j": SIMCTL,
+  "adb devices":
+    "List of devices attached\nemulator-5586\tdevice\nemulator-5588\toffline\n",
+  "adb -s emulator-5586 emu avd name": "Pixel_9\r\nOK\r\n",
 });
 
-it("asks for --device when more than one is running, and rejects unknown names", () => {
-  expect(() => chooseSimulator(sims, [])).toThrow(
-    "2 simulators are running (iPhone 17, iPad Air); pick one with --device",
-  );
-  expect(() => chooseEmulator([], [])).toThrow("no emulator is running");
-  expect(() => checkNames(["Pixel 9"], sims, serials)).toThrow(
-    "no simulator or emulator is named Pixel 9",
-  );
+describe("nativeDevices", () => {
+  it("lists simulators and the emulators that adb can reach", async () => {
+    expect(await nativeDevices(run)).toEqual([
+      { platform: "ios", name: "iPhone 17", id: "AAAA-1111", running: true },
+      {
+        platform: "ios",
+        name: "iPhone 17 Pro",
+        id: "BBBB-2222",
+        running: false,
+      },
+      { platform: "ios", name: "iPad Air", id: "CCCC-3333", running: false },
+      { platform: "ios", name: "iPad Air", id: "DDDD-4444", running: false },
+      {
+        platform: "android",
+        name: "Pixel_9",
+        id: "emulator-5586",
+        running: true,
+      },
+    ]);
+  });
+
+  it("treats a missing xcrun or adb as no devices", async () => {
+    expect(await nativeDevices(failing)).toEqual([]);
+  });
+});
+
+const devices = await nativeDevices(run);
+
+function ids(found: ReturnType<typeof launches>): Array<string> {
+  return found.map((device) => device.id);
+}
+
+describe("launches", () => {
+  it.each([
+    ["a simulator name", "iPhone 17 Pro", "BBBB-2222"],
+    ["a simulator UDID", "AAAA-1111", "AAAA-1111"],
+    ["an emulator serial", "emulator-5586", "emulator-5586"],
+    ["an AVD name", "Pixel_9", "emulator-5586"],
+  ])("matches %s", (_, on, id) => {
+    expect(ids(launches(devices, [], [on]))).toEqual([id]);
+  });
+
+  it("picks the running device on each platform without --on", () => {
+    expect(ids(launches(devices, ["ios", "android"]))).toEqual([
+      "AAAA-1111",
+      "emulator-5586",
+    ]);
+  });
+
+  it("uses --on on its own platform and the running device on the others", () => {
+    expect(ids(launches(devices, ["ios", "android"], ["Pixel_9"]))).toEqual([
+      "AAAA-1111",
+      "emulator-5586",
+    ]);
+    expect(ids(launches(devices, ["android"], ["iPhone 17 Pro"]))).toEqual([
+      "emulator-5586",
+      "BBBB-2222",
+    ]);
+  });
+
+  it("takes one --on per platform and checks every name", () => {
+    expect(
+      ids(launches(devices, [], ["iPhone 17 Pro", "emulator-5586"])),
+    ).toEqual(["BBBB-2222", "emulator-5586"]);
+    expect(() => launches(devices, [], ["iPhone 17", "iPhone 17 Pro"])).toThrow(
+      "--on names two iOS simulators (iPhone 17 (AAAA-1111) and iPhone 17 Pro (BBBB-2222)); pass --on once per platform",
+    );
+    expect(() => launches(devices, ["ios"], ["iPhone 17", "Galaxy"])).toThrow(
+      "no simulator or emulator matches Galaxy",
+    );
+  });
+
+  it("lists what's running when nothing matches", () => {
+    expect(() => launches(devices, ["ios"], ["Galaxy"])).toThrow(
+      "no simulator or emulator matches Galaxy; running: iPhone 17 (AAAA-1111), Pixel_9 (emulator-5586)",
+    );
+  });
+
+  it("asks for a UDID when a name matches more than one simulator", () => {
+    expect(() => launches(devices, [], ["iPad Air"])).toThrow(
+      "2 devices match iPad Air (CCCC-3333, DDDD-4444); pick one by its ID with --on",
+    );
+  });
+
+  it("asks for --on when more than one device is running", () => {
+    const booted = devices.map((device) => ({ ...device, running: true }));
+    expect(() => launches(booted, ["ios"])).toThrow("pick one with --on");
+  });
+
+  it("explains how to start one when none is running", () => {
+    expect(() => launches([], ["android"])).toThrow(
+      "no Android emulator is running",
+    );
+  });
+});
+
+describe("targets", () => {
+  const connected = [
+    { name: "iPhone 17", platform: "ios" },
+    { name: "Pixel_9", platform: "android" },
+    { name: "chromium", platform: "web" },
+  ];
+
+  it.each([
+    ["a platform", "ios", "ios"],
+    ["a connected device's name", "chromium", "chromium"],
+    ["a simulator UDID", "AAAA-1111", "iPhone 17"],
+    ["an emulator serial", "emulator-5586", "Pixel_9"],
+    ["nothing it knows", "Galaxy", "Galaxy"],
+  ])("resolves %s", async (_, on, name) => {
+    expect(await targets([on], connected, run)).toEqual([name]);
+  });
+
+  it("leaves no target alone without asking simctl or adb", async () => {
+    expect(await targets([], connected, failing)).toEqual([]);
+    expect(await targets(["ios", "chromium"], connected, failing)).toEqual([
+      "ios",
+      "chromium",
+    ]);
+  });
 });

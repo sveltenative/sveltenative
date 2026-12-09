@@ -3,8 +3,8 @@ import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import { FontFace, FontFaceSetLoadEvent } from "#dom/fonts";
+import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
-import { document } from "@sveltenative/core/renderer";
 import Counter from "./fixtures/Counter.svelte";
 
 it("loads @font-face rules through document.fonts with Chromium's statuses and events", async () => {

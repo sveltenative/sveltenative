@@ -1,8 +1,7 @@
 import "./setup.ts";
-import type { AXNode } from "@sveltenative/core/a11y";
-import type { SNElement } from "@sveltenative/core/renderer";
-import { walk } from "@sveltenative/core/a11y";
-import { render } from "@sveltenative/core/headless";
+import type { AXNode } from "@sveltenative/core/headless";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
+import { render, walk } from "@sveltenative/core/headless";
 import { afterEach, expect, it } from "vitest";
 import A11y from "./fixtures/A11y.svelte";
 

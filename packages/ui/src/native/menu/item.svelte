@@ -80,8 +80,8 @@
       radio: "menuitemradio",
       "sub-trigger": "menuitem",
     }[kind],
-    "data-sn-menu": kind,
-    "data-sn-title": textValue,
+    "data-sveltenative-menu": kind,
+    "data-sveltenative-title": textValue,
     "data-disabled": disabled ? "" : undefined,
     "aria-disabled": disabled ? "true" : undefined,
     ...(kind !== "item" &&

@@ -21,7 +21,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
     let server =
-      UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:))
+      UserDefaults.standard.string(forKey: "sveltenativeServer").flatMap(URL.init(string:))
       ?? URL(string: "http://localhost:5173")!
     var origin = URLComponents()
     origin.scheme = server.scheme

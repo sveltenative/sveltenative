@@ -14,13 +14,14 @@
   "exports": {
     "./android": "./src/android.ts",
     "./build": "./src/build.ts",
-    "./devices": "./src/devices.ts",
     "./ios": "./src/ios.ts",
-    "./stamp": "./src/stamp.ts",
-    "./verify": "./src/verify.ts"
+    "./stamp": "./src/stamp.ts"
   },
   "bin": {
     "sveltenative": "./src/cli.ts"
+  },
+  "imports": {
+    "#*": "./src/*.ts"
   },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",

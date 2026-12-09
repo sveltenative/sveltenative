@@ -1,4 +1,4 @@
-import { OPERATIONS } from "@sveltenative/core/dev";
+import { OPERATIONS } from "@sveltenative/core/internal/dev";
 import {
   FLAGS as CREATE_FLAGS,
   OPTIONS as CREATE_OPTIONS,
@@ -9,12 +9,7 @@ export const OPTIONS = {
   simulator: { type: "boolean", default: false },
   driver: { type: "boolean", default: false },
   team: { type: "string" },
-  headless: { type: "boolean", default: false },
-  web: { type: "boolean", default: false },
-  ios: { type: "boolean", default: false },
-  android: { type: "boolean", default: false },
-  device: { type: "string", multiple: true },
-  on: { type: "string" },
+  on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
   help: { type: "boolean", short: "h", default: false },
@@ -27,29 +22,17 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   simulator: { summary: "Builds for the iOS simulator instead of a device." },
   driver: {
     summary:
-      "Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-SNServer <url>` on iOS or `--es server <url>` on Android.",
+      "Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-sveltenativeServer <url>` on iOS or `--es sveltenativeServer <url>` on Android.",
   },
   team: {
     value: "<id>",
     summary:
       "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.",
   },
-  headless: {
-    summary:
-      "Connects the headless host, which runs the app in Node with the Rust core.",
-  },
-  web: { summary: "Connects a headless Chromium page." },
-  ios: { summary: "Launches the dev app on an iOS simulator." },
-  android: { summary: "Launches the dev app on an Android emulator." },
-  device: {
-    value: "<name>",
-    summary:
-      "Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running. Repeat it to pick one of each.",
-  },
   on: {
     value: "<device>",
     summary:
-      "Targets only the device with this name, or the devices on this platform (`ios`, `android`, `web`, or `headless`).",
+      "Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
   },
   out: {
     value: "<file>",
@@ -69,10 +52,10 @@ export const COMMANDS: Record<
   { args: string; flags: Array<Flag>; summary: string }
 > = {
   dev: {
-    args: "",
-    flags: ["headless", "web", "ios", "android", "device", "port"],
+    args: "[platforms...]",
+    flags: ["on", "port"],
     summary:
-      "Starts the Vite dev server for the app in the current directory and connects the devices you ask for.",
+      "Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.",
   },
   devices: {
     args: "",

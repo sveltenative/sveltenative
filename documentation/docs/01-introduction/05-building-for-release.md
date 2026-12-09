@@ -110,13 +110,13 @@ The build signs both with the debug key by default, which is fine for testing bu
 
 ```properties
 /// file: ~/.gradle/gradle.properties
-snKeystore=/Users/you/keys/upload.jks
-snKeystorePassword=*****
-snKeyAlias=upload
-snKeyPassword=*****
+sveltenativeKeystore=/Users/you/keys/upload.jks
+sveltenativeKeystorePassword=*****
+sveltenativeKeyAlias=upload
+sveltenativeKeyPassword=*****
 ```
 
-Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `snKeystore` as an absolute path.
+Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `sveltenativeKeystore` as an absolute path.
 
 ## Testing a release build
 
@@ -125,7 +125,7 @@ A release build doesn't load the driver, so `sveltenative drive` and `sveltenati
 ```sh
 pnpm sveltenative build ios --simulator --driver
 xcrun simctl install booted dist/ios/simulator/Todos.app
-xcrun simctl launch booted com.example.todos -SNServer http://localhost:5173/
+xcrun simctl launch booted com.example.todos -sveltenativeServer http://localhost:5173/
 ```
 
 On an Android emulator, forward the port first, then pass the address as an intent extra:
@@ -134,7 +134,7 @@ On an Android emulator, forward the port first, then pass the address as an inte
 pnpm sveltenative build android --driver
 adb install dist/android/Todos.apk
 adb reverse tcp:5173 tcp:5173
-adb shell am start -n com.example.todos/dev.sveltenative.SvelteNativeActivity --es server http://localhost:5173/
+adb shell am start -n com.example.todos/dev.sveltenative.SvelteNativeActivity --es sveltenativeServer http://localhost:5173/
 ```
 
 The app then shows up in `sveltenative devices`. Don't ship a `--driver` build, since it also allows local networking on iOS and cleartext traffic on Android.

@@ -74,8 +74,7 @@ pnpm sveltenative drive reader --on ios
 In [headless tests](headless-tests), `app.a11y()` returns the core's tree, so that you can assert on it directly:
 
 ```ts
-import { walk } from "@sveltenative/core/a11y";
-import { render } from "@sveltenative/core/headless";
+import { render, walk } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

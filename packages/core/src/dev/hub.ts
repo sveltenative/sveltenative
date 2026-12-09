@@ -251,7 +251,7 @@ export class Hub {
     );
     if (names.length === 0) return "no device is connected";
     return matching.length === 0
-      ? `no device named ${name}; connected: ${names.join(", ")}`
+      ? `no connected device matches ${name}; connected: ${names.join(", ")}`
       : `more than one device; pick one with --on: ${names.join(", ")}`;
   }
 

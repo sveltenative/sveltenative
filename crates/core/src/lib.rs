@@ -43,7 +43,7 @@ pub mod op {
     pub const NONE: u32 = u32::MAX;
 }
 
-pub const SURFACE: &str = "data-sn-surface";
+pub const SURFACE: &str = "data-sveltenative-surface";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {
