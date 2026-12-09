@@ -147,7 +147,7 @@
   }
 
   .high {
-    z-index: -1;
+    z-index: calc(10 * -1);
   }
 
   .flat {

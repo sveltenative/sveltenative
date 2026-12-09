@@ -1314,7 +1314,9 @@ impl ComputedStyle {
                     self.z_index = None;
                     true
                 }
-                _ => value.parse::<i32>().map(|v| self.z_index = Some(v)).is_ok(),
+                _ => values::integer(value, units)
+                    .map(|v| self.z_index = Some(v))
+                    .is_some(),
             },
             "opacity" => values::number_or_length(value, units)
                 .map(|v| {
@@ -1552,9 +1554,8 @@ impl ComputedStyle {
                     self.line_clamp = None;
                     true
                 }
-                _ => value
-                    .parse::<u32>()
-                    .ok()
+                _ => values::integer(value, units)
+                    .and_then(|lines| u32::try_from(lines).ok())
                     .filter(|lines| *lines > 0)
                     .map(|lines| self.line_clamp = Some(lines))
                     .is_some(),

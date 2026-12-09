@@ -305,6 +305,10 @@ fn transforms_move_rects_and_hit_testing_follows_paint_order() {
     assert_eq!(core.hit_test(10.0, 80.0), Some(top));
     set_attr(&mut core, top, "style", "z-index: 0");
     assert_eq!(core.hit_test(10.0, 80.0), Some(bottom));
+    set_attr(&mut core, top, "style", "z-index: calc(1 * 5)");
+    assert_eq!(value(&mut core, top, "z-index"), "5");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(top));
+    set_attr(&mut core, top, "style", "z-index: 0");
     set_attr(&mut core, ghost, "style", "pointer-events: auto");
     assert_eq!(core.hit_test(10.0, 80.0), Some(ghost));
     set_attr(&mut core, hidden, "style", "visibility: visible");

@@ -230,6 +230,14 @@ pub fn number(value: &str, units: &Units) -> Option<f32> {
     })
 }
 
+pub fn integer(value: &str, units: &Units) -> Option<i32> {
+    value.parse::<i32>().ok().or_else(|| {
+        number(value, units)
+            .filter(|_| value.contains('('))
+            .map(|n| n.round() as i32)
+    })
+}
+
 pub fn number_or_length(value: &str, units: &Units) -> Option<Result<f32, Len>> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(Ok(number)),
