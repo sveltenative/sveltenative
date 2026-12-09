@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { vi } from "vitest";
 import { ahem } from "#ahem";
+import { fixtures } from "#fixtures";
 
 export const VIEWPORT = { width: 390, height: 844 };
 
@@ -14,9 +15,11 @@ export type Oracle = {
   close: () => Promise<void>;
 };
 
-export async function startOracle(): Promise<Oracle> {
+export async function startOracle(name: string): Promise<Oracle> {
   const server = await createServer({
     root: new URL("..", import.meta.url).pathname,
+    cacheDir: new URL(`../node_modules/.vite/${name}`, import.meta.url)
+      .pathname,
     configFile: false,
     logLevel: "error",
     mode: "development",
@@ -43,12 +46,15 @@ export async function startOracle(): Promise<Oracle> {
   });
   vi.stubGlobal("fetch", async () => new Promise<Response>(() => {}));
   const base = server.resolvedUrls?.local[0] ?? "";
+  const open = async (fixture: string): Promise<void> => {
+    await page.goto(`${base}?fixture=${encodeURIComponent(fixture)}`);
+    await page.waitForSelector("body[data-ready]");
+  };
+  const [first = ""] = fixtures.keys();
+  await open(first);
   return {
     page,
-    open: async (name) => {
-      await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
-      await page.waitForSelector("body[data-ready]");
-    },
+    open,
     close: async () => {
       await browser.close();
       await server.close();

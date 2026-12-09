@@ -163,7 +163,7 @@ export class HeadlessHost {
     }, FRAME);
   }
 
-  private async connect(): Promise<string> {
+  private async connect(): Promise<{ source: string; socket: WebSocket }> {
     const response = await fetch(new URL(CLIENT_PATH, this.url));
     if (!response.ok)
       throw new Error(`the dev client failed: ${response.status}`);
@@ -171,7 +171,6 @@ export class HeadlessHost {
     const socket = new WebSocket(
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
-    this.socket = socket;
     await new Promise<void>((resolve, reject) => {
       socket.addEventListener("open", () => resolve(), { once: true });
       socket.addEventListener(
@@ -180,7 +179,7 @@ export class HeadlessHost {
         { once: true },
       );
     });
-    return source;
+    return { source, socket };
   }
 
   private async restart(): Promise<void> {
@@ -197,15 +196,16 @@ export class HeadlessHost {
     const generation = this.generation;
     const core = new native.Core();
     core.setViewport(this.env);
-    const source =
+    const { source, socket } =
       this.script == null
         ? await this.connect()
-        : readFileSync(this.script, "utf8");
-    const socket = this.socket;
+        : { source: readFileSync(this.script, "utf8"), socket: null };
     if (generation !== this.generation) {
       socket?.close();
       return;
     }
+    this.socket = socket;
+    const isCurrent = (): boolean => generation === this.generation;
     const requests = new Map<number, AbortController>();
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
@@ -369,13 +369,16 @@ export class HeadlessHost {
       },
       send: (text) => socket?.send(text),
       reload: (url) => {
+        if (!isCurrent()) return;
         this.page = url ?? this.page;
         void this.restart();
       },
     };
     natives.connect(host);
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
-      setTimeout(() => host.receive?.(event.data), this.latency);
+      setTimeout(() => {
+        if (isCurrent()) host.receive?.(event.data);
+      }, this.latency);
     });
     const globals: Record<string, unknown> = { __sveltenative: host };
     const report = (error: unknown): void => {

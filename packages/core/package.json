@@ -16,13 +16,13 @@
       "sveltenative": "./src/start-native.ts",
       "default": "./src/start-web.ts"
     },
-    "./a11y": "./src/a11y.ts",
-    "./renderer": "./src/renderer.ts",
-    "./html": "./src/html.ts",
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
     "./native": "./src/native.ts",
-    "./dev": "./src/dev/index.ts"
+    "./internal/renderer": "./src/renderer.ts",
+    "./internal/html": "./src/html.ts",
+    "./internal/a11y": "./src/a11y.ts",
+    "./internal/dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
     "svelte": "^5.60.0",

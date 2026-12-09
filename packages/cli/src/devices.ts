@@ -1,0 +1,182 @@
+import type { NativePlatform } from "./hosts.ts";
+
+export type Run = (command: string, args: Array<string>) => Promise<string>;
+
+export type NativeDevice = {
+  platform: NativePlatform;
+  name: string;
+  id: string;
+  running: boolean;
+};
+
+export const PLATFORMS = ["ios", "android", "web", "headless"] as const;
+
+export type Platform = (typeof PLATFORMS)[number];
+
+const KIND: Record<NativePlatform, string> = {
+  ios: "iOS simulator",
+  android: "Android emulator",
+};
+
+export function isPlatform(value: string): value is Platform {
+  return (PLATFORMS as ReadonlyArray<string>).includes(value);
+}
+
+async function attempt(
+  run: Run,
+  command: string,
+  args: Array<string>,
+): Promise<string> {
+  try {
+    return await run(command, args);
+  } catch {
+    return "";
+  }
+}
+
+async function simulators(run: Run): Promise<Array<NativeDevice>> {
+  const json = await attempt(run, "xcrun", [
+    "simctl",
+    "list",
+    "devices",
+    "available",
+    "-j",
+  ]);
+  if (json === "") return [];
+  const { devices } = JSON.parse(json) as {
+    devices: Record<
+      string,
+      Array<{ name: string; udid: string; state: string }>
+    >;
+  };
+  return Object.values(devices)
+    .flat()
+    .map((device) => ({
+      platform: "ios",
+      name: device.name,
+      id: device.udid,
+      running: device.state === "Booted",
+    }));
+}
+
+async function emulators(run: Run): Promise<Array<NativeDevice>> {
+  const list = await attempt(run, "adb", ["devices"]);
+  const serials = list
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split("\t"))
+    .filter(([, state]) => state?.trim() === "device")
+    .map(([serial = ""]) => serial);
+  const devices: Array<NativeDevice> = [];
+  for (const serial of serials) {
+    const output = await attempt(run, "adb", [
+      "-s",
+      serial,
+      "emu",
+      "avd",
+      "name",
+    ]);
+    const avd = output.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    devices.push({
+      platform: "android",
+      name: avd === "" ? serial : avd,
+      id: serial,
+      running: true,
+    });
+  }
+  return devices;
+}
+
+export async function nativeDevices(
+  run: Run,
+  platforms: ReadonlyArray<NativePlatform> = ["ios", "android"],
+): Promise<Array<NativeDevice>> {
+  return [
+    ...(platforms.includes("ios") ? await simulators(run) : []),
+    ...(platforms.includes("android") ? await emulators(run) : []),
+  ];
+}
+
+function describe(device: NativeDevice): string {
+  return device.name === device.id
+    ? device.name
+    : `${device.name} (${device.id})`;
+}
+
+function running(devices: Array<NativeDevice>): string {
+  const names = devices
+    .filter((device) => device.running)
+    .map((device) => describe(device));
+  return names.length === 0
+    ? "nothing is running"
+    : `running: ${names.join(", ")}`;
+}
+
+function match(devices: Array<NativeDevice>, on: string): NativeDevice | null {
+  const found = devices.filter(
+    (device) => device.id === on || device.name === on,
+  );
+  const live = found.filter((device) => device.running);
+  const candidates = found.length > 1 && live.length > 0 ? live : found;
+  const [first] = candidates;
+  if (first == null) return null;
+  if (candidates.length === 1) return first;
+  throw new Error(
+    `${candidates.length} devices match ${on} (${candidates.map((device) => device.id).join(", ")}); pick one by its ID with --on`,
+  );
+}
+
+function pick(
+  devices: Array<NativeDevice>,
+  platform: NativePlatform,
+): NativeDevice {
+  const live = devices.filter(
+    (device) => device.platform === platform && device.running,
+  );
+  const [first] = live;
+  if (first != null && live.length === 1) return first;
+  throw new Error(
+    live.length === 0
+      ? `no ${KIND[platform]} is running; start one, or name one with --on`
+      : `${live.length} ${KIND[platform]}s are running (${live.map((device) => describe(device)).join(", ")}); pick one with --on`,
+  );
+}
+
+export function launches(
+  devices: Array<NativeDevice>,
+  platforms: ReadonlyArray<NativePlatform>,
+  on: ReadonlyArray<string> = [],
+): Array<NativeDevice> {
+  const named = new Map<NativePlatform, NativeDevice>();
+  for (const name of on) {
+    const found = match(devices, name);
+    if (found == null)
+      throw new Error(
+        `no simulator or emulator matches ${name}; ${running(devices)}`,
+      );
+    const other = named.get(found.platform);
+    if (other != null && other.id !== found.id)
+      throw new Error(
+        `--on names two ${KIND[found.platform]}s (${describe(other)} and ${describe(found)}); pass --on once per platform`,
+      );
+    named.set(found.platform, found);
+  }
+  const wanted = new Set([...platforms, ...named.keys()]);
+  return [...wanted].map(
+    (platform) => named.get(platform) ?? pick(devices, platform),
+  );
+}
+
+export async function targets(
+  on: ReadonlyArray<string>,
+  connected: ReadonlyArray<{ name: string; platform: string }>,
+  run: Run,
+): Promise<Array<string>> {
+  const isKnown = (name: string): boolean =>
+    isPlatform(name) || connected.some((device) => device.name === name);
+  if (on.every((name) => isKnown(name))) return [...on];
+  const devices = await nativeDevices(run);
+  return on.map((name) =>
+    isKnown(name) ? name : (match(devices, name)?.name ?? name),
+  );
+}

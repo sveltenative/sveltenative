@@ -27,7 +27,7 @@ class DevActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    server = (intent.getStringExtra("server") ?: "http://localhost:5173").toHttpUrl()
+    server = (intent.getStringExtra("sveltenativeServer") ?: "http://localhost:5173").toHttpUrl()
     load()
   }
 

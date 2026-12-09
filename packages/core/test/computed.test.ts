@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "#renderer";
 import { getComputedStyle } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Computed from "./fixtures/Computed.svelte";

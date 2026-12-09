@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { HeadlessHost } from "@sveltenative/core/dev";
+import { HeadlessHost } from "@sveltenative/core/internal/dev";
 
 it("ignores rejections from a context that a reload replaced", async () => {
   const script = path.join(tmpdir(), "sveltenative-reload.js");

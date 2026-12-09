@@ -21,6 +21,11 @@
     text-align: center;
   }
 
+  h1 {
+    font-size: 2rem;
+    font-weight: 700;
+  }
+
   button {
     padding: 12px 20px;
     border: none;

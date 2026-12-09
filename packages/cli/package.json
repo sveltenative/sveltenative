@@ -20,6 +20,9 @@
   "bin": {
     "sveltenative": "./src/cli.ts"
   },
+  "imports": {
+    "#*": "./src/*.ts"
+  },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",
     "@sveltenative/android": "workspace:*",

@@ -3,7 +3,7 @@ import { DOMException } from "#web/events";
 
 const adopted = new Set<CSSStyleSheet>();
 
-export class CSSStyleSheet {
+class CSSStyleSheet {
   private rules: Array<string> = [];
   private id: number | null = null;
 

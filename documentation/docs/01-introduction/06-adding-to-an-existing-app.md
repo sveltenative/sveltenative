@@ -11,6 +11,14 @@ pnpm add @sveltenative/core
 pnpm add -D @sveltenative/cli
 ```
 
+With pnpm, `pnpm add` fails until you allow or deny the postinstall script of `core-js`, which `@sveltenative/core` depends on. Svelte Native doesn't need that script, so deny it in `pnpm-workspace.yaml`:
+
+```yaml
+/// file: pnpm-workspace.yaml
+allowBuilds:
+  core-js: false
+```
+
 ## A Svelte app
 
 Replace the Svelte plugin in your Vite config with Svelte Native's, which includes it:
@@ -38,6 +46,8 @@ import App from "./App.svelte";
 
 start(App);
 ```
+
+Keep any other imports your entry has, such as a global stylesheet (`import "./app.css"`).
 
 On the web, `start` mounts into `document.body`. If your app mounts into an element such as `#app` and its styles depend on that element, move those styles to `body` or to a wrapper inside `App.svelte`.
 
@@ -83,8 +93,8 @@ Add scripts for the devices and for release builds:
 /// file: package.json
 {
   "scripts": {
-    "dev:ios": "sveltenative dev --ios",
-    "dev:android": "sveltenative dev --android",
+    "dev:ios": "sveltenative dev ios",
+    "dev:android": "sveltenative dev android",
     "build:ios": "sveltenative build ios",
     "build:android": "sveltenative build android"
   }

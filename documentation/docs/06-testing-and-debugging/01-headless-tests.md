@@ -10,16 +10,13 @@ import { render } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 
-it("counts up and resets", async () => {
+it("counts taps", async () => {
   const app = render(App);
-  const count = app.find((element) => element.classList.contains("count"));
+  const button = app.byText("Count: 0");
 
-  app.click(app.byText("+"));
-  app.click(app.byText("+"));
-  expect(app.text(count)).toBe("2");
-
-  app.click(app.byText("Reset"));
-  expect(app.text(count)).toBe("0");
+  app.click(button);
+  app.click(button);
+  expect(app.text(button)).toBe("Count: 2");
 
   await app.destroy();
 });
@@ -35,9 +32,16 @@ Add Vitest to your app:
 pnpm add -D vitest
 ```
 
-Vitest reads your `vite.config.ts`. The Svelte Native plugin in it already handles what a test run needs. It compiles your components for the native renderer and resolves packages the way the native build does. You don't need a separate config; you can run your tests with `pnpm vitest`.
+Vitest reads your `vite.config.ts`. The Svelte Native plugin in that file already handles what a test run needs: it compiles your components for the native renderer and resolves packages the way the native build does. You can run your tests with `pnpm vitest` without a separate config.
 
-If your tests render Bits UI components, Vite has to compile them for the native renderer too, rather than load them as they come from `node_modules`:
+Bits UI and the libraries it uses read `window` when they load, which Node doesn't have. If your tests render Bits UI components, install the harness's `window` in a setup file, so that it exists before any component loads:
+
+```ts
+/// file: src/test-setup.ts
+import { installWindow } from "@sveltenative/core/headless";
+
+installWindow();
+```
 
 ```ts
 /// file: vite.config.ts
@@ -45,12 +49,10 @@ import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: sveltenative(),
-  test: {
-    server: {
-      deps: { inline: ["bits-ui", "vaul-svelte", "svelte-toolbelt", "runed"] },
-    },
-  },
+  plugins: [
+    ...sveltenative({ app: { name: "my-app", id: "com.example.myapp" } }),
+  ],
+  test: { setupFiles: ["src/test-setup.ts"] },
 });
 ```
 

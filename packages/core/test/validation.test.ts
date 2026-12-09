@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 

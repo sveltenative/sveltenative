@@ -1,4 +1,4 @@
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterEach, expect, it } from "vitest";
 

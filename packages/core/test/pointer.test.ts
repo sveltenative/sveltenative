@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "#renderer";
+import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
-import { document } from "@sveltenative/core/renderer";
 import Pointer from "./fixtures/Pointer.svelte";
 
 function byClass(app: ReturnType<typeof render>, name: string): SNElement {

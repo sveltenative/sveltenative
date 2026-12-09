@@ -408,7 +408,7 @@ export class FontFaceSet extends EventTarget {
   }
 }
 
-export const fonts = new FontFaceSet();
+const fonts = new FontFaceSet();
 
 export function installFonts(): Record<string, unknown> {
   Object.defineProperty(document, "fonts", {

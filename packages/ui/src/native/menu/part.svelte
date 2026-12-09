@@ -23,7 +23,7 @@
       sub: undefined,
       "sub-content": "menu",
     }[role],
-    "data-sn-menu": role,
+    "data-sveltenative-menu": role,
   });
 </script>
 

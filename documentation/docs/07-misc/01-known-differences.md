@@ -107,7 +107,3 @@ Compared to Chromium's tree, these are the differences (for how the tree is buil
 - an inline `<svg>` is one image, and its children are left out, while Chromium exposes the children that have a title or a role
 - `<sub>` and `<sup>` get no role of their own, and `aria-relevant` isn't exposed
 - a `::before` or `::after` whose content is only spaces gets an empty accessible name, while Chromium keeps the spaces
-
-## Release builds
-
-- release apps have no icon or launch screen yet (see [building for release](building-for-release))

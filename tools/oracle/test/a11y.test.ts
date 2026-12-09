@@ -1,4 +1,4 @@
-import type { AXNode } from "@sveltenative/core/a11y";
+import type { AXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
@@ -53,7 +53,7 @@ const UNVALUED = new Set(["spinbutton", ...RANGES]);
 const MAX_TABS = 200;
 const FLATTENED = new Set(["subscript", "superscript"]);
 
-const oracle = await startOracle();
+const oracle = await startOracle("a11y");
 const cdp: CDPSession = await oracle.page.context().newCDPSession(oracle.page);
 
 afterAll(async () => {

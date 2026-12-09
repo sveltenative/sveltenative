@@ -1,12 +1,15 @@
-import type { AXNode, ReaderTree } from "@sveltenative/core/a11y";
-import type { Controller, Device, Log } from "@sveltenative/core/dev";
-import { readerMismatches } from "@sveltenative/core/a11y";
+import type {
+  AXNode,
+  ReaderTree,
+  Rect,
+} from "@sveltenative/core/internal/a11y";
+import type { Controller, Device, Log } from "@sveltenative/core/internal/dev";
+import { readerMismatches } from "@sveltenative/core/internal/a11y";
 import { Buffer } from "node:buffer";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-type Rect = { x: number; y: number; width: number; height: number };
 type Tree = {
   tag: string;
   class?: string;
@@ -128,11 +131,12 @@ async function inspect(
   device: Device,
 ): Promise<Array<string>> {
   const tree = (await controller.drive("tree", [], device.name)) as Tree;
+  const overflowing = device.platform === "headless" ? [] : overflows(tree);
   const a11y = await accessibility(controller, device);
-  if (a11y == null) return overflows(tree);
+  if (a11y == null) return overflowing;
   const platform = await reader(controller, device);
   const mismatches = platform == null ? [] : readerMismatches(a11y, platform);
-  return [...unnamed(a11y), ...overflows(tree), ...mismatches];
+  return [...unnamed(a11y), ...overflowing, ...mismatches];
 }
 
 async function verifyDevice(
@@ -181,14 +185,25 @@ async function verifyDevice(
 export async function verify(
   controller: Controller,
   root: string,
-  target?: string,
+  targets: Array<string> = [],
 ): Promise<number> {
   const connected = await controller.devices();
+  if (connected.length === 0) throw new Error("no device is connected");
+  for (const target of targets)
+    if (
+      connected.every(
+        (device) => !(device.name === target || device.platform === target),
+      )
+    )
+      throw new Error(
+        `no connected device matches ${target}; connected: ${connected.map((device) => `${device.name} (${device.platform})`).join(", ")}`,
+      );
   const devices = connected.filter(
     (device) =>
-      target == null || device.name === target || device.platform === target,
+      targets.length === 0 ||
+      targets.includes(device.name) ||
+      targets.includes(device.platform),
   );
-  if (devices.length === 0) throw new Error("no device is connected");
   const out = path.join(root, ".sveltenative", "verify");
   mkdirSync(out, { recursive: true });
   const problems: Array<string> = [];

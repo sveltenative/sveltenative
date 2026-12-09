@@ -10,3 +10,4 @@ dist/
 .sveltenative/
 build/
 .svelte-kit/
+packages/core/test/fixtures/.dev-*/
