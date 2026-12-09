@@ -429,6 +429,10 @@ export abstract class SNNode extends EventTarget {
     return other === this;
   }
 
+  cloneNode(isDeep = false): SNChild | SNFragment {
+    return cloneOf(this, isDeep);
+  }
+
   appendChild<T extends SNChild | SNFragment>(node: T): T {
     insertNode(asParent(this, "appendChild"), node, null);
     return node;
@@ -919,8 +923,7 @@ export class SNElement extends SNContainer {
   }
 
   get method(): string {
-    const method = (this.attributes.get("method") ?? "get").toLowerCase();
-    return method === "post" || method === "dialog" ? method : "get";
+    return formMethod(this.attributes.get("method") ?? "get");
   }
 
   set method(value: string) {
@@ -928,10 +931,28 @@ export class SNElement extends SNContainer {
   }
 
   get enctype(): string {
-    const type = (this.attributes.get("enctype") ?? "").toLowerCase();
-    return type === "multipart/form-data" || type === "text/plain"
-      ? type
-      : "application/x-www-form-urlencoded";
+    return formEnctype(this.attributes.get("enctype") ?? "");
+  }
+
+  get formAction(): string {
+    const action = this.attributes.get("formaction");
+    return action == null || action === ""
+      ? roots().document.URL
+      : resolveURL(action);
+  }
+
+  set formAction(value: string) {
+    writeAttribute(this, "formaction", value);
+  }
+
+  get formMethod(): string {
+    const method = this.attributes.get("formmethod");
+    return method == null ? "" : formMethod(method);
+  }
+
+  get formEnctype(): string {
+    const type = this.attributes.get("formenctype");
+    return type == null ? "" : formEnctype(type);
   }
 
   get elements(): Array<SNElement> {
@@ -1290,6 +1311,7 @@ reflect(SNElement.prototype, {
   alt: "string",
   placeholder: "string",
   target: "string",
+  formTarget: "string",
   rel: "string",
   download: "string",
   role: "string",
@@ -1658,6 +1680,20 @@ function createFragment(): SNFragment {
   return fragment;
 }
 
+function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
+  if (node instanceof SNText) return createText(node.data);
+  if (node instanceof SNComment) return createComment(node.data);
+  const copy =
+    node instanceof SNElement ? createElement(node.tag) : createFragment();
+  if (node instanceof SNElement && copy instanceof SNElement)
+    for (const [name, value] of node.attributes)
+      writeAttribute(copy, name, value);
+  if (isDeep && node instanceof SNContainer)
+    for (const child of node.nodes())
+      insertNode(copy, cloneOf(child, true), null);
+  return copy;
+}
+
 export const document = new SNDocument();
 
 function roots(): {
@@ -1902,6 +1938,18 @@ function formEntries(
     entries.push(...controlEntries(control, name, submitter));
   }
   return entries;
+}
+
+function formMethod(value: string): string {
+  const method = value.toLowerCase();
+  return method === "post" || method === "dialog" ? method : "get";
+}
+
+function formEnctype(value: string): string {
+  const type = value.toLowerCase();
+  return type === "multipart/form-data" || type === "text/plain"
+    ? type
+    : "application/x-www-form-urlencoded";
 }
 
 function formTarget(
@@ -2541,10 +2589,8 @@ export function hostFocused(id: number): void {
 }
 
 function resolveURL(url: string): string {
-  const base = nativeHost()?.baseURL;
-  if (base == null) return url;
   try {
-    return new URL(url, base).href;
+    return new URL(url, roots().document.baseURI).href;
   } catch {
     return url;
   }

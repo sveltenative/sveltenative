@@ -374,4 +374,62 @@ export const probes: Record<string, () => unknown> = {
     form.remove();
     return out;
   },
+
+  cloneNode() {
+    const form = document.createElement("form");
+    form.setAttribute("method", "POST");
+    form.setAttribute("action", "/save?/add");
+    form.setAttribute("class", "editor");
+    const input = document.createElement("input");
+    input.setAttribute("name", "title");
+    input.setAttribute("value", "milk");
+    form.append(input, document.createTextNode("note"));
+    document.body.append(form);
+    const shallow = HTMLFormElement.prototype.cloneNode.call(form) as Element;
+    const deep = form.cloneNode(true) as HTMLFormElement;
+    deep.setAttribute("class", "copy");
+    const out = [
+      shallow instanceof HTMLFormElement,
+      shallow.childNodes.length,
+      shallow.isConnected,
+      shallow.parentNode,
+      (shallow as HTMLFormElement).method,
+      new URL((shallow as HTMLFormElement).action).pathname,
+      (shallow as HTMLFormElement).enctype,
+      deep.outerHTML,
+      form.className,
+      deep.firstChild === input,
+      document.createTextNode("text").cloneNode().textContent,
+      document.createDocumentFragment().cloneNode().nodeType,
+    ];
+    form.remove();
+    return out;
+  },
+
+  relativeURLs() {
+    history.replaceState(null, "", "/lists/one?page=2");
+    const form = document.createElement("form");
+    form.setAttribute("action", "?/clear");
+    const image = document.createElement("img");
+    image.setAttribute("src", "photo.png");
+    const button = document.createElement("button");
+    const before = [button.formAction === location.href, button.formMethod];
+    button.setAttribute("formaction", "../all");
+    button.setAttribute("formmethod", "POST");
+    button.setAttribute("formenctype", "Multipart/Form-Data");
+    button.setAttribute("formtarget", "_self");
+    const path = (url: string): string => {
+      const parsed = new URL(url);
+      return parsed.pathname + parsed.search;
+    };
+    return [
+      ...before,
+      path(form.action),
+      path(image.src),
+      path(button.formAction),
+      button.formMethod,
+      button.formEnctype,
+      button.formTarget,
+    ];
+  },
 };
