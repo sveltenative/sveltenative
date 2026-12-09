@@ -8,6 +8,7 @@ import type { Host, HostStorage } from "./host.ts";
 import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
+import { keyboardChanged } from "./dom/window.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -346,6 +347,11 @@ export class Headless {
     const isDefault = shouldInsertKey(element.nodeId, key);
     this.settle();
     return isDefault;
+  }
+
+  keyboard(inset: number): void {
+    keyboardChanged(inset);
+    this.settle();
   }
 
   blur(): void {

@@ -55,14 +55,12 @@ it("edits the profile in a native dialog and returns focus to the trigger", asyn
   expect(app.focused()).toBe(trigger);
 });
 
-it("opens the filters sheet at the first snap point", () => {
+it("opens the filters sheet without detents so it hugs its content", () => {
   const app = open();
   app.click(byClass(app, "drawer-trigger"));
   const sheet = app.surfaces().find((surface) => surface.name === "sheet");
-  expect(sheet?.props).toMatchObject({
-    detents: [{ fraction: 0.5 }, { fraction: 1 }],
-    selected: 0,
-  });
+  expect(sheet).toBeDefined();
+  expect(sheet?.props.detents ?? []).toEqual([]);
   expect(app.dismiss("outside")).toBe(true);
   expect(app.surfaces().map((surface) => surface.name)).not.toContain("sheet");
 });
@@ -77,4 +75,45 @@ it("runs native menu selections synchronously", () => {
   app.openMenu(byClass(app, "area"));
   select(app, "Copy");
   expect(text(app, byClass(app, "status"))).toBe("Last action: Copied");
+});
+
+it("picks a city from the native select menu", () => {
+  const app = open();
+  app.click(byClass(app, "select-trigger"));
+  const [menu] = app.surfaces();
+  expect(menu?.items).toMatchObject([{ kind: "section", title: "Cities" }]);
+  select(app, "Lisbon");
+  expect(text(app, byClass(app, "picked"))).toBe("City: Lisbon, country: none");
+});
+
+it("keeps the combobox input focused while picking a suggestion", async () => {
+  const app = open();
+  const input = byClass(app, "combobox-input");
+  app.click(input);
+  app.type(input, "au");
+  for (let index = 0; index < 4; index++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    app.settle();
+  }
+  app.click(byClass(app, "country-option"));
+  expect(text(app, byClass(app, "picked"))).toBe(
+    "City: none, country: Australia",
+  );
+  expect(app.focused()).toBe(input);
+});
+
+it("opens a context menu inside the filters sheet", () => {
+  const app = open();
+  app.click(byClass(app, "drawer-trigger"));
+  app.openMenu(byClass(app, "saved"));
+  const menu = app.surfaces().find((surface) => surface.name === "menu");
+  expect(menu?.items).toMatchObject([{ title: "Rename" }]);
+  app.natives.call(
+    menu?.handle ?? 0,
+    "menu",
+    "user-select",
+    '{"title":"Rename"}',
+  );
+  app.settle();
+  expect(app.surfaces().map((surface) => surface.name)).toContain("sheet");
 });

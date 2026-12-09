@@ -2,7 +2,7 @@ import { createContext, getContext, setContext } from "svelte";
 import type { MenuEntry } from "./entries.ts";
 import { entries, findById, Handlers } from "./entries.ts";
 
-export type MenuKind = "dropdown" | "context";
+export type MenuKind = "dropdown" | "context" | "select";
 
 export class Menu {
   private readonly handlers = new Handlers();

@@ -29,6 +29,7 @@
   "imports": {
     "#shared": "./src/native/shared.ts",
     "#presentation": "./src/native/presentation.svelte.ts",
+    "#menu-state": "./src/native/menu/state.svelte.ts",
     "#*": "./src/native/*"
   }
 }

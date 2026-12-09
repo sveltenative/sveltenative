@@ -526,6 +526,50 @@ function scrollPosition(axis: "x" | "y"): number {
   return html.scrollPosition[axis];
 }
 
+class VisualViewport extends EventTarget {
+  keyboard = 0;
+  onresize: ((event: Event) => void) | null = null;
+  onscroll: ((event: Event) => void) | null = null;
+
+  get width(): number {
+    return nativeHost()?.viewport?.()[0] ?? 0;
+  }
+
+  get height(): number {
+    return Math.max(0, (nativeHost()?.viewport?.()[1] ?? 0) - this.keyboard);
+  }
+
+  get offsetLeft(): number {
+    return 0;
+  }
+
+  get offsetTop(): number {
+    return 0;
+  }
+
+  get pageLeft(): number {
+    return scrollPosition("x");
+  }
+
+  get pageTop(): number {
+    return scrollPosition("y");
+  }
+
+  get scale(): number {
+    return 1;
+  }
+}
+
+const visualViewport = new VisualViewport();
+
+export function keyboardChanged(inset: number): void {
+  if (inset === visualViewport.keyboard) return;
+  visualViewport.keyboard = inset;
+  const event = new Event("resize");
+  event.isTrusted = true;
+  dispatch(visualViewport, event);
+}
+
 function windowScroll(
   x: number | { left?: number; top?: number; behavior?: string } = {},
   y = 0,
@@ -614,6 +658,8 @@ export function installWindow(): void {
     ["outerHeight", 1],
   ] as const)
     getter(name, () => nativeHost()?.viewport?.()[index] ?? 0);
+  define("visualViewport", visualViewport);
+  define("VisualViewport", VisualViewport);
   for (const root of [windowTarget, document, html, document.body])
     makePassiveByDefault(root);
   define("addEventListener", windowTarget.addEventListener.bind(windowTarget));
@@ -650,6 +696,7 @@ export function installWindow(): void {
     history.back();
     return true;
   };
+  host.keyboard = keyboardChanged;
   host.visibility = (isHidden) => {
     document.visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });

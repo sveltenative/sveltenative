@@ -2175,6 +2175,7 @@ function detailsOf(summary: SNElement): SNElement | null {
 
 type FireInit = EventInit & {
   key?: string;
+  keyCode?: number;
   data?: string | null;
   inputType?: string;
   relatedTarget?: SNElement | null;
@@ -2212,7 +2213,10 @@ function createEvent(type: string, init: FireInit): Event {
       return new FocusEvent(type, init);
     }
     case "key": {
-      return new KeyboardEvent(type, { ...init, code: init.key ?? "" });
+      return new KeyboardEvent(type, {
+        ...init,
+        code: init.key === "Unidentified" ? "" : (init.key ?? ""),
+      });
     }
     case "input": {
       return new InputEvent(type, init);
@@ -2549,7 +2553,7 @@ export function activate(
         cancelable: true,
         buttons: 1,
       });
-  if (mousedown?.defaultPrevented !== true) moveFocus(target);
+  if (mousedown != null && !mousedown.defaultPrevented) moveFocus(target);
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
   return click(target, true, at);
@@ -2585,6 +2589,13 @@ function implicitSubmit(input: SNElement): void {
 export function hostInput(id: number, value: string): void {
   const element = bridge.element(id);
   if (element == null) return;
+  const key = {
+    bubbles: true,
+    cancelable: true,
+    key: "Unidentified",
+    keyCode: 229,
+  };
+  fire(element, "keydown", key);
   element.value = value;
   if (element === focus.element) focus.isEdited = true;
   fire(element, "input", {
@@ -2592,6 +2603,7 @@ export function hostInput(id: number, value: string): void {
     inputType: "insertText",
     data: null,
   });
+  fire(element, "keyup", key);
 }
 
 export function shouldInsertKey(id: number, key: string): boolean {
