@@ -82,6 +82,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var imageKey: String? = null
   private var imageJob: Disposable? = null
   private var bitmap: Bitmap? = null
+  private var svgKey = 0L
+  private var svg: SvgDrawing? = null
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -98,7 +100,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
-  val kind get() = kindOf(nodeId, control, scrollAxes, text, image)
+  val kind get() = kindOf(nodeId, control, scrollAxes, text, image, svgKey != 0L)
   val container: NodeGroup get() = scroll?.content ?: this
 
   init {
@@ -119,6 +121,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     imageKey = null
     image = null
     bitmap = null
+    svgKey = 0L
+    svg = null
     text = null
     tag = null
     absoluteX = Float.NaN
@@ -165,6 +169,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     index = frame[at + 41]
     restoreX = Float.fromBits(frame[at + 46])
     restoreY = Float.fromBits(frame[at + 47])
+    val key = (frame[at + 48].toLong() and 0xffffffffL) or (frame[at + 49].toLong() shl 32)
+    if (key != svgKey) svg = if (key == 0L) null else SvgDrawing(root.svg(nodeId))
+    svgKey = key
     this.text = text
     this.family = family ?: ""
     this.tag = tag
@@ -362,6 +369,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       else -> drawBox(canvas, w, h)
     }
     bitmap?.let { drawImage(canvas, it, w, h) }
+    svg?.let { drawSvg(canvas, it, w, h) }
     text?.let { drawText(canvas, it) }
   }
 
@@ -385,6 +393,23 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val top = imageRect[1] * density
     canvas.drawBitmap(image, null, RectF(left, top, left + imageRect[2] * density, top + imageRect[3] * density), picture)
     canvas.restore()
+  }
+
+  private fun drawSvg(canvas: Canvas, drawing: SvgDrawing, w: Float, h: Float) {
+    val density = root.density
+    val border = borders()
+    val count = canvas.save()
+    if (flags and CLIPS != 0) {
+      canvas.clipRect(
+        border[3] + padding[3] * density,
+        border[0] + padding[0] * density,
+        w - border[1] - padding[1] * density,
+        h - border[2] - padding[2] * density,
+      )
+    }
+    canvas.scale(density, density)
+    drawing.draw(canvas)
+    canvas.restoreToCount(count)
   }
 
   private fun drawField(canvas: Canvas, w: Float, h: Float) {
@@ -624,20 +649,22 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 48
+    const val STRIDE = 50
     const val BOX = 0
     const val TEXT = 1
     const val FIELD = 2
     const val TOGGLE = 3
     const val SCROLL = 4
     const val IMAGE = 5
+    const val VECTOR = 6
 
-    fun kindOf(id: Int, control: Int, scroll: Int, text: String?, image: String?): Int =
+    fun kindOf(id: Int, control: Int, scroll: Int, text: String?, image: String?, vector: Boolean): Int =
       when {
         control == TEXT_FIELD || control == TEXT_AREA -> FIELD
         control == CHECKBOX || control == RADIO -> TOGGLE
         scroll != 0 && id != 0 -> SCROLL
         image != null -> IMAGE
+        vector -> VECTOR
         text != null -> TEXT
         else -> BOX
       }

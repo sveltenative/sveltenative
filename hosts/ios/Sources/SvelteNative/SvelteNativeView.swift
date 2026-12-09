@@ -175,6 +175,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
   }
 
+  func svg(_ id: UInt32) -> SvgDrawing {
+    SvgDrawing(sn_core_svg(core, id))
+  }
+
   private func render() {
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)

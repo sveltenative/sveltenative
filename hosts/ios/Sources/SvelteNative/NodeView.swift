@@ -3,11 +3,11 @@ import SvelteNativeCore
 import UIKit
 
 enum ViewKind {
-  case box, text, toggle, image, scroller, field, area
+  case box, text, toggle, image, vector, scroller, field, area
 
   var isReusable: Bool {
     switch self {
-    case .box, .text, .toggle, .image: true
+    case .box, .text, .toggle, .image, .vector: true
     case .scroller, .field, .area: false
     }
   }
@@ -45,6 +45,7 @@ struct Node {
   var contentSize: CGSize
   var image: String
   var imageRect: CGRect
+  var svg: UInt64
 
   init(_ node: SnNode) {
     id = node.id
@@ -83,6 +84,7 @@ struct Node {
     image = String(node.image)
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
+    svg = node.svg
   }
 
   var isTextControl: Bool { control == 1 || control == 2 }
@@ -93,6 +95,7 @@ struct Node {
     if scroll != 0, id != 0 { return .scroller }
     if control == 3 || control == 4 { return .toggle }
     if !image.isEmpty { return .image }
+    if svg != 0 { return .vector }
     return text.isEmpty ? .box : .text
   }
 
@@ -176,6 +179,7 @@ final class NodeView: UIView {
   private(set) var inset = UIEdgeInsets.zero
   var kind = ViewKind.box
   var imageKey: String?
+  var vector: SvgLayer?
 
   var contentView: UIView { scroller?.content ?? self }
 

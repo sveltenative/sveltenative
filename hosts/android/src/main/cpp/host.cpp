@@ -27,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 48;
+constexpr int STRIDE = 50;
 constexpr uint32_t NONE = UINT32_MAX;
 
 enum Flag : int32_t {
@@ -181,6 +181,55 @@ struct Node {
   bool lazy = false;
   bool requested = false;
 };
+
+void encodePath(std::vector<float>& out, const SnSvgPath& path) {
+  out.insert(out.end(), path.transform, path.transform + 6);
+  out.push_back(path.rule);
+  out.push_back(static_cast<float>(path.verb_count));
+  for (size_t i = 0; i < path.verb_count; ++i) out.push_back(path.verbs[i]);
+  out.push_back(static_cast<float>(path.point_count));
+  out.insert(out.end(), path.points, path.points + path.point_count * 2);
+}
+
+void encodeColor(std::vector<float>& out, SnColor color) {
+  out.insert(out.end(), {color.r, color.g, color.b, color.a});
+}
+
+void encodePaint(std::vector<float>& out, const SnSvgPaint& paint) {
+  out.push_back(paint.kind);
+  if (paint.kind == 1) encodeColor(out, paint.color);
+  if (paint.kind < 2) return;
+  out.insert(out.end(), {paint.start[0], paint.start[1], paint.end[0], paint.end[1], paint.radius, paint.start_radius});
+  out.insert(out.end(), paint.transform, paint.transform + 6);
+  out.push_back(paint.spread);
+  out.push_back(static_cast<float>(paint.stop_count));
+  for (size_t i = 0; i < paint.stop_count; ++i) {
+    encodeColor(out, paint.stops[i].color);
+    out.push_back(paint.stops[i].offset);
+  }
+}
+
+std::vector<float> encodeSvg(const SnSvg& svg) {
+  std::vector<float> out{static_cast<float>(svg.count)};
+  for (size_t i = 0; i < svg.count; ++i) {
+    const SnSvgCommand& command = svg.commands[i];
+    out.push_back(command.kind);
+    if (command.kind == 2) {
+      out.push_back(command.opacity);
+      out.push_back(static_cast<float>(command.clip_count));
+      for (size_t clip = 0; clip < command.clip_count; ++clip) encodePath(out, command.clips[clip]);
+    }
+    if (command.kind > 1) continue;
+    encodePath(out, command.path);
+    encodePaint(out, command.paint);
+    if (command.kind == 0) continue;
+    out.insert(out.end(), {command.width, static_cast<float>(command.cap), static_cast<float>(command.join), command.miter});
+    out.push_back(static_cast<float>(command.dash_count));
+    out.insert(out.end(), command.dashes, command.dashes + command.dash_count);
+    out.push_back(command.dash_offset);
+  }
+  return out;
+}
 
 std::string copy(SnStr value) {
   return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
@@ -546,6 +595,8 @@ struct Host {
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
+      out[48] = static_cast<int32_t>(node.svg & 0xffffffffu);
+      out[49] = static_cast<int32_t>(node.svg >> 32);
       put(i * 4, item.text);
       put(i * 4 + 2, item.tag);
       put(i * 4 + 3, item.image);
@@ -1307,6 +1358,13 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeCompleted(JNIEnv* 
   std::optional<std::u16string> message;
   if (error != nullptr) message = nativeString(env, error);
   from(handle)->completed(id, std::move(message));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
+  std::vector<float> values = encodeSvg(sn_core_svg(from(handle)->core, static_cast<uint32_t>(id)));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
