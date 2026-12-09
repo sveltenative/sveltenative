@@ -224,6 +224,9 @@ importers:
       lint-staged:
         specifier: ^17.7.0
         version: 17.7.0
+      mdn-data:
+        specifier: 2.38.1
+        version: 2.38.1
       opentype.js:
         specifier: ^2.0.0
         version: 2.0.0
