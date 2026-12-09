@@ -1,12 +1,28 @@
 import type { AST } from "svelte/compiler";
 import MagicString from "magic-string";
 import { parse } from "svelte/compiler";
+import { rewriteSpecial } from "./special.ts";
 
 type Expression = AST.BindDirective["expression"];
 type Rewrite = { event: string; attribute: string; write: string };
 type Located = { start: number; end: number };
 
 const BINDABLE = new Set(["value", "checked", "group"]);
+const DIMENSIONS = new Map([
+  ["clientWidth", "node.clientWidth"],
+  ["clientHeight", "node.clientHeight"],
+  ["offsetWidth", "node.offsetWidth"],
+  ["offsetHeight", "node.offsetHeight"],
+  ["contentRect", "entry.contentRect"],
+  ["contentBoxSize", "entry.contentBoxSize"],
+  ["borderBoxSize", "entry.borderBoxSize"],
+  ["devicePixelContentBoxSize", "entry.devicePixelContentBoxSize"],
+]);
+const MODIFIERS = new Map([
+  ["preventDefault", "event.preventDefault()"],
+  ["stopPropagation", "event.stopPropagation()"],
+  ["stopImmediatePropagation", "event.stopImmediatePropagation()"],
+]);
 
 function sourceOf(source: string, node: unknown): string {
   const { start, end } = node as Located;
@@ -130,25 +146,89 @@ function rewrite(
   return null;
 }
 
+function dimensionsAttach(writes: Array<string>): string {
+  return `{@attach (node) => { const observer = new ResizeObserver(([entry]) => { ${writes.join("; ")}; }); observer.observe(node); return () => { observer.disconnect(); }; }}`;
+}
+
+function directiveHandler(code: string, directive: AST.OnDirective): string {
+  const guards: Array<string> = [];
+  for (const modifier of directive.modifiers) {
+    const call = MODIFIERS.get(modifier);
+    if (call != null) guards.push(call);
+    else if (modifier === "self")
+      guards.unshift("if (event.target !== event.currentTarget) return");
+    else if (modifier === "trusted")
+      guards.unshift("if (!event.isTrusted) return");
+  }
+  return [
+    ...guards,
+    `(${sourceOf(code, directive.expression)})?.call(event.currentTarget, event)`,
+  ].join("; ");
+}
+
+type Collected = {
+  handlers: Map<string, Array<string>>;
+  attributes: Array<string>;
+  dimensions: Array<string>;
+};
+
+function handle(collected: Collected, event: string, write: string): void {
+  collected.handlers.set(event, [
+    ...(collected.handlers.get(event) ?? []),
+    write,
+  ]);
+}
+
+function hasCollected(
+  code: string,
+  element: AST.RegularElement,
+  attribute: AST.RegularElement["attributes"][number],
+  collected: Collected,
+): boolean {
+  if (attribute.type === "OnDirective") {
+    if (attribute.expression != null)
+      handle(
+        collected,
+        `${attribute.name}${attribute.modifiers.includes("capture") ? "capture" : ""}`,
+        directiveHandler(code, attribute),
+      );
+    return true;
+  }
+  if (attribute.type !== "BindDirective") return false;
+  const dimension = DIMENSIONS.get(attribute.name);
+  if (dimension != null) {
+    collected.dimensions.push(
+      accessors(code, attribute.expression).write(dimension),
+    );
+    return true;
+  }
+  const rewritten = BINDABLE.has(attribute.name)
+    ? rewrite(code, element, attribute)
+    : null;
+  if (rewritten == null) return false;
+  collected.attributes.push(rewritten.attribute);
+  handle(collected, rewritten.event, rewritten.write);
+  return true;
+}
+
 function hasRewrittenElement(
   code: string,
   element: AST.RegularElement,
   out: MagicString,
 ): boolean {
-  const handlers = new Map<string, Array<string>>();
-  const attributes: Array<string> = [];
+  const collected: Collected = {
+    handlers: new Map(),
+    attributes: [],
+    dimensions: [],
+  };
+  let isChanged = false;
   for (const attribute of element.attributes) {
-    if (attribute.type !== "BindDirective" || !BINDABLE.has(attribute.name))
-      continue;
-    const rewritten = rewrite(code, element, attribute);
-    if (rewritten == null) continue;
+    if (!hasCollected(code, element, attribute, collected)) continue;
     out.remove(attribute.start, attribute.end);
-    attributes.push(rewritten.attribute);
-    handlers.set(rewritten.event, [
-      ...(handlers.get(rewritten.event) ?? []),
-      rewritten.write,
-    ]);
+    isChanged = true;
   }
+  const { attributes, dimensions, handlers } = collected;
+  if (dimensions.length > 0) attributes.push(dimensionsAttach(dimensions));
   for (const [event, writes] of handlers) {
     const existing = attributeOf(element, `on${event}`);
     const body = [...writes];
@@ -158,19 +238,26 @@ function hasRewrittenElement(
     }
     attributes.push(`on${event}={(event) => { ${body.join("; ")}; }}`);
   }
-  if (attributes.length === 0) return false;
-  out.appendLeft(
-    element.start + 1 + element.name.length,
-    ` ${attributes.join(" ")}`,
-  );
-  return true;
+  if (attributes.length > 0)
+    out.appendLeft(
+      element.start + 1 + element.name.length,
+      ` ${attributes.join(" ")}`,
+    );
+  return isChanged;
 }
+
+const CANDIDATE =
+  /bind:|<svelte:(?:window|document|body|head)|\b(?:transition|in|out|animate|on):/;
 
 export function rewriteBindings(
   code: string,
   filename: string,
-): { code: string; map: ReturnType<MagicString["generateMap"]> } | null {
-  if (!code.includes("bind:")) return null;
+): {
+  code: string;
+  map: ReturnType<MagicString["generateMap"]>;
+  dropped: Array<string>;
+} | null {
+  if (!CANDIDATE.test(code)) return null;
   let root: AST.Root;
   try {
     root = parse(code, { modern: true, filename });
@@ -181,9 +268,11 @@ export function rewriteBindings(
   let isChanged = false;
   for (const element of regularElements(root.fragment))
     isChanged = hasRewrittenElement(code, element, out) || isChanged;
-  if (!isChanged) return null;
+  const special = rewriteSpecial(code, root, out);
+  if (!isChanged && !special.isChanged) return null;
   return {
     code: out.toString(),
     map: out.generateMap({ hires: true, source: filename }),
+    dropped: special.dropped,
   };
 }
