@@ -805,7 +805,7 @@ export class SNElement extends SNContainer {
   }
 
   get innerText(): string {
-    return textOf(this);
+    return renderedText(this);
   }
 
   set innerText(value: string) {
@@ -1267,11 +1267,11 @@ export class SNElement extends SNContainer {
   }
 
   get scrollWidth(): number {
-    return this.clientWidth;
+    return Math.max(this.clientWidth, Math.round(contentSize(this)[0]));
   }
 
   get scrollHeight(): number {
-    return this.clientHeight;
+    return Math.max(this.clientHeight, Math.round(contentSize(this)[1]));
   }
 
   get scrollTop(): number {
@@ -1302,12 +1302,13 @@ export class SNElement extends SNContainer {
             x: x.left ?? scroller.scrollPosition.x,
             y: x.top ?? scroller.scrollPosition.y,
           };
-    const host = nativeHost();
-    if (host?.scrollTo == null) {
-      scroller.scrollPosition = target;
-      return;
-    }
-    host.scrollTo(scroller.nodeId, target.x, target.y);
+    const [width, height] = contentSize(scroller);
+    const position = {
+      x: Math.max(0, Math.min(target.x, width - scroller.clientWidth)),
+      y: Math.max(0, Math.min(target.y, height - scroller.clientHeight)),
+    };
+    scroller.scrollPosition = position;
+    nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
   }
 
   scroll(
@@ -1526,6 +1527,10 @@ export class SNDocument extends EventTarget {
   visibilityState: "visible" | "hidden" = "visible";
 
   get documentElement(): SNElement {
+    return html;
+  }
+
+  get scrollingElement(): SNElement {
     return html;
   }
 
@@ -1808,6 +1813,136 @@ function roots(): {
 
 function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
+}
+
+function contentSize(element: SNElement): [number, number] {
+  bridge.flush();
+  const [width = 0, height = 0] =
+    nativeHost()?.scrollSize?.(element.nodeId) ?? [];
+  return [width, height];
+}
+
+function computedOf(element: SNElement, property: string): string {
+  return nativeHost()?.computed?.(element.nodeId, property) ?? "";
+}
+
+const BLOCK_DISPLAYS = new Set([
+  "block",
+  "flex",
+  "grid",
+  "flow-root",
+  "list-item",
+  "table",
+  "table-caption",
+  "table-row",
+]);
+
+class TextBuilder {
+  private breaks = 0;
+  private space = false;
+  private isLineStart = true;
+  text = "";
+
+  private flush(): void {
+    if (this.text !== "" && this.breaks > 0) {
+      this.text += "\n".repeat(this.breaks);
+      this.isLineStart = true;
+    } else if (this.space && !this.isLineStart) this.text += " ";
+    this.breaks = 0;
+    this.space = false;
+  }
+
+  lineBreaks(count: number): void {
+    this.breaks = Math.max(this.breaks, count);
+    this.space = false;
+  }
+
+  preserved(text: string): void {
+    this.flush();
+    this.text += text;
+    this.isLineStart = text.endsWith("\n");
+  }
+
+  collapsed(text: string): void {
+    const words = text.replaceAll(/[\t\n\f\r ]+/g, " ").split(" ");
+    for (const [index, word] of words.entries()) {
+      if (index > 0) this.space = true;
+      if (word === "") continue;
+      this.flush();
+      this.text += word;
+      this.isLineStart = false;
+    }
+  }
+
+  invisible(text: string): void {
+    if (text.trim() === "") return;
+    this.flush();
+    this.isLineStart = false;
+  }
+
+  endLine(text: string): void {
+    this.space = false;
+    this.preserved(text);
+  }
+}
+
+function collectTextNode(
+  node: SNText,
+  out: TextBuilder,
+  parent: SNElement,
+): void {
+  if (computedOf(parent, "visibility") !== "visible") {
+    out.invisible(node.data);
+    return;
+  }
+  const whitespace = computedOf(parent, "white-space");
+  if (whitespace === "pre-line")
+    for (const [index, line] of node.data.split("\n").entries()) {
+      if (index > 0) out.endLine("\n");
+      out.collapsed(line);
+    }
+  else if (whitespace === "break-spaces" || whitespace.startsWith("pre"))
+    out.preserved(node.data);
+  else out.collapsed(node.data);
+}
+
+function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
+  if (node instanceof SNText) {
+    collectTextNode(node, out, parent);
+    return;
+  }
+  if (!(node instanceof SNElement)) return;
+  const display = computedOf(node, "display");
+  if (display === "none") return;
+  if (node.tag === "br") {
+    if (computedOf(node, "visibility") === "visible") out.endLine("\n");
+    return;
+  }
+  const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
+  out.lineBreaks(breaks);
+  for (const child of node.nodes()) collectText(child, out, node);
+  if (display === "table-cell" && node.nextElementSibling != null)
+    out.endLine("\t");
+  out.lineBreaks(breaks);
+}
+
+function isRendered(element: SNElement): boolean {
+  if (!element.isConnected) return false;
+  bridge.flush();
+  for (
+    let current: SNElement | null = element;
+    current != null;
+    current = current.parentElement
+  )
+    if (computedOf(current, "display") === "none") return false;
+  return true;
+}
+
+function renderedText(element: SNElement): string {
+  if (!isRendered(element)) return textOf(element);
+  const out = new TextBuilder();
+  for (const child of element.nodes()) collectText(child, out, element);
+  return out.text;
 }
 
 function* descendants(root: SNParent): Generator<SNElement> {

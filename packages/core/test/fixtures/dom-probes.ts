@@ -1,4 +1,61 @@
 export const probes: Record<string, () => unknown> = {
+  innerText() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table>';
+    const detached = host.cloneNode(true) as HTMLElement;
+    document.body.append(host);
+    const hidden = document.createElement("div");
+    hidden.style.display = "none";
+    hidden.innerHTML = "<p>a</p><p>b</p>";
+    document.body.append(hidden);
+    const out = [host, detached, hidden].map((element) =>
+      Reflect.get(element, "innerText"),
+    );
+    host.remove();
+    hidden.remove();
+    return out;
+  },
+  scroll() {
+    const root = document.documentElement;
+    const tall = document.createElement("div");
+    tall.style.height = "3000px";
+    document.body.append(tall);
+    const bottom = (): number =>
+      tall.getBoundingClientRect().bottom + window.scrollY;
+    const out: Array<unknown> = [
+      document.scrollingElement === root,
+      root.scrollHeight - bottom(),
+      root.scrollWidth === innerWidth,
+    ];
+    window.scrollTo(0, 500);
+    out.push(
+      window.scrollY,
+      root.scrollTop,
+      document.scrollingElement?.scrollTop,
+    );
+    window.scrollTo({ top: 1_000_000 });
+    out.push(window.scrollY === root.scrollHeight - innerHeight);
+    root.scrollTop = 120;
+    out.push(window.scrollY, pageYOffset);
+    window.scrollBy(0, 30);
+    out.push(window.scrollY);
+    window.scrollTo(0, -50);
+    out.push(window.scrollY);
+    const box = document.createElement("div");
+    box.style.cssText = "height: 100px; width: 100px; overflow: auto";
+    box.innerHTML = '<div style="height: 400px; width: 250px"></div>';
+    document.body.append(box);
+    out.push(box.scrollHeight, box.scrollWidth, box.clientHeight);
+    box.scrollTop = 50;
+    out.push(box.scrollTop);
+    box.scrollTo(0, 9999);
+    out.push(box.scrollTop);
+    box.remove();
+    tall.remove();
+    window.scrollTo(0, 0);
+    return out;
+  },
   adoptedStyleSheets() {
     const element = document.createElement("div");
     element.className = "adopted-probe";

@@ -964,6 +964,19 @@ pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32
 }
 
 /// # Safety
+/// `core` must be live and `size` must point to two writable floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_scroll_size(core: *mut SnCore, id: u32, size: *mut f32) -> bool {
+    let core = unsafe { &mut *core };
+    let Some(content) = core.core.scroll_size(id) else {
+        return false;
+    };
+    let out = unsafe { std::slice::from_raw_parts_mut(size, 2) };
+    out.copy_from_slice(&content);
+    true
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> u32 {

@@ -384,6 +384,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn scroll_size(&mut self, id: u32) -> Option<Vec<f64>> {
+        Some(self.inner.scroll_size(id)?.map(f64::from).to_vec())
+    }
+
+    #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;
         Some(
