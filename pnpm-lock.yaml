@@ -194,6 +194,9 @@ importers:
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.3
         version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      '@sveltenative/cli':
+        specifier: workspace:*
+        version: link:packages/cli
       '@sveltenative/ui':
         specifier: workspace:*
         version: link:packages/ui

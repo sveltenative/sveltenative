@@ -1,3 +1,4 @@
+import { sourceStamp } from "@sveltenative/cli/stamp";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -141,6 +142,7 @@ function buildDevApp(): void {
     "-derivedDataPath",
     path.join(devApp, "build"),
     "-quiet",
+    `SN_SOURCE_STAMP=${sourceStamp("ios") ?? ""}`,
     "build",
   ]);
   run("xcrun", [
