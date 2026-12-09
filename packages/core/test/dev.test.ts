@@ -1,7 +1,13 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import type { Op } from "@sveltenative/core/dev";
 import { Controller, HeadlessHost } from "@sveltenative/core/dev";
 import { sveltenative } from "@sveltenative/core/vite";
@@ -13,13 +19,17 @@ type Tree = {
   children?: Array<Tree>;
 };
 
-const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
+const root = mkdtempSync(
+  fileURLToPath(new URL("fixtures/.dev-", import.meta.url)),
+);
+cpSync(fileURLToPath(new URL("fixtures/dev", import.meta.url)), root, {
+  recursive: true,
+});
 const app = `${root}/App.svelte`;
 const source = readFileSync(app, "utf8");
 const main = `${root}/main.ts`;
 const mainSource = readFileSync(main, "utf8");
 const label = `${root}/label.ts`;
-const labelSource = readFileSync(label, "utf8");
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
   if (isMatch(tree)) return tree;
@@ -79,13 +89,11 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
-  writeFileSync(app, source);
-  writeFileSync(label, labelSource);
-  writeFileSync(main, mainSource);
   device.close();
   second.close();
   controller.close();
   await server.close();
+  rmSync(root, { recursive: true, force: true });
 });
 
 it("drives the app over the hub", async () => {
@@ -125,6 +133,9 @@ it("runs timers on the seekable clock", async () => {
 
 it("hot-swaps an edited component on every device", async () => {
   second.latency = 200;
+  onTestFinished(() => {
+    second.latency = 0;
+  });
   writeFileSync(app, source.replace("<h1>Counter</h1>", "<h1>Tally</h1>"));
   await until(async () => (await text("h1")) === "Tally");
   await until(async () => (await text("h1", "second")) === "Tally");
@@ -183,8 +194,10 @@ it("keeps the URL when a full reload restarts the app", async () => {
 });
 
 it("fails the requests of a device that disconnects", async () => {
-  const pending = drive("eval", ["new Promise(() => {})"], "second");
+  const pending = expect(
+    drive("eval", ["new Promise(() => {})"], "second"),
+  ).rejects.toThrow("second disconnected");
   await new Promise((resolve) => setTimeout(resolve, 50));
   second.close();
-  await expect(pending).rejects.toThrow("second disconnected");
+  await pending;
 });

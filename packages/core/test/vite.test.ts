@@ -92,12 +92,11 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
 
 it("rejects Svelte options and an entry beside kit", () => {
   for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
-    expect(
-      () =>
-        void sveltenative({ kit: {}, ...options } as Parameters<
-          typeof sveltenative
-        >[0]),
-    ).toThrow(
+    expect(() => {
+      void sveltenative({ kit: {}, ...options } as Parameters<
+        typeof sveltenative
+      >[0]);
+    }).toThrow(
       "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
     );
 });
