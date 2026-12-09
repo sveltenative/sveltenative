@@ -528,3 +528,4 @@ export function render(component: Component, options?: Options): Headless {
 export { walk } from "./a11y.ts";
 export type { AXNode, Rect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type { SNElement as HeadlessElement } from "./renderer.ts";
