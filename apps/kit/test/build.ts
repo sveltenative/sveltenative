@@ -5,7 +5,7 @@ delete process.env.TEST;
 delete process.env.VITEST;
 delete process.env.NODE_ENV;
 
-const line = process.argv[2] ?? "";
+let injected = "";
 const builder = await createBuilder({
   root: process.cwd(),
   logLevel: "silent",
@@ -14,14 +14,25 @@ const builder = await createBuilder({
       name: "inject",
       applyToEnvironment: (environment) => environment.name === "native",
       transform(code, id) {
-        return id.endsWith("kit-entry") ? `${line}\n${code}` : null;
+        return id.endsWith("kit-entry") ? `${injected}\n${code}` : null;
       },
     },
   ],
 });
-try {
-  await builder.buildApp();
-  process.stdout.write("built\n");
-} catch (error) {
-  process.stdout.write(`${String(error)}\n`);
+
+async function outcome(build: () => Promise<unknown>): Promise<string> {
+  try {
+    await build();
+    return "built";
+  } catch (error) {
+    return String(error);
+  }
 }
+
+const native = builder.environments.native;
+const results = [await outcome(async () => builder.buildApp())];
+for (const line of process.argv.slice(2)) {
+  injected = line;
+  results.push(await outcome(async () => builder.build(native)));
+}
+process.stdout.write(`\n${JSON.stringify(results)}\n`);
