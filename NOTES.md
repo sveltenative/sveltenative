@@ -164,7 +164,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
 - Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
-- On iOS, when the anchor moves through a native-driven transition or animation, an open popover doesn't follow it.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
@@ -200,7 +199,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
-- A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
+- In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
 - Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
 - Constraint validation ignores `min`, `max`, and `step` on date and time inputs.
