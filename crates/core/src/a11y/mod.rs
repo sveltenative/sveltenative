@@ -1,0 +1,1634 @@
+pub mod name;
+pub mod role;
+mod space;
+pub mod wire;
+
+use std::collections::{HashMap, HashSet};
+
+use accesskit::{
+    Action, Affine, AriaCurrent, HasPopup, Invalid, Live, Node, NodeId as AxId, Orientation, Rect,
+    Role, Toggled,
+};
+
+use crate::Core;
+use crate::style::{ComputedStyle, Display};
+use crate::tree::{Element, HTML, Kind, NodeId, Tree};
+use name::{NameSource, Names, has_text};
+
+pub const POPUP: NodeId = 0x8000_0000;
+const SELF: u8 = 1;
+const SUBTREE: u8 = 2;
+
+#[derive(Clone)]
+enum Exposure {
+    Included,
+    Ignored(Vec<NodeId>),
+    Excluded,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Ctx {
+    sectioning: bool,
+    sectioning_content: bool,
+    list_parent: bool,
+    presentational_parent: bool,
+    table: bool,
+    in_select: Option<bool>,
+    leaf: bool,
+    fieldset_disabled: bool,
+    aria_disabled: bool,
+    list_depth: u32,
+    label_text: bool,
+    layout_table: bool,
+}
+
+#[derive(Default)]
+pub struct Accessibility {
+    entries: Vec<Option<Exposure>>,
+    dirty: Vec<u8>,
+    pending: bool,
+    built: bool,
+    nodes: HashMap<NodeId, Node>,
+    changed: HashSet<NodeId>,
+    removed: HashSet<NodeId>,
+    related: HashSet<NodeId>,
+    seen: HashSet<NodeId>,
+    pub(crate) geometry: bool,
+    scrolled: HashSet<NodeId>,
+    focus: NodeId,
+    sent_focus: Option<NodeId>,
+}
+
+pub struct Diff {
+    pub full: bool,
+    pub focus: NodeId,
+    pub nodes: Vec<NodeId>,
+    pub removed: Vec<NodeId>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub min: f64,
+    pub max: f64,
+    pub now: f64,
+    pub step: Option<f64>,
+    pub has_now: bool,
+}
+
+fn number(element: &Element, name: &str) -> Option<f64> {
+    element
+        .attr(name)?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+pub fn range_of(element: &Element, role: Role) -> Option<Range> {
+    let native = matches!(element.tag.as_str(), "input" | "progress" | "meter");
+    if !native
+        || element
+            .attr("role")
+            .is_some_and(|_| role::explicit(element).is_some())
+    {
+        if !role::is_range(role) {
+            return None;
+        }
+        let min = number(element, "aria-valuemin");
+        let max = number(element, "aria-valuemax");
+        let now = number(element, "aria-valuenow");
+        let defaults = matches!(
+            role,
+            Role::Slider | Role::ScrollBar | Role::ProgressIndicator
+        );
+        let min = min.or(defaults.then_some(0.0)).unwrap_or(0.0);
+        let max = max.or(defaults.then_some(100.0)).unwrap_or(0.0);
+        let midpoint =
+            matches!(role, Role::Slider | Role::ScrollBar).then(|| min + (max - min) / 2.0);
+        return Some(Range {
+            min,
+            max,
+            now: now.or(midpoint).unwrap_or(0.0),
+            step: None,
+            has_now: now.is_some() || midpoint.is_some(),
+        });
+    }
+    match element.tag.as_str() {
+        "progress" => {
+            let max = number(element, "max")
+                .filter(|max| *max > 0.0)
+                .unwrap_or(1.0);
+            let now = number(element, "value").map(|value| value.clamp(0.0, max));
+            Some(Range {
+                min: 0.0,
+                max,
+                now: now.unwrap_or(0.0),
+                step: None,
+                has_now: now.is_some(),
+            })
+        }
+        "meter" => {
+            let min = number(element, "min").unwrap_or(0.0);
+            let max = number(element, "max").unwrap_or(1.0).max(min);
+            let now = number(element, "value").unwrap_or(0.0).clamp(min, max);
+            Some(Range {
+                min,
+                max,
+                now,
+                step: None,
+                has_now: true,
+            })
+        }
+        _ => match role::input_type(element).as_str() {
+            "range" => {
+                let min = number(element, "min").unwrap_or(0.0);
+                let max = number(element, "max").unwrap_or(100.0).max(min);
+                let step = if element
+                    .attr("step")
+                    .is_some_and(|step| step.trim().eq_ignore_ascii_case("any"))
+                {
+                    None
+                } else {
+                    Some(
+                        number(element, "step")
+                            .filter(|step| *step > 0.0)
+                            .unwrap_or(1.0),
+                    )
+                };
+                let mut now = number(element, "value")
+                    .unwrap_or(if max < min {
+                        min
+                    } else {
+                        min + (max - min) / 2.0
+                    })
+                    .clamp(min, max);
+                if let Some(step) = step {
+                    now = min + ((now - min) / step).round() * step;
+                    if now > max {
+                        now -= step;
+                    }
+                    now = now.max(min);
+                }
+                Some(Range {
+                    min,
+                    max,
+                    now,
+                    step,
+                    has_now: true,
+                })
+            }
+            "number" => {
+                let now = number(element, "value");
+                Some(Range {
+                    min: number(element, "min").unwrap_or(0.0),
+                    max: number(element, "max").unwrap_or(0.0),
+                    now: now.unwrap_or(0.0),
+                    step: number(element, "step").filter(|step| *step > 0.0),
+                    has_now: now.is_some(),
+                })
+            }
+            _ => None,
+        },
+    }
+}
+
+fn is_true(element: &Element, name: &str) -> bool {
+    element
+        .attr(name)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+}
+
+fn tristate(element: &Element, name: &str) -> Option<Toggled> {
+    let value = element.attr(name)?.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "true" => Some(Toggled::True),
+        "mixed" => Some(Toggled::Mixed),
+        "false" => Some(Toggled::False),
+        _ => None,
+    }
+}
+
+fn tabindex(element: &Element) -> Option<i32> {
+    let value = element.attr("tabindex")?.trim();
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
+        .parse::<i64>()
+        .ok()
+        .map(|value| value.clamp(-1, i32::MAX.into()) as i32)
+}
+
+const GLOBAL_ARIA: [&str; 11] = [
+    "aria-label",
+    "aria-labelledby",
+    "aria-describedby",
+    "aria-description",
+    "aria-live",
+    "aria-atomic",
+    "aria-busy",
+    "aria-controls",
+    "aria-owns",
+    "aria-keyshortcuts",
+    "aria-roledescription",
+];
+
+fn has_global_aria(element: &Element) -> bool {
+    GLOBAL_ARIA.iter().any(|name| element.attr(name).is_some())
+}
+
+fn is_form_control(tag: &str) -> bool {
+    matches!(
+        tag,
+        "button" | "input" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
+    )
+}
+
+fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
+    let tag = element.tag.as_str();
+    if !is_form_control(tag) || tag == "fieldset" {
+        return false;
+    }
+    if element.attr("disabled").is_some() || ctx.fieldset_disabled && tag != "option" {
+        return true;
+    }
+    tag == "option"
+        && tree
+            .node(id)
+            .parent
+            .and_then(|parent| tree.element(parent))
+            .is_some_and(|parent| parent.tag == "optgroup" && parent.attr("disabled").is_some())
+}
+
+fn in_closed_details(tree: &Tree, id: NodeId) -> bool {
+    tree.node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.tag == "details" && parent.attr("open").is_none())
+        && !is_first_summary(tree, id)
+}
+
+fn is_first_summary(tree: &Tree, id: NodeId) -> bool {
+    let Some(parent) = tree.node(id).parent else {
+        return false;
+    };
+    tree.element(parent)
+        .is_some_and(|parent| parent.tag == "details")
+        && tree.element_children(parent).find(|&child| {
+            tree.element(child)
+                .is_some_and(|child| child.tag == "summary")
+        }) == Some(id)
+}
+
+fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
+    match element.tag.as_str() {
+        "a" | "area" => element.attr("href").is_some(),
+        "button" | "select" | "textarea" | "iframe" => true,
+        "input" => role::input_type(element) != "hidden",
+        "summary" => is_first_summary(tree, id),
+        _ => element
+            .attr("contenteditable")
+            .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
+    }
+}
+
+fn is_editable(element: &Element) -> bool {
+    element
+        .attr("contenteditable")
+        .is_some_and(|value| !value.eq_ignore_ascii_case("false"))
+}
+
+fn is_editable_root(tree: &Tree, id: NodeId) -> bool {
+    tree.element(id).is_some_and(is_editable)
+        && !tree
+            .node(id)
+            .parent
+            .and_then(|parent| tree.element(parent))
+            .is_some_and(is_editable)
+}
+
+fn redundant_label(names: &Names, label: NodeId) -> bool {
+    let tree = names.tree;
+    let Some(control) = names.control_of(label) else {
+        return false;
+    };
+    let Some(input) = tree
+        .element(control)
+        .filter(|element| element.tag == "input")
+    else {
+        return false;
+    };
+    if !matches!(role::input_type(input).as_str(), "checkbox" | "radio")
+        || names
+            .core
+            .style(control)
+            .is_none_or(|style| !style.visible || style.display == Display::None)
+        || input
+            .attr("aria-labelledby")
+            .is_some_and(|value| has_text(Some(value)))
+        || has_text(input.attr("aria-label"))
+    {
+        return false;
+    }
+    let mut elements = tree.element_children(label);
+    match elements.next() {
+        None => true,
+        Some(first) => first == control && elements.next().is_none(),
+    }
+}
+
+fn tree_depth(tree: &Tree, id: NodeId) -> usize {
+    let mut depth = 1;
+    let mut current = tree.node(id).parent;
+    for _ in 0..4096 {
+        let Some(node) = current else {
+            break;
+        };
+        match tree.element(node).and_then(role::explicit) {
+            Some(role::Explicit::Role(Role::Tree | Role::TreeGrid)) => break,
+            Some(role::Explicit::Role(Role::Group)) => depth += 1,
+            _ => {}
+        }
+        current = tree.node(node).parent;
+    }
+    depth
+}
+
+fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
+    let tree = core.tree();
+    if element.attr("role").is_some()
+        || is_editable(element)
+        || has_text(element.attr("summary"))
+        || has_text(element.attr("rules"))
+    {
+        return true;
+    }
+    let tag_of = |id: NodeId| tree.element(id).map_or("", |element| element.tag.as_str());
+    let mut rows = Vec::new();
+    for child in tree.element_children(id) {
+        match tag_of(child) {
+            "thead" | "tfoot" | "caption" | "colgroup" | "col" => return true,
+            "tbody" => rows.extend(
+                tree.element_children(child)
+                    .filter(|&row| tag_of(row) == "tr"),
+            ),
+            "tr" => rows.push(child),
+            _ => {}
+        }
+    }
+    if rows.len() >= 20 {
+        return true;
+    }
+    let cells = |row: NodeId| {
+        tree.element_children(row)
+            .filter(move |&cell| matches!(tag_of(cell), "td" | "th"))
+    };
+    match rows.as_slice() {
+        [] => return false,
+        [row] if cells(*row).count() == 1 => return false,
+        _ => {}
+    }
+    let mut valid = 0;
+    let mut bordered = 0;
+    let mut sides = [0; 4];
+    for &row in &rows {
+        for cell in cells(row) {
+            let element = tree.element(cell).expect("cell");
+            if element.tag == "th"
+                || ["headers", "abbr", "axis", "scope"]
+                    .iter()
+                    .any(|attr| has_text(element.attr(attr)))
+            {
+                return true;
+            }
+            let (Some(style), Some(frame)) = (core.style(cell), core.layout_frame(cell)) else {
+                continue;
+            };
+            if frame.width < 1.0 || frame.height < 1.0 {
+                continue;
+            }
+            valid += 1;
+            let width = style.border_width;
+            if width[0] > 0.0 && width[2] > 0.0 || width[1] > 0.0 && width[3] > 0.0 {
+                bordered += 1;
+            }
+            for (side, count) in sides.iter_mut().enumerate() {
+                if width[side] > 0.0 {
+                    *count += 1;
+                }
+            }
+            if bordered >= 10 {
+                return true;
+            }
+        }
+    }
+    if valid <= 1 {
+        return false;
+    }
+    let needed = valid / 2;
+    bordered >= needed || sides.iter().any(|&count| count >= needed)
+}
+
+fn scroll_container(style: Option<&ComputedStyle>) -> bool {
+    use taffy::style::Overflow;
+    style.is_some_and(|style| {
+        !matches!(style.overflow_x, Overflow::Visible | Overflow::Clip)
+            || !matches!(style.overflow_y, Overflow::Visible | Overflow::Clip)
+    })
+}
+
+fn contains(tree: &Tree, ancestor: NodeId, id: NodeId) -> bool {
+    let mut current = tree.node(id).parent;
+    while let Some(node) = current {
+        if node == ancestor {
+            return true;
+        }
+        current = tree.node(node).parent;
+    }
+    false
+}
+
+fn positioned(style: Option<&ComputedStyle>) -> bool {
+    style.is_some_and(|style| style.position != crate::style::Position::Static)
+}
+
+fn inline_content(core: &Core, id: NodeId) -> bool {
+    let tree = core.tree();
+    if !core.style(id).is_some_and(|style| {
+        matches!(
+            style.display,
+            Display::Block | Display::InlineBlock | Display::WebkitBox
+        )
+    }) {
+        return false;
+    }
+    let mut found = false;
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(_) => found |= space::has_layout(core, child),
+            Kind::Element(_) => {
+                let Some(style) = core.style(child) else {
+                    continue;
+                };
+                if style.display == Display::None
+                    || matches!(
+                        style.position,
+                        crate::style::Position::Absolute | crate::style::Position::Fixed
+                    )
+                {
+                    continue;
+                }
+                if !style.display.is_inline_level() && style.display != Display::Contents {
+                    return false;
+                }
+                found = true;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn shown(style: Option<&ComputedStyle>) -> bool {
+    style.is_some_and(|style| style.display != Display::None && style.visible)
+}
+
+pub fn rendered_text(core: &Core, id: NodeId) -> String {
+    if space::is_blank_text(core, id) {
+        return if space::blank_is_relevant(core, id) {
+            " ".to_owned()
+        } else {
+            String::new()
+        };
+    }
+    space::collapsed_text(core, id)
+}
+
+struct Placement {
+    bounds: Option<Rect>,
+    transform: Option<Affine>,
+    scroll: Option<[f64; 4]>,
+}
+
+fn rect_of(frame: crate::layout::Frame) -> Rect {
+    Rect::new(
+        f64::from(frame.x),
+        f64::from(frame.y),
+        f64::from(frame.x + frame.width),
+        f64::from(frame.y + frame.height),
+    )
+}
+
+fn placement(core: &Core, id: NodeId) -> Placement {
+    let env = core.env();
+    let mut bounds = if id == HTML {
+        Some(Rect::new(
+            0.0,
+            0.0,
+            f64::from(env.width),
+            f64::from(env.height),
+        ))
+    } else {
+        core.layout_frame(id).map(rect_of)
+    };
+    let scroll = core.render_node(id).and_then(|node| {
+        let axes = core.scroll_axes(node);
+        if axes == 0 {
+            return None;
+        }
+        let (width, height) = if id == HTML {
+            (env.width, env.height)
+        } else {
+            (node.frame.width, node.frame.height)
+        };
+        let (x, y) = core.scroll_offset(id);
+        Some([
+            f64::from(x),
+            f64::from(y),
+            f64::from((node.content[0] - width).max(0.0)),
+            f64::from((node.content[1] - height).max(0.0)),
+        ])
+    });
+    let mut transform = None;
+    if let Some([x, y, ..]) = scroll
+        && (x != 0.0 || y != 0.0)
+    {
+        transform = Some(Affine::translate((-x, -y)));
+        bounds = bounds.map(|rect| Rect::new(rect.x0 + x, rect.y0 + y, rect.x1 + x, rect.y1 + y));
+    }
+    Placement {
+        bounds,
+        transform,
+        scroll,
+    }
+}
+
+fn place(node: &mut Node, placement: &Placement) {
+    match placement.bounds {
+        Some(bounds) => node.set_bounds(bounds),
+        None => node.clear_bounds(),
+    }
+    match placement.transform {
+        Some(transform) => node.set_transform(transform),
+        None => node.clear_transform(),
+    }
+    for action in [
+        Action::ScrollUp,
+        Action::ScrollDown,
+        Action::ScrollLeft,
+        Action::ScrollRight,
+    ] {
+        node.remove_action(action);
+    }
+    match placement.scroll {
+        Some([x, y, max_x, max_y]) => {
+            node.set_scroll_x(x);
+            node.set_scroll_y(y);
+            node.set_scroll_x_min(0.0);
+            node.set_scroll_y_min(0.0);
+            node.set_scroll_x_max(max_x);
+            node.set_scroll_y_max(max_y);
+            node.set_clips_children();
+            for (action, possible) in [
+                (Action::ScrollUp, y > 0.0),
+                (Action::ScrollDown, y < max_y),
+                (Action::ScrollLeft, x > 0.0),
+                (Action::ScrollRight, x < max_x),
+            ] {
+                if possible {
+                    node.add_action(action);
+                }
+            }
+        }
+        None => {
+            node.clear_scroll_x();
+            node.clear_scroll_y();
+            node.clear_scroll_x_min();
+            node.clear_scroll_y_min();
+            node.clear_scroll_x_max();
+            node.clear_scroll_y_max();
+            node.clear_clips_children();
+        }
+    }
+}
+
+fn placed(node: &Node, placement: &Placement) -> bool {
+    node.bounds() == placement.bounds
+        && node.transform().copied() == placement.transform
+        && match placement.scroll {
+            Some([x, y, max_x, max_y]) => {
+                node.scroll_x() == Some(x)
+                    && node.scroll_y() == Some(y)
+                    && node.scroll_x_max() == Some(max_x)
+                    && node.scroll_y_max() == Some(max_y)
+            }
+            None => node.scroll_x().is_none(),
+        }
+}
+
+impl Accessibility {
+    pub fn mark(&mut self, tree: &Tree, id: NodeId, subtree: bool) {
+        if tree.get(id).is_none() {
+            return;
+        }
+        if self.dirty.len() < tree.capacity() {
+            self.dirty.resize(tree.capacity(), 0);
+        }
+        self.pending = true;
+        self.dirty[id as usize] |= if subtree { SUBTREE | SELF } else { SELF };
+        let mut current = tree.node(id).parent;
+        while let Some(parent) = current {
+            let flags = &mut self.dirty[parent as usize];
+            if *flags & SELF != 0 {
+                break;
+            }
+            *flags |= SELF;
+            current = tree.node(parent).parent;
+        }
+    }
+
+    pub fn scrolled(&mut self, id: NodeId) {
+        self.scrolled.insert(id);
+    }
+
+    pub fn invalidate(&mut self) {
+        self.built = false;
+    }
+
+    pub fn detach(&mut self, tree: &Tree, id: NodeId) {
+        self.purge(tree, id, true);
+    }
+
+    fn purge(&mut self, tree: &Tree, id: NodeId, inclusive: bool) {
+        let mut stack: Vec<NodeId> = if inclusive {
+            vec![id]
+        } else {
+            tree.children(id).collect()
+        };
+        while let Some(current) = stack.pop() {
+            if let Some(entry) = self.entries.get_mut(current as usize) {
+                *entry = None;
+            }
+            self.drop_node(current);
+            stack.extend(tree.children(current));
+        }
+    }
+
+    fn drop_node(&mut self, id: NodeId) {
+        for key in [id, id | POPUP] {
+            if self.nodes.remove(&key).is_some() {
+                self.removed.insert(key);
+            }
+        }
+    }
+
+    fn put(&mut self, id: NodeId, node: Node) {
+        self.seen.insert(id);
+        if self.nodes.get(&id) != Some(&node) {
+            self.nodes.insert(id, node);
+            self.changed.insert(id);
+        }
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn focus(&self) -> NodeId {
+        self.focus
+    }
+
+    pub fn order(&self) -> Vec<NodeId> {
+        let mut out = Vec::with_capacity(self.nodes.len());
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            out.push(id);
+            stack.extend(node.children().iter().rev().map(|child| child.0 as NodeId));
+        }
+        out
+    }
+
+    pub fn take_changes(&mut self) -> Diff {
+        let full = self.sent_focus.is_none();
+        let mut nodes: Vec<NodeId> = self
+            .changed
+            .drain()
+            .filter(|id| self.nodes.contains_key(id))
+            .collect();
+        nodes.sort_unstable();
+        let mut removed: Vec<NodeId> = self
+            .removed
+            .drain()
+            .filter(|id| !self.nodes.contains_key(id))
+            .collect();
+        removed.sort_unstable();
+        self.sent_focus = Some(self.focus);
+        Diff {
+            full,
+            focus: self.focus,
+            nodes,
+            removed,
+        }
+    }
+
+    pub fn refresh(&mut self, core: &Core) {
+        let tree = core.tree();
+        let full = !self.built;
+        if full {
+            self.entries.clear();
+            self.seen.clear();
+            self.related.clear();
+        }
+        if full || self.pending {
+            if self.dirty.len() < tree.capacity() {
+                self.dirty.resize(tree.capacity(), 0);
+            }
+            for id in std::mem::take(&mut self.related) {
+                self.mark(tree, id, false);
+            }
+            if self.entries.len() < tree.capacity() {
+                self.entries.resize(tree.capacity(), None);
+            }
+            let names = Names::new(core);
+            let mut out = Vec::new();
+            self.visit(&names, HTML, &Ctx::default(), full, &mut out);
+            self.pending = false;
+        }
+        if full {
+            let stale: Vec<NodeId> = self
+                .nodes
+                .keys()
+                .copied()
+                .filter(|id| !self.seen.contains(id))
+                .collect();
+            for id in stale {
+                self.drop_node(id);
+            }
+            self.built = true;
+            self.geometry = false;
+        }
+        self.seen.clear();
+        if self.geometry {
+            self.geometry = false;
+            self.scrolled.clear();
+            let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+            for id in ids {
+                self.replace(core, id);
+            }
+        } else {
+            for id in std::mem::take(&mut self.scrolled) {
+                self.replace(core, id);
+            }
+        }
+        let focus = core
+            .focused
+            .last()
+            .copied()
+            .filter(|id| self.nodes.contains_key(id))
+            .unwrap_or(HTML);
+        self.focus = focus;
+    }
+
+    fn replace(&mut self, core: &Core, id: NodeId) {
+        if id & POPUP != 0 {
+            return;
+        }
+        let Some(node) = self.nodes.get(&id) else {
+            return;
+        };
+        let placement = placement(core, id);
+        if placed(node, &placement) {
+            return;
+        }
+        let mut next = node.clone();
+        place(&mut next, &placement);
+        self.nodes.insert(id, next);
+        self.changed.insert(id);
+    }
+
+    fn visit(&mut self, names: &Names, id: NodeId, ctx: &Ctx, forced: bool, out: &mut Vec<NodeId>) {
+        let index = id as usize;
+        let flags = self.dirty.get_mut(index).map_or(0, std::mem::take);
+        let forced = forced || flags & SUBTREE != 0;
+        if !forced
+            && flags == 0
+            && !space::is_blank_text(names.core, id)
+            && let Some(Some(exposure)) = self.entries.get(index)
+        {
+            match exposure {
+                Exposure::Included => out.push(id),
+                Exposure::Ignored(list) => out.extend(list),
+                Exposure::Excluded => {}
+            }
+            return;
+        }
+        let exposure = match &names.tree.node(id).kind {
+            Kind::Text(_) => self.visit_text(names, id, ctx),
+            Kind::Element(_) if id == HTML => self.visit_root(names, forced),
+            Kind::Element(_) => self.visit_element(names, id, ctx, forced),
+            _ => Exposure::Excluded,
+        };
+        match &exposure {
+            Exposure::Included => out.push(id),
+            Exposure::Ignored(list) => out.extend(list),
+            Exposure::Excluded => {}
+        }
+        if self.entries.len() <= index {
+            self.entries.resize(index + 1, None);
+        }
+        self.entries[index] = Some(exposure);
+    }
+
+    fn visit_children(
+        &mut self,
+        names: &Names,
+        id: NodeId,
+        ctx: &Ctx,
+        legend_ctx: Option<&Ctx>,
+        forced: bool,
+    ) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let children: Vec<NodeId> = names.tree.children(id).collect();
+        let mut legend_seen = false;
+        for child in children {
+            let mut child_ctx = ctx;
+            if let Some(legend_ctx) = legend_ctx
+                && !legend_seen
+                && names
+                    .tree
+                    .element(child)
+                    .is_some_and(|element| element.tag == "legend")
+            {
+                legend_seen = true;
+                child_ctx = legend_ctx;
+            }
+            self.visit(names, child, child_ctx, forced, &mut out);
+        }
+        out
+    }
+
+    fn visit_root(&mut self, names: &Names, forced: bool) -> Exposure {
+        let children = self.visit_children(names, HTML, &Ctx::default(), None, forced);
+        let mut node = Node::new(Role::RootWebArea);
+        node.set_children(
+            children
+                .iter()
+                .map(|&id| AxId(id.into()))
+                .collect::<Vec<_>>(),
+        );
+        node.add_action(Action::Focus);
+        place(&mut node, &placement(names.core, HTML));
+        self.put(HTML, node);
+        Exposure::Included
+    }
+
+    fn visit_text(&mut self, names: &Names, id: NodeId, ctx: &Ctx) -> Exposure {
+        let parent = names.tree.node(id).parent;
+        let visible = parent
+            .is_some_and(|parent| names.core.style(parent).is_some_and(|style| style.visible));
+        let text = if ctx.leaf || ctx.label_text || !visible || in_closed_details(names.tree, id) {
+            String::new()
+        } else {
+            rendered_text(names.core, id)
+        };
+        if text.is_empty() {
+            self.drop_node(id);
+            return Exposure::Excluded;
+        }
+        let mut node = Node::new(Role::Label);
+        node.set_value(text);
+        place(&mut node, &placement(names.core, id));
+        self.put(id, node);
+        Exposure::Included
+    }
+
+    fn exclude(&mut self, names: &Names, id: NodeId) -> Exposure {
+        self.purge(names.tree, id, false);
+        self.drop_node(id);
+        Exposure::Excluded
+    }
+
+    fn visit_element(&mut self, names: &Names, id: NodeId, ctx: &Ctx, forced: bool) -> Exposure {
+        let tree = names.tree;
+        let core = names.core;
+        let element = tree.element(id).expect("element");
+        let tag = element.tag.as_str();
+        let style = core.style(id);
+        let option_like = ctx.in_select.is_some() && matches!(tag, "option" | "optgroup");
+        if ctx.leaf
+            || !option_like && style.is_none_or(|style| style.display == Display::None)
+            || element
+                .attr("aria-hidden")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+            || element.attr("inert").is_some()
+            || element.svg && tag != "svg"
+            || tag == "input" && role::input_type(element) == "hidden"
+            || in_closed_details(tree, id)
+        {
+            return self.exclude(names, id);
+        }
+        let disabled = natively_disabled(tree, id, element, ctx);
+        let visible = option_like || shown(style);
+        let focusable = !disabled && visible && self.focusable(names, id, element, ctx);
+        let scroller = core
+            .render_node(id)
+            .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
+            && id != crate::tree::BODY;
+        let scope = role::Scope {
+            sectioning: ctx.sectioning,
+            in_select: ctx.in_select,
+            list_parent: ctx.list_parent,
+            table: ctx.table,
+        };
+        let conflict = focusable || has_global_aria(element);
+        let implicit = if ctx.presentational_parent && matches!(tag, "td" | "th") {
+            Some(Role::GenericContainer)
+        } else if ctx.presentational_parent
+            && matches!(tag, "li" | "thead" | "tbody" | "tfoot" | "tr")
+            || tag == "img" && element.attr("alt") == Some("") && !conflict
+            || tag == "body"
+        {
+            None
+        } else {
+            role::implicit(element, &scope)
+        };
+        let mut role = match role::explicit(element) {
+            Some(role::Explicit::Role(role)) => Some(role),
+            Some(role::Explicit::Presentational) if conflict => implicit,
+            Some(role::Explicit::Presentational) => None,
+            None => implicit,
+        };
+        let explicit = matches!(role::explicit(element), Some(role::Explicit::Role(_)));
+        if !explicit {
+            role = match role {
+                Some(Role::Table) if tag == "table" && !is_data_table(core, id, element) => {
+                    Some(Role::LayoutTable)
+                }
+                Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),
+                Some(Role::Cell | Role::ColumnHeader | Role::RowHeader) if ctx.layout_table => {
+                    Some(Role::LayoutTableCell)
+                }
+                role => role,
+            };
+        }
+        let presentational = role.is_none();
+        let mut named = None;
+        if !explicit && matches!(tag, "section" | "aside") {
+            let candidate = if tag == "section" {
+                Role::Region
+            } else {
+                Role::Complementary
+            };
+            let (name, source) = names.name(id, candidate);
+            if !name.is_empty() {
+                role = Some(candidate);
+                named = Some((name, source));
+            } else if tag == "aside" && ctx.sectioning_content {
+                role = Some(Role::GenericContainer);
+            }
+        }
+        let included = visible
+            && tag != "body"
+            && role.is_some_and(|role| {
+                role::is_table_like(role) && tag != "tbody"
+                    || focusable
+                    || explicit
+                    || role::is_always_included(role)
+                        && !(tag == "svg" && tree.element_children(id).next().is_none())
+                    || role::is_control(role)
+                    || matches!(
+                        tag,
+                        "header"
+                            | "footer"
+                            | "optgroup"
+                            | "legend"
+                            | "hgroup"
+                            | "br"
+                            | "fieldset"
+                            | "output"
+                            | "thead"
+                            | "tfoot"
+                    )
+                    || element
+                        .attr("contenteditable")
+                        .is_some_and(|value| !value.eq_ignore_ascii_case("false"))
+                    || element
+                        .attrs
+                        .iter()
+                        .any(|(name, _)| name.starts_with("aria-"))
+                    || has_text(element.attr("title"))
+                    || element.id.is_some() && tag != "optgroup"
+                    || tag == "a" && element.attr("name").is_some()
+                    || tag == "label" && !redundant_label(names, id)
+                    || tag != "svg"
+                        && tree
+                            .node(id)
+                            .parent
+                            .is_some_and(|parent| tree.element_children(parent).nth(1).is_some())
+                        && style.is_some_and(|style| {
+                            matches!(
+                                style.display,
+                                Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+                            ) || style.display == Display::Inline && space::is_replaced(tag)
+                        })
+                    || !matches!(tag, "span" | "label")
+                        && (scroller
+                            || scroll_container(style) && !space::is_replaced(tag)
+                            || positioned(style)
+                            || inline_content(core, id))
+            });
+        let mut child_ctx = Ctx {
+            sectioning: ctx.sectioning
+                || matches!(tag, "article" | "aside" | "main" | "nav" | "section"),
+            sectioning_content: ctx.sectioning_content
+                || matches!(tag, "article" | "aside" | "nav" | "section"),
+            list_parent: matches!(tag, "ul" | "ol" | "menu"),
+            presentational_parent: presentational && matches!(tag, "ul" | "ol" | "menu" | "table")
+                || ctx.presentational_parent && matches!(tag, "thead" | "tbody" | "tfoot" | "tr"),
+            table: ctx.table || tag == "table",
+            layout_table: if tag == "table" {
+                role == Some(Role::LayoutTable)
+            } else {
+                ctx.layout_table
+            },
+            in_select: match tag {
+                "select" => Some(role::is_multiline_select(element)),
+                "optgroup" => ctx.in_select,
+                _ => None,
+            },
+            leaf: ctx.leaf
+                || matches!(
+                    tag,
+                    "img" | "hr" | "progress" | "meter" | "option" | "input" | "textarea" | "map"
+                ),
+            fieldset_disabled: ctx.fieldset_disabled,
+            aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
+            list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
+            label_text: !included && (tag == "label" || ctx.label_text),
+        };
+        let legend_ctx = (tag == "fieldset" && element.attr("disabled").is_some()).then(|| {
+            let legend = child_ctx;
+            child_ctx.fieldset_disabled = true;
+            legend
+        });
+        if !included {
+            self.drop_node(id);
+            let children = self.visit_children(names, id, &child_ctx, legend_ctx.as_ref(), forced);
+            return Exposure::Ignored(children);
+        }
+        let role = role.expect("included role");
+        let children = if role == Role::ComboBox && tag == "select" {
+            let options = self.visit_children(names, id, &child_ctx, None, forced);
+            let mut popup = Node::new(Role::MenuListPopup);
+            popup.set_children(
+                options
+                    .iter()
+                    .map(|&id| AxId(id.into()))
+                    .collect::<Vec<_>>(),
+            );
+            self.put(id | POPUP, popup);
+            vec![id | POPUP]
+        } else {
+            if self.nodes.remove(&(id | POPUP)).is_some() {
+                self.removed.insert(id | POPUP);
+            }
+            self.visit_children(names, id, &child_ctx, legend_ctx.as_ref(), forced)
+        };
+        let node = self.build(
+            names, id, element, role, ctx, disabled, focusable, named, &children,
+        );
+        self.put(id, node);
+        Exposure::Included
+    }
+
+    fn description(names: &Names, id: NodeId, element: &Element, source: NameSource) -> String {
+        let described = names.refs(element, "aria-describedby");
+        if !described.is_empty() {
+            let text = names.reference_text(&described);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        if let Some(text) = element
+            .attr("aria-description")
+            .filter(|text| has_text(Some(text)))
+        {
+            return name::normalize(text);
+        }
+        let tag = element.tag.as_str();
+        if tag == "input"
+            && source != NameSource::Value
+            && matches!(
+                role::input_type(element).as_str(),
+                "submit" | "reset" | "button"
+            )
+            && let Some(value) = element.attr("value").filter(|value| has_text(Some(value)))
+        {
+            return name::normalize(value);
+        }
+        if tag == "table" && source != NameSource::Caption {
+            let tree = names.tree;
+            if let Some(caption) = tree.element_children(id).find(|&child| {
+                tree.element(child)
+                    .is_some_and(|child| child.tag == "caption")
+            }) {
+                let text = names.content_text(caption);
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+        }
+        if tag == "summary" && source != NameSource::Contents {
+            let text = names.content_text(id);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        if source != NameSource::Title
+            && let Some(title) = element.attr("title").filter(|title| has_text(Some(title)))
+            && name::normalize(title) != name::normalize(&name::text_content(names.tree, id))
+        {
+            return name::normalize(title);
+        }
+        String::new()
+    }
+
+    fn focusable(&self, names: &Names, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
+        if tabindex(element).is_some() || natively_focusable(names.tree, id, element) {
+            return true;
+        }
+        element.tag == "option" && ctx.in_select.is_some() || element.tag == "dialog"
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        &mut self,
+        names: &Names,
+        id: NodeId,
+        element: &Element,
+        role: Role,
+        ctx: &Ctx,
+        disabled: bool,
+        focusable: bool,
+        named: Option<(String, NameSource)>,
+        children: &[NodeId],
+    ) -> Node {
+        let tree = names.tree;
+        let tag = element.tag.as_str();
+        let mut node = Node::new(role);
+        node.set_children(
+            children
+                .iter()
+                .map(|&id| AxId(id.into()))
+                .collect::<Vec<_>>(),
+        );
+        let (name, source) = named.unwrap_or_else(|| names.name(id, role));
+        if role == Role::LineBreak {
+            node.set_label("\n");
+        } else if !name.is_empty() {
+            node.set_label(name);
+        }
+        let relational = ["aria-labelledby", "aria-describedby", "aria-controls"]
+            .iter()
+            .any(|attr| element.attr(attr).is_some());
+        if relational || name::is_labelable(element) {
+            self.related.insert(id);
+        }
+        let description = Self::description(names, id, element, source);
+        if !description.is_empty() {
+            node.set_description(description);
+        }
+        let input = (tag == "input").then(|| role::input_type(element));
+        if role::is_text_field(role) {
+            node.set_value(name::text_value(tree, id, element));
+        } else if role == Role::ComboBox && tag == "select" {
+            let selected = name::selected_options(tree, id);
+            node.set_value(
+                selected
+                    .first()
+                    .map(|&option| name::option_text(tree, option))
+                    .unwrap_or_default(),
+            );
+        } else if matches!(
+            input.as_deref(),
+            Some("color" | "date" | "datetime-local" | "month" | "week" | "time")
+        ) {
+            node.set_value(element.attr("value").unwrap_or_default());
+        } else if is_editable_root(tree, id) {
+            node.set_value(name::normalize(&name::text_content(tree, id)));
+        }
+        if let Some(text) = element
+            .attr("aria-valuetext")
+            .filter(|_| role::is_range(role))
+        {
+            node.set_value(text);
+        }
+        if let Some(placeholder) = element
+            .attr("placeholder")
+            .or_else(|| element.attr("aria-placeholder"))
+            .filter(|text| has_text(Some(text)) && source != NameSource::Placeholder)
+        {
+            node.set_placeholder(placeholder);
+        }
+        if role == Role::Link
+            && let Some(href) = element.attr("href")
+        {
+            node.set_url(href);
+        }
+        if let Some(range) = range_of(element, role) {
+            if range.has_now {
+                node.set_numeric_value(range.now);
+            }
+            node.set_min_numeric_value(range.min);
+            node.set_max_numeric_value(range.max);
+            if let Some(step) = range.step {
+                node.set_numeric_value_step(step);
+            }
+        }
+        let native_check = matches!(input.as_deref(), Some("checkbox" | "radio"));
+        if native_check {
+            node.set_toggled(Toggled::from(element.attr("checked").is_some()));
+        } else if role::supports_checked(role) {
+            let state = tristate(element, "aria-checked").unwrap_or(Toggled::False);
+            let mixed_ok = matches!(role, Role::CheckBox | Role::MenuItemCheckBox);
+            node.set_toggled(if state == Toggled::Mixed && !mixed_ok {
+                Toggled::False
+            } else {
+                state
+            });
+        } else if role == Role::Button
+            && let Some(state) = tristate(element, "aria-pressed")
+        {
+            node.set_toggled(state);
+        }
+        if tag == "option" && ctx.in_select.is_some() {
+            let select = tree.node(id).parent.and_then(|parent| {
+                if tree.element(parent).is_some_and(|e| e.tag == "optgroup") {
+                    tree.node(parent).parent
+                } else {
+                    Some(parent)
+                }
+            });
+            let selected =
+                select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
+            node.set_selected(selected);
+        } else if role::supports_selected(role) {
+            match element.attr("aria-selected") {
+                Some(value) => node.set_selected(value.trim().eq_ignore_ascii_case("true")),
+                None if matches!(role, Role::TreeItem | Role::ListBoxOption | Role::Tab) => {
+                    node.set_selected(false);
+                }
+                None => {}
+            }
+        }
+        if let Some(value) = element.attr("aria-expanded") {
+            match value.trim().to_ascii_lowercase().as_str() {
+                "true" => node.set_expanded(true),
+                "false" => node.set_expanded(false),
+                _ => {}
+            }
+        } else if role == Role::ComboBox && tag == "select" {
+            node.set_expanded(false);
+        } else if role == Role::DisclosureTriangle && tag == "summary" {
+            let open = tree
+                .node(id)
+                .parent
+                .and_then(|parent| tree.element(parent))
+                .is_some_and(|details| details.attr("open").is_some());
+            node.set_expanded(open);
+        }
+        let is_disabled = disabled || ctx.aria_disabled || is_true(element, "aria-disabled");
+        if is_disabled {
+            node.set_disabled();
+        }
+        let text_like = role::is_text_field(role);
+        if (text_like || role == Role::Slider)
+            && element.attr("readonly").is_some()
+            && tag != "button"
+            || is_true(element, "aria-readonly")
+        {
+            node.set_read_only();
+        }
+        if matches!(tag, "input" | "select" | "textarea") && element.attr("required").is_some()
+            || is_true(element, "aria-required")
+        {
+            node.set_required();
+        }
+        if let Some(value) = element.attr("aria-invalid") {
+            match value.trim().to_ascii_lowercase().as_str() {
+                "" | "false" => {}
+                "grammar" => node.set_invalid(Invalid::Grammar),
+                "spelling" => node.set_invalid(Invalid::Spelling),
+                _ => node.set_invalid(Invalid::True),
+            }
+        }
+        if is_true(element, "aria-busy") {
+            node.set_busy();
+        }
+        if let Some(value) = element.attr("aria-current") {
+            let current = match value.trim().to_ascii_lowercase().as_str() {
+                "" | "false" => None,
+                "page" => Some(AriaCurrent::Page),
+                "step" => Some(AriaCurrent::Step),
+                "location" => Some(AriaCurrent::Location),
+                "date" => Some(AriaCurrent::Date),
+                "time" => Some(AriaCurrent::Time),
+                _ => Some(AriaCurrent::True),
+            };
+            if let Some(current) = current {
+                node.set_aria_current(current);
+            }
+        }
+        let level = match role {
+            Role::Heading => element
+                .attr("aria-level")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .filter(|level| *level > 0)
+                .or_else(|| tag.strip_prefix('h').and_then(|digit| digit.parse().ok()))
+                .or(Some(2)),
+            Role::TreeItem => element
+                .attr("aria-level")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .filter(|level| *level > 0)
+                .or_else(|| Some(tree_depth(tree, id))),
+            Role::ListItem => element
+                .attr("aria-level")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .or(Some(ctx.list_depth.max(1) as usize)),
+            _ => element
+                .attr("aria-level")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .filter(|level| *level > 0),
+        };
+        if let Some(level) = level {
+            node.set_level(level);
+        }
+        for (attr, set) in [
+            (
+                "aria-posinset",
+                Node::set_position_in_set as fn(&mut Node, usize),
+            ),
+            ("aria-setsize", Node::set_size_of_set),
+        ] {
+            if let Some(value) = element
+                .attr(attr)
+                .and_then(|value| value.trim().parse::<usize>().ok())
+            {
+                set(&mut node, value);
+            }
+        }
+        let popup = match element
+            .attr("aria-haspopup")
+            .map(|value| value.trim().to_ascii_lowercase())
+        {
+            Some(value) => match value.as_str() {
+                "true" | "menu" => Some(HasPopup::Menu),
+                "listbox" => Some(HasPopup::Listbox),
+                "tree" => Some(HasPopup::Tree),
+                "grid" => Some(HasPopup::Grid),
+                "dialog" => Some(HasPopup::Dialog),
+                _ => None,
+            },
+            None if role == Role::ComboBox && tag == "select" => Some(HasPopup::Menu),
+            None if role == Role::ComboBox && tag != "select" => Some(HasPopup::Listbox),
+            None => None,
+        };
+        if let Some(popup) = popup {
+            node.set_has_popup(popup);
+        }
+        let controls: Vec<AxId> = names
+            .refs(element, "aria-controls")
+            .into_iter()
+            .map(|id| AxId(id.into()))
+            .collect();
+        if !controls.is_empty() {
+            node.set_controls(controls);
+        }
+        let (implicit_live, implicit_atomic) = match role {
+            Role::Status => (Some(Live::Polite), true),
+            Role::Alert => (Some(Live::Assertive), true),
+            Role::Log => (Some(Live::Polite), false),
+            _ => (None, false),
+        };
+        let live = match element
+            .attr("aria-live")
+            .map(|value| value.trim().to_ascii_lowercase())
+        {
+            Some(value) if value == "polite" => Some(Live::Polite),
+            Some(value) if value == "assertive" => Some(Live::Assertive),
+            _ => implicit_live,
+        };
+        if let Some(live) = live {
+            node.set_live(live);
+        }
+        let atomic = element
+            .attr("aria-atomic")
+            .map_or(implicit_atomic, |value| {
+                value.trim().eq_ignore_ascii_case("true")
+            });
+        if atomic {
+            node.set_live_atomic();
+        }
+        if matches!(role, Role::Dialog | Role::AlertDialog) && is_true(element, "aria-modal") {
+            node.set_modal();
+        }
+        if tag == "select" && role::is_multiline_select(element)
+            || is_true(element, "aria-multiselectable")
+        {
+            node.set_multiselectable();
+        }
+        if let Some(orientation) = match element.attr("aria-orientation").map(str::trim) {
+            Some("vertical") => Some(Orientation::Vertical),
+            Some("horizontal") => Some(Orientation::Horizontal),
+            _ if role == Role::Slider || role == Role::ScrollBar || role == Role::Splitter => {
+                Some(Orientation::Horizontal)
+            }
+            _ => None,
+        } {
+            node.set_orientation(orientation);
+        }
+        if focusable {
+            node.add_action(Action::Focus);
+        }
+        if !is_disabled {
+            let clickable = matches!(
+                role,
+                Role::Button
+                    | Role::DefaultButton
+                    | Role::Link
+                    | Role::CheckBox
+                    | Role::RadioButton
+                    | Role::Switch
+                    | Role::ListBoxOption
+                    | Role::MenuListOption
+                    | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::MenuItemRadio
+                    | Role::Tab
+                    | Role::TreeItem
+                    | Role::DisclosureTriangle
+                    | Role::ComboBox
+                    | Role::ColorWell
+                    | Role::DateInput
+                    | Role::DateTimeInput
+                    | Role::MonthInput
+                    | Role::WeekInput
+                    | Role::TimeInput
+            ) || focusable && !text_like;
+            if clickable {
+                node.add_action(Action::Click);
+            }
+            let read_only = node.is_read_only();
+            if (text_like || role == Role::Slider) && !read_only {
+                node.add_action(Action::SetValue);
+            }
+            if matches!(role, Role::Slider | Role::SpinButton | Role::ScrollBar) && !read_only {
+                node.add_action(Action::Increment);
+                node.add_action(Action::Decrement);
+            }
+            match node.is_expanded() {
+                Some(true) => node.add_action(Action::Collapse),
+                Some(false) => node.add_action(Action::Expand),
+                None => {}
+            }
+        }
+        place(&mut node, &placement(names.core, id));
+        node
+    }
+
+    pub fn focus_order(core: &Core) -> Vec<NodeId> {
+        let tree = core.tree();
+        let mut found: Vec<(i32, NodeId)> = Vec::new();
+        let mut scrollers: Vec<(usize, NodeId)> = Vec::new();
+        let mut stack: Vec<(NodeId, bool)> = vec![(HTML, false)];
+        while let Some((id, fieldset_disabled)) = stack.pop() {
+            let Some(element) = tree.element(id) else {
+                continue;
+            };
+            if element.attr("inert").is_some()
+                || core
+                    .style(id)
+                    .is_none_or(|style| style.display == Display::None)
+                || element.svg && element.tag != "svg"
+            {
+                continue;
+            }
+            let tag = element.tag.as_str();
+            let disabled =
+                is_form_control(tag) && (element.attr("disabled").is_some() || fieldset_disabled);
+            let visible = core.style(id).is_some_and(|style| style.visible);
+            if visible && !disabled {
+                let index = tabindex(element);
+                let tabbable = match index {
+                    Some(index) => index >= 0,
+                    None => natively_focusable(tree, id, element),
+                };
+                if tabbable {
+                    found.push((index.unwrap_or(0), id));
+                } else if index.is_none()
+                    && id != HTML
+                    && id != crate::tree::BODY
+                    && core
+                        .render_node(id)
+                        .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
+                {
+                    scrollers.push((found.len(), id));
+                }
+            }
+            if matches!(tag, "select" | "textarea" | "input") {
+                continue;
+            }
+            let inner =
+                fieldset_disabled || tag == "fieldset" && element.attr("disabled").is_some();
+            let mut legend_seen = false;
+            let start = stack.len();
+            for child in tree.element_children(id) {
+                let mut child_disabled = inner;
+                if tag == "fieldset"
+                    && !legend_seen
+                    && tree
+                        .element(child)
+                        .is_some_and(|child| child.tag == "legend")
+                {
+                    legend_seen = true;
+                    child_disabled = fieldset_disabled;
+                }
+                stack.push((child, child_disabled));
+            }
+            stack[start..].reverse();
+        }
+        for &(position, scroller) in scrollers.iter().rev() {
+            let has_focusable = found[position..]
+                .iter()
+                .any(|&(_, id)| contains(tree, scroller, id));
+            if !has_focusable {
+                found.insert(position, (0, scroller));
+            }
+        }
+        let mut groups: HashMap<(Option<NodeId>, String), NodeId> = HashMap::new();
+        let mut checked: HashSet<(Option<NodeId>, String)> = HashSet::new();
+        for &(_, id) in &found {
+            if let Some(key) = radio_key(tree, id)
+                && tree
+                    .element(id)
+                    .is_some_and(|element| element.attr("checked").is_some())
+            {
+                checked.insert(key.clone());
+                groups.insert(key, id);
+            }
+        }
+        for &(_, id) in &found {
+            if let Some(key) = radio_key(tree, id)
+                && !checked.contains(&key)
+            {
+                groups.entry(key).or_insert(id);
+            }
+        }
+        found
+            .retain(|&(_, id)| radio_key(tree, id).is_none_or(|key| groups.get(&key) == Some(&id)));
+        let mut positive: Vec<(i32, NodeId)> = found
+            .iter()
+            .copied()
+            .filter(|(index, _)| *index > 0)
+            .collect();
+        positive.sort_by_key(|(index, _)| *index);
+        positive
+            .into_iter()
+            .chain(found.into_iter().filter(|(index, _)| *index == 0))
+            .map(|(_, id)| id)
+            .collect()
+    }
+}
+
+fn radio_key(tree: &Tree, id: NodeId) -> Option<(Option<NodeId>, String)> {
+    let element = tree.element(id)?;
+    if element.tag != "input" || role::input_type(element) != "radio" {
+        return None;
+    }
+    let name = element.attr("name").filter(|name| !name.is_empty())?;
+    let mut form = None;
+    let mut current = tree.node(id).parent;
+    while let Some(ancestor) = current {
+        if tree
+            .element(ancestor)
+            .is_some_and(|element| element.tag == "form")
+        {
+            form = Some(ancestor);
+            break;
+        }
+        current = tree.node(ancestor).parent;
+    }
+    Some((form, name.to_owned()))
+}
