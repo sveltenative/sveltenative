@@ -188,7 +188,11 @@ export async function verify(
     (device) =>
       target == null || device.name === target || device.platform === target,
   );
-  if (devices.length === 0) throw new Error("no device is connected");
+  if (connected.length === 0) throw new Error("no device is connected");
+  if (devices.length === 0)
+    throw new Error(
+      `no connected device matches ${target}; connected: ${connected.map((device) => `${device.name} (${device.platform})`).join(", ")}`,
+    );
   const out = path.join(root, ".sveltenative", "verify");
   mkdirSync(out, { recursive: true });
   const problems: Array<string> = [];

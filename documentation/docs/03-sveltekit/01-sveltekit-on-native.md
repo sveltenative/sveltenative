@@ -36,7 +36,7 @@ On the web, SvelteKit splits your app between the server and the browser. On a d
 In development, the server is the Vite dev server that `sveltenative dev` starts. The device loads your app from it and talks to it over HTTP, the way a browser would:
 
 ```sh
-pnpm sveltenative dev --ios
+pnpm sveltenative dev ios
 ```
 
 In a [release build](building-for-release), the app's code is bundled into the app as bytecode. The server is your deployed SvelteKit app at `app.origin`. Route data, form actions, and API routes go there over the network, just as they would from a browser that had loaded your site.

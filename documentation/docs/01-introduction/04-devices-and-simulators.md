@@ -9,30 +9,30 @@ title: Devices and simulators
 - `web` is a headless Chromium page, which runs the web version of the app
 - `headless` runs the app in Node, where the Rust core lays it out with fixed text metrics instead of a platform's text engine
 
-Pass a flag for each device you want:
+Name each kind of device you want:
 
 ```sh
-pnpm sveltenative dev --ios --android --web
+pnpm sveltenative dev ios android web
 ```
 
 A browser tab that you open at the dev server's address shows the web version too, but it isn't a device: the driver commands below can't reach it.
 
 ## iOS simulators
 
-`--ios` launches the dev app on the simulator that's booted. If more than one is booted, or you want one that isn't, name it with `--device` (by name or by UDID). The command boots it if it needs to:
+`ios` launches the dev app on the booted simulator. If more than one is booted, or you want one that isn't, name it with `--on` (by name or by UDID). The command boots it if it needs to:
 
 ```sh
-pnpm sveltenative dev --ios --device "iPhone 17"
+pnpm sveltenative dev ios --on "iPhone 17"
 ```
 
 Use `xcrun simctl list devices` to list the simulators you have, and open Xcode's Devices and Simulators window to create new ones. Svelte Native needs iOS 26 or later.
 
 ## Android emulators
 
-Start one first (from Android Studio's Device Manager, or with `emulator -avd <name>`), because `--android` launches the dev app on the running emulator. If more than one is running, pick one by its serial from `adb devices`:
+Start one first (from Android Studio's Device Manager, or with `emulator -avd <name>`), because `android` launches the dev app on a running emulator. If more than one is running, pick one with `--on`, by its AVD name or by its serial from `adb devices`:
 
 ```sh
-pnpm sveltenative dev --android --device emulator-5556
+pnpm sveltenative dev android --on emulator-5556
 ```
 
 The command also runs `adb reverse` for the dev server's port, so that the emulator reaches the server at `localhost` like the simulator does. Svelte Native needs Android 9 (API level 28) or later.

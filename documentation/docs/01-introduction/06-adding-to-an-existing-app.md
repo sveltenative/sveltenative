@@ -83,8 +83,8 @@ Add scripts for the devices and for release builds:
 /// file: package.json
 {
   "scripts": {
-    "dev:ios": "sveltenative dev --ios",
-    "dev:android": "sveltenative dev --android",
+    "dev:ios": "sveltenative dev ios",
+    "dev:android": "sveltenative dev android",
     "build:ios": "sveltenative build ios",
     "build:android": "sveltenative build android"
   }

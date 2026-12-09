@@ -14,10 +14,18 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import type { NativeDevice, Platform } from "./devices.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
 import { build, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
+import {
+  isPlatform,
+  launches,
+  nativeDevices,
+  PLATFORMS,
+  target,
+} from "./devices.ts";
 import { host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { rebuildCommand, sourceStamp } from "./stamp.ts";
@@ -36,7 +44,20 @@ type Tree = {
 
 const STATE = path.join(".sveltenative", "dev.json");
 const DEV_APP = "dev.sveltenative.devapp";
+const NATIVE: Array<NativePlatform> = ["ios", "android"];
 const run = promisify(execFile);
+
+async function stdout(command: string, args: Array<string>): Promise<string> {
+  const { stdout } = await run(command, args);
+  return stdout;
+}
+
+async function resolveTarget(
+  controller: Controller,
+  on: string | undefined,
+): Promise<string | undefined> {
+  return target(on, on == null ? [] : await controller.devices(), stdout);
+}
 
 function print(text: string): void {
   process.stdout.write(`${text}\n`);
@@ -63,63 +84,6 @@ function server(port: string | undefined): { root: string; url: string } {
     url: string;
   };
   return { root, url };
-}
-
-function only<T>(
-  found: Array<T>,
-  kind: string,
-  describe: (item: T) => string,
-): T {
-  const [first] = found;
-  if (first != null && found.length === 1) return first;
-  throw new Error(
-    found.length === 0
-      ? `no ${kind} is running`
-      : `${found.length} ${kind}s are running (${found.map((item) => describe(item)).join(", ")}); pick one with --device`,
-  );
-}
-
-async function simulator(device: string | undefined): Promise<string> {
-  const { stdout } = await run("xcrun", ["simctl", "list", "devices", "-j"]);
-  const all = Object.values(
-    (
-      JSON.parse(stdout) as {
-        devices: Record<
-          string,
-          Array<{ name: string; udid: string; state: string }>
-        >;
-      }
-    ).devices,
-  ).flat();
-  if (device == null)
-    return only(
-      all.filter((item) => item.state === "Booted"),
-      "simulator",
-      (item) => item.name,
-    ).udid;
-  const match = only(
-    all.filter((item) => item.udid === device || item.name === device),
-    "simulator",
-    (item) => item.udid,
-  );
-  if (match.state !== "Booted")
-    await run("xcrun", ["simctl", "boot", match.udid]);
-  return match.udid;
-}
-
-async function emulator(device: string | undefined): Promise<string> {
-  const { stdout } = await run("adb", ["devices"]);
-  const serials = stdout
-    .split("\n")
-    .slice(1)
-    .map((line) => line.split("\t"))
-    .filter(([, state]) => state?.trim() === "device")
-    .map(([serial = ""]) => serial);
-  return only(
-    serials.filter((serial) => device == null || serial === device),
-    "emulator",
-    (serial) => serial,
-  );
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -196,39 +160,31 @@ async function androidStamp(serial: string): Promise<string> {
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
 }
 
-async function launchIos(url: string, device?: string): Promise<void> {
-  const udid = await simulator(device);
-  const name = await output("xcrun", [
-    "simctl",
-    "getenv",
-    udid,
-    "SIMULATOR_DEVICE_NAME",
-  ]);
+async function launchIos(url: string, device: NativeDevice): Promise<void> {
+  if (!device.running) await run("xcrun", ["simctl", "boot", device.id]);
   await ensureDevApp(
     "ios",
-    name === "" ? udid : name,
-    await iosStamp(udid),
-    async (app) => run("xcrun", ["simctl", "install", udid, app]),
+    device.name,
+    await iosStamp(device.id),
+    async (app) => run("xcrun", ["simctl", "install", device.id, app]),
   );
   await run("xcrun", [
     "simctl",
     "launch",
     "--terminate-running-process",
-    udid,
+    device.id,
     DEV_APP,
     "-SNServer",
     url,
   ]);
 }
 
-async function launchAndroid(url: string, device?: string): Promise<void> {
+async function launchAndroid(url: string, device: NativeDevice): Promise<void> {
   const { port } = new URL(url);
-  const serial = await emulator(device);
-  const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
-  const [avd] = avds.split(/\r?\n/, 1);
+  const serial = device.id;
   await ensureDevApp(
     "android",
-    avd == null || avd === "" ? serial : avd,
+    device.name,
     await androidStamp(serial),
     async (app) => run("adb", ["-s", serial, "install", "-r", app]),
   );
@@ -248,19 +204,38 @@ async function launchAndroid(url: string, device?: string): Promise<void> {
   ]);
 }
 
-async function dev(options: {
-  headless: boolean;
-  web: boolean;
-  ios: boolean;
-  android: boolean;
-  device: string | undefined;
-  port: string | undefined;
-}): Promise<void> {
+function platformsOf(names: Array<string>): Set<Platform> {
+  const platforms = new Set<Platform>();
+  for (const name of names) {
+    if (!isPlatform(name))
+      throw new Error(
+        `unknown platform ${name}; one of: ${PLATFORMS.join(", ")}`,
+      );
+    platforms.add(name);
+  }
+  return platforms;
+}
+
+async function dev(
+  names: Array<string>,
+  on: string | undefined,
+  port: string | undefined,
+): Promise<void> {
+  const platforms = platformsOf(names);
+  const native = NATIVE.filter((platform) => platforms.has(platform));
+  const devices =
+    on != null || native.length > 0
+      ? launches(
+          await nativeDevices(stdout, on == null ? native : NATIVE),
+          native,
+          on,
+        )
+      : [];
   const root = process.cwd();
   const server = await createServer({
     root,
     mode: "development",
-    ...(options.port != null && { server: { port: Number(options.port) } }),
+    ...(port != null && { server: { port: Number(port) } }),
   });
   await server.listen();
   server.printUrls();
@@ -268,12 +243,14 @@ async function dev(options: {
   if (url == null) throw new Error("the dev server has no local address");
   mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
   writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
-  const headless = options.headless ? new HeadlessHost(url) : null;
-  const web = options.web ? new WebDevice(url) : null;
+  const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
+  const web = platforms.has("web") ? new WebDevice(url) : null;
   await headless?.start();
   await web?.start();
-  if (options.ios) await launchIos(url, options.device);
-  if (options.android) await launchAndroid(url, options.device);
+  for (const device of devices)
+    await (device.platform === "ios"
+      ? launchIos(url, device)
+      : launchAndroid(url, device));
   const stop = async (): Promise<void> => {
     rmSync(path.join(root, STATE), { force: true });
     headless?.close();
@@ -288,7 +265,7 @@ async function dev(options: {
 async function drive(
   op: string,
   args: Array<string>,
-  target?: string,
+  on?: string,
   out = "screenshot.png",
   port?: string,
 ): Promise<void> {
@@ -296,7 +273,11 @@ async function drive(
     throw new Error(`unknown operation ${op}; one of: ${OPS.join(", ")}`);
   const controller = await Controller.connect(server(port).url);
   try {
-    const value = await controller.drive(op, args, target);
+    const value = await controller.drive(
+      op,
+      args,
+      await resolveTarget(controller, on),
+    );
     if (op === "screenshot") {
       const file = path.resolve(out);
       writeFileSync(
@@ -326,14 +307,7 @@ async function main(): Promise<number> {
   }
   switch (command) {
     case "dev": {
-      await dev({
-        headless: values.headless,
-        web: values.web,
-        ios: values.ios,
-        android: values.android,
-        device: values.device,
-        port: values.port,
-      });
+      await dev(rest, values.on, values.port);
       return 0;
     }
     case "devices": {
@@ -374,7 +348,11 @@ async function main(): Promise<number> {
     case "verify": {
       const { root, url } = server(values.port);
       const controller = await Controller.connect(url);
-      const problems = await verify(controller, root, values.on);
+      const problems = await verify(
+        controller,
+        root,
+        await resolveTarget(controller, values.on),
+      );
       controller.close();
       return problems === 0 ? 0 : 1;
     }

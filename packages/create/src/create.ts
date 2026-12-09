@@ -72,8 +72,8 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
       private: true,
       scripts: {
         dev: "sveltenative dev",
-        "dev:ios": "sveltenative dev --ios",
-        "dev:android": "sveltenative dev --android",
+        "dev:ios": "sveltenative dev ios",
+        "dev:android": "sveltenative dev android",
         build: "vite build",
         "build:ios": "sveltenative build ios",
         "build:android": "sveltenative build android",
