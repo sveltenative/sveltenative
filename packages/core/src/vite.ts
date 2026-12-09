@@ -716,7 +716,6 @@ export function nativePlugins({
   const api: NativeApi = { app };
   const nativeSvelte = svelte({
     ...svelteOptions,
-    configFile: false,
     compilerOptions: {
       ...svelteOptions.compilerOptions,
       experimental: { customRenderer: "@sveltenative/core/renderer" },
@@ -752,18 +751,21 @@ export function nativePlugins({
 
 export function sveltenative({
   entry = "/src/main.ts",
+  svelte: svelteOptions = {},
   ui = true,
   intl = {},
   app = {},
 }: {
   entry?: string;
+  svelte?: Parameters<typeof svelte>[0];
   ui?: boolean;
   intl?: IntlOptions;
   app?: AppOptions;
 } = {}): Array<Plugin> {
   return nativePlugins({
     entry,
-    web: scoped(svelte(), "client"),
+    web: scoped(svelte(svelteOptions), "client"),
+    svelteOptions,
     ui,
     intl,
     app,

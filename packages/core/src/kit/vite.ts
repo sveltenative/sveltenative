@@ -191,6 +191,7 @@ export async function sveltekitNative(
       "web",
     ),
     svelteOptions: {
+      configFile: false,
       ...(config.preprocess != null && { preprocess: config.preprocess }),
       ...(config.compilerOptions != null && {
         compilerOptions: config.compilerOptions,

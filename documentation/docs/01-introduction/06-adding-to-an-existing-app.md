@@ -107,6 +107,10 @@ Existing apps usually need changes in these places:
 - Bits UI components, which draw with native controls once you add `@sveltenative/ui` (see [Bits UI on native](bits-ui))
 
 > [!NOTE]
-> On a plain Svelte app, the native build doesn't read `svelte.config.js`, so preprocessors configured there apply only to the web version. TypeScript in `<script lang="ts">` needs no preprocessor, so most apps aren't affected.
+> `sveltenative()` replaces the `svelte()` plugin, so pass the Svelte options you gave `svelte()` (such as `preprocess` and `compilerOptions`) to its `svelte` option instead. They apply to both the web and native builds:
+>
+> ```js
+> sveltenative({ svelte: { compilerOptions: { runes: true } } });
+> ```
 
 [Known differences](known-differences) lists what still behaves differently from a browser.

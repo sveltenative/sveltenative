@@ -4,10 +4,17 @@ import { createRenderer } from "svelte/renderer";
 import type { FontFaceSet } from "./dom/fonts.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
+import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { DOMTokenList } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import {
+  rangeState,
+  sanitizeValue,
+  validate,
+  ValidityState,
+} from "./validity.ts";
 import {
   dispatch,
   DOMException,
@@ -65,6 +72,17 @@ export type SNChild = SNElement | SNText | SNComment;
 const connection: { host: Host | null } = { host: null };
 
 const layoutListeners = new Set<() => void>();
+
+const VALIDATED_TAGS = new Set([
+  "input",
+  "select",
+  "textarea",
+  "button",
+  "fieldset",
+  "form",
+]);
+const validated = new Set<SNElement>();
+const validation = { isStale: false };
 
 class Bridge {
   private words: Array<number> = [];
@@ -149,6 +167,7 @@ class Bridge {
   }
 
   flush(): void {
+    syncValidity();
     this.isScheduled = false;
     for (const node of this.detached) {
       if (node.parent != null) {
@@ -218,8 +237,17 @@ export function removeStyle(id: number): void {
   bridge.removeSheet(id);
 }
 
-export function setState(element: SNElement, flags: number): void {
-  bridge.emit(OP.setState, element.nodeId, flags);
+function emitState(element: SNElement): void {
+  bridge.emit(
+    OP.setState,
+    element.nodeId,
+    element.focusState | element.validityState,
+  );
+}
+
+function setFocusState(element: SNElement, flags: number): void {
+  element.focusState = flags;
+  emitState(element);
 }
 
 const ELEMENT_NODE = 1;
@@ -624,7 +652,7 @@ function dataset(element: SNElement): Record<string, string | undefined> {
 
 function reflect(
   target: object,
-  properties: Record<string, "string" | "boolean" | "url">,
+  properties: Record<string, "string" | "boolean" | "url" | "length">,
 ): void {
   for (const [property, kind] of Object.entries(properties)) {
     const attribute = property.toLowerCase();
@@ -634,6 +662,10 @@ function reflect(
         const value = this.attributes.get(attribute);
         if (kind === "boolean") return value != null;
         if (kind === "url") return value == null ? "" : resolveURL(value);
+        if (kind === "length") {
+          const length = /^\s*\d+/.exec(value ?? "")?.[0];
+          return length == null ? -1 : Number(length);
+        }
         return value ?? "";
       },
       set(this: SNElement, value: unknown) {
@@ -714,6 +746,7 @@ export class SNElement extends SNContainer {
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
+  private validityObject: ValidityState | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
@@ -723,6 +756,13 @@ export class SNElement extends SNContainer {
   naturalHeight = 0;
   complete = true;
   currentSrc = "";
+  focusState = 0;
+  validityState = 0;
+  customValidity = "";
+  isValueDirty = false;
+  isUserEdited = false;
+  hasUserValidity = false;
+  valueDefault: string | null = null;
 
   constructor(nodeId: number, tag: string) {
     super(nodeId);
@@ -1040,25 +1080,34 @@ export class SNElement extends SNContainer {
   }
 
   checkValidity(): boolean {
-    return true;
+    return this.tag === "form"
+      ? invalidControls(this).length === 0
+      : checkControl(this) === "valid";
   }
 
   reportValidity(): boolean {
-    return true;
+    if (this.tag === "form") return isValidAfterReport(this);
+    const result = checkControl(this);
+    if (result === "unhandled") reveal(this);
+    return result === "valid";
   }
 
-  setCustomValidity(): void {}
+  setCustomValidity(message: unknown): void {
+    this.customValidity = String(message);
+    markValidity();
+  }
 
-  get validity(): Record<string, boolean> {
-    return { valid: true, customError: false, valueMissing: false };
+  get validity(): ValidityState {
+    this.validityObject ??= new ValidityState(() => validityOf(this));
+    return this.validityObject;
   }
 
   get validationMessage(): string {
-    return "";
+    return willValidate(this) ? validityOf(this).message : "";
   }
 
   get willValidate(): boolean {
-    return false;
+    return willValidate(this);
   }
 
   collectFormEntries(submitter: SNElement | null): Array<[string, string]> {
@@ -1096,7 +1145,11 @@ export class SNElement extends SNContainer {
     }
     if (this.tag === "option" && !this.attributes.has("value"))
       return textOf(this).trim();
-    return this.attributes.get("value") ?? "";
+    const value = this.attributes.get("value");
+    if (this.tag !== "input") return value ?? "";
+    if (value == null && (this.type === "checkbox" || this.type === "radio"))
+      return "on";
+    return sanitizeValue(this.type, value ?? "", this.attributes);
   }
 
   set value(next: string) {
@@ -1105,6 +1158,8 @@ export class SNElement extends SNContainer {
         option.selected = option.value === next;
       return;
     }
+    this.isValueDirty = true;
+    this.isUserEdited = false;
     writeAttribute(this, "value", next);
   }
 
@@ -1377,6 +1432,10 @@ reflect(SNElement.prototype, {
   role: "string",
   autocomplete: "string",
   inputMode: "string",
+  min: "string",
+  max: "string",
+  step: "string",
+  pattern: "string",
   hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",
@@ -1384,6 +1443,9 @@ reflect(SNElement.prototype, {
   multiple: "boolean",
   autofocus: "boolean",
   noValidate: "boolean",
+  formNoValidate: "boolean",
+  maxLength: "length",
+  minLength: "length",
   open: "boolean",
 });
 
@@ -1451,6 +1513,8 @@ export class SNText extends SNNode {
     if (next === this.value) return;
     this.value = next;
     bridge.emit(OP.setText, this.nodeId, bridge.string(next));
+    if (this.parent instanceof SNElement && this.parent.tag === "option")
+      markValidity();
     styleChanged(this.parent);
   }
 
@@ -1720,6 +1784,10 @@ function baseURL(): string {
 function createElement(name: string): SNElement {
   const element = bridge.register(new SNElement(bridge.id(), name));
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
+  if (VALIDATED_TAGS.has(name)) {
+    validated.add(element);
+    markValidity();
+  }
   return element;
 }
 
@@ -2000,13 +2068,15 @@ function writeAttribute(
       !isFocusable(element)
     ) {
       focus.element = null;
-      bridge.emit(OP.setState, element.nodeId, 0);
+      setFocusState(element, 0);
     }
     if (name === "style" || name === "media") styleChanged(element);
+    attributeChanged(element, name, null);
     return;
   }
   if (element.attributes.get(name) === text) return;
   element.attributes.set(name, text);
+  attributeChanged(element, name, text);
   if (name === "src" && element.tag === "img") element.complete = text === "";
   bridge.emit(
     OP.setAttribute,
@@ -2062,6 +2132,7 @@ export function insertNode(
   const previous = node.parent;
   attach(parent, node, anchor);
   bridge.emit(OP.insert, parent.nodeId, node.nodeId, anchor?.nodeId ?? NONE);
+  markValidity();
   styleChanged(previous);
   styleChanged(node);
 }
@@ -2076,6 +2147,7 @@ export function removeNode(node: SNChild): void {
   detach(node);
   bridge.removed(node);
   bridge.emit(OP.remove, node.nodeId);
+  markValidity();
   styleChanged(parent);
   styleChanged(node);
 }
@@ -2325,6 +2397,243 @@ function attributeText(name: string, value: unknown): string | null {
 
 const FOCUS = 4;
 const FOCUS_VISIBLE = 8;
+const VALID = 16;
+const INVALID = 32;
+const USER_VALIDITY = 64;
+const IN_RANGE = 128;
+const OUT_OF_RANGE = 256;
+const UNVALIDATED_INPUTS = new Set(["hidden", "reset", "image", "button"]);
+const TEXT_ENTRY = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "email",
+  "password",
+  "number",
+  "date",
+  "month",
+  "week",
+  "time",
+  "datetime-local",
+]);
+const NEVER_MISSING = new Set([
+  "range",
+  "color",
+  "hidden",
+  "submit",
+  "image",
+  "reset",
+  "button",
+]);
+
+function markValidity(): void {
+  if (validated.size > 0) validation.isStale = true;
+}
+
+function attributeChanged(
+  element: SNElement,
+  name: string,
+  text: string | null,
+): void {
+  if (name === "value" && !element.isValueDirty) element.valueDefault = text;
+  if (
+    VALIDATED_TAGS.has(element.tag) ||
+    element.tag === "option" ||
+    element.tag === "optgroup"
+  )
+    markValidity();
+}
+
+function isDisabledControl(element: SNElement): boolean {
+  if (element.attributes.has("disabled")) return true;
+  let child: SNElement = element;
+  for (
+    let parent = element.parent;
+    parent instanceof SNElement;
+    parent = parent.parent
+  ) {
+    if (
+      parent.tag === "fieldset" &&
+      parent.attributes.has("disabled") &&
+      parent.children.find((candidate) => candidate.tag === "legend") !== child
+    )
+      return true;
+    child = parent;
+  }
+  return false;
+}
+
+function willValidate(element: SNElement): boolean {
+  switch (element.tag) {
+    case "input": {
+      if (
+        UNVALIDATED_INPUTS.has(element.type) ||
+        element.attributes.has("readonly")
+      )
+        return false;
+      break;
+    }
+    case "textarea": {
+      if (element.attributes.has("readonly")) return false;
+      break;
+    }
+    case "select": {
+      break;
+    }
+    case "button": {
+      if (element.type !== "submit") return false;
+      break;
+    }
+    default: {
+      return false;
+    }
+  }
+  return (
+    !isDisabledControl(element) &&
+    closest(element, (ancestor) => ancestor.tag === "datalist") == null
+  );
+}
+
+function isPlaceholderSelected(select: SNElement): boolean {
+  const [selected] = select.selectedOptions;
+  if (selected == null) return true;
+  const size = Number(select.attributes.get("size") ?? 1);
+  if (size > 1 || select.hasAttribute("multiple")) return false;
+  const [first] = select.options;
+  return selected === first && first.parent === select && first.value === "";
+}
+
+function isMissing(element: SNElement): boolean {
+  const isRequired = element.attributes.has("required");
+  if (
+    (element.tag === "textarea" ||
+      (element.tag === "input" && TEXT_ENTRY.has(element.type))) &&
+    (isDisabledControl(element) || element.attributes.has("readonly"))
+  )
+    return false;
+  if (element.tag === "select")
+    return isRequired && isPlaceholderSelected(element);
+  if (element.tag === "textarea") return isRequired && element.value === "";
+  if (element.tag !== "input" || NEVER_MISSING.has(element.type)) return false;
+  switch (element.type) {
+    case "radio": {
+      const name = element.attributes.get("name");
+      if (name == null || name === "") return false;
+      const group = radioGroup(element);
+      return (
+        group.some((radio) => radio.attributes.has("required")) &&
+        group.every((radio) => !radio.checked)
+      );
+    }
+    case "checkbox": {
+      return isRequired && !element.checked;
+    }
+    case "file": {
+      return isRequired;
+    }
+    default: {
+      return isRequired && element.value === "";
+    }
+  }
+}
+
+function validityOf(element: SNElement): Validity {
+  if (!["input", "select", "textarea", "button"].includes(element.tag))
+    return { flags: new Set(), message: "" };
+  return validate({
+    type: element.type,
+    tag: element.tag,
+    value: element.value,
+    rawValue: element.attributes.get("value") ?? "",
+    defaultValue: element.valueDefault,
+    attributes: element.attributes,
+    isMissing: isMissing(element),
+    isUserEdited: element.isUserEdited,
+    customMessage: element.customValidity,
+  });
+}
+
+function controlState(element: SNElement): number {
+  if (!willValidate(element)) return 0;
+  let state = validityOf(element).flags.size === 0 ? VALID : INVALID;
+  if (element.hasUserValidity) state |= USER_VALIDITY;
+  if (element.tag !== "input") return state;
+  const range = rangeState(
+    element.type,
+    element.value,
+    element.attributes,
+    element.valueDefault,
+  );
+  if (range === "in") state |= IN_RANGE;
+  else if (range === "out") state |= OUT_OF_RANGE;
+  return state;
+}
+
+function updateValidityState(element: SNElement, state: number): void {
+  if (element.validityState === state) return;
+  element.validityState = state;
+  emitState(element);
+}
+
+function syncValidity(): void {
+  if (!validation.isStale) return;
+  validation.isStale = false;
+  const invalid: Array<SNElement> = [];
+  const owners: Array<SNElement> = [];
+  for (const element of validated) {
+    if (element.isDestroyed) {
+      validated.delete(element);
+      continue;
+    }
+    if (element.tag === "form" || element.tag === "fieldset") {
+      owners.push(element);
+      continue;
+    }
+    const state = controlState(element);
+    if ((state & INVALID) !== 0) invalid.push(element);
+    updateValidityState(element, state);
+  }
+  for (const owner of owners) {
+    const isInvalid = invalid.some((control) =>
+      owner.tag === "form" ? control.form === owner : isInside(owner, control),
+    );
+    updateValidityState(owner, isInvalid ? INVALID : VALID);
+  }
+}
+
+type Check = "valid" | "handled" | "unhandled";
+
+function checkControl(element: SNElement): Check {
+  if (!willValidate(element) || validityOf(element).flags.size === 0)
+    return "valid";
+  const event = fire(element, "invalid", { cancelable: true });
+  return event.defaultPrevented ? "handled" : "unhandled";
+}
+
+function invalidControls(form: SNElement): Array<[SNElement, Check]> {
+  const invalid: Array<[SNElement, Check]> = [];
+  for (const control of formControls(form)) {
+    const check = checkControl(control);
+    if (check !== "valid") invalid.push([control, check]);
+  }
+  return invalid;
+}
+
+function reveal(element: SNElement): void {
+  focusElement(element, false);
+  if (!element.isConnected) return;
+  const rect = element.getBoundingClientRect();
+  const height = nativeHost()?.viewport?.()[1] ?? 0;
+  if (rect.top < 0 || rect.bottom > height) element.scrollIntoView();
+}
+
+function isValidAfterReport(form: SNElement): boolean {
+  const invalid = invalidControls(form);
+  const first = invalid.find(([, check]) => check === "unhandled");
+  if (first != null) reveal(first[0]);
+  return invalid.length === 0;
+}
 const LABELABLE = new Set([
   "button",
   "input",
@@ -2452,10 +2761,16 @@ function fire(target: SNElement, type: string, init: FireInit = {}): Event {
   return event;
 }
 
+function fireChange(element: SNElement): void {
+  element.hasUserValidity = true;
+  markValidity();
+  fire(element, "change", { bubbles: true });
+}
+
 function commitChange(element: SNElement): void {
   if (!element.isTextControl || !focus.isEdited) return;
   focus.isEdited = false;
-  fire(element, "change", { bubbles: true });
+  fireChange(element);
 }
 
 function focusElement(
@@ -2470,7 +2785,7 @@ function focusElement(
   if (previous != null) {
     commitChange(previous);
     focus.element = null;
-    bridge.emit(OP.setState, previous.nodeId, 0);
+    setFocusState(previous, 0);
     if (!isFromHost && previous.isTextControl && next?.isTextControl !== true)
       host?.blur?.(previous.nodeId);
     fire(previous, "blur", { relatedTarget: next });
@@ -2479,9 +2794,8 @@ function focusElement(
   if (next == null || focus.element != null) return;
   focus.element = next;
   focus.isEdited = false;
-  bridge.emit(
-    OP.setState,
-    next.nodeId,
+  setFocusState(
+    next,
     FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
@@ -2549,6 +2863,14 @@ function submitButtons(form: SNElement): Array<SNElement> {
 }
 
 function submit(form: SNElement, submitter: SNElement | null): void {
+  if (
+    !form.attributes.has("novalidate") &&
+    submitter?.attributes.has("formnovalidate") !== true
+  ) {
+    for (const control of formControls(form)) control.hasUserValidity = true;
+    markValidity();
+    if (!isValidAfterReport(form)) return;
+  }
   const event = fire(form, "submit", {
     bubbles: true,
     cancelable: true,
@@ -2562,10 +2884,15 @@ function reset(form: SNElement): void {
     return;
   for (const element of descendants(html)) {
     if (element.form !== form) continue;
-    if (element.isTextControl) element.value = "";
+    if (element.isTextControl)
+      element.value =
+        element.tag === "input" ? (element.valueDefault ?? "") : "";
     if (element.type === "checkbox" || element.type === "radio")
       element.checked = false;
+    element.isValueDirty = false;
+    element.hasUserValidity = false;
   }
+  markValidity();
 }
 
 type Toggle = { isChanged: boolean; restore: () => void };
@@ -2643,7 +2970,7 @@ function click(
   if (activator == null) return event;
   if (toggled?.isChanged === true) {
     fire(activator, "input", { bubbles: true });
-    fire(activator, "change", { bubbles: true });
+    fireChange(activator);
   } else if (toggled == null) {
     activateAfterClick(activator, target);
   }
@@ -2806,6 +3133,8 @@ export function hostInput(id: number, value: string): void {
   };
   fire(element, "keydown", key);
   element.value = value;
+  element.isUserEdited = true;
+  markValidity();
   if (element === focus.element) focus.isEdited = true;
   fire(element, "input", {
     bubbles: true,
@@ -2898,8 +3227,9 @@ function accessibilityClick(target: SNElement): void {
 
 function setControlValue(element: SNElement, value: string): void {
   element.value = value;
+  element.isUserEdited = true;
   fire(element, "input", { bubbles: true });
-  fire(element, "change", { bubbles: true });
+  fireChange(element);
 }
 
 function attributeNumber(
