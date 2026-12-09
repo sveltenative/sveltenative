@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { escapeXml, host, run, stage, write } from "./hosts.ts";
+import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
 
 const ABIS =
   'providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")';
@@ -28,20 +28,53 @@ function settings(shell: Shell, android: Host): string {
   return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
 }
 
+const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
+
+function registration(shell: Shell): string {
+  const { modules } = shell.linked.android;
+  const body =
+    modules.length === 0
+      ? ""
+      : `\n    SvelteNativeView.register(${modules.map((name) => `{ ${name}() }`).join(", ")})`;
+  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.SvelteNativeView\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+}
+
+function overlay(shell: Shell): string {
+  const permissions = shell.linked.android.permissions
+    .map((name) => `  <uses-permission android:name="${escapeXml(name)}" />\n`)
+    .join("");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n${permissions}  <application android:name="${APPLICATION}" />\n</manifest>\n`;
+}
+
 function appBuild(shell: Shell, android: Host): string {
   const isDev = shell.stamp != null;
+  const { linked } = shell;
   const dependency =
     android.checkout == null
       ? `dev.sveltenative:sveltenative:${android.version}`
       : "dev.sveltenative:sveltenative";
   const devapp = path.join(android.directory, "devapp", "src", "main");
-  const sources = isDev
-    ? `\n  sourceSets.getByName("main") {\n    manifest.srcFile(${JSON.stringify(path.join(devapp, "AndroidManifest.xml"))})\n    kotlin.srcDir(${JSON.stringify(path.join(devapp, "kotlin"))})\n    res.srcDir(${JSON.stringify(path.join(devapp, "res"))})\n  }\n`
+  const kotlin = [
+    ...(isDev ? [path.join(devapp, "kotlin")] : []),
+    "src/generated/kotlin",
+    ...linked.android.sources,
+  ]
+    .map((directory) => `\n    kotlin.srcDir(${JSON.stringify(directory)})`)
+    .join("");
+  const devSources = isDev
+    ? `\n    manifest.srcFile(${JSON.stringify(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${JSON.stringify(path.join(devapp, "res"))})`
     : "";
+  const sources = `\n  sourceSets.getByName("main") {${devSources}${kotlin}\n  }\n  sourceSets.getByName("${isDev ? "debug" : "release"}") {\n    manifest.srcFile("src/generated/AndroidManifest.xml")\n  }\n`;
+  const compose = linked.android.compose
+    ? "\n  buildFeatures {\n    compose = true\n  }\n"
+    : "";
+  const dependencies = linked.android.dependencies
+    .map((item) => `\n  implementation(${JSON.stringify(item)})`)
+    .join("");
   const release = isDev
     ? ""
     : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("snKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("snKeyAlias").orNull\n        keyPassword = providers.gradleProperty("snKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n  }\n`;
-  return `plugins {\n  id("com.android.application")\n}\n\nval keystore = providers.gradleProperty("snKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})\n}\n`;
+  return `plugins {\n  id("com.android.application")${linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose")' : ""}\n}\n\nval keystore = providers.gradleProperty("snKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
 function manifest(shell: Shell): string {
@@ -85,7 +118,10 @@ function generate(shell: Shell, android: Host, project: string): void {
     .join("\n");
   const files: Record<string, string> = {
     "settings.gradle.kts": settings(shell, android),
-    "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version "2.5.0" apply false\n}\n`,
+    "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version "2.5.0" apply false${shell.linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false' : ""}\n}\n`,
+    "app/src/generated/AndroidManifest.xml": overlay(shell),
+    "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
+      registration(shell),
     "gradle.properties": properties,
     "gradle/gradle-daemon-jvm.properties": readFileSync(
       path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),

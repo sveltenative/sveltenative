@@ -91,22 +91,57 @@ function catalog(shell: Shell, project: string): void {
   );
 }
 
+function registration(shell: Shell): string {
+  const { modules } = shell.linked.ios;
+  const body =
+    modules.length === 0
+      ? ""
+      : `\n  SvelteNativeView.register(${modules.map((name) => `${name}.self`).join(", ")})\n`;
+  return `import SvelteNative\n\n@MainActor\nfunc registerAppModules() {${body}}\n`;
+}
+
+function packageName(url: string): string {
+  return path.basename(url).replace(/\.git$/, "");
+}
+
 function generate(shell: Shell, ios: Host, project: string): void {
   const isDev = shell.stamp != null;
+  const { linked } = shell;
   catalog(shell, project);
+  const modules = path.join(project, "Generated", "Modules.swift");
+  write(modules, registration(shell));
+  const packages = Object.fromEntries(
+    linked.ios.packages.map((item) => [
+      packageName(item.url),
+      {
+        url: item.url,
+        ...(item.exact == null
+          ? { from: item.version ?? "1.0.0" }
+          : { exactVersion: item.exact }),
+      },
+    ]),
+  );
+  const products = linked.ios.packages.flatMap((item) =>
+    item.products.map((product) => ({
+      package: packageName(item.url),
+      product,
+    })),
+  );
   const spec = {
     name: shell.product,
     options: {
       bundleIdPrefix: shell.id.split(".").slice(0, -1).join("."),
       deploymentTarget: { iOS: "26.0" },
     },
-    packages: { SvelteNative: { path: ios.directory } },
+    packages: { SvelteNative: { path: ios.directory }, ...packages },
     targets: {
       [shell.product]: {
         type: "application",
         platform: "iOS",
         sources: [
           "Assets.xcassets",
+          modules,
+          ...linked.ios.sources,
           ...(isDev
             ? [path.join(ios.directory, "DevApp", "App")]
             : [
@@ -114,7 +149,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
                 { path: "app", type: "folder", buildPhase: "resources" },
               ]),
         ],
-        dependencies: [{ package: "SvelteNative" }],
+        dependencies: [{ package: "SvelteNative" }, ...products],
         info: {
           path: path.join(project, "Generated", "Info.plist"),
           properties: {
@@ -133,6 +168,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
               "UIInterfaceOrientationLandscapeLeft",
               "UIInterfaceOrientationLandscapeRight",
             ],
+            ...linked.ios.info,
             ...(shell.origin != null && { SNOrigin: shell.origin }),
             ...(shell.stamp != null && { SNSourceStamp: shell.stamp }),
             ...(shell.driver && { SNDriver: true }),
@@ -196,7 +232,7 @@ export async function buildIos(
   stage(app.bundle, path.join(project, "app"));
   write(
     path.join(project, "Sources", "main.swift"),
-    "import SvelteNative\nimport UIKit\n\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(SvelteNativeAppDelegate.self))\n",
+    "import SvelteNative\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(SvelteNativeAppDelegate.self))\n",
   );
   generate(app, ios, project);
   const out = path.join(app.root, "dist", "ios");

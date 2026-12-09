@@ -14,13 +14,14 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import type { Shell } from "./build.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
 import { build, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
-import { host } from "./hosts.ts";
+import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
-import { rebuildCommand, sourceStamp } from "./stamp.ts";
+import { rebuildCommand } from "./stamp.ts";
 import { verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -35,7 +36,6 @@ type Tree = {
 };
 
 const STATE = path.join(".sveltenative", "dev.json");
-const DEV_APP = "dev.sveltenative.devapp";
 const run = promisify(execFile);
 
 function print(text: string): void {
@@ -148,18 +148,23 @@ async function output(command: string, args: Array<string>): Promise<string> {
 
 async function ensureDevApp(
   platform: NativePlatform,
+  shell: Shell,
   device: string,
   installed: string,
   install: (app: string) => Promise<unknown>,
 ): Promise<void> {
-  const expected = sourceStamp(platform);
-  if (installed === expected) return;
-  if (host(platform).checkout != null)
+  if (installed === shell.stamp) return;
+  const { checkout } = host(platform);
+  if (checkout != null) {
+    const app =
+      shell.linked[platform].modules.length > 0
+        ? path.relative(checkout, shell.root)
+        : undefined;
     throw new Error(
-      `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core or host sources"}; rebuild it with \`${rebuildCommand(platform, device)}\``,
+      `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core, host, or app native sources"}; rebuild it with \`${rebuildCommand(platform, device, app)}\``,
     );
+  }
   print(`Building the dev app for ${device}`);
-  const shell = devShell(process.cwd(), expected);
   await install(
     platform === "ios"
       ? await buildIosDevApp(shell)
@@ -167,12 +172,12 @@ async function ensureDevApp(
   );
 }
 
-async function iosStamp(udid: string): Promise<string> {
+async function iosStamp(udid: string, id: string): Promise<string> {
   const container = await output("xcrun", [
     "simctl",
     "get_app_container",
     udid,
-    DEV_APP,
+    id,
     "app",
   ]);
   if (container === "") return "";
@@ -184,14 +189,14 @@ async function iosStamp(udid: string): Promise<string> {
   ]);
 }
 
-async function androidStamp(serial: string): Promise<string> {
+async function androidStamp(serial: string, id: string): Promise<string> {
   const dump = await output("adb", [
     "-s",
     serial,
     "shell",
     "dumpsys",
     "package",
-    DEV_APP,
+    id,
   ]);
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
 }
@@ -204,10 +209,12 @@ async function launchIos(url: string, device?: string): Promise<void> {
     udid,
     "SIMULATOR_DEVICE_NAME",
   ]);
+  const shell = devShell(process.cwd(), "ios");
   await ensureDevApp(
     "ios",
+    shell,
     name === "" ? udid : name,
-    await iosStamp(udid),
+    await iosStamp(udid, shell.id),
     async (app) => run("xcrun", ["simctl", "install", udid, app]),
   );
   await run("xcrun", [
@@ -215,7 +222,7 @@ async function launchIos(url: string, device?: string): Promise<void> {
     "launch",
     "--terminate-running-process",
     udid,
-    DEV_APP,
+    shell.id,
     "-SNServer",
     url,
   ]);
@@ -226,10 +233,12 @@ async function launchAndroid(url: string, device?: string): Promise<void> {
   const serial = await emulator(device);
   const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
   const [avd] = avds.split(/\r?\n/, 1);
+  const shell = devShell(process.cwd(), "android");
   await ensureDevApp(
     "android",
+    shell,
     avd == null || avd === "" ? serial : avd,
-    await androidStamp(serial),
+    await androidStamp(serial, shell.id),
     async (app) => run("adb", ["-s", serial, "install", "-r", app]),
   );
   await run("adb", ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
@@ -241,7 +250,7 @@ async function launchAndroid(url: string, device?: string): Promise<void> {
     "start",
     "-S",
     "-n",
-    `${DEV_APP}/.DevActivity`,
+    `${shell.id}/${DEV_APP}.DevActivity`,
     "--es",
     "server",
     url,
