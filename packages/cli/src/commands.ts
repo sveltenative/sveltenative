@@ -1,6 +1,13 @@
 import { OPERATIONS } from "@sveltenative/core/dev";
+import {
+  FLAGS as CREATE_FLAGS,
+  OPTIONS as CREATE_OPTIONS,
+} from "create-sveltenative";
 
 export const OPTIONS = {
+  ...CREATE_OPTIONS,
+  simulator: { type: "boolean", default: false },
+  team: { type: "string" },
   headless: { type: "boolean", default: false },
   web: { type: "boolean", default: false },
   ios: { type: "boolean", default: false },
@@ -15,6 +22,13 @@ export const OPTIONS = {
 type Flag = keyof typeof OPTIONS;
 
 export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
+  ...CREATE_FLAGS,
+  simulator: { summary: "Builds for the iOS simulator instead of a device." },
+  team: {
+    value: "<id>",
+    summary:
+      "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.",
+  },
   headless: {
     summary:
       "Connects the headless host, which runs the app in Node with the Rust core.",
@@ -65,6 +79,18 @@ export const COMMANDS: Record<
     flags: ["on", "out", "port"],
     summary:
       "Runs one driver operation on a connected device and prints the result.",
+  },
+  build: {
+    args: "<ios|android>",
+    flags: ["simulator", "team"],
+    summary:
+      "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
+  },
+  create: {
+    args: "<directory>",
+    flags: ["kit", "tailwind", "ui"],
+    summary:
+      "Creates a new app in the directory, which must be empty or missing. `pnpm create sveltenative` runs the same command.",
   },
   verify: {
     args: "",

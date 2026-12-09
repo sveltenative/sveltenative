@@ -351,6 +351,7 @@ function perf(): unknown {
     longestMilliseconds: longest,
     words,
     recent: flushes.slice(-10),
+    core: host().stats?.() ?? null,
   };
 }
 

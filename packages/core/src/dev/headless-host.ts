@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
-import type { Host, HostEnv, HostStorage } from "#host";
+import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
 import { imageSize } from "#image-size";
@@ -37,6 +38,8 @@ type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  frame: () => number;
+  stats: () => CoreStats;
 };
 
 const native = createRequire(import.meta.url)(
@@ -113,7 +116,9 @@ function hermesGlobals(
 
 export class HeadlessHost {
   private readonly url: string;
+  private readonly script: string | null;
   private page: string | null = null;
+  private context: vm.Context | null = null;
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
@@ -121,6 +126,7 @@ export class HeadlessHost {
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
   private ticker: ReturnType<typeof setInterval> | null = null;
+  private generation = 0;
 
   latency = 0;
 
@@ -129,10 +135,16 @@ export class HeadlessHost {
     {
       name = "headless",
       storage = ":memory:",
+      script = null,
       ...env
-    }: HostEnv & { name?: string; storage?: string } = {},
+    }: HostEnv & {
+      name?: string;
+      storage?: string;
+      script?: string | null;
+    } = {},
   ) {
     this.url = url;
+    this.script = script;
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
@@ -149,9 +161,7 @@ export class HeadlessHost {
     }, FRAME);
   }
 
-  async start(): Promise<void> {
-    const core = new native.Core();
-    core.setViewport(this.env);
+  private async connect(): Promise<string> {
     const response = await fetch(new URL(CLIENT_PATH, this.url));
     if (!response.ok)
       throw new Error(`the dev client failed: ${response.status}`);
@@ -168,6 +178,32 @@ export class HeadlessHost {
         { once: true },
       );
     });
+    return source;
+  }
+
+  private async restart(): Promise<void> {
+    this.close();
+    const generation = this.generation;
+    try {
+      await this.start();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
+  }
+
+  async start(): Promise<void> {
+    const generation = this.generation;
+    const core = new native.Core();
+    core.setViewport(this.env);
+    const source =
+      this.script == null
+        ? await this.connect()
+        : readFileSync(this.script, "utf8");
+    const socket = this.socket;
+    if (generation !== this.generation) {
+      socket?.close();
+      return;
+    }
     const requests = new Map<number, AbortController>();
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
@@ -227,6 +263,10 @@ export class HeadlessHost {
         return result;
       },
       fonts: () => core.fonts(),
+      stats: () => {
+        core.frame();
+        return core.stats();
+      },
       loadFont: (index) => {
         void loadFontFace(core, index, this.page ?? this.url).then(() => {
           host.fontsChanged?.();
@@ -325,15 +365,14 @@ export class HeadlessHost {
         if (this.env.width !== width || this.env.height !== height)
           host.resized?.();
       },
-      send: (text) => socket.send(text),
+      send: (text) => socket?.send(text),
       reload: (url) => {
         this.page = url ?? this.page;
-        this.close();
-        void this.start();
+        void this.restart();
       },
     };
     natives.connect(host);
-    socket.addEventListener("message", (event: MessageEvent<string>) => {
+    socket?.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => host.receive?.(event.data), this.latency);
     });
     const globals: Record<string, unknown> = { __sveltenative: host };
@@ -352,10 +391,19 @@ export class HeadlessHost {
       report(reason);
     };
     process.on("unhandledRejection", this.onRejection);
-    vm.runInContext(source, context, { filename: "sveltenative-client.js" });
+    this.context = context;
+    vm.runInContext(source, context, {
+      filename: this.script ?? "sveltenative-client.js",
+    });
+  }
+
+  evaluate(code: string): unknown {
+    if (this.context == null) throw new Error("the host has not started");
+    return vm.runInContext(code, this.context);
   }
 
   close(): void {
+    this.generation++;
     if (this.ticker != null) clearInterval(this.ticker);
     this.ticker = null;
     this.socket?.close();

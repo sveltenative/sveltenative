@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Controller, HeadlessHost, isOp, OPS } from "@sveltenative/core/dev";
+import { create } from "create-sveltenative";
 import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import {
@@ -14,6 +15,7 @@ import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
 import type { NativePlatform } from "./stamp.ts";
+import { build } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
 import { rebuildCommand, sourceStamp } from "./stamp.ts";
 import { verify } from "./verify.ts";
@@ -327,6 +329,27 @@ async function main(): Promise<number> {
     case "drive": {
       const [op = "", ...args] = rest;
       await drive(op, args, values.on, values.out, values.port);
+      return 0;
+    }
+    case "build": {
+      const outputs = await build(rest[0], {
+        simulator: values.simulator,
+        team: values.team,
+      });
+      for (const output of outputs) print(output);
+      return 0;
+    }
+    case "create": {
+      const [directory] = rest;
+      if (directory == null)
+        throw new Error("usage: sveltenative create <directory>");
+      process.stdout.write(
+        create(directory, {
+          kit: values.kit,
+          tailwind: values.tailwind,
+          ui: values.ui,
+        }),
+      );
       return 0;
     }
     case "verify": {

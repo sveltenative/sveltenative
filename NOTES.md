@@ -45,6 +45,19 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: release builds
+
+- `sveltenative build ios` and `sveltenative build android` run a Vite production build of the `native` environment (minified, with a source map) and compile it to Hermes bytecode with `hermesc -O`. The compiler comes from the `hermes-compiler` npm package at the Hermes version the hosts link. The build folds its source map into the JavaScript one.
+- Every build generates the native projects into `.sveltenative/ios` (an XcodeGen spec that uses `hosts/ios` as a local Swift package) and `.sveltenative/android` (a Gradle composite build that includes `hosts/android`). Apps check in no native project and gitignore the folder. The hosts ship as source, and the Rust core builds in release with LTO and strips symbols at the final link.
+- A release app has a page origin, set with `app.origin` in the Vite plugin, that defaults to `https://localhost`. The hosts answer GET and HEAD requests to that origin from the bundled files (for `fetch`, images, and fonts) and send every other request to the network so that asset URLs stay the same as on the web.
+- A SvelteKit release app sets `app.origin` to its deployed server, and `__data.json`, form actions, and API routes go there over the network. The build copies prerendered `__data.json` files into the bundle so that prerendered routes load offline. The client router runs in the app as it does on the web: a navigation fetches route data from the origin, and a full-page navigation reruns the bundled bytecode at the new URL.
+- The hosts load the bytecode without copying it. iOS maps `main.hbc` into memory, and Android stores it uncompressed and hands the asset's buffer to Hermes when it is 8-byte aligned. A release app opens no dev socket and loads no driver.
+- On iOS the build makes an unsigned `.app` for the simulator or a device. With `--team` it archives and exports an `.ipa`. On Android it makes a release `.apk` and `.aab` for arm64-v8a and x86_64, shrunk with R8. The app is signed with the key named in the `snKeystore` Gradle properties, or with the debug key by default, as in the React Native template.
+- `pnpm create sveltenative <dir>` scaffolds a plain Svelte app or a SvelteKit app (`--kit`), with Tailwind (`--tailwind`) and `@sveltenative/ui` (`--ui`) as options. TypeScript is always on. The app links the local packages inside a repo checkout and uses the published versions elsewhere.
+- `pnpm size` builds an app for both platforms (apps/feed by default) and reports the bundle, bytecode, and app sizes. For apps/feed, `main.js` is 1.96 MB (0.54 MB gzipped) and `main.hbc` is 2.23 MB. The iOS device app is 12.3 MB (4.5 MB zipped), and the APK is 19.7 MB (12.1 MB with arm64-v8a alone). The R8 keep rules for Hermes's Intl classes account for 1 MB of it.
+- Cold start to the first frame with content, as the median of 7 runs: 297 ms on the iOS simulator against 994 ms for the dev app, and 228 ms on the Android emulator against 2,409 ms for the dev app.
+- Prior art checked: Expo's continuous native generation, Tauri's generated XcodeGen project, Capacitor's `capacitor://localhost` and `https://localhost` origins, Workbox precaching, and React Native's template and its `hermesc` flags.
+
 ### 2026-12-09: Tier 2 overlays
 
 - An element with `data-sn-surface` (`fit` or `fill`) is a separate layout root. It leaves the main flow and lays out at the width the host sets with `sn_core_set_surface`, with its own safe-area insets and a height that matches its content. Hit testing stays inside each surface. Because the native container draws the chrome, a UA rule drops position, inset, margin, max sizes, transforms, borders, radius, and shadow from a surface root. The host fills the container with the root's background color. Prior art checked: RN Modal and react-native-screens (a separate native root per modal) and Flutter's `Overlay`.
@@ -111,7 +124,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - All devices share one module graph, which Vite assumes belongs to a single client: once one device fetches an edited module, Vite tells every other device that its old copy is still current. So the hub answers Vite's `cached` and `invalidate` flags for each device by comparing the code it serves with the code that device last received.
 - Hermes V1 cannot parse dynamic `import()`. The dev client build replaces each import expression with a function that rejects, because the code paths that use it (external modules and lazy chunks) never run on a device.
 - Driver operations run inside the app: `tree`, `a11y`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. Because a tap goes through the host's own touch path (hit test, press state, release, and click), neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
-- The dev apps (`hosts/ios/DevApp` and `hosts/android/devapp`) load any app from a server address and are built with `pnpm run dev-app:ios` and `pnpm run dev-app:android`. `sveltenative dev --ios` and `--android` launch them against the running server. Release builds (with native projects generated at build time) come later; until then, the counter has no native project of its own.
+- The dev apps (`hosts/ios/DevApp` and `hosts/android/devapp`) load any app from a server address and are built with `pnpm run dev-app:ios` and `pnpm run dev-app:android`. `sveltenative dev --ios` and `--android` launch them against the running server.
 - `sveltenative verify` checks each device in light and dark mode, at the largest text size, and, where the viewport can change, at tablet width. Each pass saves a screenshot and reports controls with an empty name in the accessibility tree, elements that overflow the viewport, and errors logged during the run.
 - Prior art checked: Expo Go and the Expo dev client (a prebuilt app that loads bundles from a dev server), Vite's Environment API and module runner, and Exact's driver operations and seekable clock.
 
@@ -159,7 +172,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
-- The core does not cache text measurements, so every relayout measures each text leaf again.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
@@ -170,7 +182,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
-- Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
@@ -194,7 +205,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
-- After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
+- In a release build, resizing the feed app with 1,000 posts costs about 28 ms of core time, while Chromium lays out the same tree in 7.4 ms. Taffy and line breaking take about 10 ms of that; the rest goes to the host frame diff and the accessibility bounds, both of which revisit every node that moved.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
@@ -219,6 +230,15 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `scrollY` and `scrollTop` keep their old value after `scrollTo()` until the host reports the scroll, while Chromium updates them synchronously.
 - On a page whose content is taller than the viewport, `document.documentElement.scrollHeight` returns the viewport height, while Chromium returns the content height.
 - The DOM facade has no `document.scrollingElement`.
+- Hermes has no `Intl.Locale`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.DisplayNames`, or `Intl.Segmenter`, so a library that constructs one of them throws on native. React Native apps load the @formatjs polyfills for these.
+- The hosts and the core's Node binding are not published. In a repo checkout, `sveltenative build` finds `hosts/`, and the Vite plugin needs a built `crates/node`.
+- The packages ship TypeScript sources, which Node does not strip under `node_modules`, so they need a build step before they are published.
+- In an app scaffolded inside a repo checkout, `svelte-check` reports type errors in the linked `@sveltenative/core` sources of a SvelteKit app, because the app and the repo resolve separate copies of Vite.
+- A release app has no flag that turns on the driver.
+- Release apps have no icon or launch screen.
+- The `.ipa` export with `--team` is untested.
+- The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
+- A full-page navigation in a release app is untested on a device.
 - When a FormatJS polyfill replaces an `Intl` API on native, the default locale becomes the first locale that has data, while Chromium uses the device's language.
 - Native has no `Intl.DurationFormat`.
 - After Vite finds new dependencies mid-session and reloads, a native app reconnects and then stops after fetching `/_app/env.js`, until the dev server restarts.

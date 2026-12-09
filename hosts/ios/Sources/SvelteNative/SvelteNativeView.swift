@@ -16,6 +16,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
+  let files: URL?
   public private(set) var url: URL?
 
   private let textEngine = TextEngine()
@@ -38,6 +39,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
+  private var isDrawn = false
   private var reported: Dictionary<UInt32, CGPoint> = [:]
   private var env: SnEnv?
   private var fontScale: Float?
@@ -50,14 +52,19 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
 
-  public init(origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil) {
+  public init(
+    origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
+  ) {
     storage = Storage(origin: origin)
     self.baseURL = baseURL
     self.url = url ?? baseURL
+    self.files = files
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    fonts.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url in self?.bundled(url) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -122,6 +129,17 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "", delegate: self)
     transport.engine = engine
     return engine
+  }
+
+  func bundled(_ url: URL) -> URL? {
+    guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    let file = files.appending(path: String(url.path.drop { $0 == "/" }))
+    var isDirectory: ObjCBool = false
+    guard file.standardized.path.hasPrefix(files.standardized.path),
+      FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory), !isDirectory.boolValue
+    else { return nil }
+    return file
   }
 
   public func load(_ script: Data, sourceURL: String) {
@@ -517,6 +535,20 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineDidApply() {
     render()
+    if !isDrawn, renderer.entries.count > 3 {
+      isDrawn = true
+      DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
+    }
+  }
+
+  private static func sinceLaunch() -> Int {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return -1 }
+    let start = info.kp_proc.p_un.__p_starttime
+    let started = Double(start.tv_sec) * 1000 + Double(start.tv_usec) / 1000
+    return Int((Date().timeIntervalSince1970 * 1000 - started).rounded())
   }
 
   public func engineLayout() -> Data {

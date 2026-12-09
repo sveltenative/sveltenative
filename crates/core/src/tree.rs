@@ -247,6 +247,7 @@ pub struct Tree {
     nodes: Vec<Option<Node>>,
     pseudo: Vec<Option<Node>>,
     vacant: Vec<NodeId>,
+    retired: Vec<NodeId>,
 }
 
 impl Default for Tree {
@@ -261,6 +262,7 @@ impl Tree {
             nodes: Vec::new(),
             pseudo: Vec::new(),
             vacant: Vec::new(),
+            retired: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -305,6 +307,10 @@ impl Tree {
         } else {
             &mut self.nodes[id as usize]
         }
+    }
+
+    pub fn recycle(&mut self) {
+        self.vacant.append(&mut self.retired);
     }
 
     pub fn create_pseudo(&mut self, kind: Kind) -> NodeId {
@@ -481,7 +487,7 @@ impl Tree {
             stack.extend(self.children(current));
             *self.slot(current) = None;
             if is_pseudo(current) {
-                self.vacant.push(current);
+                self.retired.push(current);
             }
         }
     }

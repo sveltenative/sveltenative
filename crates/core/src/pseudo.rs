@@ -239,7 +239,9 @@ impl Core {
                 (None, None) => {}
                 (Some(node), None) => {
                     self.a11y.detach(&self.tree, node);
+                    self.layout.forget(self.subtree(node));
                     self.tree.destroy(node);
+                    self.layout.restructure();
                     self.pseudo_changed(id);
                 }
                 (existing, Some(style)) => {
@@ -253,11 +255,11 @@ impl Core {
                     }
                     let is_changed = self.styles[node].as_ref() != Some(&style);
                     if is_changed {
-                        if let Some(previous) = &self.styles[node]
-                            && !crate::layout::affects_layout(previous, &style)
+                        self.changes.styles.push(node);
+                        if self.styles[node]
+                            .as_ref()
+                            .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
                         {
-                            self.changes.styles.push(node);
-                        } else {
                             self.pseudo_changed(node);
                         }
                         self.styles[node] = Some(style);
@@ -295,6 +297,7 @@ impl Core {
             Pseudo::After => None,
         };
         self.tree.insert(id, node, anchor);
+        self.layout.restructure();
         self.pseudo_changed(node);
         self.pseudo_changed(id);
         node
@@ -315,6 +318,7 @@ impl Core {
         while children.len() > texts.len() {
             let child = children.pop().expect("child");
             self.a11y.detach(&self.tree, child);
+            self.layout.forget([child]);
             self.tree.destroy(child);
             is_changed = true;
         }

@@ -86,6 +86,7 @@ final class FontLoader {
   var decode: (Data) -> Data = { $0 }
   var onLoad: () -> Void = {}
   var onStatus: (WebFace) -> Void = { _ in }
+  var local: (URL) -> URL? = { _ in nil }
   private let base: URL?
   private var isScheduled = false
 
@@ -116,11 +117,13 @@ final class FontLoader {
       }
       return
     }
-    guard supportedFormats.contains(source.format), let url = URL(string: source.url, relativeTo: base)?.absoluteURL
+    guard supportedFormats.contains(source.format),
+      let remote = URL(string: source.url, relativeTo: base)?.absoluteURL
     else {
       attempt(face, from: index + 1)
       return
     }
+    let url = local(remote) ?? remote
     URLSession.shared.dataTask(with: url) { data, response, _ in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 200
       let body = (200..<300).contains(status) ? data : nil

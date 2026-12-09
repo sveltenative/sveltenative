@@ -13,6 +13,9 @@ export function sourceStamp(platform: NativePlatform): string | null {
     "crates/core",
     `hosts/${platform}`,
     `scripts/build-dev-${platform}.ts`,
+    platform === "ios"
+      ? "scripts/ios-frameworks.ts"
+      : "scripts/build-android-core.ts",
   ];
   let files: Array<string>;
   try {

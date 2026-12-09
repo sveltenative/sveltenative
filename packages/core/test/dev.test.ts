@@ -16,6 +16,8 @@ type Tree = {
 const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
 const app = `${root}/App.svelte`;
 const source = readFileSync(app, "utf8");
+const main = `${root}/main.ts`;
+const mainSource = readFileSync(main, "utf8");
 const label = `${root}/label.ts`;
 const labelSource = readFileSync(label, "utf8");
 
@@ -79,6 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   writeFileSync(app, source);
   writeFileSync(label, labelSource);
+  writeFileSync(main, mainSource);
   device.close();
   second.close();
   controller.close();
@@ -129,8 +132,12 @@ it("hot-swaps an edited component on every device", async () => {
   expect(await drive("styles", ["h1", "font-size"], "second")).toEqual({
     "font-size": "20px",
   });
-  const perf = (await drive("perf")) as { flushes: number };
+  const perf = (await drive("perf")) as {
+    flushes: number;
+    core: { restyled: number } | null;
+  };
   expect(perf.flushes).toBeGreaterThan(0);
+  expect(perf.core?.restyled).toBeTypeOf("number");
 });
 
 it("re-evaluates the accepting module when a dependency changes", async () => {
@@ -150,6 +157,29 @@ it("navigates through location with the goto, back, and url ops", async () => {
     const { url: current } = (await drive("url")) as { url: string };
     return current === target && (await text(".count")) === "0";
   });
+});
+
+it("keeps the URL when a full reload restarts the app", async () => {
+  const devices = ["headless", "second"];
+  for (const target of devices)
+    await drive(
+      "eval",
+      [
+        'history.pushState(null, "", "/pushed"), globalThis.beforeReload = true',
+      ],
+      target,
+    );
+  writeFileSync(main, `${mainSource}export {};\n`);
+  for (const target of devices) {
+    await until(
+      async () =>
+        (await drive("eval", ["globalThis.beforeReload"], target)) == null,
+    );
+    await until(async () => (await text(".count", target)) === "0");
+    expect(await drive("url", [], target)).toEqual({
+      url: new URL("/pushed", url).href,
+    });
+  }
 });
 
 it("fails the requests of a device that disconnects", async () => {

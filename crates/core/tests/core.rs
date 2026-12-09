@@ -230,14 +230,24 @@ fn incremental_updates_match_a_full_update() {
         ".a ~ .d { width: 50px } li:nth-child(2n) { height: 12px } div:nth-last-child(3n) { padding-top: 2px }",
         ".b + .d .c { margin-right: 6px } li:first-child .c { width: 9px }",
     ];
-    for seed in [0x2545_f491, 0x9e37_79b9, 0x85eb_ca6b] {
+    let mut patched = 0;
+    let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);
+    for seed in seeds.chain([
+        0x2545_f491,
+        0x9e37_79b9,
+        0x85eb_ca6b,
+        0xc2b2_ae35,
+        0x27d4_eb2f,
+        0x1656_67b1,
+    ]) {
         for sheet in sheets {
-            incremental_round_trip(seed, sheet);
+            patched += incremental_round_trip(seed, sheet);
         }
     }
+    assert!(patched > 1200, "only {patched} layouts were patched");
 }
 
-fn incremental_round_trip(seed: u32, extra: &str) {
+fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
     let css = "
         :root { --gap: 4px; font-size: 16px }
         .a { color: red; padding: var(--gap) }
@@ -280,16 +290,19 @@ fn incremental_round_trip(seed: u32, extra: &str) {
     let mut batches = vec![(setup.words.clone(), setup.strings.clone(), None)];
     incremental.apply(&setup.words, &setup.strings).unwrap();
     let mut next = setup.next;
-    for round in 0..200 {
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut patched = 0;
+    for round in 0..120 {
         let live: Vec<u32> = (BODY..next)
             .filter(|&id| incremental.tree().is_attached(id) && incremental.tag(id).is_some())
             .collect();
         let mut batch = Builder::new();
         batch.next = next;
         let mut removed = Vec::new();
+        let quiet = round % 2 == 1;
         for _ in 0..1 + random(4) {
             let target = live[random(live.len())];
-            match random(10) {
+            match if quiet { 5 + random(5) } else { random(10) } {
                 0..=3 => {
                     let class = classes[random(classes.len())];
                     let tag = tags[random(tags.len())];
@@ -314,6 +327,22 @@ fn incremental_round_trip(seed: u32, extra: &str) {
                 4 if target != BODY => {
                     batch.words.extend([op::REMOVE, target]);
                     removed.push(target);
+                }
+                5 if quiet || random(2) == 0 => {
+                    let texts: Vec<u32> = incremental
+                        .tree()
+                        .children(target)
+                        .filter(|&child| {
+                            matches!(
+                                incremental.tree().node(child).kind,
+                                sveltenative_core::tree::Kind::Text(_)
+                            )
+                        })
+                        .collect();
+                    if let Some(&text) = texts.first() {
+                        let value = batch.string(["hi", "hello there", "", "x"][random(4)]);
+                        batch.words.extend([op::SET_TEXT, text, value]);
+                    }
                 }
                 5 => {
                     batch.text(
@@ -341,6 +370,12 @@ fn incremental_round_trip(seed: u32, extra: &str) {
             incremental.press(target);
         }
         incremental.update();
+        frames.collect(&mut incremental);
+        incremental.accessibility_changes();
+        let stats = incremental.take_stats();
+        if stats.laid_out > 0 && stats.full == 0 {
+            patched += 1;
+        }
         batches.push((batch.words, batch.strings, press));
         let mut full = setup.core();
         for (words, strings, press) in &batches {
@@ -385,7 +420,27 @@ fn incremental_round_trip(seed: u32, extra: &str) {
                 "round {round}, node {id}"
             );
         }
+        let mut fresh = sveltenative_core::ffi::Frames::default();
+        fresh.collect(&mut incremental);
+        assert_eq!(frames.known(), fresh.known(), "round {round} host views");
+        let geometry = |core: &mut Core| {
+            (0..next)
+                .filter_map(|id| {
+                    let node = core.accessibility().node(id)?;
+                    Some((id, node.bounds(), node.transform().copied()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let updated = geometry(&mut incremental);
+        incremental.rebuild_accessibility();
+        let rebuilt = geometry(&mut incremental);
+        for entry in &updated {
+            if let Some(other) = rebuilt.iter().find(|other| other.0 == entry.0) {
+                assert_eq!(entry, other, "round {round} accessibility bounds");
+            }
+        }
     }
+    patched
 }
 
 #[test]
