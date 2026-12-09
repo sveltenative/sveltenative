@@ -14,6 +14,7 @@
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
+    "size": "node scripts/heavy.ts node scripts/size.ts",
     "test": "node scripts/heavy.ts sh -c \"pnpm run build:node && vitest run\"",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
