@@ -11,18 +11,22 @@
   </p>
   <button onclick={() => count++}>Count: {count}</button>
   <AlertDialog.Root>
-    <AlertDialog.Trigger>Reset</AlertDialog.Trigger>
+    <AlertDialog.Trigger class="button secondary">Reset</AlertDialog.Trigger>
     <AlertDialog.Portal>
-      <AlertDialog.Overlay />
-      <AlertDialog.Content>
-        <AlertDialog.Title>Reset the count?</AlertDialog.Title>
+      <AlertDialog.Overlay class="overlay" />
+      <AlertDialog.Content class="dialog">
+        <AlertDialog.Title class="title">Reset the count?</AlertDialog.Title>
         <AlertDialog.Description
           >The count goes back to zero.</AlertDialog.Description
         >
-        <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-        <AlertDialog.Action onclick={() => (count = 0)}
-          >Reset</AlertDialog.Action
-        >
+        <div class="actions">
+          <AlertDialog.Cancel class="button secondary"
+            >Cancel</AlertDialog.Cancel
+          >
+          <AlertDialog.Action class="button" onclick={() => (count = 0)}
+            >Reset</AlertDialog.Action
+          >
+        </div>
       </AlertDialog.Content>
     </AlertDialog.Portal>
   </AlertDialog.Root>
@@ -44,12 +48,52 @@
     font-weight: 700;
   }
 
-  button {
+  button,
+  :global(.button) {
     padding: 12px 20px;
     border: none;
     border-radius: 12px;
     background: #ff3e00;
     color: white;
     font-size: 1rem;
+  }
+
+  :global(.button.secondary) {
+    background: #eeeeee;
+    color: #222222;
+  }
+
+  :global(.overlay) {
+    position: fixed;
+    inset: 0;
+    background: #0006;
+  }
+
+  :global(.dialog) {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: calc(100% - 48px);
+    max-width: 320px;
+    padding: 24px;
+    border-radius: 16px;
+    background: white;
+    font-family: system-ui;
+  }
+
+  :global(.title) {
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 8px;
   }
 </style>
