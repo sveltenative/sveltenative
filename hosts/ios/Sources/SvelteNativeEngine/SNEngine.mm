@@ -354,6 +354,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
     values[@"memoryBytes"] = @(footprint());
+    SnStats stats = sn_core_stats(engine->_core);
+    values[@"restyled"] = @(stats.restyled);
+    values[@"built"] = @(stats.built);
+    values[@"laidOut"] = @(stats.laid_out);
+    values[@"measured"] = @(stats.measured);
+    values[@"reused"] = @(stats.reused);
+    values[@"placed"] = @(stats.placed);
+    values[@"full"] = @(stats.full);
+    values[@"accessible"] = @(stats.accessible);
+    values[@"sent"] = @(stats.sent);
     return jsi::Value(object(rt, values));
   });
   method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
