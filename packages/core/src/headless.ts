@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
 import type { Host, HostStorage } from "./host.ts";
+import type { Point } from "./renderer.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -149,6 +150,7 @@ export class Headless {
     const host: Host = {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
+      hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
@@ -290,6 +292,14 @@ export class Headless {
     activate(element, "pointerdown");
     activate(element, "pointerup");
     activate(element, "click");
+    this.settle();
+  }
+
+  drag(element: SNElement, path: Array<Point>): void {
+    const [first, ...rest] = path;
+    activate(element, "pointerdown", first);
+    for (const point of rest) activate(element, "pointermove", point);
+    activate(element, "pointerup", rest.at(-1) ?? first);
     this.settle();
   }
 

@@ -24,11 +24,15 @@ import {
   HashChangeEvent,
   InputEvent,
   KeyboardEvent,
+  makePassiveByDefault,
   MouseEvent,
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
   SubmitEvent,
+  Touch,
+  TouchEvent,
+  TouchList,
   UIEvent,
 } from "#web/events";
 import { installAnimations } from "./animation.ts";
@@ -610,6 +614,8 @@ export function installWindow(): void {
     ["outerHeight", 1],
   ] as const)
     getter(name, () => nativeHost()?.viewport?.()[index] ?? 0);
+  for (const root of [windowTarget, document, html, document.body])
+    makePassiveByDefault(root);
   define("addEventListener", windowTarget.addEventListener.bind(windowTarget));
   define(
     "removeEventListener",
@@ -623,6 +629,9 @@ export function installWindow(): void {
     UIEvent,
     MouseEvent,
     PointerEvent,
+    Touch,
+    TouchEvent,
+    TouchList,
     KeyboardEvent,
     FocusEvent,
     InputEvent,

@@ -62,6 +62,9 @@ class SvelteNativeView @JvmOverloads constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  private var isTap = false
+  private var lastX = 0f
+  private var lastY = 0f
   private var lastFling = 0L
   private var applying = false
   private var quiet = false
@@ -390,15 +393,25 @@ class SvelteNativeView @JvmOverloads constructor(
         downX = event.x
         downY = event.y
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
+        isTap = true
+        lastX = x
+        lastY = y
         pressed = if (isFlingStop) NodeView.NONE else host.hitTest(x, y)
         if (pressed != NodeView.NONE) {
           host.press(pressed)
-          host.dispatch(pressed, "pointerdown")
+          host.dispatch(pressed, "pointerdown", x, y)
           host.sync()
         }
       }
-      MotionEvent.ACTION_MOVE ->
-        if (pressed != NodeView.NONE && hypot(event.x - downX, event.y - downY) > touchSlop) release()
+      MotionEvent.ACTION_MOVE -> {
+        if (hypot(event.x - downX, event.y - downY) > touchSlop) isTap = false
+        if (pressed != NodeView.NONE && (x != lastX || y != lastY)) {
+          lastX = x
+          lastY = y
+          host.dispatch(pressed, "pointermove", x, y)
+          host.sync()
+        }
+      }
       MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> if (pressed != NodeView.NONE) release()
     }
     super.dispatchTouchEvent(event)
@@ -406,26 +419,28 @@ class SvelteNativeView @JvmOverloads constructor(
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
+      lastX = x
+      lastY = y
       release("pointerup")
-      if (contains(target, host.hitTest(x, y))) activate(target)
+      if (isTap && contains(target, host.hitTest(x, y))) activate(target, x, y)
     }
     return true
   }
 
-  private fun activate(target: Int) {
+  private fun activate(target: Int, x: Float, y: Float) {
     val field = views[target]?.field
     if (field != null && !field.isFocused && field.isEnabled) {
       field.requestFocus()
       showKeyboard(field)
     }
-    click(target)
+    host.dispatch(target, "click", x, y)
   }
 
   private fun release(type: String = "pointercancel") {
     val target = pressed
     pressed = NodeView.NONE
     host.press(NodeView.NONE)
-    host.dispatch(target, type)
+    host.dispatch(target, type, lastX, lastY)
     host.sync()
   }
 
@@ -499,6 +514,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   private fun scrolled(box: ScrollBox) {
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     pendingScrolls.add(box)
     postFrame()

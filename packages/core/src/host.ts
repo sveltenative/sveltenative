@@ -31,7 +31,7 @@ export type Host = Backend & {
   scrollTo?: (id: number, x: number, y: number) => void;
   type?: (id: number, text: string) => void;
   scrollBy?: (id: number, dx: number, dy: number) => void;
-  dispatch?: (id: number, type: string) => boolean;
+  dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
   input?: (id: number, value: string) => string;
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
@@ -42,6 +42,7 @@ export type Host = Backend & {
   viewport?: () => Array<number>;
   resized?: () => void;
   rect?: (id: number) => Array<number> | null;
+  hitTest?: (x: number, y: number) => number | null;
   request?: (
     id: number,
     method: string,

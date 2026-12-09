@@ -41,7 +41,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
-  fun dispatch(id: Int, type: String): Boolean = handle != 0L && nativeDispatch(handle, id, type)
+  fun dispatch(id: Int, type: String, x: Float = Float.NaN, y: Float = Float.NaN): Boolean =
+    handle != 0L && nativeDispatch(handle, id, type, x, y)
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
@@ -195,7 +196,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativePress(handle: Long, id: Int)
-  private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean
+  private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
   private external fun nativeInput(handle: Long, id: Int, value: String): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean

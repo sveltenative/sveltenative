@@ -985,6 +985,11 @@ struct Host {
       if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
       return rect(rt, static_cast<uint32_t>(args[0].asNumber()));
     }));
+    bridge.setProperty(rt, "hitTest", function("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
+      uint32_t id = sn_core_hit_test(core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+      return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
+    }));
     bridge.setProperty(rt, "viewport", function("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
       out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
@@ -1273,10 +1278,13 @@ struct Host {
     return handler.asObject(rt).asFunction(rt).call(rt, std::forward<Args>(args)...);
   }
 
-  bool dispatch(uint32_t id, const std::string& type) {
+  bool dispatch(uint32_t id, const std::string& type, float x, float y) {
     bool result = false;
     enter([&] {
-      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, type));
+      jsi::Value point[] = {std::isnan(x) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(x)),
+                            std::isnan(y) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(y))};
+      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, type),
+                                    std::move(point[0]), std::move(point[1]));
       result = value.isBool() && value.getBool();
     });
     return result;
@@ -1653,11 +1661,11 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, job
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeDispatch(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                           jstring type) {
+                                                                           jstring type, jfloat x, jfloat y) {
   const char* chars = env->GetStringUTFChars(type, nullptr);
   std::string name = chars;
   env->ReleaseStringUTFChars(type, chars);
-  return from(handle)->dispatch(static_cast<uint32_t>(id), name);
+  return from(handle)->dispatch(static_cast<uint32_t>(id), name, x, y);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {
