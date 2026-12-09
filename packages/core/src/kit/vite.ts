@@ -1,0 +1,108 @@
+import type { Plugin, PluginOption } from "vite";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { nativePlugins, scoped } from "#vite";
+
+type KitConfig = Record<string, unknown> & {
+  paths?: { base?: string; assets?: string };
+  version?: { name?: string };
+  outDir?: string;
+  preprocess?: unknown;
+  compilerOptions?: Record<string, unknown>;
+};
+
+const ENTRY = "virtual:sveltenative/kit-entry";
+const RESOLVED_ENTRY = `\0${ENTRY}`;
+const DOM = fileURLToPath(new URL("../dom/index.ts", import.meta.url));
+const START = fileURLToPath(new URL("start.ts", import.meta.url));
+const GUARDS = new Set([
+  "vite-plugin-sveltekit-guard",
+  "vite-plugin-sveltekit-remote-guard",
+]);
+
+function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
+  let generated = "";
+  let isBuild = false;
+  return {
+    name: "sveltenative:kit-entry",
+    configResolved(resolved) {
+      isBuild = resolved.command === "build";
+      generated = path.resolve(
+        resolved.root,
+        config.outDir ?? ".svelte-kit",
+        "generated",
+      );
+    },
+    resolveId(id) {
+      return id === ENTRY ? RESOLVED_ENTRY : null;
+    },
+    load(id) {
+      if (id !== RESOLVED_ENTRY) return null;
+      const app = isBuild
+        ? path.join(generated, "build", "client-optimized", "app.js")
+        : path.join(generated, "dev", "client", "app.js");
+      const payload = {
+        base: config.paths?.base ?? "",
+        assets: config.paths?.assets ?? "",
+        version: config.version?.name ?? "",
+      };
+      return [
+        ...(isBuild ? [] : ['import "/@vite/client";']),
+        `import ${JSON.stringify(DOM)};`,
+        `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
+        `import { startKit } from ${JSON.stringify(START)};`,
+        `void startKit(init, start, () => import(${JSON.stringify(app)}), ${JSON.stringify(payload)});`,
+      ].join("\n");
+    },
+  };
+}
+
+function flatten(options: Array<PluginOption>): Array<Plugin> {
+  const plugins: Array<Plugin> = [];
+  for (const option of options) {
+    if (Array.isArray(option)) plugins.push(...flatten(option));
+    else if (option != null && option !== false && !(option instanceof Promise))
+      plugins.push(option);
+  }
+  return plugins;
+}
+
+export async function sveltekitNative(
+  config: KitConfig = {},
+): Promise<Array<Plugin>> {
+  const require = createRequire(path.join(process.cwd(), "package.json"));
+  const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
+  const { sveltekit } = (await import(
+    pathToFileURL(path.join(kitRoot, "src/exports/vite/index.js")).href
+  )) as { sveltekit: (config: KitConfig) => Promise<Array<PluginOption>> };
+  const plugins = flatten(await sveltekit(config));
+  const isGuard = (plugin: Plugin): boolean => GUARDS.has(plugin.name);
+  return nativePlugins({
+    entry: ENTRY,
+    web: scoped(
+      plugins.filter((plugin) => !isGuard(plugin)),
+      "web",
+    ),
+    svelteOptions: {
+      ...(config.preprocess != null && { preprocess: config.preprocess }),
+      ...(config.compilerOptions != null && {
+        compilerOptions: config.compilerOptions,
+      }),
+    },
+    kit: {
+      plugins: [
+        ...plugins.filter((plugin) => isGuard(plugin)),
+        entryPlugin(kitRoot, config),
+      ],
+      define: {
+        __SVELTEKIT_PAYLOAD__: "globalThis.__sveltenative_kit",
+        __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "false",
+        __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: "0",
+        __SVELTEKIT_HAS_SERVER_LOAD__: "true",
+        __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
+      },
+    },
+  });
+}

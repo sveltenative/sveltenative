@@ -1,15 +1,18 @@
 package dev.sveltenative
 
+import android.content.Intent
 import android.content.res.AssetManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
+internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(5)
-  private var handle = nativeCreate(measured, deviceName, baseURL)
+  private val cookies = Clients.cookies(view.context)
+  private var handle = nativeCreate(measured, deviceName, baseURL, url)
 
   fun setEnv(width: Float, height: Float, fontScale: Float, dark: Boolean, reducedMotion: Boolean, safeArea: FloatArray) =
     nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3])
@@ -37,6 +40,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
   fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
+
+  fun back(): Boolean = handle != 0L && nativeBack(handle)
+
+  fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
   fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
 
@@ -117,9 +124,20 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
     view.onSend?.invoke(text)
   }
 
-  fun reload() {
+  fun reload(url: String?) {
+    if (url != null && !view.navigate(url)) return
     val reload = view.onReload ?: return
     handler.post(reload)
+  }
+
+  fun cookie(url: String): String = cookies.header(url)
+
+  fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
+
+  fun openURL(url: String) {
+    runCatching {
+      view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
   }
 
   fun focus(id: Int) = view.focus(id)
@@ -140,7 +158,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
 
   fun storageClear() = view.storageClear()
 
-  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String): Long
+  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String): Long
   private external fun nativeSetEnv(
     handle: Long,
     width: Float,
@@ -165,6 +183,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
   private external fun nativeInput(handle: Long, id: Int, value: String): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
+  private external fun nativeBack(handle: Long): Boolean
+  private external fun nativeVisibility(handle: Long, hidden: Boolean)
   private external fun nativeSwept(handle: Long, result: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)

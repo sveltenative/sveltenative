@@ -27,5 +27,6 @@
     "scripts",
     "*.ts",
     "*.js"
-  ]
+  ],
+  "exclude": ["apps/kit", "**/node_modules"]
 }

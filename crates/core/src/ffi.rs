@@ -969,6 +969,15 @@ pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, 
 }
 
 /// # Safety
+/// `core` must be live and `query` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_media_matches(core: *mut SnCore, query: SnStr) -> bool {
+    let core = unsafe { &mut *core };
+    let query = unsafe { query.to_string() };
+    core.core.media_matches(&query)
+}
+
+/// # Safety
 /// `core` must be live. The result stays valid until the next call on `core`. Each face's
 /// `ranges` holds `range_count` pairs of inclusive code point bounds; URLs are as written.
 #[unsafe(no_mangle)]

@@ -5,26 +5,30 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import java.net.CookieManager
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
 import okhttp3.OkHttpClient
-import okhttp3.java.net.cookiejar.JavaNetCookieJar
 import okio.Path.Companion.toOkioPath
 
 object Clients {
   @Volatile private var http: OkHttpClient? = null
+  @Volatile private var cookies: Cookies? = null
   @Volatile private var images: ImageLoader? = null
 
   fun http(context: Context): OkHttpClient =
     http ?: synchronized(this) {
       http ?: OkHttpClient.Builder()
         .cache(Cache(context.applicationContext.cacheDir.resolve("sveltenative-http"), HTTP_CACHE_BYTES))
-        .cookieJar(JavaNetCookieJar(CookieManager()))
+        .cookieJar(cookies(context))
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(0, TimeUnit.MILLISECONDS)
         .build()
         .also { http = it }
+    }
+
+  internal fun cookies(context: Context): Cookies =
+    cookies ?: synchronized(this) {
+      cookies ?: Cookies(context.applicationContext.filesDir.resolve("sveltenative-cookies.json")).also { cookies = it }
     }
 
   internal fun images(context: Context): ImageLoader =

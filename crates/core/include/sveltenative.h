@@ -275,6 +275,8 @@ SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
+bool sn_core_media_matches(SnCore *core, SnStr query);
+
 SnFontFaces sn_core_font_faces(SnCore *core);
 
 void sn_core_invalidate_fonts(SnCore *core);

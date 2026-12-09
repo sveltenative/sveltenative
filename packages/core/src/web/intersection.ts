@@ -53,7 +53,7 @@ function isClipping(element: SNElement): boolean {
   const cached = state.scrollers.get(element);
   if (cached != null) return cached;
   const computed = nativeHost()?.computed;
-  const overflow = `${computed?.(element.id, "overflow-x") ?? ""} ${computed?.(element.id, "overflow-y") ?? ""}`;
+  const overflow = `${computed?.(element.nodeId, "overflow-x") ?? ""} ${computed?.(element.nodeId, "overflow-y") ?? ""}`;
   const doesClip = /hidden|scroll|auto|clip/.test(overflow);
   state.scrollers.set(element, doesClip);
   return doesClip;

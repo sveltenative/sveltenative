@@ -68,7 +68,7 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const out: Array<Measured> = [];
-  const ids = [...app.elements()].map((element) => element.id);
+  const ids = [...app.elements()].map((element) => element.nodeId);
   for (const element of app.elements()) {
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
@@ -94,8 +94,8 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
       owner == null || !SHAPES.includes(element.tag)
         ? undefined
         : app.core
-            .svg(owner.id)
-            ?.commands.find((item) => item.node === element.id);
+            .svg(owner.nodeId)
+            ?.commands.find((item) => item.node === element.nodeId);
     const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = command?.bounds ?? [];
     const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
       command?.transform ?? [];

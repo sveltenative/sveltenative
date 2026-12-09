@@ -1,0 +1,24 @@
+{
+  "name": "kit",
+  "type": "module",
+  "private": true,
+  "imports": {
+    "#lib": "./src/lib",
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "sveltenative dev",
+    "build": "vite build",
+    "preview": "node build",
+    "check": "svelte-kit sync && svelte-check --tsconfig tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "svelte": "^5.60.2"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "6.0.7",
+    "@sveltejs/kit": "3.4.0",
+    "@sveltenative/cli": "workspace:*"
+  }
+}

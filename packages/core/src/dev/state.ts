@@ -12,6 +12,7 @@ export type DevState = {
   logs: Array<Log>;
   clock: Clock;
   drive?: (op: Op, args: Array<string>) => Promise<unknown>;
+  hotContext?: (url: string) => unknown;
 };
 
 type DevGlobal = typeof globalThis & { __sveltenative_dev?: DevState };

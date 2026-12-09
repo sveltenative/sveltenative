@@ -17,7 +17,7 @@ import process from "node:process";
 const HERMES_VERSION = "260318099.0.9";
 const HERMES_URL = `https://repo1.maven.org/maven2/com/facebook/hermes/hermes-ios/${HERMES_VERSION}/hermes-ios-${HERMES_VERSION}-hermes-ios-release.tar.gz`;
 const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
-const SIMULATOR = "sn-ios";
+const SIMULATOR = process.env.SN_SIMULATOR ?? "sn-ios";
 
 const root = path.resolve(import.meta.dirname, "..");
 const frameworks = path.join(root, "hosts", "ios", "Frameworks");

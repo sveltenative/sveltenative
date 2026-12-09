@@ -1,0 +1,5 @@
+nav {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+}

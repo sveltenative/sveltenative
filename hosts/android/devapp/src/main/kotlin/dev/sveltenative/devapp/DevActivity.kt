@@ -1,10 +1,10 @@
 package dev.sveltenative.devapp
 
-import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.activity.ComponentActivity
 import dev.sveltenative.Clients
 import dev.sveltenative.SvelteNativeView
 import java.io.IOException
@@ -17,7 +17,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
-class DevActivity : Activity() {
+class DevActivity : ComponentActivity() {
   private val main = Handler(Looper.getMainLooper())
   private val http by lazy { Clients.http(this) }
   private lateinit var server: HttpUrl
@@ -61,7 +61,7 @@ class DevActivity : Activity() {
   private fun start(current: Int, source: String) {
     val previous = view
     val origin = "${server.scheme}://${server.host}:${server.port}"
-    val next = SvelteNativeView(this, origin, "$origin/")
+    val next = SvelteNativeView(this, origin, "$origin/", previous?.url ?: server.toString())
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
     previous?.destroy()

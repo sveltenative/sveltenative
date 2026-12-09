@@ -1094,6 +1094,10 @@ impl Core {
             height,
         })
     }
+
+    pub fn media_matches(&self, query: &str) -> bool {
+        style::media_matches(query, &self.env)
+    }
 }
 
 pub fn auto_direction(tree: &Tree, id: NodeId) -> Option<bool> {

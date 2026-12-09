@@ -378,6 +378,20 @@ fn incremental_round_trip(seed: u32, extra: &str) {
     }
 }
 
+#[test]
+fn recreating_an_inserted_element_keeps_the_tree_acyclic() {
+    let mut b = Builder::new();
+    let head = b.string("head");
+    let div = b.element(BODY, "div", &[("style", "height: 10px")]);
+    for _ in 0..2 {
+        b.words.extend([op::CREATE_ELEMENT, 100, head]);
+        b.words.extend([op::INSERT, 0, 100, BODY]);
+    }
+    let mut core = b.core();
+    assert_eq!(core.absolute_frame(div), frame(8.0, 8.0, 384.0, 10.0));
+    assert_eq!(core.query(0, "head").map(|ids| ids.len()), Some(1));
+}
+
 fn fragments(core: &mut Core, id: u32) -> Vec<(String, Frame)> {
     let texts: Vec<String> = core
         .fragments(id)

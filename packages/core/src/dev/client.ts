@@ -198,6 +198,12 @@ async function boot(entry: string, driver: string): Promise<void> {
     },
     new ESModulesEvaluator(),
   );
+  state.hotContext = (url) => {
+    const ensure: unknown = Reflect.get(runner, "ensureModuleHotContext");
+    return typeof ensure === "function"
+      ? (Reflect.apply(ensure, runner, [url]) as unknown)
+      : undefined;
+  };
   try {
     await runner.import(driver);
     await runner.import(entry);

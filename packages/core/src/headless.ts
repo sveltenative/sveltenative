@@ -65,6 +65,8 @@ type NativeCore = {
   hitTest: (x: number, y: number) => number | null;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  query: (scope: number, selector: string) => Array<number> | null;
+  mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
 };
 
@@ -73,7 +75,7 @@ const native = createRequire(import.meta.url)(
 ) as { Core: new () => NativeCore };
 
 function* elements(root: SNElement): Generator<SNElement> {
-  for (const child of root.children()) {
+  for (const child of root.nodes()) {
     if (!(child instanceof SNElement)) {
       continue;
     }
@@ -85,7 +87,7 @@ function* elements(root: SNElement): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.children()) {
+  for (const child of element.nodes()) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }
@@ -142,6 +144,8 @@ export class Headless {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       computed: (id, property) => this.core.computed(id, property),
+      query: (scope, selector) => this.core.query(scope, selector),
+      mediaMatches: (query) => this.core.mediaMatches(query),
       viewport: () => [this.viewport.width, this.viewport.height],
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
@@ -149,7 +153,7 @@ export class Headless {
     };
     connect(host);
     clear();
-    this.scrollTo(html.id, 0, 0);
+    this.scrollTo(html.nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
     this.settle();
   }
@@ -170,8 +174,8 @@ export class Headless {
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
       const size = this.images(src);
-      if (size == null) hostFailed(element.id);
-      else hostLoaded(element.id, size[0], size[1]);
+      if (size == null) hostFailed(element.nodeId);
+      else hostLoaded(element.nodeId, size[0], size[1]);
       hasLoaded = true;
     }
     return hasLoaded;
@@ -223,28 +227,28 @@ export class Headless {
   rect(element: SNElement): Rect {
     this.settle();
     const [x = 0, y = 0, width = 0, height = 0] =
-      this.core.rect(element.id) ?? [];
+      this.core.rect(element.nodeId) ?? [];
     return { x, y, width, height };
   }
 
   rects(element: SNElement): Array<Rect> {
     this.settle();
-    return this.fragments(element.id);
+    return this.fragments(element.nodeId);
   }
 
   textRects(element: SNElement): Array<Rect> {
     this.settle();
     const out: Array<Rect> = [];
-    for (const child of element.children()) {
+    for (const child of element.childNodes) {
       if (child instanceof SNElement || child.kind !== "text") continue;
-      out.push(...this.fragments(child.id));
+      out.push(...this.fragments(child.nodeId));
     }
     return out;
   }
 
   style(element: SNElement, property: string): string | null {
     this.settle();
-    return this.core.computed(element.id, property);
+    return this.core.computed(element.nodeId, property);
   }
 
   click(element: SNElement): void {
@@ -263,7 +267,7 @@ export class Headless {
   }
 
   press(element: SNElement, key: string): boolean {
-    const isDefault = shouldInsertKey(element.id, key);
+    const isDefault = shouldInsertKey(element.nodeId, key);
     this.settle();
     return isDefault;
   }
@@ -275,7 +279,7 @@ export class Headless {
 
   scroll(element: SNElement, x: number, y: number): void {
     this.settle();
-    this.scrollTo(element === body ? html.id : element.id, x, y);
+    this.scrollTo(element === body ? html.nodeId : element.nodeId, x, y);
     this.settle();
   }
 
@@ -287,7 +291,7 @@ export class Headless {
     y: number;
   } {
     this.settle();
-    const state = this.core.scroll(element.id) ?? [];
+    const state = this.core.scroll(element.nodeId) ?? [];
     return {
       axes: state[0] ?? 0,
       contentWidth: state[1] ?? 0,

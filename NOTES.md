@@ -96,13 +96,22 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A gradient's interpolation hint becomes a single midpoint stop.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
-- `Response.body` is always `null`, because the JS `fetch` has no `ReadableStream`.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
-- Android keeps cookies in memory only, so they are lost when the app restarts.
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - The core does not cache text measurements, so every relayout measures each text leaf again.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
+- A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
+- A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
+- `MutationObserver` is a stub that never reports a mutation.
+- Setting `innerHTML` to anything but the empty string throws.
+- Element nodes have no `cloneNode`, and `FormData` leaves out file inputs.
+- A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
+- Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
+- `avdmanager` writes `target=android-0` into a new AVD's config.
+- When the Android dev app reloads, it drops a driver reply sent in the same turn.
+- In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
+- Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
 - The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
 - The Android host ignores the focal point of a radial SVG gradient below API 31.

@@ -13,7 +13,10 @@ NS_SWIFT_UI_ACTOR
 - (void)engineTapAtX:(double)x y:(double)y NS_SWIFT_NAME(engineTap(x:y:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
-- (void)engineReload;
+- (void)engineReload:(nullable NSString *)url;
+- (NSString *)engineCookie:(NSString *)url;
+- (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
+- (void)engineOpenURL:(NSString *)url;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -43,6 +46,7 @@ NS_SWIFT_UI_ACTOR
 - (instancetype)initWithCore:(struct SnCore *)core
                         name:(NSString *)name
                      baseURL:(NSString *)baseURL
+                         url:(NSString *)url
                     delegate:(id<SNEngineDelegate>)delegate NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -51,6 +55,8 @@ NS_SWIFT_UI_ACTOR
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (void)focused:(int32_t)target;
+- (BOOL)back;
+- (void)visibility:(BOOL)hidden;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));

@@ -9,7 +9,7 @@ describe("svg", () => {
     expect(app.rect(svg)).toMatchObject({ width: 24, height: 24 });
     expect(app.style(app.byTag("path"), "stroke")).toBe("rgb(0, 0, 255)");
 
-    const before = app.core.svg(svg.id);
+    const before = app.core.svg(svg.nodeId);
     expect(before?.commands.map((command) => command.kind)).toEqual([
       "stroke",
       "stroke",
@@ -22,17 +22,17 @@ describe("svg", () => {
     });
 
     app.click(app.byTag("button"));
-    const after = app.core.svg(svg.id);
+    const after = app.core.svg(svg.nodeId);
     expect(after?.key).not.toBe(before?.key);
     expect(after?.commands[0]?.paint).toBe("rgb(255, 0, 0)");
 
     app.click(app.byText("badge"));
-    const badge = app.core.svg(svg.id);
+    const badge = app.core.svg(svg.nodeId);
     expect(badge?.commands.at(-1)).toMatchObject({
       kind: "fill",
       paint: "linear-gradient",
     });
-    expect(app.core.hitTest(20, 20)).toBe(svg.id);
+    expect(app.core.hitTest(20, 20)).toBe(svg.nodeId);
     await app.destroy();
   });
 });

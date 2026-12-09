@@ -1,9 +1,28 @@
+import type { ReadableStreamDefaultController } from "web-streams-polyfill";
+import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
 import { DOMException } from "./events.ts";
+import {
+  Blob,
+  blobBytes,
+  bytesOfView,
+  encodeMultipart,
+  FormData,
+  isBufferSource,
+  join,
+} from "./form-data.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
-type BodyInit = string | ArrayBuffer | ArrayBufferView | URLSearchParams | null;
+type BodyInit =
+  | string
+  | ArrayBuffer
+  | ArrayBufferView
+  | URLSearchParams
+  | Blob
+  | FormData
+  | ReadableStream<Uint8Array>
+  | null;
 type Transport = Pick<Host, "request" | "cancelRequest" | "baseURL">;
 
 function byCodePoint(a: string, b: string): number {
@@ -82,63 +101,101 @@ export class Headers {
 }
 
 const encoder = new TextEncoder();
+const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
 
-function bytesOf(body: BodyInit | undefined): {
-  bytes: Uint8Array | null;
+function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
+  bytes: Uint8Array<ArrayBuffer>;
   type: string | null;
 } {
-  if (body == null) return { bytes: null, type: null };
-  if (typeof body === "string")
-    return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
   if (body instanceof URLSearchParams)
     return {
       bytes: encoder.encode(body.toString()),
       type: "application/x-www-form-urlencoded;charset=UTF-8",
     };
-  if (body instanceof ArrayBuffer)
-    return { bytes: new Uint8Array(body).slice(), type: null };
-  return {
-    bytes: new Uint8Array(
-      body.buffer,
-      body.byteOffset,
-      body.byteLength,
-    ).slice(),
-    type: null,
-  };
+  if (body instanceof FormData) return encodeMultipart(body);
+  if (body instanceof Blob)
+    return {
+      bytes: new Uint8Array(blobBytes(body)),
+      type: body.type === "" ? null : body.type,
+    };
+  if (isBufferSource(body)) return { bytes: bytesOfView(body), type: null };
+  return { bytes: encoder.encode(body), type: "text/plain;charset=UTF-8" };
+}
+
+function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
+      controller.close();
+    },
+  });
+}
+
+function isBytes(value: unknown): value is Uint8Array {
+  return (
+    ArrayBuffer.isView(value) &&
+    Object.prototype.toString.call(value) === "[object Uint8Array]"
+  );
 }
 
 class Body {
-  bodyUsed = false;
-  protected source: Promise<Uint8Array | null>;
+  readonly headers: Headers;
+  protected stream: ReadableStream<Uint8Array> | null;
 
-  constructor(source: Promise<Uint8Array | null>) {
-    this.source = source;
+  constructor(stream: ReadableStream<Uint8Array> | null, headers: Headers) {
+    this.stream = stream;
+    this.headers = headers;
   }
 
-  get body(): null {
-    return null;
+  get body(): ReadableStream<Uint8Array> | null {
+    return this.stream;
   }
 
-  protected async consume(): Promise<Uint8Array> {
-    if (this.bodyUsed) throw new TypeError("Body has already been consumed.");
-    this.bodyUsed = true;
-    return (await this.source) ?? new Uint8Array(0);
+  get bodyUsed(): boolean {
+    return (
+      this.stream != null && Reflect.get(this.stream, "_disturbed") === true
+    );
+  }
+
+  protected unusable(): boolean {
+    return this.bodyUsed || this.stream?.locked === true;
+  }
+
+  protected tee(): ReadableStream<Uint8Array> | null {
+    if (this.unusable()) throw new TypeError("Body has already been used.");
+    if (this.stream == null) return null;
+    const [own, copy] = this.stream.tee();
+    this.stream = own;
+    return copy;
+  }
+
+  async bytes(): Promise<Uint8Array<ArrayBuffer>> {
+    if (this.unusable())
+      throw new TypeError("Body is unusable: Body has already been read.");
+    if (this.stream == null) return new Uint8Array(0);
+    const reader = this.stream.getReader();
+    const chunks: Array<Uint8Array> = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return join(chunks);
+      if (!isBytes(value))
+        throw new TypeError("Body stream chunks must be Uint8Array.");
+      chunks.push(value);
+    }
   }
 
   async arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = await this.consume();
-    return bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength,
-    ) as ArrayBuffer;
+    const bytes = await this.bytes();
+    return bytes.buffer;
   }
 
-  async bytes(): Promise<Uint8Array> {
-    return new Uint8Array(await this.arrayBuffer());
+  async blob(): Promise<Blob> {
+    const bytes = await this.bytes();
+    return new Blob([bytes], { type: this.headers.get("content-type") ?? "" });
   }
 
   async text(): Promise<string> {
-    return new TextDecoder().decode(await this.consume());
+    return new TextDecoder().decode(await this.bytes());
   }
 
   async json(): Promise<unknown> {
@@ -157,9 +214,11 @@ type RequestInit = {
   redirect?: string;
   referrer?: string;
   keepalive?: boolean;
+  duplex?: "half";
 };
 
 const NORMALIZED = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
+const payloads = new WeakMap<Request, Uint8Array<ArrayBuffer>>();
 
 function baseURL(): string | undefined {
   return (globalThis as { location?: { href: string } }).location?.href;
@@ -168,26 +227,39 @@ function baseURL(): string | undefined {
 export class Request extends Body {
   readonly url: string;
   readonly method: string;
-  readonly headers: Headers;
   readonly signal: AbortSignal | null;
   readonly credentials: string;
   readonly mode: string;
   readonly cache: string;
   readonly redirect: string;
-  readonly payload: Uint8Array | null;
 
   constructor(input: string | URL | Request, init: RequestInit = {}) {
     const from = input instanceof Request ? input : null;
-    const { bytes, type } = bytesOf(init.body);
-    const own = bytes ?? from?.payload ?? null;
-    super(Promise.resolve(own));
-    this.payload = own;
+    let stream: ReadableStream<Uint8Array> | null = null;
+    let payload: Uint8Array<ArrayBuffer> | null = null;
+    let type: string | null = null;
+    if (init.body instanceof ReadableStream) {
+      if (init.duplex !== "half")
+        throw new TypeError(
+          "The duplex member must be specified for a request with a streaming body.",
+        );
+      stream = init.body;
+    } else if (init.body != null) {
+      ({ bytes: payload, type } = bytesOf(init.body));
+      stream = streamOf(payload);
+    } else if (from?.stream != null) {
+      if (from.unusable())
+        throw new TypeError("Request body has already been used.");
+      stream = from.stream.pipeThrough(new TransformStream());
+      payload = payloads.get(from) ?? null;
+    }
+    super(stream, new Headers(init.headers ?? from?.headers));
+    if (payload != null) payloads.set(this, payload);
     this.url = from?.url ?? new URL(String(input), baseURL()).href;
     const method = init.method ?? from?.method ?? "GET";
     this.method = NORMALIZED.has(method.toUpperCase())
       ? method.toUpperCase()
       : method;
-    this.headers = new Headers(init.headers ?? from?.headers);
     if (type != null && !this.headers.has("content-type"))
       this.headers.set("content-type", type);
     this.signal = init.signal ?? from?.signal ?? null;
@@ -195,13 +267,25 @@ export class Request extends Body {
     this.mode = init.mode ?? from?.mode ?? "cors";
     this.cache = init.cache ?? from?.cache ?? "default";
     this.redirect = init.redirect ?? from?.redirect ?? "follow";
-    if (own != null && (this.method === "GET" || this.method === "HEAD"))
+    if (stream != null && (this.method === "GET" || this.method === "HEAD"))
       throw new TypeError("Request with GET/HEAD method cannot have body.");
   }
 
   clone(): Request {
-    if (this.bodyUsed) throw new TypeError("Request body is already used.");
-    return new Request(this);
+    const stream = this.tee();
+    const copy = new Request(this.url, {
+      method: this.method,
+      headers: this.headers,
+      signal: this.signal,
+      credentials: this.credentials,
+      mode: this.mode,
+      cache: this.cache,
+      redirect: this.redirect,
+    });
+    copy.stream = stream;
+    const payload = payloads.get(this);
+    if (payload != null) payloads.set(copy, payload);
+    return copy;
   }
 }
 
@@ -232,29 +316,27 @@ export class Response extends Body {
     });
   }
 
-  static streamed(
-    source: Promise<Uint8Array | null>,
-    init: ResponseInit,
-  ): Response {
-    const response = new this(null, init);
-    response.source = source;
-    return response;
-  }
-
   readonly status: number;
   readonly statusText: string;
-  readonly headers: Headers;
   readonly type: string;
 
   url = "";
   redirected = false;
 
   constructor(body?: BodyInit, init: ResponseInit = {}) {
-    const { bytes, type } = bytesOf(body);
-    super(Promise.resolve(bytes));
+    let stream: ReadableStream<Uint8Array> | null = null;
+    let type: string | null = null;
+    if (body instanceof ReadableStream) stream = body;
+    else if (body != null) {
+      const extracted = bytesOf(body);
+      type = extracted.type;
+      stream = streamOf(extracted.bytes);
+    }
+    super(stream, new Headers(init.headers));
     this.status = init.status ?? 200;
     this.statusText = init.statusText ?? "";
-    this.headers = new Headers(init.headers);
+    if (stream != null && NULL_BODY_STATUS.has(this.status))
+      throw new TypeError("Response with null body status cannot have body.");
     if (type != null && !this.headers.has("content-type"))
       this.headers.set("content-type", type);
     this.type = "default";
@@ -265,8 +347,7 @@ export class Response extends Body {
   }
 
   clone(): Response {
-    if (this.bodyUsed) throw new TypeError("Response body is already used.");
-    const copy = Response.streamed(this.source, this);
+    const copy = new Response(this.tee(), this);
     copy.url = this.url;
     copy.redirected = this.redirected;
     return copy;
@@ -276,55 +357,48 @@ export class Response extends Body {
 type Pending = {
   resolve: (response: Response) => void;
   reject: (error: unknown) => void;
-  chunks: Array<Uint8Array>;
-  finish: ((bytes: Uint8Array) => void) | null;
-  fail: ((error: unknown) => void) | null;
+  controller: ReadableStreamDefaultController<Uint8Array> | null;
   url: string;
 };
-
-function join(chunks: Array<Uint8Array>): Uint8Array {
-  let length = 0;
-  for (const chunk of chunks) length += chunk.byteLength;
-  const out = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-}
 
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
   const pending = new Map<number, Pending>();
+  const origin = native.baseURL == null ? null : new URL(native.baseURL).origin;
   let nextId = 0;
   native.responded = (id, status, statusText, url, headers) => {
     const entry = pending.get(id);
     if (entry == null) return;
-    const body = new Promise<Uint8Array | null>((resolve, reject) => {
-      entry.finish = resolve;
-      entry.fail = reject;
-    });
-    const response = Response.streamed(body, { status, statusText, headers });
+    const body = NULL_BODY_STATUS.has(status)
+      ? null
+      : new ReadableStream<Uint8Array>({
+          start(controller) {
+            entry.controller = controller;
+          },
+          cancel() {
+            if (pending.delete(id)) native.cancelRequest?.(id);
+          },
+        });
+    const response = new Response(body, { status, statusText, headers });
     response.url = url;
     response.redirected = url !== entry.url;
     entry.resolve(response);
   };
   native.received = (id, chunk) => {
-    pending.get(id)?.chunks.push(new Uint8Array(chunk));
+    pending.get(id)?.controller?.enqueue(new Uint8Array(chunk));
   };
   native.completed = (id, error) => {
     const entry = pending.get(id);
     if (entry == null) return;
     pending.delete(id);
     if (error == null) {
-      entry.finish?.(join(entry.chunks));
+      entry.controller?.close();
       return;
     }
     const failure = new TypeError(`Network request failed: ${error}`);
-    if (entry.fail == null) entry.reject(failure);
-    else entry.fail(failure);
+    if (entry.controller == null) entry.reject(failure);
+    else entry.controller.error(failure);
   };
   return async function fetch(
     input: string | URL | Request,
@@ -333,15 +407,24 @@ export function createFetch(
     const request = new Request(input, init);
     const { signal } = request;
     signal?.throwIfAborted();
-    const body = request.payload;
+    const body =
+      payloads.get(request) ??
+      (request.body == null ? null : await request.bytes());
+    signal?.throwIfAborted();
+    const headers = new Headers(request.headers);
+    if (
+      origin != null &&
+      request.method !== "GET" &&
+      request.method !== "HEAD" &&
+      new URL(request.url).origin === origin
+    )
+      headers.set("origin", origin);
     const id = ++nextId;
     return new Promise<Response>((resolve, reject) => {
       const entry: Pending = {
         resolve,
         reject,
-        chunks: [],
-        finish: null,
-        fail: null,
+        controller: null,
         url: request.url,
       };
       pending.set(id, entry);
@@ -354,8 +437,8 @@ export function createFetch(
           const reason =
             signal.reason ??
             new DOMException("The operation was aborted.", "AbortError");
-          if (entry.fail == null) reject(reason);
-          else entry.fail(reason);
+          if (entry.controller == null) reject(reason);
+          else entry.controller.error(reason);
         },
         { once: true },
       );
@@ -363,13 +446,13 @@ export function createFetch(
         id,
         request.method,
         request.url,
-        [...request.headers.entries()],
+        [...headers.entries()],
         body == null
           ? null
-          : (body.buffer.slice(
+          : body.buffer.slice(
               body.byteOffset,
               body.byteOffset + body.byteLength,
-            ) as ArrayBuffer),
+            ),
       );
     });
   };

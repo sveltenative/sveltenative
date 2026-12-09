@@ -261,6 +261,9 @@ struct Host {
   jmethodID prefer;
   jmethodID send;
   jmethodID reload;
+  jmethodID cookie;
+  jmethodID setCookie;
+  jmethodID openURL;
   jmethodID focus;
   jmethodID blur;
   jmethodID scrollTo;
@@ -274,6 +277,7 @@ struct Host {
   jmethodID cancelRequest;
   std::string name;
   std::string baseURL;
+  std::string url;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
@@ -865,6 +869,11 @@ struct Host {
       if (count < 2) return jsi::Value::null();
       return query(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
+    bridge.setProperty(rt, "mediaMatches", function("mediaMatches", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(false);
+      std::string text = args[0].asString(rt).utf8(rt);
+      return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}));
+    }));
     bridge.setProperty(rt, "screenshot", function("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto png = static_cast<jstring>(e->CallObjectMethod(owner, screenshot));
@@ -911,10 +920,41 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "reload", function("reload", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+    bridge.setProperty(rt, "url", jsi::String::createFromUtf8(rt, url));
+    bridge.setProperty(rt, "reload", function("reload", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
-      e->CallVoidMethod(owner, reload);
+      jstring next = count > 0 && args[0].isString() ? javaString(e, args[0].getString(rt).utf16(rt)) : nullptr;
+      call(rt, reload, next);
+      if (next != nullptr) e->DeleteLocalRef(next);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "cookie", function("cookie", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+      JNIEnv* e = env();
+      jstring target = javaString(e, args[0].asString(rt).utf16(rt));
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, cookie, target));
+      e->DeleteLocalRef(target);
       check(rt, e);
+      std::u16string out = nativeString(e, text);
+      e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
+    bridge.setProperty(rt, "setCookie", function("setCookie", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring target = javaString(e, args[0].asString(rt).utf16(rt));
+      jstring line = javaString(e, args[1].asString(rt).utf16(rt));
+      call(rt, setCookie, target, line);
+      e->DeleteLocalRef(target);
+      e->DeleteLocalRef(line);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "openURL", function("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring target = javaString(e, args[0].asString(rt).utf16(rt));
+      call(rt, openURL, target);
+      e->DeleteLocalRef(target);
       return jsi::Value::undefined();
     }));
     auto byId = [this, &function](const char* name, jmethodID* method) {
@@ -1122,6 +1162,19 @@ struct Host {
     enter([&] { callBridge("focused", static_cast<double>(id)); });
   }
 
+  bool back() {
+    bool result = false;
+    enter([&] {
+      jsi::Value value = callBridge("back");
+      result = value.isBool() && value.getBool();
+    });
+    return result;
+  }
+
+  void visibility(bool hidden) {
+    enter([&] { callBridge("visibility", hidden); });
+  }
+
   void scrolled(uint32_t id, float x, float y) {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
@@ -1200,7 +1253,7 @@ Host* from(jlong handle) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
-                                                                      jstring name, jstring baseURL) {
+                                                                      jstring name, jstring baseURL, jstring url) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
   const char* chars = env->GetStringUTFChars(name, nullptr);
@@ -1209,6 +1262,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   chars = env->GetStringUTFChars(baseURL, nullptr);
   host->baseURL = chars;
   env->ReleaseStringUTFChars(baseURL, chars);
+  chars = env->GetStringUTFChars(url, nullptr);
+  host->url = chars;
+  env->ReleaseStringUTFChars(url, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
@@ -1223,7 +1279,10 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->tap = env->GetMethodID(type, "tap", "(FF)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IF)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
-  host->reload = env->GetMethodID(type, "reload", "()V");
+  host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");
+  host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
+  host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
+  host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
@@ -1236,7 +1295,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
-      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build());
+      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
   host->install();
   return reinterpret_cast<jlong>(host);
 }
@@ -1313,6 +1372,15 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSwept(JNIEnv* env,
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFocused(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->focused(id);
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
+  return from(handle)->back();
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
+                                                                         jboolean hidden) {
+  from(handle)->visibility(hidden);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,

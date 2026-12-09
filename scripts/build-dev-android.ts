@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
-const EMULATOR = "sn-android";
+const EMULATOR = process.env.SN_EMULATOR ?? "sn-android";
 
 const root = path.resolve(import.meta.dirname, "..");
 const project = path.join(root, "hosts", "android");

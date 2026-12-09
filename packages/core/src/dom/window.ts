@@ -1,0 +1,637 @@
+import type { Host } from "#host";
+import {
+  document,
+  html,
+  nativeHost,
+  onLayout,
+  selection,
+  SNComment,
+  SNDocument,
+  SNElement,
+  SNFragment,
+  SNNode,
+  SNText,
+} from "#renderer";
+import {
+  CustomEvent,
+  dispatch,
+  DOMException,
+  ErrorEvent,
+  Event,
+  EventTarget,
+  FocusEvent,
+  HashChangeEvent,
+  InputEvent,
+  KeyboardEvent,
+  MouseEvent,
+  PageTransitionEvent,
+  PointerEvent,
+  PopStateEvent,
+  SubmitEvent,
+  UIEvent,
+} from "#web/events";
+import { computedStyle } from "./style.ts";
+import { windowTarget } from "./window-target.ts";
+
+type Entry = { url: URL; state: unknown };
+
+function connected(): Host {
+  const host = nativeHost();
+  if (host == null) throw new Error("the DOM needs a connected host");
+  return host;
+}
+
+function initialURL(): URL {
+  const host = nativeHost();
+  return new URL(host?.url ?? host?.baseURL ?? "about:blank");
+}
+
+function withoutHash(url: URL): string {
+  return url.href.split("#", 1)[0] ?? url.href;
+}
+
+function fireOnWindow(event: Event): void {
+  event.isTrusted = true;
+  dispatch(windowTarget, event);
+}
+
+function scrollToFragment(url: URL): void {
+  const id = decodeURIComponent(url.hash.slice(1));
+  if (id === "" || id === "top") {
+    html.scrollTo(0, 0);
+    return;
+  }
+  document
+    .querySelectorAll("[id]")
+    .find((element) => element.id === id)
+    ?.scrollIntoView();
+}
+
+class History {
+  entries: Array<Entry> = [];
+  index = 0;
+  scrollRestoration: "auto" | "manual" = "auto";
+
+  get current(): Entry {
+    return this.entries[this.index] ?? { url: initialURL(), state: null };
+  }
+
+  get length(): number {
+    return this.entries.length;
+  }
+
+  get state(): unknown {
+    return this.current.state;
+  }
+
+  pushState(state: unknown, _unused: string, url?: string | URL | null): void {
+    this.add(state, url, false);
+  }
+
+  replaceState(
+    state: unknown,
+    _unused: string,
+    url?: string | URL | null,
+  ): void {
+    this.add(state, url, true);
+  }
+
+  add(
+    state: unknown,
+    url: string | URL | null | undefined,
+    isReplace: boolean,
+  ): void {
+    const next =
+      url == null ? this.current.url : new URL(String(url), this.current.url);
+    if (next.origin !== this.current.url.origin)
+      throw new DOMException(
+        `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${this.current.url.origin}'.`,
+        "SecurityError",
+      );
+    const entry = { url: next, state: structuredClone(state) };
+    if (isReplace) this.entries[this.index] = entry;
+    else {
+      this.entries.splice(this.index + 1, Infinity, entry);
+      this.index += 1;
+    }
+  }
+
+  back(): void {
+    this.go(-1);
+  }
+
+  forward(): void {
+    this.go(1);
+  }
+
+  go(delta = 0): void {
+    if (delta === 0) {
+      connected().reload?.(this.current.url.href);
+      return;
+    }
+    setTimeout(() => {
+      const index = this.index + delta;
+      const target = this.entries[index];
+      if (target == null) return;
+      const previous = this.current.url;
+      this.index = index;
+      fireOnWindow(new PopStateEvent("popstate", { state: target.state }));
+      if (
+        withoutHash(previous) === withoutHash(target.url) &&
+        previous.hash !== target.url.hash
+      )
+        fireOnWindow(
+          new HashChangeEvent("hashchange", {
+            oldURL: previous.href,
+            newURL: target.url.href,
+          }),
+        );
+    }, 0);
+  }
+}
+
+const history = new History();
+
+function navigate(href: string, isReplace: boolean): void {
+  const current = history.current.url;
+  const next = new URL(href, current);
+  if (next.origin !== current.origin) {
+    connected().openURL?.(next.href);
+    return;
+  }
+  if (withoutHash(next) === withoutHash(current) && next.hash !== "") {
+    history.add(null, next, isReplace);
+    scrollToFragment(next);
+    fireOnWindow(new PopStateEvent("popstate", { state: null }));
+    if (next.hash !== current.hash)
+      setTimeout(() => {
+        fireOnWindow(
+          new HashChangeEvent("hashchange", {
+            oldURL: current.href,
+            newURL: next.href,
+          }),
+        );
+      }, 0);
+    return;
+  }
+  connected().reload?.(next.href);
+}
+
+class Location {
+  private get url(): URL {
+    return history.current.url;
+  }
+
+  get href(): string {
+    return this.url.href;
+  }
+
+  set href(value: string) {
+    navigate(value, false);
+  }
+
+  get origin(): string {
+    return this.url.origin;
+  }
+
+  get protocol(): string {
+    return this.url.protocol;
+  }
+
+  get host(): string {
+    return this.url.host;
+  }
+
+  get hostname(): string {
+    return this.url.hostname;
+  }
+
+  get port(): string {
+    return this.url.port;
+  }
+
+  get pathname(): string {
+    return this.url.pathname;
+  }
+
+  set pathname(value: string) {
+    const next = new URL(this.url);
+    next.pathname = value;
+    navigate(next.href, false);
+  }
+
+  get search(): string {
+    return this.url.search;
+  }
+
+  set search(value: string) {
+    const next = new URL(this.url);
+    next.search = value;
+    navigate(next.href, false);
+  }
+
+  get hash(): string {
+    return this.url.hash;
+  }
+
+  set hash(value: string) {
+    const next = new URL(this.url);
+    next.hash = value;
+    navigate(next.href, false);
+  }
+
+  get ancestorOrigins(): Array<string> {
+    return [];
+  }
+
+  assign(url: string | URL): void {
+    navigate(String(url), false);
+  }
+
+  replace(url: string | URL): void {
+    navigate(String(url), true);
+  }
+
+  reload(): void {
+    connected().reload?.(this.href);
+  }
+
+  toString(): string {
+    return this.href;
+  }
+}
+
+const location = new Location();
+
+type MediaListener = (event: Event) => void;
+
+class MediaQueryList extends EventTarget {
+  readonly media: string;
+  matches: boolean;
+  onchange: MediaListener | null = null;
+
+  constructor(media: string) {
+    super();
+    this.media = media;
+    this.matches = doesMediaMatch(media);
+  }
+
+  addListener(listener: MediaListener): void {
+    this.addEventListener("change", listener);
+  }
+
+  removeListener(listener: MediaListener): void {
+    this.removeEventListener("change", listener);
+  }
+}
+
+function doesMediaMatch(media: string): boolean {
+  return nativeHost()?.mediaMatches?.(media) ?? false;
+}
+
+const mediaLists = new Set<WeakRef<MediaQueryList>>();
+
+function matchMedia(media: string): MediaQueryList {
+  const list = new MediaQueryList(media);
+  mediaLists.add(new WeakRef(list));
+  return list;
+}
+
+function refreshMedia(): void {
+  for (const reference of mediaLists) {
+    const list = reference.deref();
+    if (list == null) {
+      mediaLists.delete(reference);
+      continue;
+    }
+    const isMatches = doesMediaMatch(list.media);
+    if (isMatches === list.matches) continue;
+    list.matches = isMatches;
+    const event = new Event("change");
+    Object.assign(event, { matches: isMatches, media: list.media });
+    list.dispatchEvent(event);
+  }
+}
+
+type Size = { inlineSize: number; blockSize: number };
+type ResizeEntry = {
+  target: SNElement;
+  contentRect: ReturnType<SNElement["getBoundingClientRect"]>;
+  borderBoxSize: Array<Size>;
+  contentBoxSize: Array<Size>;
+  devicePixelContentBoxSize: Array<Size>;
+};
+
+const resizeObservers = new Set<ResizeObserver>();
+
+class ResizeObserver {
+  private readonly callback: (
+    entries: Array<ResizeEntry>,
+    observer: ResizeObserver,
+  ) => void;
+
+  private readonly sizes = new Map<SNElement, string | null>();
+
+  constructor(
+    callback: (entries: Array<ResizeEntry>, observer: ResizeObserver) => void,
+  ) {
+    this.callback = callback;
+  }
+
+  observe(target: SNElement): void {
+    if (!this.sizes.has(target)) this.sizes.set(target, null);
+    resizeObservers.add(this);
+    queueMicrotask(() => {
+      this.check();
+    });
+  }
+
+  unobserve(target: SNElement): void {
+    this.sizes.delete(target);
+  }
+
+  disconnect(): void {
+    this.sizes.clear();
+    resizeObservers.delete(this);
+  }
+
+  check(): void {
+    const entries: Array<ResizeEntry> = [];
+    for (const [target, previous] of this.sizes) {
+      const rect = target.getBoundingClientRect();
+      const key = `${rect.width}x${rect.height}`;
+      if (key === previous) continue;
+      this.sizes.set(target, key);
+      const size = [{ inlineSize: rect.width, blockSize: rect.height }];
+      entries.push({
+        target,
+        contentRect: {
+          ...rect,
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: rect.width,
+          bottom: rect.height,
+        },
+        borderBoxSize: size,
+        contentBoxSize: size,
+        devicePixelContentBoxSize: size,
+      });
+    }
+    if (entries.length > 0) this.callback(entries, this);
+  }
+}
+
+class MutationObserver {
+  observe(): void {}
+
+  disconnect(): void {}
+
+  takeRecords(): Array<unknown> {
+    return [];
+  }
+}
+
+onLayout(() => {
+  refreshMedia();
+  for (const observer of resizeObservers) observer.check();
+});
+
+function getComputedStyle(
+  element: SNElement,
+): ReturnType<typeof computedStyle> {
+  return computedStyle(
+    (name) => nativeHost()?.computed?.(element.nodeId, name) ?? null,
+  );
+}
+
+const INTERFACES: Record<string, Array<string>> = {
+  HTMLAnchorElement: ["a"],
+  HTMLAreaElement: ["area"],
+  HTMLAudioElement: ["audio"],
+  HTMLBRElement: ["br"],
+  HTMLBodyElement: ["body"],
+  HTMLButtonElement: ["button"],
+  HTMLCanvasElement: ["canvas"],
+  HTMLDetailsElement: ["details"],
+  HTMLDialogElement: ["dialog"],
+  HTMLDivElement: ["div"],
+  HTMLFieldSetElement: ["fieldset"],
+  HTMLFormElement: ["form"],
+  HTMLHeadElement: ["head"],
+  HTMLHeadingElement: ["h1", "h2", "h3", "h4", "h5", "h6"],
+  HTMLHRElement: ["hr"],
+  HTMLHtmlElement: ["html"],
+  HTMLIFrameElement: ["iframe"],
+  HTMLImageElement: ["img"],
+  HTMLInputElement: ["input"],
+  HTMLLabelElement: ["label"],
+  HTMLLIElement: ["li"],
+  HTMLLinkElement: ["link"],
+  HTMLMediaElement: ["audio", "video"],
+  HTMLMetaElement: ["meta"],
+  HTMLOListElement: ["ol"],
+  HTMLOptGroupElement: ["optgroup"],
+  HTMLOptionElement: ["option"],
+  HTMLParagraphElement: ["p"],
+  HTMLPictureElement: ["picture"],
+  HTMLPreElement: ["pre"],
+  HTMLProgressElement: ["progress"],
+  HTMLScriptElement: ["script"],
+  HTMLSelectElement: ["select"],
+  HTMLSlotElement: ["slot"],
+  HTMLSourceElement: ["source"],
+  HTMLSpanElement: ["span"],
+  HTMLStyleElement: ["style"],
+  HTMLTableElement: ["table"],
+  HTMLTableCellElement: ["td", "th"],
+  HTMLTableRowElement: ["tr"],
+  HTMLTemplateElement: ["template"],
+  HTMLTextAreaElement: ["textarea"],
+  HTMLTitleElement: ["title"],
+  HTMLUListElement: ["ul"],
+  HTMLVideoElement: ["video"],
+};
+
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+function elementInterface(isMatch: (element: SNElement) => boolean): object {
+  const type = class {
+    static [Symbol.hasInstance](value: unknown): boolean {
+      return value instanceof SNElement && isMatch(value);
+    }
+
+    constructor() {
+      throw new TypeError("Illegal constructor");
+    }
+  };
+  Object.setPrototypeOf(type.prototype, SNElement.prototype);
+  return type;
+}
+
+function neverInstance(): object {
+  return elementInterface(() => false);
+}
+
+function interfaces(): Record<string, unknown> {
+  const found: Record<string, unknown> = {
+    Node: SNNode,
+    Element: SNElement,
+    CharacterData: SNText,
+    Text: SNText,
+    Comment: SNComment,
+    DocumentFragment: SNFragment,
+    Document: SNDocument,
+    HTMLDocument: SNDocument,
+    HTMLElement: elementInterface(
+      (element) => element.namespaceURI !== SVG_NAMESPACE,
+    ),
+    HTMLUnknownElement: elementInterface((element) =>
+      Object.values(INTERFACES).every((tags) => !tags.includes(element.tag)),
+    ),
+    SVGElement: elementInterface(
+      (element) => element.namespaceURI === SVG_NAMESPACE,
+    ),
+    SVGSVGElement: elementInterface((element) => element.tag === "svg"),
+    SVGAElement: neverInstance(),
+    ShadowRoot: neverInstance(),
+    HTMLObjectElement: neverInstance(),
+    HTMLEmbedElement: neverInstance(),
+    HTMLFrameElement: neverInstance(),
+  };
+  for (const [name, tags] of Object.entries(INTERFACES))
+    found[name] = elementInterface(
+      (element) =>
+        element.namespaceURI !== SVG_NAMESPACE && tags.includes(element.tag),
+    );
+  return found;
+}
+
+function scrollPosition(axis: "x" | "y"): number {
+  return html.scrollPosition[axis];
+}
+
+function windowScroll(
+  x: number | { left?: number; top?: number; behavior?: string } = {},
+  y = 0,
+): void {
+  html.scrollTo(x, y);
+}
+
+export function installWindow(): void {
+  const host = nativeHost();
+  history.entries = [{ url: initialURL(), state: null }];
+  history.index = 0;
+  const define = (name: string, value: unknown): void => {
+    Object.defineProperty(globalThis, name, {
+      value,
+      writable: true,
+      configurable: true,
+    });
+  };
+  const getter = (name: string, get: () => unknown): void => {
+    Object.defineProperty(globalThis, name, { get, configurable: true });
+  };
+  for (const name of ["window", "self", "parent", "top"])
+    define(name, globalThis);
+  define("frameElement", null);
+  define("document", document);
+  define("location", location);
+  define("history", history);
+  define("navigator", {
+    userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
+    language: "en-US",
+    languages: ["en-US"],
+    onLine: true,
+    cookieEnabled: true,
+    maxTouchPoints: 5,
+    platform: host?.platform ?? "",
+    vendor: "",
+    webdriver: false,
+  });
+  define("screen", {
+    get width() {
+      return host?.viewport?.()[0] ?? 0;
+    },
+    get height() {
+      return host?.viewport?.()[1] ?? 0;
+    },
+  });
+  define("devicePixelRatio", 1);
+  if (!("requestAnimationFrame" in globalThis)) {
+    define("requestAnimationFrame", (callback: (time: number) => void) =>
+      setTimeout(() => {
+        callback(performance.now());
+      }, 16),
+    );
+    define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
+      clearTimeout(handle);
+    });
+  }
+  define("matchMedia", matchMedia);
+  define("getComputedStyle", getComputedStyle);
+  define("getSelection", () => selection);
+  define("ResizeObserver", ResizeObserver);
+  define("MutationObserver", MutationObserver);
+  define("MediaQueryList", MediaQueryList);
+  define("Location", Location);
+  define("History", History);
+  define("scrollTo", windowScroll);
+  define("scroll", windowScroll);
+  define("scrollBy", (x: number, y: number) => {
+    html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
+  });
+  define("open", (url: string) => {
+    connected().openURL?.(new URL(url, location.href).href);
+    return null;
+  });
+  for (const [name, axis] of [
+    ["scrollX", "x"],
+    ["pageXOffset", "x"],
+    ["scrollY", "y"],
+    ["pageYOffset", "y"],
+  ] as const)
+    getter(name, () => scrollPosition(axis));
+  define("addEventListener", windowTarget.addEventListener.bind(windowTarget));
+  define(
+    "removeEventListener",
+    windowTarget.removeEventListener.bind(windowTarget),
+  );
+  define("dispatchEvent", windowTarget.dispatchEvent.bind(windowTarget));
+  const globals = {
+    ...interfaces(),
+    Event,
+    CustomEvent,
+    UIEvent,
+    MouseEvent,
+    PointerEvent,
+    KeyboardEvent,
+    FocusEvent,
+    InputEvent,
+    SubmitEvent,
+    PopStateEvent,
+    HashChangeEvent,
+    PageTransitionEvent,
+    ErrorEvent,
+    EventTarget,
+  };
+  for (const [name, value] of Object.entries(globals)) define(name, value);
+  if (host == null) return;
+  host.back = () => {
+    if (history.index === 0) return false;
+    history.back();
+    return true;
+  };
+  host.visibility = (isHidden) => {
+    document.visibilityState = isHidden ? "hidden" : "visible";
+    const event = new Event("visibilitychange", { bubbles: true });
+    event.isTrusted = true;
+    dispatch(document, event);
+    fireOnWindow(
+      new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
+        persisted: true,
+      }),
+    );
+  };
+}

@@ -16,6 +16,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
+  public private(set) var url: URL?
 
   private let textEngine = TextEngine()
   private let fonts: FontLoader
@@ -24,6 +25,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
+  private let edge = UIScreenEdgePanGestureRecognizer()
   private let transport = Transport()
   private var renderer: Renderer!
   private var sweep: FrameProbe?
@@ -40,9 +42,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
 
-  public init(origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil) {
+  public init(origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil) {
     storage = Storage(origin: origin)
     self.baseURL = baseURL
+    self.url = url ?? baseURL
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
@@ -62,6 +65,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       release(target, at: point)
     }
     addGestureRecognizer(touches)
+    edge.edges = .left
+    edge.addTarget(self, action: #selector(edgeSwiped(_:)))
+    addGestureRecognizer(edge)
     engine = makeEngine()
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
       (view: SvelteNativeView, _: UITraitCollection) in view.syncEnv()
@@ -73,7 +79,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     center.addObserver(
       self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     center.addObserver(
-      self, selector: #selector(flushStorage), name: UIApplication.didEnterBackgroundNotification, object: nil)
+      self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
   }
@@ -90,7 +98,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   private func makeEngine() -> SNEngine {
-    let engine = SNEngine(core: core, name: name, baseURL: baseURL?.absoluteString ?? "", delegate: self)
+    let engine = SNEngine(
+      core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "", delegate: self)
     transport.engine = engine
     return engine
   }
@@ -322,6 +331,29 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     storage.flush()
   }
 
+  @objc private func didEnterBackground() {
+    storage.flush()
+    engine?.visibility(true)
+  }
+
+  @objc private func willEnterForeground() {
+    engine?.visibility(false)
+  }
+
+  @objc private func edgeSwiped(_ pan: UIScreenEdgePanGestureRecognizer) {
+    switch pan.state {
+    case .began:
+      guard let target = pressed else { return }
+      pressed = nil
+      release(target, at: nil)
+    case .ended:
+      guard pan.translation(in: self).x > bounds.width / 3 || pan.velocity(in: self).x > 500 else { return }
+      _ = engine?.back()
+    default:
+      break
+    }
+  }
+
   func textControlDidChange(_ control: any TextControl) {
     guard let result = engine?.input(control.nodeID, value: control.value) else { return }
     control.show(result)
@@ -444,8 +476,27 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     onSend?(text)
   }
 
-  public func engineReload() {
+  public func engineReload(_ url: String?) {
+    if let url {
+      guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
+        baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
+      else { return }
+      self.url = next
+    }
     DispatchQueue.main.async { [weak self] in self?.onReload?() }
+  }
+
+  public func engineCookie(_ url: String) -> String {
+    Transport.cookie(for: url)
+  }
+
+  public func engineSetCookie(_ cookie: String, url: String) {
+    Transport.setCookie(cookie, for: url)
+  }
+
+  public func engineOpenURL(_ url: String) {
+    guard let target = URL(string: url) else { return }
+    UIApplication.shared.open(target)
   }
 
   public func engineFocus(_ target: UInt32) {

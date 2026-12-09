@@ -17,6 +17,10 @@ import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
 
 type Environment = "client" | "native";
+export type KitNative = {
+  define: Record<string, string>;
+  plugins: Array<Plugin>;
+};
 type Compiled = {
   code: string;
   meta?: { svelte?: { css?: { code?: string } | null } };
@@ -29,6 +33,14 @@ const RENDERER = fileURLToPath(new URL("renderer.ts", import.meta.url));
 const DRIVER = fileURLToPath(new URL("dev/driver.ts", import.meta.url));
 const DEV_CLIENT = fileURLToPath(new URL("dev/client.ts", import.meta.url));
 const GLOBALS = fileURLToPath(new URL("web/globals.ts", import.meta.url));
+const DOM = fileURLToPath(new URL("dom/index.ts", import.meta.url));
+const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SVELTE_SHIM = fileURLToPath(new URL("kit/svelte.ts", import.meta.url));
+const VITE_CLIENT = fileURLToPath(
+  new URL("kit/vite-client.ts", import.meta.url),
+);
+const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
+const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NO_IMPORT =
   "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
@@ -38,6 +50,7 @@ const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
   "sveltenative",
   "svelte-custom-renderer",
+  "browser",
   "svelte",
   "module",
   "import",
@@ -93,9 +106,9 @@ function inlineStyles(plugin: Plugin): void {
 
 type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
 
-function scoped(
+export function scoped(
   plugins: Array<Plugin>,
-  environment: Environment,
+  environment: Environment | "web",
 ): Array<Plugin> {
   return plugins.map((plugin) => ({
     ...plugin,
@@ -103,7 +116,9 @@ function scoped(
       const isMatch =
         env.config.mode === "test"
           ? environment === NATIVE
-          : env.name === environment;
+          : environment === "web"
+            ? env.name !== NATIVE
+            : env.name === environment;
       if (!isMatch) return false;
       return plugin.applyToEnvironment?.(env) ?? true;
     },
@@ -142,19 +157,83 @@ function nativeSource(entry: string): Plugin {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) {
-        for (const { declaration, start } of unsupportedCss(code, file))
+        const warnings = file.includes("/node_modules/")
+          ? []
+          : unsupportedCss(code, file);
+        for (const { declaration, start } of warnings)
           this.warn(
             UNSUPPORTED.replaceAll("{declaration}", () => declaration),
             start,
           );
         return rewriteBindings(code, file);
       }
-      if (isBuild && file === entryFile)
+      if (file === entryFile)
         return {
-          code: `import ${JSON.stringify(GLOBALS)};\n${code}`,
+          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(DOM)};\n${code}`,
           map: null,
         };
       return null;
+    },
+  };
+}
+
+function nativeModules(): Plugin {
+  return {
+    name: "sveltenative:native-modules",
+    enforce: "pre",
+    async resolveId(id, importer, options) {
+      if (
+        id === "svelte" &&
+        importer != null &&
+        importer !== SVELTE_SHIM &&
+        !importer.includes("/node_modules/svelte/")
+      )
+        return SVELTE_SHIM;
+      if (
+        importer == null ||
+        !CSS_FILE.test(id) ||
+        id.includes("?") ||
+        importer.includes("?")
+      )
+        return null;
+      const resolved = await this.resolve(id, importer, {
+        ...options,
+        skipSelf: true,
+      });
+      if (resolved == null) return null;
+      return `\0sveltenative-css:${resolved.id}.js`;
+    },
+    load(id) {
+      if (id.endsWith("/vite/dist/client/client.mjs")) {
+        const defines = Object.entries(this.environment.config.define ?? {})
+          .filter(([key]) => !key.startsWith("import.meta.env."))
+          .map(([key, value]) => `${JSON.stringify(key)}: ${String(value)}`);
+        return `Object.assign(globalThis, { ${defines.join(", ")} });\nexport * from ${JSON.stringify(VITE_CLIENT)};`;
+      }
+      if (!id.startsWith("\0sveltenative-css:")) return null;
+      const file = id.slice("\0sveltenative-css:".length, -".js".length);
+      return [
+        `import css from ${JSON.stringify(`${file}?inline`)};`,
+        `import { addStyle, removeStyle } from ${JSON.stringify(RENDERER)};`,
+        "const sheet = addStyle(css);",
+        "if (import.meta.hot) { import.meta.hot.accept(); import.meta.hot.dispose(() => removeStyle(sheet)); }",
+      ].join("\n");
+    },
+  };
+}
+
+function inlineCss(): Plugin {
+  return {
+    name: "sveltenative:inline-css",
+    enforce: "post",
+    transform(code, id) {
+      const [file = id, query = ""] = id.split("?", 2);
+      if (!CSS_FILE.test(file) || !query.split("&").includes("inline"))
+        return null;
+      const match = INLINE_CSS.exec(code);
+      if (match?.[1] == null) return null;
+      const css = lowerCss(JSON.parse(match[1]) as string, file);
+      return { code: `export default ${JSON.stringify(css)};`, map: null };
     },
   };
 }
@@ -221,7 +300,7 @@ async function serveDevClient(
   }
 }
 
-function native(entry: string): Plugin {
+function native(entry: string, kit: KitNative | null): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
     () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
@@ -233,32 +312,40 @@ function native(entry: string): Plugin {
   return {
     name: "sveltenative:native",
     config(_, env) {
-      if (env.mode === "test")
+      if (env.mode === "test") {
+        const conditions = NATIVE_CONDITIONS.filter(
+          (condition) => condition !== "browser",
+        );
         return {
-          resolve: { conditions: NATIVE_CONDITIONS },
-          ssr: { resolve: { conditions: [...NATIVE_CONDITIONS, "node"] } },
+          resolve: { conditions },
+          ssr: { resolve: { conditions: [...conditions, "node"] } },
         };
+      }
       return {
+        server: { fs: { allow: [PACKAGE_ROOT] } },
         builder: {
           async buildApp(builder) {
-            for (const name of ["client", NATIVE]) {
+            const names = kit == null ? ["client", NATIVE] : [];
+            for (const name of names) {
               const environment = builder.environments[name];
               if (environment != null) await builder.build(environment);
             }
           },
         },
         environments: {
-          client: { build: { outDir: "dist/web" } },
+          ...(kit == null && { client: { build: { outDir: "dist/web" } } }),
           [NATIVE]: {
-            consumer: "server",
+            consumer: kit == null ? "server" : "client",
             resolve: { conditions: NATIVE_CONDITIONS, noExternal: true },
             optimizeDeps: { noDiscovery: true, include: [] },
             define: {
+              ...kit?.define,
               "process.env.NODE_ENV": JSON.stringify(
                 env.command === "build" ? "production" : "development",
               ),
             },
             dev: {
+              moduleRunnerTransform: true,
               createEnvironment: (name, config) =>
                 new DevEnvironment(name, config, {
                   hot: true,
@@ -284,6 +371,14 @@ function native(entry: string): Plugin {
         },
       };
     },
+    buildApp: {
+      order: "post",
+      async handler(builder) {
+        const environment = builder.environments[NATIVE];
+        if (kit != null && environment != null)
+          await builder.build(environment);
+      },
+    },
     configureServer(server) {
       logger = server.config.logger;
       if (server.httpServer != null) hub.attach(server.httpServer);
@@ -294,12 +389,23 @@ function native(entry: string): Plugin {
   };
 }
 
-export function sveltenative({
-  entry = "/src/main.ts",
-}: { entry?: string } = {}): Array<Plugin> {
+export function nativePlugins({
+  entry,
+  web,
+  svelteOptions = {},
+  kit = null,
+}: {
+  entry: string;
+  web: Array<Plugin>;
+  svelteOptions?: Parameters<typeof svelte>[0];
+  kit?: KitNative | null;
+}): Array<Plugin> {
   let isServe = false;
   const nativeSvelte = svelte({
+    ...svelteOptions,
+    configFile: false,
     compilerOptions: {
+      ...svelteOptions.compilerOptions,
       experimental: { customRenderer: "@sveltenative/core/renderer" },
     },
     dynamicCompileOptions: () => ({ generate: "client", hmr: isServe }),
@@ -312,8 +418,24 @@ export function sveltenative({
         isServe = env.command === "serve" && env.mode !== "test";
       },
     },
-    ...scoped(svelte(), "client"),
-    ...scoped([nativeSource(entry), ...nativeSvelte, lowerSyntax()], NATIVE),
-    native(entry),
+    ...web,
+    ...scoped(
+      [
+        nativeModules(),
+        nativeSource(entry),
+        ...nativeSvelte,
+        inlineCss(),
+        lowerSyntax(),
+      ],
+      NATIVE,
+    ),
+    ...(kit?.plugins ?? []),
+    native(entry, kit),
   ];
+}
+
+export function sveltenative({
+  entry = "/src/main.ts",
+}: { entry?: string } = {}): Array<Plugin> {
+  return nativePlugins({ entry, web: scoped(svelte(), "client") });
 }
