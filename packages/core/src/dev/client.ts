@@ -1,4 +1,4 @@
-import "./globals.ts";
+import "#web/globals";
 import type { HotPayload } from "vite";
 import type { ModuleRunnerTransport } from "vite/module-runner";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
@@ -126,6 +126,7 @@ class VirtualClock implements Clock {
 }
 
 const clock = new VirtualClock();
+const intervals = new Map<number, number>();
 const state: DevState = { logs, clock };
 setDevState(state);
 performance.now = () => clock.now();
@@ -134,6 +135,18 @@ Object.assign(globalThis, {
     clock.schedule(callback, delay),
   clearTimeout: (id: number) => {
     clock.cancel(id);
+  },
+  setInterval: (callback: () => void, delay = 0) => {
+    const id = clock.schedule(function tick() {
+      intervals.set(id, clock.schedule(tick, delay));
+      callback();
+    }, delay);
+    intervals.set(id, id);
+    return id;
+  },
+  clearInterval: (id: number) => {
+    clock.cancel(intervals.get(id) ?? id);
+    intervals.delete(id);
   },
 });
 

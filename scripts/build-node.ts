@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -15,7 +15,9 @@ const library = {
   linux: "libsveltenative_node.so",
   win32: "sveltenative_node.dll",
 }[process.platform as "darwin" | "linux" | "win32"];
+const target = path.join(root, "crates", "node", "sveltenative.node");
 copyFileSync(
   path.join(root, "target", isRelease ? "release" : "debug", library),
-  path.join(root, "crates", "node", "sveltenative.node"),
+  `${target}.tmp`,
 );
+renameSync(`${target}.tmp`, target);

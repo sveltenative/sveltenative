@@ -3,14 +3,22 @@ package dev.sveltenative
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
+import android.text.TextPaint
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
@@ -19,6 +27,10 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   var generation = 0
   var absoluteX = 0f
   var absoluteY = 0f
+  var containerX = 0f
+    private set
+  var containerY = 0f
+    private set
   var frameLeft = 0
   var frameTop = 0
   var frameRight = 0
@@ -26,6 +38,14 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   var text: String? = null
     private set
   var flags = 0
+    private set
+  var control = 0
+    private set
+  var scrollAxes = 0
+    private set
+  var contentWidth = 0f
+    private set
+  var contentHeight = 0f
     private set
 
   private var boxWidth = 0f
@@ -43,11 +63,28 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   private var letterSpacing = 0f
   private var lineHeight = -1f
   private var textAlign = 0
+  private var accent = 0
+  private var placeholderColor = 0
+  private var caretColor = 0
+  private var decoration = 0
+  private var decorationStyle = 0
+  private var decorationColor = 0
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+  var scroll: ScrollBox? = null
+    private set
+  var field: TextField? = null
+    private set
+  private val scrollRect = Rect()
+  private val fieldRect = Rect()
 
   private var tag: String? = null
   val isButton get() = tag == "button"
   val isDisabled get() = flags and DISABLED != 0
+  val isToggle get() = control == CHECKBOX || control == RADIO
+  val isDark get() = flags and DARK != 0
+  val container: ViewGroup get() = scroll?.content ?: this
 
   init {
     setWillNotDraw(false)
@@ -60,14 +97,16 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     parentId = frame[at + 1]
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
+    val originX = parent?.containerX ?: 0f
+    val originY = parent?.containerY ?: 0f
     absoluteX = (parent?.absoluteX ?: 0f) + Float.fromBits(frame[at + 2])
     absoluteY = (parent?.absoluteY ?: 0f) + Float.fromBits(frame[at + 3])
-    val parentLeft = ((parent?.absoluteX ?: 0f) * density).roundToInt()
-    val parentTop = ((parent?.absoluteY ?: 0f) * density).roundToInt()
-    frameLeft = (absoluteX * density).roundToInt() - parentLeft
-    frameTop = (absoluteY * density).roundToInt() - parentTop
-    frameRight = ((absoluteX + boxWidth) * density).roundToInt() - parentLeft
-    frameBottom = ((absoluteY + boxHeight) * density).roundToInt() - parentTop
+    val parentLeft = px(originX)
+    val parentTop = px(originY)
+    frameLeft = px(absoluteX) - parentLeft
+    frameTop = px(absoluteY) - parentTop
+    frameRight = px(absoluteX + boxWidth) - parentLeft
+    frameBottom = px(absoluteY + boxHeight) - parentTop
     flags = frame[at + 6]
     alpha = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -83,39 +122,158 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     letterSpacing = Float.fromBits(frame[at + 24])
     lineHeight = Float.fromBits(frame[at + 25])
     textAlign = frame[at + 26]
+    control = frame[at + 31]
+    accent = frame[at + 32]
+    placeholderColor = frame[at + 33]
+    caretColor = frame[at + 34]
+    scrollAxes = frame[at + 35]
+    contentWidth = Float.fromBits(frame[at + 36])
+    contentHeight = Float.fromBits(frame[at + 37])
+    decoration = frame[at + 38]
+    decorationStyle = frame[at + 39]
+    decorationColor = frame[at + 40]
     this.text = text
     this.family = family ?: ""
     this.tag = tag
+    measureFrame()
+    layoutFrame()
+    updateScroll()
+    updateField()
+    invalidate()
+  }
+
+  private fun px(value: Float) = (value * root.density).roundToInt()
+
+  private fun palette() = if (flags and DARK != 0) DARK_PALETTE else LIGHT
+
+  fun measureFrame() =
     measure(
       MeasureSpec.makeMeasureSpec(frameRight - frameLeft, MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(frameBottom - frameTop, MeasureSpec.EXACTLY),
     )
-    layout(frameLeft, frameTop, frameRight, frameBottom)
-    invalidate()
+
+  fun layoutFrame() = layout(frameLeft, frameTop, frameRight, frameBottom)
+
+  private fun updateScroll() {
+    if (nodeId == 0 || scrollAxes == 0) {
+      containerX = absoluteX
+      containerY = absoluteY
+      scroll?.let {
+        removeView(it)
+        root.forgetScroll(it)
+      }
+      scroll = null
+      return
+    }
+    containerX = absoluteX + borderWidth[3]
+    containerY = absoluteY + borderWidth[0]
+    val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it) }
+    val left = px(absoluteX)
+    val top = px(absoluteY)
+    scrollRect.set(
+      px(containerX) - left,
+      px(containerY) - top,
+      px(absoluteX + boxWidth - borderWidth[1]) - left,
+      px(absoluteY + boxHeight - borderWidth[2]) - top,
+    )
+    val width = scrollRect.width()
+    val height = scrollRect.height()
+    box.place(
+      scrollRect.left,
+      scrollRect.top,
+      scrollRect.right,
+      scrollRect.bottom,
+      if (scrollAxes and HORIZONTAL != 0) max(width, ceil(contentWidth * root.density).toInt()) else width,
+      if (scrollAxes and VERTICAL != 0) max(height, ceil(contentHeight * root.density).toInt()) else height,
+    )
+  }
+
+  private fun updateField() {
+    if (control != TEXT_FIELD && control != TEXT_AREA) {
+      field?.let {
+        removeView(it)
+        field = null
+      }
+      return
+    }
+    val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it) }
+    val left = px(absoluteX)
+    val top = px(absoluteY)
+    fieldRect.set(
+      px(absoluteX + borderWidth[3] + padding[3]) - left,
+      px(absoluteY + borderWidth[0] + padding[0]) - top,
+      px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
+      px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
+    )
+    val attribute = { name: String -> root.attribute(nodeId, name) }
+    val paint = root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing)
+    input.configure(
+      TextField.Options(
+        multiline = control == TEXT_AREA,
+        type = if (control == TEXT_AREA) "textarea" else attribute("type")?.lowercase() ?: "text",
+        inputMode = attribute("inputmode")?.lowercase(),
+        enterKeyHint = attribute("enterkeyhint"),
+        autocapitalize = attribute("autocapitalize"),
+        autocorrect = attribute("autocorrect"),
+        spellcheck = attribute("spellcheck"),
+        maxLength = attribute("maxlength")?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: -1,
+        readOnly = flags and READONLY != 0,
+        disabled = isDisabled,
+      ),
+      TextField.Look(
+        typeface = paint.typeface,
+        textSize = paint.textSize,
+        letterSpacing = paint.letterSpacing,
+        lineHeight = if (lineHeight < 0) -1f else lineHeight * root.density,
+        color = color,
+        caretColor = caretColor,
+        placeholderColor = placeholderColor,
+        textAlign = textAlign,
+      ),
+      attribute("value"),
+      attribute("placeholder"),
+    )
+    input.contentDescription = attribute("aria-label")
+    input.measure(
+      MeasureSpec.makeMeasureSpec(fieldRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(fieldRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
+    )
+    input.layout(fieldRect.left, fieldRect.top, fieldRect.right, fieldRect.bottom)
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(frameRight - frameLeft, frameBottom - frameTop)
-    for (index in 0 until childCount) {
-      val child = getChildAt(index) as NodeView
-      child.measure(
-        MeasureSpec.makeMeasureSpec(child.frameRight - child.frameLeft, MeasureSpec.EXACTLY),
-        MeasureSpec.makeMeasureSpec(child.frameBottom - child.frameTop, MeasureSpec.EXACTLY),
-      )
-    }
+    for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.measureFrame()
+    scroll?.measure(
+      MeasureSpec.makeMeasureSpec(scrollRect.width(), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(scrollRect.height(), MeasureSpec.EXACTLY),
+    )
+    field?.measure(
+      MeasureSpec.makeMeasureSpec(fieldRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(fieldRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
+    )
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-    for (index in 0 until childCount) {
-      val child = getChildAt(index) as NodeView
-      child.layout(child.frameLeft, child.frameTop, child.frameRight, child.frameBottom)
-    }
+    for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
+    scroll?.layout(scrollRect.left, scrollRect.top, scrollRect.right, scrollRect.bottom)
+    field?.layout(fieldRect.left, fieldRect.top, fieldRect.right, fieldRect.bottom)
   }
 
   override fun onDraw(canvas: Canvas) {
     if (flags and VISIBLE == 0) return
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
+    val native = flags and APPEARANCE != 0
+    when {
+      native && isToggle -> drawToggle(canvas, w, h)
+      native && field != null -> drawField(canvas, w, h)
+      else -> drawBox(canvas, w, h)
+    }
+    text?.let { drawText(canvas, it) }
+  }
+
+  private fun drawBox(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
     val outer = outerRadii(w, h)
     if (fillColor ushr 24 != 0) {
@@ -123,11 +281,69 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(roundRect(0f, 0f, w, h, outer), fill)
     }
     if (border.any { it > 0f }) drawBorder(canvas, w, h, border, outer)
-    text?.let { drawText(canvas, it) }
+  }
+
+  private fun drawField(canvas: Canvas, w: Float, h: Float) {
+    val density = root.density
+    val corner = 2 * density
+    val line = max(1f, floor(density))
+    if (fillColor ushr 24 != 0) {
+      fill.color = fillColor
+      canvas.drawRoundRect(0f, 0f, w, h, corner, corner, fill)
+    }
+    stroke.strokeWidth = line
+    val palette = palette()
+    stroke.color = if (isDisabled) palette.disabledBorder else palette.border
+    canvas.drawRoundRect(line / 2, line / 2, w - line / 2, h - line / 2, corner, corner, stroke)
+    if (flags and FOCUSED != 0) {
+      val ring = 2 * density
+      stroke.strokeWidth = ring
+      stroke.color = palette.focusRing
+      val inset = ring / 2
+      canvas.drawRoundRect(inset, inset, w - inset, h - inset, corner + density, corner + density, stroke)
+    }
+  }
+
+  private fun drawToggle(canvas: Canvas, w: Float, h: Float) {
+    val density = root.density
+    val checked = flags and CHECKED != 0
+    val palette = palette()
+    val tint = if (accent ushr 24 == 0) palette.accent else accent or (0xFF shl 24)
+    val line = max(1f, floor(density))
+    val box = RectF(line / 2, line / 2, w - line / 2, h - line / 2)
+    val on = if (isDisabled) palette.disabledAccent else tint
+    val edge = if (isDisabled) palette.disabledBorder else palette.border
+    val surface = if (isDisabled) palette.disabledFill else palette.fill
+    stroke.strokeWidth = line
+    if (control == CHECKBOX) {
+      val corner = 2 * density
+      fill.color = if (checked) on else surface
+      canvas.drawRoundRect(box, corner, corner, fill)
+      stroke.color = if (checked) on else edge
+      canvas.drawRoundRect(box, corner, corner, stroke)
+      if (!checked) return
+      val mark =
+        Path().apply {
+          moveTo(w * 0.2f, h * 0.5f)
+          rLineTo(w * 0.2f, h * 0.2f)
+          lineTo(w * 0.8f, h * 0.3f)
+        }
+      stroke.strokeWidth = h * 0.16f
+      stroke.color = if (isDisabled) palette.fill else contrasting(tint, palette.darkMark)
+      canvas.drawPath(mark, stroke)
+      return
+    }
+    fill.color = surface
+    canvas.drawOval(box, fill)
+    stroke.color = if (checked) on else edge
+    canvas.drawOval(box, stroke)
+    if (!checked) return
+    fill.color = on
+    canvas.drawOval(RectF(w * 0.2f, h * 0.2f, w * 0.8f, h * 0.8f), fill)
   }
 
   override fun dispatchDraw(canvas: Canvas) {
-    if (flags and CLIPS == 0) return super.dispatchDraw(canvas)
+    if (flags and CLIPS == 0 || scroll != null) return super.dispatchDraw(canvas)
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     val border = borders()
@@ -218,12 +434,58 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
           2 -> left + contentWidth - line.width
           else -> left
         }
-      canvas.drawText(text, line.start, line.end, x, top + index * block.lineHeight + block.baseline, paint)
+      val baseline = top + index * block.lineHeight + block.baseline
+      canvas.drawText(text, line.start, line.end, x, baseline, paint)
+      if (decoration != 0 && line.width > 0f) drawDecoration(canvas, paint, x, x + line.width, baseline)
     }
+  }
+
+  private fun drawDecoration(canvas: Canvas, paint: TextPaint, start: Float, end: Float, baseline: Float) {
+    val metrics = paint.fontMetrics
+    val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val thickness = max(1f, if (modern) paint.underlineThickness else paint.textSize / 18f)
+    val offsets = ArrayList<Float>()
+    if (decoration and UNDERLINE != 0) offsets += if (modern) paint.underlinePosition else paint.textSize / 9f
+    if (decoration and OVERLINE != 0) offsets += metrics.ascent + thickness / 2
+    if (decoration and LINE_THROUGH != 0) offsets += if (modern) paint.strikeThruPosition else -paint.textSize * 0.28f
+    stroke.color = decorationColor
+    stroke.strokeWidth = thickness
+    stroke.pathEffect =
+      when (decorationStyle) {
+        DOTTED -> DashPathEffect(floatArrayOf(thickness, thickness), 0f)
+        DASHED -> DashPathEffect(floatArrayOf(thickness * 3, thickness * 3), 0f)
+        else -> null
+      }
+    for (offset in offsets) {
+      val y = baseline + offset
+      when (decorationStyle) {
+        DOUBLE -> {
+          canvas.drawLine(start, y - thickness, end, y - thickness, stroke)
+          canvas.drawLine(start, y + thickness, end, y + thickness, stroke)
+        }
+        WAVY -> {
+          val wave = thickness * 2
+          val path = Path().apply { moveTo(start, y) }
+          var x = start
+          var up = true
+          while (x < end) {
+            val next = min(end, x + wave * 2)
+            path.quadTo((x + next) / 2, if (up) y - wave else y + wave, next, y)
+            x = next
+            up = !up
+          }
+          canvas.drawPath(path, stroke)
+        }
+        else -> canvas.drawLine(start, y, end, y, stroke)
+      }
+    }
+    stroke.pathEffect = null
   }
 
   override fun getAccessibilityClassName(): CharSequence =
     when {
+      control == CHECKBOX -> "android.widget.CheckBox"
+      control == RADIO -> "android.widget.RadioButton"
       isButton -> "android.widget.Button"
       text != null -> "android.widget.TextView"
       else -> "android.view.ViewGroup"
@@ -231,14 +493,18 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
 
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
     super.onInitializeAccessibilityNodeInfo(info)
-    if (!isButton) return
+    if (!isButton && !isToggle) return
+    if (isToggle) {
+      info.isCheckable = true
+      info.isChecked = flags and CHECKED != 0
+    }
     info.isClickable = !isDisabled
     info.isEnabled = !isDisabled
     if (!isDisabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
   }
 
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-    if (isButton && action == AccessibilityNodeInfo.ACTION_CLICK) return root.click(nodeId)
+    if ((isButton || isToggle) && action == AccessibilityNodeInfo.ACTION_CLICK) return root.click(nodeId)
     return super.performAccessibilityAction(action, arguments)
   }
 
@@ -246,7 +512,8 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     val out = StringBuilder()
     fun collect(view: NodeView) {
       view.text?.let(out::append)
-      for (index in 0 until view.childCount) collect(view.getChildAt(index) as NodeView)
+      val children = view.container
+      for (index in 0 until children.childCount) (children.getChildAt(index) as? NodeView)?.let(::collect)
     }
     collect(this)
     return out.toString().trim()
@@ -254,11 +521,79 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 31
+    const val STRIDE = 41
     const val VISIBLE = 1
     const val CLIPS = 1 shl 1
     const val ITALIC = 1 shl 2
     const val DISABLED = 1 shl 3
     const val WRAPS = 1 shl 4
+    const val CHECKED = 1 shl 5
+    const val FOCUSED = 1 shl 6
+    const val READONLY = 1 shl 7
+    const val APPEARANCE = 1 shl 8
+    const val TEXT_FIELD = 1
+    const val TEXT_AREA = 2
+    const val CHECKBOX = 3
+    const val RADIO = 4
+    const val HORIZONTAL = 1
+    const val VERTICAL = 2
+    private const val UNDERLINE = 1
+    private const val OVERLINE = 2
+    private const val LINE_THROUGH = 4
+    private const val DOUBLE = 1
+    private const val DOTTED = 2
+    private const val DASHED = 3
+    private const val WAVY = 4
+    const val DARK = 1 shl 9
+
+    private class Palette(
+      val accent: Int,
+      val border: Int,
+      val fill: Int,
+      val disabledBorder: Int,
+      val disabledAccent: Int,
+      val disabledFill: Int,
+      val focusRing: Int,
+      val darkMark: Int,
+    )
+
+    private val LIGHT =
+      Palette(
+        accent = 0xFF0075FF.toInt(),
+        border = 0xFF767676.toInt(),
+        fill = Color.WHITE,
+        disabledBorder = 0x4D767676,
+        disabledAccent = 0x4D767676,
+        disabledFill = 0x99EFEFEF.toInt(),
+        focusRing = 0xFF101010.toInt(),
+        darkMark = 0xFF202124.toInt(),
+      )
+
+    private val DARK_PALETTE =
+      Palette(
+        accent = 0xFF99C8FF.toInt(),
+        border = 0xFF858585.toInt(),
+        fill = 0xFF3B3B3B.toInt(),
+        disabledBorder = 0x4D858585,
+        disabledAccent = 0x4D858585,
+        disabledFill = 0x4D3B3B3B,
+        focusRing = Color.WHITE,
+        darkMark = 0xFF3B3B3B.toInt(),
+      )
+
+    private fun luminance(color: Int): Double {
+      fun channel(value: Int): Double {
+        val c = value / 255.0
+        return if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+      }
+      return 0.2126 * channel(Color.red(color)) + 0.7152 * channel(Color.green(color)) + 0.0722 * channel(Color.blue(color))
+    }
+
+    private fun contrasting(background: Int, dark: Int): Int {
+      val light = luminance(background)
+      val withWhite = 1.05 / (light + 0.05)
+      val withDark = (light + 0.05) / (luminance(dark) + 0.05)
+      return if (withWhite >= withDark) Color.WHITE else dark
+    }
   }
 }

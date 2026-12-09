@@ -57,6 +57,7 @@ android {
 
 dependencies {
   implementation("com.facebook.hermes:hermes-android:$hermesVersion")
+  implementation("androidx.core:core:1.19.1")
 }
 
 val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {

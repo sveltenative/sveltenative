@@ -2,7 +2,16 @@ import { flushSync } from "svelte";
 import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { host } from "#host";
-import { body, flush, html, onFlush, SNElement } from "#renderer";
+import {
+  activeElement,
+  body,
+  elementById,
+  emulateTyping,
+  flush,
+  html,
+  onFlush,
+  SNElement,
+} from "#renderer";
 import type { Op } from "./protocol.ts";
 import { devState } from "./state.ts";
 
@@ -13,16 +22,12 @@ type TreeNode = {
   class?: string;
   label?: string;
   text?: string;
+  value?: string;
+  checked?: boolean;
+  focused?: boolean;
   rect?: Rect;
   children?: Array<TreeNode>;
 };
-type Compound = {
-  tag?: string;
-  id?: string;
-  classes: Array<string>;
-  attributes: Array<[string, string | null]>;
-};
-
 const STYLES = [
   "display",
   "position",
@@ -93,51 +98,6 @@ function ownText(element: SNElement): string {
   return out.replaceAll(/\s+/g, " ").trim();
 }
 
-function parseCompound(source: string): Compound {
-  const compound: Compound = { classes: [], attributes: [] };
-  const tag = /^[a-z][\w-]*/i.exec(source);
-  if (tag != null) compound.tag = tag[0].toLowerCase();
-  const parts = source
-    .slice(tag?.[0].length ?? 0)
-    .matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]/g);
-  for (const part of parts) {
-    const [, id, className, attribute, value] = part;
-    if (id != null) compound.id = id;
-    else if (className != null) compound.classes.push(className);
-    else if (attribute != null)
-      compound.attributes.push([attribute, value ?? null]);
-  }
-  return compound;
-}
-
-function isCompoundMatch(element: SNElement, compound: Compound): boolean {
-  if (compound.tag != null && element.tag !== compound.tag) return false;
-  if (compound.id != null && element.attributes.get("id") !== compound.id)
-    return false;
-  const classes = new Set((element.attributes.get("class") ?? "").split(/\s+/));
-  for (const className of compound.classes) {
-    if (!classes.has(className)) return false;
-  }
-  for (const [name, value] of compound.attributes) {
-    const actual = element.attributes.get(name);
-    if (actual == null || (value != null && actual !== value)) return false;
-  }
-  return true;
-}
-
-function isMatch(element: SNElement, compounds: Array<Compound>): boolean {
-  const last = compounds.at(-1);
-  if (last == null || !isCompoundMatch(element, last)) return false;
-  let index = compounds.length - 2;
-  let current = element.parent;
-  while (index >= 0 && current instanceof SNElement) {
-    const compound = compounds[index];
-    if (compound != null && isCompoundMatch(current, compound)) index--;
-    current = current.parent;
-  }
-  return index < 0;
-}
-
 function find(selector: string): SNElement {
   if (selector.startsWith("text=")) {
     const text = selector.slice("text=".length);
@@ -146,16 +106,15 @@ function find(selector: string): SNElement {
       if (textOf(element) === text) found = element;
     }
     if (found != null) return found;
-  } else {
-    const compounds = selector
-      .trim()
-      .split(/\s+/)
-      .map((part) => parseCompound(part));
-    for (const element of elements(body)) {
-      if (isMatch(element, compounds)) return element;
-    }
+    throw new Error(`no element has the text ${text}`);
   }
-  throw new Error(`no element matches ${selector}`);
+  const query = host().query;
+  if (query == null) throw new Error("this host cannot match selectors");
+  const ids = query(html.id, selector);
+  if (ids == null) throw new Error(`${selector} is not a valid selector`);
+  const element = ids.length > 0 ? elementById(ids[0] ?? -1) : undefined;
+  if (element == null) throw new Error(`no element matches ${selector}`);
+  return element;
 }
 
 function rectOf(element: SNElement): Rect {
@@ -168,19 +127,43 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
   const node: TreeNode = { tag: element.tag };
   const id = element.attributes.get("id");
   const className = element.attributes.get("class");
-  const label = element.attributes.get("aria-label");
+  const isControl = element.tag === "input" || element.tag === "textarea";
+  const label = isControl
+    ? labelOf(element)
+    : (element.attributes.get("aria-label") ?? null);
   const text = ownText(element);
   const rect = layout.get(element.id);
   if (id != null) node.id = id;
   if (className != null) node.class = className;
   if (label != null) node.label = label;
   if (text !== "") node.text = text;
+  if (isControl) {
+    if (element.isTextControl) node.value = element.value;
+    else node.checked = element.checked;
+    if (activeElement() === element) node.focused = true;
+  }
   if (rect != null) node.rect = rect;
   const children = [...element.children()]
     .filter((child) => child instanceof SNElement)
     .map((child) => tree(child, layout));
   if (children.length > 0) node.children = children;
   return node;
+}
+
+function labelOf(element: SNElement): string | null {
+  const own = element.attributes.get("aria-label");
+  if (own != null) return own;
+  const id = element.attributes.get("id");
+  for (const label of elements(html)) {
+    if (label.tag !== "label") continue;
+    const target = label.attributes.get("for");
+    const isLabel =
+      (id != null && target === id) ||
+      (target == null && [...elements(label)].includes(element));
+    const text = isLabel ? textOf(label) : "";
+    if (text !== "") return text;
+  }
+  return element.attributes.get("placeholder") ?? null;
 }
 
 function point(args: Array<string>): { x: number; y: number } {
@@ -271,6 +254,31 @@ function perf(): unknown {
   };
 }
 
+function type(args: Array<string>): unknown {
+  const native = host();
+  const [selector = "", ...words] = args;
+  const element = find(selector);
+  if (!element.isTextControl)
+    throw new Error(`<${element.tag}> does not take text`);
+  const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
+  if (native.type == null) emulateTyping(element, text, settle);
+  else native.type(element.id, text);
+  settle();
+  return { value: element.value };
+}
+
+function scroll(args: Array<string>): unknown {
+  const native = host();
+  const [selector = "html", dx = "0", dy = "0"] = args;
+  const element =
+    selector === "html" || selector === "body" ? html : find(selector);
+  const { x, y } = element.scrollPosition;
+  if (native.scrollBy == null) element.scrollTo(x + Number(dx), y + Number(dy));
+  else native.scrollBy(element.id, Number(dx), Number(dy));
+  settle();
+  return element.scrollPosition;
+}
+
 export async function drive(op: Op, args: Array<string>): Promise<unknown> {
   const native = host();
   switch (op) {
@@ -306,10 +314,10 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return { x, y };
     }
     case "type": {
-      throw new Error("type lands with text inputs");
+      return type(args);
     }
     case "scroll": {
-      throw new Error("scroll lands with scroll views");
+      return scroll(args);
     }
     case "eval": {
       return serializable(

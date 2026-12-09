@@ -58,7 +58,7 @@ async function chromiumMeasure(name: string): Promise<Array<Measured>> {
 async function headlessMeasure(name: string): Promise<Array<Measured>> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
-  const app = render(component, VIEWPORT);
+  const app = render(component, { viewport: VIEWPORT });
   const out: Array<Measured> = [];
   for (const element of app.elements()) {
     const { x, y, width, height } = app.rect(element);

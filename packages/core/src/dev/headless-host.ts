@@ -1,15 +1,20 @@
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
-import type { Host, HostEnv } from "#host";
+import type { Host, HostEnv, HostStorage } from "#host";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
   setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
   computed: (id: number, property: string) => string | null;
+  query: (scope: number, selector: string) => Array<number> | null;
   layout: () => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   press: (id: number | null) => void;
+  setScroll: (id: number, x: number, y: number) => void;
+  scroll: (id: number) => Array<number> | null;
 };
 
 const native = createRequire(import.meta.url)(
@@ -17,6 +22,32 @@ const native = createRequire(import.meta.url)(
 ) as { Core: new () => NativeCore };
 
 function quiet(): void {}
+
+function sqliteStorage(path: string): HostStorage {
+  const database = new DatabaseSync(path);
+  database.exec(
+    "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  );
+  const upsert = database.prepare(
+    "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+  );
+  const remove = database.prepare("DELETE FROM items WHERE key = ?");
+  return {
+    load: () => {
+      const items: Record<string, string> = {};
+      for (const row of database.prepare("SELECT key, value FROM items").all())
+        items[String(row.key)] = String(row.value);
+      return JSON.stringify(items);
+    },
+    set: (key, value) => {
+      if (value == null) remove.run(key);
+      else upsert.run(key, value);
+    },
+    clear: () => {
+      database.exec("DELETE FROM items");
+    },
+  };
+}
 
 function hermesGlobals(): Record<string, unknown> {
   return {
@@ -39,15 +70,21 @@ export class HeadlessHost {
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
+  private readonly storage: HostStorage;
   latency = 0;
 
   constructor(
     url: string,
-    { name = "headless", ...env }: HostEnv & { name?: string } = {},
+    {
+      name = "headless",
+      storage = ":memory:",
+      ...env
+    }: HostEnv & { name?: string; storage?: string } = {},
   ) {
     this.url = url;
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
+    this.storage = sqliteStorage(storage);
   }
 
   async start(): Promise<void> {
@@ -75,12 +112,29 @@ export class HeadlessHost {
       apply: (words, strings) => core.apply(words, strings),
       layout: () => core.layout(),
       computed: (id, property) => core.computed(id, property),
+      query: (scope, selector) => core.query(scope, selector),
       tap: (x, y) => {
         const id = core.hitTest(x, y);
         if (id == null) return;
         core.press(id);
         host.dispatch?.(id, "click");
         core.press(null);
+      },
+      storage: this.storage,
+      randomBytes: (length) => {
+        const bytes = randomBytes(length);
+        return bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        );
+      },
+      scrollTo: (id, x, y) => {
+        const [, width = 0, height = 0, frameWidth = 0, frameHeight = 0] =
+          core.scroll(id) ?? [];
+        const left = Math.max(0, Math.min(x, width - frameWidth));
+        const top = Math.max(0, Math.min(y, height - frameHeight));
+        core.setScroll(id, left, top);
+        host.scrolled?.(id, left, top);
       },
       setEnv: (env) => {
         this.env = { ...this.env, ...env };

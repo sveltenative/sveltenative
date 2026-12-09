@@ -1,8 +1,11 @@
 use std::ffi::c_void;
 
 use crate::Core;
+use crate::layout::Control;
 use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, TextAlign, WhiteSpace};
 use crate::text::{Measured, TextMeasurer};
+use crate::tree::State;
+use crate::values::ColorValue;
 use crate::values::Rgba;
 
 #[repr(C)]
@@ -91,6 +94,7 @@ pub struct SnEnv {
     pub hover: bool,
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
+    pub safe_area: [f32; 4],
 }
 
 #[repr(C)]
@@ -116,6 +120,21 @@ pub struct SnNode {
     pub color: SnColor,
     pub font: SnFont,
     pub text_align: u8,
+    pub control: u8,
+    pub checked: bool,
+    pub focused: bool,
+    pub readonly: bool,
+    pub appearance: bool,
+    pub accent: SnColor,
+    pub placeholder_color: SnColor,
+    pub caret_color: SnColor,
+    pub dark: bool,
+    pub decoration: u8,
+    pub decoration_style: u8,
+    pub decoration_color: SnColor,
+    pub scroll: u8,
+    pub content_width: f32,
+    pub content_height: f32,
 }
 
 struct Callback {
@@ -159,12 +178,20 @@ pub struct SnCore {
     core: Core,
     nodes: Vec<SnNode>,
     value: String,
+    ids: Vec<u32>,
+}
+
+#[repr(C)]
+pub struct SnIds {
+    pub ptr: *const u32,
+    pub len: usize,
+    pub valid: bool,
 }
 
 fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
     let frame = node.frame;
+    let decoration = style.used_decoration();
     let is_text = node.text.is_some() && node.id != node.style_of;
-    let tag = if is_text { None } else { core.tag(node.id) };
     let border = |side: usize| {
         if is_text
             || matches!(
@@ -184,11 +211,24 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         a: 0.0,
     };
     let basis = frame.width.min(frame.height);
+    let control = if is_text { None } else { core.control(node.id) };
+    let element = if is_text {
+        None
+    } else {
+        core.tree().element(node.id)
+    };
+    let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
+    let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
+    let checked = has("checked");
+    let readonly = has("readonly");
+    let scroll = if is_text { 0 } else { core.scroll_axes(node) };
+    let tag = if is_text { None } else { core.tag(node.id) };
+    let disabled = tag.is_some() && core.is_disabled(node.id);
     SnNode {
         id: node.id,
         parent: node.parent.unwrap_or(u32::MAX),
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
-        disabled: tag.is_some() && core.is_disabled(node.id),
+        disabled,
         x: frame.x,
         y: frame.y,
         width: frame.width,
@@ -220,6 +260,32 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
             TextAlign::Justify => 3,
             _ => 0,
         },
+        control: control.map_or(0, Control::code),
+        checked,
+        focused,
+        readonly,
+        appearance: control.is_some() && style.appearance && !style.author_box,
+        accent: style
+            .accent_color
+            .map_or(transparent, |color| color.resolve(style.color).into()),
+        placeholder_color: SnColor {
+            r: 117.0 / 255.0,
+            g: 117.0 / 255.0,
+            b: 117.0 / 255.0,
+            a: 1.0,
+        },
+        caret_color: style
+            .caret_color
+            .unwrap_or(ColorValue::Current)
+            .resolve(style.color)
+            .into(),
+        dark: style.dark,
+        decoration: decoration.lines,
+        decoration_style: decoration.style,
+        decoration_color: decoration.color.into(),
+        scroll,
+        content_width: node.content[0],
+        content_height: node.content[1],
     }
 }
 
@@ -231,6 +297,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         core: Core::new(Box::new(Callback { context, measure })),
         nodes: Vec::new(),
         value: String::new(),
+        ids: Vec::new(),
     }))
 }
 
@@ -283,6 +350,7 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         hover: env.hover,
         coarse_pointer: env.coarse_pointer,
         reduced_motion: env.reduced_motion,
+        safe_area: env.safe_area,
     });
 }
 
@@ -326,4 +394,45 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
     let property = unsafe { property.to_string() };
     core.value = core.core.css_value(id, &property).unwrap_or_default();
     SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live and `selector` valid. The result stays valid until the next call on
+/// `core`; `valid` is false when the selector does not parse.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: SnStr) -> SnIds {
+    let core = unsafe { &mut *core };
+    let selector = unsafe { selector.to_string() };
+    let found = core.core.query(scope, &selector);
+    let valid = found.is_some();
+    core.ids = found.unwrap_or_default();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid,
+    }
+}
+
+/// # Safety
+/// `core` must be live and `name` valid. The result stays valid until the next call on `core`;
+/// its `ptr` is null when the attribute is absent.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnStr) -> SnStr {
+    let core = unsafe { &mut *core };
+    let name = unsafe { name.to_string() };
+    match core.core.attribute(id, &name) {
+        Some(value) => {
+            core.value = value.to_owned();
+            SnStr::of(&core.value)
+        }
+        None => SnStr::EMPTY,
+    }
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) {
+    let core = unsafe { &mut *core };
+    core.core.set_scroll(id, x, y);
 }

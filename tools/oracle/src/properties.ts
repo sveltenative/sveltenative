@@ -12,6 +12,12 @@ export const PROPERTIES = [
   "line-height",
   "flex-grow",
   "flex-shrink",
+  "text-decoration-line",
+  "text-decoration-style",
+  "text-decoration-color",
+  "color-scheme",
+  "accent-color",
+  "caret-color",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,

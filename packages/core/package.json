@@ -17,6 +17,7 @@
     "svelte": "^5.60.0"
   },
   "dependencies": {
+    "magic-string": "^0.30.21",
     "vite": "^8.4.1",
     "ws": "^8.23.1"
   },

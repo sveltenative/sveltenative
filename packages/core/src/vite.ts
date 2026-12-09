@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger, Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   build,
@@ -10,6 +11,8 @@ import {
   transformWithOxc,
   Visitor,
 } from "vite";
+import { rewriteBindings } from "./bind.ts";
+import { unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
 
@@ -25,9 +28,12 @@ const TARGET = "es2017";
 const RENDERER = fileURLToPath(new URL("renderer.ts", import.meta.url));
 const DRIVER = fileURLToPath(new URL("dev/driver.ts", import.meta.url));
 const DEV_CLIENT = fileURLToPath(new URL("dev/client.ts", import.meta.url));
+const GLOBALS = fileURLToPath(new URL("web/globals.ts", import.meta.url));
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NO_IMPORT =
   "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
+const UNSUPPORTED =
+  "{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.";
 const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
   "sveltenative",
@@ -119,6 +125,36 @@ function lowerSyntax(): Plugin {
       return result.map == null
         ? { code: result.code }
         : { code: result.code, map: result.map };
+    },
+  };
+}
+
+function nativeSource(entry: string): Plugin {
+  let entryFile = "";
+  let isBuild = false;
+  return {
+    name: "sveltenative:native-source",
+    enforce: "pre",
+    configResolved(config) {
+      entryFile = path.join(config.root, entry);
+      isBuild = config.command === "build";
+    },
+    transform(code, id) {
+      const file = id.split("?", 1)[0] ?? id;
+      if (file.endsWith(".svelte")) {
+        for (const { declaration, start } of unsupportedCss(code, file))
+          this.warn(
+            UNSUPPORTED.replaceAll("{declaration}", () => declaration),
+            start,
+          );
+        return rewriteBindings(code, file);
+      }
+      if (isBuild && file === entryFile)
+        return {
+          code: `import ${JSON.stringify(GLOBALS)};\n${code}`,
+          map: null,
+        };
+      return null;
     },
   };
 }
@@ -277,7 +313,7 @@ export function sveltenative({
       },
     },
     ...scoped(svelte(), "client"),
-    ...scoped([...nativeSvelte, lowerSyntax()], NATIVE),
+    ...scoped([nativeSource(entry), ...nativeSvelte, lowerSyntax()], NATIVE),
     native(entry),
   ];
 }

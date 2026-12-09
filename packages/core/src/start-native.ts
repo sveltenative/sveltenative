@@ -7,7 +7,16 @@ import renderer, {
   connect,
   elementById,
   flush,
+  hostFocused,
+  hostInput,
+  hostScrolled,
+  shouldInsertKey,
 } from "./renderer.ts";
+
+function settle(): void {
+  flushSync();
+  flush();
+}
 
 export function start(component: Component): void {
   const native = host();
@@ -16,11 +25,27 @@ export function start(component: Component): void {
     const target = elementById(id);
     if (target == null) return false;
     const event = activate(target, type);
-    flushSync();
-    flush();
+    settle();
     return event != null && !event.defaultPrevented;
   };
+  native.input = (id, value) => {
+    hostInput(id, value);
+    settle();
+    return elementById(id)?.value ?? value;
+  };
+  native.key = (id, key) => {
+    const isDefault = shouldInsertKey(id, key);
+    settle();
+    return isDefault;
+  };
+  native.focused = (id) => {
+    hostFocused(id);
+    settle();
+  };
+  native.scrolled = (id, x, y) => {
+    hostScrolled(id, x, y);
+    settle();
+  };
   mount(component, { target: body, renderer });
-  flushSync();
-  flush();
+  settle();
 }

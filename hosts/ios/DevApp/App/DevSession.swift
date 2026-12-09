@@ -6,7 +6,7 @@ private let log = Logger(subsystem: "dev.sveltenative", category: "dev")
 
 @MainActor
 final class DevSession: NSObject, URLSessionWebSocketDelegate {
-  let view = SvelteNativeView()
+  let view: SvelteNativeView
 
   private let server: URL
   private var session: URLSession!
@@ -18,6 +18,11 @@ final class DevSession: NSObject, URLSessionWebSocketDelegate {
 
   init(server: URL) {
     self.server = server
+    var origin = URLComponents()
+    origin.scheme = server.scheme
+    origin.host = server.host
+    origin.port = server.port
+    view = SvelteNativeView(origin: origin.string ?? server.absoluteString)
     super.init()
     session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     view.onSend = { [weak self] text in self?.send(text) }

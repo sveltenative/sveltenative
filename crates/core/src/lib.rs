@@ -9,6 +9,7 @@ pub mod values;
 
 use layout::{Frame, Layout, RenderNode};
 use style::{ComputedStyle, Env, Styler};
+use taffy::style::Overflow;
 use text::TextMeasurer;
 use tree::{Element, HTML, Kind, NodeId, State, Tree};
 
@@ -34,6 +35,7 @@ pub enum OpError {
     Truncated(usize),
     Unknown(u32, usize),
     MissingString(u32),
+    MissingNode(u32, usize),
 }
 
 pub struct Core {
@@ -44,6 +46,7 @@ pub struct Core {
     render: Vec<RenderNode>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
+    scroll: std::collections::HashMap<NodeId, (f32, f32)>,
 }
 
 impl Core {
@@ -56,6 +59,7 @@ impl Core {
             render: Vec::new(),
             dirty: true,
             measurer,
+            scroll: std::collections::HashMap::new(),
         }
     }
 
@@ -110,7 +114,15 @@ impl Core {
                 op::CREATE_FRAGMENT => self.tree.create(args[0], Kind::Fragment),
                 op::INSERT => {
                     let anchor = (args[2] != op::NONE).then_some(args[2]);
+                    for id in [Some(args[0]), Some(args[1]), anchor].into_iter().flatten() {
+                        if self.tree.get(id).is_none() {
+                            return Err(OpError::MissingNode(id, at));
+                        }
+                    }
                     self.tree.insert(args[0], args[1], anchor);
+                }
+                op::REMOVE if self.tree.get(args[0]).is_none() => {
+                    return Err(OpError::MissingNode(args[0], at));
                 }
                 op::REMOVE => self.tree.detach(args[0]),
                 op::SET_TEXT => {
@@ -132,12 +144,20 @@ impl Core {
                 }
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.state = State(args[1] as u8);
+                        element.state = State(
+                            (element.state.0 & State::ACTIVE) | (args[1] as u8 & !State::ACTIVE),
+                        );
                     }
                 }
                 op::ADD_SHEET => self.styler.add_sheet(args[0], text(args[1])?),
                 op::REMOVE_SHEET => self.styler.remove_sheet(args[0]),
-                _ => self.tree.destroy(args[0]),
+                _ => {
+                    self.scroll.remove(&args[0]);
+                    if self.tree.get(args[0]).is_none() {
+                        return Err(OpError::MissingNode(args[0], at));
+                    }
+                    self.tree.destroy(args[0]);
+                }
             }
             at += 1 + arity;
         }
@@ -272,15 +292,92 @@ impl Core {
         self.dirty = true;
     }
 
+    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
+        if x == 0.0 && y == 0.0 {
+            self.scroll.remove(&id);
+        } else {
+            self.scroll.insert(id, (x, y));
+        }
+    }
+
+    pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
+        self.scroll.get(&id).copied().unwrap_or((0.0, 0.0))
+    }
+
+    fn child_shift(&self, parent: NodeId) -> (f32, f32) {
+        if parent == HTML {
+            (0.0, 0.0)
+        } else {
+            self.scroll_offset(parent)
+        }
+    }
+
+    fn viewport_overflow(&self) -> (Overflow, Overflow) {
+        let of = |id: NodeId| {
+            self.style(id)
+                .map_or((Overflow::Visible, Overflow::Visible), |style| {
+                    (style.overflow_x, style.overflow_y)
+                })
+        };
+        let root = of(HTML);
+        if root == (Overflow::Visible, Overflow::Visible) {
+            of(tree::BODY)
+        } else {
+            root
+        }
+    }
+
+    pub fn scroll_axes(&self, node: &RenderNode) -> u8 {
+        let id = node.id;
+        let scrolls = |overflow: Overflow| overflow == Overflow::Scroll;
+        if id == HTML {
+            let (x, y) = self.viewport_overflow();
+            let open =
+                |overflow: Overflow| matches!(overflow, Overflow::Visible | Overflow::Scroll);
+            let horizontal = open(x) && node.content[0] > self.env.width + 0.5;
+            let vertical = open(y) && node.content[1] > self.env.height + 0.5;
+            return u8::from(horizontal) | (u8::from(vertical) << 1);
+        }
+        let Some(style) = self.style(id) else {
+            return 0;
+        };
+        if id == tree::BODY
+            && self.style(HTML).is_some_and(|html| {
+                (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
+            })
+        {
+            return 0;
+        }
+        u8::from(scrolls(style.overflow_x)) | (u8::from(scrolls(style.overflow_y)) << 1)
+    }
+
+    pub fn control(&self, id: NodeId) -> Option<layout::Control> {
+        layout::Control::of(&self.tree, id)
+    }
+
+    pub fn query(&self, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
+        self.tree.get(scope)?;
+        select::query(&self.tree, scope, selector)
+    }
+
+    pub fn attribute(&self, id: NodeId, name: &str) -> Option<&str> {
+        self.tree.element(id)?.attr(name)
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         let mut origins = std::collections::HashMap::new();
         let mut hit = None;
+        let viewport = self.scroll_offset(HTML);
         for node in &self.render {
-            let (px, py) = node
-                .parent
-                .and_then(|parent| origins.get(&parent).copied())
-                .unwrap_or((0.0, 0.0));
+            let (px, py) = match node.parent {
+                Some(parent) => {
+                    let (ox, oy) = origins.get(&parent).copied().unwrap_or((0.0, 0.0));
+                    let (sx, sy) = self.child_shift(parent);
+                    (ox - sx, oy - sy)
+                }
+                None => (-viewport.0, -viewport.1),
+            };
             let (ax, ay) = (px + node.frame.x, py + node.frame.y);
             origins.insert(node.id, (ax, ay));
             let visible = self
@@ -306,10 +403,14 @@ impl Core {
         let mut frame = self.render.iter().find(|node| node.id == id)?.clone();
         while let Some(parent) = frame.parent {
             let parent_node = self.render.iter().find(|node| node.id == parent)?;
-            frame.frame.x += parent_node.frame.x;
-            frame.frame.y += parent_node.frame.y;
+            let (sx, sy) = self.child_shift(parent);
+            frame.frame.x += parent_node.frame.x - sx;
+            frame.frame.y += parent_node.frame.y - sy;
             frame.parent = parent_node.parent;
         }
+        let (vx, vy) = self.scroll_offset(HTML);
+        frame.frame.x -= vx;
+        frame.frame.y -= vy;
         Some(frame.frame)
     }
 }

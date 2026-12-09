@@ -1,13 +1,16 @@
 use std::borrow::Borrow;
 use std::fmt;
 
-use cssparser::{ParseError, ToCss};
+use cssparser::{ParseError, Parser, ToCss};
 use precomputed_hash::PrecomputedHash;
 use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
 use selectors::bloom::BloomFilter;
-use selectors::context::MatchingContext;
-use selectors::matching::ElementSelectorFlags;
-use selectors::parser::SelectorParseErrorKind;
+use selectors::context::{
+    MatchingContext, MatchingForInvalidation, MatchingMode, NeedsSelectorFlags, QuirksMode,
+    SelectorCaches,
+};
+use selectors::matching::{ElementSelectorFlags, matches_selector_list};
+use selectors::parser::{ParseRelative, SelectorList, SelectorParseErrorKind};
 use selectors::{OpaqueElement, SelectorImpl};
 
 use crate::tree::{Element as Data, HTML, NodeId, State, Tree};
@@ -299,7 +302,8 @@ impl selectors::Element for El<'_> {
         match pc {
             PseudoClass::Hover => data.state.has(State::HOVER),
             PseudoClass::Active => data.state.has(State::ACTIVE),
-            PseudoClass::Focus | PseudoClass::FocusVisible => data.state.has(State::FOCUS),
+            PseudoClass::Focus => data.state.has(State::FOCUS),
+            PseudoClass::FocusVisible => data.state.has(State::FOCUS_VISIBLE),
             PseudoClass::FocusWithin => self.has_focus_within(),
             PseudoClass::Disabled => data.attr("disabled").is_some(),
             PseudoClass::Enabled => data.attr("disabled").is_none(),
@@ -372,4 +376,34 @@ impl selectors::Element for El<'_> {
     fn add_element_unique_hashes(&self, _filter: &mut BloomFilter) -> bool {
         false
     }
+}
+
+pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
+    let list = SelectorList::parse(
+        &SelectorParser,
+        &mut Parser::new(selector),
+        ParseRelative::No,
+    )
+    .ok()?;
+    let mut caches = SelectorCaches::default();
+    let mut context = MatchingContext::new(
+        MatchingMode::Normal,
+        None,
+        &mut caches,
+        QuirksMode::NoQuirks,
+        NeedsSelectorFlags::No,
+        MatchingForInvalidation::No,
+    );
+    let mut found = Vec::new();
+    let mut stack: Vec<NodeId> = tree.element_children(scope).collect();
+    stack.reverse();
+    while let Some(id) = stack.pop() {
+        if matches_selector_list(&list, El::new(tree, id), &mut context) {
+            found.push(id);
+        }
+        let start = stack.len();
+        stack.extend(tree.element_children(id));
+        stack[start..].reverse();
+    }
+    Some(found)
 }

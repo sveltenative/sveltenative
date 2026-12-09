@@ -265,6 +265,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/cli
 
+  apps/todo:
+    dependencies:
+      '@sveltenative/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+    devDependencies:
+      '@sveltenative/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+
   packages/cli:
     dependencies:
       '@sveltenative/core':
@@ -279,6 +292,9 @@ importers:
 
   packages/core:
     dependencies:
+      magic-string:
+        specifier: ^0.30.21
+        version: 0.30.21
       svelte:
         specifier: ^5.60.0
         version: 5.60.2(@typescript-eslint/types@8.75.0)

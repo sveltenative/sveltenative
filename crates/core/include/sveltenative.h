@@ -38,6 +38,7 @@ typedef struct {
   bool hover;
   bool coarse_pointer;
   bool reduced_motion;
+  float safe_area[4];
 } SnEnv;
 
 typedef struct {
@@ -68,7 +69,28 @@ typedef struct {
   SnColor color;
   SnFont font;
   uint8_t text_align;
+  uint8_t control;
+  bool checked;
+  bool focused;
+  bool readonly;
+  bool appearance;
+  SnColor accent;
+  SnColor placeholder_color;
+  SnColor caret_color;
+  bool dark;
+  uint8_t decoration;
+  uint8_t decoration_style;
+  SnColor decoration_color;
+  uint8_t scroll;
+  float content_width;
+  float content_height;
 } SnNode;
+
+typedef struct {
+  const uint32_t *ptr;
+  size_t len;
+  bool valid;
+} SnIds;
 
 #ifdef __cplusplus
 extern "C" {
@@ -93,6 +115,12 @@ uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 void sn_core_press(SnCore *core, uint32_t id);
 
 SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
+
+SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
+
+SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
+
+void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 #ifdef __cplusplus
 }  // extern "C"

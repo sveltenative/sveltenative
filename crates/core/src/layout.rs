@@ -6,7 +6,7 @@ use taffy::style::{
 use taffy::{Point, Rect, Size};
 
 use crate::style::{ComputedStyle, Display, Position, TextAlign, WhiteSpace};
-use crate::text::{TextMeasurer, collapse};
+use crate::text::{Measured, TextMeasurer, collapse};
 use crate::tree::{HTML, Kind, NodeId, Tree};
 use crate::values::Len;
 
@@ -27,12 +27,61 @@ pub struct RenderNode {
     pub style_of: NodeId,
     pub margin: [f32; 4],
     pub padding: [f32; 4],
+    pub content: [f32; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    TextField,
+    TextArea,
+    Checkbox,
+    Radio,
+}
+
+impl Control {
+    pub fn of(tree: &Tree, id: NodeId) -> Option<Self> {
+        let element = tree.element(id)?;
+        match element.tag.as_str() {
+            "textarea" => Some(Self::TextArea),
+            "input" => match element
+                .attr("type")
+                .unwrap_or("text")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "checkbox" => Some(Self::Checkbox),
+                "radio" => Some(Self::Radio),
+                "hidden" | "button" | "submit" | "reset" | "image" | "file" | "color" | "range" => {
+                    None
+                }
+                _ => Some(Self::TextField),
+            },
+            _ => None,
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            Self::TextField => 1,
+            Self::TextArea => 2,
+            Self::Checkbox => 3,
+            Self::Radio => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sizing {
+    control: Control,
+    columns: f32,
+    rows: f32,
 }
 
 struct Leaf {
     text: String,
     style_of: NodeId,
     boxed: bool,
+    sizing: Option<Sizing>,
 }
 
 enum Owner {
@@ -248,6 +297,7 @@ impl<'a> Layout<'a> {
                     text,
                     style_of,
                     boxed,
+                    sizing: None,
                 },
             )
             .expect("taffy leaf");
@@ -353,10 +403,48 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn control(&mut self, id: NodeId, style: &ComputedStyle) -> Option<taffy::NodeId> {
+        let control = Control::of(self.tree, id)?;
+        let element = self.tree.element(id)?;
+        let number = |name: &str, fallback: f32| {
+            element
+                .attr(name)
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .filter(|value| *value > 0.0)
+                .unwrap_or(fallback)
+        };
+        let (columns, rows) = match control {
+            Control::TextField => (number("size", 20.0), 1.0),
+            Control::TextArea => (number("cols", 20.0), number("rows", 2.0)),
+            Control::Checkbox | Control::Radio => (0.0, 0.0),
+        };
+        let node = self
+            .taffy
+            .new_leaf_with_context(
+                taffy_style(style),
+                Leaf {
+                    text: String::new(),
+                    style_of: id,
+                    boxed: true,
+                    sizing: Some(Sizing {
+                        control,
+                        columns,
+                        rows,
+                    }),
+                },
+            )
+            .expect("taffy leaf");
+        self.owners.push((node, Owner::Element(id)));
+        Some(node)
+    }
+
     fn element(&mut self, id: NodeId) -> Option<taffy::NodeId> {
         let style = self.style(id)?;
         if style.display == Display::None {
             return None;
+        }
+        if let Some(node) = self.control(id, style) {
+            return Some(node);
         }
         let mut items = Vec::new();
         self.items(id, &mut items);
@@ -472,7 +560,10 @@ impl<'a> Layout<'a> {
                                 AvailableSpace::MinContent => Some(0.0),
                                 AvailableSpace::MaxContent => None,
                             });
-                            let measured = measurer.measure(&leaf.text, text_style, max_width);
+                            let measured = match leaf.sizing {
+                                Some(sizing) => intrinsic(sizing, text_style, measurer),
+                                None => measurer.measure(&leaf.text, text_style, max_width),
+                            };
                             baseline = measured.baseline;
                             Size {
                                 width: known.width.unwrap_or(measured.width),
@@ -491,6 +582,11 @@ impl<'a> Layout<'a> {
             )
             .expect("taffy compute");
 
+        let viewport = self.taffy.layout(root).expect("layout");
+        let viewport_content = Size {
+            width: width + viewport.scroll_width(),
+            height: height + viewport.scroll_height(),
+        };
         let mut absolute = std::collections::HashMap::new();
         let mut stack = vec![(root, 0.0f32, 0.0f32)];
         while let Some((node, x, y)) = stack.pop() {
@@ -528,6 +624,7 @@ impl<'a> Layout<'a> {
                     let text = self
                         .taffy
                         .get_node_context(*node)
+                        .filter(|leaf| leaf.sizing.is_none())
                         .map(|leaf| leaf.text.clone());
                     (*id, text, *id)
                 }
@@ -547,7 +644,32 @@ impl<'a> Layout<'a> {
             let used = self.taffy.layout(*node).expect("layout");
             let sides =
                 |rect: taffy::geometry::Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
+            let content = if id == HTML {
+                [
+                    viewport_content.width.max(width),
+                    viewport_content.height.max(height),
+                ]
+            } else {
+                let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
+                [
+                    used.scroll_width()
+                        + client(
+                            width,
+                            used.border.left,
+                            used.border.right,
+                            used.scrollbar_size.width,
+                        ),
+                    used.scroll_height()
+                        + client(
+                            height,
+                            used.border.top,
+                            used.border.bottom,
+                            used.scrollbar_size.height,
+                        ),
+                ]
+            };
             out.push(RenderNode {
+                content,
                 margin: sides(used.margin),
                 padding: sides(used.padding),
                 id,
@@ -564,6 +686,36 @@ impl<'a> Layout<'a> {
         }
         out.sort_by_key(|node| order_key(self.tree, node.id));
         out
+    }
+}
+
+fn intrinsic(sizing: Sizing, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> Measured {
+    match sizing.control {
+        Control::Checkbox | Control::Radio => {
+            let side = if style.appearance { 13.0 } else { 0.0 };
+            let inner = |a: usize, b: usize| {
+                (side
+                    - style.padding[a].px
+                    - style.padding[b].px
+                    - style.border(a)
+                    - style.border(b))
+                .max(0.0)
+            };
+            let height = inner(0, 2);
+            Measured {
+                width: inner(1, 3),
+                height,
+                baseline: height,
+            }
+        }
+        Control::TextField | Control::TextArea => {
+            let line = measurer.measure("0", style, None);
+            Measured {
+                width: (sizing.columns * line.width - 1e-3).ceil(),
+                height: sizing.rows * line.height,
+                baseline: line.baseline,
+            }
+        }
     }
 }
 

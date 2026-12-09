@@ -17,7 +17,7 @@ const STYLES = [
   "opacity",
 ];
 
-function inPage([op, args]: readonly [string, Array<string>]): unknown {
+function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
   const normalize = (text: string | null): string =>
     (text ?? "").replaceAll(/\s+/g, " ").trim();
   const find = (selector: string): Element => {
@@ -51,9 +51,28 @@ function inPage([op, args]: readonly [string, Array<string>]): unknown {
     if (element.id !== "") node.id = element.id;
     const className = element.getAttribute("class");
     if (className != null) node.class = className;
-    const label = element.getAttribute("aria-label");
-    if (label != null) node.label = label;
+    const isControl =
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement;
+    const label = isControl
+      ? (element.getAttribute("aria-label") ??
+          normalize(
+            [...(element.labels ?? [])]
+              .map((item) => item.textContent)
+              .join(" "),
+          )) ||
+        element.getAttribute("placeholder")
+      : element.getAttribute("aria-label");
+    if (label != null && label !== "") node.label = label;
     const text = ownText(element);
+    if (isControl) {
+      const isToggle =
+        element instanceof HTMLInputElement &&
+        (element.type === "checkbox" || element.type === "radio");
+      if (isToggle) node.checked = element.checked;
+      else node.value = element.value;
+      if (document.activeElement === element) node.focused = true;
+    }
     if (text !== "") node.text = text;
     node.rect = rect(element);
     const children = [...element.children]
@@ -77,6 +96,33 @@ function inPage([op, args]: readonly [string, Array<string>]): unknown {
       return Object.fromEntries(
         rest.map((property) => [property, style.getPropertyValue(property)]),
       );
+    }
+    case "focus": {
+      const element = find(first);
+      if (!(element instanceof HTMLElement))
+        throw new TypeError(`${first} cannot take focus`);
+      element.focus();
+      return null;
+    }
+    case "value": {
+      const element = find(first);
+      return element instanceof HTMLInputElement ||
+        element instanceof HTMLTextAreaElement
+        ? { value: element.value }
+        : null;
+    }
+    case "scroll": {
+      const [dx = "0", dy = "0"] = rest;
+      const element =
+        first === "html" || first === "body"
+          ? (document.scrollingElement ?? document.documentElement)
+          : find(first);
+      element.scrollBy({
+        left: Number(dx),
+        top: Number(dy),
+        behavior: "instant",
+      });
+      return { x: element.scrollLeft, y: element.scrollTop };
     }
     case "point": {
       const box = rect(find(args.join(" ")));
@@ -147,10 +193,20 @@ export class WebDevice {
         return point;
       }
       case "type": {
-        throw new Error("type lands with text inputs");
+        const [selector = "", ...words] = args;
+        await page.evaluate(inPage, ["focus", [selector]] as const);
+        const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
+        const [first = "", ...rest] = text.split("\n");
+        if (first !== "") await page.keyboard.insertText(first);
+        for (const segment of rest) {
+          await page.keyboard.press("Enter");
+          if (segment !== "") await page.keyboard.insertText(segment);
+        }
+        return page.evaluate(inPage, ["value", [selector]] as const);
       }
       case "scroll": {
-        throw new Error("scroll lands with scroll views");
+        const [selector = "html", dx = "0", dy = "0"] = args;
+        return page.evaluate(inPage, ["scroll", [selector, dx, dy]] as const);
       }
       case "eval": {
         return page.evaluate(args.join(" "));

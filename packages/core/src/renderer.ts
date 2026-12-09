@@ -1,4 +1,5 @@
 import { createRenderer } from "svelte/renderer";
+import type { Host } from "./host.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -58,15 +59,139 @@ type Listener = {
   isOnce: boolean;
 };
 
+const NOT_TEXT = new Set([
+  "checkbox",
+  "radio",
+  "hidden",
+  "button",
+  "submit",
+  "reset",
+  "image",
+  "file",
+  "color",
+  "range",
+]);
+
+const connection: { host: Host | null } = { host: null };
+
+const FORM_CONTROLS = new Set([
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "option",
+  "optgroup",
+  "fieldset",
+]);
+
+const focus: { element: SNElement | null; isEdited: boolean } = {
+  element: null,
+  isEdited: false,
+};
+
+const BODY_ID = 1;
+
+function nativeHost(): Host | null {
+  return connection.host;
+}
+
 export class SNElement extends SNContainer {
   readonly kind = "element";
   readonly tag: string;
   readonly attributes = new Map<string, string>();
   readonly listeners = new Map<string, Array<Listener>>();
+  scrollPosition = { x: 0, y: 0 };
 
   constructor(id: number, tag: string) {
     super(id);
     this.tag = tag;
+  }
+
+  get type(): string {
+    const fallback =
+      this.tag === "input" ? "text" : this.tag === "button" ? "submit" : "";
+    return (this.attributes.get("type") ?? fallback).toLowerCase();
+  }
+
+  get value(): string {
+    return this.attributes.get("value") ?? "";
+  }
+
+  set value(next: string) {
+    writeAttribute(this, "value", next);
+  }
+
+  get checked(): boolean {
+    return this.attributes.has("checked");
+  }
+
+  set checked(next: boolean) {
+    writeAttribute(this, "checked", next ? "" : null);
+  }
+
+  get disabled(): boolean {
+    return FORM_CONTROLS.has(this.tag) && this.attributes.has("disabled");
+  }
+
+  get form(): SNElement | null {
+    const owner = this.attributes.get("form");
+    if (owner != null) {
+      const found = byId(owner);
+      return found?.tag === "form" ? found : null;
+    }
+    return closest(this, (element) => element.tag === "form");
+  }
+
+  get isTextControl(): boolean {
+    return (
+      this.tag === "textarea" ||
+      (this.tag === "input" && !NOT_TEXT.has(this.type))
+    );
+  }
+
+  get scrollTop(): number {
+    return this.scrollPosition.y;
+  }
+
+  set scrollTop(y: number) {
+    this.scrollTo(this.scrollPosition.x, y);
+  }
+
+  get scrollLeft(): number {
+    return this.scrollPosition.x;
+  }
+
+  set scrollLeft(x: number) {
+    this.scrollTo(x, this.scrollPosition.y);
+  }
+
+  scrollTo(x: number | { left?: number; top?: number } = {}, y = 0): void {
+    const target =
+      typeof x === "number"
+        ? { x, y }
+        : {
+            x: x.left ?? this.scrollPosition.x,
+            y: x.top ?? this.scrollPosition.y,
+          };
+    const scroller = scrollerOf(this);
+    const host = nativeHost();
+    if (host?.scrollTo == null) {
+      scroller.scrollPosition = target;
+      return;
+    }
+    host.scrollTo(
+      scroller.id === BODY_ID ? 0 : scroller.id,
+      target.x,
+      target.y,
+    );
+  }
+
+  focus(): void {
+    focusElement(this, false);
+  }
+
+  blur(): void {
+    if (focus.element === this) focusElement(null, false);
   }
 }
 
@@ -136,6 +261,8 @@ class Bridge {
     this.backend = backend;
     this.words = [];
     this.strings = [];
+    for (const node of this.detached) this.forget(node);
+    this.detached.clear();
     for (const [css, id] of this.sheets)
       this.emit(OP.addSheet, id, this.string(css));
     this.flush();
@@ -203,7 +330,8 @@ class Bridge {
 
 const bridge = new Bridge();
 
-export function connect(backend: Backend): void {
+export function connect(backend: Host): void {
+  connection.host = backend;
   bridge.connect(backend);
 }
 
@@ -233,10 +361,75 @@ export function setState(element: SNElement, flags: number): void {
 }
 
 export const html = bridge.register(new SNElement(0, "html"));
-export const body = bridge.register(new SNElement(1, "body"));
+export const body = bridge.register(new SNElement(BODY_ID, "body"));
 html.first = body;
 html.last = body;
 body.parent = html;
+
+function scrollerOf(element: SNElement): SNElement {
+  return element === body ? html : element;
+}
+
+function* descendants(root: SNParent): Generator<SNElement> {
+  for (const child of root.children()) {
+    if (!(child instanceof SNElement)) continue;
+    yield child;
+    yield* descendants(child);
+  }
+}
+
+function byId(id: string): SNElement | null {
+  for (const element of descendants(html)) {
+    if (element.attributes.get("id") === id) return element;
+  }
+  return null;
+}
+
+function closest(
+  element: SNElement,
+  isMatch: (element: SNElement) => boolean,
+): SNElement | null {
+  let current: SNParent | null = element;
+  while (current instanceof SNElement) {
+    if (isMatch(current)) return current;
+    current = current.parent;
+  }
+  return null;
+}
+
+function isInside(ancestor: SNParent, node: SNChild | null): boolean {
+  let current: SNParent | SNChild | null = node;
+  while (current != null) {
+    if (current === ancestor) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+function isConnected(element: SNElement): boolean {
+  return isInside(html, element) || element === html;
+}
+
+function writeAttribute(
+  element: SNElement,
+  name: string,
+  text: string | null,
+): void {
+  if (text == null) {
+    if (!element.attributes.has(name)) return;
+    element.attributes.delete(name);
+    bridge.emit(OP.removeAttribute, element.id, bridge.string(name));
+    return;
+  }
+  if (element.attributes.get(name) === text) return;
+  element.attributes.set(name, text);
+  bridge.emit(
+    OP.setAttribute,
+    element.id,
+    bridge.string(name),
+    bridge.string(text),
+  );
+}
 
 function detach(node: SNChild): void {
   const { parent } = node;
@@ -267,7 +460,34 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   else anchor.prev = node;
 }
 
-function attributeText(value: unknown): string | null {
+const BOOLEAN_ATTRIBUTES = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
+function attributeText(name: string, value: unknown): string | null {
   switch (typeof value) {
     case "string": {
       return value;
@@ -277,6 +497,7 @@ function attributeText(value: unknown): string | null {
       return String(value);
     }
     case "boolean": {
+      if (!BOOLEAN_ATTRIBUTES.has(name)) return String(value);
       return value ? "" : null;
     }
     default: {
@@ -285,6 +506,17 @@ function attributeText(value: unknown): string | null {
   }
 }
 
+type EventInit = {
+  bubbles?: boolean;
+  cancelable?: boolean;
+  detail?: unknown;
+  key?: string;
+  data?: string | null;
+  inputType?: string;
+  relatedTarget?: SNElement | null;
+  submitter?: SNElement | null;
+};
+
 export class SNEvent {
   private stopState = 0;
   readonly type: string;
@@ -292,19 +524,34 @@ export class SNEvent {
   readonly cancelable: boolean;
   readonly detail: unknown;
   readonly timeStamp = performance.now();
+  readonly key: string | undefined;
+  readonly code: string | undefined;
+  readonly data: string | null;
+  readonly inputType: string | undefined;
+  readonly relatedTarget: SNElement | null;
+  readonly submitter: SNElement | null;
+  readonly isComposing = false;
+  readonly isTrusted = true;
   target: SNElement | null = null;
   currentTarget: SNElement | null = null;
   eventPhase = 0;
   defaultPrevented = false;
 
-  constructor(
-    type: string,
-    init: { bubbles?: boolean; cancelable?: boolean; detail?: unknown } = {},
-  ) {
+  constructor(type: string, init: EventInit = {}) {
     this.type = type;
     this.bubbles = init.bubbles ?? false;
     this.cancelable = init.cancelable ?? false;
     this.detail = init.detail;
+    this.key = init.key;
+    this.code = init.key;
+    this.data = init.data ?? null;
+    this.inputType = init.inputType;
+    this.relatedTarget = init.relatedTarget ?? null;
+    this.submitter = init.submitter ?? null;
+  }
+
+  get srcElement(): SNElement | null {
+    return this.target;
   }
 
   preventDefault(): void {
@@ -361,22 +608,314 @@ function invoke(
   }
 }
 
-const FORM_CONTROLS = new Set([
+const FOCUS = 4;
+const FOCUS_VISIBLE = 8;
+const LABELABLE = new Set([
   "button",
   "input",
+  "meter",
+  "output",
+  "progress",
   "select",
   "textarea",
-  "option",
-  "optgroup",
-  "fieldset",
 ]);
 
-export function activate(target: SNElement, type: string): SNEvent | null {
-  if (FORM_CONTROLS.has(target.tag) && target.attributes.has("disabled"))
-    return null;
-  const event = new SNEvent(type, { bubbles: true, cancelable: true });
+export function activeElement(): SNElement {
+  return focus.element ?? body;
+}
+
+function isFocusable(element: SNElement): boolean {
+  if (element.disabled || !isConnected(element)) return false;
+  if (element.attributes.has("tabindex")) return true;
+  switch (element.tag) {
+    case "input": {
+      return element.type !== "hidden";
+    }
+    case "textarea":
+    case "select":
+    case "button": {
+      return true;
+    }
+    case "a": {
+      return element.attributes.has("href");
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function fire(target: SNElement, type: string, init: EventInit = {}): SNEvent {
+  const event = new SNEvent(type, init);
   dispatch(target, event);
   return event;
+}
+
+function commitChange(element: SNElement): void {
+  if (!element.isTextControl || !focus.isEdited) return;
+  focus.isEdited = false;
+  fire(element, "change", { bubbles: true });
+}
+
+function focusElement(next: SNElement | null, isFromHost: boolean): void {
+  if (next != null && !isFocusable(next)) return;
+  if (next === focus.element) return;
+  const previous = focus.element;
+  const host = nativeHost();
+  if (previous != null) {
+    commitChange(previous);
+    focus.element = null;
+    bridge.emit(OP.setState, previous.id, 0);
+    if (!isFromHost && previous.isTextControl && next?.isTextControl !== true)
+      host?.blur?.(previous.id);
+    fire(previous, "blur", { relatedTarget: next });
+    fire(previous, "focusout", { bubbles: true, relatedTarget: next });
+  }
+  if (next == null || focus.element != null) return;
+  focus.element = next;
+  focus.isEdited = false;
+  bridge.emit(
+    OP.setState,
+    next.id,
+    FOCUS | (next.isTextControl ? FOCUS_VISIBLE : 0),
+  );
+  if (!isFromHost && next.isTextControl) host?.focus?.(next.id);
+  fire(next, "focus", { relatedTarget: previous });
+  fire(next, "focusin", { bubbles: true, relatedTarget: previous });
+}
+
+function labeledControl(label: SNElement): SNElement | null {
+  const target = label.attributes.get("for");
+  if (target != null) {
+    const found = byId(target);
+    return found != null && LABELABLE.has(found.tag) ? found : null;
+  }
+  for (const element of descendants(label)) {
+    if (LABELABLE.has(element.tag) && element.type !== "hidden") return element;
+  }
+  return null;
+}
+
+function hasActivation(element: SNElement): boolean {
+  switch (element.tag) {
+    case "input": {
+      return ["checkbox", "radio", "submit", "reset", "image"].includes(
+        element.type,
+      );
+    }
+    case "button":
+    case "label": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function radioGroup(radio: SNElement): Array<SNElement> {
+  const name = radio.attributes.get("name");
+  if (name == null || name === "") return [radio];
+  const form = radio.form;
+  const root: SNParent = form ?? html;
+  return [...descendants(root)].filter(
+    (element) =>
+      element.tag === "input" &&
+      element.type === "radio" &&
+      element.attributes.get("name") === name &&
+      element.form === form,
+  );
+}
+
+function submitButtons(form: SNElement): Array<SNElement> {
+  return [...descendants(html)].filter(
+    (element) =>
+      element.form === form &&
+      ((element.tag === "button" && element.type === "submit") ||
+        (element.tag === "input" &&
+          (element.type === "submit" || element.type === "image"))),
+  );
+}
+
+function submit(form: SNElement, submitter: SNElement | null): void {
+  fire(form, "submit", { bubbles: true, cancelable: true, submitter });
+}
+
+function reset(form: SNElement): void {
+  if (fire(form, "reset", { bubbles: true, cancelable: true }).defaultPrevented)
+    return;
+  for (const element of descendants(html)) {
+    if (element.form !== form) continue;
+    if (element.isTextControl) element.value = "";
+    if (element.type === "checkbox" || element.type === "radio")
+      element.checked = false;
+  }
+}
+
+type Toggle = { isChanged: boolean; restore: () => void };
+
+function toggle(activator: SNElement | null): Toggle | null {
+  if (activator?.tag !== "input") return null;
+  if (activator.type === "checkbox") {
+    const wasChecked = activator.checked;
+    activator.checked = !wasChecked;
+    return {
+      isChanged: true,
+      restore: () => {
+        activator.checked = wasChecked;
+      },
+    };
+  }
+  if (activator.type !== "radio") return null;
+  const group = radioGroup(activator);
+  const previous = group.find((element) => element.checked) ?? null;
+  for (const element of group) element.checked = element === activator;
+  return {
+    isChanged: previous !== activator,
+    restore: () => {
+      for (const element of group) element.checked = element === previous;
+    },
+  };
+}
+
+function activateAfterClick(activator: SNElement, target: SNElement): void {
+  if (activator.tag === "label") {
+    const control = labeledControl(activator);
+    if (control == null || isInside(control, target)) return;
+    if (control.isTextControl) focusElement(control, false);
+    else click(control);
+    return;
+  }
+  const form = activator.form;
+  if (form == null || activator.disabled) return;
+  if (activator.type === "submit" || activator.type === "image")
+    submit(form, activator);
+  else if (activator.type === "reset") reset(form);
+}
+
+function click(target: SNElement): SNEvent | null {
+  if (target.disabled) return null;
+  const activator = closest(target, hasActivation);
+  const toggled = toggle(activator);
+  const event = new SNEvent("click", { bubbles: true, cancelable: true });
+  dispatch(target, event);
+  if (event.defaultPrevented) {
+    toggled?.restore();
+    return event;
+  }
+  if (activator == null) return event;
+  if (toggled?.isChanged === true) {
+    fire(activator, "input", { bubbles: true });
+    fire(activator, "change", { bubbles: true });
+  } else if (toggled == null) {
+    activateAfterClick(activator, target);
+  }
+  return event;
+}
+
+export function activate(target: SNElement, type: string): SNEvent | null {
+  if (type !== "click") {
+    if (target.disabled) return null;
+    return fire(target, type, { bubbles: true, cancelable: true });
+  }
+  if (target.disabled) return null;
+  const focusable = closest(target, isFocusable);
+  const label = closest(target, (element) => element.tag === "label");
+  const isOwnLabel =
+    focusable == null &&
+    label != null &&
+    focus.element != null &&
+    labeledControl(label) === focus.element;
+  if (!isOwnLabel && (focusable == null || !isInside(focusable, focus.element)))
+    focusElement(focusable, false);
+  return click(target);
+}
+
+function implicitSubmit(input: SNElement): void {
+  const form = input.form;
+  if (form == null) return;
+  const [button] = submitButtons(form);
+  if (button != null) {
+    click(button);
+    return;
+  }
+  const fields = [...descendants(html)].filter(
+    (element) =>
+      element.form === form && element.tag === "input" && element.isTextControl,
+  );
+  if (fields.length <= 1) submit(form, null);
+}
+
+export function hostInput(id: number, value: string): void {
+  const element = bridge.element(id);
+  if (element == null) return;
+  element.value = value;
+  if (element === focus.element) focus.isEdited = true;
+  fire(element, "input", {
+    bubbles: true,
+    inputType: "insertText",
+    data: null,
+  });
+}
+
+export function shouldInsertKey(id: number, key: string): boolean {
+  const element = bridge.element(id);
+  if (element == null) return true;
+  const down = fire(element, "keydown", {
+    bubbles: true,
+    cancelable: true,
+    key,
+  });
+  let isDefault = !down.defaultPrevented;
+  if (isDefault && key === "Enter" && element.tag === "input") {
+    isDefault = false;
+    if (element.isTextControl) {
+      commitChange(element);
+      implicitSubmit(element);
+    }
+  }
+  fire(element, "keyup", { bubbles: true, cancelable: true, key });
+  return isDefault;
+}
+
+export function emulateTyping(
+  element: SNElement,
+  text: string,
+  settle: () => void,
+): void {
+  if (focus.element !== element) hostFocused(element.id);
+  const [first = "", ...rest] = text.split("\n");
+  if (first !== "") hostInput(element.id, element.value + first);
+  for (const segment of rest) {
+    settle();
+    const isDefault = shouldInsertKey(element.id, "Enter");
+    settle();
+    if (isDefault && element.tag === "textarea")
+      hostInput(element.id, `${element.value}\n`);
+    if (segment !== "") hostInput(element.id, element.value + segment);
+  }
+  settle();
+}
+
+export function clear(): void {
+  focus.element = null;
+  for (const child of body.children()) {
+    detach(child);
+    bridge.removed(child);
+    bridge.emit(OP.remove, child.id);
+  }
+  bridge.flush();
+}
+
+export function hostFocused(id: number): void {
+  focusElement(id < 0 ? null : (bridge.element(id) ?? null), true);
+}
+
+export function hostScrolled(id: number, x: number, y: number): void {
+  const element = id === 0 ? html : bridge.element(id);
+  if (element == null) return;
+  element.scrollPosition = { x, y };
+  fire(element, "scroll");
 }
 
 export function dispatch(target: SNElement, event: SNEvent): void {
@@ -459,23 +998,10 @@ export default createRenderer<{
     return element.attributes.get(name) ?? null;
   },
   setAttribute(element, name, value: unknown) {
-    const text = attributeText(value);
-    if (text == null) {
-      element.attributes.delete(name);
-      bridge.emit(OP.removeAttribute, element.id, bridge.string(name));
-    } else {
-      element.attributes.set(name, text);
-      bridge.emit(
-        OP.setAttribute,
-        element.id,
-        bridge.string(name),
-        bridge.string(text),
-      );
-    }
+    writeAttribute(element, name, attributeText(name, value));
   },
   removeAttribute(element, name) {
-    element.attributes.delete(name);
-    bridge.emit(OP.removeAttribute, element.id, bridge.string(name));
+    writeAttribute(element, name, null);
   },
   hasAttribute(element, name) {
     return element.attributes.has(name);
@@ -501,6 +1027,11 @@ export default createRenderer<{
     bridge.emit(OP.insert, parent.id, node.id, anchor?.id ?? NONE);
   },
   remove(node) {
+    if (focus.element != null && isInside(node as SNParent, focus.element)) {
+      const lost = focus.element;
+      focus.element = null;
+      if (lost.isTextControl) nativeHost()?.blur?.(lost.id);
+    }
     detach(node);
     bridge.removed(node);
     bridge.emit(OP.remove, node.id);

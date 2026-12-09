@@ -14,11 +14,13 @@ let package = Package(
     .target(
       name: "SvelteNativeEngine",
       dependencies: ["SvelteNativeCore", "hermesvm"],
-      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")]
+      cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
+      linkerSettings: [.linkedFramework("Security")]
     ),
     .target(
       name: "SvelteNative",
-      dependencies: ["SvelteNativeEngine", "SvelteNativeCore"]
+      dependencies: ["SvelteNativeEngine", "SvelteNativeCore"],
+      linkerSettings: [.linkedLibrary("sqlite3")]
     ),
   ],
   cxxLanguageStandard: .cxx20

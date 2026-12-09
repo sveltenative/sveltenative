@@ -27,6 +27,7 @@ struct TextLayout {
   var lineHeight: CGFloat
   var baseline: CGFloat
   var width: CGFloat
+  var font: CTFont
 
   var height: CGFloat { lineHeight * CGFloat(lines.count) }
 }
@@ -73,7 +74,8 @@ final class TextEngine {
     if lines.isEmpty {
       lines.append((CTLineCreateWithAttributedString(string), 0, true))
     }
-    return TextLayout(lines: lines, lineHeight: lineHeight, baseline: baseline, width: (widest * 64).rounded(.up) / 64)
+    return TextLayout(
+      lines: lines, lineHeight: lineHeight, baseline: baseline, width: (widest * 64).rounded(.up) / 64, font: font)
   }
 
   private func extendToWordEnd(_ characters: NSString, start: Int, count: Int) -> Int {

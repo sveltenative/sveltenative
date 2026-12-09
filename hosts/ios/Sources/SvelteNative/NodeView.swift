@@ -20,6 +20,17 @@ struct Node {
   var color: SnColor
   var textStyle: TextStyle
   var textAlign: UInt8
+  var control: UInt8
+  var checked: Bool
+  var readonly: Bool
+  var appearance: Bool
+  var accent: SnColor
+  var placeholderColor: SnColor
+  var caretColor: SnColor
+  var isDark: Bool
+  var decoration: TextDecoration
+  var scroll: UInt8
+  var contentSize: CGSize
 
   init(_ node: SnNode) {
     id = node.id
@@ -43,7 +54,20 @@ struct Node {
     color = node.color
     textStyle = TextStyle(node.font)
     textAlign = node.text_align
+    control = node.control
+    checked = node.checked
+    readonly = node.readonly
+    appearance = node.appearance
+    accent = node.accent
+    placeholderColor = node.placeholder_color
+    caretColor = node.caret_color
+    isDark = node.dark
+    decoration = TextDecoration(lines: node.decoration, style: node.decoration_style, color: node.decoration_color)
+    scroll = node.scroll
+    contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
   }
+
+  var isTextControl: Bool { control == 1 || control == 2 }
 
   var contentInset: UIEdgeInsets {
     UIEdgeInsets(
@@ -60,14 +84,16 @@ struct Decoration {
   var radii: Array<CGFloat>
 }
 
-final class NodeView: UIView {
-  override class var layerClass: AnyClass { NodeLayer.self }
+final class Scroller: UIScrollView {
+  let nodeID: UInt32
+  let content = UIView()
 
-  private var textLayer: TextLayer?
-
-  init() {
+  init(nodeID: UInt32) {
+    self.nodeID = nodeID
     super.init(frame: .zero)
-    isUserInteractionEnabled = false
+    contentInsetAdjustmentBehavior = .never
+    delaysContentTouches = false
+    addSubview(content)
   }
 
   @available(*, unavailable)
@@ -75,18 +101,95 @@ final class NodeView: UIView {
     fatalError("init(coder:) is not supported")
   }
 
-  func update(_ node: Node, frame: CGRect, text engine: TextEngine) {
+  override func touchesShouldCancel(in view: UIView) -> Bool {
+    true
+  }
+
+  var maxOffset: CGPoint {
+    CGPoint(
+      x: max(-adjustedContentInset.left, contentSize.width + adjustedContentInset.right - bounds.width),
+      y: max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height))
+  }
+
+  func clamp(_ point: CGPoint) -> CGPoint {
+    let limit = maxOffset
+    return CGPoint(
+      x: min(max(point.x, -adjustedContentInset.left), limit.x),
+      y: min(max(point.y, -adjustedContentInset.top), limit.y))
+  }
+
+  func update(content size: CGSize, axes: UInt8) {
+    let horizontal = axes & 1 != 0
+    let vertical = axes & 2 != 0
+    let next = CGSize(
+      width: horizontal ? max(size.width, bounds.width) : bounds.width,
+      height: vertical ? max(size.height, bounds.height) : bounds.height)
+    if contentSize != next { contentSize = next }
+    content.frame = CGRect(origin: .zero, size: next)
+    isScrollEnabled = axes != 0
+    alwaysBounceVertical = vertical
+    showsHorizontalScrollIndicator = horizontal
+    showsVerticalScrollIndicator = vertical
+    if !isTracking, !isDecelerating {
+      let clamped = clamp(contentOffset)
+      if clamped != contentOffset { contentOffset = clamped }
+    }
+  }
+}
+
+final class NodeView: UIView {
+  override class var layerClass: AnyClass { NodeLayer.self }
+
+  private var textLayer: TextLayer?
+  private var toggle: ToggleLayer?
+  private(set) var control: (any TextControl)?
+  private(set) var scroller: Scroller?
+  private var inset = UIEdgeInsets.zero
+
+  var contentView: UIView { scroller?.content ?? self }
+
+  init() {
+    super.init(frame: .zero)
+    isOpaque = false
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    nil
+  }
+
+  func childFrame(_ frame: CGRect) -> CGRect {
+    scroller == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
+  }
+
+  func update(
+    _ node: Node, frame: CGRect, scale: CGFloat, tint: (light: CGColor, dark: CGColor), text engine: TextEngine,
+    field: FieldConfig?,
+    value: String?, owner: TextControlOwner & UIScrollViewDelegate
+  ) {
     self.frame = frame
     alpha = node.opacity
 
     let size = frame.size
+    var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
+    var borderColors = node.borderColors
+    var cornerRadii = node.radii
+    if node.visible, node.appearance, node.isTextControl {
+      let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
+      widths = Array(repeating: 1 / scale, count: 4)
+      borderColors = Array(repeating: line, count: 4)
+      cornerRadii = Array(repeating: 5, count: 4)
+    }
     let background = node.visible ? node.background.cgColor : nil
-    let colors = node.borderColors.map { node.visible ? $0.cgColor : nil }
-    let widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
-    let radii = Self.fit(node.radii, in: size)
+    let colors = borderColors.map { node.visible ? $0.cgColor : nil }
+    let radii = Self.fit(cornerRadii, in: size)
     let uniform =
       Set(widths).count == 1 && Set(radii).count == 1
-      && (widths[0] == 0 || Set(node.borderColors.map(\.rgba)).count == 1)
+      && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1)
     let nodeLayer = layer as! NodeLayer
 
     if uniform {
@@ -99,28 +202,91 @@ final class NodeView: UIView {
       layer.backgroundColor = nil
       layer.cornerRadius = 0
       layer.borderWidth = 0
-      nodeLayer.decoration = Decoration(size: size, background: background, widths: widths, colors: colors, radii: radii)
+      nodeLayer.decoration = Decoration(
+        size: size, background: background, widths: widths, colors: colors, radii: radii)
     }
     layer.cornerCurve = .circular
     clipsToBounds = node.clips
     layer.mask = node.clips && !uniform ? Self.mask(size: size, radii: radii) : nil
 
+    if node.scroll != 0, node.id != 0, !node.isTextControl {
+      let scroller = self.scroller ?? Scroller(nodeID: node.id)
+      if self.scroller == nil {
+        scroller.delegate = owner
+        for edge in [
+          scroller.topEdgeEffect, scroller.bottomEdgeEffect, scroller.leftEdgeEffect, scroller.rightEdgeEffect,
+        ] {
+          edge.isHidden = true
+        }
+        insertSubview(scroller, at: 0)
+        self.scroller = scroller
+      }
+      inset = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
+      scroller.frame = CGRect(origin: .zero, size: size).inset(by: inset)
+      scroller.update(content: node.contentSize, axes: node.scroll)
+    } else if let scroller {
+      scroller.contentOffset = .zero
+      scroller.removeFromSuperview()
+      self.scroller = nil
+      inset = .zero
+    }
+
     if node.text.isEmpty || !node.visible {
       textLayer?.removeFromSuperlayer()
       textLayer = nil
     } else {
-      var content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
-      let layout = engine.layout(node.text, style: node.textStyle, maxWidth: content.width)
+      var content = childFrame(CGRect(origin: .zero, size: size).inset(by: node.contentInset))
+      let exact = node.frame.width - node.contentInset.left - node.contentInset.right
+      let layout = engine.layout(node.text, style: node.textStyle, maxWidth: max(content.width, exact))
       if node.tag == "button" {
         content.origin.y += (content.height - layout.height) / 2
       }
       let text = textLayer ?? TextLayer()
-      if textLayer == nil {
-        text.contentsScale = traitCollection.displayScale
-        layer.addSublayer(text)
-        textLayer = text
+      text.contentsScale = scale
+      if text.superlayer !== contentView.layer { contentView.layer.addSublayer(text) }
+      textLayer = text
+      text.show(
+        layout, color: node.color.cgColor, decoration: node.decoration, align: node.textAlign, in: content,
+        overhang: node.textStyle.size)
+    }
+
+    if node.visible, node.isTextControl, let field, let value {
+      let isArea = node.control == 2
+      let control: any TextControl =
+        if let existing = self.control, (existing is TextArea) == isArea {
+          existing
+        } else {
+          isArea ? TextArea(nodeID: node.id) : TextField(nodeID: node.id)
+        }
+      if self.control !== control {
+        self.control?.removeFromSuperview()
+        control.owner = owner
+        addSubview(control)
+        self.control = control
       }
-      text.show(layout, color: node.color.cgColor, align: node.textAlign, in: content, overhang: node.textStyle.size)
+      control.frame = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
+      control.configure(field)
+      control.show(value)
+    } else if let control {
+      control.removeFromSuperview()
+      self.control = nil
+    }
+
+    if node.visible, node.appearance, node.control == 3 || node.control == 4 {
+      let toggle = self.toggle ?? ToggleLayer()
+      if self.toggle == nil {
+        toggle.needsDisplayOnBoundsChange = true
+        layer.addSublayer(toggle)
+        self.toggle = toggle
+      }
+      toggle.contentsScale = scale
+      toggle.frame = CGRect(origin: .zero, size: size)
+      toggle.look = ToggleLook(
+        isRadio: node.control == 4, isChecked: node.checked, isDisabled: node.disabled, isDark: node.isDark,
+        accent: node.accent.cgColor ?? (node.isDark ? tint.dark : tint.light))
+    } else {
+      toggle?.removeFromSuperlayer()
+      toggle = nil
     }
   }
 
@@ -164,7 +330,8 @@ final class NodeLayer: CALayer {
     }
     guard w.contains(where: { $0 > 0 }) else { return }
 
-    let inner = CGRect(x: w[3], y: w[0], width: max(0, rect.width - w[1] - w[3]), height: max(0, rect.height - w[0] - w[2]))
+    let inner = CGRect(
+      x: w[3], y: w[0], width: max(0, rect.width - w[1] - w[3]), height: max(0, rect.height - w[0] - w[2]))
     let r = decoration.radii
     let innerRadii = [
       CGSize(width: max(0, r[0] - w[3]), height: max(0, r[0] - w[0])),
@@ -197,16 +364,31 @@ final class NodeLayer: CALayer {
   }
 }
 
+struct TextDecoration: Equatable {
+  var lines: UInt8
+  var style: UInt8
+  var color: SnColor
+
+  static func == (a: TextDecoration, b: TextDecoration) -> Bool {
+    a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
+  }
+}
+
 final class TextLayer: CALayer {
   private var layout: TextLayout?
   private var color: CGColor?
+  private var decoration: TextDecoration?
   private var align: UInt8 = 0
   private var contentWidth: CGFloat = 0
   private var overhang: CGFloat = 0
 
-  func show(_ layout: TextLayout, color: CGColor?, align: UInt8, in content: CGRect, overhang: CGFloat) {
+  func show(
+    _ layout: TextLayout, color: CGColor?, decoration: TextDecoration, align: UInt8, in content: CGRect,
+    overhang: CGFloat
+  ) {
     self.layout = layout
     self.color = color
+    self.decoration = decoration.lines == 0 ? nil : decoration
     self.align = align
     self.contentWidth = content.width
     self.overhang = overhang
@@ -237,7 +419,60 @@ final class TextLayer: CALayer {
       let baseline = overhang + CGFloat(index) * layout.lineHeight + layout.baseline
       context.textPosition = CGPoint(x: overhang + offset, y: bounds.height - baseline)
       CTLineDraw(line, context)
+      if let decoration, width > 0 {
+        decorate(
+          context, decoration, font: layout.font, from: overhang + offset, width: width,
+          baseline: bounds.height - baseline, fallback: color)
+      }
     }
+  }
+
+  private func decorate(
+    _ context: CGContext, _ decoration: TextDecoration, font: CTFont, from x: CGFloat, width: CGFloat,
+    baseline: CGFloat, fallback: CGColor
+  ) {
+    let thickness = max(1 / contentsScale, CTFontGetUnderlineThickness(font))
+    var offsets: Array<CGFloat> = []
+    if decoration.lines & 1 != 0 { offsets.append(CTFontGetUnderlinePosition(font)) }
+    if decoration.lines & 2 != 0 { offsets.append(CTFontGetAscent(font)) }
+    if decoration.lines & 4 != 0 { offsets.append(CTFontGetXHeight(font) / 2) }
+    context.saveGState()
+    context.setStrokeColor(decoration.color.cgColor ?? fallback)
+    context.setLineWidth(thickness)
+    for offset in offsets {
+      let y = baseline + offset
+      switch decoration.style {
+      case 1:
+        for shift in [thickness, -thickness] {
+          context.move(to: CGPoint(x: x, y: y + shift))
+          context.addLine(to: CGPoint(x: x + width, y: y + shift))
+        }
+        context.strokePath()
+      case 4:
+        let wave = thickness * 2
+        var position = x
+        context.move(to: CGPoint(x: x, y: y))
+        var up = true
+        while position < x + width {
+          let next = min(position + wave * 2, x + width)
+          context.addQuadCurve(
+            to: CGPoint(x: next, y: y), control: CGPoint(x: (position + next) / 2, y: y + (up ? wave : -wave)))
+          position = next
+          up.toggle()
+        }
+        context.strokePath()
+      default:
+        switch decoration.style {
+        case 2: context.setLineDash(phase: 0, lengths: [thickness, thickness])
+        case 3: context.setLineDash(phase: 0, lengths: [thickness * 3, thickness * 3])
+        default: context.setLineDash(phase: 0, lengths: [])
+        }
+        context.move(to: CGPoint(x: x, y: y))
+        context.addLine(to: CGPoint(x: x + width, y: y))
+        context.strokePath()
+      }
+    }
+    context.restoreGState()
   }
 }
 

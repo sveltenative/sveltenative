@@ -1,0 +1,328 @@
+package dev.sveltenative
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.Spanned
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.widget.EditText
+import kotlin.math.roundToInt
+
+@SuppressLint("ViewConstructor", "AppCompatCustomView")
+internal class TextField(context: Context, val nodeId: Int, private val root: SvelteNativeView) : EditText(context) {
+  class Options(
+    val multiline: Boolean,
+    val type: String,
+    val inputMode: String?,
+    val enterKeyHint: String?,
+    val autocapitalize: String?,
+    val autocorrect: String?,
+    val spellcheck: String?,
+    val maxLength: Int,
+    val readOnly: Boolean,
+    val disabled: Boolean,
+  )
+
+  class Look(
+    val typeface: Typeface,
+    val textSize: Float,
+    val letterSpacing: Float,
+    val lineHeight: Float,
+    val color: Int,
+    val caretColor: Int,
+    val placeholderColor: Int,
+    val textAlign: Int,
+  )
+
+  var multiline = false
+    private set
+  private var applying = false
+  private var echoing = false
+  private var batching = false
+  private var known = ""
+  private var shown = ""
+  private var maxLength = -1
+  private var readOnly = false
+  private var inputConfig = -1
+  private var imeConfig = -1
+  private var caretColor = 0
+  private var lineHeightPx = -1f
+
+  init {
+    background = null
+    setPadding(0, 0, 0, 0)
+    includeFontPadding = false
+    isSaveEnabled = false
+    filters = arrayOf(InputFilter(::filter))
+    addTextChangedListener(
+      object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable) = edited(s)
+      },
+    )
+    setOnEditorActionListener { _, _, event ->
+      if (event != null) return@setOnEditorActionListener false
+      if (enter()) insertNewline()
+      true
+    }
+  }
+
+  fun configure(options: Options, look: Look, value: String?, placeholder: String?) {
+    applying = true
+    try {
+      restyle(options, look, placeholder)
+    } finally {
+      applying = false
+    }
+    sync(value ?: "")
+  }
+
+  private fun restyle(options: Options, look: Look, placeholder: String?) {
+    multiline = options.multiline
+    maxLength = options.maxLength
+    readOnly = options.readOnly
+    val inputType = inputType(options)
+    if (inputType != inputConfig) {
+      inputConfig = inputType
+      this.inputType = inputType
+    }
+    val ime = imeOptions(options)
+    if (ime != imeConfig) {
+      imeConfig = ime
+      imeOptions = ime
+    }
+    showSoftInputOnFocus = !options.readOnly && options.inputMode != "none"
+    if (isEnabled != !options.disabled) isEnabled = !options.disabled
+    isFocusable = !options.disabled
+    isFocusableInTouchMode = !options.disabled
+
+    if (typeface != look.typeface) typeface = look.typeface
+    if (textSize != look.textSize) setTextSize(TypedValue.COMPLEX_UNIT_PX, look.textSize)
+    if (letterSpacing != look.letterSpacing) letterSpacing = look.letterSpacing
+    if (currentTextColor != look.color) setTextColor(look.color)
+    if (currentHintTextColor != look.placeholderColor) setHintTextColor(look.placeholderColor)
+    if (hint?.toString() != placeholder) hint = placeholder
+    val horizontal =
+      when (look.textAlign) {
+        1 -> Gravity.CENTER_HORIZONTAL
+        2 -> Gravity.RIGHT
+        else -> Gravity.LEFT
+      }
+    val vertical = if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
+    if (gravity != horizontal or vertical) gravity = horizontal or vertical
+    if (multiline && look.lineHeight != lineHeightPx) {
+      lineHeightPx = look.lineHeight
+      if (look.lineHeight < 0) setLineSpacing(0f, 1f) else setLineHeight(look.lineHeight.roundToInt().coerceAtLeast(1))
+    }
+    if (caretColor != look.caretColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      caretColor = look.caretColor
+      textCursorDrawable =
+        GradientDrawable().apply {
+          setColor(look.caretColor)
+          setSize((2 * root.density).roundToInt(), 1)
+        }
+    }
+  }
+
+  private fun sync(value: String) {
+    if (echoing) return
+    if (value != known) {
+      known = value
+      replace(value, value.length)
+      return
+    }
+    settle()
+  }
+
+  private fun settle() {
+    if (batching || composing()) return
+    val current = text.toString()
+    if (current == known) return
+    replace(known, selectionEnd + known.length - current.length)
+  }
+
+  private fun replace(value: String, caret: Int) {
+    val editable = text ?: return
+    if (editable.toString() == value) return
+    applying = true
+    try {
+      BaseInputConnection.removeComposingSpans(editable)
+      editable.replace(0, editable.length, value)
+      shown = value
+    } finally {
+      applying = false
+    }
+    setSelection(caret.coerceIn(0, value.length))
+  }
+
+  private fun composing(): Boolean = text?.let { BaseInputConnection.getComposingSpanStart(it) } != -1
+
+  private fun edited(editable: Editable) {
+    if (applying || echoing) return
+    val value = editable.toString()
+    if (value == shown) return
+    shown = value
+    known = value
+    echoing = true
+    val result =
+      try {
+        root.input(nodeId, value)
+      } finally {
+        echoing = false
+      }
+    if (result == null) return
+    known = result
+    settle()
+  }
+
+  private fun enter(): Boolean = root.key(nodeId, "Enter") && multiline
+
+  private fun insertNewline() {
+    val editable = text ?: return
+    val start = selectionStart.coerceAtLeast(0)
+    val end = selectionEnd.coerceAtLeast(0)
+    editable.replace(minOf(start, end), maxOf(start, end), "\n")
+  }
+
+  fun type(text: String) {
+    val connection = onCreateInputConnection(EditorInfo()) ?: return
+    var index = 0
+    while (index < text.length) {
+      val next = text.offsetByCodePoints(index, 1)
+      connection.commitText(text.substring(index, next), 1)
+      index = next
+    }
+  }
+
+  override fun onBeginBatchEdit() {
+    batching = true
+  }
+
+  override fun onEndBatchEdit() {
+    batching = false
+    settle()
+  }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    if (!isEnter(keyCode)) return super.onKeyDown(keyCode, event)
+    return if (enter()) super.onKeyDown(keyCode, event) else true
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+    if (isEnter(keyCode) && !multiline) true else super.onKeyUp(keyCode, event)
+
+  override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+    val base = super.onCreateInputConnection(outAttrs) ?: return null
+    return object : InputConnectionWrapper(base, false) {
+      override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        if (!text.contains('\n')) return super.commitText(text, newCursorPosition)
+        for ((index, part) in text.split('\n').withIndex()) {
+          if (index > 0 && enter()) super.commitText("\n", 1)
+          if (part.isNotEmpty()) super.commitText(part, 1)
+        }
+        return true
+      }
+
+      override fun finishComposingText(): Boolean {
+        val done = super.finishComposingText()
+        settle()
+        return done
+      }
+    }
+  }
+
+  private fun filter(source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int): CharSequence? {
+    if (applying) return null
+    if (readOnly) return dest.subSequence(dstart, dend)
+    if (maxLength < 0) return null
+    val room = maxLength - (dest.length - (dend - dstart))
+    if (room >= end - start) return null
+    if (room <= 0) return ""
+    var cut = start + room
+    if (Character.isHighSurrogate(source[cut - 1])) cut--
+    return source.subSequence(start, cut)
+  }
+
+  private fun inputType(options: Options): Int {
+    val type = options.type
+    val text = InputType.TYPE_CLASS_TEXT
+    val base =
+      when (options.inputMode) {
+        "decimal" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        "numeric" -> InputType.TYPE_CLASS_NUMBER
+        "tel" -> InputType.TYPE_CLASS_PHONE
+        "email" -> text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        "url" -> text or InputType.TYPE_TEXT_VARIATION_URI
+        "text", "search", "none" -> text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+        else ->
+          when (type) {
+            "password" -> text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            "email" -> text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+            "url" -> text or InputType.TYPE_TEXT_VARIATION_URI
+            "tel" -> InputType.TYPE_CLASS_PHONE
+            "number" ->
+              InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            else -> text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+          }
+      }
+    if (type == "password" && base and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT) {
+      return text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    }
+    if (base and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return base
+    var flags = base
+    if (options.multiline) flags = flags or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    val plain = type !in setOf("email", "url", "password")
+    flags =
+      flags or
+      when (options.autocapitalize?.lowercase()) {
+        "off", "none" -> 0
+        "characters" -> InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        "words" -> InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        "sentences", "on", "" -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        else -> if (plain) InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else 0
+      }
+    if (options.autocorrect?.lowercase() != "off" && plain) flags = flags or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+    if (options.spellcheck?.lowercase() == "false") flags = flags or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    return flags
+  }
+
+  private fun imeOptions(options: Options): Int {
+    val flags = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+    val action =
+      when (options.enterKeyHint?.lowercase()) {
+        "enter" -> EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        "done" -> EditorInfo.IME_ACTION_DONE
+        "go" -> EditorInfo.IME_ACTION_GO
+        "next" -> EditorInfo.IME_ACTION_NEXT
+        "previous" -> EditorInfo.IME_ACTION_PREVIOUS
+        "search" -> EditorInfo.IME_ACTION_SEARCH
+        "send" -> EditorInfo.IME_ACTION_SEND
+        else ->
+          when {
+            options.multiline -> EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            options.type == "search" || options.inputMode == "search" -> EditorInfo.IME_ACTION_SEARCH
+            else -> EditorInfo.IME_ACTION_GO
+          }
+      }
+    return flags or action
+  }
+
+  private companion object {
+    fun isEnter(keyCode: Int) = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+  }
+}

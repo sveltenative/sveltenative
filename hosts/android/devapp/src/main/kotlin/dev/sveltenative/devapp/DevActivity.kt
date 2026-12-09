@@ -60,7 +60,7 @@ class DevActivity : Activity() {
 
   private fun start(current: Int, source: String) {
     val previous = view
-    val next = SvelteNativeView(this)
+    val next = SvelteNativeView(this, "${server.scheme}://${server.host}:${server.port}")
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
     previous?.destroy()

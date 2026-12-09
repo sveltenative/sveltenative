@@ -201,3 +201,24 @@ fn text_updates_relayout() {
         .expect("set text");
     assert_eq!(core.frame(span).map(|f| f.width), Some(48.0));
 }
+
+#[test]
+fn query_matches_selectors_in_tree_order() {
+    let mut b = Builder::new();
+    let list = b.element(BODY, "ul", &[]);
+    let first = b.element(list, "li", &[("data-title", "Buy milk")]);
+    let first_input = b.element(first, "input", &[]);
+    let second = b.element(list, "li", &[("data-title", "Call mom")]);
+    let second_input = b.element(second, "input", &[]);
+    let core = b.core();
+    assert_eq!(
+        core.query(BODY, "li:nth-child(2) input"),
+        Some(vec![second_input])
+    );
+    assert_eq!(
+        core.query(BODY, "[data-title='Buy milk'] input, li:last-child"),
+        Some(vec![first_input, second])
+    );
+    assert_eq!(core.query(list, "ul li"), Some(vec![first, second]));
+    assert_eq!(core.query(BODY, "li["), None);
+}

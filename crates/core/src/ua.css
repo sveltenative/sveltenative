@@ -158,6 +158,18 @@ big {
 
 a[href] {
   color: #0000ee;
+  text-decoration: underline;
+}
+
+u,
+ins {
+  text-decoration: underline;
+}
+
+s,
+strike,
+del {
+  text-decoration: line-through;
 }
 
 hr {
@@ -181,6 +193,62 @@ button {
   text-transform: none;
   display: inline-block;
   text-align: start;
+}
+
+input,
+textarea,
+select {
+  color: fieldtext;
+}
+
+input {
+  padding-block: 1px;
+  padding-inline: 2px;
+  border: 2px inset light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
+  background-color: field;
+  appearance: auto;
+  overflow: clip;
+}
+
+input[type="search" i] {
+  box-sizing: border-box;
+}
+
+input[type="hidden" i],
+input[type="image" i],
+input[type="file" i] {
+  appearance: none;
+  padding: initial;
+  border: initial;
+  background-color: initial;
+}
+
+input[type="checkbox" i],
+input[type="radio" i] {
+  margin: 3px 3px 3px 4px;
+  padding: initial;
+  border: initial;
+  background-color: initial;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+input[type="radio" i] {
+  margin: 3px 3px 0 5px;
+}
+
+input[type="hidden" i] {
+  display: none;
+}
+
+textarea {
+  padding: 2px;
+  border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
+  background-color: field;
+  font-family: monospace;
+  white-space: pre-wrap;
+  appearance: auto;
+  overflow: auto;
 }
 
 button {

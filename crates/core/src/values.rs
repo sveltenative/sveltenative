@@ -600,8 +600,28 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
     })
 }
 
-fn system_color(name: &str) -> Option<Rgba> {
-    Some(match &*name.to_ascii_lowercase() {
+fn system_color(name: &str, dark: bool) -> Option<Rgba> {
+    let name = name.to_ascii_lowercase();
+    if dark {
+        let dark = match name.as_str() {
+            "canvas" => Some(Rgba::rgb8(18, 18, 18)),
+            "field" => Some(Rgba::rgb8(59, 59, 59)),
+            "canvastext" | "fieldtext" | "buttontext" | "highlighttext" | "selecteditemtext"
+            | "marktext" => Some(Rgba::rgb8(255, 255, 255)),
+            "buttonface" | "buttonborder" => Some(Rgba::rgb8(107, 107, 107)),
+            "graytext" => Some(Rgba::rgb8(128, 128, 128)),
+            "linktext" => Some(Rgba::rgb8(158, 158, 255)),
+            "visitedtext" => Some(Rgba::rgb8(208, 173, 240)),
+            "activetext" => Some(Rgba::rgb8(255, 158, 158)),
+            "accentcolor" => Some(Rgba::rgb8(153, 200, 255)),
+            "accentcolortext" => Some(Rgba::rgb8(0, 0, 0)),
+            _ => None,
+        };
+        if dark.is_some() {
+            return dark;
+        }
+    }
+    Some(match name.as_str() {
         "canvas" | "field" => Rgba::rgb8(255, 255, 255),
         "canvastext" | "fieldtext" | "buttontext" => Rgba::rgb8(0, 0, 0),
         "buttonface" => Rgba::rgb8(239, 239, 239),
@@ -625,9 +645,21 @@ fn system_color(name: &str) -> Option<Rgba> {
     })
 }
 
-pub fn color(value: &str, current: Rgba) -> Option<ColorValue> {
-    if let Some(rgba) = system_color(value.trim()) {
+pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
+    let value = value.trim();
+    if let Some(rgba) = system_color(value, dark) {
         return Some(ColorValue::Rgba(rgba));
+    }
+    if let Some(inner) = value
+        .strip_prefix("light-dark(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let [light, night] = split_top_level(inner, ',')[..] else {
+            return None;
+        };
+        let light = color(light, current, dark)?;
+        let night = color(night, current, dark)?;
+        return Some(if dark { night } else { light });
     }
     whole(value, |input| {
         let state = input.state();

@@ -10,6 +10,7 @@ impl State {
     pub const HOVER: u8 = 1;
     pub const ACTIVE: u8 = 2;
     pub const FOCUS: u8 = 4;
+    pub const FOCUS_VISIBLE: u8 = 8;
 
     pub fn has(self, flag: u8) -> bool {
         self.0 & flag != 0

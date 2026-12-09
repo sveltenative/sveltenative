@@ -4,7 +4,7 @@ import Counter from "./fixtures/Counter.svelte";
 
 describe("counter", () => {
   it("lays out with its scoped styles and updates on click", async () => {
-    const app = render(Counter, { width: 390, height: 844 });
+    const app = render(Counter, { viewport: { width: 390, height: 844 } });
     const button = app.byTag("button");
     const heading = app.byTag("h1");
 

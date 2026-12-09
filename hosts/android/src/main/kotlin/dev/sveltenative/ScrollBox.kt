@@ -1,0 +1,96 @@
+package dev.sveltenative
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
+import kotlin.math.max
+import kotlin.math.min
+
+@SuppressLint("ViewConstructor")
+internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll: (ScrollBox) -> Unit) :
+  ScrollView(context) {
+  inner class Content(context: Context) : ViewGroup(context) {
+    var contentWidth = 0
+    var contentHeight = 0
+
+    init {
+      clipChildren = false
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+      setMeasuredDimension(contentWidth, contentHeight)
+      for (index in 0 until childCount) (getChildAt(index) as NodeView).measureFrame()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+      for (index in 0 until childCount) (getChildAt(index) as NodeView).layoutFrame()
+    }
+  }
+
+  private val horizontal = HorizontalScrollView(context)
+  val content = Content(context)
+  var reportedX = 0f
+  var reportedY = 0f
+
+  init {
+    isFillViewport = false
+    isNestedScrollingEnabled = true
+    horizontal.isNestedScrollingEnabled = true
+    horizontal.clipChildren = false
+    horizontal.addView(content, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    addView(horizontal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    setOnScrollChangeListener { _, _, _, _, _ -> onScroll(this) }
+    horizontal.setOnScrollChangeListener { _, _, _, _, _ -> onScroll(this) }
+  }
+
+  val offsetX get() = horizontal.scrollX
+  val offsetY get() = scrollY
+
+  fun place(left: Int, top: Int, right: Int, bottom: Int, contentWidth: Int, contentHeight: Int) {
+    if (content.contentWidth != contentWidth || content.contentHeight != contentHeight) {
+      content.contentWidth = contentWidth
+      content.contentHeight = contentHeight
+      content.requestLayout()
+    }
+    measure(
+      MeasureSpec.makeMeasureSpec(right - left, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(bottom - top, MeasureSpec.EXACTLY),
+    )
+    layout(left, top, right, bottom)
+  }
+
+  fun scrollToOffset(x: Int, y: Int) {
+    horizontal.scrollTo(x, 0)
+    scrollTo(0, y)
+  }
+
+  fun scrollByOffset(dx: Int, dy: Int) {
+    horizontal.scrollBy(dx, 0)
+    scrollBy(0, dy)
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    canvas.save()
+    canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+    super.dispatchDraw(canvas)
+    canvas.restore()
+  }
+
+  override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+    if (childCount == 0) return 0
+    val visibleTop = scrollY
+    val visibleBottom = scrollY + height - paddingBottom
+    val delta =
+      when {
+        rect.bottom > visibleBottom && rect.top > visibleTop -> min(rect.bottom - visibleBottom, rect.top - visibleTop)
+        rect.top < visibleTop && rect.bottom < visibleBottom -> -min(visibleTop - rect.top, visibleBottom - rect.bottom)
+        else -> 0
+      }
+    val range = max(0, getChildAt(0).height - (height - paddingTop - paddingBottom))
+    return delta.coerceIn(-scrollY, max(0, range - scrollY))
+  }
+}

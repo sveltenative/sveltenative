@@ -1,6 +1,6 @@
 use napi::bindgen_prelude::Uint32Array;
 use napi_derive::napi;
-use sveltenative_core::style::Env;
+use sveltenative_core::style::{Env, supports_declaration};
 use sveltenative_core::text::Ahem;
 
 #[napi(object)]
@@ -20,6 +20,7 @@ pub struct Viewport {
     pub height: f64,
     pub font_scale: Option<f64>,
     pub dark: Option<bool>,
+    pub safe_area: Option<Vec<f64>>,
 }
 
 #[napi]
@@ -50,6 +51,9 @@ impl Core {
             height: viewport.height as f32,
             font_scale: viewport.font_scale.unwrap_or(1.0) as f32,
             dark: viewport.dark.unwrap_or(false),
+            safe_area: viewport.safe_area.map_or([0.0; 4], |sides| {
+                std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
+            }),
             ..self.inner.env()
         });
     }
@@ -77,6 +81,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn query(&self, scope: u32, selector: String) -> Option<Vec<u32>> {
+        self.inner.query(scope, &selector)
+    }
+
+    #[napi]
     pub fn layout(&mut self) -> Vec<f64> {
         let ids: Vec<u32> = self
             .inner
@@ -91,6 +100,37 @@ impl Core {
             }
         }
         out
+    }
+
+    #[napi]
+    pub fn set_scroll(&mut self, id: u32, x: f64, y: f64) {
+        self.inner.set_scroll(id, x as f32, y as f32);
+    }
+
+    #[napi]
+    pub fn scroll(&mut self, id: u32) -> Option<Vec<f64>> {
+        self.inner.update();
+        let node = self
+            .inner
+            .rendered()
+            .iter()
+            .find(|node| node.id == id)?
+            .clone();
+        let axes = self.inner.scroll_axes(&node);
+        let (x, y) = self.inner.scroll_offset(id);
+        Some(
+            [
+                f32::from(axes),
+                node.content[0],
+                node.content[1],
+                node.frame.width,
+                node.frame.height,
+                x,
+                y,
+            ]
+            .map(f64::from)
+            .to_vec(),
+        )
     }
 
     #[napi]
@@ -118,4 +158,9 @@ impl Default for Core {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[napi]
+pub fn supports(name: String, value: String) -> bool {
+    supports_declaration(&name, &value)
 }

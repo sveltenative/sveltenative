@@ -30,10 +30,10 @@ const STATE = path.join(".sveltenative", "dev.json");
 const DEV_APP = "dev.sveltenative.devapp";
 const run = promisify(execFile);
 const USAGE = `Usage:
-  sveltenative dev [--headless] [--web] [--ios] [--android] [--port <port>]
-  sveltenative devices
-  sveltenative drive <op> [args...] [--on <device>] [--out <file>]
-  sveltenative verify [--on <device>]
+  sveltenative dev [--headless] [--web] [--ios] [--android] [--device <name>] [--port <port>]
+  sveltenative devices [--port <port>]
+  sveltenative drive <op> [args...] [--on <device>] [--out <file>] [--port <port>]
+  sveltenative verify [--on <device>] [--port <port>]
 
 Driver operations: ${OPS.join(", ")}
 `;
@@ -55,10 +55,71 @@ function findRoot(from: string): string {
   }
 }
 
-function serverUrl(root: string): string {
-  return (
-    JSON.parse(readFileSync(path.join(root, STATE), "utf8")) as { url: string }
-  ).url;
+function server(port: string | undefined): { root: string; url: string } {
+  if (port != null)
+    return { root: process.cwd(), url: `http://localhost:${port}/` };
+  const root = findRoot(process.cwd());
+  const { url } = JSON.parse(readFileSync(path.join(root, STATE), "utf8")) as {
+    url: string;
+  };
+  return { root, url };
+}
+
+function only<T>(
+  found: Array<T>,
+  kind: string,
+  describe: (item: T) => string,
+): T {
+  const [first] = found;
+  if (first != null && found.length === 1) return first;
+  throw new Error(
+    found.length === 0
+      ? `no ${kind} is running`
+      : `${found.length} ${kind}s are running (${found.map((item) => describe(item)).join(", ")}); pick one with --device`,
+  );
+}
+
+async function simulator(device: string | undefined): Promise<string> {
+  const { stdout } = await run("xcrun", ["simctl", "list", "devices", "-j"]);
+  const all = Object.values(
+    (
+      JSON.parse(stdout) as {
+        devices: Record<
+          string,
+          Array<{ name: string; udid: string; state: string }>
+        >;
+      }
+    ).devices,
+  ).flat();
+  if (device == null)
+    return only(
+      all.filter((item) => item.state === "Booted"),
+      "simulator",
+      (item) => item.name,
+    ).udid;
+  const match = only(
+    all.filter((item) => item.udid === device || item.name === device),
+    "simulator",
+    (item) => item.udid,
+  );
+  if (match.state !== "Booted")
+    await run("xcrun", ["simctl", "boot", match.udid]);
+  return match.udid;
+}
+
+async function emulator(device: string | undefined): Promise<string> {
+  const { stdout } = await run("adb", ["devices"]);
+  const serials = stdout
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split("\t"))
+    .filter(([, state]) => state?.trim() === "device")
+    .map(([serial = ""]) => serial);
+  return only(
+    serials.filter((serial) => device == null || serial === device),
+    "emulator",
+    (serial) => serial,
+  );
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -76,22 +137,25 @@ function formatTree(node: Tree, depth = 0): Array<string> {
   ];
 }
 
-async function launchIos(url: string): Promise<void> {
+async function launchIos(url: string, device?: string): Promise<void> {
   await run("xcrun", [
     "simctl",
     "launch",
     "--terminate-running-process",
-    "booted",
+    await simulator(device),
     DEV_APP,
     "-SNServer",
     url,
   ]);
 }
 
-async function launchAndroid(url: string): Promise<void> {
+async function launchAndroid(url: string, device?: string): Promise<void> {
   const { port } = new URL(url);
-  await run("adb", ["reverse", `tcp:${port}`, `tcp:${port}`]);
+  const serial = await emulator(device);
+  await run("adb", ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
   await run("adb", [
+    "-s",
+    serial,
     "shell",
     "am",
     "start",
@@ -109,6 +173,7 @@ async function dev(options: {
   web: boolean;
   ios: boolean;
   android: boolean;
+  device: string | undefined;
   port: string | undefined;
 }): Promise<void> {
   const root = process.cwd();
@@ -127,8 +192,8 @@ async function dev(options: {
   const web = options.web ? new WebDevice(url) : null;
   await headless?.start();
   await web?.start();
-  if (options.ios) await launchIos(url);
-  if (options.android) await launchAndroid(url);
+  if (options.ios) await launchIos(url, options.device);
+  if (options.android) await launchAndroid(url, options.device);
   const stop = async (): Promise<void> => {
     rmSync(path.join(root, STATE), { force: true });
     headless?.close();
@@ -145,11 +210,11 @@ async function drive(
   args: Array<string>,
   target?: string,
   out = "screenshot.png",
+  port?: string,
 ): Promise<void> {
   if (!isOp(op))
     throw new Error(`unknown operation ${op}; one of: ${OPS.join(", ")}`);
-  const root = findRoot(process.cwd());
-  const controller = await Controller.connect(serverUrl(root));
+  const controller = await Controller.connect(server(port).url);
   try {
     const value = await controller.drive(op, args, target);
     if (op === "screenshot") {
@@ -176,6 +241,7 @@ async function main(): Promise<number> {
       on: { type: "string" },
       out: { type: "string" },
       port: { type: "string" },
+      device: { type: "string" },
       headless: { type: "boolean", default: false },
       web: { type: "boolean", default: false },
       ios: { type: "boolean", default: false },
@@ -195,14 +261,13 @@ async function main(): Promise<number> {
         web: values.web,
         ios: values.ios,
         android: values.android,
+        device: values.device,
         port: values.port,
       });
       return 0;
     }
     case "devices": {
-      const controller = await Controller.connect(
-        serverUrl(findRoot(process.cwd())),
-      );
+      const controller = await Controller.connect(server(values.port).url);
       const devices = await controller.devices();
       for (const device of devices)
         print(`${device.name} (${device.platform})`);
@@ -211,12 +276,12 @@ async function main(): Promise<number> {
     }
     case "drive": {
       const [op = "", ...args] = rest;
-      await drive(op, args, values.on, values.out);
+      await drive(op, args, values.on, values.out, values.port);
       return 0;
     }
     case "verify": {
-      const root = findRoot(process.cwd());
-      const controller = await Controller.connect(serverUrl(root));
+      const { root, url } = server(values.port);
+      const controller = await Controller.connect(url);
       const problems = await verify(controller, root, values.on);
       controller.close();
       return problems === 0 ? 0 : 1;

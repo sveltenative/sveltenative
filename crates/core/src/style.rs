@@ -26,6 +26,7 @@ pub struct Env {
     pub hover: bool,
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
+    pub safe_area: [f32; 4],
 }
 
 impl Default for Env {
@@ -38,6 +39,7 @@ impl Default for Env {
             hover: false,
             coarse_pointer: true,
             reduced_motion: false,
+            safe_area: [0.0; 4],
         }
     }
 }
@@ -189,7 +191,31 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
     pub text_transform: TextTransform,
+    pub appearance: bool,
+    pub accent_color: Option<ColorValue>,
+    pub caret_color: Option<ColorValue>,
+    pub author_box: bool,
+    pub color_scheme: u8,
+    pub dark: bool,
+    pub text_decoration_line: u8,
+    pub text_decoration_style: u8,
+    pub text_decoration_color: ColorValue,
+    pub decoration: Decoration,
     pub vars: Rc<HashMap<String, String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    pub lines: u8,
+    pub style: u8,
+    pub color: Rgba,
+}
+
+impl Decoration {
+    pub const UNDERLINE: u8 = 1;
+    pub const OVERLINE: u8 = 2;
+    pub const LINE_THROUGH: u8 = 4;
+    const STYLES: [&'static str; 5] = ["solid", "double", "dotted", "dashed", "wavy"];
 }
 
 impl ComputedStyle {
@@ -241,6 +267,20 @@ impl ComputedStyle {
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
+            appearance: false,
+            accent_color: None,
+            caret_color: None,
+            author_box: false,
+            color_scheme: 0,
+            dark: false,
+            text_decoration_line: 0,
+            text_decoration_style: 0,
+            text_decoration_color: ColorValue::Current,
+            decoration: Decoration {
+                lines: 0,
+                style: 0,
+                color: Rgba::TRANSPARENT,
+            },
             vars: Rc::new(HashMap::new()),
         }
     }
@@ -258,8 +298,24 @@ impl ComputedStyle {
             white_space: parent.white_space,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
+            accent_color: parent.accent_color,
+            caret_color: parent.caret_color,
+            decoration: parent.used_decoration(),
+            color_scheme: parent.color_scheme,
+            dark: parent.dark,
             vars: parent.vars.clone(),
             ..env.clone()
+        }
+    }
+
+    pub fn used_decoration(&self) -> Decoration {
+        if self.text_decoration_line == 0 {
+            return self.decoration;
+        }
+        Decoration {
+            lines: self.decoration.lines | self.text_decoration_line,
+            style: self.text_decoration_style,
+            color: self.text_decoration_color.resolve(self.color),
         }
     }
 
@@ -291,6 +347,9 @@ const INHERITED: &[&str] = &[
     "white-space",
     "letter-spacing",
     "text-transform",
+    "accent-color",
+    "caret-color",
+    "color-scheme",
 ];
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
@@ -355,7 +414,7 @@ fn logical(name: &str) -> Option<String> {
 }
 
 fn is_color(value: &str) -> bool {
-    values::color(value, Rgba::BLACK).is_some()
+    values::color(value, Rgba::BLACK, false).is_some()
 }
 
 fn is_border_style(value: &str) -> bool {
@@ -428,6 +487,37 @@ fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "border-inline" => [expand("border-left", value), expand("border-right", value)].concat(),
         "gap" | "grid-gap" => pair("row-gap", "column-gap"),
         "overflow" => pair("overflow-x", "overflow-y"),
+        "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
+        "list-style" => vec![("list-style-type".to_owned(), value.to_owned())],
+        "text-decoration" => {
+            if keyword {
+                return ["line", "style", "color"]
+                    .iter()
+                    .map(|part| (format!("text-decoration-{part}"), value.to_owned()))
+                    .collect();
+            }
+            let mut lines = Vec::new();
+            let mut style = "solid";
+            let mut color = "currentcolor".to_owned();
+            for part in &parts {
+                match *part {
+                    "none" => {}
+                    "underline" | "overline" | "line-through" => lines.push(*part),
+                    _ if Decoration::STYLES.contains(part) => style = part,
+                    _ => color = (*part).to_owned(),
+                }
+            }
+            let line = if lines.is_empty() {
+                "none".to_owned()
+            } else {
+                lines.join(" ")
+            };
+            vec![
+                ("text-decoration-line".to_owned(), line),
+                ("text-decoration-style".to_owned(), style.to_owned()),
+                ("text-decoration-color".to_owned(), color),
+            ]
+        }
         "size" => pair("width", "height"),
         "place-items" => pair("align-items", "justify-items"),
         "place-content" => pair("align-content", "justify-content"),
@@ -742,6 +832,16 @@ impl ComputedStyle {
             "white-space" => self.white_space = from.white_space,
             "letter-spacing" => self.letter_spacing = from.letter_spacing,
             "text-transform" => self.text_transform = from.text_transform,
+            "appearance" => self.appearance = from.appearance,
+            "accent-color" => self.accent_color = from.accent_color,
+            "caret-color" => self.caret_color = from.caret_color,
+            "color-scheme" => {
+                self.color_scheme = from.color_scheme;
+                self.dark = from.dark;
+            }
+            "text-decoration-line" => self.text_decoration_line = from.text_decoration_line,
+            "text-decoration-style" => self.text_decoration_style = from.text_decoration_style,
+            "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
             _ => {}
         }
     }
@@ -792,7 +892,7 @@ impl ComputedStyle {
                     "style" => border_style(value)
                         .map(|v| self.border_style[i] = v)
                         .is_some(),
-                    "color" => values::color(value, self.color)
+                    "color" => values::color(value, self.color, self.dark)
                         .map(|v| self.border_color[i] = v)
                         .is_some(),
                     _ => false,
@@ -962,10 +1062,35 @@ impl ComputedStyle {
                     .clamp(0.0, 1.0);
                 })
                 .is_some(),
-            "background-color" => values::color(value, self.color)
+            "background-color" => values::color(value, self.color, self.dark)
                 .map(|v| self.background_color = v)
                 .is_some(),
-            "color" => values::color(value, parent.color)
+            "appearance" => {
+                self.appearance = match value {
+                    "none" => false,
+                    "auto" | "textfield" | "textarea" | "checkbox" | "radio" | "button"
+                    | "menulist" | "menulist-button" | "searchfield" => true,
+                    _ => return false,
+                };
+                true
+            }
+            "accent-color" | "caret-color" => {
+                let color = if value == "auto" {
+                    None
+                } else {
+                    match values::color(value, self.color, self.dark) {
+                        Some(color) => Some(color),
+                        None => return false,
+                    }
+                };
+                if name == "accent-color" {
+                    self.accent_color = color;
+                } else {
+                    self.caret_color = color;
+                }
+                true
+            }
+            "color" => values::color(value, parent.color, self.dark)
                 .map(|v| self.color = v.resolve(parent.color))
                 .is_some(),
             "font-size" => {
@@ -1076,6 +1201,44 @@ impl ComputedStyle {
                     .map(|l| self.letter_spacing = l.resolve(self.font_size))
                     .is_some(),
             },
+            "list-style-type" => value == "none",
+            "color-scheme" => {
+                let mut scheme = 0;
+                for part in value.split_whitespace() {
+                    scheme |= match part {
+                        "normal" | "only" => 0,
+                        "light" => 1,
+                        "dark" => 2,
+                        _ => return false,
+                    };
+                }
+                self.color_scheme = scheme;
+                self.dark = scheme == 2;
+                true
+            }
+            "text-decoration-line" => {
+                let mut lines = 0;
+                for part in value.split_whitespace() {
+                    lines |= match part {
+                        "none" => 0,
+                        "underline" => Decoration::UNDERLINE,
+                        "overline" => Decoration::OVERLINE,
+                        "line-through" => Decoration::LINE_THROUGH,
+                        _ => return false,
+                    };
+                }
+                self.text_decoration_line = lines;
+                true
+            }
+            "text-decoration-style" => Decoration::STYLES
+                .iter()
+                .position(|style| *style == value)
+                .and_then(|index| u8::try_from(index).ok())
+                .map(|index| self.text_decoration_style = index)
+                .is_some(),
+            "text-decoration-color" => values::color(value, self.color, self.dark)
+                .map(|color| self.text_decoration_color = color)
+                .is_some(),
             "text-transform" => {
                 self.text_transform = match value {
                     "none" => TextTransform::None,
@@ -1149,6 +1312,43 @@ impl ComputedStyle {
             }
             .to_owned(),
             "visibility" => if self.visible { "visible" } else { "hidden" }.to_owned(),
+            "appearance" => if self.appearance { "auto" } else { "none" }.to_owned(),
+            "accent-color" => self
+                .accent_color
+                .map_or_else(|| "auto".to_owned(), |c| c.resolve(self.color).to_css()),
+            "caret-color" => self
+                .caret_color
+                .unwrap_or(ColorValue::Current)
+                .resolve(self.color)
+                .to_css(),
+            "text-decoration-line" => {
+                let names = [
+                    (Decoration::UNDERLINE, "underline"),
+                    (Decoration::OVERLINE, "overline"),
+                    (Decoration::LINE_THROUGH, "line-through"),
+                ];
+                let set: Vec<&str> = names
+                    .iter()
+                    .filter(|(bit, _)| self.text_decoration_line & bit != 0)
+                    .map(|(_, name)| *name)
+                    .collect();
+                if set.is_empty() {
+                    "none".to_owned()
+                } else {
+                    set.join(" ")
+                }
+            }
+            "color-scheme" => match self.color_scheme {
+                1 => "light",
+                2 => "dark",
+                3 => "light dark",
+                _ => "normal",
+            }
+            .to_owned(),
+            "text-decoration-style" => {
+                Decoration::STYLES[usize::from(self.text_decoration_style)].to_owned()
+            }
+            "text-decoration-color" => self.text_decoration_color.resolve(self.color).to_css(),
             _ => return None,
         })
     }
@@ -1158,7 +1358,20 @@ fn trim_float(value: f32) -> String {
     values::serialize_number(value)
 }
 
+const NO_EFFECT: &[&str] = &[
+    "cursor",
+    "-webkit-tap-highlight-color",
+    "-webkit-font-smoothing",
+    "-moz-osx-font-smoothing",
+    "text-rendering",
+    "-webkit-text-size-adjust",
+    "text-size-adjust",
+];
+
 pub fn supports_declaration(name: &str, value: &str) -> bool {
+    if NO_EFFECT.contains(&name) {
+        return true;
+    }
     let env = Env::default();
     let initial = ComputedStyle::initial(&env);
     let mut scratch = initial.clone();
@@ -1172,7 +1385,8 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     if name.starts_with("--") {
         return true;
     }
-    let longhands = expand(name, value);
+    let value = substitute_env(value, &env);
+    let longhands = expand(name, &value);
     !longhands.is_empty()
         && longhands
             .iter()
@@ -1228,6 +1442,56 @@ fn substitute(value: &str, vars: &HashMap<String, String>, depth: u32) -> Option
     }
     out.push_str(rest);
     Some(out)
+}
+
+fn substitute_env(value: &str, env: &Env) -> String {
+    if !value.contains("env(") {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find("env(") {
+        out.push_str(&rest[..start]);
+        let inner_start = start + 4;
+        let mut depth = 1;
+        let mut end = rest.len();
+        for (offset, ch) in rest[inner_start..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = inner_start + offset;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner = &rest[inner_start..end.min(rest.len())];
+        let (name, fallback) = match inner.find(',') {
+            Some(comma) => (inner[..comma].trim(), Some(inner[comma + 1..].trim())),
+            None => (inner.trim(), None),
+        };
+        let side = match name {
+            "safe-area-inset-top" => Some(0),
+            "safe-area-inset-right" => Some(1),
+            "safe-area-inset-bottom" => Some(2),
+            "safe-area-inset-left" => Some(3),
+            _ => None,
+        };
+        match (side, fallback) {
+            (Some(side), _) => out.push_str(&format!(
+                "{}px",
+                values::serialize_number(env.safe_area[side])
+            )),
+            (None, Some(fallback)) => out.push_str(&substitute_env(fallback, env)),
+            (None, None) => out.push_str("unset"),
+        }
+        rest = rest.get(end + 1..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
 }
 
 fn media_length(token: &Token, env: &Env) -> Option<f32> {
@@ -1648,8 +1912,8 @@ impl Styler {
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
         {
-            let value =
-                substitute(&m.declaration.value, &vars, 0).unwrap_or_else(|| "unset".to_owned());
+            let value = substitute(&m.declaration.value, &vars, 0)
+                .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
             for (longhand, v) in expand(&m.declaration.name, value.trim()) {
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
                     slot.1 = v;
@@ -1661,6 +1925,12 @@ impl Styler {
 
         let mut style = ComputedStyle::inheriting(parent, initial);
         style.vars = vars;
+        style.author_box = matched.iter().any(|m| {
+            let name = m.declaration.name.as_str();
+            m.origin == Origin::Author
+                && (name.starts_with("background")
+                    || (name.starts_with("border") && !name.contains("radius")))
+        });
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -1683,6 +1953,10 @@ impl Styler {
                 style.set(name, value, parent, units);
             }
         };
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
+            apply(&mut style, "color-scheme", value, &units);
+            style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-size") {
             apply(&mut style, "font-size", value, &units);
         }
@@ -1694,7 +1968,7 @@ impl Styler {
             apply(&mut style, "color", value, &units);
         }
         for (name, value) in &declared {
-            if name != "font-size" && name != "color" {
+            if !matches!(name.as_str(), "font-size" | "color" | "color-scheme") {
                 apply(&mut style, name, value, &units);
             }
         }
