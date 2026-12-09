@@ -305,6 +305,8 @@ SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
+SnColor sn_core_background_color(SnCore *core, uint32_t id);
+
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);

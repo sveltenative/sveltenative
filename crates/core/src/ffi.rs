@@ -1175,6 +1175,20 @@ pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: 
 }
 
 /// # Safety
+/// `core` must be live. Returns the computed background color of `id` whether or not it is
+/// rendered, transparent when `id` has no style.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_background_color(core: *mut SnCore, id: u32) -> SnColor {
+    let core = unsafe { &mut *core };
+    core.core
+        .computed(id)
+        .map_or(Rgba::TRANSPARENT, |style| {
+            style.background_color.resolve(style.color)
+        })
+        .into()
+}
+
+/// # Safety
 /// `core` must be live and `name` valid. The result stays valid until the next call on `core`;
 /// its `ptr` is null when the attribute is absent.
 #[unsafe(no_mangle)]

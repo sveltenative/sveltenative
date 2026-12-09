@@ -68,7 +68,7 @@
   >
     <Drawer.Trigger class="drawer-trigger">Filters</Drawer.Trigger>
     <Drawer.Portal>
-      <Drawer.Overlay />
+      <Drawer.Overlay class="drawer-overlay" />
       <Drawer.Content class="drawer">
         <Drawer.Handle />
         <Drawer.Title>Filters</Drawer.Title>

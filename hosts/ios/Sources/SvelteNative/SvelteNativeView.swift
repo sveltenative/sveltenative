@@ -335,6 +335,11 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     return UIColor(snColor: color)
   }
 
+  func computedBackground(_ id: UInt32) -> UIColor? {
+    let color = sn_core_background_color(core, id)
+    return color.a > 0 ? UIColor(snColor: color) : nil
+  }
+
   func nodeView(_ id: UInt32) -> NodeView? {
     renderer.view(id)
   }

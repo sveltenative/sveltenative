@@ -1,8 +1,8 @@
 use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
-    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_computed,
-    sn_core_free, sn_core_hit_test, sn_core_new, sn_core_press, sn_core_set_env,
+    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_background_color, sn_core_changes,
+    sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_new, sn_core_press, sn_core_set_env,
 };
 use sveltenative_core::op;
 
@@ -37,6 +37,7 @@ fn host_drives_the_core_through_the_c_abi() {
         "background-color",
         "disabled",
         "",
+        "hidden",
     ];
     let words = [
         op::ADD_SHEET,
@@ -142,6 +143,19 @@ fn host_drives_the_core_through_the_c_abi() {
                 .expect("button")
                 .disabled
         );
+
+        let hide = [op::SET_ATTR, 2, 6, 5];
+        assert!(sn_core_apply(
+            core,
+            hide.as_ptr(),
+            hide.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        ));
+        assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 0);
+        let background = sn_core_background_color(core, 2);
+        assert_eq!((background.r, background.g, background.a), (1.0, 0.0, 1.0));
+        assert_eq!(sn_core_background_color(core, 99).a, 0.0);
         sn_core_free(core);
     }
 }

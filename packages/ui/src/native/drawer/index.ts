@@ -1,8 +1,8 @@
 import { Dialog } from "bits-ui";
 
 export { default as Handle } from "#nothing.svelte";
-export { default as Overlay } from "#nothing.svelte";
 export { default as Content } from "./content.svelte";
+export { default as Overlay } from "./overlay.svelte";
 export { default as Root } from "./root.svelte";
 export { default as NestedRoot } from "./root.svelte";
 export const Trigger = Dialog.Trigger;
