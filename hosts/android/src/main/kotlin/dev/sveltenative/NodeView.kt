@@ -332,6 +332,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
+  fun refreshField() {
+    if (field != null) configureField()
+  }
+
   private fun configureField() {
     if (control != TEXT_FIELD && control != TEXT_AREA) {
       field?.let {

@@ -112,7 +112,10 @@ class SvelteNativeView @JvmOverloads constructor(
     }
 
   init {
-    fonts.onChange = typesetter::reset
+    fonts.onChange = {
+      typesetter.reset()
+      for (view in views.values) view.refreshField()
+    }
     setBackgroundColor(Color.WHITE)
     clipChildren = false
     isMotionEventSplittingEnabled = false

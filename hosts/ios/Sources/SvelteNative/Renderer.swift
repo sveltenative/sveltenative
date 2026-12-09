@@ -239,6 +239,12 @@ final class Renderer {
     return old != entry.effects.filter.matrices
   }
 
+  func refreshControls() {
+    for entry in entries.values {
+      if let view = entry.view, view.control != nil { configure(entry, view) }
+    }
+  }
+
   private func reconfigure(_ entry: Entry) {
     if let view = entry.view { configure(entry, view) }
     for id in entry.children {

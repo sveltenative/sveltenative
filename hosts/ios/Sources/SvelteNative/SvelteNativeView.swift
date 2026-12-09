@@ -222,6 +222,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sn_core_invalidate_fonts(core)
     guard isEvaluated else { return }
     render()
+    renderer.refreshControls()
   }
 
   private func syncFonts() {
