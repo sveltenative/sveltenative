@@ -76,7 +76,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - Inline controls inside line boxes: a checkbox does not sit on the text baseline, an inline label fragment has the wrong height, and a collapsible space at the start of a wrapped line stays.
-- Because `outline` is not supported, no host draws a focus ring around a styled field.
+- No host draws `outline` yet, so a styled field gets no focus ring.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -89,7 +89,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
-- Hit testing ignores `z-index` and `pointer-events`, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
+- `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
+- No host draws box shadows, background images, filters, or transforms yet.
+- Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
+- 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
+- A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
+- `container-type: size` and `inline-size` do not apply size containment to layout.
+- Container query units used only in `style` attributes do not mark the container dependency.
+- A gradient's interpolation hint becomes a single midpoint stop.
 - The Android host draws right-to-left text and `text-align: justify` as left-aligned.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
