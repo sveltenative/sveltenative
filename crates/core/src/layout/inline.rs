@@ -209,6 +209,7 @@ struct Unit {
     acc: f64,
     spaces: u32,
     x: f32,
+    hang: bool,
 }
 
 pub(super) struct Arranged {
@@ -508,10 +509,7 @@ impl Layout<'_> {
     }
 
     fn dir_auto(&self, element: NodeId) -> bool {
-        self.tree
-            .element(element)
-            .and_then(|element| element.attr("dir"))
-            .is_some_and(|dir| dir.eq_ignore_ascii_case("auto"))
+        crate::auto_direction(self.tree, element).is_some()
     }
 
     fn inline_node(
@@ -1507,10 +1505,9 @@ impl Layout<'_> {
                 continue;
             }
             let kind = inline.items[piece.item as usize].kind;
+            let hang = k >= tail && piece.flags & SPACE != 0 && piece.flags & HANGS != 0;
             if piece.flags & SPACE != 0 {
-                if (leading && piece.flags & COLLAPSIBLE != 0)
-                    || (k >= tail && piece.flags & HANGS != 0)
-                {
+                if (leading || hang) && piece.flags & COLLAPSIBLE != 0 {
                     continue;
                 }
                 leading = false;
@@ -1525,6 +1522,7 @@ impl Layout<'_> {
                     && unit.item == piece.item
                     && unit.level == piece.level
                     && unit.end == from
+                    && unit.hang == hang
                 {
                     unit.acc += f64::from(width);
                     unit.end = to;
@@ -1540,6 +1538,7 @@ impl Layout<'_> {
                     acc: f64::from(width),
                     spaces: count,
                     x: 0.0,
+                    hang,
                 });
             } else {
                 let item = inline.items[piece.item as usize];
@@ -1559,6 +1558,7 @@ impl Layout<'_> {
                     acc: 0.0,
                     spaces: 0,
                     x: 0.0,
+                    hang: false,
                 });
             }
         }
@@ -1581,7 +1581,12 @@ impl Layout<'_> {
                 ItemKind::Oof | ItemKind::Control => {}
             }
         }
-        let mut total: f32 = units.iter().map(|unit| unit.width).sum();
+        let hanging: f32 = units
+            .iter()
+            .filter(|unit| unit.hang)
+            .map(|unit| unit.width)
+            .sum();
+        let mut total: f32 = units.iter().map(|unit| unit.width).sum::<f32>() - hanging;
         if first {
             total += indent;
         }
@@ -1604,13 +1609,18 @@ impl Layout<'_> {
         if root_style.text_align == TextAlign::Justify && !last && !line.hard && total < width {
             let opportunities: u32 = units
                 .iter()
-                .filter(|unit| inline.items[unit.item as usize].kind == ItemKind::Text)
+                .filter(|unit| {
+                    !unit.hang && inline.items[unit.item as usize].kind == ItemKind::Text
+                })
                 .map(|unit| unit.spaces)
                 .sum();
             if opportunities > 0 {
                 expansion = (width - total) / opportunities as f32;
                 for unit in &mut units {
-                    if inline.items[unit.item as usize].kind == ItemKind::Text && unit.spaces > 0 {
+                    if !unit.hang
+                        && inline.items[unit.item as usize].kind == ItemKind::Text
+                        && unit.spaces > 0
+                    {
                         unit.width =
                             ceil64(unit.acc + f64::from(expansion) * f64::from(unit.spaces));
                     }
@@ -1621,10 +1631,15 @@ impl Layout<'_> {
         let mut levels: Vec<u8> = units.iter().map(|unit| unit.level).collect();
         for position in (0..units.len()).rev() {
             let kind = inline.items[units[position].item as usize].kind;
-            if matches!(kind, ItemKind::Text | ItemKind::Atomic) {
-                break;
+            if units[position].hang {
+                levels[position] = paragraph;
+                continue;
             }
-            levels[position] = paragraph;
+            match kind {
+                ItemKind::Text | ItemKind::Atomic => break,
+                ItemKind::Open | ItemKind::Close => {}
+                ItemKind::Break | ItemKind::Oof | ItemKind::Control => levels[position] = paragraph,
+            }
         }
         let order = if levels.iter().all(|&level| level == 0) {
             (0..units.len()).collect()
@@ -1696,7 +1711,14 @@ impl Layout<'_> {
         while let Some(b) = stack.pop() {
             close(usize::from(b), &mut x, &mut right, &mut right_cut, inline);
         }
-        let visual = x + if first && rtl { indent } else { 0.0 };
+        let hang_left: f32 = order
+            .iter()
+            .map(|&position| units[position])
+            .take_while(|unit| unit.hang || unit.width == 0.0)
+            .filter(|unit| unit.hang)
+            .map(|unit| unit.width)
+            .sum();
+        let visual = x - hanging + if first && rtl { indent } else { 0.0 };
         let free = width - visual;
         let align_right = match root_style.text_align {
             TextAlign::Left => Some(false),
@@ -1713,6 +1735,7 @@ impl Layout<'_> {
         if free < 0.0 {
             offset = if rtl { free } else { 0.0 };
         }
+        offset -= hang_left;
         let mut shifts = vec![0.0f32; boxes];
         let mut groups = vec![0u16; boxes];
         for b in 1..boxes {
@@ -1845,7 +1868,7 @@ impl Layout<'_> {
             }
         };
         let base_of = |b: usize| group_base(usize::from(groups[b])) + shifts[b];
-        let right_edge = offset + visual;
+        let right_edge = offset + hang_left + visual;
         if emit {
             let (ox, oy) = origin;
             let mut kept: Vec<Option<(u32, f32)>> = units
@@ -1928,7 +1951,8 @@ impl Layout<'_> {
                 ellipsis = Some((if rtl { at - marker } else { at }, marker));
             }
             let root_box = &inline.boxes[0];
-            for (position, unit) in units.iter().enumerate() {
+            for &position in &order {
+                let unit = &units[position];
                 let item = inline.items[unit.item as usize];
                 let owner = usize::from(item.owner);
                 let owner_box = &inline.boxes[owner];
@@ -1936,35 +1960,55 @@ impl Layout<'_> {
                 let dy = owner_box.shift.1;
                 match item.kind {
                     ItemKind::Text => {
+                        let unit_rtl = unit.level % 2 == 1;
+                        let style = self.style(item.style_of).expect("styled");
+                        let y = oy + top + base_of(owner) - owner_box.ascent + dy;
+                        let mut push = |end: u32, unit_width: f32, x: f32, hidden: bool| {
+                            inline.fragments.push(Fragment {
+                                node: item.node,
+                                style_of: item.style_of,
+                                x: ox + x + dx,
+                                y,
+                                width: unit_width,
+                                height: owner_box.ascent + owner_box.descent,
+                                paint: Paint::Text {
+                                    text: Rc::from(&inline.text[unit.start as usize..end as usize]),
+                                    baseline: owner_box.ascent,
+                                    rtl: unit_rtl,
+                                    word_spacing: style.word_spacing + expansion,
+                                    opacity: owner_box.opacity,
+                                },
+                                hidden,
+                                margin: [0.0; 4],
+                                padding: [0.0; 4],
+                            });
+                        };
+                        let whole = Some((unit.end, unit.width));
+                        if kept[position] != whole {
+                            push(unit.end, unit.width, offset + unit.x, true);
+                        }
                         let Some((end, unit_width)) = kept[position] else {
                             continue;
                         };
                         if end <= unit.start {
                             continue;
                         }
-                        let unit_rtl = unit.level % 2 == 1;
-                        let x = offset
-                            + unit.x
-                            + if unit_rtl {
-                                unit.width - unit_width
-                            } else {
-                                0.0
-                            };
-                        let style = self.style(item.style_of).expect("styled");
+                        let shift = if unit_rtl {
+                            unit.width - unit_width
+                        } else {
+                            0.0
+                        };
+                        push(end, unit_width, offset + unit.x + shift, hidden);
+                    }
+                    ItemKind::Break if self.tree.element(item.node).is_some() => {
                         inline.fragments.push(Fragment {
                             node: item.node,
-                            style_of: item.style_of,
-                            x: ox + x + dx,
+                            style_of: item.node,
+                            x: ox + offset + unit.x + dx,
                             y: oy + top + base_of(owner) - owner_box.ascent + dy,
-                            width: unit_width,
+                            width: 0.0,
                             height: owner_box.ascent + owner_box.descent,
-                            paint: Paint::Text {
-                                text: Rc::from(&inline.text[unit.start as usize..end as usize]),
-                                baseline: owner_box.ascent,
-                                rtl: unit_rtl,
-                                word_spacing: style.word_spacing + expansion,
-                                opacity: owner_box.opacity,
-                            },
+                            paint: Paint::Inline { cut: 0 },
                             hidden,
                             margin: [0.0; 4],
                             padding: [0.0; 4],

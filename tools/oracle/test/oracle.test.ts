@@ -47,33 +47,9 @@ async function chromiumMeasure(name: string): Promise<Array<Measured>> {
   const base = server.resolvedUrls?.local[0] ?? "";
   await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
   await page.waitForSelector("body[data-ready]");
-  return page.evaluate((properties) => {
-    const out: Array<Measured> = [];
-    for (const element of document.body.querySelectorAll("*")) {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      const computed = getComputedStyle(element);
-      const styles: Record<string, string> = {};
-      for (const property of properties)
-        styles[property] = computed.getPropertyValue(property);
-      const text: Array<[number, number, number, number]> = [];
-      for (const child of element.childNodes) {
-        if (child.nodeType !== Node.TEXT_NODE) continue;
-        const range = document.createRange();
-        range.selectNodeContents(child);
-        for (const rect of range.getClientRects()) {
-          if (rect.width > 0)
-            text.push([rect.x, rect.y, rect.width, rect.height]);
-        }
-      }
-      out.push({
-        tag: element.localName,
-        rect: [x, y, width, height],
-        text,
-        styles,
-      });
-    }
-    return out;
-  }, PROPERTIES);
+  return page.evaluate<Array<Measured>>(
+    `measure(${JSON.stringify(PROPERTIES)})`,
+  );
 }
 
 async function headlessMeasure(name: string): Promise<Array<Measured>> {
@@ -90,7 +66,22 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
     for (const rect of app.textRects(element)) {
       if (rect.width > 0) text.push([rect.x, rect.y, rect.width, rect.height]);
     }
-    out.push({ tag: element.tag, rect: [x, y, width, height], text, styles });
+    const rects = Array.from(
+      app.rects(element),
+      (rect): [number, number, number, number] => [
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+      ],
+    );
+    out.push({
+      tag: element.tag,
+      rect: [x, y, width, height],
+      rects,
+      text,
+      styles,
+    });
   }
   await app.destroy();
   return out;
@@ -101,6 +92,42 @@ function isOff(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
     const other = b[axis];
     return other == null || Math.abs(value - other) > TOLERANCE;
   });
+}
+
+function listDifference(
+  wanted: ReadonlyArray<ReadonlyArray<number>>,
+  found: ReadonlyArray<ReadonlyArray<number>>,
+): string | null {
+  const isListOff =
+    wanted.length !== found.length ||
+    wanted.some((rect, index) => isOff(rect, found[index] ?? []));
+  if (!isListOff) return null;
+  const list = (rects: ReadonlyArray<ReadonlyArray<number>>): string =>
+    rects.map((rect) => rect.join(", ")).join(" | ");
+  return `chromium ${list(wanted)}; core ${list(found)}`;
+}
+
+function elementDifferences(
+  where: string,
+  want: Measured,
+  got: Measured,
+): Array<string> {
+  const out: Array<string> = [];
+  if (isOff(want.rect, got.rect))
+    out.push(
+      `${where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
+    );
+  for (const key of ["rects", "text"] as const) {
+    const difference = listDifference(want[key], got[key]);
+    if (difference != null) out.push(`${where} ${key}: ${difference}`);
+  }
+  for (const property of PROPERTIES) {
+    if (want.styles[property] !== got.styles[property])
+      out.push(
+        `${where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
+      );
+  }
+  return out;
 }
 
 function differences(
@@ -120,24 +147,7 @@ function differences(
       out.push(`${where}: core has <${got.tag}>`);
       break;
     }
-    if (isOff(want.rect, got.rect))
-      out.push(
-        `${where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
-      );
-    const wantText = want.text.map((rect) => rect.join(", ")).join(" | ");
-    const gotText = got.text.map((rect) => rect.join(", ")).join(" | ");
-    const isTextOff =
-      want.text.length !== got.text.length ||
-      want.text.some((rect, index) => isOff(rect, got.text[index] ?? []));
-    if (isTextOff)
-      out.push(`${where} text: chromium ${wantText}; core ${gotText}`);
-    for (const property of PROPERTIES) {
-      if (want.styles[property] !== got.styles[property]) {
-        out.push(
-          `${where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
-        );
-      }
-    }
+    out.push(...elementDifferences(where, want, got));
   }
   return out;
 }

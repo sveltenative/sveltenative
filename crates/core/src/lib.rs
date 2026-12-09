@@ -125,6 +125,17 @@ impl Core {
 
     fn children_changed(&mut self, parent: NodeId) {
         self.invalidate(parent, RESTYLE_SELF);
+        self.content_changed(parent);
+    }
+
+    fn content_changed(&mut self, parent: NodeId) {
+        let mut current = Some(parent);
+        while let Some(id) = current {
+            if auto_direction(&self.tree, id).is_some() {
+                self.invalidate(id, RESTYLE_SUBTREE);
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
     }
 
     fn focus_moved(&mut self, moved: &[NodeId]) {
@@ -290,6 +301,7 @@ impl Core {
                     }
                     if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
                         self.invalidate(parent, RESTYLE_SELF);
+                        self.content_changed(parent);
                         self.layout.invalidate(&self.tree, parent);
                     }
                 }
@@ -408,7 +420,7 @@ impl Core {
             let flags = std::mem::take(&mut self.restyle[id as usize]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             if force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none() {
-                let style = match self.tree.node(id).parent.filter(|_| id != HTML) {
+                let mut style = match self.tree.node(id).parent.filter(|_| id != HTML) {
                     Some(parent) => {
                         let parent_style =
                             self.styles[parent as usize].clone().expect("parent styled");
@@ -424,6 +436,9 @@ impl Core {
                         self.env.medium(),
                     ),
                 };
+                if let Some(rtl) = auto_direction(&self.tree, id) {
+                    style.rtl = rtl;
+                }
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
@@ -720,9 +735,11 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
-        let fragments: Vec<(Option<NodeId>, Frame)> = self
-            .fragments(id)
+        let fragments = self.fragments(id);
+        let class = fragments.first().map(|fragment| fragment.paint.class());
+        let fragments: Vec<(Option<NodeId>, Frame)> = fragments
             .iter()
+            .filter(|fragment| Some(fragment.paint.class()) == class)
             .map(|fragment| (fragment.parent, fragment.frame))
             .collect();
         fragments
@@ -744,4 +761,47 @@ impl Core {
         frame.y -= vy;
         Some(frame)
     }
+}
+
+pub fn auto_direction(tree: &Tree, id: NodeId) -> Option<bool> {
+    let element = tree.element(id)?;
+    let auto = match element.attr("dir").map(str::to_ascii_lowercase).as_deref() {
+        Some("auto") => true,
+        Some("ltr" | "rtl") => false,
+        _ => element.tag == "bdi",
+    };
+    auto.then(|| first_strong(tree, id).unwrap_or(false))
+}
+
+fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(text) => {
+                for ch in text.chars() {
+                    match unicode_bidi::bidi_class(ch) {
+                        unicode_bidi::BidiClass::L => return Some(false),
+                        unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
+                            return Some(true);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Kind::Element(element) => {
+                let skipped = matches!(
+                    element.tag.as_str(),
+                    "bdi" | "script" | "style" | "textarea"
+                ) || element.attr("dir").is_some_and(|dir| {
+                    ["ltr", "rtl", "auto"]
+                        .iter()
+                        .any(|valid| dir.eq_ignore_ascii_case(valid))
+                });
+                if !skipped && let Some(rtl) = first_strong(tree, child) {
+                    return Some(rtl);
+                }
+            }
+            Kind::Comment | Kind::Fragment => {}
+        }
+    }
+    None
 }

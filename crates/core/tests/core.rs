@@ -254,10 +254,17 @@ fn incremental_round_trip(seed: u32, extra: &str) {
         .inl { display: inline }
         .flex { display: flex; gap: 3px }
         .abs { position: absolute; top: 5px }
+        .rtl { direction: rtl }
+        .sup { vertical-align: super; font-size: 10px }
+        .ib { display: inline-block; padding: 2px }
+        .pw { white-space: pre-wrap }
+        .j { text-align: justify; width: 90px }
+        .clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; width: 50px }
+        .box { padding: 0 3px; border: 1px solid; margin: 0 2px }
     ";
     let classes = [
         "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
-        "inl c", "",
+        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "",
     ];
     let tags = ["div", "li", "p", "span", "input"];
     let mut seed = seed;
@@ -311,7 +318,12 @@ fn incremental_round_trip(seed: u32, extra: &str) {
                 5 => {
                     batch.text(
                         target,
-                        ["hi", "a longer run of words to wrap", " "][random(3)],
+                        [
+                            "hi",
+                            "a longer run of words to wrap",
+                            " ",
+                            "\u{5e9}\u{5dc}\u{5d5}\u{5dd} world",
+                        ][random(4)],
                     );
                 }
                 _ if target != BODY => {
@@ -364,4 +376,143 @@ fn incremental_round_trip(seed: u32, extra: &str) {
             );
         }
     }
+}
+
+fn fragments(core: &mut Core, id: u32) -> Vec<(String, Frame)> {
+    let texts: Vec<String> = core
+        .fragments(id)
+        .iter()
+        .map(|fragment| fragment.text().unwrap_or_default().to_owned())
+        .collect();
+    texts.into_iter().zip(core.absolute_fragments(id)).collect()
+}
+
+#[test]
+fn nested_inline_elements_break_across_lines() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("style", "width: 100px")]);
+    b.text(div, "aaa ");
+    let span = b.element(div, "span", &[("style", "padding: 0 2px")]);
+    let inner = b.text(span, "bb ");
+    let bold = b.element(span, "b", &[]);
+    let words = b.text(bold, "cc dd ee ff");
+    let mut core = b.core();
+    core.update();
+    let lines: Vec<(String, f32)> = fragments(&mut core, words)
+        .into_iter()
+        .map(|(text, frame)| (text, frame.y))
+        .collect();
+    assert_eq!(
+        lines,
+        [("cc dd".to_owned(), 24.0), ("ee ff".to_owned(), 40.0)]
+    );
+    let inner = fragments(&mut core, inner);
+    assert_eq!(inner.len(), 1);
+    assert_eq!(
+        inner[0].1,
+        Frame {
+            x: 74.0,
+            y: 8.0,
+            width: 32.0,
+            height: 16.0
+        }
+    );
+    let boxes = core.absolute_fragments(span);
+    assert_eq!(boxes.len(), 3);
+    assert_eq!(boxes[0].x, 72.0);
+    assert_eq!(boxes[2].width, 82.0);
+    assert_eq!(
+        core.absolute_frame(span).map(|frame| frame.height),
+        Some(48.0)
+    );
+}
+
+#[test]
+fn spaces_collapse_across_elements() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[]);
+    let first = b.text(div, "a  ");
+    let span = b.element(div, "span", &[]);
+    let second = b.text(span, "  b  ");
+    let third = b.text(div, "  c");
+    let mut core = b.core();
+    core.update();
+    let positions: Vec<(String, f32, f32)> = [first, second, third]
+        .into_iter()
+        .flat_map(|id| fragments(&mut core, id))
+        .map(|(text, frame)| (text, frame.x, frame.width))
+        .collect();
+    assert_eq!(
+        positions,
+        [
+            ("a ".to_owned(), 8.0, 32.0),
+            ("b ".to_owned(), 40.0, 32.0),
+            ("c".to_owned(), 72.0, 16.0),
+        ]
+    );
+}
+
+#[test]
+fn overflow_wrap_anywhere_splits_words() {
+    let mut b = Builder::new();
+    let div = b.element(
+        BODY,
+        "div",
+        &[("style", "width: 50px; overflow-wrap: anywhere")],
+    );
+    let text = b.text(div, "abcdefgh");
+    let mut core = b.core();
+    core.update();
+    let lines: Vec<String> = fragments(&mut core, text)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(lines, ["abc", "def", "gh"]);
+}
+
+#[test]
+fn bidi_runs_reorder_visually() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("dir", "rtl")]);
+    let text = b.text(div, "\u{5d0}\u{5d1} abc \u{5d2}");
+    let mut core = b.core();
+    core.update();
+    let mut runs = fragments(&mut core, text);
+    runs.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let texts: Vec<&str> = runs.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, [" \u{5d2}", "abc", "\u{5d0}\u{5d1} "]);
+    assert_eq!(runs[2].1.x + runs[2].1.width, 392.0);
+    let rtl: Vec<bool> = core
+        .fragments(text)
+        .iter()
+        .map(|fragment| {
+            matches!(
+                fragment.paint,
+                sveltenative_core::layout::Paint::Text { rtl: true, .. }
+            )
+        })
+        .collect();
+    assert_eq!(rtl.iter().filter(|&&rtl| rtl).count(), 2);
+}
+
+#[test]
+fn forced_breaks_and_preserved_newlines() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[]);
+    b.text(div, "one");
+    b.element(div, "br", &[]);
+    b.element(div, "br", &[]);
+    b.text(div, "two");
+    let pre = b.element(BODY, "div", &[("style", "white-space: pre")]);
+    let lines = b.text(pre, "x  y\nz");
+    let mut core = b.core();
+    assert_eq!(
+        core.absolute_frame(div).map(|frame| frame.height),
+        Some(48.0)
+    );
+    let texts: Vec<String> = fragments(&mut core, lines)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(texts, ["x  y", "z"]);
 }

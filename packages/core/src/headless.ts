@@ -160,6 +160,19 @@ export class Headless {
     return hasLoaded;
   }
 
+  private fragments(id: number): Array<Rect> {
+    const values = this.core.fragments(id);
+    const out: Array<Rect> = [];
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const [x = 0, y = 0, width = 0, height = 0] = values.slice(
+        index,
+        index + 4,
+      );
+      out.push({ x, y, width, height });
+    }
+    return out;
+  }
+
   settle(): void {
     do {
       flushSync();
@@ -197,19 +210,17 @@ export class Headless {
     return { x, y, width, height };
   }
 
+  rects(element: SNElement): Array<Rect> {
+    this.settle();
+    return this.fragments(element.id);
+  }
+
   textRects(element: SNElement): Array<Rect> {
     this.settle();
     const out: Array<Rect> = [];
     for (const child of element.children()) {
       if (child instanceof SNElement || child.kind !== "text") continue;
-      const values = this.core.fragments(child.id);
-      for (let index = 0; index + 3 < values.length; index += 4) {
-        const [x = 0, y = 0, width = 0, height = 0] = values.slice(
-          index,
-          index + 4,
-        );
-        out.push({ x, y, width, height });
-      }
+      out.push(...this.fragments(child.id));
     }
     return out;
   }

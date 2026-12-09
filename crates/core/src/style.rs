@@ -1572,6 +1572,13 @@ impl ComputedStyle {
             }
         }
         Some(match name {
+            "display"
+                if self.display == Display::WebkitBox
+                    && self.box_orient_vertical
+                    && self.line_clamp.is_some() =>
+            {
+                "flow-root".to_owned()
+            }
             "display" => self.display.keyword().to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),

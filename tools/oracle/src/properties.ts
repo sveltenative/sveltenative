@@ -36,6 +36,7 @@ export const PROPERTIES = [
 export type Measured = {
   tag: string;
   rect: [number, number, number, number];
+  rects: Array<[number, number, number, number]>;
   text: Array<[number, number, number, number]>;
   styles: Record<string, string>;
 };
