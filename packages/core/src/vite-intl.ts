@@ -126,7 +126,8 @@ async function standalone(file: string): Promise<string> {
   throw new Error(`could not bundle ${file}`);
 }
 
-export async function intlSource(locales: Array<string>): Promise<string> {
+export async function intlSource(requested: Array<string>): Promise<string> {
+  const locales = requested.includes("en") ? requested : [...requested, "en"];
   const require = createRequire(import.meta.url);
   const lines = [
     `import { installIntl } from ${JSON.stringify(RUNTIME)};`,
@@ -163,7 +164,7 @@ export async function intlSource(locales: Array<string>): Promise<string> {
       return `{ name: ${JSON.stringify(spec.name)}, isNeeded: ${condition}, after: ${JSON.stringify(spec.after)}, triggers: [${triggers.join(", ")}], run: [${scripts.map((script) => `() => {\n${script}\n}`).join(",\n")}] }`;
     }),
   );
-  lines.push(`installIntl([\n${entries.join(",\n")}\n]);`);
+  lines.push(`installIntl([\n${entries.join(",\n")}\n], locales);`);
   return lines.join("\n");
 }
 

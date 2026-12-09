@@ -1,10 +1,19 @@
 import { HeadlessHost } from "@sveltenative/core/dev";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { bundleApp } from "@sveltenative/cli/build";
+import { bundleApp, compile, hermesc } from "@sveltenative/cli/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 
@@ -60,3 +69,28 @@ it("compiles the feed to bytecode and runs its release bundle from the bundled f
     server.close();
   }
 }, 60_000);
+
+it("compiles a fresh binding for each loop iteration", () => {
+  const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
+  try {
+    writeFileSync(
+      path.join(bundle, "main.js"),
+      "const read = [];\nfor (const value of [1, 2, 3]) read.push(() => value);\nglobalThis.read = read;\n",
+    );
+    writeFileSync(
+      path.join(bundle, "main.js.map"),
+      JSON.stringify({ version: 3, sources: [], names: [], mappings: "" }),
+    );
+    compile(bundle);
+    const dump = execFileSync(
+      hermesc(),
+      ["-dump-bytecode", path.join(bundle, "main.hbc")],
+      { encoding: "utf8" },
+    );
+    expect(dump.indexOf("CreateFunctionEnvironment")).toBeGreaterThan(
+      dump.indexOf("IteratorNext"),
+    );
+  } finally {
+    rmSync(bundle, { recursive: true, force: true });
+  }
+});

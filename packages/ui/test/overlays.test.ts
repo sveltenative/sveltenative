@@ -149,6 +149,15 @@ it("builds a native menu from the content and runs the selected item", () => {
       ],
     },
   ]);
+  const [account, rest] = (menu?.items ?? []) as Array<{
+    children: Array<Record<string, unknown>>;
+  }>;
+  expect(account?.children[0]?.icon).toBe(
+    byClass(target, "profile-icon").nodeId,
+  );
+  const others = rest?.children ?? [];
+  for (const entry of others)
+    expect(entry.icon, String(entry.title)).toBeUndefined();
   expect(state(target)[6]).toBe("true");
   target.natives.call(
     menu?.handle ?? 0,

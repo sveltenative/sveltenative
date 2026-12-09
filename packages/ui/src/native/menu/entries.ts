@@ -1,3 +1,5 @@
+import { nodeId } from "#shared";
+
 export type MenuEntry =
   | { kind: "section"; title?: string | undefined; children: Array<MenuEntry> }
   | {
@@ -8,12 +10,14 @@ export type MenuEntry =
       destructive?: boolean;
       checked?: boolean;
       shortcut?: string;
+      icon?: number;
     }
   | {
       kind: "submenu";
       id: string;
       title: string;
       disabled?: boolean;
+      icon?: number;
       children: Array<MenuEntry>;
     };
 
@@ -24,7 +28,7 @@ function isSection(entry: MenuEntry): entry is SectionEntry {
 }
 
 type Section = { title?: string | undefined; children: Array<MenuEntry> };
-type Text = { title: string; shortcut: string };
+type Text = { title: string; shortcut: string; icon: number | null };
 
 function isShortcut(element: HTMLElement): boolean {
   return (
@@ -39,7 +43,11 @@ function collapse(text: string): string {
 
 function collect(element: HTMLElement, text: Text): void {
   for (const node of element.childNodes) {
-    if (!(node instanceof HTMLElement)) text.title += node.textContent ?? "";
+    if (node instanceof SVGSVGElement) {
+      if (text.icon == null && text.title.trim() === "")
+        text.icon = nodeId(node);
+    } else if (!(node instanceof HTMLElement))
+      text.title += node.textContent ?? "";
     else if (node.getAttribute("aria-hidden") === "true") continue;
     else if (isShortcut(node)) text.shortcut += node.textContent;
     else collect(node, text);
@@ -47,9 +55,13 @@ function collect(element: HTMLElement, text: Text): void {
 }
 
 function textOf(element: HTMLElement): Text {
-  const text = { title: "", shortcut: "" };
+  const text: Text = { title: "", shortcut: "", icon: null };
   collect(element, text);
-  return { title: collapse(text.title), shortcut: collapse(text.shortcut) };
+  return {
+    title: collapse(text.title),
+    shortcut: collapse(text.shortcut),
+    icon: text.icon,
+  };
 }
 
 function* elements(root: Element): Generator<HTMLElement> {
@@ -71,7 +83,7 @@ function item(
   element: HTMLElement,
   kind: "item" | "checkbox" | "radio",
 ): MenuEntry {
-  const { title, shortcut } = textOf(element);
+  const { title, shortcut, icon } = textOf(element);
   return {
     kind,
     id: element.id,
@@ -80,6 +92,7 @@ function item(
     ...(element.dataset.variant === "destructive" && { destructive: true }),
     ...(kind !== "item" && { checked: element.dataset.state === "checked" }),
     ...(shortcut !== "" && { shortcut }),
+    ...(kind === "item" && icon != null && { icon }),
   };
 }
 
@@ -87,11 +100,13 @@ function submenu(element: HTMLElement): MenuEntry | null {
   const trigger = descendant(element, "sub-trigger");
   if (trigger == null) return null;
   const content = descendant(element, "sub-content");
+  const { title, icon } = textOf(trigger);
   return {
     kind: "submenu",
     id: trigger.id,
-    title: textOf(trigger).title,
+    title,
     ...("disabled" in trigger.dataset && { disabled: true }),
+    ...(icon != null && { icon }),
     children: content == null ? [] : entries(content),
   };
 }

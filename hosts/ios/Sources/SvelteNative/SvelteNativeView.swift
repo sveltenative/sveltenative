@@ -236,6 +236,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     SvgDrawing(sn_core_svg(core, id))
   }
 
+  func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
+    SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
+  }
+
   func paint(_ id: UInt32, key: UInt64) -> Effects {
     Effects(sn_core_paint(core, id), key: key)
   }

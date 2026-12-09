@@ -544,6 +544,11 @@ private final class Menu: Overlay {
     return try? JSONSerialization.jsonObject(with: data) as? Array<Props>
   }
 
+  private func icon(_ entry: Props) -> UIImage? {
+    guard let id = node(entry["icon"]) else { return nil }
+    return overlays.owner.svgImage(id, size: CGSize(width: 20, height: 20))
+  }
+
   private func elements(_ entries: Array<Props>) -> Array<UIMenuElement> {
     entries.compactMap { entry in
       let title = entry["title"] as? String ?? ""
@@ -552,8 +557,7 @@ private final class Menu: Overlay {
       case "section":
         return UIMenu(title: title, options: .displayInline, children: elements(children))
       case "submenu":
-        let menu = UIMenu(title: title, children: elements(children))
-        return menu
+        return UIMenu(title: title, image: icon(entry), children: elements(children))
       default:
         let id = entry["id"] as? String ?? ""
         var attributes: UIMenuElement.Attributes = []
@@ -562,7 +566,8 @@ private final class Menu: Overlay {
         let kind = entry["kind"] as? String
         let state: UIMenuElement.State =
           kind != "item" && entry["checked"] as? Bool == true ? .on : .off
-        let action = UIAction(title: title, attributes: attributes, state: state) { [weak self] _ in
+        let action = UIAction(title: title, image: icon(entry), attributes: attributes, state: state) {
+          [weak self] _ in
           _ = self?.send("select", ["id": id])
         }
         if let shortcut = entry["shortcut"] as? String, !shortcut.isEmpty { action.subtitle = shortcut }

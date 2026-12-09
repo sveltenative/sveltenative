@@ -82,21 +82,27 @@
       <DropdownMenu.Group>
         <DropdownMenu.GroupHeading>Account</DropdownMenu.GroupHeading>
         <DropdownMenu.Item onSelect={() => note("profile")}
-          >Profile <span data-slot="dropdown-menu-shortcut">⌘P</span
-          ></DropdownMenu.Item
+          ><svg class="profile-icon" viewBox="0 0 24 24" aria-hidden="true"
+            ><circle cx="12" cy="12" r="10" /></svg
+          >Profile
+          <span data-slot="dropdown-menu-shortcut">⌘P</span></DropdownMenu.Item
         >
         <DropdownMenu.Item disabled>Billing</DropdownMenu.Item>
       </DropdownMenu.Group>
       <DropdownMenu.Separator />
       <DropdownMenu.CheckboxItem bind:checked={bold}
-        ><span aria-hidden="true">✓</span>Bold</DropdownMenu.CheckboxItem
+        ><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" /></svg
+        >Bold</DropdownMenu.CheckboxItem
       >
       <DropdownMenu.RadioGroup bind:value={size}>
         <DropdownMenu.RadioItem value="small">Small</DropdownMenu.RadioItem>
         <DropdownMenu.RadioItem value="medium">Medium</DropdownMenu.RadioItem>
       </DropdownMenu.RadioGroup>
       <DropdownMenu.Sub>
-        <DropdownMenu.SubTrigger>Share</DropdownMenu.SubTrigger>
+        <DropdownMenu.SubTrigger
+          >Share<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></svg
+          ></DropdownMenu.SubTrigger
+        >
         <DropdownMenu.SubContent>
           <DropdownMenu.Item onSelect={() => note("email")}
             >Email</DropdownMenu.Item

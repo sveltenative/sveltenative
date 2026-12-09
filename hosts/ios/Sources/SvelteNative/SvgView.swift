@@ -141,8 +141,14 @@ final class SvgLayer: CALayer {
   override func draw(in context: CGContext) {
     guard let drawing else { return }
     context.translateBy(x: -origin.x, y: -origin.y)
+    drawing.draw(in: context)
+  }
+}
+
+extension SvgDrawing {
+  func draw(in context: CGContext) {
     var layers: Array<Bool> = []
-    for command in drawing.commands {
+    for command in commands {
       switch command {
       case .fill(let path, let paint, let evenOdd):
         context.saveGState()
@@ -185,6 +191,12 @@ final class SvgLayer: CALayer {
         context.restoreGState()
       }
     }
+  }
+
+  func image(size: CGSize) -> UIImage? {
+    guard !commands.isEmpty, size.width > 0, size.height > 0 else { return nil }
+    let image = UIGraphicsImageRenderer(size: size).image { draw(in: $0.cgContext) }
+    return image.withRenderingMode(.alwaysTemplate)
   }
 
   private static func fill(_ context: CGContext, _ paint: SvgPaint, rule: CGPathFillRule) {
