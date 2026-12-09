@@ -38,6 +38,7 @@ class Connection {
     { url: string; isCached: boolean }
   >();
   private readonly served = new Map<string, string>();
+  private readonly updated = new Set<string>();
   readonly device: Device;
   readonly client: HotChannelClient;
 
@@ -56,7 +57,8 @@ class Connection {
     if (typeof result?.code !== "string") return payload;
     const previous = this.served.get(fetch.url);
     this.served.set(fetch.url, result.code);
-    const isSame = previous === result.code;
+    const wasUpdated = this.updated.delete(fetch.url);
+    const isSame = previous === result.code && !wasUpdated;
     const answer =
       isSame && fetch.isCached
         ? { cache: true }
@@ -65,6 +67,11 @@ class Connection {
       ...payload,
       data: { ...(payload.data as object), data: { result: answer } },
     };
+  }
+
+  update(payload: HotPayload): void {
+    if (payload.type !== "update") return;
+    for (const update of payload.updates) this.updated.add(update.acceptedPath);
   }
 
   request(data: unknown): unknown {
@@ -105,8 +112,10 @@ export class Hub {
     this.logger = logger;
     this.channel = {
       send: (payload: HotPayload) => {
-        for (const socket of this.connections.keys())
+        for (const [socket, connection] of this.connections) {
+          connection.update(payload);
           this.post(socket, { channel: "vite", payload });
+        }
       },
       on: (event: string, listener: HotChannelListener) => {
         const set = this.listeners.get(event) ?? new Set<Listener>();
