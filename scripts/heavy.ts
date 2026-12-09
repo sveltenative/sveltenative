@@ -5,7 +5,8 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
-const lock = path.join(os.homedir(), ".cache", "sveltenative", "heavy.lock");
+const locks = path.join(os.homedir(), ".cache", "sveltenative", "heavy");
+const slots = Number(process.env.SN_HEAVY_SLOTS ?? 3);
 const [command, ...args] = process.argv.slice(2);
 if (command == null) {
   throw new Error("usage: node scripts/heavy.ts <command> [args...]");
@@ -29,27 +30,37 @@ function memoryLevel(): number {
   );
 }
 
-function didAcquire(): boolean {
+function didClaim(slot: string): boolean {
   try {
-    mkdirSync(lock, { recursive: false });
-    writeFileSync(path.join(lock, "pid"), String(process.pid));
+    mkdirSync(slot, { recursive: false });
+    writeFileSync(path.join(slot, "pid"), String(process.pid));
     return true;
   } catch {
     const owner = Number(
-      readFileSync(path.join(lock, "pid"), { encoding: "utf8", flag: "a+" }),
+      readFileSync(path.join(slot, "pid"), { encoding: "utf8", flag: "a+" }),
     );
-    if (!isAlive(owner)) rmSync(lock, { recursive: true, force: true });
+    if (!isAlive(owner)) rmSync(slot, { recursive: true, force: true });
     return false;
   }
 }
 
-async function acquire(): Promise<void> {
-  mkdirSync(path.dirname(lock), { recursive: true });
+function freeSlot(): string | undefined {
+  for (let index = 0; index < slots; index++) {
+    const slot = path.join(locks, String(index));
+    if (didClaim(slot)) return slot;
+  }
+  return undefined;
+}
+
+async function acquire(): Promise<string> {
+  mkdirSync(locks, { recursive: true });
   let isWaiting = false;
-  while (memoryLevel() < 30 || !didAcquire()) {
+  for (;;) {
+    const slot = memoryLevel() < 30 ? undefined : freeSlot();
+    if (slot != null) return slot;
     if (!isWaiting) {
       console.warn(
-        `heavy: waiting for the machine-wide build lock and free memory (${lock})`,
+        `heavy: waiting for one of ${slots} build slots and free memory (${locks})`,
       );
       isWaiting = true;
     }
@@ -58,20 +69,22 @@ async function acquire(): Promise<void> {
 }
 
 const isHeld = process.env.SN_HEAVY_LOCK === "held";
-if (!isHeld) await acquire();
+const slot = isHeld ? undefined : await acquire();
 const child = spawn(command, args, {
   stdio: "inherit",
-  env: { ...process.env, SN_HEAVY_LOCK: "held" },
+  env: {
+    ...process.env,
+    SN_HEAVY_LOCK: "held",
+    NODE_OPTIONS:
+      `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
+  },
 });
-const release = () => {
-  if (!isHeld) rmSync(lock, { recursive: true, force: true });
-};
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     child.kill(signal);
   });
 }
 child.on("exit", (code, signal) => {
-  release();
+  if (slot != null) rmSync(slot, { recursive: true, force: true });
   process.exitCode = code ?? (signal == null ? 1 : 128);
 });
