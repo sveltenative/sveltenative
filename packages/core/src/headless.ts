@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
 import type { Host, HostStorage } from "./host.ts";
+import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -29,8 +30,11 @@ export type Viewport = {
   fontScale?: number;
   dark?: boolean;
   safeArea?: Array<number>;
+  reducedMotion?: boolean;
 };
 const PHONE: Viewport = { width: 390, height: 844 };
+const FRAME = 1000 / 60;
+const SETTLE_ROUNDS = 50;
 
 type ImageSize = [number, number] | null;
 
@@ -68,6 +72,7 @@ type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
+  animations: (request: string) => string;
 };
 
 const native = createRequire(import.meta.url)(
@@ -121,6 +126,7 @@ export class Headless {
   private readonly images: (src: string) => ImageSize;
   private readonly loaded = new Map<SNElement, string>();
   private viewport: Viewport;
+  private time: number;
   readonly core = shared;
 
   constructor(
@@ -146,12 +152,18 @@ export class Headless {
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
+      animations: (request) => this.core.animations(request),
       viewport: () => [this.viewport.width, this.viewport.height],
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
     };
     connect(host);
+    installAnimations();
+    this.time = (
+      JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
+    ).now;
+    this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     clear();
     this.scrollTo(html.nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
@@ -194,11 +206,34 @@ export class Headless {
     return out;
   }
 
+  private tick(): boolean {
+    const result = JSON.parse(
+      this.core.animations(JSON.stringify({ op: "tick", time: this.time })),
+    ) as { flags: number };
+    if ((result.flags & 2) === 0) return false;
+    pumpEvents();
+    return true;
+  }
+
   settle(): void {
+    let rounds = 0;
     do {
       flushSync();
       flush();
-    } while (this.loadImages());
+      rounds += 1;
+    } while ((this.loadImages() || this.tick()) && rounds < SETTLE_ROUNDS);
+  }
+
+  now(): number {
+    return this.time;
+  }
+
+  advance(milliseconds: number): void {
+    const end = this.time + milliseconds;
+    do {
+      this.time = Math.min(end, this.time + FRAME);
+      this.settle();
+    } while (this.time < end);
   }
 
   find(isMatch: (element: SNElement) => boolean): SNElement {

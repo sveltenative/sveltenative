@@ -18,6 +18,7 @@ import { rewriteBindings } from "./bind.ts";
 import { unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
+import { ANIMATE_MARKER, TRANSITION_MARKER } from "./special.ts";
 
 type Environment = "client" | "native";
 export type KitNative = {
@@ -49,6 +50,7 @@ const NO_IMPORT =
   "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
 const UNSUPPORTED =
   "{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.";
+const EACH_IS_ANIMATED = 8;
 const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
   "sveltenative",
@@ -71,6 +73,85 @@ export function lowerCss(code: string, filename: string): string {
   return new TextDecoder().decode(result.code);
 }
 
+type Span = { start: number; end: number };
+type Call = Parameters<
+  NonNullable<ConstructorParameters<typeof Visitor>[0]["CallExpression"]>
+>[0];
+type Callee = Call["callee"];
+
+function isInternal(callee: Callee, name: string): boolean {
+  return (
+    callee.type === "MemberExpression" &&
+    callee.object.type === "Identifier" &&
+    callee.object.name === "$" &&
+    callee.property.type === "Identifier" &&
+    callee.property.name === name
+  );
+}
+
+function motionCall(code: string, node: Call): string | null {
+  const slice = (span: Span): string => code.slice(span.start, span.end);
+  const [element, getter] = node.arguments;
+  if (
+    element == null ||
+    getter?.type !== "ArrowFunctionExpression" ||
+    !isInternal(node.callee, "attach")
+  )
+    return null;
+  const marker = getter.body;
+  if (marker.type !== "CallExpression" || marker.callee.type !== "Identifier")
+    return null;
+  const args = marker.arguments.map((arg) => slice(arg));
+  if (marker.callee.name === TRANSITION_MARKER) {
+    const [flags = "0", fn = "null", params = "null"] = args;
+    return `$.transition(${flags}, ${slice(element)}, ${fn}, ${params})`;
+  }
+  if (marker.callee.name !== ANIMATE_MARKER) return null;
+  const [fn = "null", params = "null"] = args;
+  return `$.animation(${slice(element)}, ${fn}, ${params})`;
+}
+
+export function restoreMotion(code: string): string {
+  if (!code.includes(TRANSITION_MARKER) && !code.includes(ANIMATE_MARKER))
+    return code;
+  const edits: Array<Span & { text: string }> = [];
+  const eaches: Array<Call> = [];
+  new Visitor({
+    CallExpression(node) {
+      if (isInternal(node.callee, "each")) eaches.push(node);
+      const text = motionCall(code, node);
+      if (text != null) edits.push({ start: node.start, end: node.end, text });
+    },
+  }).visit(parseSync("component.js", code).program);
+  const flagEdits: Array<Span & { text: string }> = [];
+  for (const edit of edits) {
+    if (!edit.text.startsWith("$.animation(")) continue;
+    const inside = eaches.filter(
+      (node) => node.start < edit.start && edit.start < node.end,
+    );
+    const each = inside.toSorted((a, b) => b.start - a.start)[0];
+    const flags = each?.arguments[1];
+    if (
+      flags?.type !== "Literal" ||
+      typeof flags.value !== "number" ||
+      flagEdits.some((other) => other.start === flags.start)
+    )
+      continue;
+    flagEdits.push({
+      start: flags.start,
+      end: flags.end,
+      text: String(flags.value | EACH_IS_ANIMATED),
+    });
+  }
+  const ordered = [...edits, ...flagEdits].toSorted(
+    (a, b) => b.start - a.start,
+  );
+  let out = code;
+  for (const edit of ordered)
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  return out;
+}
+
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
   if (
@@ -88,8 +169,10 @@ function inlineStyles(plugin: Plugin): void {
       | Compiled
       | null
       | undefined;
-    const match = result == null ? null : VIRTUAL_CSS.exec(result.code);
-    if (result == null || match == null) return result;
+    if (result == null) return result;
+    result.code = restoreMotion(result.code);
+    const match = VIRTUAL_CSS.exec(result.code);
+    if (match == null) return result;
     const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
     const style = [
       `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,

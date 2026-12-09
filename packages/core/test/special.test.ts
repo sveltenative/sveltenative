@@ -13,7 +13,7 @@ function byClass(app: ReturnType<typeof render>, name: string): SNElement {
   );
 }
 
-it("routes window, document, and body handlers, size bindings, and on: directives, and drops head and transitions", async () => {
+it("routes window, document, and body handlers, size bindings, and on: directives, drops head, and runs transitions", async () => {
   const app = render(Special);
   app.press(byClass(app, "field"), "a");
   expect(app.text(byClass(app, "keys"))).toBe("document:a,body:a,window:a");
@@ -29,9 +29,21 @@ it("routes window, document, and body handlers, size bindings, and on: directive
   app.click(byClass(app, "emit"));
   expect(app.text(byClass(app, "counts"))).toBe("7");
   expect(app.text(byClass(app, "emitted"))).toBe("1");
+  const full = app.rect(byClass(app, "panel")).height;
   app.click(byClass(app, "toggle"));
+  app.advance(100);
+  expect(app.text(byClass(app, "panel"))).toBe("open");
+  expect(app.rect(byClass(app, "panel")).height).toBeGreaterThan(0);
+  expect(app.rect(byClass(app, "panel")).height).toBeLessThan(full);
+  app.advance(400);
   expect(app.text()).not.toContain("open");
   app.click(byClass(app, "toggle"));
+  app.advance(100);
+  const shown = app.byText("shown");
+  expect(Number(app.style(shown, "opacity"))).toBeGreaterThan(0);
+  expect(Number(app.style(shown, "opacity"))).toBeLessThan(1);
+  app.advance(400);
+  expect(app.style(shown, "opacity")).toBe("1");
   expect(app.text(byClass(app, "panel"))).toBe("open");
   await app.destroy();
 });

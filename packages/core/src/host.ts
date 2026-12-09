@@ -5,6 +5,7 @@ export type HostEnv = {
   fontScale?: number;
   width?: number;
   height?: number;
+  reducedMotion?: boolean;
 };
 
 export type HostStorage = {
@@ -71,6 +72,8 @@ export type Host = Backend & {
   ) => void;
   tap?: (x: number, y: number) => void;
   setEnv?: (env: HostEnv) => void;
+  animations?: (request: string) => string;
+  animationEvents?: () => void;
   send?: (text: string) => void;
   receive?: (text: string) => void;
 };
