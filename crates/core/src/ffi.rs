@@ -157,6 +157,10 @@ pub struct SnNode {
     pub svg: u64,
 }
 
+pub const SN_TICK_ACTIVE: u32 = 1;
+pub const SN_TICK_EVENTS: u32 = 2;
+pub const SN_TICK_CHANGED: u32 = 4;
+
 pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;

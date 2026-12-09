@@ -20,11 +20,17 @@ type NativeCore = {
   press: (id: number | null) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  tick: (now: number) => number;
+  animating: () => boolean;
+  animations: (request: string) => string;
 };
 
 const native = createRequire(import.meta.url)(
   "../../../../crates/node/sveltenative.node",
 ) as { Core: new () => NativeCore };
+
+const FRAME = 1000 / 60;
+const EVENTS = 2;
 
 function quiet(): void {}
 
@@ -99,6 +105,7 @@ export class HeadlessHost {
   private readonly storage: HostStorage;
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
+  private ticker: ReturnType<typeof setInterval> | null = null;
 
   latency = 0;
 
@@ -114,6 +121,17 @@ export class HeadlessHost {
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
+  }
+
+  private wake(core: NativeCore, host: Host): void {
+    if (this.ticker != null || !core.animating()) return;
+    this.ticker = setInterval(() => {
+      if ((core.tick(performance.now()) & EVENTS) !== 0)
+        host.animationEvents?.();
+      if (core.animating() || this.ticker == null) return;
+      clearInterval(this.ticker);
+      this.ticker = null;
+    }, FRAME);
   }
 
   async start(): Promise<void> {
@@ -169,6 +187,12 @@ export class HeadlessHost {
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
+        this.wake(core, host);
+      },
+      animations: (request) => {
+        const result = core.animations(request);
+        this.wake(core, host);
+        return result;
       },
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
@@ -276,6 +300,8 @@ export class HeadlessHost {
   }
 
   close(): void {
+    if (this.ticker != null) clearInterval(this.ticker);
+    this.ticker = null;
     this.socket?.close();
     this.socket = null;
     if (this.onRejection != null)

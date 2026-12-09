@@ -53,11 +53,11 @@ for (const level of ["log", "info", "warn", "error", "debug"]) {
 }
 
 class VirtualClock implements Clock {
-  private offset = 0;
   private pausedAt = 0;
   private nextId = 0;
   private readonly timers = new Map<number, Timer>();
   isPaused = false;
+  offset = 0;
 
   private arm(id: number): void {
     const timer = this.timers.get(id);

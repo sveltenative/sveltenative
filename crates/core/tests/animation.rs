@@ -96,7 +96,7 @@ fn transitions_start_on_change_and_fire_events_in_order() {
     let flags = core.tick(2000.0);
     assert_eq!(value(&mut core, id, "opacity"), "0");
     assert_eq!(events(&mut core), vec![("transitionend".to_owned(), 1.0)]);
-    assert_eq!(flags & sveltenative_core::tick::ACTIVE, 0);
+    assert_eq!(flags & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn display_none_cancels_transitions_and_animations() {
         .collect();
     assert_eq!(kinds, ["transitioncancel", "animationcancel"]);
     assert_eq!(request(&mut core, json!({"op": "list"})), json!([]));
-    assert_eq!(core.tick(200.0) & sveltenative_core::tick::ACTIVE, 0);
+    assert_eq!(core.tick(200.0) & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]
@@ -310,11 +310,74 @@ fn removed_targets_drop_their_css_animations() {
 }
 
 #[test]
-fn probe_rotate() {
+fn css_animations_start_on_the_first_frame() {
     let css =
         ".a { animation: spin 1s linear infinite; } @keyframes spin { to { rotate: 360deg; } }";
     let (mut core, id) = core_with(css, "a");
     core.tick(0.0);
     core.tick(250.0);
     assert_eq!(value(&mut core, id, "rotate"), "90deg");
+}
+
+fn list(css: &str, rows: u32, class: impl Fn(u32) -> u32) -> Core {
+    let strings: Vec<String> = ["ul", "li", "class", "row", "box", "grow", "text", css]
+        .map(str::to_owned)
+        .to_vec();
+    let mut words = vec![
+        op::ADD_SHEET,
+        1,
+        7,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    for row in 0..rows {
+        let id = 3 + row * 2;
+        words.extend([op::CREATE_ELEMENT, id, 1, op::SET_ATTR, id, 2, class(row)]);
+        words.extend([op::CREATE_TEXT, id + 1, 6, op::INSERT, id, id + 1, op::NONE]);
+        words.extend([op::INSERT, 2, id, op::NONE]);
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    core
+}
+
+fn frame_cost(core: &mut Core) -> f64 {
+    let frame = 1000.0 / 60.0;
+    for i in 0..60 {
+        core.tick(f64::from(i) * frame);
+        let _ = core.take_changes();
+    }
+    let started = std::time::Instant::now();
+    let frames = 600;
+    for i in 60..60 + frames {
+        core.tick(f64::from(i) * frame);
+        let _ = core.take_changes();
+    }
+    started.elapsed().as_secs_f64() * 1e6 / f64::from(frames)
+}
+
+#[test]
+#[ignore = "release-mode frame cost measurement"]
+fn measure_frame_cost() {
+    let transforms = ".row { height: 20px; } .box { width: 40px; height: 40px; animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg) translateX(10px); } }";
+    let mut core = list(transforms, 250, |row| if row < 50 { 4 } else { 3 });
+    let spin = frame_cost(&mut core);
+    assert_ne!(value(&mut core, 3, "transform"), "none");
+    let growing = ".row { height: 20px; } .grow { animation: grow 1s linear infinite alternate; } @keyframes grow { from { width: 100px; } to { width: 300px; } }";
+    let mut core = list(growing, 200, |row| if row == 100 { 5 } else { 3 });
+    let grow = frame_cost(&mut core);
+    core.tick(11_250.0);
+    assert!((width(&mut core, 203) - 250.0).abs() < 1.0);
+    eprintln!("frame cost: 50 transforms {spin:.1} us, width on a list item {grow:.1} us");
 }

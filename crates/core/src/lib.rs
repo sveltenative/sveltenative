@@ -45,12 +45,6 @@ const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
 
-pub mod tick {
-    pub const ACTIVE: u32 = 1;
-    pub const EVENTS: u32 = 2;
-    pub const CHANGED: u32 = 4;
-}
-
 #[derive(Default)]
 pub struct Changes {
     pub layout: bool,
@@ -164,13 +158,13 @@ impl Core {
         }
         let mut flags = 0;
         if outcome.active {
-            flags |= tick::ACTIVE;
+            flags |= ffi::SN_TICK_ACTIVE;
         }
         if outcome.events {
-            flags |= tick::EVENTS;
+            flags |= ffi::SN_TICK_EVENTS;
         }
         if changed {
-            flags |= tick::CHANGED;
+            flags |= ffi::SN_TICK_CHANGED;
         }
         flags
     }
@@ -180,6 +174,7 @@ impl Core {
     }
 
     pub fn animation_request(&mut self, request: &str) -> String {
+        self.update();
         let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
         let ops: Vec<serde_json::Value> = match parsed {
             serde_json::Value::Array(list) => list,
