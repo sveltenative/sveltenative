@@ -30,9 +30,11 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
+  private(set) lazy var natives = Natives(owner: self)
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
+    embedded: { [unowned self] in natives.view(for: $0) },
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
@@ -119,6 +121,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   isolated deinit {
+    natives.reset()
     transport.invalidate()
     engine = nil
     sn_core_free(core)
@@ -153,6 +156,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sweep?.stop()
     sweep = nil
     overlays.reset()
+    natives.reset()
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
@@ -370,6 +374,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     var id = target
     while id != noNode {
       if let view = renderer.view(id) {
+        if id == target, let embedded = view.embedded, !embedded.isHidden {
+          return embedded.hitTest(convert(point, to: embedded), with: nil) ?? embedded
+        }
         if id == target, let control = view.control, control.isUsable { return control }
         if let scroller = view.scroller { return scroller }
       }
@@ -656,7 +663,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineNative(_ handle: Double, name: String, method: String, props: String) -> String {
-    overlays.call(handle, name: name, method: method, props: props)
+    Overlays.names.contains(name)
+      ? overlays.call(handle, name: name, method: method, props: props)
+      : natives.call(handle, name: name, method: method, props: props)
+  }
+
+  func embed(_ node: UInt32) {
+    renderer.embed(node)
   }
 
   public func engineTap(x: Double, y: Double, surface: UInt32) {

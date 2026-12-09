@@ -83,6 +83,7 @@ dependencies {
   implementation("com.facebook.soloader:nativeloader:0.12.1")
   implementation("androidx.core:core:1.19.1")
   api("androidx.activity:activity:1.13.0")
+  api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
   api("com.squareup.okhttp3:okhttp:5.5.1")
   implementation("androidx.exifinterface:exifinterface:1.4.2")
   implementation("com.google.android.material:material:1.14.0")

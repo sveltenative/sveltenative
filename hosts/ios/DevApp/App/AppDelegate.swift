@@ -4,6 +4,13 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
   func application(
+    _ application: UIApplication, didFinishLaunchingWithOptions options: Dictionary<UIApplication.LaunchOptionsKey, Any>?
+  ) -> Bool {
+    registerAppModules()
+    return true
+  }
+
+  func application(
     _ application: UIApplication,
     configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions

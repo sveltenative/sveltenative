@@ -20,6 +20,7 @@ private enum Kind: UInt8 {
   case tab
   case option
   case menuItem
+  case embedded
 
   var name: String {
     switch self {
@@ -40,6 +41,7 @@ private enum Kind: UInt8 {
     case .tab: "tab"
     case .option: "option"
     case .menuItem: "menuItem"
+    case .embedded: "embedded"
     }
   }
 }
@@ -211,7 +213,7 @@ final class AXElement: UIAccessibilityElement {
         case .searchField: .searchField
         case .adjustable: .adjustable
         case .progress: [.staticText, .updatesFrequently]
-        case .none: []
+        case .none, .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
       if item.selected == 2 || (kind == .radio && item.toggled == 2) { traits.insert(.selected) }
@@ -256,7 +258,9 @@ final class Accessibility {
   private let core: () -> OpaquePointer
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
+  private let embedded: (UInt32) -> UIView?
   private let container: (UInt32) -> UIView?
+  private var embeddedIDs: Dictionary<ObjectIdentifier, UInt32> = [:]
   fileprivate var items: Dictionary<UInt32, AXItem> = [:]
   private var parents: Dictionary<UInt32, UInt32> = [:]
   private var elements: Dictionary<UInt32, AXElement> = [:]
@@ -272,11 +276,13 @@ final class Accessibility {
 
   init(
     core: @escaping () -> OpaquePointer, engine: @escaping () -> SNEngine?,
-    control: @escaping (UInt32) -> (any TextControl)?, container: @escaping (UInt32) -> UIView?
+    control: @escaping (UInt32) -> (any TextControl)?, embedded: @escaping (UInt32) -> UIView?,
+    container: @escaping (UInt32) -> UIView?
   ) {
     self.core = core
     self.engine = engine
     self.control = control
+    self.embedded = embedded
     self.container = container
     NotificationCenter.default.addObserver(
       forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
@@ -419,8 +425,9 @@ final class Accessibility {
     activate()
     catchUp()
     if let cached = lists[surface], cached.allSatisfy({ entry in
-      guard let field = entry as? any TextControl else { return true }
-      return control(field.nodeID) === field
+      if let field = entry as? any TextControl { return control(field.nodeID) === field }
+      if let view = entry as? UIView, let id = embeddedIDs[ObjectIdentifier(view)] { return embedded(id) === view }
+      return true
     }) {
       return cached
     }
@@ -430,6 +437,14 @@ final class Accessibility {
     while let id = stack.popLast() {
       guard let item = items[id] else { continue }
       if item.flags & flagSurface != 0, id != surface { continue }
+      if item.kind == Kind.embedded.rawValue {
+        if let view = embedded(id) {
+          embeddedIDs[ObjectIdentifier(view)] = id
+          out.append(view)
+        }
+        stack.append(contentsOf: item.children.reversed())
+        continue
+      }
       if let kind = Kind(rawValue: item.kind), kind != .none {
         if kind == .text, item.label.isEmpty { continue }
         if kind == .textField || kind == .searchField, let field = control(id) {
@@ -469,6 +484,7 @@ final class Accessibility {
         if item.kind == Kind.textField.rawValue || item.kind == Kind.searchField.rawValue, let field = control(node) {
           return field
         }
+        if item.kind == Kind.embedded.rawValue, let view = embedded(node) { return view }
         return elements[node]
       }
       current = parents[node]
@@ -549,6 +565,7 @@ final class Accessibility {
         var id: UInt32 = 0
         if let element = object as? AXElement { id = element.id }
         if let field = object as? any TextControl { id = field.nodeID }
+        if let view = object as? UIView, let found = embeddedIDs[ObjectIdentifier(view)] { id = found }
         let kind = Kind(rawValue: items[id]?.kind ?? 0) ?? .none
         let traits = object.accessibilityTraits
         var out: Dictionary<String, Any> = [

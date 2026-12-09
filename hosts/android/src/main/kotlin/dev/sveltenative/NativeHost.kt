@@ -156,7 +156,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)
 
-  fun overlay(id: Int, name: String, method: String, props: String): String = view.overlays.call(id, name, method, props)
+  fun overlay(id: Int, name: String, method: String, props: String): String =
+    if (name in Overlays.KINDS) view.overlays.call(id, name, method, props) else view.natives.call(id, name, method, props)
 
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
