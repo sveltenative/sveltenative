@@ -44,6 +44,21 @@ summary {
   display: block;
 }
 
+dialog:not([open]) {
+  display: none;
+}
+
+table,
+caption,
+thead,
+tbody,
+tfoot,
+tr,
+td,
+th {
+  display: block;
+}
+
 head,
 link,
 meta,

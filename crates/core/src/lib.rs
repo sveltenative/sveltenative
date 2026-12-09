@@ -1,3 +1,4 @@
+pub mod a11y;
 pub mod animation;
 pub mod container;
 pub mod css;
@@ -82,12 +83,14 @@ pub struct Core {
     changes: Changes,
     render: Vec<RenderNode>,
     render_index: std::collections::HashMap<NodeId, usize>,
+    placements: std::cell::OnceCell<Vec<paint::Affine>>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: std::collections::HashMap<NodeId, (f32, f32)>,
     containers: std::collections::HashMap<NodeId, [f32; 2]>,
     drawings: std::collections::HashMap<NodeId, Drawing>,
     redraw: std::collections::HashSet<NodeId>,
+    a11y: a11y::Accessibility,
     animation: animation::Engine,
 }
 
@@ -109,12 +112,14 @@ impl Core {
             },
             render: Vec::new(),
             render_index: std::collections::HashMap::new(),
+            placements: std::cell::OnceCell::new(),
             dirty: true,
             measurer,
             scroll: std::collections::HashMap::new(),
             containers: std::collections::HashMap::new(),
             drawings: std::collections::HashMap::new(),
             redraw: std::collections::HashSet::new(),
+            a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
         }
     }
@@ -218,6 +223,7 @@ impl Core {
     pub fn set_env(&mut self, env: Env) {
         self.env = env;
         self.full_restyle = true;
+        self.a11y.invalidate();
         self.layout.invalidate(&self.tree, HTML);
         self.dirty = true;
     }
@@ -391,8 +397,9 @@ impl Core {
                         _ => vec![args[1]],
                     };
                     for &id in &moved {
-                        if self.tree.node(id).parent.is_some() {
+                        if let Some(parent) = self.tree.node(id).parent {
                             self.position_changed(id);
+                            self.a11y.mark(&self.tree, parent, false);
                         }
                     }
                     self.focus_moved(&moved);
@@ -401,6 +408,7 @@ impl Core {
                     for &id in &moved {
                         self.invalidate(id, RESTYLE_SUBTREE);
                         self.position_changed(id);
+                        self.a11y.mark(&self.tree, id, true);
                     }
                     self.focus_moved(&moved);
                     self.children_changed(args[0]);
@@ -420,15 +428,18 @@ impl Core {
                     }
                     self.position_changed(args[0]);
                     self.focus_moved(&[args[0]]);
+                    self.a11y.detach(&self.tree, args[0]);
                     self.tree.detach(args[0]);
                     if let Some(parent) = parent {
                         self.children_changed(parent);
+                        self.a11y.mark(&self.tree, parent, false);
                     }
                 }
                 op::SET_TEXT => {
                     if let Some(node) = self.tree.get_mut(args[0]) {
                         node.kind = Kind::Text(text(args[1])?.clone());
                     }
+                    self.a11y.mark(&self.tree, args[0], false);
                     if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
                         self.vector_changed(parent);
                         self.invalidate(parent, RESTYLE_SELF);
@@ -441,14 +452,14 @@ impl Core {
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.set_attr(name, value);
                     }
-                    self.attribute_changed(args[0]);
+                    self.attribute_changed(args[0], name);
                 }
                 op::REMOVE_ATTR => {
                     let name = text(args[1])?;
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.remove_attr(name);
                     }
-                    self.attribute_changed(args[0]);
+                    self.attribute_changed(args[0], name);
                 }
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
@@ -472,16 +483,19 @@ impl Core {
                 op::ADD_SHEET => {
                     self.styler.add_sheet(args[0], text(args[1])?);
                     self.full_restyle = true;
+                    self.a11y.invalidate();
                 }
                 op::REMOVE_SHEET => {
                     self.styler.remove_sheet(args[0]);
                     self.full_restyle = true;
+                    self.a11y.invalidate();
                 }
                 _ => {
                     self.scroll.remove(&args[0]);
                     if self.tree.get(args[0]).is_none() {
                         return Err(OpError::MissingNode(args[0], at));
                     }
+                    self.a11y.detach(&self.tree, args[0]);
                     if let Some(parent) = self.tree.node(args[0]).parent {
                         self.vector_changed(parent);
                         self.layout.invalidate(&self.tree, parent);
@@ -489,6 +503,7 @@ impl Core {
                         self.focus_moved(&[args[0]]);
                         self.tree.detach(args[0]);
                         self.children_changed(parent);
+                        self.a11y.mark(&self.tree, parent, false);
                     }
                     if self.animation.has_any() {
                         for id in self.subtree(args[0]) {
@@ -509,8 +524,15 @@ impl Core {
         Ok(())
     }
 
-    fn attribute_changed(&mut self, id: NodeId) {
+    fn attribute_changed(&mut self, id: NodeId, name: &str) {
         self.element_changed(id);
+        if !matches!(name, "class" | "style") && !name.starts_with("data-") {
+            let subtree = matches!(
+                name,
+                "aria-hidden" | "inert" | "role" | "disabled" | "aria-disabled" | "open" | "alt"
+            );
+            self.a11y.mark(&self.tree, id, subtree);
+        }
         self.changes.attributes.push(id);
         self.vector_changed(id);
         if self.tree.element(id).is_some_and(|element| {
@@ -631,6 +653,13 @@ impl Core {
                             force_children = true;
                         }
                         self.changes.styles.push(id);
+                        if previous.display != style.display
+                            || previous.visible != style.visible
+                            || previous.overflow_x != style.overflow_x
+                            || previous.overflow_y != style.overflow_y
+                        {
+                            self.a11y.mark(&self.tree, id, true);
+                        }
                         if layout::affects_layout(previous, &style) {
                             self.layout.invalidate(&self.tree, id);
                         }
@@ -664,6 +693,7 @@ impl Core {
         if !self.dirty {
             return;
         }
+        self.placements.take();
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
@@ -675,6 +705,7 @@ impl Core {
                 )
                 .run(self.env.width, self.env.height);
                 self.changes.layout = true;
+                self.a11y.geometry = true;
                 self.render_index.clear();
                 for (index, node) in self.render.iter().enumerate() {
                     self.render_index.entry(node.id).or_insert(index);
@@ -1004,6 +1035,7 @@ impl Core {
     }
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
+        self.a11y.scrolled(id);
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
         } else {
@@ -1143,9 +1175,10 @@ impl Core {
         Some((z, is_context, positioned))
     }
 
-    fn step(&self, index: usize) -> paint::Affine {
+    fn step(&self, index: usize, scrolled: bool) -> paint::Affine {
         let node = &self.render[index];
         let (sx, sy) = match node.parent {
+            _ if !scrolled => (0.0, 0.0),
             Some(parent) => self.child_shift(parent),
             None => self.scroll_offset(HTML),
         };
@@ -1156,22 +1189,34 @@ impl Core {
         }
     }
 
+    fn parent_index(&self, index: usize) -> Option<usize> {
+        self.render[index]
+            .parent
+            .and_then(|parent| self.render_index.get(&parent).copied())
+            .filter(|&parent| parent < index)
+    }
+
+    fn placements_of(&self, scrolled: bool) -> Vec<paint::Affine> {
+        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        for index in 0..self.render.len() {
+            let base = self
+                .parent_index(index)
+                .map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
+            placements.push(paint::compose(&base, &self.step(index, scrolled)));
+        }
+        placements
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
             return None;
         }
-        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        let placements = self.placements_of(true);
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.render.len()];
         let mut roots = Vec::new();
-        for (index, node) in self.render.iter().enumerate() {
-            let parent = node
-                .parent
-                .and_then(|parent| self.render_index.get(&parent).copied())
-                .filter(|&parent| parent < index);
-            let base = parent.map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
-            placements.push(paint::compose(&base, &self.step(index)));
-            match parent {
+        for index in 0..self.render.len() {
+            match self.parent_index(index) {
                 Some(parent) => children[parent].push(index),
                 None => roots.push(index),
             }
@@ -1241,8 +1286,47 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index))
+            .filter_map(|index| self.absolute(index, true))
             .reduce(Frame::union)
+    }
+
+    pub fn layout_frame(&self, id: NodeId) -> Option<Frame> {
+        let fragments = self.fragments(id);
+        let class = fragments.first()?.paint.class();
+        let start = self.render_index[&id];
+        let placements = self.placements.get_or_init(|| self.placements_of(false));
+        (start..start + fragments.len())
+            .filter(|&index| self.render[index].paint.class() == class)
+            .map(|index| {
+                let frame = &self.render[index].frame;
+                let [x, y, width, height] =
+                    paint::bounds(&placements[index], frame.width, frame.height);
+                Frame {
+                    x,
+                    y,
+                    width,
+                    height,
+                }
+            })
+            .reduce(Frame::union)
+    }
+
+    pub fn accessibility(&mut self) -> &a11y::Accessibility {
+        self.update();
+        let mut accessibility = std::mem::take(&mut self.a11y);
+        accessibility.refresh(self);
+        self.a11y = accessibility;
+        &self.a11y
+    }
+
+    pub fn accessibility_changes(&mut self) -> a11y::Diff {
+        self.accessibility();
+        self.a11y.take_changes()
+    }
+
+    pub fn focus_order(&mut self) -> Vec<NodeId> {
+        self.update();
+        a11y::Accessibility::focus_order(self)
     }
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
@@ -1254,17 +1338,17 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index))
+            .filter_map(|index| self.absolute(index, true))
             .collect()
     }
 
-    fn absolute(&self, mut index: usize) -> Option<Frame> {
+    fn absolute(&self, mut index: usize, scrolled: bool) -> Option<Frame> {
         let node = &self.render[index];
         let (width, height) = (node.frame.width, node.frame.height);
-        let mut matrix = self.step(index);
+        let mut matrix = self.step(index, scrolled);
         while let Some(parent) = self.render[index].parent {
             index = *self.render_index.get(&parent)?;
-            matrix = paint::compose(&self.step(index), &matrix);
+            matrix = paint::compose(&self.step(index, scrolled), &matrix);
         }
         let [x, y, width, height] = paint::bounds(&matrix, width, height);
         Some(Frame {

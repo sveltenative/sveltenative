@@ -238,6 +238,11 @@ typedef struct {
   uint64_t key;
 } SnSvg;
 
+typedef struct {
+  const uint8_t *ptr;
+  size_t len;
+} SnBytes;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -293,6 +298,14 @@ SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
+
+SnBytes sn_core_a11y_tree(SnCore *core);
+
+SnBytes sn_core_a11y_changes(SnCore *core);
+
+SnIds sn_core_a11y_focus_order(SnCore *core);
+
+SnStr sn_core_a11y_role_name(uint8_t role);
 
 #ifdef __cplusplus
 }  // extern "C"

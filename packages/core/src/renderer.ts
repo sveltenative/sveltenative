@@ -2150,10 +2150,22 @@ function isFocusable(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
   }
+}
+
+function detailsOf(summary: SNElement): SNElement | null {
+  const details = summary.parent;
+  if (!(details instanceof SNElement) || details.tag !== "details") return null;
+  const first = details.children.find(
+    (child) => child instanceof SNElement && child.tag === "summary",
+  );
+  return first === summary ? details : null;
 }
 
 type FireInit = EventInit & {
@@ -2285,6 +2297,9 @@ function hasActivation(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
@@ -2364,6 +2379,13 @@ function toggle(activator: SNElement | null): Toggle | null {
 function activateAfterClick(activator: SNElement, target: SNElement): void {
   if (activator.tag === "a") {
     followLink(activator);
+    return;
+  }
+  if (activator.tag === "summary") {
+    const details = detailsOf(activator);
+    if (details == null) return;
+    details.toggleAttribute("open");
+    fire(details, "toggle");
     return;
   }
   if (activator.tag === "label") {
@@ -2618,6 +2640,165 @@ export function clear(): void {
 
 export function hostFocused(id: number): void {
   focusElement(id < 0 ? null : (bridge.element(id) ?? null), true);
+}
+
+function accessibilityClick(target: SNElement): void {
+  const at = coordinates(centerOf(target));
+  const down = fire(target, "pointerdown", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+    buttons: 1,
+  });
+  const isMouseSuppressed = down.defaultPrevented;
+  if (!isMouseSuppressed)
+    fire(target, "mousedown", {
+      ...at,
+      bubbles: true,
+      cancelable: true,
+      buttons: 1,
+    });
+  fire(target, "pointerup", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+  });
+  if (!isMouseSuppressed)
+    fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
+  click(target, true, at);
+}
+
+function setControlValue(element: SNElement, value: string): void {
+  element.value = value;
+  fire(element, "input", { bubbles: true });
+  fire(element, "change", { bubbles: true });
+}
+
+function attributeNumber(
+  element: SNElement,
+  name: string,
+  fallback: number,
+): number {
+  const raw = element.attributes.get(name) ?? "";
+  if (raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function didStepAria(element: SNElement, direction: number): boolean {
+  const isVertical =
+    element.attributes.get("aria-orientation") === "vertical" ||
+    element.attributes.get("role") === "spinbutton";
+  const [down, up] = isVertical
+    ? ["ArrowDown", "ArrowUp"]
+    : ["ArrowLeft", "ArrowRight"];
+  const key = direction > 0 ? up : down;
+  fire(element, "keydown", { bubbles: true, cancelable: true, key });
+  fire(element, "keyup", { bubbles: true, cancelable: true, key });
+  return true;
+}
+
+function didStepRange(element: SNElement, direction: number): boolean {
+  if (element.disabled) return false;
+  if (element.tag !== "input" || !["range", "number"].includes(element.type))
+    return didStepAria(element, direction);
+  if (element.attributes.has("readonly")) return false;
+  const isRange = element.type === "range";
+  const min = attributeNumber(element, "min", isRange ? 0 : -Infinity);
+  const max = Math.max(
+    min,
+    attributeNumber(element, "max", isRange ? 100 : Infinity),
+  );
+  const step = attributeNumber(element, "step", 1);
+  const current = attributeNumber(
+    element,
+    "value",
+    isRange ? min + (max - min) / 2 : 0,
+  );
+  const next = Math.min(max, Math.max(min, current + direction * step));
+  if (next === current) return false;
+  setControlValue(element, String(next));
+  return true;
+}
+
+function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
+  const scroller = element === body ? html : element;
+  const [width = 0, height = 0] =
+    scroller === html
+      ? (nativeHost()?.viewport?.() ?? [0, 0])
+      : [scroller.clientWidth, scroller.clientHeight];
+  const { x, y } = scroller.scrollPosition;
+  scroller.scrollTo(x + dx * width, y + dy * height);
+  return true;
+}
+
+function didFocus(element: SNElement): boolean {
+  focusElement(element, false);
+  return focus.element === element;
+}
+
+function didClick(element: SNElement): boolean {
+  if (element.isTextControl) return didFocus(element);
+  if (element.disabled) return false;
+  accessibilityClick(element);
+  return true;
+}
+
+function didToggle(element: SNElement, isExpand: boolean): boolean {
+  const isOpen =
+    element.tag === "summary"
+      ? (detailsOf(element)?.attributes.has("open") ?? false)
+      : element.attributes.get("aria-expanded") === "true";
+  if (isOpen === isExpand || element.disabled) return false;
+  accessibilityClick(element);
+  return true;
+}
+
+function didSetValue(element: SNElement, value: string): boolean {
+  if (
+    element.disabled ||
+    element.attributes.has("readonly") ||
+    !(element.isTextControl || element.type === "range")
+  )
+    return false;
+  setControlValue(element, value);
+  return true;
+}
+
+const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
+  {
+    click: didClick,
+    focus: didFocus,
+    blur: (element) => {
+      if (focus.element !== element) return false;
+      focusElement(null, false);
+      return true;
+    },
+    increment: (element) => didStepRange(element, 1),
+    decrement: (element) => didStepRange(element, -1),
+    expand: (element) => didToggle(element, true),
+    collapse: (element) => didToggle(element, false),
+    setValue: didSetValue,
+    scrollUp: (element) => didScrollPage(element, 0, -1),
+    scrollDown: (element) => didScrollPage(element, 0, 1),
+    scrollLeft: (element) => didScrollPage(element, -1, 0),
+    scrollRight: (element) => didScrollPage(element, 1, 0),
+    scrollIntoView: (element) => {
+      element.scrollIntoView();
+      return true;
+    },
+  };
+
+export function didPerformAction(
+  id: number,
+  action: string,
+  value = "",
+): boolean {
+  const element = id === html.nodeId ? html : bridge.element(id);
+  const handler = ACTIONS[action];
+  return element != null && (handler?.(element, value) ?? false);
 }
 
 function resolveURL(url: string): string {

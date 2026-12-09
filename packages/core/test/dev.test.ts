@@ -100,6 +100,9 @@ it("drives the app over the hub", async () => {
   expect(rect.x).toBeTypeOf("number");
   expect(await drive("eval", ["1 + 1"])).toBe(2);
   await expect(drive("screenshot")).rejects.toThrow("cannot take screenshots");
+  const a11y = JSON.stringify(await drive("a11y"));
+  expect(a11y).toContain('"role":"heading","name":"Counter","level":1');
+  expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
 it("runs timers on the seekable clock", async () => {

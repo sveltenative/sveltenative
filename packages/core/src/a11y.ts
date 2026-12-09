@@ -1,0 +1,408 @@
+export type Rect = { x: number; y: number; width: number; height: number };
+
+export type AXState = {
+  checked?: "true" | "false" | "mixed";
+  pressed?: "true" | "false" | "mixed";
+  expanded?: boolean;
+  selected?: boolean;
+  disabled?: true;
+  readonly?: true;
+  required?: true;
+  busy?: true;
+  modal?: true;
+  multiselectable?: true;
+  atomic?: true;
+  focusable?: true;
+  invalid?: "true" | "grammar" | "spelling";
+  live?: "off" | "polite" | "assertive";
+  current?: string;
+  haspopup?: string;
+  orientation?: "horizontal" | "vertical";
+  level?: number;
+  posinset?: number;
+  setsize?: number;
+  valuenow?: number;
+  valuemin?: number;
+  valuemax?: number;
+  valuestep?: number;
+};
+
+export type AXRecord = AXState & {
+  id: number;
+  role: string;
+  name?: string;
+  description?: string;
+  value?: string;
+  placeholder?: string;
+  url?: string;
+  actions: Array<string>;
+  controls?: Array<number>;
+  bounds?: Rect;
+  translate?: [number, number];
+  scroll?: { x: number; y: number; maxX: number; maxY: number };
+  children: Array<number>;
+};
+
+export type AXNode = Omit<
+  AXRecord,
+  "children" | "bounds" | "translate" | "actions"
+> & {
+  actions?: Array<string>;
+  rect?: Rect;
+  offscreen?: true;
+  children?: Array<AXNode>;
+};
+
+export type AXUpdate = {
+  full: boolean;
+  root: number;
+  focus: number;
+  nodes: Map<number, AXRecord>;
+  removed: Array<number>;
+};
+
+const ACTIONS = [
+  "click",
+  "focus",
+  "blur",
+  "collapse",
+  "expand",
+  "customAction",
+  "decrement",
+  "increment",
+  "hideTooltip",
+  "showTooltip",
+  "replaceSelectedText",
+  "scrollDown",
+  "scrollLeft",
+  "scrollRight",
+  "scrollUp",
+  "scrollIntoView",
+  "scrollToPoint",
+  "setScrollOffset",
+  "setTextSelection",
+  "setSequentialFocusNavigationStartingPoint",
+  "setValue",
+  "showContextMenu",
+] as const;
+
+export type AXAction = (typeof ACTIONS)[number];
+
+const FLAGS = [
+  "disabled",
+  "readonly",
+  "required",
+  "busy",
+  "modal",
+  "multiselectable",
+  "atomic",
+] as const;
+const TRISTATE = [undefined, "false", "true", "mixed"] as const;
+const LIVE = ["off", "polite", "assertive"] as const;
+const CURRENT = ["false", "true", "page", "step", "location", "date", "time"];
+const POPUP = ["false", "menu", "listbox", "tree", "grid", "dialog"];
+const INVALID = ["true", "grammar", "spelling"] as const;
+const BUTTON_ROLES = new Set(["button"]);
+
+function pick<T>(list: ReadonlyArray<T>, index: number): T {
+  const value = list[index];
+  if (value === undefined) throw new Error(`a11y: unknown enum value ${index}`);
+  return value;
+}
+
+class Reader {
+  private offset = 0;
+  private readonly view: DataView;
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  u8(): number {
+    return this.view.getUint8(this.offset++);
+  }
+
+  skip(bytes: number): void {
+    this.offset += bytes;
+  }
+
+  u32(): number {
+    const value = this.view.getUint32(this.offset, true);
+    this.offset += 4;
+    return value;
+  }
+
+  f32(): number {
+    const value = this.view.getFloat32(this.offset, true);
+    this.offset += 4;
+    return value;
+  }
+
+  f64(): number {
+    const value = this.view.getFloat64(this.offset, true);
+    this.offset += 8;
+    return value;
+  }
+
+  text(): string {
+    const length = this.u32();
+    const slice = this.bytes.subarray(this.offset, this.offset + length);
+    this.offset += length;
+    return new TextDecoder().decode(slice);
+  }
+
+  ids(): Array<number> {
+    const out: Array<number> = [];
+    const count = this.u32();
+    for (let index = 0; index < count; index++) out.push(this.u32());
+    return out;
+  }
+}
+
+function tags(reader: Reader, record: AXRecord): void {
+  for (;;) {
+    const tag = reader.u8();
+    switch (tag) {
+      case 0: {
+        return;
+      }
+      case 1: {
+        record.name = reader.text();
+        break;
+      }
+      case 2: {
+        record.description = reader.text();
+        break;
+      }
+      case 3: {
+        record.value = reader.text();
+        break;
+      }
+      case 4: {
+        record.placeholder = reader.text();
+        break;
+      }
+      case 5: {
+        record.url = reader.text();
+        break;
+      }
+      case 6: {
+        record.valuenow = reader.f64();
+        break;
+      }
+      case 7: {
+        record.valuemin = reader.f64();
+        break;
+      }
+      case 8: {
+        record.valuemax = reader.f64();
+        break;
+      }
+      case 9: {
+        record.valuestep = reader.f64();
+        break;
+      }
+      case 10: {
+        record.level = reader.u32();
+        break;
+      }
+      case 11: {
+        record.posinset = reader.u32();
+        break;
+      }
+      case 12: {
+        record.setsize = reader.u32();
+        break;
+      }
+      case 13: {
+        record.live = pick(LIVE, reader.u8());
+        break;
+      }
+      case 14: {
+        record.current = pick(CURRENT, reader.u8());
+        break;
+      }
+      case 15: {
+        record.haspopup = pick(POPUP, reader.u8());
+        break;
+      }
+      case 16: {
+        record.invalid = pick(INVALID, reader.u8() - 1);
+        break;
+      }
+      case 17: {
+        record.orientation = reader.u8() === 1 ? "vertical" : "horizontal";
+        break;
+      }
+      case 18: {
+        record.controls = reader.ids();
+        break;
+      }
+      case 19: {
+        reader.skip(16);
+        record.translate = [reader.f32(), reader.f32()];
+        break;
+      }
+      case 20: {
+        record.scroll = {
+          x: reader.f32(),
+          y: reader.f32(),
+          maxX: reader.f32(),
+          maxY: reader.f32(),
+        };
+        break;
+      }
+      default: {
+        throw new Error(`unknown accessibility tag ${tag}`);
+      }
+    }
+  }
+}
+
+function bits<T extends string>(
+  mask: number,
+  names: ReadonlyArray<T>,
+): Array<T> {
+  const out: Array<T> = [];
+  for (const [bit, name] of names.entries()) {
+    if ((mask & (1 << bit)) !== 0) out.push(name);
+  }
+  return out;
+}
+
+function states(
+  out: AXRecord,
+  toggled: (typeof TRISTATE)[number],
+  expanded: number,
+  selected: number,
+): void {
+  if (toggled != null) {
+    if (BUTTON_ROLES.has(out.role)) out.pressed = toggled;
+    else out.checked = toggled;
+  }
+  if (expanded !== 0) out.expanded = expanded === 2;
+  if (selected !== 0) out.selected = selected === 2;
+}
+
+function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
+  const id = reader.u32();
+  const roleCode = reader.u8();
+  const toggled = TRISTATE[reader.u8()];
+  const expanded = reader.u8();
+  const selected = reader.u8();
+  const actions = bits(reader.u32(), ACTIONS);
+  const flags = bits(reader.u32(), FLAGS);
+  const [x, y, width, height] = [
+    reader.f32(),
+    reader.f32(),
+    reader.f32(),
+    reader.f32(),
+  ];
+  const children = reader.ids();
+  let role = roles[roleCode] ?? "Unknown";
+  if (role === "StaticText" && children.length > 0) role = "LabelText";
+  const out: AXRecord = { id, role, actions, children };
+  states(out, toggled, expanded, selected);
+  if (actions.includes("focus")) out.focusable = true;
+  for (const flag of flags) out[flag] = true;
+  if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
+  tags(reader, out);
+  if (role === "StaticText") {
+    out.name = out.value ?? "";
+    delete out.value;
+  }
+  return out;
+}
+
+export function decode(
+  bytes: Uint8Array,
+  roles: ReadonlyArray<string>,
+): AXUpdate {
+  const reader = new Reader(bytes);
+  const version = reader.u32();
+  if (version !== 1) throw new Error(`unknown accessibility format ${version}`);
+  const isFull = reader.u32() === 1;
+  const root = reader.u32();
+  const focus = reader.u32();
+  const count = reader.u32();
+  const removedCount = reader.u32();
+  const removed: Array<number> = [];
+  for (let index = 0; index < removedCount; index++) removed.push(reader.u32());
+  const nodes = new Map<number, AXRecord>();
+  for (let index = 0; index < count; index++) {
+    const node = record(reader, roles);
+    nodes.set(node.id, node);
+  }
+  return { full: isFull, root, focus, nodes, removed };
+}
+
+type Clip = { x0: number; y0: number; x1: number; y1: number };
+
+function convert(
+  nodes: Map<number, AXRecord>,
+  id: number,
+  offset: [number, number],
+  clip: Clip,
+  depth: number,
+): AXNode | null {
+  const source = nodes.get(id);
+  if (source == null || depth > 512) return null;
+  const { children, bounds, translate, actions, scroll, ...rest }: AXRecord =
+    source;
+  const own: [number, number] = [
+    offset[0] + (translate?.[0] ?? 0),
+    offset[1] + (translate?.[1] ?? 0),
+  ];
+  const out: AXNode = { ...rest };
+  if (actions.length > 0) out.actions = actions;
+  if (scroll != null) out.scroll = scroll;
+  let inner = clip;
+  if (bounds != null) {
+    const rect = {
+      x: bounds.x + own[0],
+      y: bounds.y + own[1],
+      width: bounds.width,
+      height: bounds.height,
+    };
+    out.rect = rect;
+    if (
+      rect.x + rect.width <= clip.x0 ||
+      rect.y + rect.height <= clip.y0 ||
+      rect.x >= clip.x1 ||
+      rect.y >= clip.y1
+    )
+      out.offscreen = true;
+    if (scroll != null)
+      inner = {
+        x0: Math.max(clip.x0, rect.x),
+        y0: Math.max(clip.y0, rect.y),
+        x1: Math.min(clip.x1, rect.x + rect.width),
+        y1: Math.min(clip.y1, rect.y + rect.height),
+      };
+  }
+  const converted: Array<AXNode> = [];
+  for (const child of children) {
+    const node = convert(nodes, child, own, inner, depth + 1);
+    if (node != null) converted.push(node);
+  }
+  if (converted.length > 0) out.children = converted;
+  return out;
+}
+
+export function tree(update: AXUpdate): AXNode | null {
+  const root = update.nodes.get(update.root);
+  const bounds = root?.bounds;
+  const clip =
+    bounds == null
+      ? { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }
+      : { x0: 0, y0: 0, x1: bounds.width, y1: bounds.height };
+  return convert(update.nodes, update.root, [0, 0], clip, 0);
+}
+
+export function* walk(node: AXNode): Generator<AXNode> {
+  yield node;
+  const children = node.children ?? [];
+  for (const child of children) yield* walk(child);
+}

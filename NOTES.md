@@ -71,9 +71,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The dev client prefetches a module's static imports as soon as the module arrives, up to 32 at a time, so that a cold start no longer waits on one round trip per module. An HMR update drops whatever it prefetched.
 - All devices share one module graph, which Vite assumes belongs to a single client: once one device fetches an edited module, Vite tells every other device that its old copy is still current. So the hub answers Vite's `cached` and `invalidate` flags for each device by comparing the code it serves with the code that device last received.
 - Hermes V1 cannot parse dynamic `import()`. The dev client build replaces each import expression with a function that rejects, because the code paths that use it (external modules and lazy chunks) never run on a device.
-- Driver operations run inside the app: `tree`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. A tap goes through the host's own touch path (hit test, press state, release, and click), so neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
+- Driver operations run inside the app: `tree`, `a11y`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. Because a tap goes through the host's own touch path (hit test, press state, release, and click), neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
 - The dev apps (`hosts/ios/DevApp` and `hosts/android/devapp`) load any app from a server address and are built with `pnpm run dev-app:ios` and `pnpm run dev-app:android`. `sveltenative dev --ios` and `--android` launch them against the running server. Release builds (with native projects generated at build time) come later; until then, the counter has no native project of its own.
-- `sveltenative verify` checks each device in light and dark mode, at the largest text size, and, where the viewport can change, at tablet width. Each pass saves a screenshot and reports controls with no accessible name, elements that overflow the viewport, and errors logged during the run.
+- `sveltenative verify` checks each device in light and dark mode, at the largest text size, and, where the viewport can change, at tablet width. Each pass saves a screenshot and reports controls with an empty name in the accessibility tree, elements that overflow the viewport, and errors logged during the run.
 - Prior art checked: Expo Go and the Expo dev client (a prebuilt app that loads bundles from a dev server), Vite's Environment API and module runner, and Exact's driver operations and seekable clock.
 
 ## Deferred bugs
@@ -139,6 +139,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
+- The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
+- The core never generates list markers, so lists show no bullets or numbers on screen or in the accessibility tree.
+- Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
+- Because tables lay out as blocks, the table rows and cells in the accessibility tree have block geometry.
+- The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
+- The core has no generated content (`content` on `::before` and `::after`), so CSS-generated text never reaches accessible names.
+- Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
+- After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
 - Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).

@@ -1,0 +1,485 @@
+use crate::Core;
+use crate::style::{Display, Position, TextTransform, WhiteSpace};
+use crate::tree::{Kind, NodeId};
+
+const MAX_DEPTH: u32 = 3;
+
+fn is_blank(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_whitespace())
+}
+
+fn preserves_breaks(core: &Core, parent: NodeId) -> bool {
+    core.style(parent).is_some_and(|style| {
+        matches!(
+            style.white_space,
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+        )
+    })
+}
+
+pub fn is_replaced(tag: &str) -> bool {
+    matches!(
+        tag,
+        "img"
+            | "svg"
+            | "video"
+            | "audio"
+            | "canvas"
+            | "iframe"
+            | "embed"
+            | "object"
+            | "input"
+            | "select"
+            | "textarea"
+            | "button"
+            | "meter"
+            | "progress"
+    )
+}
+
+fn is_layout_inline(core: &Core, id: NodeId) -> bool {
+    core.tree().element(id).is_some_and(|element| {
+        !is_replaced(&element.tag)
+            && core
+                .style(id)
+                .is_some_and(|style| style.display == Display::Inline)
+    })
+}
+
+fn out_of_flow(core: &Core, id: NodeId) -> bool {
+    core.style(id)
+        .is_some_and(|style| matches!(style.position, Position::Absolute | Position::Fixed))
+}
+
+pub fn has_layout(core: &Core, id: NodeId) -> bool {
+    let tree = core.tree();
+    match &tree.node(id).kind {
+        Kind::Element(_) => core
+            .style(id)
+            .is_some_and(|style| !matches!(style.display, Display::None | Display::Contents)),
+        Kind::Text(text) => {
+            let Some(parent) = tree.node(id).parent else {
+                return false;
+            };
+            if core
+                .style(parent)
+                .is_none_or(|style| style.display == Display::None)
+            {
+                return false;
+            }
+            !text.is_empty() && (!is_blank(text) || blank_needs_layout(core, id, parent))
+        }
+        _ => false,
+    }
+}
+
+fn blank_needs_layout(core: &Core, id: NodeId, parent: NodeId) -> bool {
+    let tree = core.tree();
+    let parent_tag = tree
+        .element(parent)
+        .map_or("", |element| element.tag.as_str());
+    let restricted = matches!(parent_tag, "table" | "thead" | "tbody" | "tfoot" | "tr")
+        || core.style(parent).is_some_and(|style| {
+            matches!(
+                style.display,
+                Display::Flex
+                    | Display::InlineFlex
+                    | Display::Grid
+                    | Display::InlineGrid
+                    | Display::WebkitBox
+            )
+        });
+    let previous = previous_in_flow(core, id);
+    if restricted {
+        return previous.is_some_and(|previous| match &tree.node(previous).kind {
+            Kind::Text(text) => preserves_breaks(core, parent) || !ends_blank(text),
+            _ => false,
+        });
+    }
+    if preserves_breaks(core, parent) {
+        return true;
+    }
+    let Some(previous) = previous else {
+        return is_layout_inline(core, parent);
+    };
+    match &tree.node(previous).kind {
+        Kind::Text(text) => !ends_blank(text),
+        Kind::Element(element) => {
+            element.tag != "br"
+                && core
+                    .style(previous)
+                    .is_some_and(|style| style.display.is_inline_level())
+        }
+        _ => false,
+    }
+}
+
+fn ends_blank(text: &str) -> bool {
+    text.bytes()
+        .last()
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+}
+
+fn previous_in_flow(core: &Core, id: NodeId) -> Option<NodeId> {
+    let tree = core.tree();
+    let mut current = tree.node(id).prev;
+    while let Some(sibling) = current {
+        let usable = match &tree.node(sibling).kind {
+            Kind::Element(_) => has_layout(core, sibling) && !out_of_flow(core, sibling),
+            Kind::Text(text) => !text.is_empty() && (!is_blank(text) || has_layout(core, sibling)),
+            _ => false,
+        };
+        if usable {
+            return Some(sibling);
+        }
+        current = tree.node(sibling).prev;
+    }
+    None
+}
+
+fn absolute_previous(core: &Core, id: NodeId) -> Option<NodeId> {
+    let tree = core.tree();
+    let mut current = id;
+    loop {
+        let node = tree.node(current);
+        if let Some(prev) = node.prev {
+            return Some(prev);
+        }
+        current = node.parent?;
+    }
+}
+
+fn absolute_next(core: &Core, id: NodeId) -> Option<NodeId> {
+    let tree = core.tree();
+    let mut current = id;
+    loop {
+        let node = tree.node(current);
+        if let Some(next) = node.next {
+            return Some(next);
+        }
+        current = node.parent?;
+    }
+}
+
+fn layout_child(core: &Core, id: NodeId, is_after: bool) -> Option<NodeId> {
+    let tree = core.tree();
+    let node = tree.node(id);
+    let mut current = if is_after {
+        node.first_child
+    } else {
+        node.last_child
+    };
+    while let Some(child) = current {
+        if has_layout(core, child) {
+            return Some(child);
+        }
+        let child_node = tree.node(child);
+        current = if is_after {
+            child_node.next
+        } else {
+            child_node.prev
+        };
+    }
+    None
+}
+
+fn is_cell_role(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        value.split_ascii_whitespace().next().is_some_and(|token| {
+            matches!(token, "cell" | "gridcell" | "columnheader" | "rowheader")
+        })
+    })
+}
+
+fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bool {
+    if !has_layout(core, id) {
+        return true;
+    }
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let tree = core.tree();
+    match &tree.node(id).kind {
+        Kind::Text(text) => {
+            let trimmed = if is_after {
+                text.chars().next()
+            } else {
+                text.chars().last()
+            };
+            is_blank(text) || trimmed.is_some_and(|char| char.is_ascii_whitespace())
+        }
+        Kind::Element(element) => {
+            if element.tag == "br" {
+                return !is_after || element.attr("role").is_none();
+            }
+            if element.tag == "img"
+                || element.tag == "input"
+                    && element
+                        .attr("type")
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
+            {
+                return false;
+            }
+            if !is_layout_inline(core, id) {
+                return true;
+            }
+            if is_cell_role(element.attr("role")) {
+                return true;
+            }
+            match layout_child(core, id, is_after) {
+                Some(child) => can_ignore_next_to(core, child, is_after, depth + 1),
+                None => {
+                    let adjacent = if is_after {
+                        absolute_next(core, id)
+                    } else {
+                        absolute_previous(core, id)
+                    };
+                    adjacent.is_some_and(|adjacent| {
+                        can_ignore_next_to(core, adjacent, is_after, depth + 1)
+                    })
+                }
+            }
+        }
+        _ => true,
+    }
+}
+
+fn enclosing_box(core: &Core, id: NodeId) -> Option<NodeId> {
+    let tree = core.tree();
+    let mut current = tree.node(id).parent;
+    while let Some(ancestor) = current {
+        if !is_layout_inline(core, ancestor)
+            && core
+                .style(ancestor)
+                .is_some_and(|style| style.display != Display::Contents)
+        {
+            return Some(ancestor);
+        }
+        current = tree.node(ancestor).parent;
+    }
+    None
+}
+
+pub fn blank_is_relevant(core: &Core, id: NodeId) -> bool {
+    if !has_layout(core, id) {
+        return false;
+    }
+    let tree = core.tree();
+    if tree
+        .node(id)
+        .parent
+        .is_some_and(|parent| preserves_breaks(core, parent))
+    {
+        return true;
+    }
+    let (Some(previous), Some(next)) = (absolute_previous(core, id), absolute_next(core, id))
+    else {
+        return false;
+    };
+    if can_ignore_next_to(core, previous, false, 0) || can_ignore_next_to(core, next, true, 0) {
+        return false;
+    }
+    let own = enclosing_box(core, id);
+    for neighbor in [previous, next] {
+        if matches!(tree.node(neighbor).kind, Kind::Text(_)) && enclosing_box(core, neighbor) != own
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
+    matches!(&core.tree().node(id).kind, Kind::Text(text) if is_blank(text))
+}
+
+fn collapse(text: &str, mode: WhiteSpace) -> String {
+    match mode {
+        WhiteSpace::Pre | WhiteSpace::PreWrap => text.to_owned(),
+        WhiteSpace::PreLine => {
+            let mut out = String::new();
+            for (index, line) in text.split('\n').enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                let mut previous_space = false;
+                for char in line
+                    .trim_matches(|char| char == ' ' || char == '\t')
+                    .chars()
+                {
+                    let space = char == ' ' || char == '\t';
+                    if !(space && previous_space) {
+                        out.push(if space { ' ' } else { char });
+                    }
+                    previous_space = space;
+                }
+            }
+            out
+        }
+        WhiteSpace::Normal | WhiteSpace::NoWrap => {
+            let mut out = String::new();
+            let mut previous_space = false;
+            for char in text.chars() {
+                let space = char.is_ascii_whitespace();
+                if !(space && previous_space) {
+                    out.push(if space { ' ' } else { char });
+                }
+                previous_space = space;
+            }
+            out
+        }
+    }
+}
+
+fn transform(text: &str, transform: TextTransform, mut word_start: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for char in text.chars() {
+        match transform {
+            TextTransform::None => out.push(char),
+            TextTransform::Uppercase => out.extend(char.to_uppercase()),
+            TextTransform::Lowercase => out.extend(char.to_lowercase()),
+            TextTransform::Capitalize if word_start && char.is_alphanumeric() => {
+                out.extend(char.to_uppercase());
+            }
+            TextTransform::Capitalize => out.push(char),
+        }
+        word_start = char.is_whitespace();
+    }
+    out
+}
+
+fn white_space(core: &Core, id: NodeId) -> WhiteSpace {
+    core.tree()
+        .node(id)
+        .parent
+        .and_then(|parent| core.style(parent))
+        .map_or(WhiteSpace::Normal, |style| style.white_space)
+}
+
+fn last_char(core: &Core, id: NodeId) -> Option<char> {
+    let Kind::Text(text) = &core.tree().node(id).kind else {
+        return None;
+    };
+    collapse(text, white_space(core, id)).chars().last()
+}
+
+fn first_char(core: &Core, id: NodeId) -> Option<char> {
+    let Kind::Text(text) = &core.tree().node(id).kind else {
+        return None;
+    };
+    collapse(text, white_space(core, id))
+        .chars()
+        .find(|&char| char != ' ')
+}
+
+fn transparent(core: &Core, id: NodeId) -> bool {
+    is_layout_inline(core, id)
+        || core
+            .style(id)
+            .is_some_and(|style| style.display == Display::Contents)
+}
+
+fn step(core: &Core, mut id: NodeId, forward: bool) -> Option<NodeId> {
+    let tree = core.tree();
+    loop {
+        let node = tree.node(id);
+        if let Some(sibling) = if forward { node.next } else { node.prev } {
+            return Some(sibling);
+        }
+        let parent = node.parent?;
+        if !transparent(core, parent) {
+            return None;
+        }
+        id = parent;
+    }
+}
+
+enum Neighbor {
+    Char(char),
+    Atomic,
+    Break,
+}
+
+fn neighbor(core: &Core, id: NodeId, forward: bool) -> Option<Neighbor> {
+    let tree = core.tree();
+    let mut candidate = step(core, id, forward)?;
+    for _ in 0..4096 {
+        match &tree.node(candidate).kind {
+            Kind::Text(text) if !text.is_empty() && has_layout(core, candidate) => {
+                let char = if forward {
+                    first_char(core, candidate)
+                } else {
+                    last_char(core, candidate)
+                };
+                if let Some(char) = char {
+                    return Some(Neighbor::Char(char));
+                }
+            }
+            Kind::Element(element) if !out_of_flow(core, candidate) => {
+                if transparent(core, candidate) {
+                    let node = tree.node(candidate);
+                    if let Some(child) = if forward {
+                        node.first_child
+                    } else {
+                        node.last_child
+                    } {
+                        candidate = child;
+                        continue;
+                    }
+                } else if has_layout(core, candidate) {
+                    if element.tag == "br" {
+                        return Some(Neighbor::Break);
+                    }
+                    return core
+                        .style(candidate)
+                        .is_some_and(|style| style.display.is_inline_level())
+                        .then_some(Neighbor::Atomic);
+                }
+            }
+            _ => {}
+        }
+        candidate = step(core, candidate, forward)?;
+    }
+    None
+}
+
+pub fn collapsed_text(core: &Core, id: NodeId) -> String {
+    let tree = core.tree();
+    let Kind::Text(text) = &tree.node(id).kind else {
+        return String::new();
+    };
+    let mode = white_space(core, id);
+    let mut out = collapse(text, mode);
+    if matches!(
+        mode,
+        WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
+    ) {
+        let before = neighbor(core, id, false);
+        if out.starts_with(' ')
+            && !matches!(before, Some(Neighbor::Atomic | Neighbor::Char('\x21'..)))
+        {
+            out.remove(0);
+        }
+        if out.ends_with(' ') && !trailing_space(core, id) {
+            out.pop();
+        }
+    }
+    let Some(style) = tree.node(id).parent.and_then(|parent| core.style(parent)) else {
+        return out;
+    };
+    if style.text_transform == TextTransform::None {
+        return out;
+    }
+    let word_start = !matches!(
+        neighbor(core, id, false),
+        Some(Neighbor::Char('\x21'..) | Neighbor::Atomic)
+    );
+    transform(&out, style.text_transform, word_start)
+}
+
+pub fn trailing_space(core: &Core, id: NodeId) -> bool {
+    matches!(
+        neighbor(core, id, true),
+        Some(Neighbor::Char(_) | Neighbor::Atomic)
+    )
+}

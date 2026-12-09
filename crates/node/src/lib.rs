@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::Uint32Array;
+use napi::bindgen_prelude::{Buffer, Uint32Array};
 use napi_derive::napi;
 use sveltenative_core::style::{Env, supports_declaration};
 use sveltenative_core::text::Ahem;
@@ -324,6 +324,26 @@ impl Core {
         })
     }
 
+    #[napi(js_name = "a11yTree")]
+    pub fn a11y_tree(&mut self) -> Buffer {
+        let mut out = Vec::new();
+        sveltenative_core::a11y::wire::tree(self.inner.accessibility(), &mut out);
+        out.into()
+    }
+
+    #[napi(js_name = "a11yChanges")]
+    pub fn a11y_changes(&mut self) -> Buffer {
+        let diff = self.inner.accessibility_changes();
+        let mut out = Vec::new();
+        sveltenative_core::a11y::wire::diff(self.inner.accessibility(), &diff, &mut out);
+        out.into()
+    }
+
+    #[napi(js_name = "a11yFocusOrder")]
+    pub fn a11y_focus_order(&mut self) -> Vec<u32> {
+        self.inner.focus_order()
+    }
+
     #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;
@@ -339,6 +359,13 @@ impl Default for Core {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[napi(js_name = "a11yRoles")]
+pub fn a11y_roles() -> Vec<String> {
+    (0..sveltenative_core::a11y::wire::ROLE_COUNT)
+        .map(|code| sveltenative_core::a11y::wire::role_name(code).to_owned())
+        .collect()
 }
 
 #[napi]

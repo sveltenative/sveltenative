@@ -3,6 +3,7 @@ import { host } from "#host";
 import {
   activate,
   connect,
+  didPerformAction,
   elementById,
   flush,
   hostFailed,
@@ -42,6 +43,11 @@ native.key = (id, key) => {
   const isDefault = shouldInsertKey(id, key);
   settle();
   return isDefault;
+};
+native.action = (id, action, value) => {
+  const isDone = didPerformAction(id, action, value);
+  settle();
+  return isDone;
 };
 native.focused = (id) => {
   hostFocused(id);
