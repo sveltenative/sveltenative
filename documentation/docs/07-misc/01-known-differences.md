@@ -70,8 +70,8 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- `navigator.language` is always `"en-US"`; `devicePixelRatio` is always `1`
-- when a FormatJS polyfill stands in for an `Intl` API, its default locale is the first locale that has data rather than the device's language (pass a locale every time you format)
+- `devicePixelRatio` is always `1`
+- when a FormatJS polyfill stands in for an `Intl` API, its default locale is the first of the device's preferred languages that you bundled, or `en` (if you need a specific one, pass a locale every time you format)
 - there's no `Intl.DurationFormat`
 - `MutationObserver` never reports a mutation, `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
 - `FormData` built from a form leaves out file inputs, and request bodies don't stream

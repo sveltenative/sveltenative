@@ -41,7 +41,7 @@ Some of it is thinner than a browser's:
 - `querySelectorAll`, `children`, and `childNodes` return plain arrays rather than live collections
 - `scrollIntoView()` scrolls the page so that the element's top is at the top of the viewport, and ignores its options and any scroll container in between
 - `ResizeObserver` reports the border box size in every field, including `contentRect`
-- `navigator.language` is always `"en-US"`, and `devicePixelRatio` is always `1`
+- `devicePixelRatio` is always `1`
 - `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
 - `MutationObserver` exists, but it never reports a mutation
 - `attachShadow`, `document.importNode`, and `document.createEvent` throw a `NotSupportedError` (construct events with `new CustomEvent(...)` instead)
@@ -106,7 +106,7 @@ Without `locales`, the plugin reads them from a Paraglide project's `project.inl
 
 This isn't free. With one locale, the polyfills add 1.55 MB minified (423 KB gzipped), plus about 330 KB for each extra locale. The first use of each API costs time too: about 10 ms for `PluralRules`, 21 ms for `NumberFormat`, and around 180 ms for `DateTimeFormat`, measured on the iOS simulator.
 
-When a polyfill stands in, its default locale is the first locale that has data rather than the device's language (and `navigator.language` won't tell you the device's language either). We recommend passing a locale every time you format.
+`navigator.language` and `navigator.languages` follow the device's preferred languages, as in a browser. When a polyfill stands in, its default locale is the first of those languages that you bundled, or `en` otherwise. The plugin always bundles `en`, because some libraries ask for `en-US` by name.
 
 ## `document.fonts`
 
