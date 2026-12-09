@@ -160,15 +160,26 @@ it("navigates through location with the goto, back, and url ops", async () => {
 });
 
 it("keeps the URL when a full reload restarts the app", async () => {
-  await drive("eval", [
-    'history.pushState(null, "", "/pushed"), globalThis.beforeReload = true',
-  ]);
+  const devices = ["headless", "second"];
+  for (const target of devices)
+    await drive(
+      "eval",
+      [
+        'history.pushState(null, "", "/pushed"), globalThis.beforeReload = true',
+      ],
+      target,
+    );
   writeFileSync(main, `${mainSource}export {};\n`);
-  await until(
-    async () => (await drive("eval", ["globalThis.beforeReload"])) == null,
-  );
-  await until(async () => (await text(".count")) === "0");
-  expect(await drive("url")).toEqual({ url: new URL("/pushed", url).href });
+  for (const target of devices) {
+    await until(
+      async () =>
+        (await drive("eval", ["globalThis.beforeReload"], target)) == null,
+    );
+    await until(async () => (await text(".count", target)) === "0");
+    expect(await drive("url", [], target)).toEqual({
+      url: new URL("/pushed", url).href,
+    });
+  }
 });
 
 it("fails the requests of a device that disconnects", async () => {
