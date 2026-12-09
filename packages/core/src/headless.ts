@@ -70,6 +70,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   setScroll: (id: number, x: number, y: number) => void;
@@ -294,6 +295,11 @@ export class Headless {
   style(element: SNElement, property: string): string | null {
     this.settle();
     return this.core.computed(element.nodeId, property);
+  }
+
+  pseudo(element: SNElement, tag: string): number | null {
+    this.settle();
+    return this.core.pseudo(element.nodeId, tag) ?? null;
   }
 
   click(element: SNElement): void {

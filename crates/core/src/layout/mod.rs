@@ -17,7 +17,7 @@ use taffy::{
 
 use crate::style::{ComputedStyle, Display, Position, WhiteSpace};
 use crate::text::{Fonts, TextMeasurer};
-use crate::tree::{HTML, Kind, NodeId, Tree};
+use crate::tree::{HTML, Kind, NodeId, NodeVec, Pseudo, Tree, is_pseudo};
 use crate::values::Len;
 use inline::Inline;
 
@@ -322,6 +322,8 @@ struct BoxNode {
     hoisted: Vec<usize>,
     detailed: DetailedLayoutInfo,
     claim: u32,
+    marker: Option<usize>,
+    first: Option<f32>,
 }
 
 impl BoxNode {
@@ -340,6 +342,8 @@ impl BoxNode {
             hoisted: Vec::new(),
             detailed: DetailedLayoutInfo::None,
             claim: 0,
+            marker: None,
+            first: None,
         }
     }
 }
@@ -352,9 +356,9 @@ const VACANT: u32 = u32::MAX;
 pub struct LayoutState {
     boxes: Vec<BoxNode>,
     vacant: Vec<usize>,
-    of: Vec<u32>,
+    of: NodeVec<u32>,
     root: Option<usize>,
-    flags: Vec<u8>,
+    flags: NodeVec<u8>,
     marked: Vec<NodeId>,
     fonts: Fonts,
     synthetic: HashMap<(NodeId, u32), NodeId>,
@@ -363,13 +367,18 @@ pub struct LayoutState {
 }
 
 impl LayoutState {
+    pub(crate) fn ascent(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
+        let font = self.fonts.id(style, measurer);
+        self.fonts.metrics(font).ascent
+    }
+
     pub fn needs_layout(&self) -> bool {
         self.root.is_none() || !self.marked.is_empty()
     }
 
     fn box_of(&self, id: NodeId) -> Option<usize> {
         self.of
-            .get(id as usize)
+            .get(id)
             .copied()
             .filter(|&index| index != VACANT)
             .map(|index| index as usize)
@@ -390,21 +399,18 @@ impl LayoutState {
         let mut bits = DIRTY;
         let mut current = Some(root);
         while let Some(node) = current {
-            let index = node as usize;
-            if self.flags.len() <= index {
-                self.flags.resize(tree.capacity().max(index + 1), 0);
-            }
-            if self.flags[index] == 0 {
+            self.flags.ensure(tree, 0);
+            if self.flags[node] == 0 {
                 self.marked.push(node);
             }
-            self.flags[index] |= bits;
+            self.flags[node] |= bits;
             bits = DIRTY_DESCENDANTS;
             current = tree.get(node).and_then(|node| node.parent);
         }
     }
 
     fn flags(&self, id: NodeId) -> u8 {
-        self.flags.get(id as usize).copied().unwrap_or(0)
+        self.flags.get(id).copied().unwrap_or(0)
     }
 
     pub fn detailed(&self, id: NodeId) -> Option<&DetailedLayoutInfo> {
@@ -433,6 +439,8 @@ impl LayoutState {
 
 pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
     a.display != b.display
+        || a.generated.list_item != b.generated.list_item
+        || a.generated.list_style_inside != b.generated.list_style_inside
         || a.position != b.position
         || a.font_size != b.font_size
         || a.font_weight != b.font_weight
@@ -466,7 +474,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
 
 pub struct Layout<'a> {
     tree: &'a Tree,
-    styles: &'a [Option<ComputedStyle>],
+    styles: &'a NodeVec<Option<ComputedStyle>>,
     state: &'a mut LayoutState,
     measurer: &'a dyn TextMeasurer,
     dropped: Vec<NodeId>,
@@ -479,7 +487,7 @@ fn is_out_of_flow(style: &ComputedStyle) -> bool {
 impl<'a> Layout<'a> {
     pub fn new(
         tree: &'a Tree,
-        styles: &'a [Option<ComputedStyle>],
+        styles: &'a NodeVec<Option<ComputedStyle>>,
         state: &'a mut LayoutState,
         measurer: &'a dyn TextMeasurer,
     ) -> Self {
@@ -493,7 +501,7 @@ impl<'a> Layout<'a> {
     }
 
     fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
-        self.styles.get(id as usize).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_ref)
     }
 
     fn clear(&mut self, b: usize) {
@@ -544,6 +552,11 @@ impl<'a> Layout<'a> {
     }
 
     fn release(&mut self, b: usize) {
+        if let Some(marker) = self.state.boxes[b].marker.take()
+            && let Some(element) = self.state.boxes[marker].element
+        {
+            self.dropped.push(element);
+        }
         for child in std::mem::take(&mut self.state.boxes[b].children) {
             match self.state.boxes[child].element {
                 Some(element) => self.dropped.push(element),
@@ -564,7 +577,7 @@ impl<'a> Layout<'a> {
         }
         self.release(b);
         self.state.vacate(b);
-        self.state.of[id as usize] = VACANT;
+        self.state.of[id] = VACANT;
     }
 
     fn sizing(&self, id: NodeId) -> Option<Sizing> {
@@ -601,7 +614,7 @@ impl<'a> Layout<'a> {
             }
             None => {
                 let b = self.state.alloc(Some(id), id);
-                self.state.of[id as usize] = b as u32;
+                self.state.of[id] = b as u32;
                 b
             }
         };
@@ -653,6 +666,9 @@ impl<'a> Layout<'a> {
                 Content::Flow
             }
         };
+        let marker = self
+            .outside_marker(id)
+            .and_then(|marker| self.build_marker(marker));
         let node = &mut self.state.boxes[b];
         node.element = Some(id);
         node.style_of = id;
@@ -661,13 +677,188 @@ impl<'a> Layout<'a> {
         node.content = content;
         node.inline = inline;
         node.natural = natural;
+        node.marker = marker;
         node.cache.clear();
         node.hoisted.clear();
         Some(b)
     }
 
+    fn outside_marker(&self, id: NodeId) -> Option<NodeId> {
+        let style = self.style(id)?;
+        if style.generated.list_style_inside {
+            return None;
+        }
+        self.tree
+            .pseudo(id, Pseudo::Marker)
+            .filter(|&marker| self.style(marker).is_some())
+    }
+
+    fn build_marker(&mut self, marker: NodeId) -> Option<usize> {
+        let b = match self.state.box_of(marker) {
+            Some(b) => {
+                self.release(b);
+                b
+            }
+            None => {
+                let b = self.state.alloc(Some(marker), marker);
+                self.state.of[marker] = b as u32;
+                b
+            }
+        };
+        let nodes: Vec<NodeId> = self.tree.children(marker).collect();
+        let mut owned = Vec::new();
+        let inline = self.build_inline(marker, &nodes, &mut owned);
+        let width = self
+            .style(marker)
+            .and_then(|style| style.width.as_ref())
+            .map(|width| width.resolve(0.0));
+        let node = &mut self.state.boxes[b];
+        node.element = Some(marker);
+        node.style_of = marker;
+        node.style = Style {
+            display: TaffyDisplay::Block,
+            size: Size {
+                width: width.map_or(Dimension::auto(), length),
+                height: Dimension::auto(),
+            },
+            ..Style::default()
+        };
+        node.children = owned;
+        node.content = Content::Inline;
+        node.inline = Some(inline);
+        node.natural = None;
+        node.cache.clear();
+        node.hoisted.clear();
+        node.claim = self.state.pass;
+        Some(b)
+    }
+
+    fn first_baseline(&self, b: usize) -> Option<f32> {
+        let node = &self.state.boxes[b];
+        if node.content == Content::Inline {
+            return node.first;
+        }
+        if node.content != Content::Flow
+            || !matches!(
+                node.style.display,
+                TaffyDisplay::Block | TaffyDisplay::FlowRoot
+            )
+        {
+            return None;
+        }
+        node.children.iter().find_map(|&child| {
+            let position = self.state.boxes[child].style.position;
+            if matches!(position, TaffyPosition::Absolute | TaffyPosition::Fixed) {
+                return None;
+            }
+            let top = self.state.boxes[child].layout.location.y;
+            self.first_baseline(child).map(|baseline| top + baseline)
+        })
+    }
+
+    fn shift_content(&mut self, b: usize, shift: f32, output: &mut LayoutOutput) {
+        if let Some(inline) = self.state.boxes[b].inline.as_mut() {
+            for fragment in &mut inline.fragments {
+                fragment.y += shift;
+            }
+        }
+        for index in 0..self.state.boxes[b].children.len() {
+            let child = self.state.boxes[b].children[index];
+            let position = self.state.boxes[child].style.position;
+            if !matches!(position, TaffyPosition::Absolute | TaffyPosition::Fixed) {
+                self.state.boxes[child].layout.location.y += shift;
+            }
+        }
+        let is_auto = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+            .is_some_and(|style| style.height.is_none());
+        if is_auto {
+            output.size.height += shift;
+        }
+        output.baselines.first = output.baselines.first.map(|baseline| baseline + shift);
+        output.baselines.last = output.baselines.last.map(|baseline| baseline + shift);
+        self.state.boxes[b].first = output.baselines.first;
+    }
+
+    fn place_marker(&mut self, b: usize, marker: usize, outer: Size<f32>, basis: f32) -> f32 {
+        let inputs = LayoutInput {
+            known_dimensions: Size::NONE,
+            known_dimensions_are_definite: Size {
+                width: true,
+                height: true,
+            },
+            parent_size: Size::NONE,
+            available_space: Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            },
+            run_mode: RunMode::PerformLayout,
+            sizing_mode: taffy::SizingMode::InherentSize,
+            axis: taffy::RequestedAxis::Both,
+            vertical_margins_are_collapsible: taffy::Line::FALSE,
+        };
+        let output = self.compute(marker, inputs, None);
+        let size = output.size;
+        let marker_baseline = self.state.boxes[marker].first.unwrap_or(size.height);
+        let Some(element) = self.state.boxes[marker].element else {
+            return 0.0;
+        };
+        let Some(style) = self.style(element) else {
+            return 0.0;
+        };
+        let start = match style.generated.symbol() {
+            Some(symbol) => {
+                let font = self.state.fonts.id(style, self.measurer);
+                let ascent = self.state.fonts.metrics(font).ascent;
+                -crate::generated::symbol_offset(symbol, style.font_size, ascent) - 8.0
+            }
+            None => -size.width,
+        };
+        let (padding, border) = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+            .map_or(([0.0; 4], [0.0; 4]), |style| edges(style, basis));
+        let content_top = border[0] + padding[0];
+        let x = if style.rtl {
+            outer.width - border[1] - padding[1] - start - size.width
+        } else {
+            border[3] + padding[3] + start
+        };
+        let y = self
+            .first_baseline(b)
+            .map_or(content_top, |baseline| baseline - marker_baseline);
+        let node = &mut self.state.boxes[marker];
+        node.layout.location = Point { x, y };
+        node.layout.size = size;
+        let hoisted = &mut self.state.boxes[b].hoisted;
+        if !hoisted.contains(&marker) {
+            hoisted.push(marker);
+        }
+        content_top - y
+    }
+
+    fn rendered(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let outside = self.outside_marker(id);
+        let summary = self
+            .tree
+            .element(id)
+            .filter(|element| element.tag == "details" && element.attr("open").is_none())
+            .map(|_| {
+                self.tree.element_children(id).find(|&child| {
+                    self.tree
+                        .element(child)
+                        .is_some_and(|element| element.tag == "summary")
+                })
+            });
+        self.tree.children(id).filter(move |&child| {
+            Some(child) != outside
+                && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
+        })
+    }
+
     fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
-        for child in self.tree.children(id) {
+        for child in self.rendered(id) {
             match &self.tree.node(child).kind {
                 Kind::Text(_) => out.push(child),
                 Kind::Element(_) => match self.style(child).map(|style| style.display) {
@@ -787,7 +978,7 @@ impl<'a> Layout<'a> {
                 && self.style(node).is_some_and(|style| !is_out_of_flow(style))
         });
         if !mixed {
-            let nodes: Vec<NodeId> = self.tree.children(id).collect();
+            let nodes: Vec<NodeId> = self.rendered(id).collect();
             return Some(self.build_inline(id, &nodes, children));
         }
         let mut run = Vec::new();
@@ -963,6 +1154,34 @@ impl<'a> Layout<'a> {
         })
     }
 
+    fn algorithm(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        let node = taffy::NodeId::from(b);
+        let display = self.state.boxes[b].style.display;
+        match self.state.boxes[b].content {
+            Content::Inline => self.compute_inline(b, inputs),
+            Content::Image | Content::Vector(_) | Content::Control(_) => {
+                self.compute_replaced(b, inputs)
+            }
+            Content::Flow if self.state.boxes[b].children.is_empty() => taffy::compute_leaf_layout(
+                inputs,
+                &self.state.boxes[b].style,
+                resolve_calc,
+                |_, _| Size::ZERO,
+            ),
+            Content::Flow => match display {
+                TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
+                TaffyDisplay::Grid => taffy::compute_grid_layout(self, node, inputs),
+                TaffyDisplay::FlowRoot => taffy::compute_block_layout(self, node, inputs, None),
+                _ => taffy::compute_block_layout(self, node, inputs, block),
+            },
+        }
+    }
+
     fn compute(
         &mut self,
         b: usize,
@@ -975,35 +1194,27 @@ impl<'a> Layout<'a> {
         }
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
-            let content = tree.state.boxes[b].content;
-            let display = tree.state.boxes[b].style.display;
-            let mut output = match content {
-                Content::Inline => tree.compute_inline(b, inputs),
-                Content::Image | Content::Vector(_) | Content::Control(_) => {
-                    tree.compute_replaced(b, inputs)
+            let mut output = tree.algorithm(b, inputs, block);
+            if inputs.run_mode != RunMode::PerformLayout {
+                return output;
+            }
+            if tree.state.boxes[b].content == Content::Flow
+                && matches!(
+                    tree.state.boxes[b].style.display,
+                    TaffyDisplay::Block | TaffyDisplay::FlowRoot
+                )
+            {
+                output.baselines.last = tree.last_baseline(b);
+            }
+            taffy::compute_oof_layout(tree, node, &mut output);
+            tree.state.boxes[b].first = output.baselines.first;
+            if let Some(marker) = tree.state.boxes[b].marker {
+                let basis = inputs.parent_size.width.unwrap_or(0.0);
+                let shift = tree.place_marker(b, marker, output.size, basis);
+                if shift > 0.0 {
+                    tree.shift_content(b, shift, &mut output);
+                    tree.place_marker(b, marker, output.size, basis);
                 }
-                Content::Flow if tree.state.boxes[b].children.is_empty() => {
-                    taffy::compute_leaf_layout(
-                        inputs,
-                        &tree.state.boxes[b].style,
-                        resolve_calc,
-                        |_, _| Size::ZERO,
-                    )
-                }
-                Content::Flow => match display {
-                    TaffyDisplay::Flex => taffy::compute_flexbox_layout(tree, node, inputs),
-                    TaffyDisplay::Grid => taffy::compute_grid_layout(tree, node, inputs),
-                    TaffyDisplay::FlowRoot => taffy::compute_block_layout(tree, node, inputs, None),
-                    _ => taffy::compute_block_layout(tree, node, inputs, block),
-                },
-            };
-            if inputs.run_mode == RunMode::PerformLayout {
-                if content == Content::Flow
-                    && matches!(display, TaffyDisplay::Block | TaffyDisplay::FlowRoot)
-                {
-                    output.baselines.last = tree.last_baseline(b);
-                }
-                taffy::compute_oof_layout(tree, node, &mut output);
             }
             output
         });
@@ -1021,16 +1232,13 @@ impl<'a> Layout<'a> {
 
     pub fn run(mut self, width: f32, height: f32) -> Vec<RenderNode> {
         self.state.pass = self.state.pass.wrapping_add(1).max(1);
-        let capacity = self.tree.capacity();
-        if self.state.of.len() < capacity {
-            self.state.of.resize(capacity, VACANT);
-        }
+        self.state.of.ensure(self.tree, VACANT);
         let html = self.visit(HTML);
         while let Some(id) = self.dropped.pop() {
             self.free(id);
         }
         for id in std::mem::take(&mut self.state.marked) {
-            if let Some(flags) = self.state.flags.get_mut(id as usize) {
+            if let Some(flags) = self.state.flags.get_mut(id) {
                 *flags = 0;
             }
         }
@@ -1158,17 +1366,17 @@ impl<'a> Layout<'a> {
                 stack.push((child, x, y));
             }
         }
-        let capacity = self.tree.capacity();
-        let mut origin: Vec<Option<(f32, f32)>> = vec![None; capacity];
+        let mut origin: NodeVec<Option<(f32, f32)>> = NodeVec::new();
+        origin.ensure(self.tree, None);
         for node in &out {
             if node.paint == Paint::Box {
-                origin[node.node as usize] = Some((node.frame.x, node.frame.y));
+                origin[node.node] = Some((node.frame.x, node.frame.y));
             }
         }
         for node in &mut out {
             let mut current = self.tree.node(node.node).parent;
             while let Some(parent) = current {
-                if let Some((x, y)) = origin[parent as usize] {
+                if let Some((x, y)) = origin[parent] {
                     node.parent = Some(parent);
                     node.frame.x -= x;
                     node.frame.y -= y;
@@ -1177,17 +1385,18 @@ impl<'a> Layout<'a> {
                 current = self.tree.node(parent).parent;
             }
         }
-        let mut order = vec![u32::MAX; capacity];
+        let mut order: NodeVec<u32> = NodeVec::new();
+        order.ensure(self.tree, u32::MAX);
         let mut next = 0u32;
         let mut stack = vec![HTML];
         while let Some(id) = stack.pop() {
-            order[id as usize] = next;
+            order[id] = next;
             next += 1;
             let start = stack.len();
             stack.extend(self.tree.children(id));
             stack[start..].reverse();
         }
-        out.sort_by_key(|node| order[node.node as usize]);
+        out.sort_by_key(|node| order[node.node]);
         let previous = std::mem::take(&mut self.state.synthetic);
         let mut index = 0;
         while index < out.len() {

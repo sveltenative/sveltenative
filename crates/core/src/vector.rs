@@ -143,7 +143,7 @@ fn paint_attributes(out: &mut String, name: &str, paint: &SvgPaint, opacity: f32
 
 struct Writer<'a> {
     tree: &'a Tree,
-    styles: &'a [Option<ComputedStyle>],
+    styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
     reference: [f32; 2],
     markup: Markup,
 }
@@ -153,7 +153,7 @@ impl Writer<'_> {
         let Some(element) = self.tree.element(id) else {
             return;
         };
-        let Some(style) = self.styles.get(id as usize).and_then(Option::as_ref) else {
+        let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
             return;
         };
         if SKIPPED.contains(&element.tag.as_str()) {
@@ -250,7 +250,7 @@ impl Writer<'_> {
 
 pub fn markup(
     tree: &Tree,
-    styles: &[Option<ComputedStyle>],
+    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
     root: NodeId,
     size: [f32; 2],
 ) -> Markup {

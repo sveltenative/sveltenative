@@ -345,6 +345,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn pseudo(&mut self, id: u32, tag: String) -> Option<u32> {
+        self.inner.pseudo_node(id, &tag)
+    }
+
+    #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;
         Some(

@@ -2,6 +2,93 @@ pub type NodeId = u32;
 
 pub const HTML: NodeId = 0;
 pub const BODY: NodeId = 1;
+pub const PSEUDO: NodeId = 0x4000_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pseudo {
+    Marker,
+    Before,
+    After,
+}
+
+impl Pseudo {
+    pub const ALL: [Self; 3] = [Self::Marker, Self::Before, Self::After];
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Marker => "::marker",
+            Self::Before => "::before",
+            Self::After => "::after",
+        }
+    }
+
+    pub fn of_tag(tag: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pseudo| pseudo.tag() == tag)
+    }
+}
+
+pub fn is_pseudo(id: NodeId) -> bool {
+    id & PSEUDO != 0
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NodeVec<T> {
+    real: Vec<T>,
+    pseudo: Vec<T>,
+}
+
+impl<T: Clone> NodeVec<T> {
+    pub fn new() -> Self {
+        Self {
+            real: Vec::new(),
+            pseudo: Vec::new(),
+        }
+    }
+
+    pub fn ensure(&mut self, tree: &Tree, fill: T) {
+        if self.real.len() < tree.nodes.len() {
+            self.real.resize(tree.nodes.len(), fill.clone());
+        }
+        if self.pseudo.len() < tree.pseudo.len() {
+            self.pseudo.resize(tree.pseudo.len(), fill);
+        }
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<&T> {
+        if is_pseudo(id) {
+            self.pseudo.get((id & !PSEUDO) as usize)
+        } else {
+            self.real.get(id as usize)
+        }
+    }
+
+    pub fn get_mut(&mut self, id: NodeId) -> Option<&mut T> {
+        if is_pseudo(id) {
+            self.pseudo.get_mut((id & !PSEUDO) as usize)
+        } else {
+            self.real.get_mut(id as usize)
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.real.clear();
+        self.pseudo.clear();
+    }
+}
+
+impl<T: Clone> std::ops::Index<NodeId> for NodeVec<T> {
+    type Output = T;
+
+    fn index(&self, id: NodeId) -> &T {
+        self.get(id).expect("node out of range")
+    }
+}
+
+impl<T: Clone> std::ops::IndexMut<NodeId> for NodeVec<T> {
+    fn index_mut(&mut self, id: NodeId) -> &mut T {
+        self.get_mut(id).expect("node out of range")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct State(pub u8);
@@ -158,6 +245,8 @@ impl Node {
 #[derive(Debug, Clone)]
 pub struct Tree {
     nodes: Vec<Option<Node>>,
+    pseudo: Vec<Option<Node>>,
+    vacant: Vec<NodeId>,
 }
 
 impl Default for Tree {
@@ -168,7 +257,11 @@ impl Default for Tree {
 
 impl Tree {
     pub fn new() -> Self {
-        let mut tree = Self { nodes: Vec::new() };
+        let mut tree = Self {
+            nodes: Vec::new(),
+            pseudo: Vec::new(),
+            vacant: Vec::new(),
+        };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
         tree.insert(HTML, BODY, None);
@@ -187,11 +280,68 @@ impl Tree {
     }
 
     pub fn get(&self, id: NodeId) -> Option<&Node> {
+        if is_pseudo(id) {
+            return self
+                .pseudo
+                .get((id & !PSEUDO) as usize)
+                .and_then(Option::as_ref);
+        }
         self.nodes.get(id as usize).and_then(Option::as_ref)
     }
 
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        if is_pseudo(id) {
+            return self
+                .pseudo
+                .get_mut((id & !PSEUDO) as usize)
+                .and_then(Option::as_mut);
+        }
         self.nodes.get_mut(id as usize).and_then(Option::as_mut)
+    }
+
+    fn slot(&mut self, id: NodeId) -> &mut Option<Node> {
+        if is_pseudo(id) {
+            &mut self.pseudo[(id & !PSEUDO) as usize]
+        } else {
+            &mut self.nodes[id as usize]
+        }
+    }
+
+    pub fn create_pseudo(&mut self, kind: Kind) -> NodeId {
+        let id = self.vacant.pop().unwrap_or_else(|| {
+            self.pseudo.push(None);
+            PSEUDO | (self.pseudo.len() - 1) as NodeId
+        });
+        *self.slot(id) = Some(Node::new(kind));
+        id
+    }
+
+    pub fn pseudo(&self, id: NodeId, pseudo: Pseudo) -> Option<NodeId> {
+        let node = self.get(id)?;
+        let candidates = match pseudo {
+            Pseudo::After => [node.last_child, None],
+            Pseudo::Marker | Pseudo::Before => [
+                node.first_child,
+                node.first_child.and_then(|first| self.node(first).next),
+            ],
+        };
+        candidates.into_iter().flatten().find(|&child| {
+            is_pseudo(child)
+                && self
+                    .element(child)
+                    .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+        })
+    }
+
+    pub fn originating(&self, id: NodeId) -> NodeId {
+        let mut current = id;
+        while is_pseudo(current) {
+            match self.get(current).and_then(|node| node.parent) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        current
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
@@ -234,6 +384,10 @@ impl Tree {
     }
 
     pub fn insert(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
+        let anchor = match anchor {
+            None if !is_pseudo(child) => self.pseudo(parent, Pseudo::After),
+            anchor => anchor,
+        };
         if matches!(self.node(child).kind, Kind::Fragment) {
             while let Some(first) = self.node(child).first_child {
                 self.insert(parent, first, anchor);
@@ -310,7 +464,7 @@ impl Tree {
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.children(id)
-            .filter(|&child| self.element(child).is_some())
+            .filter(|&child| !is_pseudo(child) && self.element(child).is_some())
     }
 
     pub fn capacity(&self) -> usize {
@@ -325,7 +479,10 @@ impl Tree {
         let mut stack = vec![id];
         while let Some(current) = stack.pop() {
             stack.extend(self.children(current));
-            self.nodes[current as usize] = None;
+            *self.slot(current) = None;
+            if is_pseudo(current) {
+                self.vacant.push(current);
+            }
         }
     }
 

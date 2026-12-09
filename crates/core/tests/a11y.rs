@@ -346,7 +346,7 @@ fn scrolling_changes_only_the_scroller() {
 #[test]
 fn incremental_updates_match_a_full_rebuild() {
     let mut ops = Ops::new();
-    let list = ops.element(BODY, "ul", &[]);
+    let list = ops.element(BODY, "ul", &[("style", "list-style: none")]);
     let mut items = Vec::new();
     for index in 0..12 {
         let item = ops.element(list, "li", &[]);

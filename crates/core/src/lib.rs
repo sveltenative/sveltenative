@@ -4,10 +4,12 @@ pub mod container;
 pub mod css;
 pub mod ffi;
 pub mod font;
+pub mod generated;
 pub mod grid;
 pub mod layout;
 pub mod motion;
 pub mod paint;
+mod pseudo;
 pub mod select;
 pub mod style;
 pub mod svg;
@@ -74,8 +76,8 @@ pub struct Core {
     tree: Tree,
     styler: Styler,
     env: Env,
-    styles: Vec<Option<ComputedStyle>>,
-    restyle: Vec<u8>,
+    styles: tree::NodeVec<Option<ComputedStyle>>,
+    restyle: tree::NodeVec<u8>,
     full_restyle: bool,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
@@ -92,6 +94,8 @@ pub struct Core {
     redraw: std::collections::HashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    ordered: std::collections::HashSet<NodeId>,
+    numbering: bool,
 }
 
 impl Core {
@@ -100,8 +104,8 @@ impl Core {
             tree: Tree::new(),
             styler: Styler::new(),
             env: Env::default(),
-            styles: Vec::new(),
-            restyle: Vec::new(),
+            styles: tree::NodeVec::new(),
+            restyle: tree::NodeVec::new(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -121,6 +125,8 @@ impl Core {
             redraw: std::collections::HashSet::new(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            ordered: std::collections::HashSet::new(),
+            numbering: false,
         }
     }
 
@@ -216,6 +222,13 @@ impl Core {
         }
     }
 
+    pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
+        self.update();
+        let pseudo = tree::Pseudo::of_tag(tag)?;
+        self.tree.get(id)?;
+        self.tree.pseudo(id, pseudo)
+    }
+
     pub fn tree(&self) -> &Tree {
         &self.tree
     }
@@ -237,13 +250,11 @@ impl Core {
         if self.full_restyle || self.tree.get(id).is_none() {
             return;
         }
-        if self.restyle.len() < self.tree.capacity() {
-            self.restyle.resize(self.tree.capacity(), 0);
-        }
-        self.restyle[id as usize] |= bits;
+        self.restyle.ensure(&self.tree, 0);
+        self.restyle[id] |= bits;
         let mut current = self.tree.node(id).parent;
         while let Some(parent) = current {
-            let flags = &mut self.restyle[parent as usize];
+            let flags = &mut self.restyle[parent];
             if *flags & RESTYLE_DESCENDANTS != 0 {
                 break;
             }
@@ -253,6 +264,7 @@ impl Core {
     }
 
     fn children_changed(&mut self, parent: NodeId) {
+        self.numbering = true;
         self.invalidate(parent, RESTYLE_SELF);
         self.content_changed(parent);
     }
@@ -536,7 +548,10 @@ impl Core {
         self.changes.attributes.push(id);
         self.vector_changed(id);
         if self.tree.element(id).is_some_and(|element| {
-            matches!(element.tag.as_str(), "img" | "input" | "textarea" | "svg")
+            matches!(
+                element.tag.as_str(),
+                "img" | "input" | "textarea" | "svg" | "details" | "ol" | "li"
+            )
         }) {
             self.layout.invalidate(&self.tree, id);
         }
@@ -562,30 +577,27 @@ impl Core {
     }
 
     fn restyle(&mut self) {
-        let capacity = self.tree.capacity();
-        self.styles.resize(capacity, None);
-        self.restyle.resize(capacity, 0);
+        self.styles.ensure(&self.tree, None);
+        self.restyle.ensure(&self.tree, 0);
         let full = std::mem::take(&mut self.full_restyle);
         if full {
             self.styler.prepare(&self.env);
         }
         let initial = ComputedStyle::initial(&self.env);
-        let mut rem = self.styles[HTML as usize]
+        let mut rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let viewport = [self.env.width, self.env.height];
         let mut stack = vec![(HTML, full, false)];
         while let Some((id, forced, parent_hidden)) = stack.pop() {
-            let flags = std::mem::take(&mut self.restyle[id as usize]);
+            let flags = std::mem::take(&mut self.restyle[id]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             let needs_compute =
-                force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none();
+                force_children || flags & RESTYLE_SELF != 0 || self.styles[id].is_none();
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 let parent = self.tree.node(id).parent.filter(|_| id != HTML);
                 let parent_style = match parent {
-                    Some(parent) => self.styles[parent as usize]
-                        .as_ref()
-                        .expect("parent styled"),
+                    Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
                     None => &initial,
                 };
                 let resampled = if needs_compute {
@@ -626,7 +638,7 @@ impl Core {
                             id,
                             base,
                             important,
-                            self.styles[id as usize].as_ref(),
+                            self.styles[id].as_ref(),
                             parent_style,
                             units,
                             parent_hidden,
@@ -641,13 +653,13 @@ impl Core {
                     rem = style.font_size;
                     force_children = true;
                 }
-                if self.styles[id as usize].as_ref() != Some(&style)
+                if self.styles[id].as_ref() != Some(&style)
                     && self.tree.element(id).is_some_and(|element| element.svg)
                     && let Some(root) = self.tree.svg_root(id)
                 {
                     self.redraw.insert(root);
                 }
-                if let Some(previous) = &self.styles[id as usize] {
+                if let Some(previous) = &self.styles[id] {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
                             force_children = true;
@@ -673,10 +685,19 @@ impl Core {
                     force_children = true;
                     self.layout.invalidate(&self.tree, id);
                 }
-                self.styles[id as usize] = Some(style);
+                if self.styles[id]
+                    .as_ref()
+                    .is_none_or(|previous| previous.generated != style.generated)
+                {
+                    self.numbering = true;
+                }
+                self.styles[id] = Some(style);
+                if self.tree.element(id).is_some() {
+                    self.generate(id, rem);
+                }
             }
             let hidden = parent_hidden
-                || self.styles[id as usize]
+                || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
             if force_children || flags & RESTYLE_DESCENDANTS != 0 {
@@ -687,6 +708,7 @@ impl Core {
                 );
             }
         }
+        self.number();
     }
 
     pub fn update(&mut self) {
@@ -876,7 +898,7 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
-        let style = self.styles.get(id as usize).and_then(Option::as_ref)?;
+        let style = self.styles.get(id).and_then(Option::as_ref)?;
         let side = |prefix: &str| match name.strip_prefix(prefix)? {
             "top" => Some(0),
             "right" => Some(1),
@@ -981,12 +1003,12 @@ impl Core {
     }
 
     pub fn style(&self, id: NodeId) -> Option<&ComputedStyle> {
-        self.styles.get(id as usize).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_ref)
     }
 
     pub fn computed(&mut self, id: NodeId) -> Option<&ComputedStyle> {
         self.update();
-        self.styles.get(id as usize).and_then(Option::as_ref)
+        self.styles.get(id).and_then(Option::as_ref)
     }
 
     pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
@@ -1225,6 +1247,7 @@ impl Core {
             .iter()
             .rev()
             .find_map(|&root| self.hit_node(root, x, y, &placements, &children))
+            .map(|id| self.tree.originating(id))
             .or(Some(HTML))
     }
 

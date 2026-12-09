@@ -1,0 +1,581 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::generated::{self, Content, Item, ListStyle, Marker};
+use crate::style::{ComputedStyle, Display};
+use crate::tree::{Element, Kind, NodeId, Pseudo, is_pseudo};
+use crate::values::Len;
+use crate::{Core, container};
+
+const NO_GENERATED: [&str; 12] = [
+    "img", "input", "textarea", "select", "br", "iframe", "video", "audio", "canvas", "embed",
+    "object", "wbr",
+];
+
+const MARKER_PROPERTIES: [&str; 14] = [
+    "color",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-family",
+    "font-variant-numeric",
+    "font-feature-settings",
+    "letter-spacing",
+    "word-spacing",
+    "white-space",
+    "text-transform",
+    "unicode-bidi",
+    "direction",
+    "content",
+];
+
+fn marker_style(
+    resolved: ComputedStyle,
+    list_item: &ComputedStyle,
+    initial: &ComputedStyle,
+) -> ComputedStyle {
+    let mut style = ComputedStyle::inheriting(list_item, initial);
+    for name in MARKER_PROPERTIES {
+        style.copy(name, &resolved);
+    }
+    style.vars = resolved.vars;
+    let is_inside = list_item.generated.list_style_inside;
+    Rc::make_mut(&mut style.generated).marker = Some(if is_inside {
+        Marker::Inside
+    } else {
+        Marker::Outside
+    });
+    style
+}
+
+fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
+    let is_inside = style.generated.marker == Some(Marker::Inside);
+    style.display = Display::InlineBlock;
+    style.width = Some(Len::px(generated::symbol_size(
+        symbol,
+        style.font_size,
+        ascent,
+    )));
+    if is_inside {
+        let (start, end) = if generated::is_disclosure(symbol) {
+            (0.0, generated::snap(0.4 * style.font_size))
+        } else {
+            (-1.0, style.font_size)
+        };
+        let (start_side, end_side) = if style.rtl { (1, 3) } else { (3, 1) };
+        style.margin[start_side] = Some(Len::px(start));
+        style.margin[end_side] = Some(Len::px(end));
+    }
+}
+
+fn wants_box(style: &ComputedStyle) -> bool {
+    style.display != Display::None && matches!(style.generated.content, Content::Items(..))
+}
+
+fn is_ordered(pseudo: Pseudo, style: &ComputedStyle) -> bool {
+    match &style.generated.content {
+        Content::Items(items, alt) => items
+            .iter()
+            .chain(alt.iter().flatten())
+            .any(Item::is_ordered),
+        _ => {
+            pseudo == Pseudo::Marker
+                && matches!(&style.generated.list_style_type, ListStyle::Named(name) if generated::format(1, name) != generated::format(2, name))
+        }
+    }
+}
+
+fn resolve_attributes(style: &mut ComputedStyle, element: &Element) {
+    let Content::Items(items, alt) = &style.generated.content else {
+        return;
+    };
+    let has_attr = |items: &[Item]| items.iter().any(|item| matches!(item, Item::Attr(_)));
+    if !has_attr(items) && !alt.as_deref().is_some_and(has_attr) {
+        return;
+    }
+    let resolve = |items: &[Item]| -> Vec<Item> {
+        let mut out: Vec<Item> = Vec::new();
+        for item in items {
+            let item = match item {
+                Item::Attr(name) => Item::Text(Rc::from(element.attr(name).unwrap_or(""))),
+                other => other.clone(),
+            };
+            match (out.last_mut(), &item) {
+                (Some(Item::Text(previous)), Item::Text(text)) => {
+                    *previous = Rc::from(format!("{previous}{text}"));
+                }
+                _ => out.push(item),
+            }
+        }
+        out
+    };
+    let content = Content::Items(resolve(items), alt.as_deref().map(resolve));
+    Rc::make_mut(&mut style.generated).content = content;
+}
+
+fn integer(element: &Element, name: &str) -> Option<i32> {
+    element.attr(name)?.trim().parse::<i32>().ok()
+}
+
+struct Instance {
+    value: i32,
+    owner: NodeId,
+    reversed: bool,
+}
+
+#[derive(Default)]
+struct Counters {
+    scopes: HashMap<Rc<str>, Vec<Instance>>,
+    quotes: usize,
+}
+
+impl Counters {
+    fn innermost(&mut self, name: &Rc<str>, owner: NodeId) -> &mut Instance {
+        let stack = self.scopes.entry(name.clone()).or_default();
+        if stack.is_empty() {
+            stack.push(Instance {
+                value: 0,
+                owner,
+                reversed: false,
+            });
+        }
+        stack.last_mut().expect("instance")
+    }
+
+    fn reset(&mut self, name: &Rc<str>, value: i32, owner: NodeId, reversed: bool) {
+        let stack = self.scopes.entry(name.clone()).or_default();
+        match stack.last_mut() {
+            Some(top) if top.owner == owner => {
+                top.value = value;
+                top.reversed = reversed;
+            }
+            _ => stack.push(Instance {
+                value,
+                owner,
+                reversed,
+            }),
+        }
+    }
+
+    fn release(&mut self, owner: NodeId) {
+        for stack in self.scopes.values_mut() {
+            while stack.last().is_some_and(|top| top.owner == owner) {
+                stack.pop();
+            }
+        }
+    }
+
+    fn value(&self, name: &str) -> i32 {
+        self.scopes
+            .get(name)
+            .and_then(|stack| stack.last())
+            .map_or(0, |top| top.value)
+    }
+
+    fn values(&self, name: &str) -> Vec<i32> {
+        self.scopes
+            .get(name)
+            .map(|stack| stack.iter().map(|instance| instance.value).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl Core {
+    fn pseudo_style(&mut self, id: NodeId, pseudo: Pseudo, rem: f32) -> Option<ComputedStyle> {
+        let style = self.styles[id].as_ref()?;
+        let element = self.tree.element(id)?;
+        if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
+            return None;
+        }
+        if matches!(style.display, Display::None | Display::Contents)
+            || (pseudo == Pseudo::Marker && !style.generated.list_item)
+            || (pseudo != Pseudo::Marker && !self.styler.has_pseudo(pseudo))
+        {
+            return None;
+        }
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            viewport: [self.env.width, self.env.height],
+        };
+        let initial = ComputedStyle::initial(&self.env);
+        let resolved = self
+            .styler
+            .compute_pseudo(&lookup, id, pseudo, style, &initial, &self.env)?;
+        let mut resolved = resolved;
+        resolve_attributes(&mut resolved, element);
+        if pseudo != Pseudo::Marker {
+            return wants_box(&resolved).then_some(resolved);
+        }
+        let mut marker = marker_style(resolved, style, &initial);
+        if let Some(symbol) = marker.generated.symbol().map(str::to_owned) {
+            let ascent = self.layout.ascent(&marker, &*self.measurer);
+            size_symbol(&mut marker, &symbol, ascent);
+        }
+        let shown = match &marker.generated.content {
+            Content::Normal => marker.generated.list_style_type != ListStyle::None,
+            Content::None => false,
+            Content::Items(..) => true,
+        };
+        shown.then_some(marker)
+    }
+
+    pub(crate) fn generate(&mut self, id: NodeId, rem: f32) {
+        for pseudo in Pseudo::ALL {
+            let wanted = self.pseudo_style(id, pseudo, rem);
+            let existing = self.tree.pseudo(id, pseudo);
+            match (existing, wanted) {
+                (None, None) => {}
+                (Some(node), None) => {
+                    self.a11y.detach(&self.tree, node);
+                    self.tree.destroy(node);
+                    self.pseudo_changed(id);
+                }
+                (existing, Some(style)) => {
+                    let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
+                    self.styles.ensure(&self.tree, None);
+                    self.restyle.ensure(&self.tree, 0);
+                    let initial = texts(&style, &mut Counters::default());
+                    if is_ordered(pseudo, &style) {
+                        self.ordered.insert(id);
+                        self.numbering = true;
+                    }
+                    let is_changed = self.styles[node].as_ref() != Some(&style);
+                    if is_changed {
+                        if let Some(previous) = &self.styles[node]
+                            && !crate::layout::affects_layout(previous, &style)
+                        {
+                            self.changes.styles.push(node);
+                        } else {
+                            self.pseudo_changed(node);
+                        }
+                        self.styles[node] = Some(style);
+                    }
+                    let count = self.tree.children(node).count();
+                    if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
+                        self.set_pseudo_texts(node, initial);
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_ordered_node(&self, node: NodeId) -> bool {
+        let pseudo = self
+            .tree
+            .element(node)
+            .and_then(|element| Pseudo::of_tag(&element.tag));
+        match (pseudo, self.styles[node].as_ref()) {
+            (Some(pseudo), Some(style)) => is_ordered(pseudo, style),
+            _ => false,
+        }
+    }
+
+    fn attach_pseudo(&mut self, id: NodeId, pseudo: Pseudo) -> NodeId {
+        let node = self
+            .tree
+            .create_pseudo(Kind::Element(Element::new(pseudo.tag())));
+        let anchor = match pseudo {
+            Pseudo::Marker => self.tree.node(id).first_child,
+            Pseudo::Before => match self.tree.pseudo(id, Pseudo::Marker) {
+                Some(marker) => self.tree.node(marker).next,
+                None => self.tree.node(id).first_child,
+            },
+            Pseudo::After => None,
+        };
+        self.tree.insert(id, node, anchor);
+        self.pseudo_changed(node);
+        self.pseudo_changed(id);
+        node
+    }
+
+    fn pseudo_changed(&mut self, id: NodeId) {
+        self.layout.invalidate(&self.tree, id);
+        let originating = self.tree.originating(id);
+        if originating != id {
+            self.layout.invalidate(&self.tree, originating);
+        }
+        self.a11y.mark(&self.tree, id, true);
+    }
+
+    fn set_pseudo_texts(&mut self, node: NodeId, texts: Vec<String>) {
+        let mut children: Vec<NodeId> = self.tree.children(node).collect();
+        let mut is_changed = false;
+        while children.len() > texts.len() {
+            let child = children.pop().expect("child");
+            self.a11y.detach(&self.tree, child);
+            self.tree.destroy(child);
+            is_changed = true;
+        }
+        while children.len() < texts.len() {
+            let child = self.tree.create_pseudo(Kind::Text(String::new()));
+            self.tree.insert(node, child, None);
+            children.push(child);
+            is_changed = true;
+        }
+        for (child, text) in children.into_iter().zip(texts) {
+            let Some(entry) = self.tree.get_mut(child) else {
+                continue;
+            };
+            if matches!(&entry.kind, Kind::Text(current) if *current == text) {
+                continue;
+            }
+            entry.kind = Kind::Text(text);
+            is_changed = true;
+        }
+        if is_changed {
+            self.pseudo_changed(node);
+        }
+    }
+
+    pub(crate) fn number(&mut self) {
+        if !std::mem::take(&mut self.numbering) {
+            return;
+        }
+        self.ordered.retain(|&id| self.tree.is_attached(id));
+        if self.ordered.is_empty() {
+            return;
+        }
+        let mut counters = Counters::default();
+        let mut found: Vec<(NodeId, Vec<String>)> = Vec::new();
+        self.count(crate::tree::HTML, &mut counters, &mut found);
+        for (node, texts) in found {
+            self.set_pseudo_texts(node, texts);
+        }
+    }
+
+    fn count(
+        &self,
+        parent: NodeId,
+        counters: &mut Counters,
+        found: &mut Vec<(NodeId, Vec<String>)>,
+    ) {
+        let mut stack: Vec<(NodeId, bool)> = vec![(parent, false)];
+        let mut guard = 0usize;
+        while let Some((id, is_exit)) = stack.pop() {
+            guard += 1;
+            if guard > 1 << 26 {
+                break;
+            }
+            if is_exit {
+                counters.release(id);
+                continue;
+            }
+            let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
+                continue;
+            };
+            if style.display == Display::None {
+                continue;
+            }
+            if self.tree.element(id).is_none() {
+                continue;
+            }
+            let owner = self.tree.node(id).parent.unwrap_or(id);
+            self.apply_counters(id, style, owner, counters);
+            if is_pseudo(id) && self.is_ordered_node(id) {
+                found.push((id, texts(style, counters)));
+            }
+            stack.push((id, true));
+            let children: Vec<NodeId> = self.tree.children(id).collect();
+            for &child in children.iter().rev() {
+                if self.tree.element(child).is_some() {
+                    stack.push((child, false));
+                }
+            }
+        }
+    }
+
+    fn apply_counters(
+        &self,
+        id: NodeId,
+        style: &ComputedStyle,
+        owner: NodeId,
+        counters: &mut Counters,
+    ) {
+        let generated = &style.generated;
+        let element = self.tree.element(id).filter(|_| !is_pseudo(id));
+        let names =
+            |list: &[generated::Counter]| list.iter().any(|counter| &*counter.name == "list-item");
+        if let Some(element) = element
+            && matches!(element.tag.as_str(), "ol" | "ul" | "menu")
+            && !element.svg
+            && !names(&generated.counter_reset)
+        {
+            let name: Rc<str> = Rc::from("list-item");
+            let is_reversed = element.tag == "ol" && element.attr("reversed").is_some();
+            let start = integer(element, "start").filter(|_| element.tag == "ol");
+            let value = match (is_reversed, start) {
+                (true, Some(start)) => start.saturating_add(1),
+                (true, None) => self.reversed_start(id, &name),
+                (false, Some(start)) => start.saturating_sub(1),
+                (false, None) => 0,
+            };
+            counters.reset(&name, value, owner, is_reversed);
+        }
+        for counter in &generated.counter_reset {
+            let value = match counter.value {
+                Some(value) => value,
+                None => self.reversed_start(id, &counter.name),
+            };
+            counters.reset(&counter.name, value, owner, counter.reversed);
+        }
+        let explicit_list_item = generated
+            .counter_increment
+            .iter()
+            .any(|counter| &*counter.name == "list-item");
+        if generated.list_item && !is_pseudo(id) && !explicit_list_item {
+            let name: Rc<str> = Rc::from("list-item");
+            let instance = counters.innermost(&name, owner);
+            let step = if instance.reversed { -1 } else { 1 };
+            instance.value = instance.value.saturating_add(step);
+        }
+        for counter in &generated.counter_increment {
+            let instance = counters.innermost(&counter.name, owner);
+            instance.value = instance.value.saturating_add(counter.value.unwrap_or(1));
+        }
+        if let Some(value) = element
+            .filter(|element| element.tag == "li" && generated.list_item)
+            .and_then(|element| integer(element, "value"))
+            .filter(|_| !names(&generated.counter_set))
+        {
+            counters.innermost(&Rc::from("list-item"), owner).value = value;
+        }
+        for counter in &generated.counter_set {
+            counters.innermost(&counter.name, owner).value = counter.value.unwrap_or(0);
+        }
+    }
+
+    fn reversed_start(&self, id: NodeId, name: &str) -> i32 {
+        let mut count = 0i32;
+        let mut stack: Vec<NodeId> = self.tree.element_children(id).collect();
+        while let Some(child) = stack.pop() {
+            let Some(style) = self.styles.get(child).and_then(Option::as_ref) else {
+                continue;
+            };
+            if style.display == Display::None {
+                continue;
+            }
+            let generated = &style.generated;
+            if generated
+                .counter_reset
+                .iter()
+                .any(|counter| &*counter.name == name)
+                || (name == "list-item"
+                    && self.tree.element(child).is_some_and(|element| {
+                        matches!(element.tag.as_str(), "ol" | "ul" | "menu")
+                    }))
+            {
+                continue;
+            }
+            if name == "list-item" && generated.list_item {
+                count += 1;
+            }
+            stack.extend(self.tree.element_children(child));
+        }
+        count + 1
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Run {
+    Text,
+    Counter,
+    Quote,
+}
+
+fn run_of(item: &Item) -> Option<Run> {
+    match item {
+        Item::Text(_) | Item::Attr(_) => Some(Run::Text),
+        Item::Counter(..) | Item::Counters(..) => Some(Run::Counter),
+        Item::OpenQuote | Item::CloseQuote => Some(Run::Quote),
+        Item::NoOpenQuote | Item::NoCloseQuote | Item::Image => None,
+    }
+}
+
+pub(crate) fn runs(style: &ComputedStyle) -> Vec<Run> {
+    let Content::Items(items, _) = &style.generated.content else {
+        return vec![Run::Text];
+    };
+    let mut out = Vec::new();
+    for run in items.iter().filter_map(run_of) {
+        if run != Run::Text || out.last() != Some(&Run::Text) {
+            out.push(run);
+        }
+    }
+    out
+}
+
+fn texts(style: &ComputedStyle, counters: &mut Counters) -> Vec<String> {
+    let generated = &style.generated;
+    let Content::Items(items, _) = &generated.content else {
+        let text = match &generated.list_style_type {
+            ListStyle::Text(text) => text.to_string(),
+            kind => generated::marker_text(kind, counters.value("list-item")),
+        };
+        return vec![text];
+    };
+    let quotes = generated.quotes.clone();
+    let pair = |depth: usize| -> (Rc<str>, Rc<str>) {
+        match &quotes {
+            Some(pairs) => pairs
+                .get(depth.min(pairs.len().saturating_sub(1)))
+                .cloned()
+                .unwrap_or_else(|| (Rc::from(""), Rc::from(""))),
+            None => {
+                let (open, close) =
+                    generated::AUTO_QUOTES[depth.min(generated::AUTO_QUOTES.len() - 1)];
+                (Rc::from(open), Rc::from(close))
+            }
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut previous = None;
+    for item in items {
+        let run = run_of(item);
+        if run.is_some() && (run != Some(Run::Text) || previous != Some(Run::Text)) {
+            out.push(String::new());
+        }
+        if run.is_some() {
+            previous = run;
+        }
+        let Some(current) = out.last_mut() else {
+            match item {
+                Item::NoOpenQuote => counters.quotes += 1,
+                Item::NoCloseQuote => counters.quotes = counters.quotes.saturating_sub(1),
+                _ => {}
+            }
+            continue;
+        };
+        match item {
+            Item::Text(text) => current.push_str(text),
+            Item::Attr(_) | Item::Image => {}
+            Item::Counter(name, kind) => {
+                current.push_str(&generated::format(counters.value(name), kind));
+            }
+            Item::Counters(name, separator, kind) => {
+                let values = counters.values(name);
+                let values = if values.is_empty() { vec![0] } else { values };
+                let parts: Vec<String> = values
+                    .iter()
+                    .map(|&value| generated::format(value, kind))
+                    .collect();
+                current.push_str(&parts.join(separator));
+            }
+            Item::OpenQuote => {
+                current.push_str(&pair(counters.quotes).0);
+                counters.quotes += 1;
+            }
+            Item::CloseQuote => {
+                if counters.quotes > 0 {
+                    counters.quotes -= 1;
+                    current.push_str(&pair(counters.quotes).1);
+                }
+            }
+            Item::NoOpenQuote => counters.quotes += 1,
+            Item::NoCloseQuote => counters.quotes = counters.quotes.saturating_sub(1),
+        }
+    }
+    out
+}

@@ -15,12 +15,13 @@ use taffy::style::{
 
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
+use crate::generated::{self, Generated};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
 use crate::select::El;
 use crate::svg::{self, Svg};
-use crate::tree::NodeId;
+use crate::tree::{NodeId, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy)]
@@ -306,6 +307,7 @@ pub struct ComputedStyle {
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
     pub svg: Rc<Svg>,
+    pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: bool,
     pub vars: Rc<HashMap<String, String>>,
@@ -427,13 +429,14 @@ impl ComputedStyle {
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
             svg: Rc::new(Svg::default()),
+            generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: true,
             vars: Rc::new(HashMap::new()),
         }
     }
 
-    fn inheriting(parent: &Self, env: &Self) -> Self {
+    pub(crate) fn inheriting(parent: &Self, env: &Self) -> Self {
         Self {
             color: parent.color,
             font_size: parent.font_size,
@@ -462,6 +465,7 @@ impl ComputedStyle {
             dark: parent.dark,
             vars: parent.vars.clone(),
             svg: Svg::inherited(&parent.svg),
+            generated: Rc::new(Generated::inherited(&parent.generated)),
             ..env.clone()
         }
     }
@@ -673,7 +677,11 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
         "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
-        "list-style" => vec![("list-style-type".to_owned(), value.to_owned())],
+        "list-style" if keyword => generated::INHERITED[1..]
+            .iter()
+            .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
+            .collect(),
+        "list-style" => generated::expand(value).unwrap_or_default(),
         "text-decoration" => {
             if keyword {
                 return ["line", "style", "color"]
@@ -978,7 +986,7 @@ fn overflow(value: &str) -> Option<Overflow> {
 }
 
 impl ComputedStyle {
-    fn copy(&mut self, name: &str, from: &Self) {
+    pub(crate) fn copy(&mut self, name: &str, from: &Self) {
         if grid::is_longhand(name) {
             grid::copy(Rc::make_mut(&mut self.grid), name, &from.grid);
             return;
@@ -1016,7 +1024,12 @@ impl ComputedStyle {
             return;
         }
         match name {
-            "display" => self.display = from.display,
+            "display" => {
+                self.display = from.display;
+                if self.generated.list_item != from.generated.list_item {
+                    Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
+                }
+            }
             "position" => self.position = from.position,
             "width" => self.width = from.width,
             "height" => self.height = from.height,
@@ -1092,6 +1105,9 @@ impl ComputedStyle {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
+            _ if generated::is_longhand(name) => {
+                generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
+            }
             _ => {}
         }
     }
@@ -1113,6 +1129,9 @@ impl ComputedStyle {
         }
         if paint::is_longhand(name) {
             return paint::set(Rc::make_mut(&mut self.paint), name, value, units, self.dark);
+        }
+        if generated::is_longhand(name) {
+            return generated::set(Rc::make_mut(&mut self.generated), name, value);
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
@@ -1183,6 +1202,10 @@ impl ComputedStyle {
                     ["-webkit-box"] => Display::WebkitBox,
                     _ => return false,
                 };
+                let list_item = matches!(parts.as_slice(), ["list-item"]);
+                if self.generated.list_item != list_item {
+                    Rc::make_mut(&mut self.generated).list_item = list_item;
+                }
                 self.display = display;
                 true
             }
@@ -1483,7 +1506,6 @@ impl ComputedStyle {
                     .map(|l| self.letter_spacing = l.resolve(self.font_size))
                     .is_some(),
             },
-            "list-style-type" => value == "none",
             "direction" => {
                 self.rtl = match value {
                     "ltr" => false,
@@ -1739,6 +1761,15 @@ impl ComputedStyle {
             {
                 "flow-root".to_owned()
             }
+            "display" if self.generated.list_item && self.display == Display::Block => {
+                "list-item".to_owned()
+            }
+            "display" if self.generated.marker == Some(generated::Marker::Outside) => {
+                "inline-block".to_owned()
+            }
+            "display" if self.generated.marker == Some(generated::Marker::Inside) => {
+                "inline".to_owned()
+            }
             "display" => self.display.keyword().to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
@@ -1845,6 +1876,7 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
+            _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => return paint::css_value(&self.paint, name, self.color),
         })
     }
@@ -2223,6 +2255,7 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
+    pseudos: [bool; 3],
     font_generation: u32,
 }
 
@@ -2272,6 +2305,31 @@ fn dimension_value(value: &str) -> Option<String> {
     }
 }
 
+fn list_type(value: &str) -> Option<&'static str> {
+    Some(match value.trim() {
+        "1" => "decimal",
+        "a" => "lower-alpha",
+        "A" => "upper-alpha",
+        "i" => "lower-roman",
+        "I" => "upper-roman",
+        other => match other.to_ascii_lowercase().as_str() {
+            "disc" => "disc",
+            "circle" => "circle",
+            "square" => "square",
+            "none" => "none",
+            _ => return None,
+        },
+    })
+}
+
+fn list_hints(element: &crate::tree::Element, css: &mut String) {
+    if matches!(element.tag.as_str(), "ol" | "ul" | "li")
+        && let Some(kind) = element.attr("type").and_then(list_type)
+    {
+        css.push_str(&format!("list-style-type: {kind};"));
+    }
+}
+
 fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let Some(element) = tree.element(id) else {
         return Vec::new();
@@ -2285,6 +2343,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         }
     }
     if !element.svg {
+        list_hints(element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let nested = tree
@@ -2330,6 +2389,7 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::new(),
             active: Vec::new(),
+            pseudos: [false; 3],
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
@@ -2489,13 +2549,25 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
+        self.pseudos = [false; 3];
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if rule.media.iter().all(|query| media_matches(query, env)) {
                     self.active.push((e, r));
+                    for selector in &rule.selectors {
+                        if let Some(pseudo) =
+                            selector.pseudo_element().and_then(|pe| pe.generated())
+                        {
+                            self.pseudos[pseudo as usize] = true;
+                        }
+                    }
                 }
             }
         }
+    }
+
+    pub fn has_pseudo(&self, pseudo: Pseudo) -> bool {
+        self.pseudos[pseudo as usize]
     }
 
     fn rule(&self, e: usize, r: usize) -> &Rule {
@@ -2511,44 +2583,8 @@ impl Styler {
         env: &Env,
     ) -> (ComputedStyle, Vec<String>) {
         let tree = lookup.tree;
-        let rem = lookup.rem;
-        let element = El::new(tree, id);
-        let mut caches = SelectorCaches::default();
-        let mut context = MatchingContext::new(
-            MatchingMode::Normal,
-            None,
-            &mut caches,
-            QuirksMode::NoQuirks,
-            NeedsSelectorFlags::No,
-            MatchingForInvalidation::No,
-        );
         let mut matched: Vec<Matched> = Vec::new();
-        for &(e, r) in &self.active {
-            let rule = self.rule(e, r);
-            let mut best: Option<u32> = None;
-            for selector in &rule.selectors {
-                if matches_selector(selector, 0, None, element, &mut context) {
-                    best = best.max(Some(selector.specificity()));
-                }
-            }
-            if let Some(specificity) = best
-                && rule
-                    .containers
-                    .iter()
-                    .all(|queries| lookup.matches(id, queries))
-            {
-                let entry = &self.entries[e];
-                for (d, declaration) in rule.declarations.iter().enumerate() {
-                    matched.push(Matched {
-                        declaration,
-                        origin: entry.origin,
-                        rank: &entry.ranks[r],
-                        specificity,
-                        order: (e, r, d),
-                    });
-                }
-            }
-        }
+        self.collect(lookup, id, None, &mut matched);
         let hints = hints_of(tree, id);
         for (d, declaration) in hints.iter().enumerate() {
             matched.push(Matched {
@@ -2573,6 +2609,98 @@ impl Styler {
                 order: (usize::MAX, 0, d),
             });
         }
+        self.resolve(lookup, id, false, matched, parent, initial, env)
+    }
+
+    pub fn compute_pseudo(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: Pseudo,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<ComputedStyle> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, Some(pseudo), &mut matched);
+        if matched.is_empty() && pseudo != Pseudo::Marker {
+            return None;
+        }
+        let (style, _) = self.resolve(lookup, id, true, matched, parent, initial, env);
+        Some(style)
+    }
+
+    fn collect<'s>(
+        &'s self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: Option<Pseudo>,
+        matched: &mut Vec<Matched<'s>>,
+    ) {
+        let element = El::new(lookup.tree, id);
+        let wanted = pseudo.map(crate::select::PseudoElement::of);
+        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
+        let mut caches = SelectorCaches::default();
+        let mut context = MatchingContext::new(
+            if pseudo.is_some() {
+                MatchingMode::ForStatelessPseudoElement
+            } else {
+                MatchingMode::Normal
+            },
+            None,
+            &mut caches,
+            QuirksMode::NoQuirks,
+            NeedsSelectorFlags::No,
+            MatchingForInvalidation::No,
+        );
+        if pseudo.is_some() {
+            context.pseudo_element_matching_fn = Some(&is_wanted);
+        }
+        for &(e, r) in &self.active {
+            let rule = self.rule(e, r);
+            let mut best: Option<u32> = None;
+            for selector in &rule.selectors {
+                let target = selector.pseudo_element().copied();
+                if pseudo.is_some() != target.is_some() || (pseudo.is_some() && target != wanted) {
+                    continue;
+                }
+                if matches_selector(selector, 0, None, element, &mut context) {
+                    best = best.max(Some(selector.specificity()));
+                }
+            }
+            if let Some(specificity) = best
+                && rule
+                    .containers
+                    .iter()
+                    .all(|queries| lookup.matches(id, queries))
+            {
+                let entry = &self.entries[e];
+                for (d, declaration) in rule.declarations.iter().enumerate() {
+                    matched.push(Matched {
+                        declaration,
+                        origin: entry.origin,
+                        rank: &entry.ranks[r],
+                        specificity,
+                        order: (e, r, d),
+                    });
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        is_pseudo: bool,
+        mut matched: Vec<Matched>,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> (ComputedStyle, Vec<String>) {
+        let rem = lookup.rem;
+        let is_root = id == crate::tree::HTML && !is_pseudo;
         matched.sort_by(compare);
 
         let mut vars: HashMap<String, String> = parent
@@ -2677,7 +2805,10 @@ impl Styler {
             "inherit" => style.copy(name, parent),
             "initial" => style.copy(name, initial),
             "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name) || svg::INHERITED.contains(&name) {
+                if INHERITED.contains(&name)
+                    || svg::INHERITED.contains(&name)
+                    || generated::INHERITED.contains(&name)
+                {
                     style.copy(name, parent);
                 } else {
                     style.copy(name, initial);
@@ -2695,7 +2826,7 @@ impl Styler {
             apply(&mut style, "font-size", value, &units);
         }
         units.em = style.font_size;
-        if id == crate::tree::HTML {
+        if is_root {
             units.rem = style.font_size;
         }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color") {
@@ -2706,7 +2837,7 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
-        let blockifies = id == crate::tree::HTML
+        let blockifies = is_root
             || matches!(
                 parent.display,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid

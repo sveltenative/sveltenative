@@ -156,7 +156,7 @@ function chromiumLines(
   const node = chromium.nodes.get(id);
   if (node == null) return;
   const role = String(node.role?.value ?? "");
-  if (role === "InlineTextBox" || role === "ListMarker") return;
+  if (role === "InlineTextBox") return;
   let next = depth;
   if (isPrinted(node, role, chromium)) {
     const value = node.value?.value;

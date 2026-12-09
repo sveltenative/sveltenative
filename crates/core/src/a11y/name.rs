@@ -329,21 +329,35 @@ impl<'a> Names<'a> {
                 .and_then(|parent| self.core.style(parent))
                 .is_some_and(|style| !style.visible);
         if hidden {
-            String::new()
-        } else {
-            text.to_owned()
+            return String::new();
+        }
+        match super::generated(self.core, self.tree, id) {
+            super::Generated::Plain => text.to_owned(),
+            super::Generated::Alt(text) => text,
+            super::Generated::Hidden | super::Generated::Unnamed => String::new(),
         }
     }
 
     fn content(&self, walk: &mut Walk, id: NodeId, mode: Mode) -> String {
         let mut out = String::new();
         for child in self.tree.children(id) {
-            if child == mode.root && !mode.reference {
+            if child == mode.root && !mode.reference
+                || self
+                    .tree
+                    .element(child)
+                    .is_some_and(|element| element.tag == "::marker")
+            {
                 continue;
             }
             let text = self.alternative(walk, child, mode, None, &mut NameSource::None);
             let block = self.tree.element(child).is_some_and(|element| {
                 element.tag == "br"
+                    || self.core.style(child).is_some_and(|style| {
+                        matches!(
+                            style.generated.content,
+                            crate::generated::Content::Items(_, Some(_))
+                        )
+                    })
                     || self.core.style(child).is_some_and(|style| {
                         !style.display.is_inline_level()
                             && !matches!(style.display, Display::Contents | Display::None)

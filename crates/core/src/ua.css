@@ -37,7 +37,6 @@ dt,
 menu,
 ol,
 ul,
-li,
 fieldset,
 details,
 summary {
@@ -46,6 +45,57 @@ summary {
 
 dialog:not([open]) {
   display: none;
+}
+
+li {
+  display: list-item;
+}
+
+ul,
+menu,
+dir {
+  list-style-type: disc;
+}
+
+ol {
+  list-style-type: decimal;
+}
+
+ul ul,
+ol ul {
+  list-style-type: circle;
+}
+
+ol ol ul,
+ol ul ul,
+ul ol ul,
+ul ul ul {
+  list-style-type: square;
+}
+
+q::before {
+  content: open-quote;
+}
+
+q::after {
+  content: close-quote;
+}
+
+::marker {
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  text-transform: none;
+}
+
+details > summary:first-of-type {
+  display: list-item;
+  counter-increment: list-item 0;
+  list-style: disclosure-closed inside;
+}
+
+details[open] > summary:first-of-type {
+  list-style-type: disclosure-open;
 }
 
 table,

@@ -86,6 +86,14 @@ export const PROPERTIES = [
   "vector-effect",
   "stop-color",
   "stop-opacity",
+  "content",
+  "quotes",
+  "counter-reset",
+  "counter-increment",
+  "counter-set",
+  "list-style-type",
+  "list-style-position",
+  "list-style-image",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,
@@ -120,6 +128,21 @@ export type Measured = {
   inSvg: boolean;
   geometry: Geometry | null;
 };
+
+export const PSEUDOS = ["marker", "before", "after"] as const;
+
+export const PSEUDO_PROPERTIES = [
+  "display",
+  "content",
+  "color",
+  "background-color",
+  "font-size",
+  "font-weight",
+  "line-height",
+  "margin-left",
+  "margin-right",
+  "unicode-bidi",
+];
 
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
