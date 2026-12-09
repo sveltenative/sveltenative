@@ -757,7 +757,7 @@ struct Host {
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
-      if (item.text.empty()) continue;
+      if (item.text.empty() && node.control == 0) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
         family = javaString(e, reinterpret_cast<const uint8_t*>(item.family.data()), item.family.size());
