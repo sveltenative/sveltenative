@@ -22,8 +22,31 @@ struct TextStyle: Hashable {
   }
 }
 
+private struct WebKey: Hashable {
+  var face: ObjectIdentifier
+  var style: TextStyle
+}
+
 final class TextEngine {
+  var want: (WebFace) -> Void = { _ in }
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
+  private var webFonts: Dictionary<WebKey, CTFont> = [:]
+  private var faces: Dictionary<String, Array<WebFace>> = [:]
+
+  func show(_ list: Array<WebFace>) {
+    var previous: Dictionary<String, WebFace.State> = [:]
+    for face in faces.values.joined() { previous[face.identity] = face.state }
+    for face in list {
+      if let state = previous[face.identity] { face.state = state }
+    }
+    faces = Dictionary(grouping: list, by: \.family)
+    reset()
+  }
+
+  func reset() {
+    fonts = [:]
+    webFonts = [:]
+  }
 
   func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {
     let style = TextStyle(font)
@@ -47,6 +70,7 @@ final class TextEngine {
     let presented = textPresentation(text)
     let string = NSMutableAttributedString(
       string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
+    if !faces.isEmpty { fallBack(string, style: style) }
     if wordSpacing != 0 {
       let characters = string.string as NSString
       for index in 0..<characters.length {
@@ -80,36 +104,121 @@ final class TextEngine {
     var key = style
     key.letterSpacing = 0
     if let font = fonts[key] { return font }
-    let font = resolve(style)
+    let font = resolve(key)
     fonts[key] = font
     return font
   }
 
-  private func resolve(_ style: TextStyle) -> CTFont {
-    let weight = Self.weight(style.weight)
-    var descriptor: UIFontDescriptor?
-    for name in style.family.split(separator: ",") {
-      let family = name.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
-      switch family.lowercased() {
-      case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
-        descriptor = UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
-      case "serif", "ui-serif":
-        descriptor = UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
-      case "monospace", "ui-monospace":
-        descriptor = UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
-      case "ui-rounded":
-        descriptor = UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
-      default:
-        if !UIFont.fontNames(forFamilyName: family).isEmpty {
-          descriptor = UIFontDescriptor(fontAttributes: [
-            .family: family,
-            .traits: [UIFontDescriptor.TraitKey.weight: weight],
-          ])
+  private func families(_ style: TextStyle) -> Array<String> {
+    style.family.split(separator: ",").map {
+      $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'"))).lowercased()
+    }
+  }
+
+  private func segment(_ family: String, _ style: TextStyle) -> Array<WebFace>? {
+    guard let candidates = faces[family], !candidates.isEmpty else { return nil }
+    let usable = candidates.filter { !$0.isFailed }
+    let ranked = usable.map { ($0, $0.rank(weight: CGFloat(style.weight), italic: style.italic)) }
+    guard let best = ranked.min(by: { $0.1 < $1.1 })?.0 else { return [] }
+    return usable.filter { $0.weight == best.weight && $0.style == best.style }.reversed()
+  }
+
+  private func webFont(_ face: WebFace, _ style: TextStyle) -> CTFont? {
+    guard let descriptor = face.descriptor else {
+      want(face)
+      return nil
+    }
+    var key = style
+    key.letterSpacing = 0
+    let cacheKey = WebKey(face: ObjectIdentifier(face), style: key)
+    if let font = webFonts[cacheKey] { return font }
+    let weight = min(max(CGFloat(style.weight), face.weight.lowerBound), face.weight.upperBound)
+    let wght: UInt32 = 0x7767_6874
+    var varied = CTFontDescriptorCreateCopyWithVariation(descriptor, wght as CFNumber, weight)
+    let features = Self.features(style)
+    if !features.isEmpty {
+      varied = (varied as UIFontDescriptor).addingAttributes([.featureSettings: features]) as CTFontDescriptor
+    }
+    let font = CTFontCreateWithFontDescriptor(varied, style.size, nil)
+    webFonts[cacheKey] = font
+    return font
+  }
+
+  private func web(_ family: String, _ style: TextStyle, covering scalar: UInt32, text: String? = nil) -> CTFont? {
+    for face in segment(family, style) ?? [] where face.covers(scalar) {
+      guard let font = webFont(face, style) else { continue }
+      guard let text else { return font }
+      let units = Array(text.utf16)
+      var glyphs = Array(repeating: CGGlyph(0), count: units.count)
+      if CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count) { return font }
+    }
+    return nil
+  }
+
+  private func fallBack(_ string: NSMutableAttributedString, style: TextStyle) {
+    let names = families(style)
+    guard names.contains(where: { faces[$0] != nil }) else { return }
+    let primary = font(for: style)
+    var installed: Dictionary<String, CTFont?> = [:]
+    let text = string.string as NSString
+    text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) {
+      cluster, range, _, _ in
+      guard let cluster, let scalar = cluster.unicodeScalars.first?.value else { return }
+      var chosen: CTFont?
+      for name in names {
+        if self.faces[name] != nil {
+          if let font = self.web(name, style, covering: scalar, text: cluster) {
+            chosen = font
+            break
+          }
+        } else {
+          let found =
+            installed[name]
+            ?? self.system(name, style).map { UIFont(descriptor: $0, size: style.size) as CTFont }
+          installed[name] = found
+          if let found {
+            chosen = found
+            break
+          }
         }
       }
+      let font = chosen ?? UIFont.systemFont(ofSize: style.size, weight: Self.weight(style.weight)) as CTFont
+      if font != primary { string.addAttribute(.font, value: font, range: range) }
+    }
+  }
+
+  private func system(_ family: String, _ style: TextStyle) -> UIFontDescriptor? {
+    let weight = Self.weight(style.weight)
+    switch family {
+    case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
+      return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
+    case "serif", "ui-serif":
+      return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
+    case "monospace", "ui-monospace":
+      return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
+    case "ui-rounded":
+      return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.rounded)
+    default:
+      let installed = UIFont.familyNames.first { $0.lowercased() == family }
+      guard let installed else { return nil }
+      return UIFontDescriptor(fontAttributes: [
+        .family: installed,
+        .traits: [UIFontDescriptor.TraitKey.weight: weight],
+      ])
+    }
+  }
+
+  private func resolve(_ style: TextStyle) -> CTFont {
+    var descriptor: UIFontDescriptor?
+    for family in families(style) {
+      if faces[family] != nil {
+        if let font = web(family, style, covering: 0x20) { return font }
+        continue
+      }
+      descriptor = system(family, style)
       if descriptor != nil { break }
     }
-    var resolved = descriptor ?? UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
+    var resolved = descriptor ?? UIFont.systemFont(ofSize: style.size, weight: Self.weight(style.weight)).fontDescriptor
     if style.italic, let italic = resolved.withSymbolicTraits(resolved.symbolicTraits.union(.traitItalic)) {
       resolved = italic
     }

@@ -8,6 +8,7 @@ final class Entry {
   var children: Array<UInt32> = []
   var view: NodeView?
   var stamp = 0
+  var effects = Effects.none
 
   init(_ node: Node) {
     self.node = node
@@ -26,6 +27,7 @@ final class Renderer {
   private var pools: Dictionary<ViewKind, Array<NodeView>> = [:]
   private var regions: Dictionary<UInt32, CGRect> = [:]
   private var origins: Dictionary<UInt32, CGPoint> = [:]
+  private var filters: Dictionary<UInt32, ColorFilter> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
@@ -96,6 +98,7 @@ final class Renderer {
     }
 
     var changed: Array<UInt32> = []
+    var refiltered: Array<UInt32> = []
     changed.reserveCapacity(changes.count)
     var needsCull = false
     var canvas = false
@@ -113,15 +116,20 @@ final class Renderer {
         } else if old.index != node.index {
           dirty.insert(node.parent)
         }
-        if entry.view != nil, old.frame != node.frame, !entry.children.isEmpty { needsCull = true }
+        if entry.view != nil, old.frame != node.frame || old.transform != node.transform, !entry.children.isEmpty {
+          needsCull = true
+        }
+        if old.paintOrder != node.paintOrder { dirty.insert(node.parent) }
         entry.node = node
         if old.image != node.image { source(entry) }
+        if refresh(entry) { refiltered.append(node.id) }
       } else {
         let entry = Entry(node)
         entries[node.id] = entry
         entries[node.parent]?.children.append(node.id)
         dirty.insert(node.parent)
         if !node.image.isEmpty { source(entry) }
+        _ = refresh(entry)
       }
       changed.append(node.id)
     }
@@ -129,8 +137,8 @@ final class Renderer {
     for id in dirty {
       guard let entry = entries[id] else { continue }
       entry.children = entry.children.compactMap { child in
-        entries[child].flatMap { $0.node.parent == id ? ($0.node.index, child) : nil }
-      }.sorted { $0.0 < $1.0 }.map(\.1)
+        entries[child].flatMap { $0.node.parent == id ? ($0.node.paintOrder, $0.node.index, child) : nil }
+      }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
     }
 
     for id in changed {
@@ -141,6 +149,10 @@ final class Renderer {
       if !entry.node.text.isEmpty, entry.node.tag != "button", let button = button(of: entry) {
         labels.insert(button)
       }
+    }
+    for id in refiltered {
+      guard let entry = entries[id] else { continue }
+      for child in entry.children { if let child = entries[child] { reconfigure(child) } }
     }
     if needsCull, let entry = entries[top] { cull(entry) }
     for id in dirty { reorder(id) }
@@ -219,11 +231,35 @@ final class Renderer {
     ]
   }
 
+  private func refresh(_ entry: Entry) -> Bool {
+    let node = entry.node
+    guard node.effectsKey != entry.effects.key else { return false }
+    let old = entry.effects.filter.matrices
+    entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
+    return old != entry.effects.filter.matrices
+  }
+
+  private func reconfigure(_ entry: Entry) {
+    if let view = entry.view { configure(entry, view) }
+    for id in entry.children {
+      if let child = entries[id] { reconfigure(child) }
+    }
+  }
+
+  private func filter(_ id: UInt32) -> ColorFilter {
+    if let found = filters[id] { return found }
+    guard let entry = entries[id] else { return .none }
+    let found = entry.effects.filter.then(filter(entry.node.parent))
+    filters[id] = found
+    return found
+  }
+
   private func begin() {
     isBusy = true
     stamp += 1
     regions.removeAll(keepingCapacity: true)
     origins.removeAll(keepingCapacity: true)
+    filters.removeAll(keepingCapacity: true)
     scale = root.traitCollection.displayScale
     tint = (
       owner.tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor,
@@ -246,7 +282,7 @@ final class Renderer {
     if let view = entry.view {
       if !shows {
         unrealize(entry)
-      } else if view.kind != entry.node.kind {
+      } else if view.kind != entry.node.kind || (view.clipper != nil) != entry.node.wantsClipper {
         unrealize(entry)
         realize(entry)
       } else {
@@ -261,7 +297,8 @@ final class Renderer {
     let node = entry.node
     if node.parent == noNode || node.kind == .scroller || pinned.contains(node.id) { return true }
     let region = region(node.parent)
-    let frame = node.frame
+    let reach = entry.effects.shadows.map(\.reach).max() ?? 0
+    let frame = node.paintedFrame.insetBy(dx: -reach - node.outlineWidth, dy: -reach - node.outlineWidth)
     return frame.minX <= region.maxX && frame.maxX >= region.minX && frame.minY <= region.maxY
       && frame.maxY >= region.minY
   }
@@ -273,6 +310,8 @@ final class Renderer {
     let found: CGRect =
       if node.parent == noNode {
         visible(root, inset: .zero, axes: node.scroll).offsetBy(dx: -node.frame.minX, dy: -node.frame.minY)
+      } else if !node.transform.isIdentity {
+        .infinite
       } else if let view = entry.view, let scroller = view.scroller {
         visible(scroller, inset: view.inset, axes: node.scroll)
       } else {
@@ -359,11 +398,17 @@ final class Renderer {
         attribute: { owner.attribute(node.id, $0) })
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
-    view.update(node, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value, owner: owner)
+    let filter = filter(node.id)
+    var effects = entry.effects
+    effects.filter = filter
+    if let drop = effects.dropShadow { effects.dropShadow?.color = self.filter(node.parent).apply(drop.color) }
+    view.update(
+      node.filtered(filter), effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field,
+      value: value, owner: owner)
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale) { owner.svg(node.id) }
-    if node.parent == noNode { root.update(content: node.contentSize, axes: node.scroll) }
+    if node.parent == noNode { root.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll) }
   }
 
   private func snap(_ value: CGFloat) -> CGFloat {
@@ -380,6 +425,15 @@ final class Renderer {
   }
 
   private func insert(_ entry: Entry, _ view: NodeView) {
+    attach(entry, view)
+    if let parent = entries[entry.node.parent], let container = parent.view,
+      entry.node.paintOrder < 0 || container.isLowered
+    {
+      restack(parent, container)
+    }
+  }
+
+  private func attach(_ entry: Entry, _ view: NodeView) {
     let parent = entries[entry.node.parent]
     let container = parent?.view?.contentView ?? root.content
     guard let siblings = parent?.children else {
@@ -408,11 +462,18 @@ final class Renderer {
   }
 
   private func reorder(_ id: UInt32) {
-    guard let parent = entries[id], let container = parent.view?.contentView else { return }
+    guard let parent = entries[id], let view = parent.view else { return }
+    let container = view.contentView
     let ordered = parent.children.compactMap { entries[$0]?.view }
     let current = container.subviews.filter { $0 is NodeView }
-    guard !ordered.elementsEqual(current, by: ===) else { return }
-    for view in ordered { container.bringSubviewToFront(view) }
+    if !ordered.elementsEqual(current, by: ===) {
+      for child in ordered { container.bringSubviewToFront(child) }
+    }
+    restack(parent, view)
+  }
+
+  private func restack(_ entry: Entry, _ view: NodeView) {
+    if view.restack() { configure(entry, view) }
   }
 
   private func accessibility(_ entry: Entry, _ view: NodeView) {
