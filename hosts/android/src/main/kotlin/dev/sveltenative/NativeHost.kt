@@ -63,6 +63,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
+  fun keyboard(inset: Float) { if (handle != 0L) nativeKeyboard(handle, inset) }
+
   fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
@@ -215,6 +217,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
+
+  private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)
   private external fun nativeShot(handle: Long, png: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)

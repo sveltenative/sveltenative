@@ -117,3 +117,13 @@ it("opens a context menu inside the filters sheet", () => {
   app.settle();
   expect(app.surfaces().map((surface) => surface.name)).toContain("sheet");
 });
+
+it("keeps the page usable behind the non-modal mini player sheet", () => {
+  const app = open();
+  app.click(byClass(app, "player-trigger"));
+  expect(app.surfaces().map((surface) => surface.name)).toContain("sheet");
+  app.click(byClass(app, "dialog-trigger"));
+  expect(app.surfaces().map((surface) => surface.name)).toEqual(
+    expect.arrayContaining(["sheet", "dialog"]),
+  );
+});

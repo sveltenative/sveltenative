@@ -8,6 +8,7 @@ import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -23,6 +24,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.view.inspector.WindowInspector
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
@@ -174,11 +176,38 @@ class SvelteNativeView @JvmOverloads constructor(
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val origin = IntArray(2).also(::getLocationInWindow)
         val area = Rect(origin[0], origin[1], origin[0] + width, origin[1] + height)
-        PixelCopy.request(window, area, bitmap, { result ->
-          if (result != PixelCopy.SUCCESS) draw(Canvas(bitmap))
+        val finish = { copied: Boolean ->
+          if (!copied) draw(Canvas(bitmap))
+          composite(bitmap)
           done(encode(bitmap))
-        }, handler)
+        }
+        try {
+          PixelCopy.request(window, area, bitmap, { result -> finish(result == PixelCopy.SUCCESS) }, handler)
+        } catch (_: IllegalArgumentException) {
+          finish(false)
+        }
       }
+    }
+  }
+
+  private fun composite(bitmap: Bitmap) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val canvas = Canvas(bitmap)
+    val origin = IntArray(2).also(::getLocationOnScreen)
+    val at = IntArray(2)
+    val scrim = Paint()
+    for (view in WindowInspector.getGlobalWindowViews()) {
+      if (view === rootView || !view.isAttachedToWindow || view.visibility != VISIBLE || view.width == 0) continue
+      val params = view.layoutParams as? WindowManager.LayoutParams
+      if (params != null && params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+        scrim.color = Color.argb((params.dimAmount * 255).roundToInt(), 0, 0, 0)
+        canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), scrim)
+      }
+      view.getLocationOnScreen(at)
+      canvas.save()
+      canvas.translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat())
+      view.draw(canvas)
+      canvas.restore()
     }
   }
 
@@ -602,6 +631,7 @@ class SvelteNativeView @JvmOverloads constructor(
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime == keyboardInset) return
     keyboardInset = ime
+    host.keyboard(ime / density)
     viewport.setPadding(0, 0, 0, ime)
     if (ime > 0) post(::revealFocused)
   }

@@ -26,6 +26,7 @@ struct Node {
   var background: SnColor
   var borderWidths: Array<CGFloat>
   var borderColors: Array<SnColor>
+  var borderStyles: Array<UInt8>
   var radii: Array<CGFloat>
   var padding: Array<CGFloat>
   var text: String
@@ -77,6 +78,8 @@ struct Node {
     borderWidths = [widths.0, widths.1, widths.2, widths.3].map { CGFloat($0) }
     let colors = node.border_color
     borderColors = [colors.0, colors.1, colors.2, colors.3]
+    let styles = node.border_style
+    borderStyles = [styles.0, styles.1, styles.2, styles.3]
     let radii = node.border_radius
     self.radii = [radii.0, radii.1, radii.2, radii.3].map { CGFloat($0) }
     let padding = node.padding
@@ -167,6 +170,7 @@ struct Decoration {
   var background: CGColor?
   var widths: Array<CGFloat>
   var colors: Array<CGColor?>
+  var styles: Array<UInt8> = [0, 0, 0, 0]
   var radii: Array<CGFloat>
   var padding: Array<CGFloat> = [0, 0, 0, 0]
   var backgrounds: Array<Background> = []
@@ -314,11 +318,13 @@ final class NodeView: UIView {
     let size = frame.size
     var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
     var borderColors = node.borderColors
+    var borderStyles = node.borderStyles
     var cornerRadii = node.radii
     if node.visible, node.appearance, node.isTextControl {
       let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
       widths = Array(repeating: 1 / scale, count: 4)
       borderColors = Array(repeating: line, count: 4)
+      borderStyles = [0, 0, 0, 0]
       cornerRadii = Array(repeating: 5, count: 4)
     }
     let background = node.visible ? node.background.cgColor : nil
@@ -328,7 +334,7 @@ final class NodeView: UIView {
     let insetShadows = node.visible ? effects.inset : []
     let uniform =
       Set(widths).count == 1 && Set(radii).count == 1
-      && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1)
+      && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
       && backgrounds.isEmpty && insetShadows.isEmpty
     let target = face ?? (layer as! NodeLayer)
     if let face {
@@ -350,7 +356,7 @@ final class NodeView: UIView {
       target.cornerRadius = 0
       target.borderWidth = 0
       target.decoration = Decoration(
-        size: size, background: background, widths: widths, colors: colors, radii: radii,
+        size: size, background: background, widths: widths, colors: colors, styles: borderStyles, radii: radii,
         padding: node.padding, backgrounds: backgrounds, inset: insetShadows)
     }
     target.cornerCurve = .circular
@@ -630,8 +636,33 @@ final class NodeLayer: CALayer {
       context.addLines(between: [a, b, innerB, innerA])
       context.closePath()
       context.clip()
-      context.setFillColor(color)
-      context.fill(rect)
+      let width = w[side]
+      switch decoration.styles[side] {
+      case 1, 2:
+        let (middle, middleRadii) = box(w.map { $0 / 2 })
+        context.addPath(roundedPath(middle, radii: middleRadii))
+        context.setStrokeColor(color)
+        context.setLineWidth(width)
+        if decoration.styles[side] == 2 {
+          context.setLineCap(.round)
+          context.setLineDash(phase: 0, lengths: [0, width * 2])
+        } else {
+          context.setLineDash(phase: 0, lengths: [width * 3, width * 3])
+        }
+        context.strokePath()
+      case 3:
+        let (outerThird, outerRadii) = box(w.map { $0 / 3 })
+        let (innerThird, innerThirdRadii) = box(w.map { $0 * 2 / 3 })
+        context.addPath(outer)
+        context.addPath(roundedPath(outerThird, radii: outerRadii))
+        context.addPath(roundedPath(innerThird, radii: innerThirdRadii))
+        context.addPath(roundedPath(inner, radii: innerRadii))
+        context.setFillColor(color)
+        context.fillPath(using: .evenOdd)
+      default:
+        context.setFillColor(color)
+        context.fill(rect)
+      }
       context.restoreGState()
     }
   }

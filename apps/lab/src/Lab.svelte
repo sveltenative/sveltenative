@@ -20,6 +20,7 @@
   let size = $state("medium");
   let last = $state("Nothing yet");
   let city = $state("");
+  let expanded = $state(false);
   let country = $state("");
   let query = $state("");
   const cities = ["Amsterdam", "Athens", "Berlin", "Lisbon", "Madrid", "Paris"];
@@ -171,6 +172,21 @@
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer.Root>
+    <Drawer.Root modal={false}>
+      <Drawer.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="player-trigger self-start" {...props}
+            >Mini player</Button
+          >
+        {/snippet}
+      </Drawer.Trigger>
+      <Drawer.Content>
+        <Drawer.Header>
+          <Drawer.Title>Now playing</Drawer.Title>
+          <Drawer.Description>The page behind stays usable.</Drawer.Description>
+        </Drawer.Header>
+      </Drawer.Content>
+    </Drawer.Root>
   </section>
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
@@ -263,6 +279,11 @@
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Popovers</h2>
+    {#if expanded}
+      <p class="rounded-md bg-muted p-4 text-sm">
+        Photos use 1.8 GB and documents use 0.6 GB.
+      </p>
+    {/if}
     <div class="flex flex-wrap gap-2">
       <Popover.Root>
         <Popover.Trigger>
@@ -277,6 +298,12 @@
           <p class="text-sm text-muted-foreground">
             You are using 2.4 GB of 15 GB.
           </p>
+          <Button
+            variant="outline"
+            class="popover-grow"
+            onclick={() => (expanded = !expanded)}
+            >{expanded ? "Hide breakdown" : "Show breakdown"}</Button
+          >
           <Popover.Close>
             {#snippet child({ props })}
               <Button variant="outline" class="popover-close" {...props}

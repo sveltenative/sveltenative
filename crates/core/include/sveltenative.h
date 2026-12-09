@@ -68,6 +68,7 @@ typedef struct {
   float border_width[4];
   SnColor border_color[4];
   float border_radius[4];
+  uint8_t border_style[4];
   float padding[4];
   SnStr text;
   float baseline;

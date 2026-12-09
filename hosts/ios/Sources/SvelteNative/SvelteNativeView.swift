@@ -419,6 +419,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       if frame.intersects(bounds) { overlap = max(0, bounds.maxY - frame.minY) }
     }
     guard overlap != keyboardInset else { return }
+    engine?.keyboard(Double(overlap))
     let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
     let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
     UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
@@ -484,6 +485,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let offset = scroller.contentOffset
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
+    overlays.follow()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
     reported[scroller.nodeID] = position
