@@ -1,5 +1,6 @@
 import type { NativeApi } from "@sveltenative/core/vite";
 import remapping from "@jridgewell/remapping";
+import { RELEASE_DRIVER } from "@sveltenative/core/vite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -96,6 +97,7 @@ export function devShell(root: string, stamp: string): Shell {
 }
 
 export async function bundleApp(root: string, hasDriver = false): Promise<App> {
+  Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   const builder = await createBuilder({ root, mode: "production" });
   const plugin = builder.config.plugins.find((item) => item.name === PLUGIN);
   const native = builder.environments.native;
@@ -104,7 +106,6 @@ export async function bundleApp(root: string, hasDriver = false): Promise<App> {
     throw new Error(
       "the Vite config has no Svelte Native plugin; add `sveltenative()` or `sveltekitNative()`",
     );
-  api.release.driver = hasDriver;
   await builder.buildApp();
   const options = api.app;
   const bundle = path.resolve(root, native.config.build.outDir);
