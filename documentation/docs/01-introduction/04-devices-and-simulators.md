@@ -29,7 +29,7 @@ Use `xcrun simctl list devices` to list the simulators you have, and open Xcode'
 
 ## Android emulators
 
-Start one first (from Android Studio's Device Manager, or with `emulator -avd <name>`), because `--android` launches the dev app on the running emulator. If more than one is running, pick one by its serial from `adb devices`:
+Start one first (from Android Studio's Device Manager, or with `emulator -avd <name>`), because `--android` launches the dev app on the running emulator. If more than one is running, pick one by its serial from `adb devices` (which lists serials only, not AVD names) or by its AVD name:
 
 ```sh
 pnpm sveltenative dev --android --device emulator-5556

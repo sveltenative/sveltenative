@@ -14,10 +14,12 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import type { Emulator } from "./devices.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
 import { build, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
+import { only, pickEmulator } from "./devices.ts";
 import { host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { rebuildCommand, sourceStamp } from "./stamp.ts";
@@ -65,20 +67,6 @@ function server(port: string | undefined): { root: string; url: string } {
   return { root, url };
 }
 
-function only<T>(
-  found: Array<T>,
-  kind: string,
-  describe: (item: T) => string,
-): T {
-  const [first] = found;
-  if (first != null && found.length === 1) return first;
-  throw new Error(
-    found.length === 0
-      ? `no ${kind} is running`
-      : `${found.length} ${kind}s are running (${found.map((item) => describe(item)).join(", ")}); pick one with --device`,
-  );
-}
-
 async function simulator(device: string | undefined): Promise<string> {
   const { stdout } = await run("xcrun", ["simctl", "list", "devices", "-j"]);
   const all = Object.values(
@@ -107,7 +95,7 @@ async function simulator(device: string | undefined): Promise<string> {
   return match.udid;
 }
 
-async function emulator(device: string | undefined): Promise<string> {
+async function emulator(device: string | undefined): Promise<Emulator> {
   const { stdout } = await run("adb", ["devices"]);
   const serials = stdout
     .split("\n")
@@ -115,11 +103,13 @@ async function emulator(device: string | undefined): Promise<string> {
     .map((line) => line.split("\t"))
     .filter(([, state]) => state?.trim() === "device")
     .map(([serial = ""]) => serial);
-  return only(
-    serials.filter((serial) => device == null || serial === device),
-    "emulator",
-    (serial) => serial,
-  );
+  const running: Array<Emulator> = [];
+  for (const serial of serials) {
+    const names = await output("adb", ["-s", serial, "emu", "avd", "name"]);
+    const [avd = ""] = names.split(/\r?\n/, 1);
+    running.push({ serial, avd });
+  }
+  return pickEmulator(running, device);
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -223,12 +213,10 @@ async function launchIos(url: string, device?: string): Promise<void> {
 
 async function launchAndroid(url: string, device?: string): Promise<void> {
   const { port } = new URL(url);
-  const serial = await emulator(device);
-  const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
-  const [avd] = avds.split(/\r?\n/, 1);
+  const { serial, avd } = await emulator(device);
   await ensureDevApp(
     "android",
-    avd == null || avd === "" ? serial : avd,
+    avd === "" ? serial : avd,
     await androidStamp(serial),
     async (app) => run("adb", ["-s", serial, "install", "-r", app]),
   );

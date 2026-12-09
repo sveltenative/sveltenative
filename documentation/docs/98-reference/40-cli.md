@@ -24,7 +24,7 @@ Options:
 - `--web`: Connects a headless Chromium page.
 - `--ios`: Launches the dev app on an iOS simulator.
 - `--android`: Launches the dev app on an Android emulator.
-- `--device <name>`: Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running.
+- `--device <name>`: Picks the simulator (by name or UDID) or emulator (by AVD name or serial) to launch when more than one is running.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
 ## sveltenative devices

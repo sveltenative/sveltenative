@@ -44,7 +44,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   device: {
     value: "<name>",
     summary:
-      "Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running.",
+      "Picks the simulator (by name or UDID) or emulator (by AVD name or serial) to launch when more than one is running.",
   },
   on: {
     value: "<device>",
