@@ -511,6 +511,7 @@ pub struct SnCore {
     svg_commands: Vec<SnSvgCommand>,
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
+    svg_image: crate::vector::DisplayList,
     frames: Frames,
     value: String,
     ids: Vec<u32>,
@@ -799,6 +800,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         svg_commands: Vec::new(),
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
+        svg_image: crate::vector::DisplayList::default(),
         frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
@@ -1575,7 +1577,6 @@ fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPai
 /// matches the node's `svg` field, and is 0 when the node draws no SVG.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
-    use crate::vector::{Command, span};
     let SnCore {
         core,
         svg_commands,
@@ -1583,12 +1584,48 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         svg_stops,
         ..
     } = unsafe { &mut *core };
+    core.update();
+    let key = core.drawing_key(id);
+    export_svg(core.drawing(id), key, svg_commands, svg_clips, svg_stops)
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Draws the `svg`
+/// element `id` into a `width` by `height` box, whether or not it is rendered, so that a host
+/// can turn it into an image. `count` is 0 when `id` is not an `svg` element.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg_image(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    height: f32,
+) -> SnSvg {
+    let SnCore {
+        core,
+        svg_commands,
+        svg_clips,
+        svg_stops,
+        svg_image,
+        ..
+    } = unsafe { &mut *core };
+    let list = core.svg_image(id, [width, height]);
+    let key = u64::from(list.is_some());
+    *svg_image = list.unwrap_or_default();
+    export_svg(Some(svg_image), key, svg_commands, svg_clips, svg_stops)
+}
+
+fn export_svg(
+    list: Option<&crate::vector::DisplayList>,
+    key: u64,
+    svg_commands: &mut Vec<SnSvgCommand>,
+    svg_clips: &mut Vec<SnSvgPath>,
+    svg_stops: &mut Vec<SnStop>,
+) -> SnSvg {
+    use crate::vector::{Command, span};
     svg_commands.clear();
     svg_clips.clear();
     svg_stops.clear();
-    core.update();
-    let key = core.drawing_key(id);
-    let Some(list) = core.drawing(id) else {
+    let Some(list) = list else {
         return SnSvg {
             commands: svg_commands.as_ptr(),
             count: 0,

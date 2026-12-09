@@ -325,6 +325,8 @@ SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
 
+SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
+
 SnBytes sn_core_a11y_tree(SnCore *core);
 
 SnBytes sn_core_a11y_changes(SnCore *core);

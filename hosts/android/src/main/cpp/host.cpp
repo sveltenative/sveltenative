@@ -1837,6 +1837,15 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv*
   return out;
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                            jfloat width, jfloat height) {
+  std::vector<float> values =
+      encodeSvg(sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
   std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));

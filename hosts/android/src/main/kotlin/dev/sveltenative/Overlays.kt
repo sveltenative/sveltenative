@@ -3,10 +3,15 @@ package dev.sveltenative
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
@@ -748,6 +753,7 @@ internal class Overlays(private val root: SvelteNativeView) {
       nextGroup = 1
       menu.menu.setGroupDividerEnabled(true)
       fill(menu.menu, entries)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) menu.setForceShowIcon(true)
       menu.setOnMenuItemClickListener { item ->
         val id = ids[item.itemId]
         if (id == null || item.hasSubMenu()) return@setOnMenuItemClickListener false
@@ -824,9 +830,23 @@ internal class Overlays(private val root: SvelteNativeView) {
           }
         }
       item.isEnabled = !entry.optBoolean("disabled")
+      icon(entry)?.let { item.icon = it }
       text(entry, "shortcut")?.let { shortcut(item, it) }
       val checked = entry.optBoolean("checked")
       if (kind == "checkbox" || (kind == "radio" && checked)) item.isChecked = checked
+    }
+
+    private fun icon(entry: JSONObject): Drawable? {
+      if (!entry.has("icon")) return null
+      val size = px(ICON_SIZE)
+      val drawing = SvgDrawing(root.svgImage(entry.optInt("icon"), size.toFloat(), size.toFloat()))
+      if (drawing.isEmpty) return null
+      val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+      drawing.draw(Canvas(bitmap))
+      val tint = theme().obtainStyledAttributes(intArrayOf(android.R.attr.textColorSecondary))
+      val color = tint.getColorStateList(0)
+      tint.recycle()
+      return BitmapDrawable(root.resources, bitmap).apply { setTintList(color) }
     }
 
     private fun shortcut(item: MenuItem, text: String) {
@@ -900,6 +920,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     val KINDS = setOf("sheet", "dialog", "alert", "popover", "menu")
     const val NO_LIMIT = -1
     const val MAX_SHEET_WIDTH = 640f
+    const val ICON_SIZE = 24f
     val SHORTCUT_TOKENS = Regex("[⌘⇧⌥⌃]|[A-Za-z0-9]+|\\S")
     const val MAX_CARD_WIDTH = 560f
     const val CARD_MARGIN = 24f

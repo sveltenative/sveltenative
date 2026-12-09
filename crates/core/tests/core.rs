@@ -765,3 +765,30 @@ fn mixed_percentage_and_length_sizes() {
     assert_eq!(core.frame(wide), frame(-8.0, 0.0, 216.0, 10.0));
     assert_eq!(core.frame(shifted), frame(92.0, 0.0, 20.0, 10.0));
 }
+
+#[test]
+fn hidden_svg_draws_as_an_image_at_the_requested_size() {
+    let mut b = Builder::new();
+    let menu = b.element(BODY, "div", &[("hidden", "")]);
+    let svg = b.element(
+        menu,
+        "svg",
+        &[
+            ("viewBox", "0 0 24 24"),
+            ("fill", "none"),
+            ("stroke", "currentColor"),
+        ],
+    );
+    b.element(svg, "path", &[("d", "M0 0L24 24")]);
+    let text = b.element(menu, "span", &[]);
+    let mut core = b.core();
+    core.update();
+    assert_eq!(core.drawing_key(svg), 0);
+    let list = core.svg_image(svg, [48.0, 48.0]).expect("an svg");
+    let [sveltenative_core::vector::Command::Stroke { shape, .. }] = list.commands.as_slice()
+    else {
+        panic!("one stroke: {:?}", list.commands);
+    };
+    assert_eq!(shape.transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+    assert!(core.svg_image(text, [48.0, 48.0]).is_none());
+}
