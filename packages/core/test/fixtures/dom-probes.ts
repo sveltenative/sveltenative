@@ -1,4 +1,26 @@
 export const probes: Record<string, () => unknown> = {
+  shadowedCurrentTarget() {
+    const log: Array<string> = [];
+    const outer = document.createElement("div");
+    const inner = document.createElement("span");
+    outer.append(inner);
+    document.body.append(outer);
+    inner.addEventListener("poke", (event) => {
+      Object.defineProperty(event, "currentTarget", {
+        configurable: true,
+        get: () => outer,
+      });
+    });
+    outer.addEventListener("poke", (event) => {
+      log.push(event.currentTarget === outer ? "outer" : "other");
+    });
+    const event = new Event("poke", { bubbles: true });
+    inner.dispatchEvent(event);
+    Reflect.deleteProperty(event, "currentTarget");
+    log.push(String(event.currentTarget));
+    outer.remove();
+    return log;
+  },
   events() {
     const log: Array<string> = [];
     const outer = document.createElement("div");
