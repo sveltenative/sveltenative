@@ -133,7 +133,11 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
-- Element nodes have no `cloneNode`, and `FormData` leaves out file inputs.
+- On native, `FormData` leaves out file inputs.
+- On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
+- Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
+- The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
+- SvelteKit's router handling of GET forms is untested on native.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
 - Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
