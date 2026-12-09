@@ -394,3 +394,84 @@ fn incremental_updates_match_a_full_rebuild() {
     }
     assert!(actual.node(target).is_some());
 }
+
+#[test]
+fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
+    let mut ops = Ops::new();
+    let main = ops.element(BODY, "main", &[("inert", "")]);
+    let behind = ops.element(main, "button", &[]);
+    ops.text(behind, "Behind");
+    let dialog = ops.element(
+        BODY,
+        "div",
+        &[
+            ("role", "dialog"),
+            ("aria-modal", "true"),
+            ("aria-labelledby", "title"),
+            ("data-sn-surface", "fit"),
+            (
+                "style",
+                "position: fixed; top: 100px; left: 50px; width: 200px; height: 100px",
+            ),
+        ],
+    );
+    let title = ops.element(
+        dialog,
+        "span",
+        &[("id", "title"), ("style", "display: block; height: 10px")],
+    );
+    ops.text(title, "Settings");
+    let button = ops.element(
+        dialog,
+        "button",
+        &[(
+            "style",
+            "display: block; margin: 30px 0 0 10px; width: 50px; height: 20px",
+        )],
+    );
+    ops.text(button, "Save");
+    let sheet = ops.element(BODY, "div", &[("data-sn-surface", "")]);
+    let inside = ops.element(sheet, "p", &[]);
+    ops.text(inside, "Done");
+    let mut core = ops.core();
+    ops.words.clear();
+    assert!(!included(&mut core, main));
+    assert!(!included(&mut core, behind));
+    assert_eq!(line(&mut core, dialog), "Dialog \"Settings\"");
+    let a11y = core.accessibility();
+    let node = a11y.node(dialog).expect("dialog");
+    assert!(node.is_modal());
+    assert!(a11y.is_surface(dialog));
+    assert!(!a11y.is_surface(button));
+    let bounds = node.bounds().expect("dialog bounds");
+    assert_eq!(
+        (bounds.x0, bounds.y0, bounds.width(), bounds.height()),
+        (0.0, 0.0, 200.0, 100.0)
+    );
+    let bounds = a11y.node(button).and_then(|node| node.bounds());
+    assert_eq!(
+        bounds.map(|bounds| (bounds.x0, bounds.y0)),
+        Some((10.0, 40.0))
+    );
+    assert!(a11y.is_surface(sheet));
+    assert_eq!(line(&mut core, sheet), "GenericContainer");
+    assert_eq!(children(&mut core, sheet), vec![inside]);
+    core.accessibility_changes();
+
+    ops.remove_attr(sheet, "data-sn-surface");
+    ops.remove_attr(main, "inert");
+    ops.flush(&mut core);
+    let diff = core.accessibility_changes();
+    assert!(!core.accessibility().is_surface(sheet));
+    assert!(diff.removed.contains(&sheet));
+    assert!(included(&mut core, behind));
+
+    ops.remove_attr(dialog, "data-sn-surface");
+    ops.flush(&mut core);
+    assert!(core.accessibility_changes().nodes.contains(&dialog));
+    assert!(!core.accessibility().is_surface(dialog));
+    ops.attr(dialog, "data-sn-surface", "fill");
+    ops.flush(&mut core);
+    assert!(core.accessibility_changes().nodes.contains(&dialog));
+    assert!(core.accessibility().is_surface(dialog));
+}

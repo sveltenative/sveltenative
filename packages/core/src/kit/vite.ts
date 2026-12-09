@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#vite";
+import { INTL_MODULE } from "#vite-intl";
 
 type KitConfig = Record<string, unknown> & {
   appDir?: string;
@@ -133,6 +135,7 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
       };
       return [
         ...(isBuild ? [] : ['import "/@vite/client";']),
+        `import ${JSON.stringify(INTL_MODULE)};`,
         `import ${JSON.stringify(DOM)};`,
         `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
         `import { startKit } from ${JSON.stringify(START)};`,
@@ -154,7 +157,7 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 
 export async function sveltekitNative(
   config: KitConfig = {},
-  { ui = true }: { ui?: boolean } = {},
+  { ui = true, intl = {} }: { ui?: boolean; intl?: IntlOptions } = {},
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
@@ -165,6 +168,7 @@ export async function sveltekitNative(
   const isGuard = (plugin: Plugin): boolean => GUARDS.has(plugin.name);
   return nativePlugins({
     ui,
+    intl,
     entry: ENTRY,
     web: scoped(
       plugins.filter((plugin) => !isGuard(plugin)),

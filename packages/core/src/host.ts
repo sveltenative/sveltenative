@@ -24,6 +24,7 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
+  keyboard?: (inset: number) => void;
   storage?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   focus?: (id: number) => void;

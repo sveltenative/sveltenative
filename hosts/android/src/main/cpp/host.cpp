@@ -27,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 72;
+constexpr int STRIDE = 73;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -784,6 +784,7 @@ struct Host {
       out[69] = bits(node.placeholder_font.size);
       out[70] = node.placeholder_font.weight | (node.placeholder_font.italic ? 1 << 16 : 0);
       out[71] = bits(node.placeholder_font.letter_spacing);
+      out[72] = node.border_style[0] | node.border_style[1] << 8 | node.border_style[2] << 16 | node.border_style[3] << 24;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
@@ -1413,6 +1414,10 @@ struct Host {
     return result;
   }
 
+  void keyboard(float inset) {
+    enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
+  }
+
   void visibility(bool hidden) {
     enter([&] { callBridge("visibility", hidden); });
   }
@@ -1629,6 +1634,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFocused(JNIEnv*, j
 
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
   return from(handle)->back();
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
+  from(handle)->keyboard(inset);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,

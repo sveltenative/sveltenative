@@ -573,6 +573,8 @@ export type KeyboardEventInit = UIEventInit &
     repeat?: boolean;
     isComposing?: boolean;
     location?: number;
+    keyCode?: number;
+    which?: number;
   };
 
 export class KeyboardEvent extends UIEvent {
@@ -581,6 +583,8 @@ export class KeyboardEvent extends UIEvent {
   readonly repeat: boolean;
   readonly isComposing: boolean;
   readonly location: number;
+  readonly keyCode: number;
+  readonly which: number;
   readonly ctrlKey: boolean;
   readonly shiftKey: boolean;
   readonly altKey: boolean;
@@ -593,6 +597,8 @@ export class KeyboardEvent extends UIEvent {
     this.repeat = init.repeat ?? false;
     this.isComposing = init.isComposing ?? false;
     this.location = init.location ?? 0;
+    this.keyCode = init.keyCode ?? 0;
+    this.which = init.which ?? this.keyCode;
     this.ctrlKey = init.ctrlKey ?? false;
     this.shiftKey = init.shiftKey ?? false;
     this.altKey = init.altKey ?? false;

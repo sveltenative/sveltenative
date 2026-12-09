@@ -12,7 +12,7 @@ android {
     minSdk = 28
     targetSdk = 37
     versionCode = 1
-    versionName = "0.0.0"
+    versionName = (project.findProperty("snSourceStamp") as String?) ?: "0.0.0"
     ndk {
       abiFilters += "arm64-v8a"
     }

@@ -13,7 +13,9 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import type { NativePlatform } from "./stamp.ts";
 import { OPTIONS, usage } from "./commands.ts";
+import { rebuildCommand, sourceStamp } from "./stamp.ts";
 import { verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -130,12 +132,70 @@ function formatTree(node: Tree, depth = 0): Array<string> {
   ];
 }
 
+async function output(command: string, args: Array<string>): Promise<string> {
+  try {
+    const { stdout } = await run(command, args);
+    return stdout.trim();
+  } catch {
+    return "";
+  }
+}
+
+function checkStamp(
+  platform: NativePlatform,
+  device: string,
+  installed: string,
+): void {
+  const expected = sourceStamp(platform);
+  if (expected == null || installed === expected) return;
+  throw new Error(
+    `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core or host sources"}; rebuild it with \`${rebuildCommand(platform, device)}\``,
+  );
+}
+
+async function iosStamp(udid: string): Promise<string> {
+  const container = await output("xcrun", [
+    "simctl",
+    "get_app_container",
+    udid,
+    DEV_APP,
+    "app",
+  ]);
+  if (container === "") return "";
+  return output("plutil", [
+    "-extract",
+    "SNSourceStamp",
+    "raw",
+    path.join(container, "Info.plist"),
+  ]);
+}
+
+async function androidStamp(serial: string): Promise<string> {
+  const dump = await output("adb", [
+    "-s",
+    serial,
+    "shell",
+    "dumpsys",
+    "package",
+    DEV_APP,
+  ]);
+  return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
+}
+
 async function launchIos(url: string, device?: string): Promise<void> {
+  const udid = await simulator(device);
+  const name = await output("xcrun", [
+    "simctl",
+    "getenv",
+    udid,
+    "SIMULATOR_DEVICE_NAME",
+  ]);
+  checkStamp("ios", name === "" ? udid : name, await iosStamp(udid));
   await run("xcrun", [
     "simctl",
     "launch",
     "--terminate-running-process",
-    await simulator(device),
+    udid,
     DEV_APP,
     "-SNServer",
     url,
@@ -145,6 +205,13 @@ async function launchIos(url: string, device?: string): Promise<void> {
 async function launchAndroid(url: string, device?: string): Promise<void> {
   const { port } = new URL(url);
   const serial = await emulator(device);
+  const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
+  const [avd] = avds.split(/\r?\n/, 1);
+  checkStamp(
+    "android",
+    avd == null || avd === "" ? serial : avd,
+    await androidStamp(serial),
+  );
   await run("adb", ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
   await run("adb", [
     "-s",

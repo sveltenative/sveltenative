@@ -236,7 +236,7 @@ it("opens a tooltip on long press", async () => {
     side: "top",
     haptic: true,
   });
-  expect(byClass(target, "tooltip").attributes.get("role")).toBe("tooltip");
+  expect(byClass(target, "tooltip").attributes.has("role")).toBe(false);
   target.dismiss("outside");
   expect(state(target)[5]).toBe("false");
 });

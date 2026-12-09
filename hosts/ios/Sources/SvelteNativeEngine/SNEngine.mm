@@ -633,6 +633,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return handled;
 }
 
+- (void)keyboard:(double)inset {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
+}
+
 - (void)visibility:(BOOL)hidden {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
 }

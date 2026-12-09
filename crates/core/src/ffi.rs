@@ -121,6 +121,7 @@ pub struct SnNode {
     pub border_width: [f32; 4],
     pub border_color: [SnColor; 4],
     pub border_radius: [f32; 4],
+    pub border_style: [u8; 4],
     pub padding: [f32; 4],
     pub text: SnStr,
     pub baseline: f32,
@@ -357,6 +358,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.overscroll[1],
         node.effects,
     ]);
+    hasher.write(&node.border_style);
     node.font.weight.hash(&mut hasher);
     hasher.finish()
 }
@@ -636,6 +638,12 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
                 .border_color
                 .map(|color| color.resolve(style.color).into()),
         },
+        border_style: std::array::from_fn(|side| match style.border_style[side] {
+            BorderStyle::Dashed => 1,
+            BorderStyle::Dotted => 2,
+            BorderStyle::Double if border(side) >= 3.0 => 3,
+            _ => 0,
+        }),
         border_radius: if is_text {
             [0.0; 4]
         } else {

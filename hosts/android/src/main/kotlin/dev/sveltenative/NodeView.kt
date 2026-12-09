@@ -76,6 +76,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   private val borderWidth = FloatArray(4)
   private val borderColor = IntArray(4)
+  private val borderStyle = IntArray(4)
   private val radius = FloatArray(4)
   private val padding = FloatArray(4)
   private var color = 0
@@ -181,6 +182,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     for (side in 0 until 4) {
       borderWidth[side] = Float.fromBits(frame[at + 9 + side])
       borderColor[side] = frame[at + 13 + side]
+      borderStyle[side] = frame[at + 72] ushr (side * 8) and 0xff
       radius[side] = Float.fromBits(frame[at + 17 + side])
       padding[side] = Float.fromBits(frame[at + 27 + side])
       imageRect[side] = Float.fromBits(frame[at + 42 + side])
@@ -665,7 +667,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val (top, right, bottom, left) = border.toList()
     val ring = roundRect(0f, 0f, w, h, outer)
     ring.op(roundRect(left, top, w - right, h - bottom, innerRadii(outer, border)), Path.Op.DIFFERENCE)
-    if (borderColor.all { it == borderColor[0] }) {
+    if (borderColor.all { it == borderColor[0] } && borderStyle.all { it == 0 }) {
       if (borderColor[0] ushr 24 == 0) return
       fill.color = borderColor[0]
       canvas.drawPath(ring, fill)
@@ -690,8 +692,44 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
           close()
         }
       trapezoid.op(ring, Path.Op.INTERSECT)
-      fill.color = borderColor[side]
-      canvas.drawPath(trapezoid, fill)
+      when (borderStyle[side]) {
+        1, 2 -> {
+          val width = border[side]
+          val half = FloatArray(4) { border[it] / 2f }
+          val middle = roundRect(half[3], half[0], w - half[1], h - half[2], innerRadii(outer, half))
+          val isDotted = borderStyle[side] == 2
+          val pen =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+              style = Paint.Style.STROKE
+              strokeWidth = width
+              color = borderColor[side]
+              strokeCap = if (isDotted) Paint.Cap.ROUND else Paint.Cap.BUTT
+              pathEffect = DashPathEffect(if (isDotted) floatArrayOf(0f, width * 2) else floatArrayOf(width * 3, width * 3), 0f)
+            }
+          canvas.save()
+          canvas.clipPath(trapezoid)
+          canvas.drawPath(middle, pen)
+          canvas.restore()
+        }
+        3 -> {
+          fun inset(fraction: Float): Path {
+            val edges = FloatArray(4) { border[it] * fraction }
+            return roundRect(edges[3], edges[0], w - edges[1], h - edges[2], innerRadii(outer, edges))
+          }
+          val lines = roundRect(0f, 0f, w, h, outer)
+          lines.op(inset(1f / 3f), Path.Op.DIFFERENCE)
+          val inner = inset(2f / 3f)
+          inner.op(inset(1f), Path.Op.DIFFERENCE)
+          lines.op(inner, Path.Op.UNION)
+          lines.op(trapezoid, Path.Op.INTERSECT)
+          fill.color = borderColor[side]
+          canvas.drawPath(lines, fill)
+        }
+        else -> {
+          fill.color = borderColor[side]
+          canvas.drawPath(trapezoid, fill)
+        }
+      }
     }
   }
 
@@ -788,7 +826,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 72
+    const val STRIDE = 73
     const val SLOTS = 6
     const val BOX = 0
     const val TEXT = 1

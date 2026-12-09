@@ -9,6 +9,7 @@ import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
+import { keyboardChanged } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
@@ -372,6 +373,11 @@ export class Headless {
     const isDefault = shouldInsertKey(element.nodeId, key);
     this.settle();
     return isDefault;
+  }
+
+  keyboard(inset: number): void {
+    keyboardChanged(inset);
+    this.settle();
   }
 
   blur(): void {

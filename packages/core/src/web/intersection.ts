@@ -1,4 +1,4 @@
-import type { DOMRectLike } from "#renderer";
+import type { DOMRectLike, SNDocument } from "#renderer";
 import { html, nativeHost, onLayout, SNElement } from "#renderer";
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -14,7 +14,7 @@ export type IntersectionObserverEntry = {
 };
 
 type Options = {
-  root?: SNElement | null;
+  root?: SNElement | SNDocument | null;
   rootMargin?: string;
   threshold?: number | Array<number>;
 };
@@ -92,7 +92,7 @@ export class IntersectionObserver {
     { index: number; isIntersecting: boolean }
   >();
   private records: Array<IntersectionObserverEntry> = [];
-  readonly root: SNElement | null;
+  readonly root: SNElement | SNDocument | null;
   readonly rootMargin: string;
   readonly thresholds: ReadonlyArray<number>;
 
@@ -174,7 +174,9 @@ export class IntersectionObserver {
 
   check(): void {
     const rootBox =
-      this.root == null ? viewport() : this.root.getBoundingClientRect();
+      this.root instanceof SNElement
+        ? this.root.getBoundingClientRect()
+        : viewport();
     const [top, right, bottom, left] = margins(this.rootMargin, rootBox);
     const bounds: Box = {
       x: rootBox.x - left,
