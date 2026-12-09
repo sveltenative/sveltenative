@@ -98,15 +98,65 @@ details[open] > summary:first-of-type {
   list-style-type: disclosure-open;
 }
 
-table,
-caption,
+table {
+  display: table;
+  box-sizing: border-box;
+  border-spacing: 2px;
+  text-indent: initial;
+}
+
+caption {
+  display: table-caption;
+  text-align: -webkit-center;
+}
+
+thead {
+  display: table-header-group;
+}
+
+tbody {
+  display: table-row-group;
+}
+
+tfoot {
+  display: table-footer-group;
+}
+
 thead,
 tbody,
-tfoot,
-tr,
+tfoot {
+  vertical-align: middle;
+  border-color: inherit;
+}
+
+table > tr {
+  vertical-align: middle;
+}
+
+col {
+  display: table-column;
+}
+
+colgroup {
+  display: table-column-group;
+}
+
+tr {
+  display: table-row;
+  vertical-align: inherit;
+  border-color: inherit;
+}
+
 td,
 th {
-  display: block;
+  display: table-cell;
+  vertical-align: inherit;
+  padding: 1px;
+}
+
+th {
+  font-weight: bold;
+  text-align: -internal-center;
 }
 
 head,

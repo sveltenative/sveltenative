@@ -1,4 +1,5 @@
 mod inline;
+mod table;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use taffy::{
 use crate::style::{ComputedStyle, Display, Position, WhiteSpace};
 use crate::text::{Fonts, TextMeasurer};
 use crate::tree::{HTML, Kind, NodeId, NodeVec, Pseudo, Tree, is_pseudo};
-use crate::values::Len;
+use crate::values::{Len, Rgba};
 use inline::Inline;
 
 pub const CUT_LEFT: u8 = 1;
@@ -204,6 +205,22 @@ fn taffy_style(style: &ComputedStyle) -> Style {
 }
 
 fn box_style(style: &ComputedStyle) -> Style {
+    let mut out = flow_style(style);
+    match style.display {
+        Display::Table | Display::InlineTable => out.item_is_table = true,
+        Display::TableCell => {
+            let auto: Style = Style::default();
+            out.size = auto.size;
+            out.min_size = auto.min_size;
+            out.max_size = auto.max_size;
+            out.margin = auto.margin;
+        }
+        _ => {}
+    }
+    out
+}
+
+fn flow_style(style: &ComputedStyle) -> Style {
     let side = |values: [Option<Len>; 4]| Rect {
         top: lpa(values[0]),
         right: lpa(values[1]),
@@ -215,7 +232,12 @@ fn box_style(style: &ComputedStyle) -> Style {
             Display::None => TaffyDisplay::None,
             Display::Flex | Display::InlineFlex => TaffyDisplay::Flex,
             Display::Grid | Display::InlineGrid => TaffyDisplay::Grid,
-            Display::InlineBlock | Display::WebkitBox => TaffyDisplay::FlowRoot,
+            Display::InlineBlock
+            | Display::WebkitBox
+            | Display::Table
+            | Display::InlineTable
+            | Display::TableCell
+            | Display::TableCaption => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
                 || style.overflow_y != taffy::Overflow::Visible
                 || style.container_type != crate::container::NORMAL =>
@@ -303,12 +325,43 @@ fn edges(style: &ComputedStyle, basis: f32) -> ([f32; 4], [f32; 4]) {
 enum Content {
     Flow,
     Inline,
+    Table,
     Image,
     Vector(Option<f32>),
     Control(Sizing),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Other,
+    Table,
+    Caption,
+    Section(Display),
+    Row,
+    Cell,
+    Column,
+    Group,
+}
+
+impl Part {
+    fn of(display: Display) -> Self {
+        match display {
+            Display::Table | Display::InlineTable => Self::Table,
+            Display::TableCaption => Self::Caption,
+            Display::TableRowGroup | Display::TableHeaderGroup | Display::TableFooterGroup => {
+                Self::Section(display)
+            }
+            Display::TableRow => Self::Row,
+            Display::TableCell => Self::Cell,
+            Display::TableColumn => Self::Column,
+            Display::TableColumnGroup => Self::Group,
+            _ => Self::Other,
+        }
+    }
+}
+
 struct BoxNode {
+    part: Part,
     element: Option<NodeId>,
     style_of: NodeId,
     style: Style,
@@ -329,6 +382,7 @@ struct BoxNode {
 impl BoxNode {
     fn new(element: Option<NodeId>, style_of: NodeId) -> Self {
         Self {
+            part: Part::Other,
             element,
             style_of,
             style: Style::default(),
@@ -364,6 +418,7 @@ pub struct LayoutState {
     synthetic: HashMap<(NodeId, u32), NodeId>,
     next_synthetic: u32,
     pass: u32,
+    borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
 }
 
 impl LayoutState {
@@ -413,6 +468,10 @@ impl LayoutState {
         self.flags.get(id).copied().unwrap_or(0)
     }
 
+    pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
+        self.borders.get(&id)
+    }
+
     pub fn detailed(&self, id: NodeId) -> Option<&DetailedLayoutInfo> {
         Some(&self.boxes[self.box_of(id)?].detailed)
     }
@@ -453,6 +512,10 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.text_align != b.text_align
         || a.appearance != b.appearance
         || a.rtl != b.rtl
+        || a.border_collapse != b.border_collapse
+        || a.border_spacing != b.border_spacing
+        || a.table_fixed != b.table_fixed
+        || a.caption_bottom != b.caption_bottom
         || a.unicode_bidi != b.unicode_bidi
         || a.vertical_align != b.vertical_align
         || a.text_indent != b.text_indent
@@ -578,6 +641,7 @@ impl<'a> Layout<'a> {
         self.release(b);
         self.state.vacate(b);
         self.state.of[id] = VACANT;
+        self.state.borders.remove(&id);
     }
 
     fn sizing(&self, id: NodeId) -> Option<Sizing> {
@@ -623,7 +687,35 @@ impl<'a> Layout<'a> {
         let mut children = Vec::new();
         let mut inline = None;
         let mut natural = None;
-        let content = if let Some(sizing) = self.sizing(id) {
+        let part = Part::of(style.display);
+        let content = if !matches!(part, Part::Other | Part::Cell | Part::Caption) {
+            let mut entries = Vec::new();
+            self.flatten(id, &mut entries);
+            children = match part {
+                Part::Table => self.table_boxes(id, entries),
+                Part::Section(_) => self.rows_of(id, entries),
+                Part::Row => self.cells_of(id, entries),
+                Part::Group => {
+                    let columns: Vec<NodeId> = entries
+                        .into_iter()
+                        .filter(|&node| {
+                            self.style(node)
+                                .is_some_and(|style| style.display == Display::TableColumn)
+                        })
+                        .collect();
+                    columns
+                        .into_iter()
+                        .filter_map(|node| self.visit(node))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            if part == Part::Table {
+                Content::Table
+            } else {
+                Content::Flow
+            }
+        } else if let Some(sizing) = self.sizing(id) {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
         } else if let Some(element) = element.filter(|element| element.tag == "img") {
@@ -670,6 +762,7 @@ impl<'a> Layout<'a> {
             .outside_marker(id)
             .and_then(|marker| self.build_marker(marker));
         let node = &mut self.state.boxes[b];
+        node.part = part;
         node.element = Some(id);
         node.style_of = id;
         node.style = node_style;
@@ -952,48 +1045,213 @@ impl<'a> Layout<'a> {
     ) -> Option<Box<Inline>> {
         let mut entries = Vec::new();
         self.flatten(id, &mut entries);
-        if matches!(
+        let flex = matches!(
             style.display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-        ) {
-            let mut run = Vec::new();
-            for node in entries {
-                if matches!(self.tree.node(node).kind, Kind::Text(_)) {
-                    run.push(node);
-                    continue;
-                }
-                self.anonymous(id, &mut run, children, true);
-                if let Some(child) = self.visit(node) {
-                    children.push(child);
-                }
-            }
-            self.anonymous(id, &mut run, children, true);
+        );
+        if flex {
+            self.blocks(id, entries, children, true);
             return None;
         }
         if entries.is_empty() {
             return None;
         }
-        let mixed = entries.iter().any(|&node| {
-            !self.is_inline_level(node)
-                && self.style(node).is_some_and(|style| !is_out_of_flow(style))
-        });
-        if !mixed {
+        if !self.is_mixed(&entries) {
             let nodes: Vec<NodeId> = self.rendered(id).collect();
             return Some(self.build_inline(id, &nodes, children));
         }
+        self.blocks(id, entries, children, false);
+        None
+    }
+
+    fn is_mixed(&self, entries: &[NodeId]) -> bool {
+        entries.iter().any(|&node| {
+            !self.is_inline_level(node)
+                && self.style(node).is_some_and(|style| !is_out_of_flow(style))
+        })
+    }
+
+    fn is_part(&self, node: NodeId) -> bool {
+        self.style(node)
+            .is_some_and(|style| style.display.is_table_part() && !is_out_of_flow(style))
+    }
+
+    fn is_blank(&self, node: NodeId) -> bool {
+        self.collapsible_blank(&[node])
+    }
+
+    fn blocks(&mut self, id: NodeId, entries: Vec<NodeId>, children: &mut Vec<usize>, flex: bool) {
         let mut run = Vec::new();
+        let mut parts = Vec::new();
         for node in entries {
-            if self.is_inline_level(node) {
+            if self.is_part(node) {
+                self.anonymous(id, &mut run, children, flex);
+                parts.push(node);
+                continue;
+            }
+            if !parts.is_empty() && self.is_blank(node) {
+                continue;
+            }
+            self.wrap_table(id, &mut parts, children);
+            let joins = if flex {
+                matches!(self.tree.node(node).kind, Kind::Text(_))
+            } else {
+                self.is_inline_level(node)
+            };
+            if joins {
                 run.push(node);
                 continue;
             }
-            self.anonymous(id, &mut run, children, false);
+            self.anonymous(id, &mut run, children, flex);
             if let Some(child) = self.visit(node) {
                 children.push(child);
             }
         }
-        self.anonymous(id, &mut run, children, false);
-        None
+        self.anonymous(id, &mut run, children, flex);
+        self.wrap_table(id, &mut parts, children);
+    }
+
+    fn anonymous_part(&mut self, owner: NodeId, part: Part, children: Vec<usize>) -> usize {
+        let b = self.state.alloc(None, owner);
+        let rtl = self.style(owner).is_some_and(|style| style.rtl);
+        let node = &mut self.state.boxes[b];
+        node.style = Style {
+            display: if matches!(part, Part::Table | Part::Cell) {
+                TaffyDisplay::FlowRoot
+            } else {
+                TaffyDisplay::Block
+            },
+            item_is_table: part == Part::Table,
+            direction: if rtl {
+                taffy::Direction::Rtl
+            } else {
+                taffy::Direction::Ltr
+            },
+            ..Style::default()
+        };
+        node.part = part;
+        node.children = children;
+        node.content = if part == Part::Table {
+            Content::Table
+        } else {
+            Content::Flow
+        };
+        b
+    }
+
+    fn wrap_table(&mut self, owner: NodeId, parts: &mut Vec<NodeId>, children: &mut Vec<usize>) {
+        if parts.is_empty() {
+            return;
+        }
+        let boxes = self.table_boxes(owner, std::mem::take(parts));
+        children.push(self.anonymous_part(owner, Part::Table, boxes));
+    }
+
+    fn table_boxes(&mut self, table: NodeId, entries: Vec<NodeId>) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut run = Vec::new();
+        for node in entries {
+            let direct = self.style(node).is_some_and(|style| {
+                matches!(
+                    Part::of(style.display),
+                    Part::Caption | Part::Column | Part::Group | Part::Section(_)
+                )
+            });
+            if direct {
+                self.anonymous_section(table, &mut run, &mut out);
+                if let Some(child) = self.visit(node) {
+                    out.push(child);
+                }
+            } else if !(run.is_empty() && self.is_blank(node)) {
+                run.push(node);
+            }
+        }
+        self.anonymous_section(table, &mut run, &mut out);
+        out
+    }
+
+    fn anonymous_section(&mut self, owner: NodeId, run: &mut Vec<NodeId>, out: &mut Vec<usize>) {
+        if run.is_empty() {
+            return;
+        }
+        let rows = self.rows_of(owner, std::mem::take(run));
+        if !rows.is_empty() {
+            out.push(self.anonymous_part(owner, Part::Section(Display::TableRowGroup), rows));
+        }
+    }
+
+    fn rows_of(&mut self, owner: NodeId, entries: Vec<NodeId>) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut run = Vec::new();
+        for node in entries {
+            if self
+                .style(node)
+                .is_some_and(|style| style.display == Display::TableRow)
+            {
+                self.anonymous_row(owner, &mut run, &mut out);
+                if let Some(child) = self.visit(node) {
+                    out.push(child);
+                }
+            } else if !(run.is_empty() && self.is_blank(node)) {
+                run.push(node);
+            }
+        }
+        self.anonymous_row(owner, &mut run, &mut out);
+        out
+    }
+
+    fn anonymous_row(&mut self, owner: NodeId, run: &mut Vec<NodeId>, out: &mut Vec<usize>) {
+        if run.is_empty() {
+            return;
+        }
+        let cells = self.cells_of(owner, std::mem::take(run));
+        if !cells.is_empty() {
+            out.push(self.anonymous_part(owner, Part::Row, cells));
+        }
+    }
+
+    fn cells_of(&mut self, owner: NodeId, entries: Vec<NodeId>) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut run = Vec::new();
+        for node in entries {
+            if self
+                .style(node)
+                .is_some_and(|style| style.display == Display::TableCell)
+            {
+                self.anonymous_cell(owner, &mut run, &mut out);
+                if let Some(child) = self.visit(node) {
+                    out.push(child);
+                }
+            } else if !(run.is_empty() && self.is_blank(node)) {
+                run.push(node);
+            }
+        }
+        self.anonymous_cell(owner, &mut run, &mut out);
+        out
+    }
+
+    fn anonymous_cell(&mut self, owner: NodeId, run: &mut Vec<NodeId>, out: &mut Vec<usize>) {
+        if run.is_empty() {
+            return;
+        }
+        let nodes = std::mem::take(run);
+        if self.collapsible_blank(&nodes) {
+            return;
+        }
+        let mut owned = Vec::new();
+        let inline = if self.is_mixed(&nodes) {
+            self.blocks(owner, nodes, &mut owned, false);
+            None
+        } else {
+            Some(self.build_inline(owner, &nodes, &mut owned))
+        };
+        let b = self.anonymous_part(owner, Part::Cell, owned);
+        let node = &mut self.state.boxes[b];
+        if inline.is_some() {
+            node.content = Content::Inline;
+            node.inline = inline;
+        }
+        out.push(b);
     }
 
     fn relative_offset(&self, node: NodeId, basis: f32) -> (f32, f32) {
@@ -1164,6 +1422,7 @@ impl<'a> Layout<'a> {
         let display = self.state.boxes[b].style.display;
         match self.state.boxes[b].content {
             Content::Inline => self.compute_inline(b, inputs),
+            Content::Table => self.compute_table(b, inputs),
             Content::Image | Content::Vector(_) | Content::Control(_) => {
                 self.compute_replaced(b, inputs)
             }

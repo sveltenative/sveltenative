@@ -19,7 +19,7 @@ pub mod values;
 pub mod vector;
 
 use layout::{Frame, Layout, LayoutState, RenderNode};
-use style::{ComputedStyle, Env, Reach, Styler};
+use style::{ComputedStyle, Display, Env, Reach, Styler};
 use taffy::style::Overflow;
 use text::TextMeasurer;
 use tree::{Element, HTML, Kind, NodeId, State, Tree};
@@ -550,7 +550,17 @@ impl Core {
         if self.tree.element(id).is_some_and(|element| {
             matches!(
                 element.tag.as_str(),
-                "img" | "input" | "textarea" | "svg" | "details" | "ol" | "li"
+                "img"
+                    | "input"
+                    | "textarea"
+                    | "svg"
+                    | "details"
+                    | "ol"
+                    | "li"
+                    | "td"
+                    | "th"
+                    | "col"
+                    | "colgroup"
             )
         }) {
             self.layout.invalidate(&self.tree, id);
@@ -1229,6 +1239,10 @@ impl Core {
         placements
     }
 
+    pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [values::Rgba; 4])> {
+        self.layout.used_border(id)
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
@@ -1295,7 +1309,19 @@ impl Core {
         }
         if inside
             && !node.hidden
-            && style.is_some_and(|style| style.visible && style.pointer_events)
+            && style.is_some_and(|style| {
+                style.visible
+                    && style.pointer_events
+                    && !matches!(
+                        style.display,
+                        Display::TableRowGroup
+                            | Display::TableHeaderGroup
+                            | Display::TableFooterGroup
+                            | Display::TableRow
+                            | Display::TableColumn
+                            | Display::TableColumnGroup
+                    )
+            })
         {
             return Some(node.style_of);
         }

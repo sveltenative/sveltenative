@@ -69,13 +69,52 @@ pub enum Display {
     Grid,
     InlineGrid,
     WebkitBox,
+    Table,
+    InlineTable,
+    TableRowGroup,
+    TableHeaderGroup,
+    TableFooterGroup,
+    TableRow,
+    TableCell,
+    TableCaption,
+    TableColumn,
+    TableColumnGroup,
 }
 
 impl Display {
     pub fn is_inline_level(self) -> bool {
         matches!(
             self,
-            Self::Inline | Self::InlineBlock | Self::InlineFlex | Self::InlineGrid
+            Self::Inline
+                | Self::InlineBlock
+                | Self::InlineFlex
+                | Self::InlineGrid
+                | Self::InlineTable
+        )
+    }
+
+    pub fn is_table(self) -> bool {
+        matches!(self, Self::Table | Self::InlineTable)
+    }
+
+    pub fn is_table_part(self) -> bool {
+        matches!(
+            self,
+            Self::TableRowGroup
+                | Self::TableHeaderGroup
+                | Self::TableFooterGroup
+                | Self::TableRow
+                | Self::TableCell
+                | Self::TableCaption
+                | Self::TableColumn
+                | Self::TableColumnGroup
+        )
+    }
+
+    pub fn is_row_group(self) -> bool {
+        matches!(
+            self,
+            Self::TableRowGroup | Self::TableHeaderGroup | Self::TableFooterGroup
         )
     }
 
@@ -91,6 +130,16 @@ impl Display {
             Self::Grid => "grid",
             Self::InlineGrid => "inline-grid",
             Self::WebkitBox => "-webkit-box",
+            Self::Table => "table",
+            Self::InlineTable => "inline-table",
+            Self::TableRowGroup => "table-row-group",
+            Self::TableHeaderGroup => "table-header-group",
+            Self::TableFooterGroup => "table-footer-group",
+            Self::TableRow => "table-row",
+            Self::TableCell => "table-cell",
+            Self::TableCaption => "table-caption",
+            Self::TableColumn => "table-column",
+            Self::TableColumnGroup => "table-column-group",
         }
     }
 }
@@ -275,6 +324,10 @@ pub struct ComputedStyle {
     pub font_family: Rc<str>,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
+    pub border_collapse: bool,
+    pub border_spacing: [f32; 2],
+    pub table_fixed: bool,
+    pub caption_bottom: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
@@ -393,6 +446,10 @@ impl ComputedStyle {
             font_family: Rc::from(""),
             line_height: LineHeight::Normal,
             text_align: TextAlign::Start,
+            border_collapse: false,
+            border_spacing: [0.0; 2],
+            table_fixed: false,
+            caption_bottom: false,
             visible: true,
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
@@ -445,6 +502,10 @@ impl ComputedStyle {
             font_family: parent.font_family.clone(),
             line_height: parent.line_height,
             text_align: parent.text_align,
+            border_collapse: parent.border_collapse,
+            border_spacing: parent.border_spacing,
+            table_fixed: false,
+            caption_bottom: parent.caption_bottom,
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
@@ -505,6 +566,9 @@ const INHERITED: &[&str] = &[
     "font-family",
     "line-height",
     "text-align",
+    "border-collapse",
+    "border-spacing",
+    "caption-side",
     "visibility",
     "pointer-events",
     "white-space",
@@ -1066,6 +1130,10 @@ impl ComputedStyle {
             "font-family" => self.font_family = from.font_family.clone(),
             "line-height" => self.line_height = from.line_height,
             "text-align" => self.text_align = from.text_align,
+            "border-collapse" => self.border_collapse = from.border_collapse,
+            "border-spacing" => self.border_spacing = from.border_spacing,
+            "table-layout" => self.table_fixed = from.table_fixed,
+            "caption-side" => self.caption_bottom = from.caption_bottom,
             "visibility" => {
                 self.visible = from.visible;
                 self.collapse = from.collapse;
@@ -1187,14 +1255,21 @@ impl ComputedStyle {
                 let display = match parts.as_slice() {
                     ["none"] => Display::None,
                     ["contents"] => Display::Contents,
-                    [
-                        "block" | "flow-root" | "list-item" | "table" | "table-row" | "table-cell",
-                    ]
-                    | ["block", "flow-root"] => Display::Block,
-                    ["inline"] => Display::Inline,
-                    ["inline-block" | "inline-table"] | ["inline", "flow-root"] => {
-                        Display::InlineBlock
+                    ["block" | "flow-root" | "list-item"] | ["block", "flow-root"] => {
+                        Display::Block
                     }
+                    ["inline"] => Display::Inline,
+                    ["inline-block"] | ["inline", "flow-root"] => Display::InlineBlock,
+                    ["table"] | ["block", "table"] => Display::Table,
+                    ["inline-table"] | ["inline", "table"] => Display::InlineTable,
+                    ["table-row-group"] => Display::TableRowGroup,
+                    ["table-header-group"] => Display::TableHeaderGroup,
+                    ["table-footer-group"] => Display::TableFooterGroup,
+                    ["table-row"] => Display::TableRow,
+                    ["table-cell"] => Display::TableCell,
+                    ["table-caption"] => Display::TableCaption,
+                    ["table-column"] => Display::TableColumn,
+                    ["table-column-group"] => Display::TableColumnGroup,
                     ["flex"] | ["block", "flex"] => Display::Flex,
                     ["inline-flex"] | ["inline", "flex"] => Display::InlineFlex,
                     ["grid"] | ["block", "grid"] => Display::Grid,
@@ -1457,13 +1532,52 @@ impl ComputedStyle {
             "object-position" => values::position(value, units)
                 .map(|position| self.object_position = position)
                 .is_some(),
+            "border-collapse" => match value {
+                "separate" | "collapse" => {
+                    self.border_collapse = value == "collapse";
+                    true
+                }
+                _ => false,
+            },
+            "table-layout" => match value {
+                "auto" | "fixed" => {
+                    self.table_fixed = value == "fixed";
+                    true
+                }
+                _ => false,
+            },
+            "caption-side" => match value {
+                "top" | "bottom" => {
+                    self.caption_bottom = value == "bottom";
+                    true
+                }
+                _ => false,
+            },
+            "border-spacing" => {
+                let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
+                    .into_iter()
+                    .map(|part| {
+                        len(part)
+                            .filter(|l| l.pct == 0.0 && l.px >= 0.0)
+                            .map(|l| l.px)
+                    })
+                    .collect();
+                match parts.as_slice() {
+                    [Some(both)] => self.border_spacing = [*both, *both],
+                    [Some(horizontal), Some(vertical)] => {
+                        self.border_spacing = [*horizontal, *vertical];
+                    }
+                    _ => return false,
+                }
+                true
+            }
             "text-align" => {
                 self.text_align = match value {
                     "start" => TextAlign::Start,
                     "end" => TextAlign::End,
                     "left" => TextAlign::Left,
                     "right" => TextAlign::Right,
-                    "center" => TextAlign::Center,
+                    "center" | "-webkit-center" | "-internal-center" => TextAlign::Center,
                     "justify" => TextAlign::Justify,
                     _ => return false,
                 };
@@ -1771,6 +1885,22 @@ impl ComputedStyle {
                 "inline".to_owned()
             }
             "display" => self.display.keyword().to_owned(),
+            "border-collapse" => if self.border_collapse {
+                "collapse"
+            } else {
+                "separate"
+            }
+            .to_owned(),
+            "border-spacing" => {
+                let [horizontal, vertical] = self.border_spacing;
+                if horizontal == vertical {
+                    px(horizontal)
+                } else {
+                    format!("{} {}", px(horizontal), px(vertical))
+                }
+            }
+            "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
+            "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
@@ -2330,6 +2460,107 @@ fn list_hints(element: &crate::tree::Element, css: &mut String) {
     }
 }
 
+fn pixels(value: &str) -> Option<u32> {
+    let digits: String = value
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+fn table_hints(
+    tree: &crate::tree::Tree,
+    id: NodeId,
+    element: &crate::tree::Element,
+    css: &mut String,
+) {
+    let tag = element.tag.as_str();
+    if !matches!(
+        tag,
+        "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "col" | "colgroup"
+    ) {
+        return;
+    }
+    let names: &[&str] = match tag {
+        "table" => &["width", "height"],
+        "td" | "th" => &["width", "height"],
+        "tr" => &["height"],
+        "col" | "colgroup" => &["width"],
+        _ => &[],
+    };
+    for &name in names {
+        if let Some(value) = element.attr(name).and_then(dimension_value) {
+            css.push_str(&format!("{name}: {value};"));
+        }
+    }
+    if let Some(color) = element
+        .attr("bgcolor")
+        .filter(|_| !matches!(tag, "col" | "colgroup"))
+    {
+        css.push_str(&format!("background-color: {};", color.trim()));
+    }
+    if tag != "table" {
+        if let Some(align) = element
+            .attr("valign")
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            && matches!(align.as_str(), "top" | "middle" | "bottom" | "baseline")
+        {
+            css.push_str(&format!("vertical-align: {align};"));
+        }
+        if let Some(align) = element
+            .attr("align")
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            && matches!(align.as_str(), "left" | "right" | "center" | "justify")
+        {
+            css.push_str(&format!("text-align: {align};"));
+        }
+    }
+    if tag == "table" {
+        if let Some(spacing) = element.attr("cellspacing").and_then(pixels) {
+            css.push_str(&format!("border-spacing: {spacing}px;"));
+        }
+        if let Some(border) = element
+            .attr("border")
+            .map(|value| pixels(value).unwrap_or(1))
+        {
+            css.push_str(&format!("border-width: {border}px;"));
+            if border > 0 {
+                css.push_str("border-style: outset;");
+            }
+        }
+        return;
+    }
+    if !matches!(tag, "td" | "th") {
+        return;
+    }
+    if element.attr("nowrap").is_some() {
+        css.push_str("white-space: nowrap;");
+    }
+    let mut current = tree.node(id).parent;
+    let mut table = None;
+    for _ in 0..3 {
+        let Some(parent) = current else { break };
+        if let Some(found) = tree.element(parent).filter(|parent| parent.tag == "table") {
+            table = Some(found);
+            break;
+        }
+        current = tree.node(parent).parent;
+    }
+    let Some(table) = table else { return };
+    if let Some(padding) = table.attr("cellpadding").and_then(pixels) {
+        css.push_str(&format!("padding: {padding}px;"));
+    }
+    if table
+        .attr("border")
+        .is_some_and(|value| pixels(value).unwrap_or(1) > 0)
+    {
+        css.push_str("border-width: 1px; border-style: inset; border-color: inherit;");
+    }
+}
+
 fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let Some(element) = tree.element(id) else {
         return Vec::new();
@@ -2344,6 +2575,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     }
     if !element.svg {
         list_hints(element, &mut css);
+        table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let nested = tree
@@ -2878,6 +3110,8 @@ impl Styler {
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,
+                Display::InlineTable => Display::Table,
+                display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,
                 Display::InlineGrid => Display::Grid,
                 other => other,

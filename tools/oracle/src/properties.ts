@@ -94,6 +94,10 @@ export const PROPERTIES = [
   "list-style-type",
   "list-style-position",
   "list-style-image",
+  "border-collapse",
+  "border-spacing",
+  "table-layout",
+  "caption-side",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,

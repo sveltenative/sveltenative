@@ -458,7 +458,11 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     if !core.style(id).is_some_and(|style| {
         matches!(
             style.display,
-            Display::Block | Display::InlineBlock | Display::WebkitBox
+            Display::Block
+                | Display::InlineBlock
+                | Display::WebkitBox
+                | Display::TableCell
+                | Display::TableCaption
         )
     }) {
         return false;
@@ -891,7 +895,32 @@ impl Accessibility {
         forced: bool,
     ) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let children: Vec<NodeId> = names.tree.children(id).collect();
+        let mut children: Vec<NodeId> = names.tree.children(id).collect();
+        if names
+            .core
+            .style(id)
+            .is_some_and(|style| style.display.is_table())
+        {
+            let display = |child: NodeId| names.core.style(child).map(|style| style.display);
+            if let Some(index) = children
+                .iter()
+                .position(|&child| display(child) == Some(Display::TableHeaderGroup))
+            {
+                let header = children.remove(index);
+                let at = children
+                    .iter()
+                    .position(|&child| display(child) != Some(Display::TableCaption))
+                    .unwrap_or(children.len());
+                children.insert(at, header);
+            }
+            if let Some(index) = children
+                .iter()
+                .position(|&child| display(child) == Some(Display::TableFooterGroup))
+            {
+                let footer = children.remove(index);
+                children.push(footer);
+            }
+        }
         let mut legend_seen = false;
         for child in children {
             let mut child_ctx = ctx;
@@ -1013,6 +1042,11 @@ impl Accessibility {
         if !explicit {
             role = match role {
                 Some(Role::Table) if tag == "table" && !is_data_table(core, id, element) => {
+                    Some(Role::LayoutTable)
+                }
+                Some(Role::GenericContainer)
+                    if core.style(id).is_some_and(|style| style.display.is_table()) =>
+                {
                     Some(Role::LayoutTable)
                 }
                 Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),

@@ -533,8 +533,15 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         3 => cut & CUT_LEFT != 0,
         _ => false,
     };
+    let used = if node.paint == Paint::Box {
+        core.used_border(node.node)
+    } else {
+        None
+    };
     let border = |side: usize| {
-        if is_text
+        if let Some((widths, _)) = used {
+            widths[side]
+        } else if is_text
             || is_cut(side)
             || matches!(
                 style.border_style[side],
@@ -605,9 +612,12 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
             style.background_color.resolve(style.color).into()
         },
         border_width: [border(0), border(1), border(2), border(3)],
-        border_color: style
-            .border_color
-            .map(|color| color.resolve(style.color).into()),
+        border_color: match used {
+            Some((_, colors)) => colors.map(Into::into),
+            None => style
+                .border_color
+                .map(|color| color.resolve(style.color).into()),
+        },
         border_radius: if is_text {
             [0.0; 4]
         } else {
