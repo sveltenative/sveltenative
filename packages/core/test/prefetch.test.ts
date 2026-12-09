@@ -94,3 +94,40 @@ it("forwards cached requests and drops prefetched code after an update", () => {
   prefetcher.send(request("3", "/a.js", true));
   expect(posted.slice(-2).map((sent) => sent.id)).toEqual(["send:2", "send:3"]);
 });
+
+it("answers cached checks for verified modules until an update arrives", async () => {
+  const { posted, delivered, prefetcher, wasHandled } = setup();
+  prefetcher.send(request("1", "/a.js"));
+  wasHandled(posted[0]!);
+  prefetcher.send(request("2", "/a.js", true));
+  prefetcher.send(request("3", "/a.js", true));
+  await Promise.resolve();
+  expect(posted.filter((sent) => sent.data[0] === "/a.js")).toHaveLength(1);
+  expect(delivered.map((answer) => answer.id)).toEqual([
+    "response:2",
+    "response:3",
+  ]);
+  prefetcher.receive({ type: "update", updates: [] });
+  prefetcher.send(request("4", "/a.js", true));
+  expect(posted.at(-1)?.id).toBe("send:4");
+  wasHandled(posted.at(-1)!);
+  prefetcher.send(request("5", "/a.js", true));
+  expect(posted.filter((sent) => sent.data[0] === "/a.js")).toHaveLength(2);
+});
+
+it("replays the answer for a module served under another URL", async () => {
+  const { posted, delivered, prefetcher } = setup();
+  prefetcher.send(request("1", "/@alias"));
+  prefetcher.receive({
+    type: "custom",
+    event: "vite:invoke",
+    data: {
+      id: "response:1",
+      data: { result: { code: "", url: "/real.js", invalidate: true } },
+    },
+  });
+  prefetcher.send(request("2", "/@alias"));
+  await Promise.resolve();
+  expect(posted).toHaveLength(1);
+  expect(delivered).toEqual([{ id: "response:2", code: "" }]);
+});

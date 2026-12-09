@@ -721,6 +721,9 @@ impl<'a> Layout<'a> {
         };
         let element = self.tree.element(id);
         let mut node_style = taffy_style(style);
+        if id == HTML && node_style.display == TaffyDisplay::Block {
+            node_style.display = TaffyDisplay::FlowRoot;
+        }
         let mut children = Vec::new();
         let mut inline = None;
         let mut natural = None;

@@ -894,6 +894,14 @@ struct Host {
     return out;
   }
 
+  jsi::Value scrollSize(jsi::Runtime& rt, uint32_t id) {
+    float values[2];
+    if (!sn_core_scroll_size(core, id, values)) return jsi::Value::null();
+    jsi::Array out(rt, 2);
+    for (size_t i = 0; i < 2; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+    return out;
+  }
+
   void setEnv(SnEnv next) {
     bool resized = hasEnv && (next.width != viewportWidth || next.height != viewportHeight);
     hasEnv = true;
@@ -1025,6 +1033,10 @@ struct Host {
     bridge.setProperty(rt, "rect", function("rect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
       return rect(rt, static_cast<uint32_t>(args[0].asNumber()));
+    }));
+    bridge.setProperty(rt, "scrollSize", function("scrollSize", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+      return scrollSize(rt, static_cast<uint32_t>(args[0].asNumber()));
     }));
     bridge.setProperty(rt, "hitTest", function("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();

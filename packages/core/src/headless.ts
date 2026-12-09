@@ -77,6 +77,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  scrollSize: (id: number) => Array<number> | null;
   pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
@@ -177,6 +178,7 @@ export class Headless {
     const host: Host = {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
+      scrollSize: (id) => this.core.scrollSize(id),
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),

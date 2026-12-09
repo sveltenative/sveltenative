@@ -208,6 +208,14 @@ static jsi::Value rect(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id)
   return out;
 }
 
+static jsi::Value scrollSize(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id) {
+  float values[2];
+  if (!sn_core_scroll_size(engine->_core, static_cast<uint32_t>(id.asNumber()), values)) return jsi::Value::null();
+  jsi::Array out(rt, 2);
+  for (size_t i = 0; i < 2; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+  return out;
+}
+
 static NSArray<NSArray<NSString *> *> *headerList(jsi::Runtime &rt, const jsi::Value &value) {
   NSMutableArray<NSArray<NSString *> *> *out = [NSMutableArray array];
   if (!value.isObject()) return out;
@@ -317,6 +325,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "rect", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return rect(engine, rt, args[0]);
+  });
+  method(host, "scrollSize", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return scrollSize(engine, rt, args[0]);
   });
   method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));

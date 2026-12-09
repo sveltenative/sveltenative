@@ -271,6 +271,8 @@ SnChanges sn_core_changes(SnCore *core);
 
 bool sn_core_rect(SnCore *core, uint32_t id, float *rect);
 
+bool sn_core_scroll_size(SnCore *core, uint32_t id, float *size);
+
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 
 uint32_t sn_core_hit_test_surface(SnCore *core, uint32_t surface, float x, float y);
