@@ -9,6 +9,15 @@ import android.widget.ScrollView
 import kotlin.math.max
 import kotlin.math.min
 
+private class Horizontal(context: Context) : HorizontalScrollView(context) {
+  override fun fling(velocityX: Int) {
+    val focusability = descendantFocusability
+    descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+    super.fling(velocityX)
+    descendantFocusability = focusability
+  }
+}
+
 @SuppressLint("ViewConstructor")
 internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll: (ScrollBox) -> Unit) :
   ScrollView(context) {
@@ -30,7 +39,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     }
   }
 
-  private val horizontal = HorizontalScrollView(context)
+  private val horizontal = Horizontal(context)
   val content = Content(context)
   var reportedX = 0f
   var reportedY = 0f

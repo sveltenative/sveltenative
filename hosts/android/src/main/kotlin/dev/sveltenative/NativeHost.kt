@@ -65,6 +65,16 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
 
+  fun a11y(full: Boolean): ByteArray = if (handle == 0L) ByteArray(0) else nativeA11y(handle, full)
+
+  fun roleName(code: Int): String = nativeRoleName(code)
+
+  fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
+
+  fun tab(backward: Boolean): Boolean = handle != 0L && nativeTab(handle, backward)
+
+  fun reader(): String = view.accessibility.readerJSON()
+
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
@@ -223,6 +233,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeInput(handle: Long, id: Int, value: String): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
+  private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
+  private external fun nativeRoleName(code: Int): String
+  private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
+  private external fun nativeTab(handle: Long, backward: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 
