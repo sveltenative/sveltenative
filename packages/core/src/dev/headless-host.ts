@@ -126,6 +126,7 @@ export class HeadlessHost {
   private readonly storage: HostStorage;
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
+  private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
 
@@ -387,9 +388,11 @@ export class HeadlessHost {
       "Promise",
       context,
     ) as PromiseConstructor;
+    this.realms.add(ContextPromise);
     this.onRejection = (reason, promise) => {
-      if (!(promise instanceof ContextPromise)) throw reason;
-      report(reason);
+      if (promise instanceof ContextPromise) report(reason);
+      else if (!this.realms.has((promise as Promise<unknown>).constructor))
+        throw reason;
     };
     process.on("unhandledRejection", this.onRejection);
     this.context = context;

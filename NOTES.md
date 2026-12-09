@@ -219,7 +219,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Background position and size lists of different lengths animate discretely.
 - `animation-timeline` with scroll and view timelines is not supported.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
-- In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
