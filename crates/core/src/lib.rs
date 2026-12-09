@@ -98,21 +98,21 @@ pub struct Core {
     layout: LayoutState,
     changes: Changes,
     render: Vec<RenderNode>,
-    render_index: std::collections::HashMap<NodeId, usize>,
+    render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
     surface_nodes: Vec<(NodeId, Vec<RenderNode>)>,
-    surfaces: std::collections::HashMap<NodeId, Surface>,
-    font_status: std::collections::HashMap<String, u8>,
+    surfaces: rustc_hash::FxHashMap<NodeId, Surface>,
+    font_status: rustc_hash::FxHashMap<String, u8>,
     placements: std::cell::OnceCell<Vec<paint::Affine>>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
-    scroll: std::collections::HashMap<NodeId, (f32, f32)>,
-    containers: std::collections::HashMap<NodeId, [f32; 2]>,
-    drawings: std::collections::HashMap<NodeId, Drawing>,
-    redraw: std::collections::HashSet<NodeId>,
+    scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
+    containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
+    redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
-    ordered: std::collections::HashSet<NodeId>,
+    ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
 }
 
@@ -133,21 +133,21 @@ impl Core {
                 ..Changes::default()
             },
             render: Vec::new(),
-            render_index: std::collections::HashMap::new(),
+            render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,
             surface_nodes: Vec::new(),
-            surfaces: std::collections::HashMap::new(),
-            font_status: std::collections::HashMap::new(),
+            surfaces: rustc_hash::FxHashMap::default(),
+            font_status: rustc_hash::FxHashMap::default(),
             placements: std::cell::OnceCell::new(),
             dirty: true,
             measurer,
-            scroll: std::collections::HashMap::new(),
-            containers: std::collections::HashMap::new(),
-            drawings: std::collections::HashMap::new(),
-            redraw: std::collections::HashSet::new(),
+            scroll: rustc_hash::FxHashMap::default(),
+            containers: rustc_hash::FxHashMap::default(),
+            drawings: rustc_hash::FxHashMap::default(),
+            redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
-            ordered: std::collections::HashSet::new(),
+            ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
         }
     }
@@ -928,16 +928,23 @@ impl Core {
                     self.changes.layout = true;
                     self.a11y.geometry = true;
                 } else {
-                    let shifted: std::collections::HashSet<NodeId> =
-                        laid.shifted.iter().copied().collect();
-                    for &id in laid.moved.iter().chain(&laid.inserted) {
-                        if let Some(node) = self.render_node(id) {
-                            let node = node.node;
-                            let subtree = shifted.contains(&node)
-                                || self
-                                    .style(node)
-                                    .is_some_and(|style| style.paint.has_transform());
-                            self.a11y.moved.push((node, subtree));
+                    if let Some(limit) = self.a11y.move_limit() {
+                        let shifted: rustc_hash::FxHashSet<NodeId> =
+                            laid.shifted.iter().copied().collect();
+                        for &id in laid.moved.iter().chain(&laid.inserted) {
+                            if self.a11y.moved.len() >= limit {
+                                self.a11y.moved.clear();
+                                self.a11y.geometry = true;
+                                break;
+                            }
+                            if let Some(node) = self.render_node(id) {
+                                let node = node.node;
+                                let subtree = shifted.contains(&node)
+                                    || self
+                                        .style(node)
+                                        .is_some_and(|style| style.paint.has_transform());
+                                self.a11y.moved.push((node, subtree));
+                            }
                         }
                     }
                     self.changes.moved.extend_from_slice(&laid.moved);
@@ -1083,6 +1090,17 @@ impl Core {
         self.drawings.get(&id).map_or(0, |drawing| drawing.key)
     }
 
+    pub fn svg_image(&mut self, id: NodeId, size: [f32; 2]) -> Option<vector::DisplayList> {
+        self.update();
+        self.tree
+            .element(id)
+            .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
+        Some(vector::build(
+            &vector::markup(&self.tree, &self.styles, id, size),
+            [0.0, 0.0],
+        ))
+    }
+
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
         self.update();
         let drawing = self.drawings.get_mut(&id)?;
@@ -1093,7 +1111,7 @@ impl Core {
     }
 
     fn sync_containers(&mut self) -> bool {
-        let mut sizes = std::collections::HashMap::new();
+        let mut sizes = rustc_hash::FxHashMap::default();
         for node in &self.render {
             let Some(style) = self.style(node.id).filter(|style| {
                 node.id == node.style_of && style.container_type != container::NORMAL

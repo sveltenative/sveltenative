@@ -5,6 +5,8 @@ export type DrawerState = {
   activeSnapPoint: number | string | null;
   readonly dismissible: boolean;
   readonly modal: boolean;
+  readonly fadeFromIndex: number | undefined;
+  overlay: HTMLElement | null;
 };
 
 export const [getDrawer, setDrawer] = createContext<DrawerState>();

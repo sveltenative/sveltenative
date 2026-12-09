@@ -742,6 +742,7 @@ dependencies = [
  "cssparser",
  "cssparser-color",
  "precomputed-hash",
+ "rustc-hash",
  "selectors",
  "serde_json",
  "svgtypes",

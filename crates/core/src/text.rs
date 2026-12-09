@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::style::ComputedStyle;
@@ -55,7 +55,7 @@ impl Fonts {
         }
         let id = self.metrics.len() as u32;
         self.metrics.push(measurer.measure("", style));
-        self.widths.push(HashMap::new());
+        self.widths.push(HashMap::default());
         self.ids.insert(key, id);
         id
     }

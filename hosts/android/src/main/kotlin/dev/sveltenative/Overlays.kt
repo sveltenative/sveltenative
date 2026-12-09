@@ -1,12 +1,18 @@
 package dev.sveltenative
 
 import android.annotation.SuppressLint
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
@@ -351,6 +357,32 @@ internal class Overlays(private val root: SvelteNativeView) {
     private var current = 0
     private val count get() = props.optJSONArray("detents")?.length() ?: 0
     private val isModal get() = props.optBoolean("modal", true)
+    private val outside get() = dialog.findViewById<View>(Material.id.touch_outside)
+    private var shade: ValueAnimator? = null
+
+    private fun shadeColor(): Int {
+      if (!isModal) return Color.TRANSPARENT
+      val overlay = props.optInt("overlay", NodeView.NONE)
+      val color = if (overlay == NodeView.NONE) Color.TRANSPARENT else root.computedBackground(overlay)
+      return if (count == 0 || current >= props.optInt("fade", 0)) color else Color.TRANSPARENT
+    }
+
+    private fun shade(animated: Boolean) {
+      val view = outside ?: return
+      val from = (view.background as? ColorDrawable)?.color ?: Color.TRANSPARENT
+      val to = shadeColor()
+      shade?.cancel()
+      if (!animated || root.reducedMotion || from == to) {
+        view.setBackgroundColor(to)
+        return
+      }
+      shade =
+        ValueAnimator.ofArgb(from, to).apply {
+          duration = SHADE_DURATION
+          addUpdateListener { view.setBackgroundColor(it.animatedValue as Int) }
+          start()
+        }
+    }
 
     init {
       if (props.optBoolean("grabber", true)) {
@@ -360,7 +392,7 @@ internal class Overlays(private val root: SvelteNativeView) {
       dialog.setContentView(content)
       dialog.setCancelable(false)
       pane.requestFocus()
-      dialog.findViewById<View>(Material.id.touch_outside)?.apply {
+      outside?.apply {
         setOnClickListener { if (isModal) ask("outside") }
         setOnTouchListener { view, event -> !isModal && forward(view, event) }
       }
@@ -451,15 +483,18 @@ internal class Overlays(private val root: SvelteNativeView) {
           BottomSheetBehavior.STATE_EXPANDED -> count - 1
           else -> return
         }
+      shade(true)
       send(handle, "detent", JSONObject().put("index", current))
     }
 
     override fun update(changes: JSONObject) {
       super.update(changes)
       configure()
-      if (!changes.has("selected") && !changes.has("detents")) return
-      current = selected()
-      if (isShown && !closing) dialog.behavior.state = state(current)
+      if (changes.has("selected") || changes.has("detents")) {
+        current = selected()
+        if (isShown && !closing) dialog.behavior.state = state(current)
+      }
+      shade(isShown)
     }
 
     override fun relayout() {
@@ -469,7 +504,8 @@ internal class Overlays(private val root: SvelteNativeView) {
 
     override fun show() {
       val window = dialog.window
-      if (!isModal) window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+      shade(false)
       if (root.reducedMotion) window?.setWindowAnimations(0)
       softInput(window, pane)
       dialog.behavior.state = state(current)
@@ -748,6 +784,7 @@ internal class Overlays(private val root: SvelteNativeView) {
       nextGroup = 1
       menu.menu.setGroupDividerEnabled(true)
       fill(menu.menu, entries)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) menu.setForceShowIcon(true)
       menu.setOnMenuItemClickListener { item ->
         val id = ids[item.itemId]
         if (id == null || item.hasSubMenu()) return@setOnMenuItemClickListener false
@@ -824,9 +861,23 @@ internal class Overlays(private val root: SvelteNativeView) {
           }
         }
       item.isEnabled = !entry.optBoolean("disabled")
+      icon(entry)?.let { item.icon = it }
       text(entry, "shortcut")?.let { shortcut(item, it) }
       val checked = entry.optBoolean("checked")
       if (kind == "checkbox" || (kind == "radio" && checked)) item.isChecked = checked
+    }
+
+    private fun icon(entry: JSONObject): Drawable? {
+      if (!entry.has("icon")) return null
+      val size = px(ICON_SIZE)
+      val drawing = SvgDrawing(root.svgImage(entry.optInt("icon"), size.toFloat(), size.toFloat()))
+      if (drawing.isEmpty) return null
+      val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+      drawing.draw(Canvas(bitmap))
+      val tint = theme().obtainStyledAttributes(intArrayOf(android.R.attr.textColorSecondary))
+      val color = tint.getColorStateList(0)
+      tint.recycle()
+      return BitmapDrawable(root.resources, bitmap).apply { setTintList(color) }
     }
 
     private fun shortcut(item: MenuItem, text: String) {
@@ -900,6 +951,8 @@ internal class Overlays(private val root: SvelteNativeView) {
     val KINDS = setOf("sheet", "dialog", "alert", "popover", "menu")
     const val NO_LIMIT = -1
     const val MAX_SHEET_WIDTH = 640f
+    const val ICON_SIZE = 24f
+    const val SHADE_DURATION = 300L
     val SHORTCUT_TOKENS = Regex("[⌘⇧⌥⌃]|[A-Za-z0-9]+|\\S")
     const val MAX_CARD_WIDTH = 560f
     const val CARD_MARGIN = 24f

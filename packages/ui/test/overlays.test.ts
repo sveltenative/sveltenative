@@ -108,6 +108,8 @@ it("maps drawer snap points to detents and follows the selected detent", () => {
   expect(sheet?.props.detents).toEqual([{ fraction: 0.5 }, { fraction: 1 }]);
   expect(sheet?.props.selected).toBe(0);
   expect(sheet?.props.grabber).toBe(true);
+  expect(sheet?.props.overlay).toBe(byClass(target, "drawer-overlay").nodeId);
+  expect(sheet?.props.fade).toBe(1);
   target.core.setSurface(byClass(target, "drawer").nodeId, 390, [0, 0, 34, 0]);
   expect(
     target.natives.call(
@@ -149,6 +151,15 @@ it("builds a native menu from the content and runs the selected item", () => {
       ],
     },
   ]);
+  const [account, rest] = (menu?.items ?? []) as Array<{
+    children: Array<Record<string, unknown>>;
+  }>;
+  expect(account?.children[0]?.icon).toBe(
+    byClass(target, "profile-icon").nodeId,
+  );
+  const others = rest?.children ?? [];
+  for (const entry of others)
+    expect(entry.icon, String(entry.title)).toBeUndefined();
   expect(state(target)[6]).toBe("true");
   target.natives.call(
     menu?.handle ?? 0,

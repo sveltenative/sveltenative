@@ -12,9 +12,8 @@ Svelte Native compiles Svelte components, written with HTML elements, CSS, and T
 
 On iOS and Android, that `<button>` is a UIKit view or an Android view, which the core lays out by the same rules Chromium uses, with the text drawn by the platform's own engine. On the web, it's an ordinary `<button>`.
 
-:::note
-Svelte Native is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
-:::
+> [!NOTE]
+> Svelte Native is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
 
 ## What to expect
 

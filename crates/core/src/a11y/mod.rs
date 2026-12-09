@@ -3,7 +3,7 @@ pub mod role;
 mod space;
 pub mod wire;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use accesskit::{
     Action, Affine, AriaCurrent, HasPopup, Invalid, Live, Node, NodeId as AxId, Orientation, Rect,
@@ -724,7 +724,7 @@ impl Accessibility {
         let related: Vec<NodeId> = if std::mem::take(&mut self.relinked) {
             self.related.keys().copied().collect()
         } else {
-            let mut affected = HashSet::new();
+            let mut affected = HashSet::default();
             for id in marked {
                 let mut current = Some(id);
                 while let Some(node) = current
@@ -748,6 +748,10 @@ impl Accessibility {
             }
         }
         self.marked.clear();
+    }
+
+    pub(crate) fn move_limit(&self) -> Option<usize> {
+        (self.built && !self.geometry).then_some(self.nodes.len() / 8)
     }
 
     pub fn scrolled(&mut self, id: NodeId) {
@@ -907,9 +911,8 @@ impl Accessibility {
             }
         }
         self.seen.clear();
-        if full || self.moved.len() > self.nodes.len() / 8 {
+        if full {
             self.moved.clear();
-            self.geometry |= !full;
         }
         if self.geometry {
             self.geometry = false;
@@ -925,7 +928,7 @@ impl Accessibility {
                 self.replace(core, id);
             }
             let mut stack = std::mem::take(&mut self.moved);
-            let mut visited = HashSet::new();
+            let mut visited = HashSet::default();
             while let Some((id, subtree)) = stack.pop() {
                 if tree.get(id).is_none() || !visited.insert(id) {
                     continue;
@@ -1798,8 +1801,8 @@ impl Accessibility {
                 found.insert(position, (0, scroller));
             }
         }
-        let mut groups: HashMap<(Option<NodeId>, String), NodeId> = HashMap::new();
-        let mut checked: HashSet<(Option<NodeId>, String)> = HashSet::new();
+        let mut groups: HashMap<(Option<NodeId>, String), NodeId> = HashMap::default();
+        let mut checked: HashSet<(Option<NodeId>, String)> = HashSet::default();
         for &(_, id) in &found {
             if let Some(key) = radio_key(tree, id)
                 && tree

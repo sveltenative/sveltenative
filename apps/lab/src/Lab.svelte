@@ -16,6 +16,7 @@
   let dialog = $state(false);
   let alert = $state(false);
   let drawer = $state(false);
+  let snap = $state<number | string | null>("148px");
   let bold = $state(false);
   let size = $state("medium");
   let last = $state("Nothing yet");
@@ -39,6 +40,21 @@
     ),
   );
 </script>
+
+{#snippet icon(paths: Array<string>)}
+  <svg
+    class="size-4"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    {#each paths as path (path)}<path d={path} />{/each}
+  </svg>
+{/snippet}
 
 <main
   class="mx-auto flex max-w-lg flex-col gap-6 px-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]"
@@ -172,6 +188,21 @@
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer.Root>
+    <Drawer.Root snapPoints={["148px", "355px", 1]} bind:activeSnapPoint={snap}>
+      <Drawer.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="snap-trigger self-start" {...props}
+            >Snap points</Button
+          >
+        {/snippet}
+      </Drawer.Trigger>
+      <Drawer.Content class="h-full">
+        <Drawer.Header>
+          <Drawer.Title>Snap points</Drawer.Title>
+          <Drawer.Description>At: {snap}</Drawer.Description>
+        </Drawer.Header>
+      </Drawer.Content>
+    </Drawer.Root>
     <Drawer.Root modal={false}>
       <Drawer.Trigger>
         {#snippet child({ props })}
@@ -209,7 +240,10 @@
             onSelect={() => {
               last = "Opened profile";
             }}
-            >Profile <DropdownMenu.Shortcut>⌘P</DropdownMenu.Shortcut
+            >{@render icon([
+              "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
+              "M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+            ])}Profile <DropdownMenu.Shortcut>⌘P</DropdownMenu.Shortcut
             ></DropdownMenu.Item
           >
           <DropdownMenu.Item disabled>Billing</DropdownMenu.Item>
@@ -226,7 +260,13 @@
         </DropdownMenu.RadioGroup>
         <DropdownMenu.Separator />
         <DropdownMenu.Sub>
-          <DropdownMenu.SubTrigger>Share</DropdownMenu.SubTrigger>
+          <DropdownMenu.SubTrigger
+            >{@render icon([
+              "M12 2v13",
+              "m16 6-4-4-4 4",
+              "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
+            ])}Share</DropdownMenu.SubTrigger
+          >
           <DropdownMenu.SubContent>
             <DropdownMenu.Item
               onSelect={() => {
@@ -245,7 +285,12 @@
           variant="destructive"
           onSelect={() => {
             last = "Signed out";
-          }}>Sign out</DropdownMenu.Item
+          }}
+          >{@render icon([
+            "m16 17 5-5-5-5",
+            "M21 12H9",
+            "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
+          ])}Sign out</DropdownMenu.Item
         >
       </DropdownMenu.Content>
     </DropdownMenu.Root>

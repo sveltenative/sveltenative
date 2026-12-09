@@ -236,6 +236,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     SvgDrawing(sn_core_svg(core, id))
   }
 
+  func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
+    SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
+  }
+
   func paint(_ id: UInt32, key: UInt64) -> Effects {
     Effects(sn_core_paint(core, id), key: key)
   }
@@ -329,6 +333,11 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   func background(_ id: UInt32) -> UIColor? {
     guard let color = renderer.node(id)?.background, color.a > 0 else { return nil }
     return UIColor(snColor: color)
+  }
+
+  func computedBackground(_ id: UInt32) -> UIColor? {
+    let color = sn_core_background_color(core, id)
+    return color.a > 0 ? UIColor(snColor: color) : nil
   }
 
   func nodeView(_ id: UInt32) -> NodeView? {
