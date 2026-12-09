@@ -495,25 +495,23 @@ fn len_css(len: Len) -> String {
     }
 }
 
-fn interpolation(parts: &[&str]) -> Option<(String, Option<String>)> {
-    match parts {
-        [space] => Some(((*space).to_ascii_lowercase(), None)),
-        [space, method, "hue"] => Some((
-            (*space).to_ascii_lowercase(),
-            Some((*method).to_ascii_lowercase()),
-        )),
-        _ => None,
-    }
-}
+type Interpolation = (String, Option<String>);
 
-fn split_in<'a>(parts: &'a [&'a str]) -> (&'a [&'a str], Option<&'a [&'a str]>) {
-    match parts
+fn split_in<'a>(parts: &[&'a str]) -> Option<(Vec<&'a str>, Option<Interpolation>)> {
+    let Some(at) = parts
         .iter()
         .position(|part| part.eq_ignore_ascii_case("in"))
-    {
-        Some(at) => (&parts[..at], Some(&parts[at + 1..])),
-        None => (parts, None),
-    }
+    else {
+        return Some((parts.to_vec(), None));
+    };
+    let space = parts.get(at + 1)?.to_ascii_lowercase();
+    let hue = parts
+        .get(at + 3)
+        .filter(|word| word.eq_ignore_ascii_case("hue"))
+        .map(|_| parts[at + 2].to_ascii_lowercase());
+    let end = at + if hue.is_some() { 4 } else { 2 };
+    let config = parts[..at].iter().chain(&parts[end..]).copied().collect();
+    Some((config, Some((space, hue))))
 }
 
 fn stops(args: &[&str], conic: bool, units: &Units, dark: bool) -> Option<Vec<Stop>> {
@@ -583,11 +581,8 @@ fn gradient(value: &str, units: &Units, dark: bool) -> Option<Gradient> {
     } else {
         (first, &args[1..])
     };
-    let (config, space) = split_in(&config);
-    let space = match space {
-        Some(parts) => Some(interpolation(parts)?),
-        None => None,
-    };
+    let (config, space) = split_in(&config)?;
+    let config = config.as_slice();
     let shape = match kind.as_str() {
         "linear-gradient" => Shape::Linear(match config {
             [] => Direction::Side(None, Some(true)),
