@@ -372,9 +372,17 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "screenshot", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineScreenshot]));
   });
-  method(host, "tap", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineTapAtX:args[0].asNumber() y:args[1].asNumber()];
+  method(host, "tap", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t surface = count >= 3 && args[2].isNumber() ? static_cast<uint32_t>(args[2].getNumber()) : UINT32_MAX;
+    [engine->_delegate engineTapAtX:args[0].asNumber() y:args[1].asNumber() surface:surface];
     return jsi::Value::undefined();
+  });
+  method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    NSString *result = [engine->_delegate engineNative:args[0].asNumber()
+                                                  name:string(rt, args[1])
+                                                method:string(rt, args[2])
+                                                 props:string(rt, args[3])];
+    return jsi::Value(jsString(rt, result));
   });
   method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     jsi::Object env = args[0].asObject(rt);
@@ -562,6 +570,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return enter(self, [&](jsi::Runtime &rt) {
     rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
   });
+}
+
+- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
+  NSString *out = @"";
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
+    if (result.isString()) out = string(rt, result);
+  });
+  return out;
 }
 
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type {

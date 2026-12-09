@@ -10,7 +10,11 @@ NS_SWIFT_UI_ACTOR
 - (void)engineDidApply;
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
-- (void)engineTapAtX:(double)x y:(double)y NS_SWIFT_NAME(engineTap(x:y:));
+- (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
+- (NSString *)engineNative:(double)handle
+                      name:(NSString *)name
+                    method:(NSString *)method
+                     props:(NSString *)props NS_SWIFT_NAME(engineNative(_:name:method:props:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (void)engineReload:(nullable NSString *)url;
@@ -52,6 +56,8 @@ NS_SWIFT_UI_ACTOR
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type;
+- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
+    NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (void)focused:(int32_t)target;
