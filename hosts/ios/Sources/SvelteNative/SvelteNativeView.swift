@@ -367,6 +367,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineScreenshot() -> String {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
+    format.preferredRange = .standard
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
       if window == nil || !drawHierarchy(in: bounds, afterScreenUpdates: true) {
         layer.render(in: context.cgContext)

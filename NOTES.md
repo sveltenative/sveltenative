@@ -111,4 +111,3 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
-- The iOS host measures the whitespace between two inline replaced elements as 0 wide, while Chromium keeps the space.
