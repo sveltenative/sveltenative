@@ -258,3 +258,176 @@ fn font_faces_reach_the_host() {
         sn_core_free(core);
     }
 }
+
+fn close(actual: f32, expected: f32) -> bool {
+    (actual - expected).abs() < 1e-3
+}
+
+#[test]
+fn transforms_move_rects_and_hit_testing_follows_paint_order() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .spin { width: 100px; height: 20px; transform: rotate(90deg); }
+         .parts { width: 100px; height: 20px; translate: 10px 50%; scale: 2; transform-origin: 0 0; }
+         .stack { position: relative; height: 50px; }
+         .stack > div { position: absolute; top: 0; left: 0; width: 50px; height: 50px; }
+         .top { z-index: 2; }
+         .bottom { z-index: 1; }
+         .ghost { z-index: 3; pointer-events: none; }
+         .hidden { z-index: 4; visibility: hidden; }",
+    );
+    let spin = b.element(BODY, "div", &[("class", "spin")]);
+    let parts = b.element(BODY, "div", &[("class", "parts")]);
+    let stack = b.element(BODY, "div", &[("class", "stack")]);
+    let top = b.element(stack, "div", &[("class", "top")]);
+    let bottom = b.element(stack, "div", &[("class", "bottom")]);
+    let ghost = b.element(stack, "div", &[("class", "ghost")]);
+    let hidden = b.element(stack, "div", &[("class", "hidden")]);
+    let mut core = b.core();
+    let rect = core.absolute_frame(spin).expect("spin rect");
+    assert!(close(rect.x, 40.0) && close(rect.y, -40.0));
+    assert!(close(rect.width, 20.0) && close(rect.height, 100.0));
+    let rect = core.absolute_frame(parts).expect("parts rect");
+    assert!(close(rect.x, 10.0) && close(rect.y, 30.0));
+    assert!(close(rect.width, 200.0) && close(rect.height, 40.0));
+    assert_eq!(
+        value(&mut core, spin, "transform"),
+        "matrix(0, 1, -1, 0, 0, 0)"
+    );
+    assert_eq!(value(&mut core, spin, "transform-origin"), "50px 10px");
+    assert_eq!(value(&mut core, parts, "translate"), "10px 50%");
+    assert_eq!(value(&mut core, parts, "scale"), "2");
+    assert_eq!(core.hit_test(45.0, 5.0), Some(spin));
+    assert_eq!(core.hit_test(150.0, 35.0), Some(parts));
+    assert_eq!(core.hit_test(150.0, 50.0), Some(stack));
+    assert_eq!(core.hit_test(10.0, 80.0), Some(top));
+    set_attr(&mut core, top, "style", "z-index: 0");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(bottom));
+    set_attr(&mut core, ghost, "style", "pointer-events: auto");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(ghost));
+    set_attr(&mut core, hidden, "style", "visibility: visible");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(hidden));
+    assert_eq!(core.hit_test(500.0, 80.0), None);
+}
+
+#[test]
+fn paint_reaches_the_host() {
+    use sveltenative_core::ffi::{
+        SN_EFFECT_BACKGROUND_IMAGES, SN_EFFECT_FILTERS, SN_EFFECT_SHADOWS, sn_core_apply,
+        sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let css = "body { margin: 0; }
+               .card { width: 200px; height: 100px; padding: 10px; color: rgb(255, 0, 0);
+                 box-shadow: 0 1px 2px rgb(0 0 0 / 0.5), inset 0 0 0 1px currentcolor;
+                 background: linear-gradient(to right, red, 25%, blue 50%, green) 0 0 / 50% 100% no-repeat content-box, radial-gradient(circle closest-side at 20px 30px, red, blue) padding-box;
+                 filter: blur(2px) drop-shadow(0 0 3px currentcolor);
+                 outline: 2px dashed blue; outline-offset: 3px;
+                 transform: translateX(10px); position: relative; z-index: 3; overscroll-behavior: contain none; }";
+    let strings = [str_of(css), str_of("div"), str_of("class"), str_of("card")];
+    let card = 2;
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        card,
+        1,
+        op::SET_ATTR,
+        card,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        card,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let node = nodes
+            .iter()
+            .find(|node| node.id == card)
+            .expect("card node");
+        assert_eq!(
+            node.effects,
+            SN_EFFECT_SHADOWS | SN_EFFECT_BACKGROUND_IMAGES | SN_EFFECT_FILTERS
+        );
+        assert_ne!(node.effects_key, 0);
+        assert_eq!(node.transform, [1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
+        assert_eq!(node.paint_order, 4);
+        assert_eq!(
+            (node.outline_width, node.outline_style, node.outline_offset),
+            (2.0, 3, 3.0)
+        );
+        assert_eq!(node.overscroll, [1, 2]);
+        let paint = sn_core_paint(core, card);
+        let shadows = std::slice::from_raw_parts(paint.shadows, paint.shadow_count);
+        assert_eq!(shadows.len(), 2);
+        assert_eq!(
+            (shadows[0].y, shadows[0].blur, shadows[0].color.a),
+            (1.0, 2.0, 0.5)
+        );
+        assert!(shadows[1].inset && shadows[1].spread == 1.0 && shadows[1].color.r == 1.0);
+        let filters = std::slice::from_raw_parts(paint.filters, paint.filter_count);
+        assert_eq!((filters[0].kind, filters[0].amount), (0, 2.0));
+        assert_eq!((filters[1].kind, filters[1].shadow.blur), (9, 3.0));
+        let layers = std::slice::from_raw_parts(paint.layers, paint.layer_count);
+        assert_eq!(layers.len(), 2);
+        let linear = layers[0];
+        assert_eq!((linear.kind, linear.clip, linear.repeat), (2, 2, [3, 3]));
+        assert_eq!(linear.tile, [10.0, 10.0, 100.0, 100.0]);
+        assert_eq!((linear.start, linear.end), ([0.0, 50.0], [100.0, 50.0]));
+        let stops = std::slice::from_raw_parts(linear.stops, linear.stop_count);
+        let offsets: Vec<f32> = stops.iter().map(|stop| stop.offset).collect();
+        assert_eq!(offsets, vec![0.0, 0.25, 0.5, 1.0]);
+        assert_eq!((stops[1].color.r, stops[1].color.b), (0.5, 0.5));
+        let radial = layers[1];
+        assert_eq!((radial.kind, radial.clip), (3, 1));
+        assert_eq!(radial.tile, [0.0, 0.0, 220.0, 120.0]);
+        assert_eq!((radial.center, radial.radius), ([20.0, 30.0], [20.0, 20.0]));
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn transitions_animations_and_keyframes_are_stored() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@property --angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+         @keyframes pulse { from, 50% { opacity: 1; } to { opacity: 0.5; } }
+         .a { transition: opacity 200ms ease-in, transform .3s cubic-bezier(.4,0,.2,1) 50ms;
+              animation: 2s ease-in-out 0.5s 3 reverse both paused pulse, fade 1s; }",
+    );
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let mut core = b.core();
+    assert_eq!(
+        value(&mut core, a, "transition-property"),
+        "opacity, transform"
+    );
+    assert_eq!(value(&mut core, a, "transition-duration"), "0.2s, 0.3s");
+    assert_eq!(
+        value(&mut core, a, "transition-timing-function"),
+        "ease-in, cubic-bezier(0.4, 0, 0.2, 1)"
+    );
+    assert_eq!(value(&mut core, a, "transition-delay"), "0s, 0.05s");
+    assert_eq!(value(&mut core, a, "animation-name"), "pulse, fade");
+    assert_eq!(value(&mut core, a, "animation-iteration-count"), "3, 1");
+    assert_eq!(value(&mut core, a, "animation-fill-mode"), "both, none");
+    let pulse = core.keyframes("pulse").expect("keyframes");
+    let offsets: Vec<Vec<f32>> = pulse.frames.iter().map(|(at, _)| at.clone()).collect();
+    assert_eq!(offsets, vec![vec![0.0, 0.5], vec![1.0]]);
+    assert_eq!(pulse.frames[1].1[0].value.trim(), "0.5");
+    assert!(!sveltenative_core::style::supports_declaration(
+        "transition",
+        "opacity 1s"
+    ));
+}

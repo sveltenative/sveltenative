@@ -2,6 +2,7 @@ use std::ffi::c_void;
 
 use crate::Core;
 use crate::layout::Control;
+use crate::paint;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
@@ -141,6 +142,78 @@ pub struct SnNode {
     pub content_height: f32,
     pub image: SnStr,
     pub image_rect: [f32; 4],
+    pub transform: [f32; 6],
+    pub paint_order: i32,
+    pub pointer_events: bool,
+    pub outline_width: f32,
+    pub outline_style: u8,
+    pub outline_color: SnColor,
+    pub outline_offset: f32,
+    pub overscroll: [u8; 2],
+    pub effects: u8,
+    pub effects_key: u64,
+}
+
+pub const SN_EFFECT_SHADOWS: u8 = 1;
+pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
+pub const SN_EFFECT_FILTERS: u8 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnShadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: SnColor,
+    pub inset: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFilter {
+    pub kind: u8,
+    pub amount: f32,
+    pub shadow: SnShadow,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnStop {
+    pub color: SnColor,
+    pub offset: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnLayer {
+    pub kind: u8,
+    pub repeating: bool,
+    pub url: SnStr,
+    pub origin: [f32; 4],
+    pub position: [f32; 4],
+    pub size_mode: u8,
+    pub tile: [f32; 4],
+    pub repeat: [u8; 2],
+    pub clip: u8,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub center: [f32; 2],
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub space: SnStr,
+    pub stops: *const SnStop,
+    pub stop_count: usize,
+}
+
+#[repr(C)]
+pub struct SnPaint {
+    pub shadows: *const SnShadow,
+    pub shadow_count: usize,
+    pub layers: *const SnLayer,
+    pub layer_count: usize,
+    pub filters: *const SnFilter,
+    pub filter_count: usize,
 }
 
 #[repr(C)]
@@ -227,6 +300,9 @@ fn fingerprint(node: &SnNode) -> u64 {
     ] {
         floats(&mut hasher, &values);
     }
+    floats(&mut hasher, &node.transform);
+    floats(&mut hasher, &[node.outline_width, node.outline_offset]);
+    (node.paint_order, node.effects_key).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -234,6 +310,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.placeholder_color,
         node.caret_color,
         node.decoration_color,
+        node.outline_color,
     ]
     .into_iter()
     .chain(node.border_color)
@@ -256,6 +333,11 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.decoration,
         node.decoration_style,
         node.scroll,
+        u8::from(node.pointer_events),
+        node.outline_style,
+        node.overscroll[0],
+        node.overscroll[1],
+        node.effects,
     ]);
     node.font.weight.hash(&mut hasher);
     hasher.finish()
@@ -343,6 +425,10 @@ pub struct SnCore {
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
+    shadows: Vec<SnShadow>,
+    layers: Vec<SnLayer>,
+    stops: Vec<SnStop>,
+    filters: Vec<SnFilter>,
 }
 
 #[repr(C)]
@@ -392,6 +478,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));
+    let (effects, effects_key) = if is_text { (0, 0) } else { effects_of(style) };
     SnNode {
         id: node.id,
         parent: node.parent.unwrap_or(u32::MAX),
@@ -461,6 +548,67 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         } else {
             [0.0; 4]
         },
+        transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
+        paint_order: core.paint_order(node),
+        pointer_events: style.pointer_events,
+        outline_width: if is_text || style.paint.outline_style == 0 {
+            0.0
+        } else {
+            style.paint.outline_width
+        },
+        outline_style: if is_text {
+            0
+        } else {
+            style.paint.outline_style
+        },
+        outline_color: style.paint.outline_color.resolve(style.color).into(),
+        outline_offset: style.paint.outline_offset,
+        overscroll: style.paint.overscroll,
+        effects,
+        effects_key,
+    }
+}
+
+fn effects_of(style: &ComputedStyle) -> (u8, u64) {
+    let paint = &style.paint;
+    let effects = [
+        (!paint.shadows.is_empty(), SN_EFFECT_SHADOWS),
+        (paint.has_background_image(), SN_EFFECT_BACKGROUND_IMAGES),
+        (!paint.filters.is_empty(), SN_EFFECT_FILTERS),
+    ]
+    .into_iter()
+    .filter(|(present, _)| *present)
+    .fold(0, |bits, (_, bit)| bits | bit);
+    if effects == 0 {
+        return (0, 0);
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!(
+        "{:?}",
+        (
+            &paint.shadows,
+            &paint.images,
+            &paint.sizes,
+            &paint.positions,
+            &paint.repeats,
+            &paint.clips,
+            &paint.origins,
+            &paint.filters,
+            style.color,
+        )
+    )
+    .hash(&mut hasher);
+    (effects, hasher.finish())
+}
+
+fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
+    SnShadow {
+        x: shadow.x,
+        y: shadow.y,
+        blur: shadow.blur,
+        spread: shadow.spread,
+        color: shadow.color.resolve(current).into(),
+        inset: shadow.inset,
     }
 }
 
@@ -478,6 +626,10 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
+        shadows: Vec::new(),
+        layers: Vec::new(),
+        stops: Vec::new(),
+        filters: Vec::new(),
     }))
 }
 
@@ -735,5 +887,177 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
         faces: faces.as_ptr(),
         count: faces.len(),
         generation: core.font_generation(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Layers are
+/// listed topmost first; rects are relative to the node's border box.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
+    let SnCore {
+        core,
+        shadows,
+        layers,
+        stops,
+        filters,
+        ..
+    } = unsafe { &mut *core };
+    shadows.clear();
+    layers.clear();
+    stops.clear();
+    filters.clear();
+    let empty = SnPaint {
+        shadows: shadows.as_ptr(),
+        shadow_count: 0,
+        layers: layers.as_ptr(),
+        layer_count: 0,
+        filters: filters.as_ptr(),
+        filter_count: 0,
+    };
+    let Some(frame) = core.frame(id) else {
+        return empty;
+    };
+    let Some(node) = core.render_node(id) else {
+        return empty;
+    };
+    let padding = node.padding;
+    let Some(style) = core.style(id) else {
+        return empty;
+    };
+    let current = style.color;
+    let paint = &style.paint;
+    shadows.extend(
+        paint
+            .shadows
+            .iter()
+            .map(|shadow| shadow_of(shadow, current)),
+    );
+    filters.extend(paint.filters.iter().map(|filter| SnFilter {
+        kind: filter.kind,
+        amount: filter.amount,
+        shadow: filter.shadow.map_or(
+            SnShadow {
+                x: 0.0,
+                y: 0.0,
+                blur: 0.0,
+                spread: 0.0,
+                color: Rgba::TRANSPARENT.into(),
+                inset: false,
+            },
+            |shadow| shadow_of(&shadow, current),
+        ),
+    }));
+    let border = [0, 1, 2, 3].map(|side| style.border(side));
+    let boxes = [
+        [0.0, 0.0, frame.width, frame.height],
+        [
+            border[3],
+            border[0],
+            frame.width - border[1] - border[3],
+            frame.height - border[0] - border[2],
+        ],
+        [
+            border[3] + padding[3],
+            border[0] + padding[0],
+            frame.width - border[1] - border[3] - padding[1] - padding[3],
+            frame.height - border[0] - border[2] - padding[0] - padding[2],
+        ],
+    ];
+    let cycle = |count: usize, at: usize| at % count.max(1);
+    let mut ranges = Vec::new();
+    for (at, image) in paint.images.iter().enumerate() {
+        let origin = boxes[usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2))];
+        let [x, y] = paint.positions[cycle(paint.positions.len(), at)];
+        let size = paint.sizes[cycle(paint.sizes.len(), at)];
+        let is_gradient = matches!(image, paint::Image::Gradient(_));
+        let (size_mode, explicit) = match size {
+            paint::Size::Cover => (1, [None, None]),
+            paint::Size::Contain => (2, [None, None]),
+            paint::Size::Explicit(w, h) => (0, [w, h]),
+        };
+        let tile_size = [0, 1].map(|axis| match explicit[axis] {
+            Some(len) => len.resolve(origin[2 + axis]),
+            None if is_gradient => origin[2 + axis],
+            None => -1.0,
+        });
+        let tile_size = if is_gradient && size_mode != 0 {
+            [origin[2], origin[3]]
+        } else {
+            tile_size
+        };
+        let tile = [
+            origin[0] + x.resolve(origin[2] - tile_size[0]),
+            origin[1] + y.resolve(origin[3] - tile_size[1]),
+            tile_size[0],
+            tile_size[1],
+        ];
+        let start = stops.len();
+        let mut layer = SnLayer {
+            kind: 0,
+            repeating: false,
+            url: SnStr::EMPTY,
+            origin,
+            position: [x.px, x.pct, y.px, y.pct],
+            size_mode,
+            tile,
+            repeat: paint.repeats[cycle(paint.repeats.len(), at)],
+            clip: paint.clips[cycle(paint.clips.len(), at)],
+            start: [0.0; 2],
+            end: [0.0; 2],
+            center: [0.0; 2],
+            radius: [0.0; 2],
+            angle: 0.0,
+            space: SnStr::EMPTY,
+            stops: std::ptr::null(),
+            stop_count: 0,
+        };
+        match image {
+            paint::Image::None => {}
+            paint::Image::Url(url) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(url);
+            }
+            paint::Image::Gradient(gradient) => {
+                let geometry = paint::geometry(gradient, tile[2], tile[3]);
+                layer.kind = match gradient.shape {
+                    paint::Shape::Linear(_) => 2,
+                    paint::Shape::Radial { .. } => 3,
+                    paint::Shape::Conic { .. } => 4,
+                };
+                layer.repeating = gradient.repeating;
+                layer.start = geometry.start;
+                layer.end = geometry.end;
+                layer.center = geometry.center;
+                layer.radius = geometry.radius;
+                layer.angle = geometry.angle;
+                layer.space = gradient
+                    .space
+                    .as_ref()
+                    .map_or(SnStr::EMPTY, |(space, _)| SnStr::of(space));
+                stops.extend(
+                    paint::resolve_stops(gradient, geometry.length, current)
+                        .into_iter()
+                        .map(|(color, offset)| SnStop {
+                            color: color.into(),
+                            offset,
+                        }),
+                );
+            }
+        }
+        ranges.push((start, stops.len() - start));
+        layers.push(layer);
+    }
+    for (layer, (start, count)) in layers.iter_mut().zip(ranges) {
+        layer.stops = stops[start..].as_ptr();
+        layer.stop_count = count;
+    }
+    SnPaint {
+        shadows: shadows.as_ptr(),
+        shadow_count: shadows.len(),
+        layers: layers.as_ptr(),
+        layer_count: layers.len(),
+        filters: filters.as_ptr(),
+        filter_count: filters.len(),
     }
 }

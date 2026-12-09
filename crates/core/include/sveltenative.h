@@ -87,6 +87,16 @@ typedef struct {
   float content_height;
   SnStr image;
   float image_rect[4];
+  float transform[6];
+  int32_t paint_order;
+  bool pointer_events;
+  float outline_width;
+  uint8_t outline_style;
+  SnColor outline_color;
+  float outline_offset;
+  uint8_t overscroll[2];
+  uint8_t effects;
+  uint64_t effects_key;
 } SnNode;
 
 typedef struct {
@@ -127,6 +137,59 @@ typedef struct {
   uint32_t generation;
 } SnFontFaces;
 
+typedef struct {
+  float x;
+  float y;
+  float blur;
+  float spread;
+  SnColor color;
+  bool inset;
+} SnShadow;
+
+typedef struct {
+  SnColor color;
+  float offset;
+} SnStop;
+
+typedef struct {
+  uint8_t kind;
+  bool repeating;
+  SnStr url;
+  float origin[4];
+  float position[4];
+  uint8_t size_mode;
+  float tile[4];
+  uint8_t repeat[2];
+  uint8_t clip;
+  float start[2];
+  float end[2];
+  float center[2];
+  float radius[2];
+  float angle;
+  SnStr space;
+  const SnStop *stops;
+  size_t stop_count;
+} SnLayer;
+
+typedef struct {
+  uint8_t kind;
+  float amount;
+  SnShadow shadow;
+} SnFilter;
+
+typedef struct {
+  const SnShadow *shadows;
+  size_t shadow_count;
+  const SnLayer *layers;
+  size_t layer_count;
+  const SnFilter *filters;
+  size_t filter_count;
+} SnPaint;
+
+typedef double Matrix[16];
+
+typedef float Affine[6];
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -160,6 +223,8 @@ SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 SnFontFaces sn_core_font_faces(SnCore *core);
+
+SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 #ifdef __cplusplus
 }  // extern "C"

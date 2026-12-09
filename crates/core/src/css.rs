@@ -7,6 +7,7 @@ use selectors::parser::{ParseRelative, Selector, SelectorList};
 
 use crate::container::{self, ContainerQuery};
 use crate::font::{self, FontFace};
+use crate::motion::{self, Keyframes};
 use crate::select::{Impl, SelectorParser};
 
 #[derive(Debug, Clone)]
@@ -27,6 +28,7 @@ pub struct Rule {
 
 #[derive(Debug, Clone)]
 pub struct Registration {
+    pub syntax: String,
     pub inherits: bool,
     pub initial: Option<String>,
 }
@@ -37,6 +39,7 @@ pub struct Sheet {
     pub layers: Vec<Vec<String>>,
     pub properties: Vec<(String, Registration)>,
     pub font_faces: Vec<FontFace>,
+    pub keyframes: Vec<Keyframes>,
 }
 
 pub type Supports<'a> = &'a dyn Fn(&str, &str) -> bool;
@@ -121,6 +124,7 @@ enum Prelude {
     Layer(Vec<Vec<String>>),
     Property(String),
     FontFace,
+    Keyframes(String),
     Skip,
 }
 
@@ -254,6 +258,15 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
             "font-face" => Prelude::FontFace,
+            "keyframes" | "-webkit-keyframes" => {
+                let token = input.next()?.clone();
+                match token {
+                    Token::Ident(name) | Token::QuotedString(name) => {
+                        Prelude::Keyframes(name.to_string())
+                    }
+                    _ => return Err(ParseError::custom(())),
+                }
+            }
             _ => {
                 while input.next().is_ok() {}
                 Prelude::Skip
@@ -306,11 +319,19 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             Prelude::Property(name) => {
                 let mut registration = Registration {
+                    syntax: "*".to_owned(),
                     inherits: true,
                     initial: None,
                 };
                 for declaration in parse_declarations(input) {
                     match declaration.name.as_str() {
+                        "syntax" => {
+                            registration.syntax = declaration
+                                .value
+                                .trim()
+                                .trim_matches(|c| c == '"' || c == '\'')
+                                .to_owned();
+                        }
                         "inherits" => registration.inherits = declaration.value.trim() == "true",
                         "initial-value" => registration.initial = Some(declaration.value),
                         _ => {}
@@ -322,6 +343,10 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 if let Some(face) = font::parse(&parse_declarations(input)) {
                     self.sheet.font_faces.push(face);
                 }
+            }
+            Prelude::Keyframes(name) => {
+                let keyframes = motion::parse_keyframes(name, input);
+                self.sheet.keyframes.push(keyframes);
             }
             Prelude::Supports(false) | Prelude::Skip => {}
         }

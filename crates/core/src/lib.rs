@@ -4,6 +4,8 @@ pub mod ffi;
 pub mod font;
 pub mod grid;
 pub mod layout;
+pub mod motion;
+pub mod paint;
 pub mod select;
 pub mod style;
 pub mod text;
@@ -590,6 +592,28 @@ impl Core {
             };
             return Some(format!("{}px", values::serialize_number(value)));
         }
+        if matches!(name, "transform" | "transform-origin")
+            && let Some(node) = self.render_node(id)
+        {
+            let atomic = style.display != style::Display::Inline
+                || self.control(id).is_some()
+                || matches!(self.tag(id), Some("img" | "button" | "select"));
+            let snap = |value: f32| (value * 64.0).trunc() / 64.0;
+            let frame = node.frame;
+            let size = if atomic {
+                [
+                    snap(frame.x + frame.width) - snap(frame.x),
+                    snap(frame.y + frame.height) - snap(frame.y),
+                ]
+            } else {
+                [0.0, 0.0]
+            };
+            return Some(if name == "transform" {
+                paint::transform_css(&style.paint, size)
+            } else {
+                paint::origin_css(&style.paint, size)
+            });
+        }
         style.css_value(name)
     }
 
@@ -725,6 +749,10 @@ impl Core {
         self.styler.font_generation()
     }
 
+    pub fn keyframes(&self, name: &str) -> Option<&motion::Keyframes> {
+        self.styler.keyframes(name)
+    }
+
     pub fn query(&self, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
         self.tree.get(scope)?;
         select::query(&self.tree, scope, selector)
@@ -734,53 +762,158 @@ impl Core {
         self.tree.element(id)?.attr(name)
     }
 
+    pub fn local_transform(&self, node: &RenderNode) -> Option<paint::Affine> {
+        if node.id != node.style_of {
+            return None;
+        }
+        let style = self.style(node.id)?;
+        if !style.paint.has_transform() || style.display == style::Display::Inline {
+            return None;
+        }
+        let size = [node.frame.width, node.frame.height];
+        Some(paint::affine(&paint::full_matrix(&style.paint, size)))
+    }
+
+    pub fn paint_order(&self, node: &RenderNode) -> i32 {
+        let Some(style) = (node.id == node.style_of)
+            .then(|| self.style(node.id))
+            .flatten()
+        else {
+            return 0;
+        };
+        let positioned = style.position != style::Position::Static;
+        let item = node
+            .parent
+            .and_then(|parent| self.style(parent))
+            .is_some_and(|parent| {
+                matches!(
+                    parent.display,
+                    style::Display::Flex
+                        | style::Display::InlineFlex
+                        | style::Display::Grid
+                        | style::Display::InlineGrid
+                )
+            });
+        match style.z_index.filter(|_| positioned || item) {
+            Some(z) if z < 0 => z,
+            Some(z) if z > 0 => z.saturating_add(1),
+            z if positioned
+                || z.is_some()
+                || style.opacity < 1.0
+                || style.paint.has_transform()
+                || !style.paint.filters.is_empty()
+                || style.paint.isolate =>
+            {
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    fn step(&self, index: usize) -> paint::Affine {
+        let node = &self.render[index];
+        let (sx, sy) = match node.parent {
+            Some(parent) => self.child_shift(parent),
+            None => self.scroll_offset(HTML),
+        };
+        let offset = [1.0, 0.0, 0.0, 1.0, node.frame.x - sx, node.frame.y - sy];
+        match self.local_transform(node) {
+            Some(local) => paint::compose(&offset, &local),
+            None => offset,
+        }
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        let mut origins = std::collections::HashMap::new();
-        let mut hit = None;
-        let viewport = self.scroll_offset(HTML);
-        for node in &self.render {
-            let (px, py) = match node.parent {
-                Some(parent) => {
-                    let (ox, oy) = origins.get(&parent).copied().unwrap_or((0.0, 0.0));
-                    let (sx, sy) = self.child_shift(parent);
-                    (ox - sx, oy - sy)
-                }
-                None => (-viewport.0, -viewport.1),
-            };
-            let (ax, ay) = (px + node.frame.x, py + node.frame.y);
-            origins.insert(node.id, (ax, ay));
-            let visible = self
-                .styles
-                .get(node.style_of as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|style| style.visible);
-            if visible
-                && x >= ax
-                && y >= ay
-                && x < ax + node.frame.width
-                && y < ay + node.frame.height
-            {
-                hit = Some(node.style_of);
+        if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
+            return None;
+        }
+        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.render.len()];
+        let mut roots = Vec::new();
+        for (index, node) in self.render.iter().enumerate() {
+            let parent = node
+                .parent
+                .and_then(|parent| self.render_index.get(&parent).copied())
+                .filter(|&parent| parent < index);
+            let base = parent.map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
+            placements.push(paint::compose(&base, &self.step(index)));
+            match parent {
+                Some(parent) => children[parent].push(index),
+                None => roots.push(index),
             }
         }
-        let in_viewport = x >= 0.0 && y >= 0.0 && x < self.env.width && y < self.env.height;
-        hit.or(in_viewport.then_some(HTML))
+        roots
+            .iter()
+            .rev()
+            .find_map(|&root| self.hit_node(root, x, y, &placements, &children))
+            .or(Some(HTML))
+    }
+
+    fn hit_node(
+        &self,
+        index: usize,
+        x: f32,
+        y: f32,
+        placements: &[paint::Affine],
+        children: &[Vec<usize>],
+    ) -> Option<NodeId> {
+        let node = &self.render[index];
+        let style = self.style(node.style_of);
+        let (lx, ly) = paint::invert(&placements[index])
+            .map_or((f32::NAN, f32::NAN), |inverse| paint::apply(&inverse, x, y));
+        let (width, height) = (node.frame.width, node.frame.height);
+        let inside = lx >= 0.0 && ly >= 0.0 && lx < width && ly < height;
+        let clipped = node.id == node.style_of
+            && node.id != HTML
+            && node.id != tree::BODY
+            && style.is_some_and(|style| {
+                style.overflow_x != Overflow::Visible
+                    && !(lx >= style.border(3)
+                        && ly >= style.border(0)
+                        && lx < width - style.border(1)
+                        && ly < height - style.border(2))
+            });
+        let mut ordered: Vec<(i32, usize)> = if clipped {
+            Vec::new()
+        } else {
+            children[index]
+                .iter()
+                .map(|&child| (self.paint_order(&self.render[child]), child))
+                .collect()
+        };
+        ordered.sort_by_key(|&(order, _)| order);
+        let (below, above): (Vec<_>, Vec<_>) = ordered.iter().partition(|(order, _)| *order < 0);
+        let search = |list: &[(i32, usize)]| {
+            list.iter()
+                .rev()
+                .find_map(|&(_, child)| self.hit_node(child, x, y, placements, children))
+        };
+        if let Some(hit) = search(&above) {
+            return Some(hit);
+        }
+        if inside && style.is_some_and(|style| style.visible && style.pointer_events) {
+            return Some(node.style_of);
+        }
+        search(&below)
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
-        let mut frame = self.render[*self.render_index.get(&id)?].clone();
-        while let Some(parent) = frame.parent {
-            let parent_node = &self.render[*self.render_index.get(&parent)?];
-            let (sx, sy) = self.child_shift(parent);
-            frame.frame.x += parent_node.frame.x - sx;
-            frame.frame.y += parent_node.frame.y - sy;
-            frame.parent = parent_node.parent;
+        let mut index = *self.render_index.get(&id)?;
+        let node = &self.render[index];
+        let (width, height) = (node.frame.width, node.frame.height);
+        let mut matrix = self.step(index);
+        while let Some(parent) = self.render[index].parent {
+            index = *self.render_index.get(&parent)?;
+            matrix = paint::compose(&self.step(index), &matrix);
         }
-        let (vx, vy) = self.scroll_offset(HTML);
-        frame.frame.x -= vx;
-        frame.frame.y -= vy;
-        Some(frame.frame)
+        let [x, y, width, height] = paint::bounds(&matrix, width, height);
+        Some(Frame {
+            x,
+            y,
+            width,
+            height,
+        })
     }
 }

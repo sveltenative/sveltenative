@@ -49,13 +49,21 @@ async function chromiumMeasure(name: string): Promise<Array<Measured>> {
   await page.waitForSelector("body[data-ready]");
   return page.evaluate((properties) => {
     const out: Array<Measured> = [];
-    for (const element of document.body.querySelectorAll("*")) {
+    const all = [...document.body.querySelectorAll("*")];
+    for (const element of all) {
       const { x, y, width, height } = element.getBoundingClientRect();
       const computed = getComputedStyle(element);
       const styles: Record<string, string> = {};
       for (const property of properties)
         styles[property] = computed.getPropertyValue(property);
-      out.push({ tag: element.localName, rect: [x, y, width, height], styles });
+      const target = document.elementFromPoint(x + width / 2, y + height / 2);
+      const hit = target == null ? -1 : all.indexOf(target);
+      out.push({
+        tag: element.localName,
+        rect: [x, y, width, height],
+        styles,
+        hit,
+      });
     }
     return out;
   }, PROPERTIES);
@@ -66,12 +74,15 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const out: Array<Measured> = [];
+  const ids = [...app.elements()].map((element) => element.id);
   for (const element of app.elements()) {
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
     for (const property of PROPERTIES)
       styles[property] = app.style(element, property) ?? "(unsupported)";
-    out.push({ tag: element.tag, rect: [x, y, width, height], styles });
+    const target = app.core.hitTest(x + width / 2, y + height / 2);
+    const hit = target == null ? -1 : ids.indexOf(target);
+    out.push({ tag: element.tag, rect: [x, y, width, height], styles, hit });
   }
   await app.destroy();
   return out;
@@ -100,6 +111,10 @@ function differences(
     if (isOff)
       out.push(
         `${where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
+      );
+    if (want.hit !== got.hit)
+      out.push(
+        `${where} hit at center: chromium #${want.hit}; core #${got.hit}`,
       );
     for (const property of PROPERTIES) {
       if (want.styles[property] !== got.styles[property]) {

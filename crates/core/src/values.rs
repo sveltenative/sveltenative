@@ -345,7 +345,13 @@ impl Rgba {
         if self.a >= 1.0 {
             format!("rgb({r}, {g}, {b})")
         } else {
-            let alpha = (self.a.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+            let byte = (self.a.clamp(0.0, 1.0) * 255.0).round();
+            let short = (byte / 255.0 * 100.0).round() / 100.0;
+            let alpha = if (short * 255.0).round() == byte {
+                short
+            } else {
+                (byte / 255.0 * 1000.0).round() / 1000.0
+            };
             format!("rgba({r}, {g}, {b}, {alpha})")
         }
     }

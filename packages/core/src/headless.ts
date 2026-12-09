@@ -46,6 +46,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  hitTest: (x: number, y: number) => number | null;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
 };

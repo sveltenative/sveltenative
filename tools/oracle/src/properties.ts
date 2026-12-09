@@ -30,6 +30,42 @@ export const PROPERTIES = [
   "grid-row-end",
   "grid-column-start",
   "grid-column-end",
+  "box-shadow",
+  "background-image",
+  "background-size",
+  "background-position",
+  "background-repeat",
+  "background-clip",
+  "background-origin",
+  "transform",
+  "translate",
+  "scale",
+  "rotate",
+  "transform-origin",
+  "outline-width",
+  "outline-style",
+  "outline-color",
+  "outline-offset",
+  "filter",
+  "pointer-events",
+  "z-index",
+  "will-change",
+  "overscroll-behavior-x",
+  "overscroll-behavior-y",
+  "isolation",
+  "transition-property",
+  "transition-duration",
+  "transition-timing-function",
+  "transition-delay",
+  "transition-behavior",
+  "animation-name",
+  "animation-duration",
+  "animation-timing-function",
+  "animation-delay",
+  "animation-iteration-count",
+  "animation-direction",
+  "animation-fill-mode",
+  "animation-play-state",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,
@@ -43,6 +79,7 @@ export type Measured = {
   tag: string;
   rect: [number, number, number, number];
   styles: Record<string, string>;
+  hit: number;
 };
 
 export const TOLERANCE = 1 / 64 + 1e-4;

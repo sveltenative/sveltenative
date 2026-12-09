@@ -273,3 +273,15 @@ fieldset {
   padding-inline: 0.75em;
   border: 2px groove threedface;
 }
+
+:focus-visible {
+  outline: auto 1px light-dark(rgb(0, 95, 204), rgb(153, 200, 255));
+}
+
+a:focus-visible {
+  outline-offset: 1px;
+}
+
+input:is([type="checkbox" i], [type="radio" i]):focus-visible {
+  outline-offset: 2px;
+}
