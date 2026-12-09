@@ -166,8 +166,15 @@ export class HeadlessHost {
               response.url,
               [...response.headers.entries()],
             );
-            const bytes = await response.arrayBuffer();
-            if (bytes.byteLength > 0) host.received?.(id, bytes);
+            const chunks = response.body ?? [];
+            for await (const chunk of chunks)
+              host.received?.(
+                id,
+                chunk.buffer.slice(
+                  chunk.byteOffset,
+                  chunk.byteOffset + chunk.byteLength,
+                ),
+              );
             host.completed?.(id, null);
           } catch (error) {
             if (!controller.signal.aborted)

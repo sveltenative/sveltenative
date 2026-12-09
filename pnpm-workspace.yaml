@@ -20,5 +20,6 @@ overrides:
   katex: ^0.18.2
 
 allowBuilds:
+  core-js: false
   esbuild: true
   simple-git-hooks: true

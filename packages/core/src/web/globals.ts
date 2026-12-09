@@ -4,6 +4,15 @@ import "core-js/modules/es.typed-array.to-reversed.js";
 import "core-js/modules/es.typed-array.to-sorted.js";
 import "core-js/modules/es.typed-array.with.js";
 import structuredClone from "@ungap/structured-clone";
+import {
+  ByteLengthQueuingStrategy,
+  CountQueuingStrategy,
+  ReadableByteStreamController,
+  ReadableStream,
+  ReadableStreamDefaultReader,
+  TransformStream,
+  WritableStream,
+} from "web-streams-polyfill";
 import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
 import { createCrypto } from "./crypto.ts";
@@ -15,70 +24,9 @@ import {
   EventTarget,
 } from "./events.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
+import { Blob, File, FormData } from "./form-data.ts";
 import { SNStorage, withPropertyAccess } from "./storage.ts";
-
-class Utf8Decoder {
-  decode(input?: ArrayBufferView | ArrayBuffer): string {
-    if (input == null) return "";
-    const bytes =
-      input instanceof ArrayBuffer
-        ? new Uint8Array(input)
-        : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-    let out = "";
-    let index = 0;
-    while (index < bytes.length) {
-      const first = bytes[index++] ?? 0;
-      let code = first;
-      let extra = 0;
-      if (first >= 0xf0) {
-        code = first & 0x07;
-        extra = 3;
-      } else if (first >= 0xe0) {
-        code = first & 0x0f;
-        extra = 2;
-      } else if (first >= 0xc0) {
-        code = first & 0x1f;
-        extra = 1;
-      }
-      for (; extra > 0; extra--)
-        code = (code << 6) | ((bytes[index++] ?? 0) & 0x3f);
-      out += String.fromCodePoint(code);
-    }
-    return out;
-  }
-}
-
-if (!("TextDecoder" in globalThis))
-  Object.assign(globalThis, { TextDecoder: Utf8Decoder });
-
-class Utf8Encoder {
-  encode(input = ""): Uint8Array {
-    const out: Array<number> = [];
-    for (const character of input) {
-      const code = character.codePointAt(0) ?? 0;
-      if (code < 0x80) out.push(code);
-      else if (code < 0x8_00)
-        out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-      else if (code < 0x1_00_00)
-        out.push(
-          0xe0 | (code >> 12),
-          0x80 | ((code >> 6) & 0x3f),
-          0x80 | (code & 0x3f),
-        );
-      else
-        out.push(
-          0xf0 | (code >> 18),
-          0x80 | ((code >> 12) & 0x3f),
-          0x80 | ((code >> 6) & 0x3f),
-          0x80 | (code & 0x3f),
-        );
-    }
-    return new Uint8Array(out);
-  }
-}
-
-if (!("TextEncoder" in globalThis))
-  Object.assign(globalThis, { TextEncoder: Utf8Encoder });
+import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
 
 const native = (globalThis as typeof globalThis & { __sveltenative?: Host })
   .__sveltenative;
@@ -116,6 +64,18 @@ define("AbortSignal", AbortSignal);
 define("Headers", Headers);
 define("Request", Request);
 define("Response", Response);
+define("ReadableStream", ReadableStream);
+define("ReadableStreamDefaultReader", ReadableStreamDefaultReader);
+define("ReadableByteStreamController", ReadableByteStreamController);
+define("WritableStream", WritableStream);
+define("TransformStream", TransformStream);
+define("ByteLengthQueuingStrategy", ByteLengthQueuingStrategy);
+define("CountQueuingStrategy", CountQueuingStrategy);
+define("TextDecoderStream", TextDecoderStream);
+define("TextEncoderStream", TextEncoderStream);
+define("Blob", Blob);
+define("File", File);
+define("FormData", FormData);
 
 if (native?.baseURL != null) {
   const base = new URL(native.baseURL);
