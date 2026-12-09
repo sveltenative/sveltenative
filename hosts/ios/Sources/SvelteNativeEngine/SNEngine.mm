@@ -381,6 +381,27 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}));
   });
+  method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnBytes bytes = sn_core_a11y_tree(engine->_core);
+    return jsi::Value(rt, arrayBuffer(rt, bytes.ptr, bytes.len));
+  });
+  method(host, "a11yRoles", 0, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    jsi::Array out(rt, 256);
+    for (int code = 0; code < 256; ++code) {
+      SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
+      out.setValueAtIndex(rt, code, jsi::String::createFromUtf8(rt, name.ptr, name.len));
+    }
+    return out;
+  });
+  method(host, "focusOrder", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnIds ids = sn_core_a11y_focus_order(engine->_core);
+    jsi::Array out(rt, ids.len);
+    for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
+    return out;
+  });
+  method(host, "reader", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineReader]));
+  });
   method(host, "screenshot", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineScreenshot]));
   });
@@ -618,6 +639,24 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (result.isBool()) proceed = result.getBool();
   });
   return proceed;
+}
+
+- (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value {
+  bool done = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "action", static_cast<double>(target), jsString(rt, name), jsString(rt, value));
+    done = result.isBool() && result.getBool();
+  });
+  return done;
+}
+
+- (BOOL)tab:(BOOL)backward {
+  bool done = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "tab", static_cast<bool>(backward));
+    done = result.isBool() && result.getBool();
+  });
+  return done;
 }
 
 - (void)focused:(int32_t)target {
