@@ -90,13 +90,13 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
   expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
 });
 
-it("rejects Svelte options and an entry beside kit", () => {
+it("rejects Svelte options and an entry beside kit", async () => {
   for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
-    expect(async () =>
+    await expect(async () =>
       sveltenative({ kit: {}, ...options } as Parameters<
         typeof sveltenative
       >[0]),
-    ).toThrow(
+    ).rejects.toThrow(
       "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
     );
 });
