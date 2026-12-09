@@ -1,0 +1,23 @@
+{
+  "name": "@sveltenative/core-linux-x64-gnu",
+  "version": "0.0.0",
+  "license": "MIT",
+  "main": "sveltenative.node",
+  "files": [
+    "sveltenative.node"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "directory": "crates/node/npm/linux-x64-gnu"
+  }
+}

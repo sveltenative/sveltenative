@@ -26,7 +26,9 @@ type Probe = { label: string; value: string };
 const root = path.resolve(import.meta.dirname, "..");
 const reference = path.join(root, "documentation", "docs", "98-reference");
 const require = createRequire(import.meta.url);
-const native = require("../crates/node/sveltenative.node") as Binding;
+const native = require(
+  `../crates/node/npm/${process.platform}-${process.arch}${process.platform === "linux" ? "-gnu" : ""}/sveltenative.node`,
+) as Binding;
 const properties = require("mdn-data/css/properties.json") as Record<
   string,
   MdnProperty

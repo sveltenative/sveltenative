@@ -1,7 +1,7 @@
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
-import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
+import { binding } from "#binding";
 import type { AXAction, AXNode, AXUpdate } from "./a11y.ts";
 import type { HeadlessNative } from "./headless-natives.ts";
 import type { CoreStats, Host, HostStorage } from "./host.ts";
@@ -103,9 +103,10 @@ type NativeCore = {
   stats: () => CoreStats;
 };
 
-const native = createRequire(import.meta.url)(
-  "../../../crates/node/sveltenative.node",
-) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
+const native = binding as {
+  Core: new () => NativeCore;
+  a11yRoles: () => Array<string>;
+};
 const roles = native.a11yRoles();
 
 function* elements(root: SNElement): Generator<SNElement> {

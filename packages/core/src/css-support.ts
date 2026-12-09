@@ -1,6 +1,6 @@
 import type { AST } from "svelte/compiler";
-import { createRequire } from "node:module";
 import { parse } from "svelte/compiler";
+import { binding } from "#binding";
 
 type Unsupported = { declaration: string; start: number };
 
@@ -14,9 +14,9 @@ export const DESCRIPTORS = new Set([
   "page",
 ]);
 
-const native = createRequire(import.meta.url)(
-  "../../../crates/node/sveltenative.node",
-) as { supports: (name: string, value: string) => boolean };
+const native = binding as {
+  supports: (name: string, value: string) => boolean;
+};
 
 function isSupported(property: string, value: string): boolean {
   if (property.startsWith("--") || value.includes("var(")) return true;
