@@ -142,3 +142,4 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
 - `{@html}` outside `<svelte:head>` fails at runtime on native, because Svelte's custom renderer does not support it.
+- Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).
