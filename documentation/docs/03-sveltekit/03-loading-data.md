@@ -32,13 +32,15 @@ The page gets the combined `data` prop, as usual.
 
 Because there's no server-side rendering on a device, every navigation, including the first one, is a client-side navigation. For a route with a server `load`, SvelteKit's router fetches `__data.json` for that route from the server, the same request a browser makes when you click a link after the page has loaded.
 
-The request goes through the platform's networking (`URLSession` on iOS and OkHttp on Android) with the platform's cookie store, so a session cookie that your server set reaches `load` through `cookies`, as it would in a browser.
+The server is the dev server in development, and the origin you set with `app.origin` in a [release build](building-for-release). The one exception is a [prerendered](https://svelte.dev/docs/kit/page-options#prerender) route, whose `__data.json` the build copies into the app, so it loads without the network.
 
-Because nothing renders on the server, the first frame of the app waits for the first route's `__data.json`.
+Because the request goes through the platform's networking (`URLSession` on iOS and OkHttp on Android) and its cookie store, a session cookie that your server sets reaches `load` through `cookies`, as it would in a browser.
+
+The first frame of the app waits for the first route's `__data.json`, since nothing renders on the server.
 
 ## `fetch` in universal `load`
 
-The `fetch` that a universal `load` gets is SvelteKit's, wrapped around the device's own `fetch`. Relative URLs resolve against the server the app was loaded from. Each call is a real request (there's no server-rendered response to reuse, as there is during hydration in a browser).
+The `fetch` that a universal `load` gets is SvelteKit's, wrapped around the device's own `fetch`. Relative URLs resolve against the app's origin, which means they reach the same server as `__data.json`. Each call is a real request (there's no server-rendered response to reuse, as there is during hydration in a browser).
 
 ## Streaming
 

@@ -19,19 +19,19 @@ On iOS and Android, the platform's own text engine (Core Text on iOS) draws your
 
 ## Where font files live
 
-The host downloads each face at runtime, the way a browser does, and resolves its URL against the app's base URL (the dev server, in development). Font files aren't packaged into the app yet.
+The host fetches each face at runtime, the way a browser does, and resolves its URL against the app's page origin. In development, the page origin is the dev server. In a release build, it's the `app.origin` option of the Vite plugin (`https://localhost` by default). The host answers requests to that origin from the files bundled into the app. A font in your public folder therefore loads offline, while a font on another origin (a font CDN, for example) downloads over the network.
 
-We recommend putting fonts in your public folder (`static` in a SvelteKit app) and pointing at them with a root-relative path like `/fonts/Inter.woff2`. That path resolves the same way on the web and on a device. Vite rewrites a path relative to a component for the web build only.
+We recommend putting fonts in your public folder (`static` in a SvelteKit app) and pointing at them with a root-relative path like `/fonts/Inter.woff2`. That path resolves the same way on the web and on a device, but Vite rewrites a path relative to a component for the web build only.
 
 ## Formats
 
-A `src` can list `url()` and `local()` sources, which the host tries in order. It accepts a `url()` source with no `format()` hint, or with one of `woff`, `woff2`, `truetype`, `opentype`, or their `-variations` forms. It skips any other format. Because the core unpacks WOFF and WOFF2 before it hands the font to the platform, WOFF2 is the best choice for download size. A `local()` source matches a font that is already installed on the device, by name.
+A `src` can list `url()` and `local()` sources, which the host tries in order. It accepts a `url()` source with no `format()` hint, or with one of `woff`, `woff2`, `truetype`, `opentype`, or their `-variations` forms, and skips any other format. Because the core unpacks WOFF and WOFF2 before it hands the font to the platform, WOFF2 is the best choice for download size. A `local()` source matches a font that is already installed on the device, by name.
 
 ## Loading and `font-display`
 
 A face downloads when some text first needs it or when you call `document.fonts.load()`. Until it arrives, the text draws in the next family in the stack. Once it does, the core lays the text out again in the new face.
 
-Put another way, every `font-display` value behaves as `swap`: there's no invisible block period and no `optional` cutoff.
+Every `font-display` value behaves as `swap`: there's no invisible block period and no `optional` cutoff.
 
 If you need to wait for a face (before you measure text, for example), [`document.fonts`](web-apis#documentfonts) has the same statuses and events as in Chromium:
 

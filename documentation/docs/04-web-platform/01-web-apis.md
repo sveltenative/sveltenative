@@ -48,7 +48,9 @@ Some of it is thinner than a browser's:
 
 ## `fetch` and streams
 
-`fetch`, `Headers`, `Request`, `Response`, and `AbortController` follow the Fetch standard. They're written in JavaScript over a small transport in each host (URLSession on iOS and OkHttp on Android). Requests share the platform's cookie store and HTTP cache, with relative URLs resolved against the app's base URL.
+`fetch`, `Headers`, `Request`, `Response`, and `AbortController` follow the Fetch standard. They're written in JavaScript over a small transport in each host (URLSession on iOS and OkHttp on Android), with requests sharing the platform's cookie store and HTTP cache.
+
+A relative URL resolves against the app's page origin, which is the dev server in development and the `app.origin` option in a [release build](building-for-release). In a release build, the host answers a `GET` or `HEAD` request to that origin from the files bundled into the app when one matches the path. Every other request goes to the network.
 
 Response bodies stream, which lets you read them chunk by chunk as they arrive:
 
@@ -86,7 +88,7 @@ There's no IndexedDB, Cache API, or `storage` event on native.
 
 Hermes ships only part of `Intl`. On iOS it has `NumberFormat`, `DateTimeFormat`, `Collator`, and `getCanonicalLocales`, but not `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, or `supportedValuesOf`. Its `NumberFormat` also ignores options like `notation` and has no `formatToParts`. Plenty of libraries reach for these at startup, such as i18n runtimes that construct `Intl.Locale` and date libraries that call `formatToParts`.
 
-So the Vite plugin adds the [FormatJS](https://formatjs.github.io) polyfills to the native build. When the app starts, FormatJS's own checks decide which APIs Hermes lacks or gets wrong. Each API that needs a polyfill waits behind a getter on `Intl` (and behind `toLocaleString` and its siblings on numbers and dates) until you first use it, at which point it loads its code and locale data.
+So the Vite plugin adds the [FormatJS](https://formatjs.github.io) polyfills to the native build. When the app starts, FormatJS's own checks decide which APIs Hermes lacks or gets wrong. Each API that needs a polyfill waits behind a getter on `Intl` (and behind `toLocaleString` and its siblings on numbers and dates) until you first use it, at which point it loads its code and locale data. The polyfills don't include `Intl.DurationFormat`, which native doesn't have.
 
 Locale data comes from the plugin's `intl` option:
 
@@ -100,11 +102,11 @@ export default defineConfig({
 });
 ```
 
-Without `locales`, the plugin reads them from a Paraglide project's `project.inlang/settings.json`, or falls back to `en`. `DateTimeFormat` brings every time zone and uses the device's. To turn the polyfills off, set `intl: false`. `sveltekitNative` from `@sveltenative/core/kit` takes the same option in its second argument.
+Without `locales`, the plugin reads them from a Paraglide project's `project.inlang/settings.json`, or falls back to `en`; `DateTimeFormat` brings every time zone and uses the device's. To turn the polyfills off, set `intl: false` (`sveltekitNative` from `@sveltenative/core/kit` takes the same option in its second argument).
 
 This isn't free. With one locale, the polyfills add 1.55 MB minified (423 KB gzipped), plus about 330 KB for each extra locale. The first use of each API costs time too: about 10 ms for `PluralRules`, 21 ms for `NumberFormat`, and around 180 ms for `DateTimeFormat`, measured on the iOS simulator.
 
-When a polyfill stands in, its default locale is the first locale that has data rather than the device's language (and `navigator.language` won't tell you the device's language either). We recommend passing a locale every time you format. There's no `Intl.DurationFormat` on native.
+When a polyfill stands in, its default locale is the first locale that has data rather than the device's language (and `navigator.language` won't tell you the device's language either). We recommend passing a locale every time you format.
 
 ## `document.fonts`
 
@@ -114,7 +116,7 @@ When a polyfill stands in, its default locale is the first locale that has data 
 await document.fonts.load("600 16px Inter");
 ```
 
-The set holds only the faces that come from `@font-face` rules. The `FontFace` constructor throws a `TypeError`, `add()` accepts only a face that's already in the set, and `delete()` and `clear()` do nothing.
+The set holds only the faces that come from `@font-face` rules. The `FontFace` constructor throws a `TypeError`, and `add()` accepts only a face that's already in the set. `delete()` and `clear()` do nothing.
 
 ## What isn't there
 

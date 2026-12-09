@@ -2,7 +2,7 @@
 title: Form actions
 ---
 
-Form actions work on a device with `use:enhance`. The form posts to the action on your server, and SvelteKit applies the result on the device without leaving the page:
+Form actions work on a device with `use:enhance`. A form posts to the action on your server (the dev server in development, and `app.origin` in a [release build](building-for-release)), and SvelteKit applies the result on the device without leaving the page:
 
 ```ts
 /// file: src/routes/todos/+page.server.ts
@@ -63,7 +63,7 @@ Named actions work the same way, through `action="?/name"` on the form or `forma
 
 On the web, a form without `use:enhance` still works without JavaScript, because the browser posts it and loads the page the server sends back. A native app has no such fallback, since JavaScript always runs and there's no document for the server to send back.
 
-Without `use:enhance`, the native DOM posts the form with `fetch` and then reloads the app at the response's URL. The action runs, but its result is lost, so `form` is empty after the reload. Outside a dev session, that reload isn't handled yet at all.
+Without `use:enhance`, the native DOM posts the form with `fetch`, and the app restarts at the response's URL as a [full-page navigation](sveltekit-on-native#limits). The action runs, but its result is lost, so `form` is empty after the restart.
 
 We recommend `use:enhance` on every form with `method="POST"`. Since JavaScript always runs on a device, the enhanced path is the only one a user ever takes.
 

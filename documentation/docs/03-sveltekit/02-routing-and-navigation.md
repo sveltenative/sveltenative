@@ -36,7 +36,7 @@ SvelteKit intercepts a tap on an `<a>`, which fires `click` the way it does in m
 
 - a link to another origin, or one with a `target` other than `_self`, opens in the system browser (or the app that handles the URL), and so does `window.open`
 - a link to a fragment on the current page (`#comments`) scrolls the element with that `id` into view and fires `hashchange`
-- a link with `data-sveltekit-reload` is a full-page navigation, which reloads the app at that URL in development. See the [limits](sveltekit-on-native#limits) of full-page navigations
+- a link with `data-sveltekit-reload` is a full-page navigation, which restarts the app at that URL. See the [limits](sveltekit-on-native#limits) of full-page navigations
 
 ## `goto`
 

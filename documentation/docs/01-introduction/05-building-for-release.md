@@ -1,0 +1,135 @@
+---
+title: Building for release
+---
+
+`sveltenative build` builds your app as a release app for iOS or Android. Run it from your app's folder:
+
+```sh
+pnpm sveltenative build ios
+pnpm sveltenative build android
+```
+
+An app made with `pnpm create sveltenative` has the same commands as its `build:ios` and `build:android` scripts. The [command line reference](cli) lists every option.
+
+A build runs a Vite production build of the native bundle, compiles it to Hermes bytecode, generates a native project, and builds that project with Xcode or Gradle. At launch, the release app loads the bytecode without a dev server and without parsing any JavaScript.
+
+## What you need
+
+- Node
+- Rust, installed with `rustup`, because every build compiles the Rust core for the platform (the build adds the Rust targets it needs)
+- for iOS, a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- for Android, the Android SDK with NDK 29.0.14206865, and JDK 21 for Gradle
+
+The Hermes compiler comes with `@sveltenative/cli`, and the Android host brings its own Gradle wrapper, which means neither needs an install of its own. The first iOS build also downloads the Hermes framework.
+
+## The `app` option
+
+The `app` option of the Vite plugin describes the release app:
+
+```ts
+/// file: vite.config.ts
+import { sveltenative } from "@sveltenative/core/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    ...sveltenative({ app: { name: "Todos", id: "com.example.todos" } }),
+  ],
+});
+```
+
+- `name` is the name under the app's icon. It defaults to the `name` in `package.json`, and with everything except letters and digits stripped out, it also names the files the build writes (`Todos.app`, for example)
+- `id` is the bundle identifier on iOS and the application ID on Android. It defaults to `com.example.` followed by the name in lowercase
+- `origin` is the app's page origin, which defaults to `https://localhost` (explained in the next section)
+
+The `version` in `package.json` becomes the app's version (`CFBundleShortVersionString` on iOS and `versionName` on Android). The build number is the major version times 1,000,000, plus the minor version times 1,000, plus the patch version. For example, `1.2.3` becomes build `1002003`. Because a prerelease tag doesn't change the build number, each build you upload to a store needs a new version.
+
+## The page origin
+
+A release app has a page origin, just as a browser page does. The app starts at the root of that origin, and relative URLs in `fetch`, `<img>`, and `@font-face` resolve against it.
+
+The host answers `GET` and `HEAD` requests to the origin from the files bundled into the app. Every other request goes to the network, which keeps asset URLs the same as on the web. The bundled files are everything the build writes to `dist/native`, except `main.js` and the source maps:
+
+- the bytecode, `main.hbc`
+- your public folder (`static` in a SvelteKit app)
+- the assets that Vite emits for your imports
+- the `__data.json` files of prerendered SvelteKit routes
+
+These files load offline. A request to the origin for a path with no bundled file goes to the network. With the default `https://localhost`, nothing answers it. If your app calls its own API with relative URLs (`fetch("/api/posts")`), set `origin` to the server that hosts that API.
+
+## SvelteKit apps
+
+A SvelteKit release app sets `origin` to its deployed server:
+
+```ts
+/// file: vite.config.ts
+import adapter from "@sveltejs/adapter-node";
+import { sveltekitNative } from "@sveltenative/core/kit";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    sveltekitNative(
+      { adapter: adapter() },
+      {
+        app: {
+          name: "Todos",
+          id: "com.example.todos",
+          origin: "https://todos.example.com",
+        },
+      },
+    ),
+  ],
+});
+```
+
+SvelteKit's client router runs in the app the same way it does in a browser. A navigation fetches the route's `__data.json` from the origin, and form actions and API routes go there too. Prerendered routes load from the bundle instead. A full-page navigation reruns the bundled bytecode at the new URL.
+
+An installed app keeps calling your server long after you deploy a new version of it. It never checks its version against the server. Keep the server compatible with the app versions people still have installed (see [SvelteKit on native](sveltekit-on-native#limits)).
+
+## iOS
+
+`sveltenative build ios` makes an `.app` that targets iOS 26 and later:
+
+- by default, an unsigned `.app` for devices in `dist/ios/device`
+- with `--simulator`, an `.app` for the iOS simulator in `dist/ios/simulator`
+- with `--team <id>`, an archive signed for that Apple development team and exported as an `.ipa` for App Store Connect in `dist/ios/device`. The build lets Xcode create or update the provisioning profiles it needs
+
+A simulator build installs with `simctl`:
+
+```sh
+xcrun simctl install booted dist/ios/simulator/Todos.app
+```
+
+The build compiles for `arm64` only, so a simulator build runs on a Mac with Apple silicon.
+
+## Android
+
+`sveltenative build android` makes an `.apk` and an `.aab` in `dist/android`, for Android 9 (API 28) and later. Both hold the `arm64-v8a` and `x86_64` libraries, with R8 shrinking the app's code. You upload the `.aab` to Google Play, and the `.apk` installs with `adb install`.
+
+The build signs both with the debug key by default, which is fine for testing but not for Google Play. To sign with your own key, set these Gradle properties:
+
+```properties
+/// file: ~/.gradle/gradle.properties
+snKeystore=/Users/you/keys/upload.jks
+snKeystorePassword=*****
+snKeyAlias=upload
+snKeyPassword=*****
+```
+
+Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `snKeystore` as an absolute path.
+
+## The generated projects
+
+Every build generates the native projects in `.sveltenative/ios` (an XcodeGen spec that uses the iOS host as a Swift package) and `.sveltenative/android` (a Gradle build that includes the Android host). They're build output, like `dist`. Every build overwrites them, which means a change you make there lasts only until the next build. Add `.sveltenative/` to your `.gitignore` (an app made with `pnpm create sveltenative` already has it).
+
+## Limits
+
+Release builds are new, with a few parts missing:
+
+- release apps have no icon or launch screen yet
+- there's no way yet to add your own settings to the generated projects (an `Info.plist` key, a permission, or an entitlement, for example)
+- the `.ipa` export with `--team` hasn't been tested
+- because R8 may strip a class that the Android host needs (the crash only shows up at runtime), try the release `.apk` on an emulator or device before you ship it
+- because a release app loads no driver, `sveltenative drive` and `sveltenative verify` work only with the dev apps
+- a full-page navigation in a SvelteKit release app hasn't been tested on a device

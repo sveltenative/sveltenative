@@ -1,3 +1,72 @@
 ---
-title: The Chromium oracle
+title: Chromium oracle
 ---
+
+Within the CSS that Svelte Native supports, Chromium's behavior is correct by definition, and a native difference is a bug. The _oracle_ is how the project holds itself to that. It renders the same Svelte component in two places, the Rust core through the [headless host](headless-tests) and plain DOM in headless Chromium, and compares every element.
+
+## What it compares
+
+The oracle walks both trees in document order and, for each element, compares:
+
+- the tag, so that both sides built the same tree
+- the border box, and the box of each line or fragment of an inline element
+- the box of each line of text
+- which element a hit test at the box's center lands on
+- about 170 computed properties, read with `getComputedStyle` in Chromium and from the core on the other side
+- the boxes and computed styles of `::before`, `::after`, and `::marker`
+- for SVG shapes, the bounding box and the transform matrix
+
+Boxes match when they're within 1/64px, which is the precision Chromium lays out at. Computed values must match exactly, as strings.
+
+Two smaller suites use the same setup. One pauses the animations in a fixture and seeks them to a series of times, then compares the animated values. The other compares the accessibility tree (roles, names, and states) with Chromium's, along with the order that Tab moves focus in.
+
+## Text on both sides
+
+Real fonts measure differently on every machine, so both sides use Ahem, a test font in which every character is a square as wide as the font size. In Chromium, the page loads an Ahem font that the repo generates itself and forces it onto every element. The headless host measures text with the same metrics, rounding them the way Chromium does, which makes text layout, line breaking included, exactly comparable.
+
+## Fixtures
+
+A _fixture_ is a Svelte component in `tools/oracle/fixtures`, named for the area it covers (for example `Flex.svelte`, `Tables.svelte`, or `Bidi.svelte`):
+
+```svelte
+<!--- file: tools/oracle/fixtures/Buttons.svelte --->
+<button>Default</button>
+<button class="styled">Styled</button>
+<button disabled>Off</button>
+
+<style>
+  .styled {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 8px;
+    background: oklch(0.6 0.2 260);
+    color: white;
+    font-size: 16px;
+  }
+</style>
+```
+
+The oracle picks up every component in that folder, along with the accessibility fixtures in `tools/oracle/a11y` and each app's `src/App.svelte` in `apps`. To cover a new case, add a component and run the oracle. Both sides render at 390 by 844. Because `fetch` never resolves on either side, an app renders its loading state.
+
+## Running it
+
+The oracle is part of the repo's test suite:
+
+```sh
+pnpm test
+```
+
+This builds the core's Node binding and runs every test, the oracle included. To run only the oracle after the binding is built, point Vitest at its folder:
+
+```sh
+pnpm exec vitest run tools/oracle
+```
+
+Because Chromium comes from Playwright's cache on your machine, the oracle downloads nothing. A fixture that differs fails with one line per difference:
+
+```
+#3 <button> rect: chromium 8, 8, 82, 34; core 8, 8, 82, 33
+#3 <button> line-height: chromium normal; core 17px
+```
+
+Each line names the element's index and tag, then what Chromium reported and what the core reported.

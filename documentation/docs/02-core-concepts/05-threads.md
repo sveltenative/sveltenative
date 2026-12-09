@@ -49,8 +49,9 @@ export async function buildIndex(posts: Array<Post>): Promise<Index> {
 
 On both platforms, your JavaScript runs on Hermes V1, the engine React Native uses, not on the JavaScriptCore or V8 engine a browser would use. A few things follow from that:
 
+- a [release build](building-for-release) compiles your app to Hermes bytecode, which the app loads at launch without parsing any JavaScript
 - the build lowers your syntax to ES2017, which lets you write modern JavaScript and TypeScript as usual
-- dynamic `import()` doesn't work on a device, which means you can't lazy-load code that a native app needs
+- dynamic `import()` works, but it doesn't split anything off, because a release build puts the whole app in one bundle
 - missing built-ins that libraries reach for (`Array.prototype.toSorted` and `Array.fromAsync`, along with the typed array `toSorted`, `toReversed`, and `with`) are filled in from core-js
 - `Intl` is only partly built in. The plugin fills the gaps as each API is first used, which [web APIs](web-apis) covers
 

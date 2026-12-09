@@ -1,3 +1,120 @@
 ---
 title: Headless tests
 ---
+
+The _headless host_ runs your components against the real Rust core inside Node, with no simulator, emulator, or browser. A test mounts a component, taps and types into it, and then asks the core what a device would show (the text, the layout boxes, the computed styles, and the accessibility tree).
+
+```ts
+/// file: src/App.test.ts
+import { render } from "@sveltenative/core/headless";
+import { expect, it } from "vitest";
+import App from "./App.svelte";
+
+it("counts up and resets", async () => {
+  const app = render(App);
+  const count = app.find((element) => element.classList.contains("count"));
+
+  app.click(app.byText("+"));
+  app.click(app.byText("+"));
+  expect(app.text(count)).toBe("2");
+
+  app.click(app.byText("Reset"));
+  expect(app.text(count)).toBe("0");
+
+  await app.destroy();
+});
+```
+
+Each render takes milliseconds, because the component is compiled once and mounted in the same process as the test.
+
+## Setting up Vitest
+
+Add Vitest to your app:
+
+```sh
+pnpm add -D vitest
+```
+
+Vitest reads your `vite.config.ts`. The Svelte Native plugin in it already handles what a test run needs. It compiles your components for the native renderer and resolves packages the way the native build does. You don't need a separate config; you can run your tests with `pnpm vitest`.
+
+If your tests render Bits UI components, Vite has to compile them for the native renderer too, rather than load them as they come from `node_modules`:
+
+```ts
+/// file: vite.config.ts
+import { sveltenative } from "@sveltenative/core/vite";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: sveltenative(),
+  test: {
+    server: {
+      deps: { inline: ["bits-ui", "vaul-svelte", "svelte-toolbelt", "runed"] },
+    },
+  },
+});
+```
+
+## Finding and driving elements
+
+`render` returns a harness. You find an element with `find` (which takes a predicate), `byText` (the trimmed text of the element), or `byTag`, and `elements()` iterates over all of them. Then you drive them the way a user would:
+
+- `click(element)` fires the whole tap sequence, from `pointerdown` to `click`
+- `type(element, text)` types into a text field, where `\n` presses the return key
+- `press(element, key)` fires a key's `keydown` and `keyup`
+- `drag(element, points)` moves a touch along a path
+- `scroll(element, x, y)` scrolls a container
+- `tapAt(x, y)` hit-tests a point through the core and taps whatever is there
+- `tab()` and `blur()` move focus
+
+Every one of these settles before it returns: Svelte flushes its updates, the renderer hands its changes to the core, and the harness loads images and runs animation frames until nothing is left to do. You can assert right away.
+
+## Asking the core
+
+Because the core answers these, they're the same values a device would use:
+
+- `text(element)` returns the element's text
+- `rect(element)` returns its border box, and `textRects(element)` one box per line of its text
+- `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
+- `focused()` returns the focused element
+- `a11y()` returns the accessibility tree, and `focusOrder()` the order that Tab follows
+- `surfaces()` lists the native sheets, dialogs, popovers, and menus that `@sveltenative/ui` has presented, and `dismiss()` and `select(id)` act on the topmost one
+
+```ts
+it("keeps the toolbar on one line", async () => {
+  const app = render(App);
+  const toolbar = app.byTag("nav");
+  expect(app.style(toolbar, "display")).toBe("flex");
+  expect(app.rect(toolbar).height).toBe(44);
+  await app.destroy();
+});
+```
+
+## Text metrics
+
+Every platform measures text with its own engine, so a headless test can't match a device's text widths. Instead, the headless host uses Ahem-style metrics: every character is a square exactly as wide as the font size (whatever the `font-family`), with an ascent of 0.8 em and a descent of 0.2 em. Text in a 16px font is 16px per character: "Buy milk" is 128px wide and 16px tall.
+
+Layout assertions come out exact and the same on every machine, but a test can't tell you whether a label fits on a device. For that, use [`sveltenative verify`](verifying-an-app), which flags elements that overflow the screen.
+
+## Options
+
+`render` takes a second argument:
+
+```ts
+const app = render(App, {
+  viewport: { width: 820, height: 1180, fontScale: 2, dark: true },
+  storage: new Map([["todos", "[]"]]),
+  images: (src) => (src.includes("avatar") ? [80, 80] : [600, 400]),
+});
+```
+
+- `viewport` sets the size in `px` (390 by 844 by default), and optionally the text size (`fontScale`), dark mode, reduced motion, and the safe-area insets
+- `storage` backs `localStorage`, which lets you start a test with saved data and read what the app wrote
+- `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded
+
+Because `fetch` is Node's own, stub it in tests that load data (`vi.stubGlobal("fetch", ...)`, for example). Animations and transitions run on the harness's clock, which `advance(ms)` moves forward a frame at a time, rather than on wall time.
+
+## Limits
+
+Because the harness renders one app at a time and shares one core across renders, call `destroy()` at the end of each test. Text never matches a device's, as above. Because nothing is drawn, there are no screenshots, and the platform's own views and screen readers aren't involved. To test those, run the app on a device and [drive it](driving-a-device).
+
+Svelte Native's own tests use the same harness. Each app in the repo has its tests next to its components. The [Chromium oracle](chromium-oracle) uses the harness to compare the core's layout with Chromium's.

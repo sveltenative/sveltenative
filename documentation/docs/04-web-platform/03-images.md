@@ -27,7 +27,9 @@ An `<img>` on iOS and Android is a native image view, which the core sizes and p
 
 ## Sources
 
-`src` takes an absolute URL, a `data:` URL, or a path relative to the app's base URL (in development, that's the dev server). Each platform decodes whatever formats its own image stack supports, which covers PNG, JPEG, GIF, and WebP on both.
+`src` takes an absolute URL, a `data:` URL, or a path that resolves against the app's page origin. In development, the page origin is the dev server. In a release build, it's the `app.origin` option of the Vite plugin (`https://localhost` by default). The host answers requests to that origin from the files bundled into the app. An image in your public folder, or one you import so that Vite emits it, therefore loads offline, while every other URL goes to the network. The [release builds](building-for-release) guide covers the page origin in more detail.
+
+Each platform decodes whatever formats its own image stack supports, which covers PNG, JPEG, GIF, and WebP on both.
 
 Only `src` counts on native, though. `srcset`, `sizes`, and the `<source>` elements of a `<picture>` are ignored there, while the web build still uses them. Since the host downsamples every image to the size it's drawn at, a large `src` costs you download time but not much memory.
 
