@@ -3,7 +3,7 @@ import antfu from "@antfu/eslint-config";
 export default antfu(
   {
     type: "lib",
-    ignores: ["**/*.md", "**/dist/**", "target/**", ".oracle/**"],
+    ignores: ["**/*.md", "**/*.html", "**/dist/**", "target/**", ".oracle/**"],
     stylistic: false,
     markdown: false,
     antislop: true,

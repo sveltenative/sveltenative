@@ -1,0 +1,14 @@
+{
+  "name": "counter",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:native": "vite build --mode native"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "svelte": "^5.60.2"
+  }
+}

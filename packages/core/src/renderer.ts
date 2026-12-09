@@ -102,7 +102,18 @@ class Bridge {
   private nextSheet = 1;
   private readonly detached = new Set<SNChild>();
   private readonly sheets = new Map<string, number>();
+  private readonly elements = new Map<number, SNElement>();
   readonly flushListeners = new Set<() => void>();
+
+  private forget(node: SNChild): void {
+    node.isDestroyed = true;
+    if (!(node instanceof SNElement)) {
+      return;
+    }
+
+    this.elements.delete(node.id);
+    for (const child of node.children()) this.forget(child);
+  }
 
   id(): number {
     return this.nextId++;
@@ -123,6 +134,15 @@ class Bridge {
   connect(backend: Backend): void {
     this.backend = backend;
     this.flush();
+  }
+
+  register(element: SNElement): SNElement {
+    this.elements.set(element.id, element);
+    return element;
+  }
+
+  element(id: number): SNElement | undefined {
+    return this.elements.get(id);
   }
 
   removed(node: SNChild): void {
@@ -156,7 +176,7 @@ class Bridge {
         continue;
       }
 
-      node.isDestroyed = true;
+      this.forget(node);
       this.words.push(OP.destroy, node.id);
     }
     this.detached.clear();
@@ -174,6 +194,10 @@ const bridge = new Bridge();
 
 export function connect(backend: Backend): void {
   bridge.connect(backend);
+}
+
+export function elementById(id: number): SNElement | undefined {
+  return bridge.element(id);
 }
 
 export function flush(): void {
@@ -197,8 +221,8 @@ export function setState(element: SNElement, flags: number): void {
   bridge.emit(OP.setState, element.id, flags);
 }
 
-export const html = new SNElement(0, "html");
-export const body = new SNElement(1, "body");
+export const html = bridge.register(new SNElement(0, "html"));
+export const body = bridge.register(new SNElement(1, "body"));
 html.first = body;
 html.last = body;
 body.parent = html;
@@ -377,7 +401,7 @@ export default createRenderer<{
     return fragment;
   },
   createElement(name) {
-    const element = new SNElement(bridge.id(), name);
+    const element = bridge.register(new SNElement(bridge.id(), name));
     bridge.emit(OP.createElement, element.id, bridge.string(name));
     return element;
   },

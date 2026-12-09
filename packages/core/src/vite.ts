@@ -3,9 +3,19 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
 import { fileURLToPath } from "node:url";
 
+export type Target = "web" | "native";
+
 const STYLE = "\0sveltenative-style:";
 const RENDERER = fileURLToPath(new URL("renderer.ts", import.meta.url));
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
+const NATIVE_CONDITIONS = [
+  "sveltenative",
+  "svelte-custom-renderer",
+  "svelte",
+  "module",
+  "import",
+  "default",
+];
 
 export function lowerCss(code: string, filename: string): string {
   const result = transform({
@@ -17,7 +27,7 @@ export function lowerCss(code: string, filename: string): string {
   return new TextDecoder().decode(result.code);
 }
 
-function styles(): Plugin {
+function nativeStyles(): Plugin {
   return {
     name: "sveltenative:styles",
     enforce: "post",
@@ -51,41 +61,63 @@ function styles(): Plugin {
   };
 }
 
-export function sveltenative(): Array<Plugin> {
-  return [
-    ...svelte({
-      compilerOptions: {
-        experimental: { customRenderer: "@sveltenative/core/renderer" },
-      },
-      dynamicCompileOptions: () => ({ generate: "client" }),
-    }),
-    styles(),
-    {
-      name: "sveltenative:conditions",
-      config() {
-        return {
-          resolve: {
-            conditions: [
-              "svelte-custom-renderer",
-              "svelte",
-              "module",
-              "import",
-              "default",
-            ],
-          },
-          ssr: {
-            resolve: {
-              conditions: [
-                "svelte-custom-renderer",
-                "svelte",
-                "import",
-                "node",
-                "default",
-              ],
+function nativeTarget(): Plugin {
+  return {
+    name: "sveltenative:native",
+    config(_, env) {
+      return {
+        resolve: { conditions: NATIVE_CONDITIONS },
+        ssr: { resolve: { conditions: [...NATIVE_CONDITIONS, "node"] } },
+        ...(env.command === "build" && {
+          build: {
+            outDir: "dist/native",
+            target: "es2019",
+            emptyOutDir: true,
+            copyPublicDir: false,
+            rolldownOptions: {
+              input: "src/main.ts",
+              output: {
+                format: "iife",
+                entryFileNames: "main.js",
+                codeSplitting: false,
+              },
             },
           },
-        };
-      },
+        }),
+      };
     },
+  };
+}
+
+const NATIVE_MODES = new Set(["native", "test"]);
+
+function only(plugins: Array<Plugin>, target: Target): Array<Plugin> {
+  return plugins.map((plugin) => ({
+    ...plugin,
+    apply(config, env) {
+      if (NATIVE_MODES.has(env.mode) !== (target === "native")) return false;
+      const own = plugin.apply;
+      if (own == null) return true;
+      return typeof own === "string" ? own === env.command : own(config, env);
+    },
+  }));
+}
+
+export function sveltenative(): Array<Plugin> {
+  return [
+    ...only(svelte(), "web"),
+    ...only(
+      [
+        ...svelte({
+          compilerOptions: {
+            experimental: { customRenderer: "@sveltenative/core/renderer" },
+          },
+          dynamicCompileOptions: () => ({ generate: "client" }),
+        }),
+        nativeStyles(),
+        nativeTarget(),
+      ],
+      "native",
+    ),
   ];
 }

@@ -302,6 +302,14 @@ pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> 
 }
 
 /// # Safety
+/// `core` must be live. Pass `u32::MAX` to release.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {
+    let core = unsafe { &mut *core };
+    core.core.press((id != u32::MAX).then_some(id));
+}
+
+/// # Safety
 /// `core` must be live and `property` valid. The result stays valid until the next call on `core`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: SnStr) -> SnStr {

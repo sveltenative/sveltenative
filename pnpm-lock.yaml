@@ -243,6 +243,15 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(yaml@2.9.1))
 
+  apps/counter:
+    dependencies:
+      '@sveltenative/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+
   packages/core:
     dependencies:
       svelte:

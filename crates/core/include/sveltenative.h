@@ -86,6 +86,8 @@ const SnNode *sn_core_render(SnCore *core, size_t *count);
 
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 
+void sn_core_press(SnCore *core, uint32_t id);
+
 SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 #ifdef __cplusplus

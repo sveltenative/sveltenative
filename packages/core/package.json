@@ -4,6 +4,10 @@
   "version": "0.0.0",
   "license": "MIT",
   "exports": {
+    ".": {
+      "sveltenative": "./src/start-native.ts",
+      "default": "./src/start-web.ts"
+    },
     "./renderer": "./src/renderer.ts",
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts"

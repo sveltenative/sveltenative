@@ -2,7 +2,7 @@ use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
     SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_computed, sn_core_free,
-    sn_core_hit_test, sn_core_new, sn_core_render, sn_core_set_env,
+    sn_core_hit_test, sn_core_new, sn_core_press, sn_core_render, sn_core_set_env,
 };
 use sveltenative_core::op;
 
@@ -36,7 +36,7 @@ fn host_drives_the_core_through_the_c_abi() {
     let strings = [
         "button",
         "Tap",
-        "button { background: rgb(255 0 0); border-radius: 4px; }",
+        "button { background: rgb(255 0 0); border-radius: 4px; } button:active { background: rgb(0 255 0); }",
         "background-color",
     ];
     let words = [
@@ -99,6 +99,13 @@ fn host_drives_the_core_through_the_c_abi() {
 
         assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 2);
         assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);
+
+        sn_core_press(core, 3);
+        let mut count = 0;
+        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        let pressed = nodes.iter().find(|node| node.id == 2).expect("button");
+        assert_eq!(pressed.background.g, 1.0);
+        sn_core_press(core, u32::MAX);
 
         let value = sn_core_computed(core, 2, str_of(strings[3]));
         let value = std::slice::from_raw_parts(value.ptr, value.len);

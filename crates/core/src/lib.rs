@@ -210,6 +210,35 @@ impl Core {
             .map(|node| node.frame)
     }
 
+    pub fn is_disabled(&self, id: NodeId) -> bool {
+        self.tree.element(id).is_some_and(|element| {
+            matches!(
+                &*element.tag,
+                "button" | "input" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
+            ) && element.attr("disabled").is_some()
+        })
+    }
+
+    pub fn press(&mut self, id: Option<NodeId>) {
+        let mut current = Some(HTML);
+        let mut stack = Vec::new();
+        while let Some(node) = current {
+            stack.extend(self.tree.element_children(node));
+            if let Some(element) = self.tree.element_mut(node) {
+                element.state = State(element.state.0 & !State::ACTIVE);
+            }
+            current = stack.pop();
+        }
+        let mut current = id.filter(|&id| !self.is_disabled(id));
+        while let Some(node) = current {
+            if let Some(element) = self.tree.element_mut(node) {
+                element.state = State(element.state.0 | State::ACTIVE);
+            }
+            current = self.tree.node(node).parent;
+        }
+        self.dirty = true;
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         let mut origins = std::collections::HashMap::new();
