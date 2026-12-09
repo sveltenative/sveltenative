@@ -99,4 +99,5 @@ export default antfu(
     files: ["**/vite.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
+  { files: ["scripts/**"], rules: { "node/no-process-env": "off" } },
 );

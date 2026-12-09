@@ -1,0 +1,61 @@
+name: Counter
+options:
+  bundleIdPrefix: dev.sveltenative
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    ARCHS: arm64
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+packages:
+  SvelteNative:
+    path: ../../../hosts/ios
+targets:
+  Counter:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: Bundle/main.hbc
+        buildPhase: resources
+    dependencies:
+      - package: SvelteNative
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Counter
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sveltenative.counter
+  CounterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: Counter
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sveltenative.counter.uitests
+        TEST_TARGET_NAME: Counter
+schemes:
+  Counter:
+    build:
+      targets:
+        Counter: all
+        CounterUITests: [test]
+    test:
+      targets:
+        - CounterUITests

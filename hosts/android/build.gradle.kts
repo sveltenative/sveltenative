@@ -1,0 +1,70 @@
+plugins {
+  id("com.android.library") version "9.5.3"
+}
+
+group = "dev.sveltenative"
+
+val hermesVersion = providers.gradleProperty("hermesVersion").get()
+val repoRoot: File = rootDir.resolve("../..").canonicalFile
+val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
+
+android {
+  namespace = "dev.sveltenative"
+  compileSdk = 37
+  ndkVersion = "29.0.14206865"
+
+  defaultConfig {
+    minSdk = 28
+    consumerProguardFiles("consumer-rules.pro")
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
+    externalNativeBuild {
+      cmake {
+        arguments += listOf(
+          "-DANDROID_STL=c++_shared",
+          "-DSN_NATIVE_DIR=$nativeDir",
+          "-DSN_HERMES_VERSION=$hermesVersion",
+          "-DSN_CORE_INCLUDE=${repoRoot.resolve("crates/core/include")}",
+        )
+      }
+    }
+  }
+
+  buildFeatures {
+    prefab = true
+  }
+
+  packaging {
+    jniLibs {
+      excludes += "**/libhermesvm.so"
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "4.1.2"
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  implementation("com.facebook.hermes:hermes-android:$hermesVersion")
+}
+
+val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {
+  workingDir = repoRoot
+  executable = "node"
+  args("scripts/build-android-native.ts", nativeDir.path, hermesVersion)
+  environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
+}
+
+tasks.configureEach {
+  if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) dependsOn(buildCore)
+}
