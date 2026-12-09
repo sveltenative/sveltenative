@@ -19,9 +19,13 @@ impl Len {
         self.px + self.pct / 100.0 * basis
     }
 
+    pub const ZERO_PERCENT: Self = Self { px: 0.0, pct: -0.0 };
+
     pub fn css(self) -> String {
         let px = |v: f32| format!("{}px", serialize_number(v));
-        if self.pct == 0.0 {
+        if self.px == 0.0 && self.pct == 0.0 && self.pct.is_sign_negative() {
+            "0%".to_owned()
+        } else if self.pct == 0.0 {
             px(self.px)
         } else if self.px == 0.0 {
             format!("{}%", serialize_number(self.pct))
@@ -227,6 +231,14 @@ pub fn number(value: &str, units: &Units) -> Option<f32> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(number),
         Term::Len(_) => Err(fail()),
+    })
+}
+
+pub fn integer(value: &str, units: &Units) -> Option<i32> {
+    value.parse::<i32>().ok().or_else(|| {
+        number(value, units)
+            .filter(|_| value.contains('('))
+            .map(|n| n.round() as i32)
     })
 }
 

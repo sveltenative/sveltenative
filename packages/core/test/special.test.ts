@@ -13,10 +13,13 @@ function byClass(app: ReturnType<typeof render>, name: string): SNElement {
   );
 }
 
-it("routes window, document, and body handlers, size bindings, and on: directives, drops head, and runs transitions", async () => {
+it("routes window, document, and body handlers, size bindings, and on: directives, sets the title from head, and runs transitions", async () => {
   const app = render(Special);
+  expect(document.title).toBe("0 keys");
   app.press(byClass(app, "field"), "a");
   expect(app.text(byClass(app, "keys"))).toBe("document:a,body:a,window:a");
+  app.settle();
+  expect(document.title).toBe("3 keys");
   expect(Number(app.text(byClass(app, "width")))).toBeGreaterThan(0);
   await Promise.resolve();
   app.settle();
@@ -50,13 +53,18 @@ it("routes window, document, and body handlers, size bindings, and on: directive
 
 it("reports what native platforms ignore", () => {
   const rewritten = rewriteBindings(
-    "<svelte:window onresize={() => {}} bind:scrollY={y} bind:this={w} />\n<svelte:head><title>x</title></svelte:head>",
+    '<svelte:window onresize={() => {}} bind:scrollY={y} bind:this={w} />\n<svelte:head><title>x</title><meta name="a" /><style>p {}</style>{@html head}</svelte:head>',
     "Page.svelte",
   );
   expect(rewritten?.dropped).toEqual([
     "svelte:window bind:this",
-    "<svelte:head>",
+    "<svelte:head> <style>",
+    "<svelte:head> {@html}",
   ]);
+  expect(rewritten?.code).not.toContain("@html");
+  expect(rewritten?.code).toContain(
+    '{#if ((document.title = ["x"].join("")), false)}{/if}',
+  );
   expect(rewritten?.code).toContain('__sn_on(window, "resize"');
   expect(rewritten?.code).toContain("y = window.scrollY");
 });

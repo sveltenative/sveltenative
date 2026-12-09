@@ -174,6 +174,76 @@ function motionMarker(
   return `{@attach ${TRANSITION_MARKER}(${flags}, () => ${node.name}, ${params})}`;
 }
 
+const HEAD_NO_OPS = new Set(["meta", "link"]);
+
+function titleOf(source: string, element: AST.TitleElement): string {
+  const parts = element.fragment.nodes.map((child) =>
+    child.type === "Text"
+      ? JSON.stringify(child.data)
+      : child.type === "ExpressionTag"
+        ? `((${sourceOf(source, child.expression)}) ?? "")`
+        : '""',
+  );
+  return `{#if ((document.title = [${parts.join(", ")}].join("")), false)}{/if}`;
+}
+
+function unwrapHead(
+  source: string,
+  node: AST.SvelteHead,
+  out: MagicString,
+  dropped: Array<string>,
+): void {
+  const { nodes: children } = node.fragment;
+  if (children.length === 0) {
+    out.remove(node.start, node.end);
+    return;
+  }
+  out.remove(node.start, located(children[0]).start);
+  out.remove(located(children.at(-1)).end, node.end);
+  for (const child of nodes(children)) {
+    switch (child.type) {
+      case "HtmlTag": {
+        out.remove(child.start, child.end);
+        dropped.push("<svelte:head> {@html}");
+        break;
+      }
+      case "TitleElement": {
+        out.overwrite(
+          child.start,
+          child.end,
+          titleOf(source, child as AST.TitleElement),
+        );
+        break;
+      }
+      case "RegularElement": {
+        const { name } = child as AST.RegularElement;
+        if (!HEAD_NO_OPS.has(name)) dropped.push(`<svelte:head> <${name}>`);
+        break;
+      }
+      default:
+    }
+  }
+}
+
+function isInside(heads: Array<AST.SvelteHead>, tag: AST.HtmlTag): boolean {
+  return heads.some((head) => head.start < tag.start && tag.end < head.end);
+}
+
+function rewriteHtml(
+  source: string,
+  tag: AST.HtmlTag,
+  out: MagicString,
+  imports: Array<string>,
+): void {
+  out.overwrite(
+    tag.start,
+    tag.end,
+    `<SN__Html html={${sourceOf(source, tag.expression)}} />`,
+  );
+  const line = 'import { Html as SN__Html } from "@sveltenative/core/html";';
+  if (!imports.includes(line)) imports.unshift(line);
+}
+
 export function rewriteSpecial(
   source: string,
   root: AST.Root,
@@ -181,6 +251,8 @@ export function rewriteSpecial(
 ): SpecialRewrite {
   const dropped: Array<string> = [];
   const calls: Array<string> = [];
+  const imports: Array<string> = [];
+  const heads: Array<AST.SvelteHead> = [];
   let isChanged = false;
   for (const node of nodes(root.fragment)) {
     if (isSpecial(node)) {
@@ -200,9 +272,16 @@ export function rewriteSpecial(
     }
     switch (node.type) {
       case "SvelteHead": {
-        dropped.push("<svelte:head>");
-        out.remove(node.start, node.end);
+        heads.push(node as AST.SvelteHead);
+        unwrapHead(source, node as AST.SvelteHead, out, dropped);
         isChanged = true;
+        break;
+      }
+      case "HtmlTag": {
+        if (!isInside(heads, node as AST.HtmlTag)) {
+          rewriteHtml(source, node as AST.HtmlTag, out, imports);
+          isChanged = true;
+        }
         break;
       }
       case "TransitionDirective":
@@ -221,12 +300,14 @@ export function rewriteSpecial(
       default:
     }
   }
-  if (calls.length === 0) return { isChanged, dropped };
-  const setup = [
-    'import { on as __sn_on } from "svelte/events";',
-    'import { onMount as __sn_onMount } from "svelte";',
-    `__sn_onMount(() => { const offs = [${calls.join(", ")}]; return () => { for (const off of offs) off(); }; });`,
-  ].join("\n");
+  if (calls.length > 0)
+    imports.push(
+      'import { on as __sn_on } from "svelte/events";',
+      'import { onMount as __sn_onMount } from "svelte";',
+      `__sn_onMount(() => { const offs = [${calls.join(", ")}]; return () => { for (const off of offs) off(); }; });`,
+    );
+  if (imports.length === 0) return { isChanged, dropped };
+  const setup = imports.join("\n");
   if (root.instance == null) out.prepend(`<script>\n${setup}\n</script>\n`);
   else out.appendLeft(located(root.instance.content).end, `\n${setup}\n`);
   return { isChanged, dropped };

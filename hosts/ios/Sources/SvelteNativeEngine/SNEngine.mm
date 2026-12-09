@@ -318,6 +318,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "rect", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return rect(engine, rt, args[0]);
   });
+  method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+    return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
+  });
   method(host, "viewport", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     jsi::Array out(rt, 2);
     out.setValueAtIndex(rt, 0, engine->_viewport[0]);
@@ -581,10 +585,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return out;
 }
 
-- (BOOL)dispatch:(uint32_t)target type:(NSString *)type {
+- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
   bool proceed = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type));
+    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
     proceed = result.isBool() && result.getBool();
   });
   return proceed;

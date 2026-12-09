@@ -91,6 +91,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var textAlign = 0
   private var accent = 0
   private var placeholderColor = 0
+  private var placeholderFamily = ""
+  private var placeholderSize = 0f
+  private var placeholderWeight = 400
+  private var placeholderItalic = false
+  private var placeholderLetterSpacing = 0f
   private var caretColor = 0
   private var decoration = 0
   private var decorationStyle = 0
@@ -162,6 +167,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     tag: String?,
     image: String?,
     features: String?,
+    placeholderFamily: String?,
     parent: NodeView?,
   ) {
     parentId = frame[at + 1]
@@ -188,6 +194,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     control = frame[at + 31]
     accent = frame[at + 32]
     placeholderColor = frame[at + 33]
+    placeholderSize = Float.fromBits(frame[at + 69])
+    placeholderWeight = frame[at + 70] and 0xffff
+    placeholderItalic = frame[at + 70] shr 16 != 0
+    placeholderLetterSpacing = Float.fromBits(frame[at + 71])
+    this.placeholderFamily = placeholderFamily ?: ""
     caretColor = frame[at + 34]
     scrollAxes = frame[at + 35]
     contentWidth = Float.fromBits(frame[at + 36])
@@ -332,6 +343,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
+  override fun hasOverlappingRendering() = effects.shadows.all { it.inset }
+
+  fun refreshField() {
+    if (field != null) configureField()
+  }
+
   private fun configureField() {
     if (control != TEXT_FIELD && control != TEXT_AREA) {
       field?.let {
@@ -343,6 +360,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it, 0) }
     val attribute = { name: String -> root.attribute(nodeId, name) }
     val paint = textPaint()
+    val hint = root.typesetter.paint(placeholderFamily, placeholderSize, placeholderWeight, placeholderItalic, placeholderLetterSpacing)
     input.configure(
       TextField.Options(
         multiline = control == TEXT_AREA,
@@ -364,6 +382,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
         color = color,
         caretColor = caretColor,
         placeholderColor = placeholderColor,
+        placeholderTypeface = hint.typeface,
+        placeholderTextSize = hint.textSize,
         textAlign = textAlign,
       ),
       attribute("value"),
@@ -491,7 +511,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private val isLowered: Boolean
     get() {
-      if (scroll != null) return false
+      if (scroll != null || flags and STACKING != 0) return false
       for (position in 0 until childCount) return (getChildAt(position) as? NodeView ?: continue).paintOrder < 0
       return false
     }
@@ -510,7 +530,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-    if (child is NodeView && child.paintOrder < 0 && scroll == null && !drawingLowered) return false
+    if (child is NodeView && child.paintOrder < 0 && isLowered && !drawingLowered) return false
     return super.drawChild(canvas, child, drawingTime)
   }
 
@@ -523,12 +543,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineOffset, w, h, outerRadii(w, h), root.density, fill, stroke)
   }
 
+  private fun clipContent(canvas: Canvas, w: Float, h: Float) {
+    val border = borders()
+    val inset = FloatArray(4) { border[it] + padding[it] * root.density }
+    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+  }
+
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
     val density = root.density
-    val border = borders()
-    val inset = FloatArray(4) { border[it] + padding[it] * density }
     canvas.save()
-    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+    clipContent(canvas, w, h)
     val left = imageRect[0] * density
     val top = imageRect[1] * density
     canvas.drawBitmap(image, null, RectF(left, top, left + imageRect[2] * density, top + imageRect[3] * density), picture)
@@ -536,18 +560,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   private fun drawSvg(canvas: Canvas, drawing: SvgDrawing, w: Float, h: Float) {
-    val density = root.density
-    val border = borders()
     val count = canvas.save()
-    if (flags and CLIPS != 0) {
-      canvas.clipRect(
-        border[3] + padding[3] * density,
-        border[0] + padding[0] * density,
-        w - border[1] - padding[1] * density,
-        h - border[2] - padding[2] * density,
-      )
-    }
-    canvas.scale(density, density)
+    if (flags and CLIPS != 0) clipContent(canvas, w, h)
+    canvas.scale(root.density, root.density)
     drawing.draw(canvas)
     canvas.restoreToCount(count)
   }
@@ -773,8 +788,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 69
-    const val SLOTS = 5
+    const val STRIDE = 72
+    const val SLOTS = 6
     const val BOX = 0
     const val TEXT = 1
     const val FIELD = 2
@@ -815,6 +830,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val DASHED = 3
     private const val WAVY = 4
     const val DARK = 1 shl 9
+    const val STACKING = 1 shl 10
 
     private class Palette(
       val accent: Int,

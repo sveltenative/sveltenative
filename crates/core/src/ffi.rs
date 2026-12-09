@@ -6,7 +6,9 @@ use crate::paint;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign};
+use crate::style::{
+    BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
+};
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
 use crate::values::ColorValue;
@@ -134,6 +136,7 @@ pub struct SnNode {
     pub appearance: bool,
     pub accent: SnColor,
     pub placeholder_color: SnColor,
+    pub placeholder_font: SnFont,
     pub caret_color: SnColor,
     pub dark: bool,
     pub decoration: u8,
@@ -146,6 +149,7 @@ pub struct SnNode {
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
     pub paint_order: i32,
+    pub stacking: bool,
     pub pointer_events: bool,
     pub outline_width: f32,
     pub outline_style: u8,
@@ -283,6 +287,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
     text(&mut hasher, node.font.features);
+    text(&mut hasher, node.placeholder_font.family);
     text(&mut hasher, node.image);
     floats(
         &mut hasher,
@@ -295,6 +300,8 @@ fn fingerprint(node: &SnNode) -> u64 {
             node.font.size,
             node.font.letter_spacing,
             node.font.line_height,
+            node.placeholder_font.size,
+            node.placeholder_font.letter_spacing,
             node.baseline,
             node.word_spacing,
             node.content_width,
@@ -311,7 +318,8 @@ fn fingerprint(node: &SnNode) -> u64 {
     }
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
-    (node.paint_order, node.effects_key, node.svg).hash(&mut hasher);
+    (node.paint_order, node.stacking, node.effects_key, node.svg).hash(&mut hasher);
+    (node.placeholder_font.weight, node.placeholder_font.italic).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -409,6 +417,17 @@ fn font_of(style: &ComputedStyle) -> SnFont {
     }
 }
 
+fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont {
+    SnFont {
+        family: SnStr::of(&placeholder.font_family),
+        size: placeholder.font_size,
+        weight: placeholder.font_weight,
+        italic: placeholder.italic,
+        letter_spacing: placeholder.letter_spacing,
+        ..font_of(style)
+    }
+}
+
 impl TextMeasurer for Callback {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let font = font_of(style);
@@ -503,6 +522,13 @@ pub struct SnCore {
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
     font_data: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+#[repr(C)]
+pub struct SnBytes {
+    pub ptr: *const u8,
+    pub len: usize,
 }
 
 #[repr(C)]
@@ -647,12 +673,19 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         accent: style
             .accent_color
             .map_or(transparent, |color| color.resolve(style.color).into()),
-        placeholder_color: SnColor {
-            r: 117.0 / 255.0,
-            g: 117.0 / 255.0,
-            b: 117.0 / 255.0,
-            a: 1.0,
-        },
+        placeholder_color: style.placeholder.as_ref().map_or(
+            SnColor {
+                r: 117.0 / 255.0,
+                g: 117.0 / 255.0,
+                b: 117.0 / 255.0,
+                a: 1.0,
+            },
+            |placeholder| placeholder.color.into(),
+        ),
+        placeholder_font: style.placeholder.as_ref().map_or_else(
+            || font_of(style),
+            |placeholder| placeholder_font(style, placeholder),
+        ),
         caret_color: style
             .caret_color
             .unwrap_or(ColorValue::Current)
@@ -673,6 +706,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         },
         transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
         paint_order: core.paint_order(node),
+        stacking: core.is_stacking_context(node),
         pointer_events: style.pointer_events,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
@@ -762,6 +796,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         stops: Vec::new(),
         filters: Vec::new(),
         font_data: Vec::new(),
+        bytes: Vec::new(),
     }))
 }
 
@@ -1494,4 +1529,49 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         count: svg_commands.len(),
         key,
     }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_a11y_tree(core: *mut SnCore) -> SnBytes {
+    let core = unsafe { &mut *core };
+    let accessibility = core.core.accessibility();
+    crate::a11y::wire::tree(accessibility, &mut core.bytes);
+    SnBytes {
+        ptr: core.bytes.as_ptr(),
+        len: core.bytes.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. The first call
+/// returns every node; later calls return the nodes added or changed and the IDs removed since.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_a11y_changes(core: *mut SnCore) -> SnBytes {
+    let core = unsafe { &mut *core };
+    let diff = core.core.accessibility_changes();
+    crate::a11y::wire::diff(core.core.accessibility(), &diff, &mut core.bytes);
+    SnBytes {
+        ptr: core.bytes.as_ptr(),
+        len: core.bytes.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_a11y_focus_order(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &mut *core };
+    core.ids = core.core.focus_order();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid: true,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_core_a11y_role_name(role: u8) -> SnStr {
+    SnStr::of(crate::a11y::wire::role_name(role))
 }

@@ -120,6 +120,7 @@ final class Renderer {
           needsCull = true
         }
         if old.paintOrder != node.paintOrder { dirty.insert(node.parent) }
+        if old.isStacking != node.isStacking { dirty.insert(node.id) }
         entry.node = node
         if old.image != node.image { source(entry) }
         if refresh(entry) { refiltered.append(node.id) }
@@ -251,6 +252,12 @@ final class Renderer {
     let old = entry.effects.filter.matrices
     entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
     return old != entry.effects.filter.matrices
+  }
+
+  func refreshControls() {
+    for entry in entries.values {
+      if let view = entry.view, view.control != nil { configure(entry, view) }
+    }
   }
 
   private func reconfigure(_ entry: Entry) {
@@ -411,7 +418,8 @@ final class Renderer {
     let field =
       node.isTextControl
       ? FieldConfig(
-        node, font: text.font(for: node.textStyle) as UIFont, inForm: isInForm(entry),
+        node, font: text.font(for: node.textStyle) as UIFont,
+        placeholderFont: text.font(for: node.placeholderStyle) as UIFont, inForm: isInForm(entry),
         attribute: { owner.attribute(node.id, $0) })
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
@@ -492,7 +500,7 @@ final class Renderer {
   }
 
   private func restack(_ entry: Entry, _ view: NodeView) {
-    if view.restack() { configure(entry, view) }
+    if view.restack(isStacking: entry.node.isStacking) { configure(entry, view) }
   }
 
   private func accessibility(_ entry: Entry, _ view: NodeView) {

@@ -13,12 +13,13 @@ use taffy::style::{
     AlignContent, AlignItems, BoxSizing, FlexDirection, FlexWrap, JustifyContent, Overflow,
 };
 
+use crate::computed;
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
-use crate::select::El;
+use crate::select::{El, PseudoElement};
 use crate::svg::{self, Svg};
 use crate::tree::NodeId;
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -229,7 +230,34 @@ pub enum TextTransform {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Placeholder {
+    pub color: Rgba,
+    pub font_size: f32,
+    pub font_weight: u16,
+    pub italic: bool,
+    pub font_family: Rc<str>,
+    pub letter_spacing: f32,
+}
+
+impl Placeholder {
+    pub fn of(style: &ComputedStyle) -> Self {
+        Self {
+            color: Rgba {
+                a: style.color.a * style.opacity,
+                ..style.color
+            },
+            font_size: style.font_size,
+            font_weight: style.font_weight,
+            italic: style.italic,
+            font_family: style.font_family.clone(),
+            letter_spacing: style.letter_spacing,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
+    pub placeholder: Option<Rc<Placeholder>>,
     pub display: Display,
     pub position: Position,
     pub inset: [Option<Len>; 4],
@@ -261,7 +289,8 @@ pub struct ComputedStyle {
     pub column_gap: Option<Len>,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
-    pub aspect_ratio: Option<f32>,
+    pub overflow_auto: [bool; 2],
+    pub aspect_ratio: Option<[f32; 2]>,
     pub object_fit: ObjectFit,
     pub object_position: [Len; 2],
     pub z_index: Option<i32>,
@@ -378,9 +407,11 @@ impl ComputedStyle {
             column_gap: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            overflow_auto: [false; 2],
             aspect_ratio: None,
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
+            placeholder: None,
             z_index: None,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -530,7 +561,7 @@ fn four<'a>(parts: &[&'a str]) -> Option<[&'a str; 4]> {
     })
 }
 
-fn logical(name: &str) -> Option<String> {
+pub(crate) fn logical(name: &str) -> Option<String> {
     let map = |suffix: &str| match suffix {
         "block-start" => Some("top"),
         "block-end" => Some("bottom"),
@@ -1038,8 +1069,14 @@ impl ComputedStyle {
             "justify-self" => self.justify_self = from.justify_self,
             "row-gap" => self.row_gap = from.row_gap,
             "column-gap" => self.column_gap = from.column_gap,
-            "overflow-x" => self.overflow_x = from.overflow_x,
-            "overflow-y" => self.overflow_y = from.overflow_y,
+            "overflow-x" => {
+                self.overflow_x = from.overflow_x;
+                self.overflow_auto[0] = from.overflow_auto[0];
+            }
+            "overflow-y" => {
+                self.overflow_y = from.overflow_y;
+                self.overflow_auto[1] = from.overflow_auto[1];
+            }
             "aspect-ratio" => self.aspect_ratio = from.aspect_ratio,
             "object-fit" => self.object_fit = from.object_fit,
             "object-position" => self.object_position = from.object_position,
@@ -1262,7 +1299,15 @@ impl ComputedStyle {
                     self.flex_basis = None;
                     true
                 }
-                _ => len(value).map(|v| self.flex_basis = Some(v)).is_some(),
+                _ => len(value)
+                    .map(|v| {
+                        self.flex_basis = Some(if v == Len::ZERO && value.ends_with('%') {
+                            Len::ZERO_PERCENT
+                        } else {
+                            v
+                        });
+                    })
+                    .is_some(),
             },
             "justify-content" => content_alignment(value)
                 .map(|v| self.justify_content = v)
@@ -1294,17 +1339,31 @@ impl ComputedStyle {
                 }
                 true
             }
-            "overflow-x" => overflow(value).map(|v| self.overflow_x = v).is_some(),
-            "overflow-y" => overflow(value).map(|v| self.overflow_y = v).is_some(),
+            "overflow-x" | "overflow-y" => {
+                let Some(parsed) = overflow(value) else {
+                    return false;
+                };
+                let axis = usize::from(name == "overflow-y");
+                if axis == 0 {
+                    self.overflow_x = parsed;
+                } else {
+                    self.overflow_y = parsed;
+                }
+                self.overflow_auto[axis] = value == "auto";
+                true
+            }
             "aspect-ratio" => {
                 if value == "auto" {
                     self.aspect_ratio = None;
                     return true;
                 }
                 let ratio = value.split_once('/').map_or_else(
-                    || values::number(value, units),
+                    || Some([values::number(value, units)?, 1.0]),
                     |(a, b)| {
-                        Some(values::number(a.trim(), units)? / values::number(b.trim(), units)?)
+                        Some([
+                            values::number(a.trim(), units)?,
+                            values::number(b.trim(), units)?,
+                        ])
                     },
                 );
                 ratio.map(|r| self.aspect_ratio = Some(r)).is_some()
@@ -1314,7 +1373,9 @@ impl ComputedStyle {
                     self.z_index = None;
                     true
                 }
-                _ => value.parse::<i32>().map(|v| self.z_index = Some(v)).is_ok(),
+                _ => values::integer(value, units)
+                    .map(|v| self.z_index = Some(v))
+                    .is_some(),
             },
             "opacity" => values::number_or_length(value, units)
                 .map(|v| {
@@ -1552,9 +1613,8 @@ impl ComputedStyle {
                     self.line_clamp = None;
                     true
                 }
-                _ => value
-                    .parse::<u32>()
-                    .ok()
+                _ => values::integer(value, units)
+                    .and_then(|lines| u32::try_from(lines).ok())
                     .filter(|lines| *lines > 0)
                     .map(|lines| self.line_clamp = Some(lines))
                     .is_some(),
@@ -1844,8 +1904,15 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
-            _ => return paint::css_value(&self.paint, name, self.color),
+            _ => {
+                return paint::css_value(&self.paint, name, self.color)
+                    .or_else(|| computed::value(self, name));
+            }
         })
+    }
+
+    pub fn ratio(&self) -> Option<f32> {
+        self.aspect_ratio.map(|[width, height]| width / height)
     }
 }
 
@@ -2508,13 +2575,18 @@ impl Styler {
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
+        pseudo: Option<&PseudoElement>,
     ) -> (ComputedStyle, Vec<String>) {
         let tree = lookup.tree;
         let rem = lookup.rem;
         let element = El::new(tree, id);
         let mut caches = SelectorCaches::default();
         let mut context = MatchingContext::new(
-            MatchingMode::Normal,
+            if pseudo.is_some() {
+                MatchingMode::ForStatelessPseudoElement
+            } else {
+                MatchingMode::Normal
+            },
             None,
             &mut caches,
             QuirksMode::NoQuirks,
@@ -2526,7 +2598,9 @@ impl Styler {
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
             for selector in &rule.selectors {
-                if matches_selector(selector, 0, None, element, &mut context) {
+                if selector.pseudo_element() == pseudo
+                    && matches_selector(selector, 0, None, element, &mut context)
+                {
                     best = best.max(Some(selector.specificity()));
                 }
             }
@@ -2548,7 +2622,11 @@ impl Styler {
                 }
             }
         }
-        let hints = hints_of(tree, id);
+        let hints = if pseudo.is_none() {
+            hints_of(tree, id)
+        } else {
+            Vec::new()
+        };
         for (d, declaration) in hints.iter().enumerate() {
             matched.push(Matched {
                 declaration,
@@ -2560,7 +2638,7 @@ impl Styler {
         }
         let inline = tree
             .element(id)
-            .filter(|el| !el.style_attr.is_empty())
+            .filter(|el| pseudo.is_none() && !el.style_attr.is_empty())
             .map(|el| css::parse_style_attribute(&el.style_attr))
             .unwrap_or_default();
         for (d, declaration) in inline.iter().enumerate() {

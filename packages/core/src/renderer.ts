@@ -1,3 +1,5 @@
+import type { DefaultTreeAdapterMap } from "parse5";
+import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
@@ -15,7 +17,10 @@ import {
   KeyboardEvent,
   MouseEvent,
   PointerEvent,
+  scroll,
   SubmitEvent,
+  Touch,
+  TouchEvent,
 } from "./web/events.ts";
 import { FormData } from "./web/form-data.ts";
 
@@ -801,16 +806,59 @@ export class SNElement extends SNContainer {
   }
 
   set innerHTML(value: string) {
-    if (value !== "")
-      throw new DOMException(
-        "Setting innerHTML to markup is not supported; use a Svelte template.",
-        "NotSupportedError",
-      );
-    this.textContent = "";
+    this.replaceChildren();
+    insertNode(this, parseHTML(this, value), null);
+  }
+
+  getHTML(): string {
+    return childrenHTML(this);
   }
 
   get outerHTML(): string {
     return serialize(this);
+  }
+
+  set outerHTML(value: string) {
+    const { parent, next } = this;
+    if (parent == null)
+      throw new DOMException(
+        "This element has no parent.",
+        "NoModificationAllowedError",
+      );
+    const fragment = parseHTML(
+      parent instanceof SNElement ? parent : null,
+      value,
+    );
+    removeNode(this);
+    insertNode(parent, fragment, next);
+  }
+
+  insertAdjacentHTML(position: string, value: string): void {
+    const where = position.toLowerCase();
+    if (where === "afterbegin" || where === "beforeend") {
+      insertNode(
+        this,
+        parseHTML(this, value),
+        where === "afterbegin" ? this.first : null,
+      );
+      return;
+    }
+    if (where !== "beforebegin" && where !== "afterend")
+      throw new DOMException(
+        `"${position}" is not a valid position.`,
+        "SyntaxError",
+      );
+    const { parent } = this;
+    if (parent == null)
+      throw new DOMException(
+        "This element has no parent.",
+        "NoModificationAllowedError",
+      );
+    insertNode(
+      parent,
+      parseHTML(parent instanceof SNElement ? parent : null, value),
+      where === "beforebegin" ? this : this.next,
+    );
   }
 
   getAttribute(name: string): string | null {
@@ -1605,8 +1653,10 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  elementFromPoint(): SNElement | null {
-    return null;
+  elementFromPoint(x: number, y: number): SNElement | null {
+    bridge.flush();
+    const id = nativeHost()?.hitTest?.(x, y);
+    return id == null ? null : (bridge.element(id) ?? null);
   }
 
   getSelection(): Selection {
@@ -1645,6 +1695,41 @@ function createComment(data: string): SNComment {
   const comment = new SNComment(bridge.id(), data);
   bridge.emit(OP.createComment, comment.nodeId);
   return comment;
+}
+
+export function parseHTML(
+  context: SNElement | null,
+  markup: string,
+  fallback = "body",
+): SNFragment {
+  const namespace =
+    context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
+  const parsed = parseFragment(
+    defaultTreeAdapter.createElement(context?.tag ?? fallback, namespace, []),
+    markup,
+    {},
+  );
+  const fragment = createFragment();
+  for (const node of parsed.childNodes) {
+    const built = fromParsed(node);
+    if (built != null) insertNode(fragment, built, null);
+  }
+  return fragment;
+}
+
+function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
+  if (defaultTreeAdapter.isTextNode(node)) return createText(node.value);
+  if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
+  if (!defaultTreeAdapter.isElementNode(node)) return null;
+  const element = createElement(node.tagName);
+  for (const { name, value, prefix } of node.attrs)
+    element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
+  if (node.tagName === "template") return element;
+  for (const child of node.childNodes) {
+    const built = fromParsed(child);
+    if (built != null) insertNode(element, built, null);
+  }
+  return element;
 }
 
 function createFragment(): SNFragment {
@@ -2070,10 +2155,22 @@ function isFocusable(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
   }
+}
+
+function detailsOf(summary: SNElement): SNElement | null {
+  const details = summary.parent;
+  if (!(details instanceof SNElement) || details.tag !== "details") return null;
+  const first = details.children.find(
+    (child) => child instanceof SNElement && child.tag === "summary",
+  );
+  return first === summary ? details : null;
 }
 
 type FireInit = EventInit & {
@@ -2084,6 +2181,10 @@ type FireInit = EventInit & {
   submitter?: SNElement | null;
   pointerId?: number;
   buttons?: number;
+  clientX?: number;
+  clientY?: number;
+  screenX?: number;
+  screenY?: number;
 };
 
 const EVENT_KINDS = new Map<string, string>([
@@ -2201,6 +2302,9 @@ function hasActivation(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
@@ -2282,6 +2386,13 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     followLink(activator);
     return;
   }
+  if (activator.tag === "summary") {
+    const details = detailsOf(activator);
+    if (details == null) return;
+    details.toggleAttribute("open");
+    fire(details, "toggle");
+    return;
+  }
   if (activator.tag === "label") {
     const control = labeledControl(activator);
     if (control == null || isInside(control, target)) return;
@@ -2296,11 +2407,16 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
   else if (activator.type === "reset") reset(form);
 }
 
-function click(target: SNElement, isTrusted = true): Event | null {
+function click(
+  target: SNElement,
+  isTrusted = true,
+  at: FireInit = {},
+): Event | null {
   if (target.disabled) return null;
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
   const event = new MouseEvent("click", {
+    ...at,
     bubbles: true,
     cancelable: true,
     detail: 1,
@@ -2321,51 +2437,122 @@ function click(target: SNElement, isTrusted = true): Event | null {
   return event;
 }
 
-const pointer: { target: SNElement | null; isMouseSuppressed: boolean } = {
-  target: null,
-  isMouseSuppressed: false,
+export type Point = { x: number; y: number };
+
+const TOUCHES: Record<string, string> = {
+  pointerdown: "touchstart",
+  pointermove: "touchmove",
+  pointerup: "touchend",
+  pointercancel: "touchcancel",
 };
 
-function firePointer(target: SNElement, type: string): Event {
-  return fire(target, type, {
+const pointer: {
+  target: SNElement | null;
+  at: FireInit;
+  isMouseSuppressed: boolean;
+  isClickSuppressed: boolean;
+} = {
+  target: null,
+  at: {},
+  isMouseSuppressed: false,
+  isClickSuppressed: false,
+};
+
+function centerOf(target: SNElement): Point {
+  const rect = target.getBoundingClientRect();
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+function coordinates(point: Point): FireInit {
+  return {
+    clientX: point.x,
+    clientY: point.y,
+    screenX: point.x,
+    screenY: point.y,
+  };
+}
+
+function fireTouch(target: SNElement, type: string, point: Point): Event {
+  const touch = new Touch({
+    identifier: 1,
+    target,
+    ...coordinates(point),
+    pageX: point.x + scroll("scrollX"),
+    pageY: point.y + scroll("scrollY"),
+    radiusX: 12,
+    radiusY: 12,
+    force: 1,
+  });
+  const isDown = type === "touchstart" || type === "touchmove";
+  const event = new TouchEvent(type, {
+    bubbles: true,
+    cancelable: type !== "touchcancel",
+    touches: isDown ? [touch] : [],
+    targetTouches: isDown ? [touch] : [],
+    changedTouches: [touch],
+  });
+  event.isTrusted = true;
+  dispatch(target, event);
+  return event;
+}
+
+function press(target: SNElement, type: string, point: Point): Event {
+  if (type === "pointerdown") {
+    pointer.target = target;
+    pointer.isMouseSuppressed = false;
+    pointer.isClickSuppressed = false;
+  }
+  const captured = pointer.target ?? target;
+  pointer.at = coordinates(point);
+  const isPressed = type === "pointerdown" || type === "pointermove";
+  const event = fire(captured, type, {
+    ...pointer.at,
     bubbles: true,
     cancelable: type !== "pointercancel",
     pointerId: 1,
-    buttons: type === "pointerdown" ? 1 : 0,
+    buttons: isPressed ? 1 : 0,
   });
-}
-
-function press(target: SNElement, type: string): Event | null {
-  if (type === "pointerdown") {
-    pointer.target = target;
-    const event = firePointer(target, type);
-    pointer.isMouseSuppressed = event.defaultPrevented;
-    return event;
-  }
-  const captured = pointer.target ?? target;
+  const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
+  if (type === "pointerdown" && event.defaultPrevented)
+    pointer.isMouseSuppressed = true;
+  if (type !== "pointermove" && touch.defaultPrevented)
+    pointer.isClickSuppressed = true;
+  if (isPressed) return event;
   pointer.target = null;
-  if (type === "pointercancel") pointer.isMouseSuppressed = false;
-  return firePointer(captured, type);
+  if (type === "pointercancel") {
+    pointer.isMouseSuppressed = false;
+    pointer.isClickSuppressed = false;
+  }
+  return event;
 }
 
-export function activate(target: SNElement, type: string): Event | null {
+export function activate(
+  target: SNElement,
+  type: string,
+  point?: Point,
+): Event | null {
   if (target.disabled) return null;
-  if (type.startsWith("pointer")) return press(target, type);
+  if (type.startsWith("pointer"))
+    return press(target, type, point ?? centerOf(pointer.target ?? target));
   if (type !== "click")
     return fire(target, type, { bubbles: true, cancelable: true });
-  const isMouseSuppressed = pointer.isMouseSuppressed;
+  const at = point == null ? pointer.at : coordinates(point);
+  const { isMouseSuppressed, isClickSuppressed } = pointer;
   pointer.isMouseSuppressed = false;
+  pointer.isClickSuppressed = false;
+  if (isClickSuppressed) return null;
   const mousedown = isMouseSuppressed
     ? null
     : fire(target, "mousedown", {
+        ...at,
         bubbles: true,
         cancelable: true,
         buttons: 1,
       });
   if (mousedown?.defaultPrevented !== true) moveFocus(target);
   if (!isMouseSuppressed)
-    fire(target, "mouseup", { bubbles: true, cancelable: true });
-  return click(target);
+    fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
+  return click(target, true, at);
 }
 
 function moveFocus(target: SNElement): void {
@@ -2458,6 +2645,165 @@ export function clear(): void {
 
 export function hostFocused(id: number): void {
   focusElement(id < 0 ? null : (bridge.element(id) ?? null), true);
+}
+
+function accessibilityClick(target: SNElement): void {
+  const at = coordinates(centerOf(target));
+  const down = fire(target, "pointerdown", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+    buttons: 1,
+  });
+  const isMouseSuppressed = down.defaultPrevented;
+  if (!isMouseSuppressed)
+    fire(target, "mousedown", {
+      ...at,
+      bubbles: true,
+      cancelable: true,
+      buttons: 1,
+    });
+  fire(target, "pointerup", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+  });
+  if (!isMouseSuppressed)
+    fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
+  click(target, true, at);
+}
+
+function setControlValue(element: SNElement, value: string): void {
+  element.value = value;
+  fire(element, "input", { bubbles: true });
+  fire(element, "change", { bubbles: true });
+}
+
+function attributeNumber(
+  element: SNElement,
+  name: string,
+  fallback: number,
+): number {
+  const raw = element.attributes.get(name) ?? "";
+  if (raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function didStepAria(element: SNElement, direction: number): boolean {
+  const isVertical =
+    element.attributes.get("aria-orientation") === "vertical" ||
+    element.attributes.get("role") === "spinbutton";
+  const [down, up] = isVertical
+    ? ["ArrowDown", "ArrowUp"]
+    : ["ArrowLeft", "ArrowRight"];
+  const key = direction > 0 ? up : down;
+  fire(element, "keydown", { bubbles: true, cancelable: true, key });
+  fire(element, "keyup", { bubbles: true, cancelable: true, key });
+  return true;
+}
+
+function didStepRange(element: SNElement, direction: number): boolean {
+  if (element.disabled) return false;
+  if (element.tag !== "input" || !["range", "number"].includes(element.type))
+    return didStepAria(element, direction);
+  if (element.attributes.has("readonly")) return false;
+  const isRange = element.type === "range";
+  const min = attributeNumber(element, "min", isRange ? 0 : -Infinity);
+  const max = Math.max(
+    min,
+    attributeNumber(element, "max", isRange ? 100 : Infinity),
+  );
+  const step = attributeNumber(element, "step", 1);
+  const current = attributeNumber(
+    element,
+    "value",
+    isRange ? min + (max - min) / 2 : 0,
+  );
+  const next = Math.min(max, Math.max(min, current + direction * step));
+  if (next === current) return false;
+  setControlValue(element, String(next));
+  return true;
+}
+
+function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
+  const scroller = element === body ? html : element;
+  const [width = 0, height = 0] =
+    scroller === html
+      ? (nativeHost()?.viewport?.() ?? [0, 0])
+      : [scroller.clientWidth, scroller.clientHeight];
+  const { x, y } = scroller.scrollPosition;
+  scroller.scrollTo(x + dx * width, y + dy * height);
+  return true;
+}
+
+function didFocus(element: SNElement): boolean {
+  focusElement(element, false);
+  return focus.element === element;
+}
+
+function didClick(element: SNElement): boolean {
+  if (element.isTextControl) return didFocus(element);
+  if (element.disabled) return false;
+  accessibilityClick(element);
+  return true;
+}
+
+function didToggle(element: SNElement, isExpand: boolean): boolean {
+  const isOpen =
+    element.tag === "summary"
+      ? (detailsOf(element)?.attributes.has("open") ?? false)
+      : element.attributes.get("aria-expanded") === "true";
+  if (isOpen === isExpand || element.disabled) return false;
+  accessibilityClick(element);
+  return true;
+}
+
+function didSetValue(element: SNElement, value: string): boolean {
+  if (
+    element.disabled ||
+    element.attributes.has("readonly") ||
+    !(element.isTextControl || element.type === "range")
+  )
+    return false;
+  setControlValue(element, value);
+  return true;
+}
+
+const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
+  {
+    click: didClick,
+    focus: didFocus,
+    blur: (element) => {
+      if (focus.element !== element) return false;
+      focusElement(null, false);
+      return true;
+    },
+    increment: (element) => didStepRange(element, 1),
+    decrement: (element) => didStepRange(element, -1),
+    expand: (element) => didToggle(element, true),
+    collapse: (element) => didToggle(element, false),
+    setValue: didSetValue,
+    scrollUp: (element) => didScrollPage(element, 0, -1),
+    scrollDown: (element) => didScrollPage(element, 0, 1),
+    scrollLeft: (element) => didScrollPage(element, -1, 0),
+    scrollRight: (element) => didScrollPage(element, 1, 0),
+    scrollIntoView: (element) => {
+      element.scrollIntoView();
+      return true;
+    },
+  };
+
+export function didPerformAction(
+  id: number,
+  action: string,
+  value = "",
+): boolean {
+  const element = id === html.nodeId ? html : bridge.element(id);
+  const handler = ACTIONS[action];
+  return element != null && (handler?.(element, value) ?? false);
 }
 
 function resolveURL(url: string): string {

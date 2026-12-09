@@ -249,7 +249,7 @@ fn box_style(style: &ComputedStyle) -> Style {
             width: lpa(style.max_width),
             height: lpa(style.max_height),
         },
-        aspect_ratio: style.aspect_ratio.filter(|_| !has_definite_size(style)),
+        aspect_ratio: style.ratio().filter(|_| !has_definite_size(style)),
         margin: side(style.margin),
         padding: Rect {
             top: lp(style.padding[0]),

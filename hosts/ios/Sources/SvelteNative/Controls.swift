@@ -17,6 +17,8 @@ struct FieldConfig: Equatable {
   var caret: UIColor
   var placeholder: String
   var placeholderColor: UIColor
+  var placeholderFont: UIFont
+  var placeholderKern: CGFloat
   var keyboard: UIKeyboardType
   var returnKey: UIReturnKeyType
   var isSecure: Bool
@@ -30,7 +32,7 @@ struct FieldConfig: Equatable {
   var maxLength: Int?
   var label: String?
 
-  init(_ node: Node, font: UIFont, inForm: Bool, attribute: (String) -> String?) {
+  init(_ node: Node, font: UIFont, placeholderFont: UIFont, inForm: Bool, attribute: (String) -> String?) {
     let isArea = node.control == 2
     let type = isArea ? "textarea" : (attribute("type") ?? "text").lowercased()
     let mode = attribute("inputmode")?.lowercased()
@@ -44,6 +46,8 @@ struct FieldConfig: Equatable {
     caret = UIColor(snColor: node.caretColor)
     placeholder = attribute("placeholder").map { isArea ? $0 : $0.replacingOccurrences(of: "\n", with: "") } ?? ""
     placeholderColor = UIColor(snColor: node.placeholderColor)
+    self.placeholderFont = placeholderFont
+    placeholderKern = node.placeholderStyle.letterSpacing
     keyboard =
       switch mode ?? type {
       case "email": .emailAddress
@@ -118,7 +122,7 @@ struct FieldConfig: Equatable {
   }
 
   var placeholderAttributes: Dictionary<NSAttributedString.Key, Any> {
-    [.font: font, .foregroundColor: placeholderColor, .kern: kern, .paragraphStyle: paragraph]
+    [.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph]
   }
 
   func keyboardDiffers(from other: FieldConfig?) -> Bool {

@@ -8,8 +8,11 @@ import android.os.Build
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -43,8 +46,12 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     val color: Int,
     val caretColor: Int,
     val placeholderColor: Int,
+    val placeholderTypeface: Typeface,
+    val placeholderTextSize: Float,
     val textAlign: Int,
   )
+
+  private var hintStyle: Pair<Typeface, Float>? = null
 
   var multiline = false
     private set
@@ -116,7 +123,17 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     if (letterSpacing != look.letterSpacing) letterSpacing = look.letterSpacing
     if (currentTextColor != look.color) setTextColor(look.color)
     if (currentHintTextColor != look.placeholderColor) setHintTextColor(look.placeholderColor)
-    if (hint?.toString() != placeholder) hint = placeholder
+    val style = look.placeholderTypeface to look.placeholderTextSize
+    if (hint?.toString() != placeholder || hintStyle != style) {
+      hintStyle = style
+      hint =
+        placeholder?.let {
+          SpannableString(it).apply {
+            setSpan(TypefaceSpan(look.placeholderTypeface), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            setSpan(AbsoluteSizeSpan(look.placeholderTextSize.roundToInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+          }
+        }
+    }
     val horizontal =
       when (look.textAlign) {
         1 -> Gravity.CENTER_HORIZONTAL

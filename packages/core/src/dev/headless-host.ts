@@ -27,6 +27,8 @@ type NativeCore = {
   press: (id: number | null) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  a11yTree: () => Uint8Array<ArrayBuffer>;
+  a11yFocusOrder: () => Array<number>;
   tick: (now: number) => number;
   animating: () => boolean;
   animations: (request: string) => string;
@@ -34,7 +36,7 @@ type NativeCore = {
 
 const native = createRequire(import.meta.url)(
   "../../../../crates/node/sveltenative.node",
-) as { Core: new () => NativeCore };
+) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
 
 const FRAME = 1000 / 60;
 const EVENTS = 2;
@@ -260,7 +262,17 @@ export class HeadlessHost {
         requests.get(id)?.abort();
       },
       rect: (id) => core.rect(id),
+      hitTest: (x, y) => core.hitTest(x, y),
       layout: () => core.layout(),
+      a11y: () => {
+        const bytes = core.a11yTree();
+        return bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        );
+      },
+      a11yRoles: () => native.a11yRoles(),
+      focusOrder: () => core.a11yFocusOrder(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       mediaMatches: (query) => core.mediaMatches(query),
@@ -271,10 +283,10 @@ export class HeadlessHost {
             : core.hitTestSurface(surface, x, y);
         if (id == null) return;
         core.press(id);
-        host.dispatch?.(id, "pointerdown");
+        host.dispatch?.(id, "pointerdown", x, y);
         core.press(null);
-        host.dispatch?.(id, "pointerup");
-        host.dispatch?.(id, "click");
+        host.dispatch?.(id, "pointerup", x, y);
+        host.dispatch?.(id, "click", x, y);
       },
       storage: this.storage,
       randomBytes: (length) => {

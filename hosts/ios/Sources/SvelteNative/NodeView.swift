@@ -34,6 +34,7 @@ struct Node {
   var wordSpacing: CGFloat
   var color: SnColor
   var textStyle: TextStyle
+  var placeholderStyle: TextStyle
   var textAlign: UInt8
   var control: UInt8
   var checked: Bool
@@ -51,6 +52,7 @@ struct Node {
   var svg: UInt64
   var transform: CGAffineTransform
   var paintOrder: Int
+  var isStacking: Bool
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -85,6 +87,7 @@ struct Node {
     wordSpacing = CGFloat(node.word_spacing)
     color = node.color
     textStyle = TextStyle(node.font)
+    placeholderStyle = TextStyle(node.placeholder_font)
     textAlign = node.text_align
     control = node.control
     checked = node.checked
@@ -105,6 +108,7 @@ struct Node {
     transform = CGAffineTransform(
       a: CGFloat(t.0), b: CGFloat(t.1), c: CGFloat(t.2), d: CGFloat(t.3), tx: CGFloat(t.4), ty: CGFloat(t.5))
     paintOrder = Int(node.paint_order)
+    isStacking = node.stacking
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -238,6 +242,7 @@ final class NodeView: UIView {
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
   private(set) var inset = UIEdgeInsets.zero
+  private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
   private(set) var paintOrder = 0
   var kind = ViewKind.box
   var imageKey: String?
@@ -277,8 +282,8 @@ final class NodeView: UIView {
 
   var isLowered: Bool { face != nil }
 
-  func restack() -> Bool {
-    let lowered = contentView === self && subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 }
+  func restack(isStacking: Bool) -> Bool {
+    let lowered = contentView === self && !isStacking && subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 }
     guard lowered else {
       guard let face else { return false }
       face.removeFromSuperlayer()
@@ -481,6 +486,13 @@ final class NodeView: UIView {
       self.control = nil
     }
 
+    let box = node.contentInset
+    contentRadii = [
+      CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
+      CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
+      CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
+      CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
+    ]
     if node.visible, !node.image.isEmpty {
       let clip = imageClip ?? CALayer()
       let drawn = imageLayer ?? CALayer()
@@ -492,22 +504,9 @@ final class NodeView: UIView {
         imageClip = clip
         imageLayer = drawn
       }
-      let box = node.contentInset
-      let content = CGRect(origin: .zero, size: size).inset(by: box)
+      let content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       clip.frame = content
-      let inner = [
-        CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
-        CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
-        CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
-        CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
-      ]
-      if inner.allSatisfy({ $0 == .zero }) {
-        clip.mask = nil
-      } else {
-        let mask = clip.mask as? CAShapeLayer ?? CAShapeLayer()
-        mask.path = roundedPath(CGRect(origin: .zero, size: content.size), radii: inner)
-        clip.mask = mask
-      }
+      Self.round(clip, radii: contentRadii)
       drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
     } else if let imageClip {
       imageClip.removeFromSuperlayer()
@@ -532,6 +531,16 @@ final class NodeView: UIView {
       toggle?.removeFromSuperlayer()
       toggle = nil
     }
+  }
+
+  static func round(_ layer: CALayer, radii: Array<CGSize>) {
+    guard radii.contains(where: { $0 != .zero }) else {
+      layer.mask = nil
+      return
+    }
+    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+    mask.path = roundedPath(CGRect(origin: .zero, size: layer.bounds.size), radii: radii)
+    layer.mask = mask
   }
 
   private static func fit(_ radii: Array<CGFloat>, in size: CGSize) -> Array<CGFloat> {

@@ -1,6 +1,7 @@
 import { flushSync } from "svelte";
 import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
+import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { host } from "#host";
 import { nativeViews } from "#native";
@@ -395,6 +396,12 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "tree": {
       const root = args.length > 0 ? find(args.join(" ")) : html;
       return tree(root, rects());
+    }
+    case "a11y": {
+      if (native.a11y == null || native.a11yRoles == null)
+        throw new Error("this host has no accessibility tree");
+      settle();
+      return axTree(decode(new Uint8Array(native.a11y()), native.a11yRoles()));
     }
     case "layout": {
       return rectOf(find(args.join(" ")));

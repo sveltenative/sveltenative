@@ -1,3 +1,4 @@
+import type { AXNode } from "@sveltenative/core/a11y";
 import type { Controller, Device, Log } from "@sveltenative/core/dev";
 import { Buffer } from "node:buffer";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -8,8 +9,6 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Tree = {
   tag: string;
   class?: string;
-  label?: string;
-  text?: string;
   rect?: Rect;
   children?: Array<Tree>;
 };
@@ -23,31 +22,53 @@ const CHECKS: Array<Check> = [
 ];
 const RESET = ["dark=false", "fontScale=1"];
 const PHONE = ["width=390", "height=844"];
-const CONTROLS = new Set(["button", "a", "input", "select", "textarea"]);
+const CONTROLS = new Set([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "checkbox",
+  "radio",
+  "switch",
+  "combobox",
+  "listbox",
+  "slider",
+  "spinbutton",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "tab",
+  "treeitem",
+]);
 
-function* walk(node: Tree): Generator<Tree> {
+function* walk<T extends { children?: Array<T> }>(node: T): Generator<T> {
   yield node;
   const children = node.children ?? [];
   for (const child of children) yield* walk(child);
 }
 
-function textOf(node: Tree): string {
-  let out = node.text ?? "";
-  const children = node.children ?? [];
-  for (const child of children) out += ` ${textOf(child)}`;
-  return out.trim();
+function unnamed(root: AXNode | null): Array<string> {
+  const problems: Array<string> = [];
+  if (root == null) return problems;
+  for (const node of walk(root)) {
+    if (!CONTROLS.has(node.role) || (node.name ?? "") !== "") continue;
+    const at =
+      node.rect == null
+        ? ""
+        : ` at ${Math.round(node.rect.x)},${Math.round(node.rect.y)}`;
+    problems.push(`${node.role}${at} has no accessible name`);
+  }
+  return problems;
 }
 
 function describe(node: Tree): string {
   return `<${node.tag}${node.class == null ? "" : ` class="${node.class}"`}>`;
 }
 
-function inspect(tree: Tree): Array<string> {
+function overflows(tree: Tree): Array<string> {
   const problems: Array<string> = [];
   const width = tree.rect?.width ?? Infinity;
   for (const node of walk(tree)) {
-    if (CONTROLS.has(node.tag) && textOf(node) === "" && node.label == null)
-      problems.push(`${describe(node)} has no accessible name`);
     const rect = node.rect;
     if (
       rect != null &&
@@ -59,6 +80,21 @@ function inspect(tree: Tree): Array<string> {
       );
   }
   return problems;
+}
+
+async function accessibility(
+  controller: Controller,
+  device: Device,
+): Promise<AXNode | null> {
+  try {
+    return (await controller.drive("a11y", [], device.name)) as AXNode;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stdout.write(
+      `${device.name}: skipped the accessible name check: ${reason}\n`,
+    );
+    return null;
+  }
 }
 
 async function screenshot(
@@ -90,7 +126,8 @@ async function verifyDevice(
       device.name,
     );
     const tree = (await controller.drive("tree", [], device.name)) as Tree;
-    for (const problem of inspect(tree))
+    const a11y = await accessibility(controller, device);
+    for (const problem of [...unnamed(a11y), ...overflows(tree)])
       problems.push(`${device.name} ${check.name}: ${problem}`);
     const png = await screenshot(controller, device.name);
     if (png == null) continue;

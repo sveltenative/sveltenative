@@ -23,7 +23,8 @@
 />
 <svelte:body onkeydown={(event) => keys.push(`body:${event.key}`)} />
 <svelte:head>
-  <title>ignored</title>
+  <title>{keys.length} keys</title>
+  <meta name="description" content="probe" />
 </svelte:head>
 
 <input class="field" />

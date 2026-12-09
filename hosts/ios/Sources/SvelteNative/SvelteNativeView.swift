@@ -39,6 +39,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var fontScale: Float?
   private var reducedMotion: Bool?
   private var pressed: UInt32?
+  private var lastTouch = CGPoint.zero
+  private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
@@ -61,6 +63,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     root.delegate = self
     addSubview(root)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
+    touches.onMoved = { [weak self] point in
+      guard let self, let target = pressed else { return }
+      move(target, to: point)
+    }
     touches.onEnded = { [weak self] point in
       guard let self, let target = pressed else { return }
       pressed = nil
@@ -224,6 +230,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sn_core_invalidate_fonts(core)
     guard isEvaluated else { return }
     render()
+    renderer.refreshControls()
   }
 
   private func syncFonts() {
@@ -338,17 +345,31 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   func press(at point: CGPoint, surface: UInt32 = noNode) -> UInt32 {
     let target = hit(at: point, surface: surface)
     sn_core_press(core, target)
-    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown") }
+    lastTouch = point
+    touchStart = point
+    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown", x: point.x, y: point.y) }
     render()
     return target
   }
 
+  func move(_ target: UInt32, to point: CGPoint) {
+    guard target != noNode, point != lastTouch else { return }
+    lastTouch = point
+    _ = engine?.dispatch(target, type: "pointermove", x: point.x, y: point.y)
+    render()
+  }
+
   func release(_ target: UInt32, at point: CGPoint?, surface: UInt32 = noNode) {
     sn_core_press(core, noNode)
-    if target != noNode { _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup") }
+    let at = point ?? lastTouch
+    if target != noNode {
+      _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup", x: at.x, y: at.y)
+    }
     render()
-    guard target != noNode, let point, hit(at: point, surface: surface) == target else { return }
-    _ = engine?.dispatch(target, type: "click")
+    guard target != noNode, let point, hypot(point.x - touchStart.x, point.y - touchStart.y) <= tapSlop,
+      hit(at: point, surface: surface) == target
+    else { return }
+    _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
   }
 
   func resign(_ control: any TextControl) {
@@ -649,9 +670,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 }
 
+private let tapSlop: CGFloat = 10
+
 final class TouchRecognizer: UIGestureRecognizer {
   var onBegan: ((CGPoint) -> Void)?
   var onEnded: ((CGPoint?) -> Void)?
+  var onMoved: ((CGPoint) -> Void)?
   private var tracked: UITouch?
 
   init() {
@@ -670,6 +694,11 @@ final class TouchRecognizer: UIGestureRecognizer {
         ignore(touch, for: event)
       }
     }
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let tracked, touches.contains(tracked) else { return }
+    onMoved?(tracked.location(in: view))
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

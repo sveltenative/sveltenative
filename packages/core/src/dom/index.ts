@@ -3,6 +3,7 @@ import { host } from "#host";
 import {
   activate,
   connect,
+  didPerformAction,
   elementById,
   flush,
   hostFailed,
@@ -22,10 +23,14 @@ export function settle(): void {
 
 const native = host();
 connect(native);
-native.dispatch = (id, type) => {
+native.dispatch = (id, type, x, y) => {
   const target = elementById(id);
   if (target == null) return false;
-  const event = activate(target, type);
+  const event = activate(
+    target,
+    type,
+    x == null || y == null ? undefined : { x, y },
+  );
   settle();
   return event != null && !event.defaultPrevented;
 };
@@ -38,6 +43,11 @@ native.key = (id, key) => {
   const isDefault = shouldInsertKey(id, key);
   settle();
   return isDefault;
+};
+native.action = (id, action, value) => {
+  const isDone = didPerformAction(id, action, value);
+  settle();
+  return isDone;
 };
 native.focused = (id) => {
   hostFocused(id);

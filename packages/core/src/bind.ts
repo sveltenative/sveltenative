@@ -247,7 +247,7 @@ function hasRewrittenElement(
 }
 
 const CANDIDATE =
-  /bind:|<svelte:(?:window|document|body|head)|\b(?:transition|in|out|animate|on):/;
+  /bind:|\{@html\s|<svelte:(?:window|document|body|head)|\b(?:transition|in|out|animate|on):/;
 
 export function rewriteBindings(
   code: string,

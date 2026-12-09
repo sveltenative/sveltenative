@@ -43,6 +43,10 @@ final class SurfaceView: UIView {
       guard let self else { return }
       pressed = owner.press(at: point, surface: surface)
     }
+    touches.onMoved = { [weak self] point in
+      guard let self, let target = pressed else { return }
+      owner.move(target, to: point)
+    }
     touches.onEnded = { [weak self] point in
       guard let self, let target = pressed else { return }
       pressed = nil

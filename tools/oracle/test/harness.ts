@@ -1,0 +1,57 @@
+import type { Page } from "playwright-core";
+import { sveltenative } from "@sveltenative/core/vite";
+import { Buffer } from "node:buffer";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import { vi } from "vitest";
+import { ahem } from "#ahem";
+
+export const VIEWPORT = { width: 390, height: 844 };
+
+export type Oracle = {
+  page: Page;
+  open: (name: string) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+export async function startOracle(): Promise<Oracle> {
+  const server = await createServer({
+    root: new URL("..", import.meta.url).pathname,
+    configFile: false,
+    logLevel: "error",
+    mode: "development",
+    plugins: sveltenative(),
+    server: {
+      port: 0,
+      fs: { allow: [new URL("../../..", import.meta.url).pathname] },
+    },
+  });
+  await server.listen();
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: VIEWPORT,
+    deviceScaleFactor: 1,
+  });
+  const font = Buffer.from(ahem());
+  await page.route("**/ahem.ttf", async (route) =>
+    route.fulfill({ body: font, contentType: "font/ttf" }),
+  );
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "fetch", {
+      value: async () => new Promise<Response>(() => {}),
+    });
+  });
+  vi.stubGlobal("fetch", async () => new Promise<Response>(() => {}));
+  const base = server.resolvedUrls?.local[0] ?? "";
+  return {
+    page,
+    open: async (name) => {
+      await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
+      await page.waitForSelector("body[data-ready]");
+    },
+    close: async () => {
+      await browser.close();
+      await server.close();
+    },
+  };
+}

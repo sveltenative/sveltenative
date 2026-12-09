@@ -305,6 +305,10 @@ fn transforms_move_rects_and_hit_testing_follows_paint_order() {
     assert_eq!(core.hit_test(10.0, 80.0), Some(top));
     set_attr(&mut core, top, "style", "z-index: 0");
     assert_eq!(core.hit_test(10.0, 80.0), Some(bottom));
+    set_attr(&mut core, top, "style", "z-index: calc(1 * 5)");
+    assert_eq!(value(&mut core, top, "z-index"), "5");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(top));
+    set_attr(&mut core, top, "style", "z-index: 0");
     set_attr(&mut core, ghost, "style", "pointer-events: auto");
     assert_eq!(core.hit_test(10.0, 80.0), Some(ghost));
     set_attr(&mut core, hidden, "style", "visibility: visible");
@@ -633,4 +637,199 @@ fn selector_lists_keep_rules_with_pseudos_chromium_accepts() {
     assert_eq!(value(&mut core, field, "margin-right"), "5px");
     assert_eq!(value(&mut core, locked, "margin-right"), "6px");
     assert_eq!(value(&mut core, details, "color"), "rgb(0, 128, 0)");
+}
+
+#[test]
+fn negative_z_children_know_whether_their_parent_is_a_stacking_context() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".isolated { isolation: isolate; }
+         .faded { opacity: 0.5; }
+         .layer { position: relative; z-index: 0; }
+         .back { position: absolute; z-index: -1; }",
+    );
+    let plain = b.element(BODY, "div", &[]);
+    let isolated = b.element(BODY, "div", &[("class", "isolated")]);
+    let faded = b.element(BODY, "div", &[("class", "faded")]);
+    let layer = b.element(BODY, "div", &[("class", "layer")]);
+    let back = b.element(isolated, "div", &[("class", "back")]);
+    let mut core = b.core();
+    core.render_nodes();
+    let stacking =
+        |core: &Core, id: u32| core.is_stacking_context(core.render_node(id).expect("render node"));
+    assert!(!stacking(&core, plain));
+    assert!(stacking(&core, isolated));
+    assert!(stacking(&core, faded));
+    assert!(stacking(&core, layer));
+    assert!(stacking(&core, back));
+    assert_eq!(core.paint_order(core.render_node(back).expect("back")), -1);
+}
+
+#[test]
+fn placeholder_rules_style_only_the_placeholder_of_text_fields() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".field { color: rgb(255 0 0); font-family: serif; }
+         .field::placeholder { color: rgb(0 0 255); opacity: 0.5; font-weight: 700; }
+         .plain::placeholder { letter-spacing: 2px; }",
+    );
+    let field = b.element(BODY, "input", &[("class", "field"), ("placeholder", "x")]);
+    let plain = b.element(BODY, "textarea", &[("class", "plain")]);
+    let box_ = b.element(BODY, "div", &[("class", "field")]);
+    let mut core = b.core();
+    core.update();
+    let style = core.style(field).expect("field style");
+    assert!(close(style.color.r, 1.0) && close(style.color.b, 0.0));
+    let placeholder = style.placeholder.clone().expect("field placeholder");
+    assert!(close(placeholder.color.b, 1.0) && close(placeholder.color.a, 0.5));
+    assert_eq!(placeholder.font_weight, 700);
+    assert_eq!(&*placeholder.font_family, "serif");
+    let plain = core
+        .style(plain)
+        .and_then(|style| style.placeholder.clone())
+        .expect("plain placeholder");
+    assert!(close(plain.color.r, 117.0 / 255.0));
+    assert!(close(plain.letter_spacing, 2.0));
+    assert!(core.style(box_).expect("div style").placeholder.is_none());
+}
+
+#[test]
+fn computed_values_cover_every_supported_property() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".f { display: flex; flex-flow: column wrap; align-items: flex-end; justify-content: safe center; gap: 4px 6px; }
+         .i { flex: 1; align-self: baseline; min-height: 10%; max-width: 50%; }
+         .t { font-family: Helvetica Neue, 'serif', sans-serif, \"Inter\", 'a\"b', -apple-system;
+              font-feature-settings: 'tnum', 'liga' 0, 'ss01' 2; font-variant-numeric: tabular-nums;
+              letter-spacing: 0; white-space: pre-line; text-align: center; text-transform: uppercase;
+              word-break: break-all; overflow-wrap: anywhere; --gap: 2px 3px; }
+         .o { overflow: hidden auto; aspect-ratio: 16 / 9; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+         .v { overflow-x: hidden; }
+         .d { text-decoration: underline dotted; outline: 2px dashed red; margin: 1px 2px 3px; border-top: 1px solid red; }
+         .m { transition: opacity 1s, color 2s ease-in 1s; animation: spin 1s linear infinite; container: card / inline-size; }
+         .r { direction: rtl; padding-left: 4px; }",
+    );
+    let f = b.element(BODY, "div", &[("class", "f")]);
+    let i = b.element(f, "div", &[("class", "i")]);
+    let hidden = b.element(f, "div", &[("style", "display: none")]);
+    let t = b.element(BODY, "p", &[("class", "t")]);
+    let o = b.element(BODY, "div", &[("class", "o")]);
+    let v = b.element(BODY, "div", &[("class", "v")]);
+    let d = b.element(BODY, "div", &[("class", "d")]);
+    let m = b.element(BODY, "div", &[("class", "m")]);
+    let r = b.element(BODY, "div", &[("class", "r")]);
+    let mut core = b.core();
+    let expected = [
+        (f, "flex-direction", "column"),
+        (f, "flex-wrap", "wrap"),
+        (f, "flex-flow", "column wrap"),
+        (f, "align-items", "flow-end"),
+        (f, "justify-content", "safe center"),
+        (f, "row-gap", "4px"),
+        (f, "gap", "4px 6px"),
+        (f, "place-items", "flow-end normal"),
+        (f, "min-width", "0px"),
+        (i, "min-width", "auto"),
+        (i, "min-height", "10%"),
+        (i, "max-width", "50%"),
+        (i, "max-height", "none"),
+        (i, "flex-basis", "0%"),
+        (i, "flex", "1 1 0%"),
+        (i, "align-self", "baseline"),
+        (i, "justify-self", "auto"),
+        (hidden, "min-width", "0px"),
+        (
+            t,
+            "font-family",
+            "\"Helvetica Neue\", \"serif\", sans-serif, Inter, \"a\\\"b\", -apple-system",
+        ),
+        (
+            t,
+            "font-feature-settings",
+            "\"liga\" 0, \"ss01\" 2, \"tnum\"",
+        ),
+        (t, "font-variant-numeric", "tabular-nums"),
+        (t, "font", ""),
+        (t, "letter-spacing", "normal"),
+        (t, "white-space", "pre-line"),
+        (t, "white-space-collapse", "preserve-breaks"),
+        (t, "text-wrap-mode", "wrap"),
+        (t, "text-align", "center"),
+        (t, "text-transform", "uppercase"),
+        (t, "word-break", "break-all"),
+        (t, "overflow-wrap", "anywhere"),
+        (t, "--gap", "2px 3px"),
+        (t, "--missing", ""),
+        (o, "overflow-x", "hidden"),
+        (o, "overflow-y", "auto"),
+        (o, "overflow", "hidden auto"),
+        (o, "aspect-ratio", "16 / 9"),
+        (o, "-webkit-line-clamp", "2"),
+        (o, "-webkit-box-orient", "vertical"),
+        (v, "overflow", "hidden auto"),
+        (d, "text-decoration", "underline dotted"),
+        (d, "outline", "2px dashed rgb(255, 0, 0)"),
+        (d, "margin", "1px 2px 3px"),
+        (d, "border-top", "1px solid rgb(255, 0, 0)"),
+        (d, "border", ""),
+        (d, "border-width", "1px 0px 0px"),
+        (m, "transition", "opacity 1s, color 2s ease-in 1s"),
+        (m, "animation", "1s linear infinite spin"),
+        (m, "container", "card / inline-size"),
+        (
+            m,
+            "background",
+            "rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
+        ),
+        (m, "font", "16px system-ui"),
+        (r, "padding-inline-end", "4px"),
+        (r, "padding-inline", "0px 4px"),
+        (r, "inline-size", "380px"),
+    ];
+    for (id, name, want) in expected {
+        assert_eq!(value(&mut core, id, name), want, "{name}");
+    }
+}
+
+#[test]
+fn layout_dependent_insets_resolve_to_used_values() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .cb { position: relative; width: 300px; height: 200px; padding: 5px; border: 3px solid; }
+         .a { position: absolute; width: 50px; height: 20px; margin: 7px; }
+         .e { position: absolute; width: 50px; height: 20px; right: 10%; bottom: 4px; }
+         .r { position: relative; left: 10px; top: 10%; }
+         .s { position: static; left: 10%; }",
+    );
+    let cb = b.element(BODY, "div", &[("class", "cb")]);
+    let a = b.element(cb, "div", &[("class", "a")]);
+    let e = b.element(cb, "div", &[("class", "e")]);
+    let r = b.element(cb, "div", &[("class", "r")]);
+    let s = b.element(cb, "div", &[("class", "s")]);
+    let gone = b.element(cb, "div", &[("class", "r"), ("style", "display: none")]);
+    let mut core = b.core();
+    let expected = [
+        (a, "top", "5px"),
+        (a, "left", "5px"),
+        (a, "right", "241px"),
+        (a, "bottom", "171px"),
+        (a, "inset", "5px 241px 171px 5px"),
+        (e, "right", "31px"),
+        (e, "bottom", "4px"),
+        (e, "top", "186px"),
+        (e, "left", "229px"),
+        (r, "top", "20px"),
+        (r, "left", "10px"),
+        (r, "right", "-10px"),
+        (r, "bottom", "-20px"),
+        (s, "left", "10%"),
+        (s, "top", "auto"),
+        (gone, "top", "10%"),
+        (gone, "width", "auto"),
+        (cb, "width", "300px"),
+    ];
+    for (id, name, want) in expected {
+        assert_eq!(value(&mut core, id, name), want, "{name}");
+    }
 }

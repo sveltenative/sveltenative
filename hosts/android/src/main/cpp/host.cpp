@@ -27,8 +27,8 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 69;
-constexpr int SLOTS = 5;
+constexpr int STRIDE = 72;
+constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
 constexpr uint32_t TICK_CHANGED = 4;
@@ -43,6 +43,7 @@ enum Flag : int32_t {
   READONLY = 1 << 7,
   APPEARANCE = 1 << 8,
   DARK = 1 << 9,
+  STACKING = 1 << 10,
 };
 
 class Random : public jsi::MutableBuffer {
@@ -175,6 +176,7 @@ struct Node {
   std::string text;
   std::string family;
   std::string features;
+  std::string placeholderFamily;
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
@@ -468,11 +470,12 @@ struct Host {
     }
     node.data = source;
     node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
-        SnStr{nullptr, 0};
+        node.data.placeholder_font.family = node.data.placeholder_font.features = SnStr{nullptr, 0};
     node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
     node.features = copy(source.font.features);
+    node.placeholderFamily = copy(source.placeholder_font.family);
     node.changed = true;
     if (source.focused) {
       focusedId = source.id;
@@ -724,7 +727,7 @@ struct Host {
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
                       (node.readonly ? READONLY : 0) |
-                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0);
+                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
       out[2] = bits(node.x);
@@ -777,11 +780,15 @@ struct Host {
       out[66] = node.effects;
       out[67] = static_cast<int32_t>(node.effects_key & 0xffffffffu);
       out[68] = static_cast<int32_t>(node.effects_key >> 32);
+      out[69] = bits(node.placeholder_font.size);
+      out[70] = node.placeholder_font.weight | (node.placeholder_font.italic ? 1 << 16 : 0);
+      out[71] = bits(node.placeholder_font.letter_spacing);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
-      if (item.text.empty()) continue;
+      if (node.control != 0) put(i * SLOTS + 5, item.placeholderFamily);
+      if (item.text.empty() && node.control == 0) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
         family = javaString(e, reinterpret_cast<const uint8_t*>(item.family.data()), item.family.size());
@@ -1008,6 +1015,11 @@ struct Host {
     bridge.setProperty(rt, "rect", function("rect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
       return rect(rt, static_cast<uint32_t>(args[0].asNumber()));
+    }));
+    bridge.setProperty(rt, "hitTest", function("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
+      uint32_t id = sn_core_hit_test(core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+      return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
     }));
     bridge.setProperty(rt, "viewport", function("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
@@ -1314,10 +1326,13 @@ struct Host {
     return handler.asObject(rt).asFunction(rt).call(rt, std::forward<Args>(args)...);
   }
 
-  bool dispatch(uint32_t id, const std::string& type) {
+  bool dispatch(uint32_t id, const std::string& type, float x, float y) {
     bool result = false;
     enter([&] {
-      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, type));
+      jsi::Value point[] = {std::isnan(x) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(x)),
+                            std::isnan(y) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(y))};
+      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, type),
+                                    std::move(point[0]), std::move(point[1]));
       result = value.isBool() && value.getBool();
     });
     return result;
@@ -1725,11 +1740,11 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, job
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeDispatch(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                           jstring type) {
+                                                                           jstring type, jfloat x, jfloat y) {
   const char* chars = env->GetStringUTFChars(type, nullptr);
   std::string name = chars;
   env->ReleaseStringUTFChars(type, chars);
-  return from(handle)->dispatch(static_cast<uint32_t>(id), name);
+  return from(handle)->dispatch(static_cast<uint32_t>(id), name, x, y);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {

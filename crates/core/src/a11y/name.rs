@@ -1,0 +1,638 @@
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+
+use crate::Core;
+use crate::style::Display;
+use crate::tree::{Element, Kind, NodeId, Tree};
+
+use super::role;
+
+const BUDGET: usize = 20_000;
+
+pub struct Index {
+    pub ids: HashMap<String, NodeId>,
+    pub labels: HashMap<String, Vec<NodeId>>,
+}
+
+pub struct Names<'a> {
+    pub core: &'a Core,
+    pub tree: &'a Tree,
+    index: OnceCell<Index>,
+}
+
+#[derive(Clone, Copy)]
+struct Mode {
+    root: NodeId,
+    reference: bool,
+    hidden_ok: bool,
+}
+
+struct Walk {
+    visited: HashSet<NodeId>,
+    budget: usize,
+}
+
+pub fn normalize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_ascii_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+pub fn has_text(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.trim_ascii().is_empty())
+}
+
+pub fn idrefs(value: &str) -> impl Iterator<Item = &str> {
+    value.split_ascii_whitespace()
+}
+
+impl<'a> Names<'a> {
+    pub fn new(core: &'a Core) -> Self {
+        Self {
+            core,
+            tree: core.tree(),
+            index: OnceCell::new(),
+        }
+    }
+
+    pub fn index(&self) -> &Index {
+        self.index.get_or_init(|| {
+            let mut index = Index {
+                ids: HashMap::new(),
+                labels: HashMap::new(),
+            };
+            let mut stack = vec![crate::tree::HTML];
+            while let Some(id) = stack.pop() {
+                if let Some(element) = self.tree.element(id) {
+                    if let Some(key) = &element.id {
+                        index.ids.entry(key.clone()).or_insert(id);
+                    }
+                    if element.tag == "label"
+                        && let Some(target) = element.attr("for")
+                    {
+                        index.labels.entry(target.to_owned()).or_default().push(id);
+                    }
+                }
+                let start = stack.len();
+                stack.extend(self.tree.children(id));
+                stack[start..].reverse();
+            }
+            index
+        })
+    }
+
+    pub fn by_id(&self, key: &str) -> Option<NodeId> {
+        self.index().ids.get(key).copied()
+    }
+
+    pub fn refs(&self, element: &Element, attr: &str) -> Vec<NodeId> {
+        element
+            .attr(attr)
+            .map(|value| idrefs(value).filter_map(|key| self.by_id(key)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn is_hidden(&self, id: NodeId) -> bool {
+        let Some(element) = self.tree.element(id) else {
+            return false;
+        };
+        if element.attr("aria-hidden") == Some("true") {
+            return true;
+        }
+        self.core
+            .style(id)
+            .is_none_or(|style| style.display == Display::None || !style.visible)
+    }
+
+    pub fn is_hidden_deep(&self, id: NodeId) -> bool {
+        if self.is_hidden(id) {
+            return true;
+        }
+        let mut current = self.tree.get(id).and_then(|node| node.parent);
+        while let Some(node) = current {
+            let hidden = self
+                .tree
+                .element(node)
+                .is_some_and(|element| element.attr("aria-hidden") == Some("true"))
+                || self
+                    .core
+                    .style(node)
+                    .is_none_or(|style| style.display == Display::None);
+            if hidden {
+                return true;
+            }
+            current = self.tree.get(node).and_then(|node| node.parent);
+        }
+        false
+    }
+
+    pub fn labels_of(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        if let Some(key) = self
+            .tree
+            .element(id)
+            .and_then(|element| element.id.as_deref())
+            && let Some(labels) = self.index().labels.get(key)
+            && self.by_id(key) == Some(id)
+        {
+            out.extend(labels);
+        }
+        let mut current = self.tree.get(id).and_then(|node| node.parent);
+        while let Some(ancestor) = current {
+            if let Some(element) = self.tree.element(ancestor)
+                && element.tag == "label"
+            {
+                if element.attr("for").is_none() && self.labeled_control(ancestor) == Some(id) {
+                    out.push(ancestor);
+                }
+                break;
+            }
+            current = self.tree.get(ancestor).and_then(|node| node.parent);
+        }
+        out
+    }
+
+    pub fn control_of(&self, label: NodeId) -> Option<NodeId> {
+        match self.tree.element(label)?.attr("for") {
+            Some(key) => self
+                .by_id(key)
+                .filter(|&id| self.tree.element(id).is_some_and(is_labelable)),
+            None => self.labeled_control(label),
+        }
+    }
+
+    fn labeled_control(&self, label: NodeId) -> Option<NodeId> {
+        let mut stack: Vec<NodeId> = self.tree.children(label).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            if let Some(element) = self.tree.element(id) {
+                if is_labelable(element) {
+                    return Some(id);
+                }
+                let start = stack.len();
+                stack.extend(self.tree.children(id));
+                stack[start..].reverse();
+            }
+        }
+        None
+    }
+
+    pub fn name(&self, id: NodeId, role: accesskit::Role) -> (String, NameSource) {
+        let mut walk = Walk {
+            visited: HashSet::new(),
+            budget: BUDGET,
+        };
+        let mode = Mode {
+            root: id,
+            reference: false,
+            hidden_ok: false,
+        };
+        let mut source = NameSource::None;
+        let text = self.alternative(&mut walk, id, mode, Some(role), &mut source);
+        (normalize(&text), source)
+    }
+
+    pub fn content_text(&self, id: NodeId) -> String {
+        let mut walk = Walk {
+            visited: HashSet::from([id]),
+            budget: BUDGET,
+        };
+        let mode = Mode {
+            root: id,
+            reference: false,
+            hidden_ok: false,
+        };
+        normalize(&self.content(&mut walk, id, mode))
+    }
+
+    pub fn reference_text(&self, ids: &[NodeId]) -> String {
+        let mut walk = Walk {
+            visited: HashSet::new(),
+            budget: BUDGET,
+        };
+        let mut parts = Vec::new();
+        for &target in ids {
+            let mode = Mode {
+                root: target,
+                reference: true,
+                hidden_ok: self.is_hidden_deep(target),
+            };
+            walk.visited.clear();
+            let mut source = NameSource::None;
+            parts.push(self.alternative(&mut walk, target, mode, None, &mut source));
+        }
+        normalize(&parts.join(" "))
+    }
+
+    fn alternative(
+        &self,
+        walk: &mut Walk,
+        id: NodeId,
+        mode: Mode,
+        root_role: Option<accesskit::Role>,
+        source: &mut NameSource,
+    ) -> String {
+        if walk.budget == 0 || !walk.visited.insert(id) {
+            return String::new();
+        }
+        walk.budget -= 1;
+        let node = self.tree.node(id);
+        let element = match &node.kind {
+            Kind::Text(text) => return self.text_of(id, text, mode.hidden_ok),
+            Kind::Element(element) => element,
+            _ => return String::new(),
+        };
+        let is_root = id == mode.root;
+        if !mode.hidden_ok && self.is_hidden(id) {
+            return String::new();
+        }
+        if !mode.reference {
+            let targets = self.refs(element, "aria-labelledby");
+            if !targets.is_empty() {
+                let text = self.reference_text(&targets);
+                if !text.is_empty() {
+                    *source = NameSource::Related;
+                    return text;
+                }
+            }
+        }
+        let role = root_role.or_else(|| quick_role(element));
+        if (!is_root || mode.reference)
+            && let Some(value) = self.embedded_value(id, element, role)
+        {
+            return value;
+        }
+        if let Some(label) = element
+            .attr("aria-label")
+            .filter(|label| has_text(Some(label)))
+        {
+            *source = NameSource::Attribute;
+            return label.to_owned();
+        }
+        let presentational = if is_root {
+            role.is_none()
+        } else {
+            matches!(
+                role::explicit(element),
+                Some(role::Explicit::Presentational)
+            )
+        };
+        if !presentational
+            && let Some(text) = self.native(walk, id, element, mode, source)
+            && !text.trim_ascii().is_empty()
+        {
+            return text;
+        }
+        let from_content = if is_root && !mode.reference {
+            role.is_some_and(role::allows_name_from_content) && element.tag != "tr"
+        } else {
+            is_root
+                || mode.reference
+                || role.is_none_or(|role| role::contributes_content(role, &element.tag))
+        };
+        if from_content {
+            let text = self.content(walk, id, mode);
+            if !text.trim_ascii().is_empty() {
+                *source = NameSource::Contents;
+                return text;
+            }
+        }
+        if let Some(title) = element.attr("title").filter(|title| {
+            is_root && has_text(Some(title)) && !role.is_some_and(role::prohibits_name)
+        }) {
+            *source = NameSource::Title;
+            return title.to_owned();
+        }
+        if is_root
+            && !mode.reference
+            && matches!(element.tag.as_str(), "input" | "textarea")
+            && let Some(placeholder) = element
+                .attr("placeholder")
+                .or_else(|| element.attr("aria-placeholder"))
+                .filter(|text| has_text(Some(text)))
+        {
+            *source = NameSource::Placeholder;
+            return placeholder.to_owned();
+        }
+        String::new()
+    }
+
+    fn text_of(&self, id: NodeId, text: &str, hidden_ok: bool) -> String {
+        let parent = self.tree.get(id).and_then(|node| node.parent);
+        let hidden = !hidden_ok
+            && parent
+                .and_then(|parent| self.core.style(parent))
+                .is_some_and(|style| !style.visible);
+        if hidden {
+            String::new()
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn content(&self, walk: &mut Walk, id: NodeId, mode: Mode) -> String {
+        let mut out = String::new();
+        for child in self.tree.children(id) {
+            if child == mode.root && !mode.reference {
+                continue;
+            }
+            let text = self.alternative(walk, child, mode, None, &mut NameSource::None);
+            let block = self.tree.element(child).is_some_and(|element| {
+                element.tag == "br"
+                    || self.core.style(child).is_some_and(|style| {
+                        !style.display.is_inline_level()
+                            && !matches!(style.display, Display::Contents | Display::None)
+                    })
+            });
+            if block {
+                out.push(' ');
+                out.push_str(&text);
+                out.push(' ');
+            } else {
+                out.push_str(&text);
+            }
+        }
+        out
+    }
+
+    fn embedded_value(
+        &self,
+        id: NodeId,
+        element: &Element,
+        role: Option<accesskit::Role>,
+    ) -> Option<String> {
+        use accesskit::Role;
+        let role = role?;
+        if role::is_text_field(role) {
+            return Some(text_value(self.tree, id, element));
+        }
+        match role {
+            Role::ComboBox | Role::ListBox if element.tag == "select" => Some(
+                selected_options(self.tree, id)
+                    .iter()
+                    .map(|&option| option_text(self.tree, option))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            Role::ComboBox | Role::ListBox => None,
+            Role::Slider | Role::SpinButton | Role::ScrollBar | Role::ProgressIndicator => element
+                .attr("aria-valuetext")
+                .map(str::to_owned)
+                .or_else(|| element.attr("aria-valuenow").map(str::to_owned))
+                .or_else(|| {
+                    (element.tag == "input").then(|| {
+                        super::range_of(element, role).map_or_else(String::new, |range| {
+                            crate::values::serialize_number(range.now as f32)
+                        })
+                    })
+                }),
+            _ => None,
+        }
+    }
+
+    fn native(
+        &self,
+        walk: &mut Walk,
+        id: NodeId,
+        element: &Element,
+        mode: Mode,
+        source: &mut NameSource,
+    ) -> Option<String> {
+        let tag = element.tag.as_str();
+        let kind = (tag == "input").then(|| role::input_type(element));
+        match kind.as_deref() {
+            Some("button" | "submit" | "reset") => {
+                let labels = self.label_text(walk, id, mode);
+                if !labels.is_empty() {
+                    *source = NameSource::Related;
+                    return Some(labels);
+                }
+                *source = NameSource::Value;
+                return Some(match element.attr("value") {
+                    Some(value) => value.to_owned(),
+                    None if kind.as_deref() == Some("submit") => "Submit".to_owned(),
+                    None if kind.as_deref() == Some("reset") => "Reset".to_owned(),
+                    None => String::new(),
+                });
+            }
+            Some("image") => {
+                *source = NameSource::Attribute;
+                return element
+                    .attr("alt")
+                    .or_else(|| element.attr("value"))
+                    .map(str::to_owned)
+                    .or_else(|| Some("Submit".to_owned()));
+            }
+            _ => {}
+        }
+        if is_labelable(element) {
+            let labels = self.label_text(walk, id, mode);
+            if !labels.trim_ascii().is_empty() {
+                *source = NameSource::Related;
+                return Some(labels);
+            }
+            return None;
+        }
+        match tag {
+            "img" | "area" => {
+                *source = NameSource::Attribute;
+                element.attr("alt").map(str::to_owned)
+            }
+            "fieldset" => self.first_child_text(walk, id, "legend", mode, source),
+            "table" => {
+                let caption = self.first_child_text(walk, id, "caption", mode, source);
+                if caption.is_some() {
+                    *source = NameSource::Caption;
+                }
+                caption
+            }
+            "svg" => self.first_child_text(
+                walk,
+                id,
+                "title",
+                Mode {
+                    hidden_ok: true,
+                    ..mode
+                },
+                source,
+            ),
+            "option" | "optgroup" => element
+                .attr("label")
+                .filter(|label| has_text(Some(label)))
+                .map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    fn label_text(&self, walk: &mut Walk, id: NodeId, mode: Mode) -> String {
+        let mut parts = Vec::new();
+        for label in self.labels_of(id) {
+            if walk.visited.contains(&label) {
+                continue;
+            }
+            let text = self.alternative(walk, label, mode, None, &mut NameSource::None);
+            if !text.trim_ascii().is_empty() {
+                parts.push(text);
+            }
+        }
+        parts.join(" ")
+    }
+
+    fn first_child_text(
+        &self,
+        walk: &mut Walk,
+        id: NodeId,
+        tag: &str,
+        mode: Mode,
+        source: &mut NameSource,
+    ) -> Option<String> {
+        let child = self
+            .tree
+            .element_children(id)
+            .find(|&child| self.tree.element(child).is_some_and(|e| e.tag == tag))?;
+        *source = NameSource::Related;
+        Some(self.alternative(walk, child, mode, None, &mut NameSource::None))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameSource {
+    None,
+    Related,
+    Attribute,
+    Value,
+    Contents,
+    Title,
+    Placeholder,
+    Caption,
+}
+
+pub fn is_labelable(element: &Element) -> bool {
+    match element.tag.as_str() {
+        "input" => role::input_type(element) != "hidden",
+        "button" | "meter" | "output" | "progress" | "select" | "textarea" => true,
+        _ => false,
+    }
+}
+
+pub fn quick_role(element: &Element) -> Option<accesskit::Role> {
+    if let Some(role::Explicit::Role(role)) = role::explicit(element) {
+        return Some(role);
+    }
+    let scope = role::Scope {
+        sectioning: false,
+        in_select: None,
+        list_parent: true,
+        table: true,
+    };
+    role::implicit(element, &scope)
+}
+
+pub fn text_value(tree: &Tree, id: NodeId, element: &Element) -> String {
+    let value = match element.attr("value") {
+        Some(value) => value.to_owned(),
+        None if element.tag == "textarea" => {
+            let mut out = String::new();
+            for child in tree.children(id) {
+                if let Kind::Text(text) = &tree.node(child).kind {
+                    out.push_str(text);
+                }
+            }
+            out
+        }
+        None => String::new(),
+    };
+    if element.tag == "input" && role::input_type(element) == "password" {
+        "•".repeat(value.chars().count())
+    } else {
+        value
+    }
+}
+
+pub fn text_content(tree: &Tree, id: NodeId) -> String {
+    let mut out = String::new();
+    let mut stack: Vec<NodeId> = tree.children(id).collect();
+    stack.reverse();
+    while let Some(node) = stack.pop() {
+        match &tree.node(node).kind {
+            Kind::Text(text) => out.push_str(text),
+            Kind::Element(_) => {
+                let start = stack.len();
+                stack.extend(tree.children(node));
+                stack[start..].reverse();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn options(tree: &Tree, select: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    for child in tree.element_children(select) {
+        match tree.element(child).map(|element| element.tag.as_str()) {
+            Some("option") => out.push(child),
+            Some("optgroup") => out.extend(
+                tree.element_children(child)
+                    .filter(|&option| tree.element(option).is_some_and(|e| e.tag == "option")),
+            ),
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn selected_options(tree: &Tree, select: NodeId) -> Vec<NodeId> {
+    let all = options(tree, select);
+    let selected: Vec<NodeId> = all
+        .iter()
+        .copied()
+        .filter(|&option| {
+            tree.element(option)
+                .is_some_and(|element| element.attr("selected").is_some())
+        })
+        .collect();
+    let multiple = tree.element(select).is_some_and(role::is_multiline_select);
+    if multiple {
+        return selected;
+    }
+    if let Some(&last) = selected.last() {
+        return vec![last];
+    }
+    all.into_iter()
+        .find(|&option| {
+            tree.element(option)
+                .is_some_and(|element| element.attr("disabled").is_none())
+        })
+        .into_iter()
+        .collect()
+}
+
+pub fn option_text(tree: &Tree, option: NodeId) -> String {
+    if let Some(label) = tree
+        .element(option)
+        .and_then(|element| element.attr("label"))
+        .filter(|label| has_text(Some(label)))
+    {
+        return normalize(label);
+    }
+    let mut out = String::new();
+    let mut stack = vec![option];
+    while let Some(id) = stack.pop() {
+        match &tree.node(id).kind {
+            Kind::Text(text) => out.push_str(text),
+            Kind::Element(_) => {
+                let start = stack.len();
+                stack.extend(tree.children(id));
+                stack[start..].reverse();
+            }
+            _ => {}
+        }
+    }
+    normalize(&out)
+}
