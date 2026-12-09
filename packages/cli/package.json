@@ -14,7 +14,6 @@
   "exports": {
     "./android": "./src/android.ts",
     "./build": "./src/build.ts",
-    "./devices": "./src/devices.ts",
     "./ios": "./src/ios.ts",
     "./stamp": "./src/stamp.ts"
   },
