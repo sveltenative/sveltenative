@@ -53,13 +53,15 @@ it("routes window, document, and body handlers, size bindings, and on: directive
 
 it("reports what native platforms ignore", () => {
   const rewritten = rewriteBindings(
-    '<svelte:window onresize={() => {}} bind:scrollY={y} bind:this={w} />\n<svelte:head><title>x</title><meta name="a" /><style>p {}</style></svelte:head>',
+    '<svelte:window onresize={() => {}} bind:scrollY={y} bind:this={w} />\n<svelte:head><title>x</title><meta name="a" /><style>p {}</style>{@html head}</svelte:head>',
     "Page.svelte",
   );
   expect(rewritten?.dropped).toEqual([
     "svelte:window bind:this",
     "<svelte:head> <style>",
+    "<svelte:head> {@html}",
   ]);
+  expect(rewritten?.code).not.toContain("@html");
   expect(rewritten?.code).toContain(
     '{#if ((document.title = ["x"].join("")), false)}{/if}',
   );

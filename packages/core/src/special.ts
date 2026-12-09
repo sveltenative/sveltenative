@@ -201,15 +201,26 @@ function unwrapHead(
   out.remove(node.start, located(children[0]).start);
   out.remove(located(children.at(-1)).end, node.end);
   for (const child of nodes(children)) {
-    if (child.type === "TitleElement")
-      out.overwrite(
-        child.start,
-        child.end,
-        titleOf(source, child as AST.TitleElement),
-      );
-    else if (child.type === "RegularElement") {
-      const { name } = child as AST.RegularElement;
-      if (!HEAD_NO_OPS.has(name)) dropped.push(`<svelte:head> <${name}>`);
+    switch (child.type) {
+      case "HtmlTag": {
+        out.remove(child.start, child.end);
+        dropped.push("<svelte:head> {@html}");
+        break;
+      }
+      case "TitleElement": {
+        out.overwrite(
+          child.start,
+          child.end,
+          titleOf(source, child as AST.TitleElement),
+        );
+        break;
+      }
+      case "RegularElement": {
+        const { name } = child as AST.RegularElement;
+        if (!HEAD_NO_OPS.has(name)) dropped.push(`<svelte:head> <${name}>`);
+        break;
+      }
+      default:
     }
   }
 }
