@@ -511,11 +511,9 @@ pub struct SnCore {
     svg_commands: Vec<SnSvgCommand>,
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
-    nodes: Vec<SnNode>,
+    frames: Frames,
     value: String,
     ids: Vec<u32>,
-    removed: Vec<u32>,
-    seen: HashMap<u32, (u64, u32)>,
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
@@ -801,11 +799,9 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         svg_commands: Vec::new(),
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
-        nodes: Vec::new(),
+        frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
-        removed: Vec::new(),
-        seen: HashMap::new(),
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
@@ -876,43 +872,85 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
 /// a node points to before then.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
-    let SnCore {
-        core,
-        nodes,
-        removed,
-        seen,
-        ..
-    } = unsafe { &mut *core };
-    let changes = core.take_changes();
-    nodes.clear();
-    removed.clear();
-    let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-    if changes.layout {
-        let mut next = HashMap::with_capacity(seen.len());
-        let mut indices: HashMap<u32, u32> = HashMap::new();
-        for node in core.rendered() {
-            let Some(style) = core.style(node.style_of) else {
-                continue;
-            };
-            let mut converted = node_of(core, node, style);
-            let index = indices.entry(converted.parent).or_insert(0);
-            converted.index = *index;
-            *index += 1;
-            let print = fingerprint(&converted);
-            if seen.get(&converted.id).map(|(print, _)| *print) != Some(print)
-                || forced.contains(&converted.id)
-            {
-                nodes.push(converted);
+    let SnCore { core, frames, .. } = unsafe { &mut *core };
+    frames.collect(core);
+    SnChanges {
+        nodes: frames.nodes.as_ptr(),
+        count: frames.nodes.len(),
+        removed: frames.removed.as_ptr(),
+        removed_count: frames.removed.len(),
+    }
+}
+
+#[derive(Default)]
+pub struct Frames {
+    pub nodes: Vec<SnNode>,
+    pub removed: Vec<u32>,
+    pub sent: u32,
+    seen: HashMap<u32, (u64, u32)>,
+}
+
+impl Frames {
+    pub fn known(&self) -> Vec<(u32, u64, u32)> {
+        let mut known: Vec<(u32, u64, u32)> = self
+            .seen
+            .iter()
+            .map(|(&id, &(print, index))| (id, print, index))
+            .collect();
+        known.sort_unstable();
+        known
+    }
+
+    pub fn collect(&mut self, core: &mut Core) {
+        let Self {
+            nodes,
+            removed,
+            seen,
+            ..
+        } = self;
+        let changes = core.take_changes();
+        nodes.clear();
+        removed.clear();
+        let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
+        if changes.layout || seen.is_empty() {
+            let mut next = HashMap::with_capacity(seen.len());
+            let mut indices: HashMap<u32, u32> = HashMap::new();
+            for node in core.rendered() {
+                let Some(style) = core.style(node.style_of) else {
+                    continue;
+                };
+                let mut converted = node_of(core, node, style);
+                let index = indices.entry(converted.parent).or_insert(0);
+                converted.index = *index;
+                *index += 1;
+                let print = fingerprint(&converted);
+                if seen.get(&converted.id).map(|(print, _)| *print) != Some(print)
+                    || forced.contains(&converted.id)
+                {
+                    nodes.push(converted);
+                }
+                next.insert(converted.id, (print, converted.index));
             }
-            next.insert(converted.id, (print, converted.index));
-        }
-        removed.extend(seen.keys().filter(|id| !next.contains_key(id)));
-        *seen = next;
-    } else {
-        let mut visited = HashSet::new();
-        let tree = core.tree();
-        let candidates =
-            changes
+            removed.extend(seen.keys().filter(|id| !next.contains_key(id)));
+            *seen = next;
+        } else {
+            let mut visited = HashSet::new();
+            let tree = core.tree();
+            for &id in &changes.removed {
+                if core.render_node(id).is_none() && seen.remove(&id).is_some() {
+                    removed.push(id);
+                }
+            }
+            let mut indices: HashMap<u32, u32> = HashMap::new();
+            let mut parents = changes.reparented.clone();
+            parents.sort_unstable();
+            parents.dedup();
+            for parent in parents {
+                for (index, id) in core.render_children(parent).into_iter().enumerate() {
+                    indices.insert(id, index as u32);
+                }
+            }
+            let candidates = changes
                 .styles
                 .iter()
                 .chain(&changes.attributes)
@@ -921,32 +959,82 @@ pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
                         matches!(tree.node(child).kind, crate::tree::Kind::Text(_))
                     }))
                 });
-        for id in candidates {
-            if !visited.insert(id) {
-                continue;
-            }
-            for node in core.fragments(id) {
-                let Some(&(print, index)) = seen.get(&node.id) else {
-                    continue;
+            let mut sent = HashSet::new();
+            let mut check = |node: &crate::layout::RenderNode, forced: bool| {
+                if !sent.insert(node.id) {
+                    return;
+                }
+                let known = seen.get(&node.id).copied();
+                let Some(index) = indices
+                    .get(&node.id)
+                    .copied()
+                    .or(known.map(|(_, index)| index))
+                else {
+                    return;
                 };
                 let Some(style) = core.style(node.style_of) else {
-                    continue;
+                    return;
                 };
                 let mut converted = node_of(core, node, style);
                 converted.index = index;
                 let next = fingerprint(&converted);
-                if next != print || forced.contains(&id) {
+                if known.map(|(print, _)| print) != Some(next) || forced {
                     nodes.push(converted);
                     seen.insert(node.id, (next, index));
                 }
+            };
+            for id in candidates.chain(changes.touched.iter().copied()) {
+                if !visited.insert(id) {
+                    continue;
+                }
+                for node in core.fragments(id) {
+                    check(node, forced.contains(&id));
+                }
+            }
+            for &id in changes
+                .moved
+                .iter()
+                .chain(&changes.inserted)
+                .chain(indices.keys())
+            {
+                if let Some(node) = core.render_node(id) {
+                    check(node, forced.contains(&node.node));
+                }
             }
         }
+        self.sent += (self.nodes.len() + self.removed.len()) as u32;
     }
-    SnChanges {
-        nodes: nodes.as_ptr(),
-        count: nodes.len(),
-        removed: removed.as_ptr(),
-        removed_count: removed.len(),
+}
+
+#[repr(C)]
+pub struct SnStats {
+    pub restyled: u32,
+    pub built: u32,
+    pub laid_out: u32,
+    pub measured: u32,
+    pub reused: u32,
+    pub placed: u32,
+    pub full: u32,
+    pub accessible: u32,
+    pub sent: u32,
+}
+
+/// # Safety
+/// `core` must be live. Returns the work counted since the previous call, then resets it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_stats(core: *mut SnCore) -> SnStats {
+    let SnCore { core, frames, .. } = unsafe { &mut *core };
+    let stats = core.take_stats();
+    SnStats {
+        restyled: stats.restyled,
+        built: stats.built,
+        laid_out: stats.laid_out,
+        measured: stats.measured,
+        reused: stats.reused,
+        placed: stats.placed,
+        full: stats.full,
+        accessible: stats.accessible,
+        sent: std::mem::take(&mut frames.sent),
     }
 }
 

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
-import type { Host, HostEnv, HostStorage } from "#host";
+import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
 import { imageSize } from "#image-size";
@@ -38,6 +38,8 @@ type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  frame: () => number;
+  stats: () => CoreStats;
 };
 
 const native = createRequire(import.meta.url)(
@@ -245,6 +247,10 @@ export class HeadlessHost {
         return result;
       },
       fonts: () => core.fonts(),
+      stats: () => {
+        core.frame();
+        return core.stats();
+      },
       loadFont: (index) => {
         void loadFontFace(core, index, this.page ?? this.url).then(() => {
           host.fontsChanged?.();

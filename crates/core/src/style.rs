@@ -25,7 +25,7 @@ use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Env {
     pub width: f32,
     pub height: f32,
@@ -2375,6 +2375,30 @@ fn media_query(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> {
     Ok(result != negate)
 }
 
+pub fn uses_viewport(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
+            index += 1;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        let unit = value[start..index].to_ascii_lowercase();
+        let unit = unit.trim_start_matches(['s', 'l', 'd']);
+        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") || unit.starts_with("cq") {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn media_matches(query: &str, env: &Env) -> bool {
     Parser::new(query)
         .parse_comma_separated(|q| Ok::<bool, ParseError<()>>(media_query(q, env).unwrap_or(false)))
@@ -2863,6 +2887,33 @@ impl Styler {
 
     pub fn dependencies(&self) -> Dependencies {
         self.dependencies
+    }
+
+    pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
+        for entry in &self.entries {
+            for rule in &entry.sheet.rules {
+                let matches = rule.media.iter().all(|query| media_matches(query, new));
+                if matches != rule.media.iter().all(|query| media_matches(query, old))
+                    || matches
+                        && rule
+                            .declarations
+                            .iter()
+                            .any(|declaration| uses_viewport(&declaration.value))
+                {
+                    return true;
+                }
+            }
+            if entry.sheet.keyframes.iter().any(|keyframes| {
+                keyframes.frames.iter().any(|(_, declarations)| {
+                    declarations
+                        .iter()
+                        .any(|declaration| uses_viewport(&declaration.value))
+                })
+            }) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn prepare(&mut self, env: &Env) {

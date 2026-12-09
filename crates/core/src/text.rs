@@ -35,6 +35,8 @@ pub struct Fonts {
     metrics: Vec<Measured>,
     widths: Vec<HashMap<Box<str>, f32>>,
     entries: usize,
+    pub hits: u32,
+    pub misses: u32,
 }
 
 impl Fonts {
@@ -70,8 +72,10 @@ impl Fonts {
         measurer: &dyn TextMeasurer,
     ) -> f32 {
         if let Some(&width) = self.widths[id as usize].get(text) {
+            self.hits += 1;
             return width;
         }
+        self.misses += 1;
         if self.entries >= WIDTH_CAPACITY {
             for widths in &mut self.widths {
                 widths.clear();
