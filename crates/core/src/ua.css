@@ -112,25 +112,20 @@ caption {
 
 thead {
   display: table-header-group;
-}
-
-tbody {
-  display: table-row-group;
-}
-
-tfoot {
-  display: table-footer-group;
-}
-
-thead,
-tbody,
-tfoot {
   vertical-align: middle;
   border-color: inherit;
 }
 
-table > tr {
+tbody {
+  display: table-row-group;
   vertical-align: middle;
+  border-color: inherit;
+}
+
+tfoot {
+  display: table-footer-group;
+  vertical-align: middle;
+  border-color: inherit;
 }
 
 col {
@@ -147,14 +142,16 @@ tr {
   border-color: inherit;
 }
 
-td,
-th {
+td {
   display: table-cell;
   vertical-align: inherit;
   padding: 1px;
 }
 
 th {
+  display: table-cell;
+  vertical-align: inherit;
+  padding: 1px;
   font-weight: bold;
   text-align: -internal-center;
 }

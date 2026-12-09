@@ -469,6 +469,9 @@ impl LayoutState {
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
+        if self.borders.is_empty() {
+            return None;
+        }
         self.borders.get(&id)
     }
 
@@ -641,7 +644,9 @@ impl<'a> Layout<'a> {
         self.release(b);
         self.state.vacate(b);
         self.state.of[id] = VACANT;
-        self.state.borders.remove(&id);
+        if !self.state.borders.is_empty() {
+            self.state.borders.remove(&id);
+        }
     }
 
     fn sizing(&self, id: NodeId) -> Option<Sizing> {

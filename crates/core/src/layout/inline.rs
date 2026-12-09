@@ -2146,7 +2146,10 @@ impl Layout<'_> {
             Some(style) => super::edges(style, basis),
             None => ([0.0; 4], [0.0; 4]),
         };
-        if let Some((used, _)) = element.and_then(|element| self.state.borders.get(&element)) {
+        if let Some((used, _)) = element
+            .filter(|_| !self.state.borders.is_empty())
+            .and_then(|element| self.state.borders.get(&element))
+        {
             border = *used;
         }
         let inset: [f32; 4] = std::array::from_fn(|side| padding[side] + border[side]);

@@ -2921,11 +2921,19 @@ impl Styler {
         if pseudo.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
+        let tag = lookup
+            .tree
+            .element(id)
+            .map_or("", |element| element.tag.as_str());
         for &(e, r) in &self.active {
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
-            for selector in &rule.selectors {
-                if selector.pseudo_element().copied() != wanted {
+            for (selector, required) in rule.selectors.iter().zip(&rule.tags) {
+                if required
+                    .as_ref()
+                    .is_some_and(|names| names[0] != tag && names[1] != tag)
+                    || selector.pseudo_element().copied() != wanted
+                {
                     continue;
                 }
                 if matches_selector(selector, 0, None, element, &mut context) {
