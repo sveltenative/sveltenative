@@ -157,6 +157,10 @@ pub struct SnNode {
     pub svg: u64,
 }
 
+pub const SN_TICK_ACTIVE: u32 = 1;
+pub const SN_TICK_EVENTS: u32 = 2;
+pub const SN_TICK_CHANGED: u32 = 4;
+
 pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
@@ -924,6 +928,33 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
     let core = unsafe { &mut *core };
     let property = unsafe { property.to_string() };
     core.value = core.core.css_value(id, &property).unwrap_or_default();
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick(now)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
+    let core = unsafe { &*core };
+    core.core.animating()
+}
+
+/// # Safety
+/// `core` must be live and `request` valid. The result stays valid until the next call on
+/// `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -> SnStr {
+    let core = unsafe { &mut *core };
+    let request = unsafe { request.to_string() };
+    core.value = core.core.animation_request(&request);
     SnStr::of(&core.value)
 }
 

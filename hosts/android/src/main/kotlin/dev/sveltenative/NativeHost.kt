@@ -127,8 +127,12 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
 
-  fun prefer(dark: Int, fontScale: Float) =
-    view.prefer(if (dark < 0) null else dark == 1, fontScale.takeUnless { it.isNaN() })
+  fun prefer(dark: Int, fontScale: Float, reducedMotion: Int) =
+    view.prefer(
+      if (dark < 0) null else dark == 1,
+      fontScale.takeUnless { it.isNaN() },
+      if (reducedMotion < 0) null else reducedMotion == 1,
+    )
 
   fun send(text: String) {
     view.onSend?.invoke(text)

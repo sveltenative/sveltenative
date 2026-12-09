@@ -154,6 +154,26 @@ function hasComponentEvents(
   return true;
 }
 
+export const TRANSITION_MARKER = "__sn_transition";
+export const ANIMATE_MARKER = "__sn_animate";
+
+function motionMarker(
+  source: string,
+  node: AST.TransitionDirective | AST.AnimateDirective,
+): string {
+  const params =
+    node.expression == null
+      ? "null"
+      : `() => (${sourceOf(source, node.expression)})`;
+  if (node.type === "AnimateDirective")
+    return `{@attach ${ANIMATE_MARKER}(() => ${node.name}, ${params})}`;
+  const flags =
+    (node.intro ? 1 : 0) +
+    (node.outro ? 2 : 0) +
+    (node.modifiers.includes("global") ? 4 : 0);
+  return `{@attach ${TRANSITION_MARKER}(${flags}, () => ${node.name}, ${params})}`;
+}
+
 export function rewriteSpecial(
   source: string,
   root: AST.Root,
@@ -187,7 +207,14 @@ export function rewriteSpecial(
       }
       case "TransitionDirective":
       case "AnimateDirective": {
-        out.remove(node.start, node.end);
+        out.overwrite(
+          node.start,
+          node.end,
+          motionMarker(
+            source,
+            node as AST.TransitionDirective | AST.AnimateDirective,
+          ),
+        );
         isChanged = true;
         break;
       }

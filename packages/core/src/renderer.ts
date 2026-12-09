@@ -679,6 +679,26 @@ export function nativeHost(): Host | null {
   return connection.host;
 }
 
+export type Animator = {
+  animate: (element: SNElement, keyframes: unknown, options: unknown) => object;
+  list: (scope: SNElement | null, isSubtree: boolean) => Array<object>;
+};
+
+const animation: { animator: Animator | null } = { animator: null };
+
+export function setAnimator(animator: Animator): void {
+  animation.animator = animator;
+}
+
+function animator(): Animator {
+  if (animation.animator == null)
+    throw new DOMException(
+      "Animations need the DOM to be installed.",
+      "NotSupportedError",
+    );
+  return animation.animator;
+}
+
 export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
   private tokenList: DOMTokenList | null = null;
@@ -1104,7 +1124,12 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "tabindex", String(value));
   }
 
+  get currentCSSZoom(): number {
+    return 1;
+  }
+
   getBoundingClientRect(): DOMRectLike {
+    bridge.flush();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(this.nodeId) ?? [];
     return {
@@ -1238,12 +1263,12 @@ export class SNElement extends SNContainer {
     click(this, false);
   }
 
-  animate(): { finished: Promise<void>; cancel: () => void } {
-    return { finished: Promise.resolve(), cancel: () => {} };
+  animate(keyframes: unknown, options?: unknown): object {
+    return animator().animate(this, keyframes, options);
   }
 
-  getAnimations(): Array<unknown> {
-    return [];
+  getAnimations(options?: { subtree?: boolean }): Array<object> {
+    return animator().list(this, options?.subtree === true);
   }
 
   attachShadow(): never {
@@ -1417,6 +1442,10 @@ export class SNDocument extends EventTarget {
 
   get documentElement(): SNElement {
     return html;
+  }
+
+  getAnimations(): Array<object> {
+    return animator().list(null, true);
   }
 
   get head(): SNElement {

@@ -128,6 +128,15 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
+- The core ignores `@starting-style`, so an element's first style never starts a transition.
+- Custom properties always animate discretely, even when `@property` registers a syntax.
+- Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.
+- Gradient stops in `background-image` animate discretely.
+- Background position and size lists of different lengths animate discretely.
+- `animation-timeline` with scroll and view timelines is not supported.
+- Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
+- On Android, a view with opacity below 1 draws into an offscreen layer clipped to its bounds, which hides its box shadow while a shadowed popover fades in.
+- `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - On iOS, some pages show opaque black rounded rectangles that draw above everything else, including modal overlays. The rectangles follow open popovers, but Android draws the same pages without them.
 - Native taps fire no touch events, and their pointer and mouse events report `clientX` and `clientY` as 0.
 - On native, `<svelte:head>` content is dropped, so `document.title` stays empty.

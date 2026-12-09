@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import {
   document,
+  flush,
   html,
   nativeHost,
   onLayout,
@@ -30,6 +31,7 @@ import {
   SubmitEvent,
   UIEvent,
 } from "#web/events";
+import { installAnimations } from "./animation.ts";
 import { computedStyle } from "./style.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -408,9 +410,10 @@ onLayout(() => {
 function getComputedStyle(
   element: SNElement,
 ): ReturnType<typeof computedStyle> {
-  return computedStyle(
-    (name) => nativeHost()?.computed?.(element.nodeId, name) ?? null,
-  );
+  return computedStyle((name) => {
+    flush();
+    return nativeHost()?.computed?.(element.nodeId, name) ?? null;
+  });
 }
 
 const INTERFACES: Record<string, Array<string>> = {
@@ -629,6 +632,7 @@ export function installWindow(): void {
     PageTransitionEvent,
     ErrorEvent,
     EventTarget,
+    ...installAnimations(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

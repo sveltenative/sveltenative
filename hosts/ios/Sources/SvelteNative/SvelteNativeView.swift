@@ -36,6 +36,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var reported: Dictionary<UInt32, CGPoint> = [:]
   private var env: SnEnv?
   private var fontScale: Float?
+  private var reducedMotion: Bool?
   private var pressed: UInt32?
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
@@ -84,6 +85,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+      object: nil)
+  }
+
+  @objc private func reduceMotionChanged() {
+    syncEnv()
   }
 
   @available(*, unavailable)
@@ -167,7 +175,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       dark: traitCollection.userInterfaceStyle == .dark,
       hover: false,
       coarse_pointer: true,
-      reduced_motion: UIAccessibility.isReduceMotionEnabled,
+      reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
       safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
@@ -457,6 +465,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineSetEnv(_ env: Dictionary<String, NSNumber>) {
+    if let reduced = env["reducedMotion"]?.boolValue {
+      reducedMotion = reduced
+    }
     if let dark = env["dark"]?.boolValue {
       overrideUserInterfaceStyle = dark ? .dark : .light
     }

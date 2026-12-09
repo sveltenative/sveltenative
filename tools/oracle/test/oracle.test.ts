@@ -1,5 +1,6 @@
 import type { SNElement } from "@sveltenative/core/renderer";
 import { render } from "@sveltenative/core/headless";
+import { document as nativeDocument } from "@sveltenative/core/renderer";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
@@ -8,7 +9,16 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
-import { GEOMETRY_TOLERANCE, PROPERTIES, SHAPES, TOLERANCE } from "#properties";
+import {
+  GEOMETRY_TOLERANCE,
+  PROPERTIES,
+  SEEK_FIXTURES,
+  SEEK_PROPERTIES,
+  SEEK_TIMES,
+  SHAPES,
+  TOLERANCE,
+} from "#properties";
+import { seekDifferences } from "#seek";
 
 const VIEWPORT = { width: 390, height: 844 };
 const server = await createServer({
@@ -206,8 +216,64 @@ function differences(
   return out;
 }
 
+type Seeked = Array<Record<string, string>>;
+
+async function chromiumSeek(name: string, time: number): Promise<Seeked> {
+  const base = server.resolvedUrls?.local[0] ?? "";
+  await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
+  await page.waitForSelector("body[data-ready]");
+  return page.evaluate<Seeked>(`(() => {
+    for (const element of document.querySelectorAll("[data-seek]")) element.classList.add("on");
+    for (const animation of document.getAnimations()) {
+      animation.pause();
+      animation.currentTime = ${time};
+    }
+    return [...document.body.querySelectorAll("*")].map((element) => {
+      const computed = getComputedStyle(element);
+      return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
+    });
+  })()`);
+}
+
+async function headlessSeek(name: string, time: number): Promise<Seeked> {
+  const component = fixtures.get(name);
+  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const app = render(component, { viewport: VIEWPORT });
+  for (const element of app.elements())
+    if (element.attributes.has("data-seek")) element.classList.add("on");
+  for (const animation of nativeDocument.getAnimations() as Array<Animation>) {
+    animation.pause();
+    animation.currentTime = time;
+  }
+  app.settle();
+  const out: Seeked = [];
+  for (const element of app.elements()) {
+    const styles: Record<string, string> = {};
+    for (const property of SEEK_PROPERTIES)
+      styles[property] = app.style(element, property) ?? "(unsupported)";
+    out.push(styles);
+  }
+  await app.destroy();
+  return out;
+}
+
+describe("seeked animations", () => {
+  for (const name of SEEK_FIXTURES) {
+    for (const time of SEEK_TIMES) {
+      it(`${name} at ${time}ms`, async () => {
+        const diff = seekDifferences(
+          await chromiumSeek(name, time),
+          await headlessSeek(name, time),
+        );
+        expect(diff).toEqual([]);
+      });
+    }
+  }
+});
+
 describe("chromium oracle", () => {
   for (const name of fixtures.keys()) {
+    if (SEEK_FIXTURES.includes(name)) continue;
     it(name, async () => {
       const diff = differences(
         await chromiumMeasure(name),

@@ -4,11 +4,14 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
@@ -79,6 +82,14 @@ class SvelteNativeView @JvmOverloads constructor(
   var onReload: (() -> Unit)? = null
   var preferredDark: Boolean? = null
   var preferredFontScale: Float? = null
+  var preferredReducedMotion: Boolean? = null
+
+  private val motionObserver =
+    object : ContentObserver(Handler(Looper.getMainLooper())) {
+      override fun onChange(selfChange: Boolean) {
+        if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+      }
+    }
 
   private val backCallback =
     object : OnBackPressedCallback(true) {
@@ -190,9 +201,10 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  internal fun prefer(dark: Boolean?, fontScale: Float?) {
+  internal fun prefer(dark: Boolean?, fontScale: Float?, reducedMotion: Boolean?) {
     preferredDark = dark ?: preferredDark
     preferredFontScale = fontScale ?: preferredFontScale
+    preferredReducedMotion = reducedMotion ?: preferredReducedMotion
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -542,6 +554,11 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    context.contentResolver.registerContentObserver(
+      Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+      false,
+      motionObserver,
+    )
     backDispatcher = findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.also { it.addCallback(backCallback) }
     val window = (context as? Activity)?.window ?: return
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -569,6 +586,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
     backDispatcher = null
     super.onDetachedFromWindow()
@@ -615,7 +633,8 @@ class SvelteNativeView @JvmOverloads constructor(
     val dark =
       preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     val reducedMotion =
-      Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+      preferredReducedMotion
+        ?: (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
     host.setEnv(width / density, height / density, preferredFontScale ?: configuration.fontScale, dark, reducedMotion, safeArea)
   }
 

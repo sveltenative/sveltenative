@@ -2,6 +2,7 @@ import type { Log, Op } from "./protocol.ts";
 
 export type Clock = {
   readonly isPaused: boolean;
+  readonly offset: number;
   now: () => number;
   pause: () => void;
   resume: () => void;
