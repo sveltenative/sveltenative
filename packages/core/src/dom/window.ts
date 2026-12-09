@@ -38,6 +38,7 @@ import {
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
 import { computedStyle } from "./style.ts";
+import { installStyleSheets } from "./stylesheet.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Entry = { url: URL; state: unknown };
@@ -644,6 +645,7 @@ export function installWindow(): void {
     EventTarget,
     ...installAnimations(),
     ...installFonts(),
+    ...installStyleSheets(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

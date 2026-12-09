@@ -1,4 +1,62 @@
 export const probes: Record<string, () => unknown> = {
+  adoptedStyleSheets() {
+    const element = document.createElement("div");
+    element.className = "adopted-probe";
+    document.body.append(element);
+    const color = (): string => getComputedStyle(element).color;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(".adopted-probe { color: rgb(1, 2, 3); }");
+    const out: Array<unknown> = ["adoptedStyleSheets" in document, color()];
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    out.push(color(), document.adoptedStyleSheets.length);
+    sheet.insertRule(".adopted-probe { color: rgb(4, 5, 6); }", 1);
+    out.push(color());
+    sheet.deleteRule(1);
+    out.push(color());
+    document.adoptedStyleSheets.pop();
+    out.push(color(), document.adoptedStyleSheets.length);
+    const late = new CSSStyleSheet();
+    document.adoptedStyleSheets.push(late);
+    late.replaceSync(".adopted-probe { color: rgb(7, 8, 9); }");
+    out.push(color());
+    document.adoptedStyleSheets = [];
+    out.push(color());
+    try {
+      sheet.deleteRule(5);
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    element.remove();
+    return out;
+  },
+  template() {
+    const template = document.createElement("template");
+    template.innerHTML = '<li class="a">one</li><li>two</li>';
+    const host = document.createElement("div");
+    host.innerHTML = '<template id="t"><p>in</p></template><span>out</span>';
+    const parsed = host.querySelector("template");
+    const clone = template.cloneNode(true) as HTMLTemplateElement;
+    const shallow = template.cloneNode(false) as HTMLTemplateElement;
+    const node = template.content.firstChild?.cloneNode(true) as HTMLElement;
+    document.body.append(node);
+    const out = {
+      childNodes: template.childNodes.length,
+      content: template.content.childNodes.length,
+      html: template.getHTML(),
+      outer: host.getHTML(),
+      parsed: [parsed?.childNodes.length, parsed?.content.firstChild?.nodeName],
+      clone: clone.content.childNodes.length,
+      shallow: shallow.content.childNodes.length,
+      node: [
+        node.className,
+        node.textContent,
+        node.parentNode === document.body,
+      ],
+      div: "content" in host,
+    };
+    node.remove();
+    return out;
+  },
   async fonts() {
     const style = document.createElement("style");
     style.textContent = [

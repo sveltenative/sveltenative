@@ -713,6 +713,7 @@ export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
+  private templateContent: SNFragment | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
@@ -727,6 +728,11 @@ export class SNElement extends SNContainer {
     super(nodeId);
     this.tag = tag;
     this.namespaceURI = SVG_TAGS.has(tag) ? SVG_NAMESPACE : HTML_NAMESPACE;
+    if (tag === "template")
+      Object.defineProperty(this, "content", {
+        get: () => this.templateFragment(),
+        enumerable: true,
+      });
   }
 
   override get nodeName(): string {
@@ -806,17 +812,24 @@ export class SNElement extends SNContainer {
     this.textContent = value;
   }
 
+  templateFragment(): SNFragment | undefined {
+    if (this.tag !== "template") return undefined;
+    this.templateContent ??= createFragment();
+    return this.templateContent;
+  }
+
   get innerHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   set innerHTML(value: string) {
-    this.replaceChildren();
-    insertNode(this, parseHTML(this, value), null);
+    const target = this.templateFragment() ?? this;
+    target.replaceChildren();
+    insertNode(target, parseHTML(this, value), null);
   }
 
   getHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   get outerHTML(): string {
@@ -1412,7 +1425,7 @@ function serialize(node: SNChild): string {
     .join("");
   const open = `<${node.tag}${attributes}>`;
   if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${childrenHTML(node)}</${node.tag}>`;
+  return `${open}${childrenHTML(node.templateFragment() ?? node)}</${node.tag}>`;
 }
 
 export class SNFragment extends SNContainer {
@@ -1744,10 +1757,12 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   const element = createElement(node.tagName);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
-  if (node.tagName === "template") return element;
-  for (const child of node.childNodes) {
+  const parent = element.templateFragment() ?? element;
+  const children =
+    "content" in node ? node.content.childNodes : node.childNodes;
+  for (const child of children) {
     const built = fromParsed(child);
-    if (built != null) insertNode(element, built, null);
+    if (built != null) insertNode(parent, built, null);
   }
   return element;
 }
@@ -1761,15 +1776,23 @@ function createFragment(): SNFragment {
 function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNText) return createText(node.data);
   if (node instanceof SNComment) return createComment(node.data);
-  const copy =
-    node instanceof SNElement ? createElement(node.tag) : createFragment();
-  if (node instanceof SNElement && copy instanceof SNElement)
+  if (node instanceof SNElement) {
+    const copy = createElement(node.tag);
     for (const [name, value] of node.attributes)
       writeAttribute(copy, name, value);
-  if (isDeep && node instanceof SNContainer)
-    for (const child of node.nodes())
-      insertNode(copy, cloneOf(child, true), null);
+    if (!isDeep) return copy;
+    copyChildren(node, copy);
+    const content = node.templateFragment();
+    if (content != null) copyChildren(content, copy.templateFragment() ?? copy);
+    return copy;
+  }
+  const copy = createFragment();
+  if (isDeep && node instanceof SNContainer) copyChildren(node, copy);
   return copy;
+}
+
+function copyChildren(from: SNContainer, to: SNElement | SNFragment): void {
+  for (const child of from.nodes()) insertNode(to, cloneOf(child, true), null);
 }
 
 export const document = new SNDocument();
