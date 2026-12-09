@@ -3,11 +3,18 @@
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
+  "exports": {
+    "./build": "./src/build.ts",
+    "./stamp": "./src/stamp.ts"
+  },
   "bin": {
     "sveltenative": "./src/cli.ts"
   },
   "dependencies": {
+    "@jridgewell/remapping": "2.3.5",
     "@sveltenative/core": "workspace:*",
+    "create-sveltenative": "workspace:*",
+    "hermes-compiler": "260318099.0.9",
     "playwright-core": "^1.65.2",
     "vite": "^8.4.1"
   }

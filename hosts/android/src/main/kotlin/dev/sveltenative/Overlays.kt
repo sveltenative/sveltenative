@@ -15,10 +15,14 @@ import android.text.style.ForegroundColorSpan
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -28,6 +32,8 @@ import android.widget.PopupWindow
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
+import androidx.core.widget.NestedScrollView
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -79,6 +85,11 @@ internal class Pane(context: Context, private val surface: Int, private val root
   @SuppressLint("ClickableViewAccessibility")
   override fun dispatchTouchEvent(event: MotionEvent): Boolean = root.track(this, event, surface) { super.dispatchTouchEvent(it) }
 
+  override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = root.accessibility.provider(surface, this)
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    root.accessibility.hover(surface, this, event) || super.dispatchHoverEvent(event)
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(root.focusListener)
@@ -103,6 +114,9 @@ internal class Overlays(private val root: SvelteNativeView) {
   val isEmpty get() = overlays.isEmpty()
 
   fun pane(surface: Int): Pane? = panes[surface]
+
+  fun dismiss(surface: Int): Boolean =
+    overlays.values.firstOrNull { (it as? Surfaced)?.surface == surface }?.userDismiss("escape") ?: false
 
   fun call(handle: Int, name: String, method: String, json: String): String {
     if (method == "has") return (name in KINDS).toString()
@@ -346,7 +360,15 @@ internal class Overlays(private val root: SvelteNativeView) {
       dialog.setContentView(content)
       dialog.setCancelable(false)
       pane.requestFocus()
-      dialog.findViewById<View>(Material.id.touch_outside)?.setOnClickListener { if (isModal) ask("outside") }
+      dialog.findViewById<View>(Material.id.touch_outside)?.apply {
+        setOnClickListener { if (isModal) ask("outside") }
+        setOnTouchListener { view, event -> !isModal && forward(view, event) }
+      }
+      dialog.findViewById<View>(Material.id.design_bottom_sheet)?.let { sheet ->
+        ViewCompat.replaceAccessibilityAction(sheet, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_DISMISS, null) { _, _ ->
+          props.optBoolean("dismissible", true) && ask("escape")
+        }
+      }
       dialog.onBackPressedDispatcher.addCallback(back())
       dialog.setOnDismissListener { finished() }
       dialog.behavior.addBottomSheetCallback(
@@ -368,6 +390,17 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
 
     override fun width() = min(root.screenWidth(), MAX_SHEET_WIDTH)
+
+    private fun forward(view: View, event: MotionEvent): Boolean {
+      val target = root.rootView
+      val from = IntArray(2).also(view::getLocationOnScreen)
+      val to = IntArray(2).also(target::getLocationOnScreen)
+      val copy = MotionEvent.obtain(event)
+      copy.offsetLocation((from[0] - to[0]).toFloat(), (from[1] - to[1]).toFloat())
+      target.dispatchTouchEvent(copy)
+      copy.recycle()
+      return true
+    }
 
     override fun insets() = floatArrayOf(0f, 0f, root.safeArea[2], 0f)
 
@@ -478,7 +511,12 @@ internal class Overlays(private val root: SvelteNativeView) {
       FrameLayout(root.context).apply {
         background = rounded(CARD_RADIUS, color(Material.attr.colorSurfaceContainerHigh))
         clipToOutline = true
-        addView(pane, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        val scroller =
+          NestedScrollView(root.context).apply {
+            isFillViewport = true
+            addView(pane, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+          }
+        addView(scroller, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
       }
 
     init {
@@ -540,6 +578,11 @@ internal class Overlays(private val root: SvelteNativeView) {
       }
     private val screen = IntArray(2)
     private val bounds = Rect()
+    private var placed = 0 to 0
+    private val follow = ViewTreeObserver.OnPreDrawListener {
+      resized()
+      true
+    }
 
     override fun painted(color: Int) {
       (frame.background as? GradientDrawable)?.setColor(color)
@@ -560,7 +603,10 @@ internal class Overlays(private val root: SvelteNativeView) {
         if (isOutside) ask("outside")
         isOutside
       }
-      popup.setOnDismissListener { finished() }
+      popup.setOnDismissListener {
+        root.viewTreeObserver.removeOnPreDrawListener(follow)
+        finished()
+      }
       place()
     }
 
@@ -575,14 +621,18 @@ internal class Overlays(private val root: SvelteNativeView) {
       popup.width = pane.contentWidth
       popup.height = pane.contentHeight
       val (x, y) = position(anchor, parent)
+      placed = x to y
       popup.showAtLocation(parent, Gravity.TOP or Gravity.START, x, y)
+      root.viewTreeObserver.addOnPreDrawListener(follow)
       if (props.optBoolean("haptic")) parent.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
     override fun resized() {
       if (!popup.isShowing) return
-      val (x, y) = position(anchor(), anchor() ?: root)
-      popup.update(x, y, pane.contentWidth, pane.contentHeight)
+      val position = position(anchor(), anchor() ?: root)
+      if (position == placed && popup.width == pane.contentWidth && popup.height == pane.contentHeight) return
+      placed = position
+      popup.update(position.first, position.second, pane.contentWidth, pane.contentHeight)
     }
 
     override fun update(changes: JSONObject) {
@@ -650,6 +700,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     override fun hide() = popup.dismiss()
 
     override fun remove() {
+      root.viewTreeObserver.removeOnPreDrawListener(follow)
       popup.setOnDismissListener(null)
       popup.dismiss()
     }
@@ -773,8 +824,30 @@ internal class Overlays(private val root: SvelteNativeView) {
           }
         }
       item.isEnabled = !entry.optBoolean("disabled")
+      text(entry, "shortcut")?.let { shortcut(item, it) }
       val checked = entry.optBoolean("checked")
       if (kind == "checkbox" || (kind == "radio" && checked)) item.isChecked = checked
+    }
+
+    private fun shortcut(item: MenuItem, text: String) {
+      var modifiers = 0
+      var key: String? = null
+      for (token in SHORTCUT_TOKENS.findAll(text).map { it.value }) {
+        modifiers =
+          modifiers or
+          when (token.lowercase()) {
+            "⌘", "cmd", "command", "meta" -> KeyEvent.META_META_ON
+            "⌃", "ctrl", "control" -> KeyEvent.META_CTRL_ON
+            "⇧", "shift" -> KeyEvent.META_SHIFT_ON
+            "⌥", "alt", "option", "opt" -> KeyEvent.META_ALT_ON
+            else -> {
+              if (token.isNotBlank() && token != "+") key = token
+              0
+            }
+          }
+      }
+      val letter = key?.singleOrNull() ?: return
+      item.setAlphabeticShortcut(letter.lowercaseChar(), modifiers)
     }
 
     private fun label(entry: JSONObject): CharSequence {
@@ -827,6 +900,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     val KINDS = setOf("sheet", "dialog", "alert", "popover", "menu")
     const val NO_LIMIT = -1
     const val MAX_SHEET_WIDTH = 640f
+    val SHORTCUT_TOKENS = Regex("[⌘⇧⌥⌃]|[A-Za-z0-9]+|\\S")
     const val MAX_CARD_WIDTH = 560f
     const val CARD_MARGIN = 24f
     const val CARD_RADIUS = 28f

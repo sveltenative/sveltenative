@@ -115,6 +115,10 @@ export default antfu(
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
   {
+    files: ["packages/create/template/**"],
+    rules: { "no-restricted-imports": "off" },
+  },
+  {
     files: ["packages/core/test/fixtures/*.svelte"],
     rules: { "svelte/no-at-html-tags": "off" },
   },

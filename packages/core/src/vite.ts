@@ -16,13 +16,20 @@ import {
   Visitor,
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
+import type { IntlOptions } from "./vite-intl.ts";
 import { rewriteBindings } from "./bind.ts";
-import { unsupportedCss } from "./css-support.ts";
+import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
-import { ANIMATE_MARKER, TRANSITION_MARKER } from "./special.ts";
+import {
+  ANIMATE_MARKER,
+  NO_NATIVE_EFFECT,
+  TRANSITION_MARKER,
+} from "./special.ts";
+import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 
 type Environment = "client" | "native";
+export type AppOptions = { name?: string; id?: string; origin?: string };
 export type KitNative = {
   define: Record<string, string>;
   plugins: Array<Plugin>;
@@ -50,8 +57,6 @@ const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NO_IMPORT =
   "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
-const UNSUPPORTED =
-  "{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.";
 const EACH_IS_ANIMATED = 8;
 const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
@@ -321,19 +326,19 @@ function nativeSource(entry: string): Plugin {
           : unsupportedCss(code, file);
         for (const { declaration, start } of warnings)
           this.warn(
-            UNSUPPORTED.replaceAll("{declaration}", () => declaration),
+            UNSUPPORTED_CSS.replaceAll("{declaration}", () => declaration),
             start,
           );
         const rewritten = rewriteBindings(code, file);
         if (rewritten == null) return null;
         if (!file.includes("/node_modules/"))
           for (const feature of rewritten.dropped)
-            this.warn(`${feature} has no effect on native platforms`);
+            this.warn(NO_NATIVE_EFFECT.replaceAll("{feature}", () => feature));
         return { code: rewritten.code, map: rewritten.map };
       }
       if (file === entryFile)
         return {
-          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(DOM)};\n${code}`,
+          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(INTL_MODULE)};\nimport ${JSON.stringify(DOM)};\n${code}`,
           map: null,
         };
       return null;
@@ -403,16 +408,16 @@ const UI_ALIASES = new Map([
 
 function uiAliases(): Plugin {
   let uiRoot: string | null = null;
+  let manifest = "";
   return {
     name: "sveltenative:ui",
     enforce: "pre",
     configResolved(config) {
+      manifest = path.join(config.root, "package.json");
       try {
         uiRoot = path.join(
           path.dirname(
-            createRequire(path.join(config.root, "package.json")).resolve(
-              "@sveltenative/ui/package.json",
-            ),
+            createRequire(manifest).resolve("@sveltenative/ui/package.json"),
           ),
           "src",
         );
@@ -430,7 +435,7 @@ function uiAliases(): Plugin {
         importer.startsWith(uiRoot)
       )
         return null;
-      return this.resolve(target, importer, { ...options, skipSelf: true });
+      return this.resolve(target, manifest, { ...options, skipSelf: true });
     },
   };
 }
@@ -552,7 +557,7 @@ async function nativeOptimizeDeps(
   };
 }
 
-function native(entry: string, kit: KitNative | null): Plugin {
+function native(entry: string, kit: KitNative | null, app: AppOptions): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
     () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
@@ -563,6 +568,7 @@ function native(entry: string, kit: KitNative | null): Plugin {
   );
   return {
     name: "sveltenative:native",
+    api: { app },
     async config(userConfig, env) {
       if (env.mode === "test") {
         const conditions = NATIVE_CONDITIONS.filter(
@@ -624,8 +630,8 @@ function native(entry: string, kit: KitNative | null): Plugin {
               outDir: "dist/native",
               target: TARGET,
               emptyOutDir: true,
-              copyPublicDir: false,
               minify: true,
+              sourcemap: true,
               rolldownOptions: {
                 input: entry.replace(/^\//, ""),
                 output: {
@@ -663,12 +669,16 @@ export function nativePlugins({
   svelteOptions = {},
   kit = null,
   ui = true,
+  intl = {},
+  app = {},
 }: {
   entry: string;
   web: Array<Plugin>;
   svelteOptions?: Parameters<typeof svelte>[0];
   kit?: KitNative | null;
   ui?: boolean;
+  intl?: IntlOptions;
+  app?: AppOptions;
 }): Array<Plugin> {
   let isServe = false;
   const nativeSvelte = svelte({
@@ -692,6 +702,7 @@ export function nativePlugins({
     ...scoped(
       [
         ...(ui ? [uiAliases()] : []),
+        intlPolyfills(intl),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
@@ -702,13 +713,26 @@ export function nativePlugins({
       NATIVE,
     ),
     ...(kit?.plugins ?? []),
-    native(entry, kit),
+    native(entry, kit, app),
   ];
 }
 
 export function sveltenative({
   entry = "/src/main.ts",
   ui = true,
-}: { entry?: string; ui?: boolean } = {}): Array<Plugin> {
-  return nativePlugins({ entry, web: scoped(svelte(), "client"), ui });
+  intl = {},
+  app = {},
+}: {
+  entry?: string;
+  ui?: boolean;
+  intl?: IntlOptions;
+  app?: AppOptions;
+} = {}): Array<Plugin> {
+  return nativePlugins({
+    entry,
+    web: scoped(svelte(), "client"),
+    ui,
+    intl,
+    app,
+  });
 }

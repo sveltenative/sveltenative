@@ -3,7 +3,12 @@
   import Modal from "#modal.svelte";
   import { getDrawer } from "./context.ts";
 
-  let { ref = $bindable(null), ...rest }: DrawerContentProps = $props();
+  let {
+    ref = $bindable(null),
+    onInteractOutside,
+    onFocusOutside,
+    ...rest
+  }: DrawerContentProps = $props();
 
   const passthrough: Record<string, unknown> = $derived(rest);
 
@@ -36,6 +41,16 @@
     };
   }}
   isDismissible={() => drawer.dismissible}
+  preventScroll={drawer.modal}
+  trapFocus={drawer.modal}
+  onInteractOutside={(event) => {
+    onInteractOutside?.(event);
+    if (!drawer.modal) event.preventDefault();
+  }}
+  onFocusOutside={(event) => {
+    onFocusOutside?.(event);
+    if (!drawer.modal) event.preventDefault();
+  }}
   onNativeEvent={(type, detail) => {
     if (type !== "detent" || typeof detail.index !== "number") return null;
     drawer.activeSnapPoint = drawer.snapPoints?.[detail.index] ?? null;

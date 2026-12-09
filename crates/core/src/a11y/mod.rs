@@ -59,6 +59,7 @@ pub struct Accessibility {
     pub(crate) placed: u32,
     pub(crate) moved: Vec<(NodeId, bool)>,
     scrolled: HashSet<NodeId>,
+    surfaces: HashSet<NodeId>,
     focus: NodeId,
     sent_focus: Option<NodeId>,
 }
@@ -815,6 +816,10 @@ impl Accessibility {
         self.focus
     }
 
+    pub fn is_surface(&self, id: NodeId) -> bool {
+        self.surfaces.contains(&id)
+    }
+
     pub fn order(&self) -> Vec<NodeId> {
         let mut out = Vec::with_capacity(self.nodes.len());
         let mut stack = vec![HTML];
@@ -860,6 +865,15 @@ impl Accessibility {
             self.seen.clear();
             self.related.clear();
         }
+        let surfaces: HashSet<NodeId> = core.surface_roots().into_iter().collect();
+        let moved: Vec<NodeId> = surfaces
+            .symmetric_difference(&self.surfaces)
+            .copied()
+            .collect();
+        self.surfaces = surfaces;
+        for &id in &moved {
+            self.mark(tree, id, false);
+        }
         if full || self.pending {
             self.dirty.ensure(tree, 0);
             if full {
@@ -886,6 +900,11 @@ impl Accessibility {
             }
             self.built = true;
             self.geometry = false;
+        }
+        for id in moved {
+            if self.nodes.contains_key(&id) {
+                self.changed.insert(id);
+            }
         }
         self.seen.clear();
         if full || self.moved.len() > self.nodes.len() / 8 {
@@ -1143,6 +1162,10 @@ impl Accessibility {
             };
         }
         let presentational = role.is_none();
+        let surface = self.surfaces.contains(&id);
+        if surface && role.is_none() {
+            role = Some(Role::GenericContainer);
+        }
         let mut named = None;
         if !explicit && matches!(tag, "section" | "aside") {
             let candidate = if tag == "section" {
@@ -1161,7 +1184,8 @@ impl Accessibility {
         let included = visible
             && tag != "body"
             && role.is_some_and(|role| {
-                role::is_table_like(role) && tag != "tbody"
+                surface
+                    || role::is_table_like(role) && tag != "tbody"
                     || focusable
                     || explicit
                     || role::is_always_included(role)

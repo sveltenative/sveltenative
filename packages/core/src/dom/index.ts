@@ -4,6 +4,7 @@ import {
   activate,
   connect,
   didPerformAction,
+  didTabFocus,
   elementById,
   flush,
   hostFailed,
@@ -46,6 +47,11 @@ native.key = (id, key) => {
 };
 native.action = (id, action, value) => {
   const isDone = didPerformAction(id, action, value);
+  settle();
+  return isDone;
+};
+native.tab = (isBackward) => {
+  const isDone = didTabFocus(isBackward);
   settle();
   return isDone;
 };

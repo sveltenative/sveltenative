@@ -1,4 +1,119 @@
 export const probes: Record<string, () => unknown> = {
+  innerText() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table>';
+    const detached = host.cloneNode(true) as HTMLElement;
+    document.body.append(host);
+    const hidden = document.createElement("div");
+    hidden.style.display = "none";
+    hidden.innerHTML = "<p>a</p><p>b</p>";
+    document.body.append(hidden);
+    const out = [host, detached, hidden].map((element) =>
+      Reflect.get(element, "innerText"),
+    );
+    host.remove();
+    hidden.remove();
+    return out;
+  },
+  scroll() {
+    const root = document.documentElement;
+    const tall = document.createElement("div");
+    tall.style.height = "3000px";
+    document.body.append(tall);
+    const bottom = (): number =>
+      tall.getBoundingClientRect().bottom + window.scrollY;
+    const out: Array<unknown> = [
+      document.scrollingElement === root,
+      root.scrollHeight - bottom(),
+      root.scrollWidth === innerWidth,
+    ];
+    window.scrollTo(0, 500);
+    out.push(
+      window.scrollY,
+      root.scrollTop,
+      document.scrollingElement?.scrollTop,
+    );
+    window.scrollTo({ top: 1_000_000 });
+    out.push(window.scrollY === root.scrollHeight - innerHeight);
+    root.scrollTop = 120;
+    out.push(window.scrollY, pageYOffset);
+    window.scrollBy(0, 30);
+    out.push(window.scrollY);
+    window.scrollTo(0, -50);
+    out.push(window.scrollY);
+    const box = document.createElement("div");
+    box.style.cssText = "height: 100px; width: 100px; overflow: auto";
+    box.innerHTML = '<div style="height: 400px; width: 250px"></div>';
+    document.body.append(box);
+    out.push(box.scrollHeight, box.scrollWidth, box.clientHeight);
+    box.scrollTop = 50;
+    out.push(box.scrollTop);
+    box.scrollTo(0, 9999);
+    out.push(box.scrollTop);
+    box.remove();
+    tall.remove();
+    window.scrollTo(0, 0);
+    return out;
+  },
+  adoptedStyleSheets() {
+    const element = document.createElement("div");
+    element.className = "adopted-probe";
+    document.body.append(element);
+    const color = (): string => getComputedStyle(element).color;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(".adopted-probe { color: rgb(1, 2, 3); }");
+    const out: Array<unknown> = ["adoptedStyleSheets" in document, color()];
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    out.push(color(), document.adoptedStyleSheets.length);
+    sheet.insertRule(".adopted-probe { color: rgb(4, 5, 6); }", 1);
+    out.push(color());
+    sheet.deleteRule(1);
+    out.push(color());
+    document.adoptedStyleSheets.pop();
+    out.push(color(), document.adoptedStyleSheets.length);
+    const late = new CSSStyleSheet();
+    document.adoptedStyleSheets.push(late);
+    late.replaceSync(".adopted-probe { color: rgb(7, 8, 9); }");
+    out.push(color());
+    document.adoptedStyleSheets = [];
+    out.push(color());
+    try {
+      sheet.deleteRule(5);
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    element.remove();
+    return out;
+  },
+  template() {
+    const template = document.createElement("template");
+    template.innerHTML = '<li class="a">one</li><li>two</li>';
+    const host = document.createElement("div");
+    host.innerHTML = '<template id="t"><p>in</p></template><span>out</span>';
+    const parsed = host.querySelector("template");
+    const clone = template.cloneNode(true) as HTMLTemplateElement;
+    const shallow = template.cloneNode(false) as HTMLTemplateElement;
+    const node = template.content.firstChild?.cloneNode(true) as HTMLElement;
+    document.body.append(node);
+    const out = {
+      childNodes: template.childNodes.length,
+      content: template.content.childNodes.length,
+      html: template.getHTML(),
+      outer: host.getHTML(),
+      parsed: [parsed?.childNodes.length, parsed?.content.firstChild?.nodeName],
+      clone: clone.content.childNodes.length,
+      shallow: shallow.content.childNodes.length,
+      node: [
+        node.className,
+        node.textContent,
+        node.parentNode === document.body,
+      ],
+      div: "content" in host,
+    };
+    node.remove();
+    return out;
+  },
   async fonts() {
     const style = document.createElement("style");
     style.textContent = [

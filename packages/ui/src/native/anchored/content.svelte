@@ -98,12 +98,8 @@
     {const attributes: Record<string, unknown> = $derived({
       ...passed,
       id: anchored.contentId,
-      role: {
-        popover: "dialog",
-        tooltip: "tooltip",
-        "link-preview": undefined,
-      }[anchored.kind],
-      tabindex: -1,
+      role: anchored.kind === "popover" ? "dialog" : undefined,
+      tabindex: anchored.kind === "tooltip" ? undefined : -1,
       "data-state": anchored.open
         ? anchored.kind === "tooltip"
           ? "delayed-open"

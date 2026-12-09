@@ -68,6 +68,7 @@ typedef struct {
   float border_width[4];
   SnColor border_color[4];
   float border_radius[4];
+  uint8_t border_style[4];
   float padding[4];
   SnStr text;
   float baseline;
@@ -283,6 +284,8 @@ SnChanges sn_core_changes(SnCore *core);
 SnStats sn_core_stats(SnCore *core);
 
 bool sn_core_rect(SnCore *core, uint32_t id, float *rect);
+
+bool sn_core_scroll_size(SnCore *core, uint32_t id, float *size);
 
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 

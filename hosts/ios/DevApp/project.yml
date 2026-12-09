@@ -26,6 +26,7 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Svelte Native
+        SNSourceStamp: $(SN_SOURCE_STAMP)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

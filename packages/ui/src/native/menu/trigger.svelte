@@ -91,18 +91,22 @@
   const attributes: Record<string, unknown> = $derived({
     ...rest,
     "data-state": menu.open ? "open" : "closed",
-    [`data-${menu.kind === "dropdown" ? "dropdown-menu" : "context-menu"}-trigger`]:
+    [`data-${{ dropdown: "dropdown-menu", context: "context-menu", select: "select" }[menu.kind]}-trigger`]:
       "",
-    ...(menu.kind === "dropdown" && {
+    ...(menu.kind !== "context" && {
       type: "button",
       disabled,
-      "aria-haspopup": "menu",
+      "aria-haspopup": menu.kind === "select" ? "listbox" : "menu",
       "aria-expanded": menu.open,
+    }),
+    ...(menu.kind === "select" && {
+      role: "combobox",
+      "data-disabled": disabled ? "" : undefined,
     }),
     [register]: attach,
     onclick: (event: MouseEvent) => {
       onclick?.(event);
-      if (menu.kind === "dropdown" && !event.defaultPrevented)
+      if (menu.kind !== "context" && !event.defaultPrevented)
         menu.open = !menu.open;
     },
   });
@@ -110,7 +114,7 @@
 
 {#if child}
   {@render child({ props: attributes })}
-{:else if menu.kind === "dropdown"}
+{:else if menu.kind !== "context"}
   <button {...attributes}>{@render children?.()}</button>
 {:else}
   <div {...attributes}>{@render children?.()}</div>

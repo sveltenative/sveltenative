@@ -4,6 +4,33 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: documentation on mdsvex
+
+- The site at sveltenative.dev compiles every page under `documentation/docs` with mdsvex 1.x, so each page is a Svelte component. Before Vite runs, the site copies this folder into its source tree, either at a pinned commit or from a local checkout through `DOCS_SOURCE`. A page with only a title is left out until it has a body.
+- Pages keep the conventions of the Svelte docs: numbered folders and files, a `title` in the frontmatter, links by slug (`[CSS properties](css-properties)`), and `/// file:` or `<!--- file: --->` as the first line of a code block for its file name. Notes are mdsvex callouts (`:::note`), since mdsvex doesn't read GitHub's `> [!NOTE]`.
+- A live example is a component in an `examples` folder next to the page, shown with a fence such as ` ```svelte src=./examples/Counter.svelte run `. The site renders the component above its code, both on the server and in the browser.
+- `scripts/docs.ts` writes the generated reference tables into the pages themselves, between `<!-- generated: name -->` and `<!-- end generated -->`, in place of `@include` and the `.generated` folder. Each page then reads whole, both on GitHub and in the site's link checker and table of contents.
+- The site build fails if a link points to a missing page or heading, or if two pages share the same slug.
+- Prior art checked: svelte.dev's docs pipeline (its markdown renderer, `@include`, file headers, notes, and llms.txt) and the mdsvex 1.x docs on templates, components, highlighting, code that runs, links, and its first-party plugins.
+
+### 2026-12-09: screen readers
+
+- The hosts map the core's accessibility tree onto VoiceOver and TalkBack themselves, without AccessKit's platform adapters (accesskit_ios 0.3 and accesskit_android 0.10). Because those adapters expect the app to draw its own text inputs, they can't hand the screen reader our real UITextField and EditText. They would also add accesskit_consumer, objc2, and jni to the core. Prior art we checked: AccessKit's accesskit_ios and accesskit_android adapters, Flutter's semantics bridge on iOS and Android, Compose's AndroidComposeViewAccessibilityDelegateCompat, and React Native's per-view accessibility props.
+- The core sends a platform kind with each node: text, button, link, heading, image, checkbox, radio, switch, text field, search field, adjustable, progress, popup button, tab, option, or menu item. A node with a kind is one element for the screen reader and hides its descendants. Both hosts and `verify` use this rule, so they can't drift apart.
+- On iOS, the root view and each surface container return a flat list of UIAccessibilityElements (keyed by node ID) and the real UITextField for text fields. After the first query builds the list, each render applies `sn_core_a11y_changes`. The host posts `layoutChanged` when focus moves, `screenChanged` when a surface opens, and an announcement when a live region changes. It drops the model when VoiceOver turns off.
+- On Android, the root view and each overlay pane return an AccessibilityNodeProvider whose virtual view IDs are node IDs. The real EditText joins the tree as a child view with a hint that carries the accessible name. Everything else is flat, while lists, list items, and scroll containers become group nodes with collection info and scroll actions. Hover events drive touch exploration. Because the provider exists only while an accessibility service is on, nothing runs when TalkBack is off.
+- Reading order follows the document, as in Chrome and Safari. Tab and Shift-Tab follow the core's focus order on both platforms (key commands on iOS and the root's key dispatch on Android). Before focus moves, each press fires a `keydown` that the page can cancel. Focus that the keyboard moves matches `:focus-visible`.
+- The `reader` driver op returns what the platform presents, which it reads back from the UIAccessibilityElements or AccessibilityNodeInfos. `verify` compares that with the core's tree for kind, name, checked, selected, and disabled.
+- Measured on feed: with the reader on, a refresh takes about 0.2 ms after a like on both platforms. During a 2 s scroll sweep, Android refreshes about 110 times, and those refreshes take 5 to 16 ms in total with no frames dropped. With the reader off, neither host refreshes at all.
+
+### 2026-12-09: Intl on Hermes
+
+- On the iOS simulator, Hermes V1 has `Intl.getCanonicalLocales`, `NumberFormat`, `DateTimeFormat`, and `Collator`. It has no `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, `DurationFormat`, or `supportedValuesOf`. Its `NumberFormat` ignores `notation` and `signDisplay`, formats `unit: "kilometer"` in miles, and has no `formatToParts` (its `DateTimeFormat` has no `formatRange`). Libraries hit these at startup: paraglide's runtime and chart utilities construct `Intl.Locale`, date libraries call `formatToParts`, and validation and schema libraries reach for `Segmenter` and `supportedValuesOf`.
+- The Vite plugin adds a generated module to the native entry, ahead of the DOM. For each API, FormatJS's own `should-polyfill` decides at startup whether Hermes needs it. A needed API gets a getter on `Intl`, and wrappers on `toLocaleString` and its siblings where FormatJS patches them. The first access installs the API's dependencies in FormatJS's documented order, then runs the API's `polyfill-force` (bundled into one script when the plugin starts) and its locale data. Locale data comes from the `intl.locales` option, or else from the paraglide project's `locales`, or else `en`. `DateTimeFormat` brings all time zone data and keeps the device's time zone. `intl: false` turns this off.
+- Minified, the size is 1.55 MB (423 KB gzipped) with one locale, and about 330 KB more for each extra locale. Loading every polyfill eagerly took 264 ms on the iOS simulator from source. The lazy module takes 71 to 81 ms to evaluate, most of it parsing. Bytecode will remove most of that parse cost. The first use of an API adds 10 ms for `PluralRules`, 21 ms for `NumberFormat`, about 180 ms for `DateTimeFormat` (15 ms of code, 50 ms of Turkish data, 10 to 30 ms of time zone data, and 90 ms for the first format in a zone), and 860 ms for `Intl.supportedValuesOf("timeZone")`.
+- We did not adopt FormatJS's native SDK (`@formatjs/react-native-hermes-intl`) for now. It costs about 30 MB per Android ABI with its 351 default locales, a smaller locale set means building it from source, and its guides cover React Native's autolinking but not embedding it into a plain Hermes runtime. It stays the candidate for an opt-in `intl: "native"` host option when an app needs full parity or Temporal.
+- Prior art checked: FormatJS's Hermes guides and the per-API polyfill docs (order, `should-polyfill`, per-locale data), and React Native and Expo apps, which load the same polyfills from their entry point.
+
 ### 2026-12-09: restart from first principles
 
 The previous code is archived under the tags `archive/2026-12-08-main` and `archive/2026-12-08-next`. The axioms and architecture in AGENTS.md come from a design review that compared the candidates below.
@@ -17,12 +44,29 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: release builds
+
+- `sveltenative build ios` and `sveltenative build android` run a Vite production build of the `native` environment (minified, with a source map) and compile it to Hermes bytecode with `hermesc -O`. The compiler comes from the `hermes-compiler` npm package at the Hermes version the hosts link. The build folds its source map into the JavaScript one.
+- Every build generates the native projects into `.sveltenative/ios` (an XcodeGen spec that uses `hosts/ios` as a local Swift package) and `.sveltenative/android` (a Gradle composite build that includes `hosts/android`). Apps check in no native project and gitignore the folder. The hosts ship as source, and the Rust core builds in release with LTO and strips symbols at the final link.
+- A release app has a page origin, set with `app.origin` in the Vite plugin, that defaults to `https://localhost`. The hosts answer GET and HEAD requests to that origin from the bundled files (for `fetch`, images, and fonts) and send every other request to the network so that asset URLs stay the same as on the web.
+- A SvelteKit release app sets `app.origin` to its deployed server, and `__data.json`, form actions, and API routes go there over the network. The build copies prerendered `__data.json` files into the bundle so that prerendered routes load offline. The client router runs in the app as it does on the web: a navigation fetches route data from the origin, and a full-page navigation reruns the bundled bytecode at the new URL.
+- The hosts load the bytecode without copying it. iOS maps `main.hbc` into memory, and Android stores it uncompressed and hands the asset's buffer to Hermes when it is 8-byte aligned. A release app opens no dev socket and loads no driver.
+- On iOS the build makes an unsigned `.app` for the simulator or a device. With `--team` it archives and exports an `.ipa`. On Android it makes a release `.apk` and `.aab` for arm64-v8a and x86_64, shrunk with R8. The app is signed with the key named in the `snKeystore` Gradle properties, or with the debug key by default, as in the React Native template.
+- `pnpm create sveltenative <dir>` scaffolds a plain Svelte app or a SvelteKit app (`--kit`), with Tailwind (`--tailwind`) and `@sveltenative/ui` (`--ui`) as options. TypeScript is always on. The app links the local packages inside a repo checkout and uses the published versions elsewhere.
+- `pnpm size` builds an app for both platforms (apps/feed by default) and reports the bundle, bytecode, and app sizes. For apps/feed, `main.js` is 1.96 MB (0.54 MB gzipped) and `main.hbc` is 2.23 MB. The iOS device app is 12.3 MB (4.5 MB zipped), and the APK is 19.7 MB (12.1 MB with arm64-v8a alone). The R8 keep rules for Hermes's Intl classes account for 1 MB of it.
+- Cold start to the first frame with content, as the median of 7 runs: 297 ms on the iOS simulator against 994 ms for the dev app, and 228 ms on the Android emulator against 2,409 ms for the dev app.
+- Prior art checked: Expo's continuous native generation, Tauri's generated XcodeGen project, Capacitor's `capacitor://localhost` and `https://localhost` origins, Workbox precaching, and React Native's template and its `hermesc` flags.
+
 ### 2026-12-09: Tier 2 overlays
 
 - An element with `data-sn-surface` (`fit` or `fill`) is a separate layout root. It leaves the main flow and lays out at the width the host sets with `sn_core_set_surface`, with its own safe-area insets and a height that matches its content. Hit testing stays inside each surface. Because the native container draws the chrome, a UA rule drops position, inset, margin, max sizes, transforms, borders, radius, and shadow from a surface root. The host fills the container with the root's background color. Prior art checked: RN Modal and react-native-screens (a separate native root per modal) and Flutter's `Overlay`.
 - The Tier 3 seam is one call each way. JS calls `host.native(handle, name, method, json)`, and the host answers with `nativeEvent(handle, type, detail)`, whose string result lets JS answer synchronously. Hosts register factories by name (`sheet`, `dialog`, `alert`, `popover`, and `menu`). Dismiss requests and menu building run synchronously; `dismissed`, `select`, and `detent` reach the component as DOM events. Prior art checked: Expo Modules views and events, plus the synchronous JSI calls of React Native's new architecture.
 - `@sveltenative/ui` mirrors Bits UI part for part, so moving from `bits-ui` is an import change and shadcn-svelte wrappers keep working. The Vite plugin's `ui` option resolves `bits-ui` and `vaul-svelte` to it in the native environment only, when the app has `@sveltenative/ui` installed. Parts without a native version re-export Bits UI. It is on by default, because it changes nothing in the web build and nothing for apps without the package. Prior art checked: Zeego and the Bits UI source.
 - Sheets use UISheetPresentationController with custom detents from vaul snap points (a fit detent from the content height when there are none) and BottomSheetDialog. Dialogs use a sheet with a fit detent on iOS and a Material card on Android. Alerts use a centered card. Popovers, tooltips, and link previews use UIPopoverPresentationController with the `.none` adaptive style and PopupWindow. Menus whose items are plain data are fully native (UIMenu and PopupMenu). Context menus open from UIContextMenuInteraction and a long press. Prior art checked: Expo UI, @gorhom/bottom-sheet, react-native-ios-context-menu, NativeScript modals, and Flutter's `showModalBottomSheet`.
+- Select is built on the native menu. On iOS it is a UIMenu opened from a button, like SwiftUI's menu-style Picker, and on Android it is a PopupMenu. The menu uses radio items for a single value and checkbox items for several values. The trigger keeps the `combobox` role and `aria-expanded` that Bits UI uses. Hidden inputs carry the value for forms. Prior art checked: Zeego, Expo UI's Picker, SwiftUI's Picker styles, and Material's exposed dropdown menu.
+- Combobox stays in the DOM, because no native pattern fits both platforms. Neither Zeego nor Expo UI has a combobox. Android's exposed dropdown menu has no iOS counterpart (iOS search suggestions belong to navigation search bars). To make the DOM version work with the soft keyboard, `visualViewport` shrinks by the keyboard height and fires `resize`, which lets Floating UI flip the list above the keyboard. Typing on the soft keyboard fires `keydown` and `keyup` with key `Unidentified` and keyCode 229, as Chrome on Android does. A canceled `pointerdown` keeps focus where it is, as in Chromium, so that tapping a suggestion doesn't close the keyboard first. Prior art checked: Zeego, Expo UI, UISearchController suggestions, and Material's exposed dropdown menu.
+- The core sends each side's border style to the hosts. Dashed, dotted, and double borders (when 3px or wider) draw as in Chromium, and the other styles draw solid.
+- On Android, the driver's screenshot draws every other window of the app over the host's PixelCopy, including the dim behind modal windows, so that `verify` sees presented overlays.
 
 ### 2026-12-09: implementation calls for rung 3
 
@@ -79,23 +123,22 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - All devices share one module graph, which Vite assumes belongs to a single client: once one device fetches an edited module, Vite tells every other device that its old copy is still current. So the hub answers Vite's `cached` and `invalidate` flags for each device by comparing the code it serves with the code that device last received.
 - Hermes V1 cannot parse dynamic `import()`. The dev client build replaces each import expression with a function that rejects, because the code paths that use it (external modules and lazy chunks) never run on a device.
 - Driver operations run inside the app: `tree`, `a11y`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. Because a tap goes through the host's own touch path (hit test, press state, release, and click), neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
-- The dev apps (`hosts/ios/DevApp` and `hosts/android/devapp`) load any app from a server address and are built with `pnpm run dev-app:ios` and `pnpm run dev-app:android`. `sveltenative dev --ios` and `--android` launch them against the running server. Release builds (with native projects generated at build time) come later; until then, the counter has no native project of its own.
+- The dev apps (`hosts/ios/DevApp` and `hosts/android/devapp`) load any app from a server address and are built with `pnpm run dev-app:ios` and `pnpm run dev-app:android`. `sveltenative dev --ios` and `--android` launch them against the running server.
 - `sveltenative verify` checks each device in light and dark mode, at the largest text size, and, where the viewport can change, at tablet width. Each pass saves a screenshot and reports controls with an empty name in the accessibility tree, elements that overflow the viewport, and errors logged during the run.
 - Prior art checked: Expo Go and the Expo dev client (a prebuilt app that loads bundles from a dev server), Vite's Environment API and module runner, and Exact's driver operations and seekable clock.
 
 ## Deferred bugs
 
+- Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
+- Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
+- iOS presents lists flat, without list containers.
+- On Android, the first Tab after touch input only leaves touch mode, as in other Android apps.
+- At the largest text size, an open dialog lays out wider than the screen on both platforms (48 to 464 of 411 on Android).
 - iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
-- The Android driver screenshot captures only the host view, which leaves presented overlays out of it.
-- On Android, a non-modal sheet still blocks touches outside it.
-- Android menus don't show item shortcuts.
-- On Android, a dialog card taller than the screen is clipped.
+- Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
+- The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
+- On iOS, when the anchor moves through a native-driven transition or animation, an open popover doesn't follow it.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
-- An open popover doesn't follow its anchor when the anchor moves.
-- On Android, the sheet loses its accessibility dismiss action.
-- On iOS, context menus inside a surface are not supported.
-- On iOS, dashed borders draw solid.
-- Select and Combobox have no native versions yet.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -138,7 +181,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
-- Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
@@ -162,7 +204,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
-- Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - In a release build, resizing the feed app with 1,000 posts costs about 28 ms of core time, while Chromium lays out the same tree in 7.4 ms. Taffy and line breaking take about 10 ms of that; the rest goes to the host frame diff and the accessibility bounds, both of which revisit every node that moved.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
@@ -184,3 +225,22 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
 - `text-align: -webkit-center` on captions centers their text but not their block children.
+- Because `innerText` returns `textContent`, it includes the text of `display: none` elements, which Chromium leaves out.
+- `scrollY` and `scrollTop` keep their old value after `scrollTo()` until the host reports the scroll, while Chromium updates them synchronously.
+- On a page whose content is taller than the viewport, `document.documentElement.scrollHeight` returns the viewport height, while Chromium returns the content height.
+- The DOM facade has no `document.scrollingElement`.
+- Hermes has no `Intl.Locale`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.DisplayNames`, or `Intl.Segmenter`, so a library that constructs one of them throws on native. React Native apps load the @formatjs polyfills for these.
+- The hosts and the core's Node binding are not published. In a repo checkout, `sveltenative build` finds `hosts/`, and the Vite plugin needs a built `crates/node`.
+- The packages ship TypeScript sources, which Node does not strip under `node_modules`, so they need a build step before they are published.
+- In an app scaffolded inside a repo checkout, `svelte-check` reports type errors in the linked `@sveltenative/core` sources of a SvelteKit app, because the app and the repo resolve separate copies of Vite.
+- A release app has no flag that turns on the driver.
+- Release apps have no icon or launch screen.
+- The `.ipa` export with `--team` is untested.
+- The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
+- A full-page navigation in a release app is untested on a device.
+- When a FormatJS polyfill replaces an `Intl` API on native, the default locale becomes the first locale that has data, while Chromium uses the device's language.
+- Native has no `Intl.DurationFormat`.
+- After Vite finds new dependencies mid-session and reloads, a native app reconnects and then stops after fetching `/_app/env.js`, until the dev server restarts.
+- In dev, the module runner asks the server for a module again at every import, so a native start that loads 8,700 modules sends about 40,000 fetch requests.
+- Native menus drop the icons inside menu items.
+- A native sheet with no snap points can open taller than its content, which leaves a blank band below it.

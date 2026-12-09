@@ -10,6 +10,7 @@ NS_SWIFT_UI_ACTOR
 - (void)engineDidApply;
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
+- (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
 - (NSString *)engineNative:(double)handle
                       name:(NSString *)name
@@ -61,9 +62,12 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
+- (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
+- (BOOL)tab:(BOOL)backward;
 - (void)focused:(int32_t)target;
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;
+- (void)keyboard:(double)inset;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));

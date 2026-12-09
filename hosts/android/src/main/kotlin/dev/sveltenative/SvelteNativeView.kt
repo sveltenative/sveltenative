@@ -8,21 +8,27 @@ import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.view.Choreographer
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
+import android.view.inspector.WindowInspector
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
@@ -42,14 +48,19 @@ class SvelteNativeView @JvmOverloads constructor(
   origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
+  private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  internal val images = Images(context, baseURL) { host }
-  internal val fonts = Fonts(context, Clients.http(context), images::resolve) { host }
+  private val appFiles = AppFiles(context.assets, baseURL, files)
+  private val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
+  internal val images = Images(context, baseURL, appFiles::uri) { host }
+  internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val overlays = Overlays(this)
-  internal val network = Network(Clients.http(context)) { host }
+  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
+  private var refreshPosted = false
+  internal val network = Network(http) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
@@ -82,6 +93,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
   private var hidden = false
+  private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
   var url = url
     private set
@@ -135,9 +147,9 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  fun run(asset: String = "main.hbc") {
+  fun run() {
     prepare()
-    host.run(context.assets, asset)
+    host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
   }
 
   fun evaluate(source: String, url: String) {
@@ -174,11 +186,38 @@ class SvelteNativeView @JvmOverloads constructor(
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val origin = IntArray(2).also(::getLocationInWindow)
         val area = Rect(origin[0], origin[1], origin[0] + width, origin[1] + height)
-        PixelCopy.request(window, area, bitmap, { result ->
-          if (result != PixelCopy.SUCCESS) draw(Canvas(bitmap))
+        val finish = { copied: Boolean ->
+          if (!copied) draw(Canvas(bitmap))
+          composite(bitmap)
           done(encode(bitmap))
-        }, handler)
+        }
+        try {
+          PixelCopy.request(window, area, bitmap, { result -> finish(result == PixelCopy.SUCCESS) }, handler)
+        } catch (_: IllegalArgumentException) {
+          finish(false)
+        }
       }
+    }
+  }
+
+  private fun composite(bitmap: Bitmap) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val canvas = Canvas(bitmap)
+    val origin = IntArray(2).also(::getLocationOnScreen)
+    val at = IntArray(2)
+    val scrim = Paint()
+    for (view in WindowInspector.getGlobalWindowViews()) {
+      if (view === rootView || !view.isAttachedToWindow || view.visibility != VISIBLE || view.width == 0) continue
+      val params = view.layoutParams as? WindowManager.LayoutParams
+      if (params != null && params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+        scrim.color = Color.argb((params.dimAmount * 255).roundToInt(), 0, 0, 0)
+        canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), scrim)
+      }
+      view.getLocationOnScreen(at)
+      canvas.save()
+      canvas.translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat())
+      view.draw(canvas)
+      canvas.restore()
     }
   }
 
@@ -199,7 +238,8 @@ class SvelteNativeView @JvmOverloads constructor(
     val interval = 1000.0 / (display?.refreshRate ?: 60f)
     probe = FrameProbe(box, dy, density, duration, interval) { result ->
       probe = null
-      completion(result)
+      val stats = accessibility.stats.entries.joinToString(",") { (key, value) -> "\"$key\":$value" }
+      completion(result.dropLast(1) + "," + stats + "}")
     }
   }
 
@@ -285,7 +325,37 @@ class SvelteNativeView @JvmOverloads constructor(
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
     if (!overlays.isEmpty) overlays.rendered()
+    if (!drawn && views.size > 3) {
+      drawn = true
+      Choreographer.getInstance().postFrameCallback {
+        post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
+      }
+    }
+    if (accessibility.isActive && !refreshPosted) {
+      refreshPosted = true
+      post {
+        refreshPosted = false
+        accessibility.refresh()
+      }
+    }
   }
+
+  override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
+
+  private val tabListener = OnUnhandledKeyEventListener { _, event -> tab(event) }
+
+  private fun tab(event: KeyEvent): Boolean {
+    if (event.keyCode != KeyEvent.KEYCODE_TAB || event.isCtrlPressed || event.isAltPressed) return false
+    if (event.action == KeyEvent.ACTION_DOWN) host.tab(event.isShiftPressed)
+    return true
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean = tab(event) || super.dispatchKeyEvent(event)
+
+  internal fun reader(): String = accessibility.readerJSON()
 
   private fun place(frame: IntArray, count: Int, strings: Array<String?>) {
     for (record in 0 until count) {
@@ -314,7 +384,6 @@ class SvelteNativeView @JvmOverloads constructor(
         at,
         text,
         strings[record * NodeView.SLOTS + 1],
-        strings[record * NodeView.SLOTS + 2],
         image,
         strings[record * NodeView.SLOTS + 4],
         strings[record * NodeView.SLOTS + 5],
@@ -330,10 +399,6 @@ class SvelteNativeView @JvmOverloads constructor(
     }
     for (container in unordered) container.reorder()
     unordered.clear()
-    for (view in touched) {
-      updateAccessibility(view)
-      generateSequence(views[view.parentId]) { views[it.parentId] }.firstOrNull { it.isButton }?.let(::updateAccessibility)
-    }
     touched.clear()
     placeViewport()
     updateBars()
@@ -392,20 +457,6 @@ class SvelteNativeView @JvmOverloads constructor(
     val controller = WindowCompat.getInsetsController(window, this)
     if (controller.isAppearanceLightStatusBars != isLight) controller.isAppearanceLightStatusBars = isLight
     if (controller.isAppearanceLightNavigationBars != isLight) controller.isAppearanceLightNavigationBars = isLight
-  }
-
-  private fun updateAccessibility(view: NodeView) {
-    val inButton = generateSequence(views[view.parentId]) { views[it.parentId] }.any { it.isButton }
-    val label =
-      when {
-        view.isButton -> view.label()
-        view.text != null && !inButton -> view.text
-        else -> null
-      }
-    if (view.contentDescription?.toString() != label) view.contentDescription = label
-    val importance =
-      if (label != null || view.isToggle) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-    if (view.importantForAccessibility != importance) view.importantForAccessibility = importance
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -555,6 +606,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   private fun scrolled(box: ScrollBox) {
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     pendingScrolls.add(box)
@@ -602,6 +654,7 @@ class SvelteNativeView @JvmOverloads constructor(
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime == keyboardInset) return
     keyboardInset = ime
+    host.keyboard(ime / density)
     viewport.setPadding(0, 0, 0, ime)
     if (ime > 0) post(::revealFocused)
   }
@@ -614,6 +667,8 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    accessibility.attach()
+    addOnUnhandledKeyEventListener(tabListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
       false,
@@ -646,6 +701,8 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    accessibility.detach()
+    removeOnUnhandledKeyEventListener(tabListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
     backDispatcher = null
@@ -712,6 +769,7 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   private companion object {
+    const val TAG = "SvelteNative"
     const val FLING_GRACE = 100L
     const val POOL_LIMIT = 256
     const val DARK_CANVAS = 0xFF121212.toInt()

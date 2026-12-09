@@ -1,5 +1,6 @@
 import Foundation
 import SvelteNativeEngine
+import UniformTypeIdentifiers
 
 private let reasons: Dictionary<Int, String> = [
   100: "Continue", 101: "Switching Protocols", 200: "OK", 201: "Created", 202: "Accepted",
@@ -19,7 +20,9 @@ private let reasons: Dictionary<Int, String> = [
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
   weak var engine: SNEngine?
+  var local: (URL) -> URL? = { _ in nil }
   private var session: URLSession?
+  private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
 
@@ -28,6 +31,11 @@ final class Transport: NSObject, URLSessionDataDelegate {
   ) {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
+      return
+    }
+    if let file = local(target), method == "GET" || method == "HEAD" {
+      files.insert(id)
+      DispatchQueue.main.async { [weak self] in self?.serve(id, file: file, url: url, method: method) }
       return
     }
     var request = URLRequest(url: target)
@@ -67,13 +75,29 @@ final class Transport: NSObject, URLSessionDataDelegate {
     }
   }
 
+  private func serve(_ id: UInt32, file: URL, url: String, method: String) {
+    guard files.remove(id) != nil, let engine else { return }
+    guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
+      engine.completed(id, error: "Failed to fetch: \(url) could not be read")
+      return
+    }
+    let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    engine.responded(
+      id, status: 200, statusText: "OK", url: url,
+      headers: [["content-length", String(data.count)], ["content-type", type]])
+    if method == "GET", !data.isEmpty { engine.received(id, data: data) }
+    engine.completed(id, error: nil)
+  }
+
   func cancel(_ id: UInt32) {
+    files.remove(id)
     guard let task = tasks.removeValue(forKey: id) else { return }
     requests[task.taskIdentifier] = nil
     task.cancel()
   }
 
   func cancelAll() {
+    files.removeAll()
     for id in Array(tasks.keys) { cancel(id) }
   }
 

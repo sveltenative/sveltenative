@@ -294,7 +294,7 @@ final class Renderer {
       images.remove(node.id)
       return
     }
-    let url = URL(string: node.image, relativeTo: owner.baseURL)?.absoluteURL
+    let url = URL(string: node.image, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
     images.source(node.id, url: url, eager: owner.attribute(node.id, "loading")?.lowercased() != "lazy")
   }
 

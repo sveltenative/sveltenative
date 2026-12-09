@@ -64,6 +64,20 @@ final class SurfaceView: UIView {
     guard self.point(inside: point, with: event) else { return nil }
     return owner.hitView(at: point, surface: surface) ?? self
   }
+
+  override var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override var accessibilityElements: Array<Any>? {
+    get { owner.accessibility.list(surface) }
+    set {}
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    owner.escape(surface)
+  }
 }
 
 @MainActor
@@ -172,10 +186,26 @@ private final class Presented: Overlay {
     case done
   }
 
+  private var anchorFrame: CGRect?
+
   init(handle: Double, name: String, props: Props, overlays: Overlays, surface: UInt32) {
     self.surface = surface
     container = SurfaceView(surface: surface, owner: overlays.owner)
     super.init(handle: handle, name: name, props: props, overlays: overlays)
+  }
+
+  func follow() {
+    guard name == "popover", phase == .presented, let popover = controller?.popoverPresentationController,
+      let id = node(props["anchor"]), let view = overlays.owner.nodeView(id), view.window != nil
+    else { return }
+    let frame = view.convert(view.bounds, to: nil)
+    guard frame != anchorFrame else { return }
+    let isFirst = anchorFrame == nil
+    anchorFrame = frame
+    guard !isFirst else { return }
+    anchor(popover)
+    popover.containerView?.setNeedsLayout()
+    popover.containerView?.layoutIfNeeded()
   }
 
   private var isSheet: Bool { name == "sheet" || name == "dialog" }
@@ -601,27 +631,29 @@ private final class Menu: Overlay {
 final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
   fileprivate unowned let overlays: Overlays
   private var active: Menu?
-  private var interaction: UIContextMenuInteraction?
+  private var interactions: Array<UIContextMenuInteraction> = []
 
   fileprivate init(overlays: Overlays) {
     self.overlays = overlays
   }
 
   func install(on view: UIView) {
-    guard interaction == nil else { return }
+    guard !interactions.contains(where: { $0.view === view }) else { return }
+    interactions.removeAll { $0.view == nil }
     let interaction = UIContextMenuInteraction(delegate: self)
     view.addInteraction(interaction)
-    self.interaction = interaction
+    interactions.append(interaction)
   }
 
   func dismissMenu() {
-    interaction?.dismissMenu()
+    for interaction in interactions { interaction.dismissMenu() }
   }
 
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
-    guard let menu = overlays.contextMenu(at: location) else { return nil }
+    let surface = (interaction.view as? SurfaceView)?.surface ?? noNode
+    guard let menu = overlays.contextMenu(at: location, surface: surface) else { return nil }
     return UIContextMenuConfiguration(identifier: NSNumber(value: menu.handle), previewProvider: nil) {
       [weak menu] _ in menu?.request()
     }
@@ -689,11 +721,16 @@ final class Overlays {
     if name == "menu" {
       let menu = Menu(handle: handle, props: props, overlays: self)
       overlays[handle] = menu
-      if !menu.isDropdown { contextMenus.install(on: owner) }
+      if !menu.isDropdown {
+        contextMenus.install(on: owner)
+        for case let presented as Presented in overlays.values { contextMenus.install(on: presented.container) }
+      }
       return
     }
     guard let surface = node(props["surface"]) else { return }
-    overlays[handle] = Presented(handle: handle, name: name, props: props, overlays: self, surface: surface)
+    let presented = Presented(handle: handle, name: name, props: props, overlays: self, surface: surface)
+    overlays[handle] = presented
+    if overlays.values.contains(where: { ($0 as? Menu)?.isDropdown == false }) { contextMenus.install(on: presented.container) }
     owner.scheduleRender()
   }
 
@@ -709,6 +746,21 @@ final class Overlays {
     }
     if configured { return true }
     for overlay in overlays.values { overlay.rendered() }
+    follow()
+    return false
+  }
+
+  func follow() {
+    for overlay in overlays.values { (overlay as? Presented)?.follow() }
+  }
+
+  func escape(_ surface: UInt32) -> Bool {
+    for overlay in overlays.values {
+      guard let presented = overlay as? Presented, presented.surface == surface else { continue }
+      guard presented.request("escape") else { return false }
+      presented.dismiss()
+      return true
+    }
     return false
   }
 
@@ -723,8 +775,8 @@ final class Overlays {
     overlays[handle] as? Menu
   }
 
-  fileprivate func contextMenu(at location: CGPoint) -> Menu? {
-    var id = owner.hit(at: location, surface: noNode)
+  fileprivate func contextMenu(at location: CGPoint, surface: UInt32) -> Menu? {
+    var id = owner.hit(at: location, surface: surface)
     while id != noNode {
       for overlay in overlays.values {
         if let menu = overlay as? Menu, !menu.isDropdown, menu.anchor == id { return menu }

@@ -90,3 +90,41 @@ it("orders focus like sequential navigation in Chromium", async () => {
   ).toEqual(["field", "save", "volume", "menu", "summary"]);
   await app.destroy();
 });
+
+it("names the element each platform screen reader presents", async () => {
+  const app = render(A11y);
+  const root = app.a11y();
+  expect(named(root, "button", "Save 0").kind).toBe("button");
+  expect(named(root, "slider", "Volume").kind).toBe("adjustable");
+  expect(named(root, "textbox", "Field").kind).toBe("textField");
+  expect(named(root, "StaticText", "4").kind).toBe("text");
+  expect(root.kind).toBeUndefined();
+  await app.destroy();
+});
+
+it("moves focus in the core's focus order with Tab and marks it focus-visible", async () => {
+  const app = render(A11y);
+  expect(app.tab()).toBe(true);
+  expect(app.focused()).toBe(byClass(app, "field"));
+  expect(app.tab()).toBe(true);
+  const save = byClass(app, "save");
+  expect(app.focused()).toBe(save);
+  expect(save.matches(":focus-visible")).toBe(true);
+  expect(app.tab(true)).toBe(true);
+  expect(app.focused()).toBe(byClass(app, "field"));
+  await app.destroy();
+});
+
+it("sends Escape to the focused element", async () => {
+  const app = render(A11y);
+  const save = byClass(app, "save");
+  const keys: Array<string> = [];
+  save.addEventListener("keydown", (event) => {
+    keys.push(String(Reflect.get(event, "key")));
+    event.preventDefault();
+  });
+  app.act(save, "focus");
+  expect(app.act(save, "escape")).toBe(true);
+  expect(keys).toEqual(["Escape"]);
+  await app.destroy();
+});

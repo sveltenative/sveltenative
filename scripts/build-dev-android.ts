@@ -1,3 +1,4 @@
+import { sourceStamp } from "@sveltenative/cli/stamp";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -30,7 +31,12 @@ function serial(): string {
 
 execFileSync(
   path.join(project, "gradlew"),
-  [":devapp:assembleDebug", "--quiet"],
+  [
+    ":devapp:assembleDebug",
+    "--quiet",
+    "-PsnAbis=arm64-v8a",
+    `-PsnSourceStamp=${sourceStamp("android") ?? ""}`,
+  ],
   { cwd: project, stdio: "inherit" },
 );
 execFileSync(

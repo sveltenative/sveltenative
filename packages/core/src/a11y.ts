@@ -40,6 +40,9 @@ export type AXRecord = AXState & {
   bounds?: Rect;
   translate?: [number, number];
   scroll?: { x: number; y: number; maxX: number; maxY: number };
+  /** The element is a surface root: its subtree's rects are relative to the surface's origin, not the page. */
+  surface?: true;
+  kind?: (typeof KINDS)[number];
   children: Array<number>;
 };
 
@@ -96,6 +99,26 @@ const FLAGS = [
   "modal",
   "multiselectable",
   "atomic",
+] as const;
+const SURFACE = 1 << 8;
+export const KINDS = [
+  "none",
+  "text",
+  "button",
+  "link",
+  "heading",
+  "image",
+  "checkbox",
+  "radio",
+  "switch",
+  "textField",
+  "searchField",
+  "adjustable",
+  "progress",
+  "popupButton",
+  "tab",
+  "option",
+  "menuItem",
 ] as const;
 const TRISTATE = [undefined, "false", "true", "mixed"] as const;
 const LIVE = ["off", "polite", "assertive"] as const;
@@ -170,6 +193,10 @@ function tags(reader: Reader, record: AXRecord): void {
       }
       case 1: {
         record.name = reader.text();
+        break;
+      }
+      case 21: {
+        record.kind = pick(KINDS, reader.u8());
         break;
       }
       case 2: {
@@ -293,7 +320,7 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   const expanded = reader.u8();
   const selected = reader.u8();
   const actions = bits(reader.u32(), ACTIONS);
-  const flags = bits(reader.u32(), FLAGS);
+  const mask = reader.u32();
   const [x, y, width, height] = [
     reader.f32(),
     reader.f32(),
@@ -306,7 +333,8 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   const out: AXRecord = { id, role, actions, children };
   states(out, toggled, expanded, selected);
   if (actions.includes("focus")) out.focusable = true;
-  for (const flag of flags) out[flag] = true;
+  for (const flag of bits(mask, FLAGS)) out[flag] = true;
+  if ((mask & SURFACE) !== 0) out.surface = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {
@@ -340,6 +368,13 @@ export function decode(
 
 type Clip = { x0: number; y0: number; x1: number; y1: number };
 
+const UNBOUNDED: Clip = {
+  x0: -Infinity,
+  y0: -Infinity,
+  x1: Infinity,
+  y1: Infinity,
+};
+
 function convert(
   nodes: Map<number, AXRecord>,
   id: number,
@@ -351,14 +386,17 @@ function convert(
   if (source == null || depth > 512) return null;
   const { children, bounds, translate, actions, scroll, ...rest }: AXRecord =
     source;
+  const isSurface = rest.surface === true;
+  const base: [number, number] = isSurface ? [0, 0] : offset;
+  const area = isSurface ? UNBOUNDED : clip;
   const own: [number, number] = [
-    offset[0] + (translate?.[0] ?? 0),
-    offset[1] + (translate?.[1] ?? 0),
+    base[0] + (translate?.[0] ?? 0),
+    base[1] + (translate?.[1] ?? 0),
   ];
   const out: AXNode = { ...rest };
   if (actions.length > 0) out.actions = actions;
   if (scroll != null) out.scroll = scroll;
-  let inner = clip;
+  let inner = area;
   if (bounds != null) {
     const rect = {
       x: bounds.x + own[0],
@@ -368,18 +406,18 @@ function convert(
     };
     out.rect = rect;
     if (
-      rect.x + rect.width <= clip.x0 ||
-      rect.y + rect.height <= clip.y0 ||
-      rect.x >= clip.x1 ||
-      rect.y >= clip.y1
+      rect.x + rect.width <= area.x0 ||
+      rect.y + rect.height <= area.y0 ||
+      rect.x >= area.x1 ||
+      rect.y >= area.y1
     )
       out.offscreen = true;
     if (scroll != null)
       inner = {
-        x0: Math.max(clip.x0, rect.x),
-        y0: Math.max(clip.y0, rect.y),
-        x1: Math.min(clip.x1, rect.x + rect.width),
-        y1: Math.min(clip.y1, rect.y + rect.height),
+        x0: Math.max(area.x0, rect.x),
+        y0: Math.max(area.y0, rect.y),
+        x1: Math.min(area.x1, rect.x + rect.width),
+        y1: Math.min(area.y1, rect.y + rect.height),
       };
   }
   const converted: Array<AXNode> = [];
@@ -396,7 +434,7 @@ export function tree(update: AXUpdate): AXNode | null {
   const bounds = root?.bounds;
   const clip =
     bounds == null
-      ? { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }
+      ? UNBOUNDED
       : { x0: 0, y0: 0, x1: bounds.width, y1: bounds.height };
   return convert(update.nodes, update.root, [0, 0], clip, 0);
 }
@@ -405,4 +443,80 @@ export function* walk(node: AXNode): Generator<AXNode> {
   yield node;
   const children = node.children ?? [];
   for (const child of children) yield* walk(child);
+}
+
+export type ReaderElement = {
+  id: number;
+  kind: string;
+  label: string;
+  value?: string;
+  checked?: "true" | "false" | "mixed";
+  selected?: boolean;
+  disabled?: boolean;
+  frame: [number, number, number, number];
+};
+
+export type ReaderTree = {
+  active: boolean;
+  containers: Array<{ surface: number; elements: Array<ReaderElement> }>;
+};
+
+function presented(
+  node: AXNode,
+  surface: number,
+  out: Map<number, Array<AXNode>>,
+): void {
+  const own = node.surface === true ? node.id : surface;
+  if (node.kind != null && node.kind !== "none") {
+    if (node.kind !== "text" || (node.name ?? "") !== "") {
+      const list = out.get(own) ?? [];
+      list.push(node);
+      out.set(own, list);
+    }
+    return;
+  }
+  const children = node.children ?? [];
+  for (const child of children) presented(child, own, out);
+}
+
+export function readerMismatches(
+  root: AXNode,
+  reader: ReaderTree,
+): Array<string> {
+  const expected = new Map<number, Array<AXNode>>();
+  presented(root, 0, expected);
+  const problems: Array<string> = [];
+  for (const container of reader.containers) {
+    const wanted = expected.get(container.surface) ?? [];
+    const found = new Map(
+      container.elements.map((element) => [element.id, element]),
+    );
+    for (const node of wanted) {
+      const element = found.get(node.id);
+      const what = `${node.kind ?? ""} "${node.name ?? ""}"`;
+      found.delete(node.id);
+      if (element == null) {
+        problems.push(`${what} is missing from the screen reader tree`);
+        continue;
+      }
+      const checked = node.checked ?? node.pressed;
+      for (const [field, want, have] of [
+        ["kind", node.kind, element.kind],
+        ["label", node.name ?? "", element.label],
+        ["checked", checked, element.checked],
+        ["selected", node.selected === true, element.selected === true],
+        ["disabled", node.disabled === true, element.disabled === true],
+      ] as const) {
+        if (want !== have)
+          problems.push(
+            `${what} has ${field} ${JSON.stringify(have)} on the screen reader, not ${JSON.stringify(want)}`,
+          );
+      }
+    }
+    for (const element of found.values())
+      problems.push(
+        `the screen reader shows ${element.kind} "${element.label}", which the core's tree doesn't present`,
+      );
+  }
+  return problems;
 }

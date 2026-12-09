@@ -12,10 +12,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
-import android.os.Bundle
 import android.text.TextPaint
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import coil3.request.Disposable
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -76,6 +74,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   private val borderWidth = FloatArray(4)
   private val borderColor = IntArray(4)
+  private val borderStyle = IntArray(4)
   private val radius = FloatArray(4)
   private val padding = FloatArray(4)
   private var color = 0
@@ -120,8 +119,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private val scrollRect = Rect()
   private val fieldRect = Rect()
 
-  private var tag: String? = null
-  val isButton get() = tag == "button"
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
@@ -149,7 +146,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     svgKey = 0L
     svg = null
     text = null
-    tag = null
     absoluteX = Float.NaN
     absoluteY = Float.NaN
     field?.let { if (it.isFocused) it.clearFocus() }
@@ -164,7 +160,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     at: Int,
     text: String?,
     family: String?,
-    tag: String?,
     image: String?,
     features: String?,
     placeholderFamily: String?,
@@ -181,6 +176,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     for (side in 0 until 4) {
       borderWidth[side] = Float.fromBits(frame[at + 9 + side])
       borderColor[side] = frame[at + 13 + side]
+      borderStyle[side] = frame[at + 72] ushr (side * 8) and 0xff
       radius[side] = Float.fromBits(frame[at + 17 + side])
       padding[side] = Float.fromBits(frame[at + 27 + side])
       imageRect[side] = Float.fromBits(frame[at + 42 + side])
@@ -236,7 +232,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     this.text = text
     this.family = family ?: ""
     this.features = features ?: ""
-    this.tag = tag
     this.image = image
     configureField()
     place(parent)
@@ -389,7 +384,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       attribute("value"),
       attribute("placeholder"),
     )
-    input.contentDescription = attribute("aria-label")
   }
 
   private fun placeField() {
@@ -665,7 +659,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val (top, right, bottom, left) = border.toList()
     val ring = roundRect(0f, 0f, w, h, outer)
     ring.op(roundRect(left, top, w - right, h - bottom, innerRadii(outer, border)), Path.Op.DIFFERENCE)
-    if (borderColor.all { it == borderColor[0] }) {
+    if (borderColor.all { it == borderColor[0] } && borderStyle.all { it == 0 }) {
       if (borderColor[0] ushr 24 == 0) return
       fill.color = borderColor[0]
       canvas.drawPath(ring, fill)
@@ -690,8 +684,44 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
           close()
         }
       trapezoid.op(ring, Path.Op.INTERSECT)
-      fill.color = borderColor[side]
-      canvas.drawPath(trapezoid, fill)
+      when (borderStyle[side]) {
+        1, 2 -> {
+          val width = border[side]
+          val half = FloatArray(4) { border[it] / 2f }
+          val middle = roundRect(half[3], half[0], w - half[1], h - half[2], innerRadii(outer, half))
+          val isDotted = borderStyle[side] == 2
+          val pen =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+              style = Paint.Style.STROKE
+              strokeWidth = width
+              color = borderColor[side]
+              strokeCap = if (isDotted) Paint.Cap.ROUND else Paint.Cap.BUTT
+              pathEffect = DashPathEffect(if (isDotted) floatArrayOf(0f, width * 2) else floatArrayOf(width * 3, width * 3), 0f)
+            }
+          canvas.save()
+          canvas.clipPath(trapezoid)
+          canvas.drawPath(middle, pen)
+          canvas.restore()
+        }
+        3 -> {
+          fun inset(fraction: Float): Path {
+            val edges = FloatArray(4) { border[it] * fraction }
+            return roundRect(edges[3], edges[0], w - edges[1], h - edges[2], innerRadii(outer, edges))
+          }
+          val lines = roundRect(0f, 0f, w, h, outer)
+          lines.op(inset(1f / 3f), Path.Op.DIFFERENCE)
+          val inner = inset(2f / 3f)
+          inner.op(inset(1f), Path.Op.DIFFERENCE)
+          lines.op(inner, Path.Op.UNION)
+          lines.op(trapezoid, Path.Op.INTERSECT)
+          fill.color = borderColor[side]
+          canvas.drawPath(lines, fill)
+        }
+        else -> {
+          fill.color = borderColor[side]
+          canvas.drawPath(trapezoid, fill)
+        }
+      }
     }
   }
 
@@ -750,45 +780,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     stroke.pathEffect = null
   }
 
-  override fun getAccessibilityClassName(): CharSequence =
-    when {
-      control == CHECKBOX -> "android.widget.CheckBox"
-      control == RADIO -> "android.widget.RadioButton"
-      isButton -> "android.widget.Button"
-      text != null -> "android.widget.TextView"
-      else -> "android.view.ViewGroup"
-    }
-
-  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-    super.onInitializeAccessibilityNodeInfo(info)
-    if (!isButton && !isToggle) return
-    if (isToggle) {
-      info.isCheckable = true
-      info.isChecked = flags and CHECKED != 0
-    }
-    info.isClickable = !isDisabled
-    info.isEnabled = !isDisabled
-    if (!isDisabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
-  }
-
-  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-    if ((isButton || isToggle) && action == AccessibilityNodeInfo.ACTION_CLICK) return root.click(nodeId)
-    return super.performAccessibilityAction(action, arguments)
-  }
-
-  fun label(): String {
-    val out = StringBuilder()
-    fun collect(view: NodeView) {
-      view.text?.let(out::append)
-      for (child in view.container.nodes()) collect(child)
-    }
-    collect(this)
-    return out.toString().trim()
-  }
-
   companion object {
     const val NONE = -1
-    const val STRIDE = 72
+    const val STRIDE = 73
     const val SLOTS = 6
     const val BOX = 0
     const val TEXT = 1

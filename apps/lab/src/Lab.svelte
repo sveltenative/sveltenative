@@ -1,12 +1,14 @@
 <script lang="ts">
   import Button from "#lib/components/ui/button.svelte";
   import * as AlertDialog from "#ui/alert-dialog";
+  import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
   import * as Dialog from "#ui/dialog";
   import * as Drawer from "#ui/drawer";
   import * as DropdownMenu from "#ui/dropdown-menu";
   import * as HoverCard from "#ui/hover-card";
   import * as Popover from "#ui/popover";
+  import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
 
   let name = $state("Ada Lovelace");
@@ -14,10 +16,28 @@
   let dialog = $state(false);
   let alert = $state(false);
   let drawer = $state(false);
-  let snap = $state<number | string | null>(0.5);
   let bold = $state(false);
   let size = $state("medium");
   let last = $state("Nothing yet");
+  let city = $state("");
+  let expanded = $state(false);
+  let country = $state("");
+  let query = $state("");
+  const cities = ["Amsterdam", "Athens", "Berlin", "Lisbon", "Madrid", "Paris"];
+  const countries = [
+    "Argentina",
+    "Australia",
+    "Austria",
+    "Belgium",
+    "Brazil",
+    "Canada",
+    "Chile",
+  ];
+  const matches = $derived(
+    countries.filter((name) =>
+      name.toLowerCase().includes(query.toLowerCase()),
+    ),
+  );
 </script>
 
 <main
@@ -103,11 +123,7 @@
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Sheet</h2>
-    <Drawer.Root
-      bind:open={drawer}
-      snapPoints={[0.5, 1]}
-      bind:activeSnapPoint={snap}
-    >
+    <Drawer.Root bind:open={drawer}>
       <Drawer.Trigger>
         {#snippet child({ props })}
           <Button variant="outline" class="drawer-trigger self-start" {...props}
@@ -115,7 +131,7 @@
           >
         {/snippet}
       </Drawer.Trigger>
-      <Drawer.Content class="h-full max-h-[97%]">
+      <Drawer.Content>
         <Drawer.Header>
           <Drawer.Title>Filters</Drawer.Title>
           <Drawer.Description>Pick what the feed shows.</Drawer.Description>
@@ -128,6 +144,19 @@
           <input type="checkbox" class="size-4" />
           Videos
         </label>
+        <ContextMenu.Root>
+          <ContextMenu.Trigger
+            class="saved rounded-md border border-dashed border-border px-3 py-2 text-sm"
+            >Saved filter: Weekend</ContextMenu.Trigger
+          >
+          <ContextMenu.Content class="w-48">
+            <ContextMenu.Item
+              onSelect={() => {
+                last = "Renamed saved filter";
+              }}>Rename</ContextMenu.Item
+            >
+          </ContextMenu.Content>
+        </ContextMenu.Root>
         <Drawer.Footer>
           <Drawer.Close>
             {#snippet child({ props })}
@@ -141,6 +170,21 @@
             {/snippet}
           </Drawer.Close>
         </Drawer.Footer>
+      </Drawer.Content>
+    </Drawer.Root>
+    <Drawer.Root modal={false}>
+      <Drawer.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="player-trigger self-start" {...props}
+            >Mini player</Button
+          >
+        {/snippet}
+      </Drawer.Trigger>
+      <Drawer.Content>
+        <Drawer.Header>
+          <Drawer.Title>Now playing</Drawer.Title>
+          <Drawer.Description>The page behind stays usable.</Drawer.Description>
+        </Drawer.Header>
       </Drawer.Content>
     </Drawer.Root>
   </section>
@@ -235,6 +279,11 @@
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Popovers</h2>
+    {#if expanded}
+      <p class="rounded-md bg-muted p-4 text-sm">
+        Photos use 1.8 GB and documents use 0.6 GB.
+      </p>
+    {/if}
     <div class="flex flex-wrap gap-2">
       <Popover.Root>
         <Popover.Trigger>
@@ -249,6 +298,12 @@
           <p class="text-sm text-muted-foreground">
             You are using 2.4 GB of 15 GB.
           </p>
+          <Button
+            variant="outline"
+            class="popover-grow"
+            onclick={() => (expanded = !expanded)}
+            >{expanded ? "Hide breakdown" : "Show breakdown"}</Button
+          >
           <Popover.Close>
             {#snippet child({ props })}
               <Button variant="outline" class="popover-close" {...props}
@@ -286,5 +341,46 @@
         </HoverCard.Content>
       </HoverCard.Root>
     </div>
+  </section>
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Pickers</h2>
+    <Select.Root type="single" bind:value={city}>
+      <Select.Trigger class="select-trigger" aria-label="City">
+        <Select.Value placeholder="Pick a city" />
+      </Select.Trigger>
+      <Select.Content>
+        <Select.Group>
+          <Select.GroupHeading class="px-2 py-1.5 text-xs text-muted-foreground"
+            >Cities</Select.GroupHeading
+          >
+          {#each cities as name (name)}
+            <Select.Item value={name} label={name} />
+          {/each}
+        </Select.Group>
+      </Select.Content>
+    </Select.Root>
+    <Combobox.Root
+      type="single"
+      bind:value={country}
+      onOpenChange={(open) => {
+        if (!open) query = "";
+      }}
+    >
+      <Combobox.Input
+        class="combobox-input"
+        placeholder="Search countries"
+        oninput={(event) => (query = event.currentTarget.value)}
+      />
+      <Combobox.Content>
+        {#each matches as name (name)}
+          <Combobox.Item class="country-option" value={name} label={name} />
+        {:else}
+          <p class="px-2 py-2 text-sm text-muted-foreground">No matches</p>
+        {/each}
+      </Combobox.Content>
+    </Combobox.Root>
+    <p class="picked text-sm text-muted-foreground">
+      City: {city || "none"}, country: {country || "none"}
+    </p>
   </section>
 </main>

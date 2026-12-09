@@ -16,6 +16,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
+  let files: URL?
   public private(set) var url: URL?
 
   private let textEngine = TextEngine()
@@ -29,11 +30,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
+  private(set) lazy var accessibility = Accessibility(
+    core: { [unowned self] in core }, engine: { [unowned self] in engine },
+    control: { [unowned self] in renderer.view($0)?.control },
+    container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
+  private var isDrawn = false
   private var reported: Dictionary<UInt32, CGPoint> = [:]
   private var env: SnEnv?
   private var fontScale: Float?
@@ -46,14 +52,19 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
 
-  public init(origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil) {
+  public init(
+    origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
+  ) {
     storage = Storage(origin: origin)
     self.baseURL = baseURL
     self.url = url ?? baseURL
+    self.files = files
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    fonts.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url in self?.bundled(url) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -120,6 +131,17 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     return engine
   }
 
+  func bundled(_ url: URL) -> URL? {
+    guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    let file = files.appending(path: String(url.path.drop { $0 == "/" }))
+    var isDirectory: ObjCBool = false
+    guard file.standardized.path.hasPrefix(files.standardized.path),
+      FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory), !isDirectory.boolValue
+    else { return nil }
+    return file
+  }
+
   public func load(_ script: Data, sourceURL: String) {
     self.script = (script, sourceURL)
     evaluateIfReady()
@@ -136,6 +158,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     engine = makeEngine()
     renderer.reset()
+    accessibility.reset()
     fontGeneration = 0
     textEngine.show([])
     reported = [:]
@@ -267,6 +290,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       programmatic { _ = control.becomeFirstResponder() }
     }
     if overlays.didRender() { render() }
+    accessibility.refresh()
   }
 
   func scheduleRender() {
@@ -427,6 +451,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       if frame.intersects(bounds) { overlap = max(0, bounds.maxY - frame.minY) }
     }
     guard overlap != keyboardInset else { return }
+    engine?.keyboard(Double(overlap))
     let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
     let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 7
     UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curve << 16)) {
@@ -492,6 +517,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let offset = scroller.contentOffset
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
+    accessibility.scrolled()
+    overlays.follow()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
     reported[scroller.nodeID] = position
@@ -508,6 +535,20 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineDidApply() {
     render()
+    if !isDrawn, renderer.entries.count > 3 {
+      isDrawn = true
+      DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
+    }
+  }
+
+  private static func sinceLaunch() -> Int {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return -1 }
+    let start = info.kp_proc.p_un.__p_starttime
+    let started = Double(start.tv_sec) * 1000 + Double(start.tv_usec) / 1000
+    return Int((Date().timeIntervalSince1970 * 1000 - started).rounded())
   }
 
   public func engineLayout() -> Data {
@@ -531,7 +572,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineStats() -> Dictionary<String, NSNumber> {
-    renderer.stats
+    renderer.stats.merging(accessibility.stats) { first, _ in first }
   }
 
   public func engineSweep(
@@ -545,8 +586,46 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sweep = FrameProbe(scroller: scroller, dy: dy, duration: duration / 1000) { [weak self] result in
       guard let self else { return }
       sweep = nil
-      completion(result.merging(renderer.stats) { first, _ in first })
+      completion(result.merging(engineStats()) { first, _ in first })
     }
+  }
+
+  func escape(_ surface: UInt32) -> Bool {
+    overlays.escape(surface)
+  }
+
+  public func engineReader() -> String {
+    accessibility.readerJSON()
+  }
+
+  override public var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override public var accessibilityElements: Array<Any>? {
+    get { accessibility.list(noNode) }
+    set {}
+  }
+
+  override public var canBecomeFirstResponder: Bool { true }
+
+  override public var keyCommands: Array<UIKeyCommand>? {
+    [UIKeyModifierFlags(), .shift].map { flags in
+      let command = UIKeyCommand(input: "\t", modifierFlags: flags, action: #selector(tabKey(_:)))
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
+  }
+
+  override public func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
+  }
+
+  @objc private func tabKey(_ command: UIKeyCommand) {
+    _ = engine?.tab(command.modifierFlags.contains(.shift))
+    if focusedControl == nil, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
   public func engineScreenshot() -> String {
@@ -643,6 +722,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     if pendingFocus == target { pendingFocus = nil }
     guard let control = renderer.view(target)?.control, control.isFirstResponder else { return }
     programmatic { _ = control.resignFirstResponder() }
+    if window != nil { _ = becomeFirstResponder() }
   }
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {

@@ -1849,6 +1849,11 @@ impl Core {
             .reduce(Frame::union)
     }
 
+    pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 2]> {
+        self.update();
+        self.fragments(id).first().map(|node| node.content)
+    }
+
     pub fn layout_frame(&self, id: NodeId) -> Option<Frame> {
         let fragments = self.fragments(id);
         let class = fragments.first()?.paint.class();

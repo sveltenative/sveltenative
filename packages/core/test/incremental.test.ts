@@ -5,10 +5,11 @@ import Posts from "./fixtures/Posts.svelte";
 describe("incremental updates", () => {
   it("touch a bounded number of nodes however long the list is", async () => {
     const app = render(Posts, { viewport: { width: 390, height: 844 } });
+    const label = (element: Parameters<typeof app.text>[0]) =>
+      app.text(element).replaceAll(/\s+/g, " ").trim();
     const button = (text: string) =>
       app.find(
-        (element) =>
-          element.localName === "button" && app.text(element).trim() === text,
+        (element) => element.localName === "button" && label(element) === text,
       );
     const like = (): ReturnType<typeof app.stats> => {
       const target = button("Like 3");
@@ -25,7 +26,7 @@ describe("incremental updates", () => {
     like();
     const long = like();
 
-    expect(app.text(button("Like 419"))).toBe("Like 419");
+    expect(label(button("Like 419"))).toBe("Like 419");
     expect(long).toEqual(short);
     expect(long.full).toBe(0);
     for (const count of [

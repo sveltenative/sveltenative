@@ -425,6 +425,22 @@ async function back(): Promise<unknown> {
   return { url: location.href };
 }
 
+function accessibility(): unknown {
+  const native = host();
+  if (native.a11y == null || native.a11yRoles == null)
+    throw new Error("this host has no accessibility tree");
+  settle();
+  return axTree(decode(new Uint8Array(native.a11y()), native.a11yRoles()));
+}
+
+function reader(): unknown {
+  const native = host();
+  if (native.reader == null)
+    throw new Error("this host has no screen reader tree");
+  settle();
+  return JSON.parse(native.reader()) as unknown;
+}
+
 export async function drive(op: Op, args: Array<string>): Promise<unknown> {
   const native = host();
   switch (op) {
@@ -433,10 +449,10 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return tree(root, rects());
     }
     case "a11y": {
-      if (native.a11y == null || native.a11yRoles == null)
-        throw new Error("this host has no accessibility tree");
-      settle();
-      return axTree(decode(new Uint8Array(native.a11y()), native.a11yRoles()));
+      return accessibility();
+    }
+    case "reader": {
+      return reader();
     }
     case "layout": {
       return rectOf(find(args.join(" ")));

@@ -7,6 +7,7 @@ plugins {
 group = "dev.sveltenative"
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
+val abis = providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
 val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
 
@@ -19,7 +20,7 @@ android {
     minSdk = 28
     consumerProguardFiles("consumer-rules.pro")
     ndk {
-      abiFilters += "arm64-v8a"
+      abiFilters += abis
     }
     externalNativeBuild {
       cmake {
@@ -71,7 +72,7 @@ dependencies {
 val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {
   workingDir = repoRoot
   executable = "node"
-  args("scripts/build-android-core.ts", nativeDir.path, hermesVersion)
+  args("scripts/build-android-core.ts", nativeDir.path, hermesVersion, *abis.toTypedArray())
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 

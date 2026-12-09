@@ -713,6 +713,7 @@ export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
+  private templateContent: SNFragment | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
@@ -727,6 +728,11 @@ export class SNElement extends SNContainer {
     super(nodeId);
     this.tag = tag;
     this.namespaceURI = SVG_TAGS.has(tag) ? SVG_NAMESPACE : HTML_NAMESPACE;
+    if (tag === "template")
+      Object.defineProperty(this, "content", {
+        get: () => this.templateFragment(),
+        enumerable: true,
+      });
   }
 
   override get nodeName(): string {
@@ -799,24 +805,31 @@ export class SNElement extends SNContainer {
   }
 
   get innerText(): string {
-    return textOf(this);
+    return renderedText(this);
   }
 
   set innerText(value: string) {
     this.textContent = value;
   }
 
+  templateFragment(): SNFragment | undefined {
+    if (this.tag !== "template") return undefined;
+    this.templateContent ??= createFragment();
+    return this.templateContent;
+  }
+
   get innerHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   set innerHTML(value: string) {
-    this.replaceChildren();
-    insertNode(this, parseHTML(this, value), null);
+    const target = this.templateFragment() ?? this;
+    target.replaceChildren();
+    insertNode(target, parseHTML(this, value), null);
   }
 
   getHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   get outerHTML(): string {
@@ -1254,11 +1267,11 @@ export class SNElement extends SNContainer {
   }
 
   get scrollWidth(): number {
-    return this.clientWidth;
+    return Math.max(this.clientWidth, Math.round(contentSize(this)[0]));
   }
 
   get scrollHeight(): number {
-    return this.clientHeight;
+    return Math.max(this.clientHeight, Math.round(contentSize(this)[1]));
   }
 
   get scrollTop(): number {
@@ -1289,12 +1302,13 @@ export class SNElement extends SNContainer {
             x: x.left ?? scroller.scrollPosition.x,
             y: x.top ?? scroller.scrollPosition.y,
           };
-    const host = nativeHost();
-    if (host?.scrollTo == null) {
-      scroller.scrollPosition = target;
-      return;
-    }
-    host.scrollTo(scroller.nodeId, target.x, target.y);
+    const [width, height] = contentSize(scroller);
+    const position = {
+      x: Math.max(0, Math.min(target.x, width - scroller.clientWidth)),
+      y: Math.max(0, Math.min(target.y, height - scroller.clientHeight)),
+    };
+    scroller.scrollPosition = position;
+    nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
   }
 
   scroll(
@@ -1412,7 +1426,7 @@ function serialize(node: SNChild): string {
     .join("");
   const open = `<${node.tag}${attributes}>`;
   if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${childrenHTML(node)}</${node.tag}>`;
+  return `${open}${childrenHTML(node.templateFragment() ?? node)}</${node.tag}>`;
 }
 
 export class SNFragment extends SNContainer {
@@ -1513,6 +1527,10 @@ export class SNDocument extends EventTarget {
   visibilityState: "visible" | "hidden" = "visible";
 
   get documentElement(): SNElement {
+    return html;
+  }
+
+  get scrollingElement(): SNElement {
     return html;
   }
 
@@ -1744,10 +1762,12 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   const element = createElement(node.tagName);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
-  if (node.tagName === "template") return element;
-  for (const child of node.childNodes) {
+  const parent = element.templateFragment() ?? element;
+  const children =
+    "content" in node ? node.content.childNodes : node.childNodes;
+  for (const child of children) {
     const built = fromParsed(child);
-    if (built != null) insertNode(element, built, null);
+    if (built != null) insertNode(parent, built, null);
   }
   return element;
 }
@@ -1761,15 +1781,23 @@ function createFragment(): SNFragment {
 function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNText) return createText(node.data);
   if (node instanceof SNComment) return createComment(node.data);
-  const copy =
-    node instanceof SNElement ? createElement(node.tag) : createFragment();
-  if (node instanceof SNElement && copy instanceof SNElement)
+  if (node instanceof SNElement) {
+    const copy = createElement(node.tag);
     for (const [name, value] of node.attributes)
       writeAttribute(copy, name, value);
-  if (isDeep && node instanceof SNContainer)
-    for (const child of node.nodes())
-      insertNode(copy, cloneOf(child, true), null);
+    if (!isDeep) return copy;
+    copyChildren(node, copy);
+    const content = node.templateFragment();
+    if (content != null) copyChildren(content, copy.templateFragment() ?? copy);
+    return copy;
+  }
+  const copy = createFragment();
+  if (isDeep && node instanceof SNContainer) copyChildren(node, copy);
   return copy;
+}
+
+function copyChildren(from: SNContainer, to: SNElement | SNFragment): void {
+  for (const child of from.nodes()) insertNode(to, cloneOf(child, true), null);
 }
 
 export const document = new SNDocument();
@@ -1785,6 +1813,136 @@ function roots(): {
 
 function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
+}
+
+function contentSize(element: SNElement): [number, number] {
+  bridge.flush();
+  const [width = 0, height = 0] =
+    nativeHost()?.scrollSize?.(element.nodeId) ?? [];
+  return [width, height];
+}
+
+function computedOf(element: SNElement, property: string): string {
+  return nativeHost()?.computed?.(element.nodeId, property) ?? "";
+}
+
+const BLOCK_DISPLAYS = new Set([
+  "block",
+  "flex",
+  "grid",
+  "flow-root",
+  "list-item",
+  "table",
+  "table-caption",
+  "table-row",
+]);
+
+class TextBuilder {
+  private breaks = 0;
+  private space = false;
+  private isLineStart = true;
+  text = "";
+
+  private flush(): void {
+    if (this.text !== "" && this.breaks > 0) {
+      this.text += "\n".repeat(this.breaks);
+      this.isLineStart = true;
+    } else if (this.space && !this.isLineStart) this.text += " ";
+    this.breaks = 0;
+    this.space = false;
+  }
+
+  lineBreaks(count: number): void {
+    this.breaks = Math.max(this.breaks, count);
+    this.space = false;
+  }
+
+  preserved(text: string): void {
+    this.flush();
+    this.text += text;
+    this.isLineStart = text.endsWith("\n");
+  }
+
+  collapsed(text: string): void {
+    const words = text.replaceAll(/[\t\n\f\r ]+/g, " ").split(" ");
+    for (const [index, word] of words.entries()) {
+      if (index > 0) this.space = true;
+      if (word === "") continue;
+      this.flush();
+      this.text += word;
+      this.isLineStart = false;
+    }
+  }
+
+  invisible(text: string): void {
+    if (text.trim() === "") return;
+    this.flush();
+    this.isLineStart = false;
+  }
+
+  endLine(text: string): void {
+    this.space = false;
+    this.preserved(text);
+  }
+}
+
+function collectTextNode(
+  node: SNText,
+  out: TextBuilder,
+  parent: SNElement,
+): void {
+  if (computedOf(parent, "visibility") !== "visible") {
+    out.invisible(node.data);
+    return;
+  }
+  const whitespace = computedOf(parent, "white-space");
+  if (whitespace === "pre-line")
+    for (const [index, line] of node.data.split("\n").entries()) {
+      if (index > 0) out.endLine("\n");
+      out.collapsed(line);
+    }
+  else if (whitespace === "break-spaces" || whitespace.startsWith("pre"))
+    out.preserved(node.data);
+  else out.collapsed(node.data);
+}
+
+function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
+  if (node instanceof SNText) {
+    collectTextNode(node, out, parent);
+    return;
+  }
+  if (!(node instanceof SNElement)) return;
+  const display = computedOf(node, "display");
+  if (display === "none") return;
+  if (node.tag === "br") {
+    if (computedOf(node, "visibility") === "visible") out.endLine("\n");
+    return;
+  }
+  const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
+  out.lineBreaks(breaks);
+  for (const child of node.nodes()) collectText(child, out, node);
+  if (display === "table-cell" && node.nextElementSibling != null)
+    out.endLine("\t");
+  out.lineBreaks(breaks);
+}
+
+function isRendered(element: SNElement): boolean {
+  if (!element.isConnected) return false;
+  bridge.flush();
+  for (
+    let current: SNElement | null = element;
+    current != null;
+    current = current.parentElement
+  )
+    if (computedOf(current, "display") === "none") return false;
+  return true;
+}
+
+function renderedText(element: SNElement): string {
+  if (!isRendered(element)) return textOf(element);
+  const out = new TextBuilder();
+  for (const child of element.nodes()) collectText(child, out, element);
+  return out.text;
 }
 
 function* descendants(root: SNParent): Generator<SNElement> {
@@ -2221,6 +2379,8 @@ function detailsOf(summary: SNElement): SNElement | null {
 
 type FireInit = EventInit & {
   key?: string;
+  shiftKey?: boolean;
+  keyCode?: number;
   data?: string | null;
   inputType?: string;
   relatedTarget?: SNElement | null;
@@ -2258,7 +2418,10 @@ function createEvent(type: string, init: FireInit): Event {
       return new FocusEvent(type, init);
     }
     case "key": {
-      return new KeyboardEvent(type, { ...init, code: init.key ?? "" });
+      return new KeyboardEvent(type, {
+        ...init,
+        code: init.key === "Unidentified" ? "" : (init.key ?? ""),
+      });
     }
     case "input": {
       return new InputEvent(type, init);
@@ -2295,7 +2458,11 @@ function commitChange(element: SNElement): void {
   fire(element, "change", { bubbles: true });
 }
 
-function focusElement(next: SNElement | null, isFromHost: boolean): void {
+function focusElement(
+  next: SNElement | null,
+  isFromHost: boolean,
+  isKeyboard = false,
+): void {
   if (next != null && !isFocusable(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
@@ -2315,7 +2482,7 @@ function focusElement(next: SNElement | null, isFromHost: boolean): void {
   bridge.emit(
     OP.setState,
     next.nodeId,
-    FOCUS | (next.isTextControl ? FOCUS_VISIBLE : 0),
+    FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
   fire(next, "focus", { relatedTarget: previous });
@@ -2595,7 +2762,7 @@ export function activate(
         cancelable: true,
         buttons: 1,
       });
-  if (mousedown?.defaultPrevented !== true) moveFocus(target);
+  if (mousedown != null && !mousedown.defaultPrevented) moveFocus(target);
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
   return click(target, true, at);
@@ -2631,6 +2798,13 @@ function implicitSubmit(input: SNElement): void {
 export function hostInput(id: number, value: string): void {
   const element = bridge.element(id);
   if (element == null) return;
+  const key = {
+    bubbles: true,
+    cancelable: true,
+    key: "Unidentified",
+    keyCode: 229,
+  };
+  fire(element, "keydown", key);
   element.value = value;
   if (element === focus.element) focus.isEdited = true;
   fire(element, "input", {
@@ -2638,6 +2812,7 @@ export function hostInput(id: number, value: string): void {
     inputType: "insertText",
     data: null,
   });
+  fire(element, "keyup", key);
 }
 
 export function shouldInsertKey(id: number, key: string): boolean {
@@ -2840,7 +3015,46 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       element.scrollIntoView();
       return true;
     },
+    escape: (element) => {
+      const target = focus.element ?? element;
+      const init = { bubbles: true, cancelable: true, key: "Escape" };
+      const down = fire(target, "keydown", init);
+      fire(target, "keyup", init);
+      return down.defaultPrevented;
+    },
   };
+
+export function didTabFocus(isBackward: boolean): boolean {
+  const target = focus.element ?? body;
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey: isBackward,
+  };
+  const down = fire(target, "keydown", init);
+  fire(target, "keyup", init);
+  if (down.defaultPrevented) return true;
+  const order: Array<SNElement> = [];
+  const ids = nativeHost()?.focusOrder?.() ?? [];
+  for (const id of ids) {
+    const element = bridge.element(id);
+    if (element != null) order.push(element);
+  }
+  if (order.length === 0) return false;
+  const index = focus.element == null ? -1 : order.indexOf(focus.element);
+  const step = isBackward ? -1 : 1;
+  const next =
+    index === -1
+      ? order.at(isBackward ? -1 : 0)
+      : order.at((index + step) % order.length);
+  if (next == null) return false;
+  focusElement(next, false, true);
+  const rect = next.getBoundingClientRect();
+  const height = nativeHost()?.viewport?.()[1] ?? 0;
+  if (rect.top < 0 || rect.bottom > height) next.scrollIntoView();
+  return true;
+}
 
 export function didPerformAction(
   id: number,

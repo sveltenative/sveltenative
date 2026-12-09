@@ -16,6 +16,8 @@ type Tree = {
 const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
 const app = `${root}/App.svelte`;
 const source = readFileSync(app, "utf8");
+const label = `${root}/label.ts`;
+const labelSource = readFileSync(label, "utf8");
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
   if (isMatch(tree)) return tree;
@@ -76,6 +78,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   writeFileSync(app, source);
+  writeFileSync(label, labelSource);
   device.close();
   second.close();
   controller.close();
@@ -132,6 +135,15 @@ it("hot-swaps an edited component on every device", async () => {
   };
   expect(perf.flushes).toBeGreaterThan(0);
   expect(perf.core?.restyled).toBeTypeOf("number");
+});
+
+it("re-evaluates the accepting module when a dependency changes", async () => {
+  expect(await text(".label")).toBe("Label");
+  for (const next of ["Edited", "Edited again"]) {
+    writeFileSync(label, `export const LABEL = ${JSON.stringify(next)};\n`);
+    await until(async () => (await text(".label")) === next);
+    await until(async () => (await text(".label", "second")) === next);
+  }
 });
 
 it("navigates through location with the goto, back, and url ops", async () => {

@@ -22,7 +22,12 @@ import coil3.toBitmap
 import java.net.URI
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal class Images(private val context: Context, private val baseURL: String, private val host: () -> NativeHost) {
+internal class Images(
+  private val context: Context,
+  private val baseURL: String,
+  private val local: (String) -> String,
+  private val host: () -> NativeHost,
+) {
   private val loader = Clients.images(context)
   private val probes = HashMap<Int, Disposable>()
   private val waiting = LinkedHashMap<Int, String>()
@@ -72,7 +77,7 @@ internal class Images(private val context: Context, private val baseURL: String,
   private fun probe(id: Int, source: String) {
     val request =
       ImageRequest.Builder(context)
-        .data(resolve(source))
+        .data(local(resolve(source)))
         .memoryCachePolicy(CachePolicy.DISABLED)
         .apply { extras[PROBE] = true }
         .listener(
@@ -95,7 +100,7 @@ internal class Images(private val context: Context, private val baseURL: String,
   fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Disposable =
     loader.enqueue(
       ImageRequest.Builder(context)
-        .data(url)
+        .data(local(url))
         .size(width, height)
         .precision(Precision.INEXACT)
         .allowHardware(false)

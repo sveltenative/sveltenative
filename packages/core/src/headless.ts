@@ -9,6 +9,7 @@ import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
+import { keyboardChanged } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
@@ -19,6 +20,7 @@ import renderer, {
   clear,
   connect,
   didPerformAction,
+  didTabFocus,
   elementById,
   emulateTyping,
   flush,
@@ -75,6 +77,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  scrollSize: (id: number) => Array<number> | null;
   pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
@@ -177,6 +180,7 @@ export class Headless {
     const host: Host = {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
+      scrollSize: (id) => this.core.scrollSize(id),
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
@@ -187,6 +191,7 @@ export class Headless {
         void this.loadFont(index);
       },
       viewport: () => [this.viewport.width, this.viewport.height],
+      focusOrder: () => this.core.a11yFocusOrder(),
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
@@ -381,6 +386,11 @@ export class Headless {
     return isDefault;
   }
 
+  keyboard(inset: number): void {
+    keyboardChanged(inset);
+    this.settle();
+  }
+
   blur(): void {
     hostFocused(-1);
     this.settle();
@@ -476,13 +486,24 @@ export class Headless {
     return out;
   }
 
-  act(target: SNElement | number, action: AXAction, value?: string): boolean {
+  act(
+    target: SNElement | number,
+    action: AXAction | "escape",
+    value?: string,
+  ): boolean {
     this.settle();
     const isDone = didPerformAction(
       typeof target === "number" ? target : target.nodeId,
       action,
       value,
     );
+    this.settle();
+    return isDone;
+  }
+
+  tab(isBackward = false): boolean {
+    this.settle();
+    const isDone = didTabFocus(isBackward);
     this.settle();
     return isDone;
   }

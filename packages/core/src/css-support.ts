@@ -4,7 +4,15 @@ import { parse } from "svelte/compiler";
 
 type Unsupported = { declaration: string; start: number };
 
-const DESCRIPTORS = new Set(["font-face", "property", "counter-style", "page"]);
+export const UNSUPPORTED_CSS =
+  "{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.";
+
+export const DESCRIPTORS = new Set([
+  "font-face",
+  "property",
+  "counter-style",
+  "page",
+]);
 
 const native = createRequire(import.meta.url)(
   "../../../crates/node/sveltenative.node",
