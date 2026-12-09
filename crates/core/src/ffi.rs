@@ -144,6 +144,36 @@ pub struct SnNode {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFontSource {
+    pub url: SnStr,
+    pub format: SnStr,
+    pub local: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFontFace {
+    pub family: SnStr,
+    pub sources: *const SnFontSource,
+    pub source_count: usize,
+    pub weight: [f32; 2],
+    pub style: u8,
+    pub oblique: [f32; 2],
+    pub stretch: [f32; 2],
+    pub ranges: *const u32,
+    pub range_count: usize,
+    pub display: u8,
+}
+
+#[repr(C)]
+pub struct SnFontFaces {
+    pub faces: *const SnFontFace,
+    pub count: usize,
+    pub generation: u32,
+}
+
+#[repr(C)]
 pub struct SnChanges {
     pub nodes: *const SnNode,
     pub count: usize,
@@ -310,6 +340,9 @@ pub struct SnCore {
     ids: Vec<u32>,
     removed: Vec<u32>,
     seen: HashMap<u32, (u64, u32)>,
+    faces: Vec<SnFontFace>,
+    font_sources: Vec<SnFontSource>,
+    font_ranges: Vec<u32>,
 }
 
 #[repr(C)]
@@ -442,6 +475,9 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         ids: Vec::new(),
         removed: Vec::new(),
         seen: HashMap::new(),
+        faces: Vec::new(),
+        font_sources: Vec::new(),
+        font_ranges: Vec::new(),
     }))
 }
 
@@ -653,4 +689,51 @@ pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnS
 pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, y: f32) {
     let core = unsafe { &mut *core };
     core.core.set_scroll(id, x, y);
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Each face's
+/// `ranges` holds `range_count` pairs of inclusive code point bounds; URLs are as written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
+    let SnCore {
+        core,
+        faces,
+        font_sources,
+        font_ranges,
+        ..
+    } = unsafe { &mut *core };
+    faces.clear();
+    font_sources.clear();
+    font_ranges.clear();
+    for face in core.font_faces() {
+        font_sources.extend(face.sources.iter().map(|source| SnFontSource {
+            url: SnStr::of(&source.url),
+            format: SnStr::of(&source.format),
+            local: source.local,
+        }));
+        font_ranges.extend(face.ranges.iter().flatten());
+    }
+    let (mut source_at, mut range_at) = (0, 0);
+    for face in core.font_faces() {
+        faces.push(SnFontFace {
+            family: SnStr::of(&face.family),
+            sources: font_sources[source_at..].as_ptr(),
+            source_count: face.sources.len(),
+            weight: face.weight,
+            style: face.style,
+            oblique: face.oblique,
+            stretch: face.stretch,
+            ranges: font_ranges[range_at..].as_ptr(),
+            range_count: face.ranges.len(),
+            display: face.display,
+        });
+        source_at += face.sources.len();
+        range_at += face.ranges.len() * 2;
+    }
+    SnFontFaces {
+        faces: faces.as_ptr(),
+        count: faces.len(),
+        generation: core.font_generation(),
+    }
 }

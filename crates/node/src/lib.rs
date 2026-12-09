@@ -15,6 +15,25 @@ pub struct RenderNode {
 }
 
 #[napi(object)]
+pub struct FontSource {
+    pub url: String,
+    pub local: bool,
+    pub format: String,
+}
+
+#[napi(object)]
+pub struct FontFace {
+    pub family: String,
+    pub sources: Vec<FontSource>,
+    pub weight: Vec<f64>,
+    pub style: String,
+    pub oblique: Vec<f64>,
+    pub stretch: Vec<f64>,
+    pub ranges: Vec<Vec<u32>>,
+    pub display: String,
+}
+
+#[napi(object)]
 pub struct Viewport {
     pub width: f64,
     pub height: f64,
@@ -78,6 +97,34 @@ impl Core {
     #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
         self.inner.css_value(id, &property)
+    }
+
+    #[napi]
+    pub fn font_faces(&self) -> Vec<FontFace> {
+        let pair = |values: [f32; 2]| values.map(f64::from).to_vec();
+        self.inner
+            .font_faces()
+            .map(|face| FontFace {
+                family: face.family.clone(),
+                sources: face
+                    .sources
+                    .iter()
+                    .map(|source| FontSource {
+                        url: source.url.clone(),
+                        local: source.local,
+                        format: source.format.clone(),
+                    })
+                    .collect(),
+                weight: pair(face.weight),
+                style: ["normal", "italic", "oblique"][usize::from(face.style.min(2))].to_owned(),
+                oblique: pair(face.oblique),
+                stretch: pair(face.stretch),
+                ranges: face.ranges.iter().map(|range| range.to_vec()).collect(),
+                display: ["auto", "block", "swap", "fallback", "optional"]
+                    [usize::from(face.display.min(4))]
+                .to_owned(),
+            })
+            .collect()
     }
 
     #[napi]

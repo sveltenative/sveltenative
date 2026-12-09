@@ -1858,6 +1858,7 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
+    font_generation: u32,
 }
 
 const UA: &str = include_str!("ua.css");
@@ -1934,6 +1935,7 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::new(),
             active: Vec::new(),
+            font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
         styler.measure_dependencies();
@@ -1962,16 +1964,43 @@ impl Styler {
     }
 
     pub fn add_sheet(&mut self, id: u32, css: &str) {
-        self.entries
-            .retain(|entry| entry.id != id || entry.origin == Origin::Agent);
+        self.remove_entry(id);
         self.insert(id, css, Origin::Author);
+        if self
+            .entries
+            .last()
+            .is_some_and(|entry| !entry.sheet.font_faces.is_empty())
+        {
+            self.font_generation += 1;
+        }
         self.measure_dependencies();
     }
 
     pub fn remove_sheet(&mut self, id: u32) {
+        self.remove_entry(id);
+        self.measure_dependencies();
+    }
+
+    fn remove_entry(&mut self, id: u32) {
+        let before = self.entries.len();
+        let had_fonts = self.entries.iter().any(|entry| {
+            entry.id == id && entry.origin == Origin::Author && !entry.sheet.font_faces.is_empty()
+        });
         self.entries
             .retain(|entry| entry.id != id || entry.origin == Origin::Agent);
-        self.measure_dependencies();
+        if had_fonts && self.entries.len() != before {
+            self.font_generation += 1;
+        }
+    }
+
+    pub fn font_faces(&self) -> impl Iterator<Item = &crate::font::FontFace> {
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.sheet.font_faces.iter())
+    }
+
+    pub fn font_generation(&self) -> u32 {
+        self.font_generation
     }
 
     fn measure_dependencies(&mut self) {

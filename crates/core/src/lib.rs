@@ -1,6 +1,7 @@
 pub mod container;
 pub mod css;
 pub mod ffi;
+pub mod font;
 pub mod grid;
 pub mod layout;
 pub mod select;
@@ -714,6 +715,14 @@ impl Core {
 
     pub fn control(&self, id: NodeId) -> Option<layout::Control> {
         layout::Control::of(&self.tree, id)
+    }
+
+    pub fn font_faces(&self) -> impl Iterator<Item = &font::FontFace> {
+        self.styler.font_faces()
+    }
+
+    pub fn font_generation(&self) -> u32 {
+        self.styler.font_generation()
     }
 
     pub fn query(&self, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {

@@ -6,6 +6,7 @@ use cssparser::{
 use selectors::parser::{ParseRelative, Selector, SelectorList};
 
 use crate::container::{self, ContainerQuery};
+use crate::font::{self, FontFace};
 use crate::select::{Impl, SelectorParser};
 
 #[derive(Debug, Clone)]
@@ -35,6 +36,7 @@ pub struct Sheet {
     pub rules: Vec<Rule>,
     pub layers: Vec<Vec<String>>,
     pub properties: Vec<(String, Registration)>,
+    pub font_faces: Vec<FontFace>,
 }
 
 pub type Supports<'a> = &'a dyn Fn(&str, &str) -> bool;
@@ -118,6 +120,7 @@ enum Prelude {
     Supports(bool),
     Layer(Vec<Vec<String>>),
     Property(String),
+    FontFace,
     Skip,
 }
 
@@ -250,6 +253,7 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 Prelude::Layer(names)
             }
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
+            "font-face" => Prelude::FontFace,
             _ => {
                 while input.next().is_ok() {}
                 Prelude::Skip
@@ -313,6 +317,11 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                     }
                 }
                 self.sheet.properties.push((name, registration));
+            }
+            Prelude::FontFace => {
+                if let Some(face) = font::parse(&parse_declarations(input)) {
+                    self.sheet.font_faces.push(face);
+                }
             }
             Prelude::Supports(false) | Prelude::Skip => {}
         }

@@ -102,6 +102,31 @@ typedef struct {
   bool valid;
 } SnIds;
 
+typedef struct {
+  SnStr url;
+  SnStr format;
+  bool local;
+} SnFontSource;
+
+typedef struct {
+  SnStr family;
+  const SnFontSource *sources;
+  size_t source_count;
+  float weight[2];
+  uint8_t style;
+  float oblique[2];
+  float stretch[2];
+  const uint32_t *ranges;
+  size_t range_count;
+  uint8_t display;
+} SnFontFace;
+
+typedef struct {
+  const SnFontFace *faces;
+  size_t count;
+  uint32_t generation;
+} SnFontFaces;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -133,6 +158,8 @@ SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
+
+SnFontFaces sn_core_font_faces(SnCore *core);
 
 #ifdef __cplusplus
 }  // extern "C"
