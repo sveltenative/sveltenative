@@ -14,7 +14,7 @@
     disabled = false,
     child,
     children,
-    closeOnSelect,
+    closeOnSelect: _closeOnSelect,
     ...rest
   }: {
     kind?: "item" | "checkbox" | "radio" | "sub-trigger" | undefined;
@@ -59,12 +59,12 @@
   $effect(() =>
     menu.register(id, (event) => {
       onSelect?.(event);
-      if (event.defaultPrevented || closeOnSelect === false) return;
+      if (event.defaultPrevented) return;
       if (kind === "radio" && value != null) radios?.choose(value);
       if (kind !== "checkbox") return;
       if (boxes != null && value != null) boxes.choose(value);
       else {
-        checked = !checked;
+        checked = indeterminate || !checked;
         indeterminate = false;
         onCheckedChange?.(checked);
       }

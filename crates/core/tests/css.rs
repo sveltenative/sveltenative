@@ -617,7 +617,7 @@ fn selector_lists_keep_rules_with_pseudos_chromium_accepts() {
          a:any-link { color: blue; }
          input:read-write { margin-right: 5px; }
          input:read-only { margin-right: 6px; }
-         input:required:valid { margin-left: 3px; }
+         input:required:not(:valid):not(:user-invalid) { margin-left: 3px; }
          details:open, :visited, :target { color: green; }",
     );
     let box_ = b.element(BODY, "div", &[("class", "box")]);

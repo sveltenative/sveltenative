@@ -75,6 +75,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - there's no `Intl.DurationFormat`
 - `MutationObserver` never reports a mutation, `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
 - `FormData` built from a form leaves out file inputs, and request bodies don't stream
+- `reportValidity()` and a submit blocked by an invalid field focus the first invalid field and fire `invalid`, but no message bubble appears (show `validationMessage` in your own markup)
+- date and time inputs ignore `min`, `max`, and `step` when they validate
 - `sessionStorage` lives in memory, which means a full-page navigation clears it
 - there's no `WebSocket`, `EventSource`, `XMLHttpRequest`, Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
 - on Android, a scroll container with `pointer-events: none` still scrolls when you drag it
@@ -93,6 +95,7 @@ The [SvelteKit on native](sveltekit-on-native) guide covers the release model, w
 - at the largest text size, an open dialog lays out wider than the screen on both platforms
 - a native sheet with no snap points can open taller than its content, which leaves a blank band below it (give the drawer `snapPoints`, as the [dialogs and sheets](dialogs-and-sheets) guide shows)
 - on Android, a sheet's grabber and theme are fixed when it opens
+- native menus close after every selection, even when an item sets `closeOnSelect={false}` (checkbox and radio items still toggle)
 - native menus drop the icons inside menu items (see [menus](menus))
 
 ## Accessibility

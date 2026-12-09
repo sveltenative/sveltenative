@@ -597,6 +597,263 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  constraintValidation() {
+    const flags = [
+      "valueMissing",
+      "typeMismatch",
+      "patternMismatch",
+      "tooLong",
+      "tooShort",
+      "rangeUnderflow",
+      "rangeOverflow",
+      "stepMismatch",
+      "badInput",
+      "customError",
+    ] as const;
+    const selectors = [
+      ":valid",
+      ":invalid",
+      ":required",
+      ":optional",
+      ":in-range",
+      ":out-of-range",
+      ":user-valid",
+      ":user-invalid",
+    ];
+    const cases = [
+      "<input required>",
+      "<input type=checkbox required>",
+      "<input type=radio name=r required>",
+      "<input type=radio required>",
+      '<select required><option value="">Pick</option><option>A</option></select>',
+      '<select required><option value="x">Pick</option></select>',
+      '<select required><option>A</option><option value="" selected>B</option></select>',
+      "<input type=file required>",
+      "<textarea required></textarea>",
+      "<textarea required readonly></textarea>",
+      '<input type=email value="abc">',
+      '<input type=email value="abc@">',
+      '<input type=email value="@abc">',
+      '<input type=email value="a b@c">',
+      '<input type=email value="a@b c">',
+      '<input type=email value="a@b..c">',
+      '<input type=email value="a@.b">',
+      '<input type=email value="a@b.">',
+      '<input type=email value="a@-b.c">',
+      '<input type=email value="  a@b.c ">',
+      '<input type=email multiple value="a@b.c, x">',
+      '<input type=email multiple value=" a@b.c , d@e.f ">',
+      '<input type=url value="example.com">',
+      '<input type=url value=" https://x.y ">',
+      '<input type=number value="abc">',
+      "<input type=number min=5 value=3>",
+      "<input type=number max=5 value=7.5>",
+      "<input type=number step=2 value=3>",
+      "<input type=number min=1 step=2 value=4 max=10>",
+      "<input type=number min=0 max=10 step=3 value=10>",
+      "<input type=number min=0 step=0.1 value=0.25>",
+      "<input type=number min=0 step=0.01 value=1.005>",
+      "<input type=number step=any value=3.3333>",
+      "<input type=number max=1 min=5 value=3>",
+      "<input type=number min=abc value=-3>",
+      '<input type=number value="1e3" max=10>',
+      "<input type=number min=1 disabled value=0>",
+      "<input type=number max=4 value=9 readonly>",
+      "<input type=range>",
+      '<input type=date min="2020-01-01">',
+      '<input pattern="[a-z]+" value="ABC">',
+      '<input pattern="[a-z]+" title="Lowercase" value="abc">',
+      '<input pattern="[a-z]+" value="">',
+      '<input pattern="[" value="x">',
+      '<input maxlength=2 value="abcd">',
+      '<input minlength=5 value="ab">',
+      "<input required disabled>",
+      "<input required readonly>",
+      "<input type=checkbox required readonly>",
+      "<input type=checkbox required disabled>",
+      "<select required disabled><option></option></select>",
+      "<input type=range min=0 max=10 value=50>",
+      "<input type=range min=1 max=10 step=4 value=8>",
+      "<input type=range min=5 max=1>",
+      "<input type=range min=0 max=10 value=x>",
+      "<input type=hidden required>",
+      "<input type=range required>",
+      "<input type=submit>",
+      "<input type=button required>",
+      "<input type=image>",
+      "<input type=reset>",
+      "<button>Go</button>",
+      "<button type=button>Go</button>",
+      "<output></output>",
+      "<fieldset><input required></fieldset>",
+      "<fieldset disabled><legend><input required></legend><input required></fieldset>",
+      "<datalist><input required></datalist>",
+      "<form><input required></form>",
+      "<form><select><option>A</option></select></form>",
+    ];
+    const controls = new Set([
+      "INPUT",
+      "SELECT",
+      "TEXTAREA",
+      "BUTTON",
+      "OUTPUT",
+      "FIELDSET",
+    ]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const out: Array<unknown> = cases.map((markup) => {
+      host.innerHTML = markup;
+      return [...host.querySelectorAll("*")].map((element) => {
+        const control = element as HTMLInputElement;
+        const isControl = controls.has(control.tagName);
+        const { validity } = control;
+        return [
+          control.tagName,
+          isControl && control.tagName !== "FIELDSET" ? control.value : null,
+          isControl
+            ? [validity.valid, ...flags.filter((flag) => validity[flag])]
+            : null,
+          isControl ? control.validationMessage : null,
+          isControl ? control.willValidate : null,
+          selectors.filter((selector) => control.matches(selector)),
+        ];
+      });
+    });
+    const input = document.createElement("input");
+    input.required = true;
+    host.replaceChildren(input);
+    const state = input.validity;
+    input.setCustomValidity("Nope");
+    out.push([
+      state.valid,
+      state.customError,
+      state.valueMissing,
+      input.validationMessage,
+      input.matches(":invalid"),
+    ]);
+    input.value = "x";
+    input.setCustomValidity("");
+    out.push([state.valid, input.validationMessage, input.matches(":valid")]);
+    input.disabled = true;
+    input.setCustomValidity("Off");
+    out.push([state.valid, state.customError, input.validationMessage]);
+    host.remove();
+    return out;
+  },
+
+  validationEvents() {
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.innerHTML =
+      "<form><input name=a required><input name=b type=email value=x><input type=radio name=r required><input type=radio name=r><button>Go</button></form>";
+    const form = host.querySelector("form")!;
+    const [a, b, first, second, button] = [
+      ...form.querySelectorAll("input, button"),
+    ] as [
+      HTMLInputElement,
+      HTMLInputElement,
+      HTMLInputElement,
+      HTMLInputElement,
+      HTMLButtonElement,
+    ];
+    const log: Array<unknown> = [];
+    for (const target of [form, a, b, first, second])
+      target.addEventListener("invalid", (event) => {
+        log.push([
+          (event.target as HTMLInputElement).name,
+          event.bubbles,
+          event.cancelable,
+          event.isTrusted,
+        ]);
+      });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      log.push("submit");
+    });
+    const states = (): Array<Array<string>> =>
+      [form, a, b, first, second].map((element) =>
+        [":valid", ":invalid", ":user-valid", ":user-invalid"].filter(
+          (selector) => element.matches(selector),
+        ),
+      );
+    const out: Array<unknown> = [
+      form.checkValidity(),
+      a.checkValidity(),
+      second.validity.valueMissing,
+      log.splice(0),
+      states(),
+    ];
+    form.requestSubmit();
+    out.push(log.splice(0), states(), document.activeElement === a);
+    a.blur();
+    button.click();
+    out.push(log.splice(0), document.activeElement === a);
+    form.noValidate = true;
+    form.requestSubmit();
+    out.push(log.splice(0));
+    form.noValidate = false;
+    button.formNoValidate = true;
+    button.click();
+    out.push(log.splice(0));
+    button.formNoValidate = false;
+    a.addEventListener("invalid", (event) => event.preventDefault(), {
+      once: true,
+    });
+    a.blur();
+    out.push(
+      form.reportValidity(),
+      document.activeElement === b,
+      log.splice(0),
+    );
+    a.value = "x";
+    b.value = "b@c.d";
+    second.checked = true;
+    out.push(form.reportValidity(), states(), log.splice(0));
+    form.requestSubmit();
+    out.push(log.splice(0), states());
+    form.reset();
+    out.push(states());
+    b.blur();
+    host.remove();
+    return out;
+  },
+
+  validityStyles() {
+    const style = document.createElement("style");
+    style.textContent =
+      ".vs:valid { color: rgb(0, 128, 0); } .vs:invalid { color: rgb(255, 0, 0); } .vs:user-invalid { outline-width: 3px; } .vs:out-of-range { opacity: 0.5; } form:invalid .vs-button { color: rgb(1, 2, 3); } .vs:required + span { color: rgb(4, 5, 6); }";
+    document.head.append(style);
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input class="vs" required><span></span><input class="vs" type="number" min="1" value="0"><button class="vs-button">Go</button>';
+    document.body.append(form);
+    const [text, label, number, button] = [...form.children] as [
+      HTMLInputElement,
+      HTMLElement,
+      HTMLInputElement,
+      HTMLElement,
+    ];
+    form.addEventListener("submit", (event) => event.preventDefault());
+    const read = (): Array<unknown> =>
+      [text, label, number, button].map((element) => {
+        const computed = getComputedStyle(element);
+        return [computed.color, computed.outlineWidth, computed.opacity];
+      });
+    const out = [read()];
+    text.value = "filled";
+    number.value = "2";
+    out.push(read());
+    text.value = "";
+    form.requestSubmit();
+    out.push(read());
+    text.required = false;
+    number.min = "5";
+    out.push(read());
+    form.remove();
+    style.remove();
+    return out;
+  },
+
   cloneNode() {
     const form = document.createElement("form");
     form.setAttribute("method", "POST");

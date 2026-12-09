@@ -1,8 +1,52 @@
 import type { ConfigPluginContext, Plugin } from "vite";
 import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { sveltekitNative, templateOf } from "#kit/vite";
-import { lowerUnicodeSets, scoped } from "#vite";
+import { templateOf } from "#kit/vite";
+import { lowerUnicodeSets, scoped, sveltenative } from "#vite";
+
+it.each([
+  [
+    "inline options",
+    "fixtures/inline",
+    {
+      preprocess: {
+        markup: ({ content }: { content: string }) => ({
+          code: content.replaceAll("%greeting%", "preprocessed"),
+        }),
+      },
+      compilerOptions: { discloseVersion: false },
+    },
+  ],
+  ["svelte.config.js", "fixtures/configured", undefined],
+])(
+  "compiles web and native components with the preprocessors and compiler options of %s",
+  async (_, root, options) => {
+    const server = await createServer({
+      root: fileURLToPath(new URL(root, import.meta.url)),
+      configFile: false,
+      logLevel: "silent",
+      plugins: [sveltenative({ svelte: options })],
+      server: { middlewareMode: true, hmr: false, ws: false },
+    });
+    try {
+      const compile = async (environment: string): Promise<string> => {
+        const result =
+          await server.environments[environment]?.transformRequest(
+            "/src/App.svelte",
+          );
+        return result?.code ?? "";
+      };
+      for (const code of [await compile("client"), await compile("native")]) {
+        expect(code).toContain("preprocessed");
+        expect(code).not.toContain("%greeting%");
+        expect(code).not.toContain("disclose-version");
+      }
+    } finally {
+      await server.close();
+    }
+  },
+);
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
   const seen: Array<string> = [];
@@ -46,11 +90,22 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
   expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
 });
 
+it("rejects Svelte options and an entry beside kit", () => {
+  for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
+    expect(async () =>
+      sveltenative({ kit: {}, ...options } as Parameters<
+        typeof sveltenative
+      >[0]),
+    ).toThrow(
+      "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
+    );
+});
+
 it("keeps the Kit entry rewrites out of the web client environment", async () => {
   const cwd = process.cwd();
   process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
   try {
-    const plugins = await sveltekitNative();
+    const plugins = await sveltenative({ kit: {} });
     const entry = plugins.find(
       (plugin) => plugin.name === "sveltenative:kit-entry",
     );

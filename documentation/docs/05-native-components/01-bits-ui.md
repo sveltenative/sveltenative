@@ -52,7 +52,7 @@ export default defineConfig({ plugins: sveltenative({ ui: false }) });
 import { Dialog, Drawer } from "@sveltenative/ui";
 ```
 
-For a SvelteKit app, `ui` goes in the second argument of [`sveltekitNative`](sveltekit-on-native).
+In a SvelteKit app, `ui` goes beside [`kit`](sveltekit-on-native) in the same call.
 
 ## What's native
 

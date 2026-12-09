@@ -64,21 +64,19 @@ A SvelteKit release app sets `origin` to its deployed server:
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltekitNative } from "@sveltenative/core/kit";
+import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltekitNative(
-      { adapter: adapter() },
-      {
-        app: {
-          name: "Todos",
-          id: "com.example.todos",
-          origin: "https://todos.example.com",
-        },
+    sveltenative({
+      kit: { adapter: adapter() },
+      app: {
+        name: "Todos",
+        id: "com.example.todos",
+        origin: "https://todos.example.com",
       },
-    ),
+    }),
   ],
 });
 ```

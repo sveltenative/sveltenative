@@ -22,11 +22,11 @@ These are not supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:host`, `:host()`, `:hover`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:valid`, `:where()`
+`:active`, `:any-link`, `:checked`, `:defined`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:host`, `:host()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes parse, but never match:
 
-`:autofill`, `:default`, `:fullscreen`, `:in-range`, `:indeterminate`, `:invalid`, `:local-link`, `:modal`, `:out-of-range`, `:paused`, `:picture-in-picture`, `:playing`, `:popover-open`, `:target`, `:target-within`, `:user-invalid`, `:user-valid`, `:visited`
+`:autofill`, `:default`, `:fullscreen`, `:indeterminate`, `:local-link`, `:modal`, `:paused`, `:picture-in-picture`, `:playing`, `:popover-open`, `:target`, `:target-within`, `:visited`
 
 These pseudo-classes are not supported:
 

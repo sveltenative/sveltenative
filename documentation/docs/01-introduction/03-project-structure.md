@@ -54,7 +54,7 @@ export default defineConfig({
 });
 ```
 
-A SvelteKit app uses `sveltekitNative` from `@sveltenative/core/kit` in place of SvelteKit's `sveltekit` plugin, which takes the same SvelteKit config as its first argument.
+In a SvelteKit app, `sveltenative` replaces SvelteKit's `sveltekit` plugin, and its `kit` option takes the same SvelteKit config.
 
 The `app` option describes the release app:
 

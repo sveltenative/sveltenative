@@ -13,6 +13,7 @@ import {
   SNNode,
   SNText,
 } from "#renderer";
+import { ValidityState } from "#validity";
 import {
   CustomEvent,
   dispatch,
@@ -689,6 +690,7 @@ export function installWindow(): void {
     FocusEvent,
     InputEvent,
     SubmitEvent,
+    ValidityState,
     PopStateEvent,
     HashChangeEvent,
     PageTransitionEvent,

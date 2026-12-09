@@ -73,6 +73,6 @@ A form submits the way it does in a browser: a tap on a submit button, `requestS
 
 There are a few limits:
 
-- constraint validation isn't implemented, which means `required`, `pattern`, and the like don't stop a submit (`checkValidity()` always returns `true`). Validate in the action and return a `fail`
+- `required`, `pattern`, and the other constraints stop a submit and focus the first invalid field, the way a browser does, but no message bubble appears (show `validationMessage` yourself, and still validate in the action and return a `fail`)
 - `FormData` leaves out file inputs
 - forms with `method="GET"` haven't been tested with SvelteKit's router on a device yet

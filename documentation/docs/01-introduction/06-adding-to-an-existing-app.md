@@ -51,26 +51,24 @@ Keep `viewport-fit=cover` in the viewport meta tag of `index.html`, so that [saf
 
 ## A SvelteKit app
 
-Svelte Native works with SvelteKit 3 as well. Replace the `sveltekit` plugin with `sveltekitNative`, which takes the same config as its first argument and Svelte Native's options as its second:
+Svelte Native works with SvelteKit 3 too. Replace the `sveltekit` plugin with `sveltenative`, and pass your SvelteKit config to its `kit` option:
 
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltekitNative } from "@sveltenative/core/kit";
+import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltekitNative(
-      { adapter: adapter() },
-      {
-        app: {
-          name: "Notes",
-          id: "com.example.notes",
-          origin: "https://notes.example.com",
-        },
+    sveltenative({
+      kit: { adapter: adapter() },
+      app: {
+        name: "Notes",
+        id: "com.example.notes",
+        origin: "https://notes.example.com",
       },
-    ),
+    }),
   ],
 });
 ```
@@ -107,6 +105,10 @@ Existing apps usually need changes in these places:
 - Bits UI components, which draw with native controls once you add `@sveltenative/ui` (see [Bits UI on native](bits-ui))
 
 > [!NOTE]
-> On a plain Svelte app, the native build doesn't read `svelte.config.js`, so preprocessors configured there apply only to the web version. TypeScript in `<script lang="ts">` needs no preprocessor, so most apps aren't affected.
+> `sveltenative()` replaces the `svelte()` plugin, so pass the Svelte options you gave `svelte()` (such as `preprocess` and `compilerOptions`) to its `svelte` option instead. They apply to both the web and native builds:
+>
+> ```js
+> sveltenative({ svelte: { compilerOptions: { runes: true } } });
+> ```
 
 [Known differences](known-differences) lists what still behaves differently from a browser.
