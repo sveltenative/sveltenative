@@ -51,11 +51,12 @@ internal class Typesetter(private val density: Float) {
     italic: Boolean,
     letterSpacing: Float,
     lineHeight: Float,
+    wraps: Boolean,
     maxWidth: Float,
     out: FloatArray,
   ) {
     val block =
-      layout(text, paint(family, size, weight, italic, letterSpacing), lineHeight, maxWidth.takeIf { it >= 0 }?.times(density))
+      layout(text, paint(family, size, weight, italic, letterSpacing), lineHeight, maxWidth.takeIf { wraps && it >= 0 }?.times(density))
     out[0] = block.width / density
     out[1] = block.height / density
     out[2] = block.baseline / density

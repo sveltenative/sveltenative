@@ -12,8 +12,6 @@ NS_SWIFT_UI_ACTOR
 
 - (BOOL)evaluate:(NSData *)bytecode sourceURL:(NSString *)sourceURL;
 - (BOOL)dispatch:(uint32_t)target type:(NSString *)type;
-- (nullable NSString *)tagOf:(uint32_t)element;
-- (BOOL)isDisabled:(uint32_t)element;
 
 @end
 

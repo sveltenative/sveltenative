@@ -90,7 +90,6 @@ public final class SvelteNativeView: UIView {
     var live = Set<UInt32>()
     var nextIndex: Dictionary<UInt32, Int> = [:]
     var origins: Dictionary<UInt32, CGPoint> = [:]
-    var sizes: Dictionary<UInt32, CGSize> = [:]
     var buttonOf: Dictionary<UInt32, UInt32> = [:]
     var labels: Dictionary<UInt32, Array<String>> = [:]
 
@@ -112,13 +111,11 @@ public final class SvelteNativeView: UIView {
         x: snap(exact.minX), y: snap(exact.minY),
         width: snap(exact.maxX) - snap(exact.minX), height: snap(exact.maxY) - snap(exact.minY))
       origins[node.id] = snapped.origin
-      sizes[node.id] = node.frame.size
       let frame = snapped.offsetBy(dx: -parentOrigin.x, dy: -parentOrigin.y)
 
-      let inset = node.text.isEmpty ? .zero : contentInset(node, parentWidth: sizes[node.parent]?.width ?? bounds.width)
-      view.update(node, frame: frame, contentInset: inset, text: textEngine)
+      view.update(node, frame: frame, text: textEngine)
 
-      let isButton = engine?.tag(of: node.id) == "button"
+      let isButton = node.tag == "button"
       let button = isButton ? node.id : buttonOf[node.parent]
       if let button { buttonOf[node.id] = button }
       if !node.text.isEmpty, node.visible, let button {
@@ -128,7 +125,7 @@ public final class SvelteNativeView: UIView {
       view.accessibilityLabel = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
       view.accessibilityTraits =
         isButton
-        ? (engine?.isDisabled(node.id) == true ? [.button, .notEnabled] : .button)
+        ? (node.disabled ? [.button, .notEnabled] : .button)
         : node.text.isEmpty ? .none : .staticText
     }
     for (button, parts) in labels {
@@ -141,33 +138,6 @@ public final class SvelteNativeView: UIView {
     CATransaction.commit()
   }
 
-  private func contentInset(_ node: Node, parentWidth: CGFloat) -> UIEdgeInsets {
-    let padding = ["top", "right", "bottom", "left"].map { length(computed(node.id, "padding-\($0)"), basis: parentWidth) }
-    let border = node.borderWidths
-    return UIEdgeInsets(
-      top: padding[0] + border[0], left: padding[3] + border[3],
-      bottom: padding[2] + border[2], right: padding[1] + border[1])
-  }
-
-  private func computed(_ id: UInt32, _ property: String) -> String {
-    var property = property
-    return property.withUTF8 { bytes in
-      String(sn_core_computed(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count)))
-    }
-  }
-
-  private func length(_ value: String, basis: CGFloat) -> CGFloat {
-    var total: CGFloat = 0
-    for token in value.split(whereSeparator: { "() +".contains($0) }) {
-      if token.hasSuffix("px"), let px = Double(token.dropLast(2)) {
-        total += px
-      } else if token.hasSuffix("%"), let percent = Double(token.dropLast()) {
-        total += percent / 100 * basis
-      }
-    }
-    return total
-  }
-
   private func target(of touch: UITouch) -> UInt32 {
     let point = touch.location(in: self)
     return sn_core_hit_test(core, Float(point.x), Float(point.y))
@@ -177,7 +147,6 @@ public final class SvelteNativeView: UIView {
     sn_core_press(core, target)
     render()
     if target != none {
-      log.debug("pressed \(target) background \(self.computed(target, "background-color"), privacy: .public)")
     }
   }
 

@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use crate::Core;
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, TextAlign};
+use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, TextAlign, WhiteSpace};
 use crate::text::{Measured, TextMeasurer};
 use crate::values::Rgba;
 
@@ -63,6 +63,7 @@ pub struct SnFont {
     pub italic: bool,
     pub letter_spacing: f32,
     pub line_height: f32,
+    pub wraps: bool,
 }
 
 #[repr(C)]
@@ -97,6 +98,8 @@ pub struct SnEnv {
 pub struct SnNode {
     pub id: u32,
     pub parent: u32,
+    pub tag: SnStr,
+    pub disabled: bool,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -108,6 +111,7 @@ pub struct SnNode {
     pub border_width: [f32; 4],
     pub border_color: [SnColor; 4],
     pub border_radius: [f32; 4],
+    pub padding: [f32; 4],
     pub text: SnStr,
     pub color: SnColor,
     pub font: SnFont,
@@ -130,6 +134,7 @@ fn font_of(style: &ComputedStyle) -> SnFont {
             LineHeight::Normal => -1.0,
             _ => style.used_line_height(0.0),
         },
+        wraps: !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre),
     }
 }
 
@@ -156,9 +161,10 @@ pub struct SnCore {
     value: String,
 }
 
-fn node_of(node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
+fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
     let frame = node.frame;
     let is_text = node.text.is_some() && node.id != node.style_of;
+    let tag = if is_text { None } else { core.tag(node.id) };
     let border = |side: usize| {
         if is_text
             || matches!(
@@ -181,6 +187,8 @@ fn node_of(node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
     SnNode {
         id: node.id,
         parent: node.parent.unwrap_or(u32::MAX),
+        tag: tag.map_or(SnStr::EMPTY, SnStr::of),
+        disabled: tag.is_some() && core.is_disabled(node.id),
         x: frame.x,
         y: frame.y,
         width: frame.width,
@@ -202,6 +210,7 @@ fn node_of(node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
         } else {
             style.border_radius.map(|radius| radius.resolve(basis))
         },
+        padding: if is_text { [0.0; 4] } else { node.padding },
         text: node.text.as_deref().map_or(SnStr::EMPTY, SnStr::of),
         color: style.color.into(),
         font: font_of(style),
@@ -286,7 +295,7 @@ pub unsafe extern "C" fn sn_core_render(core: *mut SnCore, count: *mut usize) ->
     nodes.clear();
     for node in core.rendered() {
         if let Some(style) = core.style(node.style_of) {
-            nodes.push(node_of(node, style));
+            nodes.push(node_of(core, node, style));
         }
     }
     unsafe { *count = nodes.len() };

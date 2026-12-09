@@ -38,6 +38,8 @@ fn host_drives_the_core_through_the_c_abi() {
         "Tap",
         "button { background: rgb(255 0 0); border-radius: 4px; } button:active { background: rgb(0 255 0); }",
         "background-color",
+        "disabled",
+        "",
     ];
     let words = [
         op::ADD_SHEET,
@@ -91,11 +93,19 @@ fn host_drives_the_core_through_the_c_abi() {
         assert_eq!(button.background.r, 1.0);
         assert_eq!(button.border_radius, [4.0; 4]);
         assert_eq!(button.parent, 1);
+        assert_eq!(
+            std::slice::from_raw_parts(button.tag.ptr, button.tag.len),
+            b"button"
+        );
+        assert!(!button.disabled);
+        assert_eq!(button.padding, [1.0, 6.0, 1.0, 6.0]);
         assert!(calls > 0);
 
         let label = nodes.iter().find(|node| node.text.len > 0).expect("label");
         let text = std::slice::from_raw_parts(label.text.ptr, label.text.len);
         assert_eq!(text, b"Tap");
+        assert_eq!(label.tag.len, 0);
+        assert!(label.font.wraps);
 
         assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 2);
         assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);
@@ -110,6 +120,24 @@ fn host_drives_the_core_through_the_c_abi() {
         let value = sn_core_computed(core, 2, str_of(strings[3]));
         let value = std::slice::from_raw_parts(value.ptr, value.len);
         assert_eq!(value, b"rgb(255, 0, 0)");
+
+        let disable = [op::SET_ATTR, 2, 4, 5];
+        assert!(sn_core_apply(
+            core,
+            disable.as_ptr(),
+            disable.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        ));
+        let mut count = 0;
+        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        assert!(
+            nodes
+                .iter()
+                .find(|node| node.id == 2)
+                .expect("button")
+                .disabled
+        );
         sn_core_free(core);
     }
 }

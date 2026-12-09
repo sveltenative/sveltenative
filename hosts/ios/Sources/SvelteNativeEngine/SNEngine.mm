@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 using namespace facebook;
@@ -26,45 +25,6 @@ class DataBuffer final : public jsi::Buffer {
  private:
   NSData *data_;
 };
-
-enum Op : uint32_t {
-  CreateElement = 1,
-  CreateText,
-  CreateComment,
-  CreateFragment,
-  Insert,
-  Remove,
-  SetText,
-  SetAttribute,
-  RemoveAttribute,
-  SetState,
-  AddSheet,
-  RemoveSheet,
-  Destroy,
-};
-
-size_t arity(uint32_t code) {
-  switch (code) {
-    case CreateComment:
-    case CreateFragment:
-    case Remove:
-    case RemoveSheet:
-    case Destroy:
-      return 1;
-    case CreateElement:
-    case CreateText:
-    case SetText:
-    case RemoveAttribute:
-    case SetState:
-    case AddSheet:
-      return 2;
-    case Insert:
-    case SetAttribute:
-      return 3;
-    default:
-      return 0;
-  }
-}
 
 os_log_t engineLog() {
   static os_log_t log = os_log_create("dev.sveltenative", "js");
@@ -83,8 +43,6 @@ void report(os_log_type_t type, const std::string &message) {
   void (^_onApply)(void);
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::unordered_map<uint32_t, jsi::Function> _timers;
-  std::unordered_map<uint32_t, std::string> _tags;
-  std::unordered_set<uint32_t> _disabled;
   uint32_t _nextTimer;
 }
 
@@ -108,36 +66,6 @@ static bool enter(SNEngine *engine, Body &&body) {
   return ok;
 }
 
-static void track(SNEngine *engine, const uint32_t *words, size_t count, const std::vector<std::string> &strings) {
-  auto string = [&](uint32_t index) -> const std::string * {
-    return index < strings.size() ? &strings[index] : nullptr;
-  };
-  size_t at = 0;
-  while (at < count) {
-    size_t n = arity(words[at]);
-    if (n == 0 || at + n >= count) break;
-    const uint32_t *args = words + at + 1;
-    switch (words[at]) {
-      case CreateElement:
-        if (auto tag = string(args[1])) engine->_tags[args[0]] = *tag;
-        break;
-      case SetAttribute:
-        if (auto name = string(args[1]); name && *name == "disabled") engine->_disabled.insert(args[0]);
-        break;
-      case RemoveAttribute:
-        if (auto name = string(args[1]); name && *name == "disabled") engine->_disabled.erase(args[0]);
-        break;
-      case Destroy:
-        engine->_tags.erase(args[0]);
-        engine->_disabled.erase(args[0]);
-        break;
-      default:
-        break;
-    }
-    at += 1 + n;
-  }
-}
-
 static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsValue, const jsi::Value &stringsValue) {
   jsi::Object words = wordsValue.asObject(rt);
   auto length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
@@ -154,7 +82,6 @@ static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsVal
   slices.reserve(count);
   for (const auto &string : strings) slices.push_back({reinterpret_cast<const uint8_t *>(string.data()), string.size()});
 
-  track(engine, data, length, strings);
   if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size()))
     report(OS_LOG_TYPE_ERROR, "sn_core_apply rejected the op buffer");
   engine->_onApply();
@@ -271,15 +198,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     proceed = result.isBool() && result.getBool();
   });
   return proceed;
-}
-
-- (NSString *)tagOf:(uint32_t)element {
-  auto found = _tags.find(element);
-  return found == _tags.end() ? nil : @(found->second.c_str());
-}
-
-- (BOOL)isDisabled:(uint32_t)element {
-  return _disabled.contains(element);
 }
 
 @end

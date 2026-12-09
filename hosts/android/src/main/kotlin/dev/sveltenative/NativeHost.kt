@@ -38,12 +38,13 @@ internal class NativeHost(private val view: SvelteNativeView) {
     italic: Boolean,
     letterSpacing: Float,
     lineHeight: Float,
+    wraps: Boolean,
     maxWidth: Float,
     out: FloatArray,
-  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, lineHeight, maxWidth, out)
+  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, lineHeight, wraps, maxWidth, out)
 
-  fun render(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>) =
-    view.apply(frame, count, texts, families)
+  fun render(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>, tags: Array<String?>) =
+    view.apply(frame, count, texts, families, tags)
 
   fun scheduleTimer(id: Int, delay: Long) {
     val runnable = Runnable {

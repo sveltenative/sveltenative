@@ -45,7 +45,8 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   private var textAlign = 0
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
-  val isButton get() = flags and BUTTON != 0
+  private var tag: String? = null
+  val isButton get() = tag == "button"
   val isDisabled get() = flags and DISABLED != 0
 
   init {
@@ -54,7 +55,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     clipToPadding = false
   }
 
-  fun update(frame: IntArray, at: Int, text: String?, family: String?, parent: NodeView?) {
+  fun update(frame: IntArray, at: Int, text: String?, family: String?, tag: String?, parent: NodeView?) {
     val density = root.density
     parentId = frame[at + 1]
     boxWidth = Float.fromBits(frame[at + 4])
@@ -84,6 +85,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     textAlign = frame[at + 26]
     this.text = text
     this.family = family ?: ""
+    this.tag = tag
     measure(
       MeasureSpec.makeMeasureSpec(frameRight - frameLeft, MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(frameBottom - frameTop, MeasureSpec.EXACTLY),
@@ -207,7 +209,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     val left = (borderWidth[3] + padding[3]) * density
     val top = (borderWidth[0] + padding[0]) * density
     val contentWidth = (boxWidth - borderWidth[1] - borderWidth[3] - padding[1] - padding[3]) * density
-    val block = root.typesetter.layout(text, paint, lineHeight, contentWidth)
+    val block = root.typesetter.layout(text, paint, lineHeight, contentWidth.takeIf { flags and WRAPS != 0 })
     paint.color = color
     for ((index, line) in block.lines.withIndex()) {
       val x =
@@ -256,7 +258,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     const val VISIBLE = 1
     const val CLIPS = 1 shl 1
     const val ITALIC = 1 shl 2
-    const val BUTTON = 1 shl 3
-    const val DISABLED = 1 shl 4
+    const val DISABLED = 1 shl 3
+    const val WRAPS = 1 shl 4
   }
 }

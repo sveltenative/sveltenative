@@ -5,6 +5,8 @@ import UIKit
 struct Node {
   var id: UInt32
   var parent: UInt32
+  var tag: String
+  var disabled: Bool
   var frame: CGRect
   var visible: Bool
   var clips: Bool
@@ -13,6 +15,7 @@ struct Node {
   var borderWidths: Array<CGFloat>
   var borderColors: Array<SnColor>
   var radii: Array<CGFloat>
+  var padding: Array<CGFloat>
   var text: String
   var color: SnColor
   var textStyle: TextStyle
@@ -21,6 +24,8 @@ struct Node {
   init(_ node: SnNode) {
     id = node.id
     parent = node.parent
+    tag = String(node.tag)
+    disabled = node.disabled
     frame = CGRect(x: CGFloat(node.x), y: CGFloat(node.y), width: CGFloat(node.width), height: CGFloat(node.height))
     visible = node.visible
     clips = node.clips
@@ -32,10 +37,18 @@ struct Node {
     borderColors = [colors.0, colors.1, colors.2, colors.3]
     let radii = node.border_radius
     self.radii = [radii.0, radii.1, radii.2, radii.3].map { CGFloat($0) }
+    let padding = node.padding
+    self.padding = [padding.0, padding.1, padding.2, padding.3].map { CGFloat($0) }
     text = String(node.text)
     color = node.color
     textStyle = TextStyle(node.font)
     textAlign = node.text_align
+  }
+
+  var contentInset: UIEdgeInsets {
+    UIEdgeInsets(
+      top: padding[0] + borderWidths[0], left: padding[3] + borderWidths[3],
+      bottom: padding[2] + borderWidths[2], right: padding[1] + borderWidths[1])
   }
 }
 
@@ -62,7 +75,7 @@ final class NodeView: UIView {
     fatalError("init(coder:) is not supported")
   }
 
-  func update(_ node: Node, frame: CGRect, contentInset: UIEdgeInsets, text engine: TextEngine) {
+  func update(_ node: Node, frame: CGRect, text engine: TextEngine) {
     self.frame = frame
     alpha = node.opacity
 
@@ -96,8 +109,11 @@ final class NodeView: UIView {
       textLayer?.removeFromSuperlayer()
       textLayer = nil
     } else {
-      let content = CGRect(origin: .zero, size: size).inset(by: contentInset)
+      var content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       let layout = engine.layout(node.text, style: node.textStyle, maxWidth: content.width)
+      if node.tag == "button" {
+        content.origin.y += (content.height - layout.height) / 2
+      }
       let text = textLayer ?? TextLayer()
       if textLayer == nil {
         text.contentsScale = traitCollection.displayScale

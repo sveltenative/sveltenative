@@ -25,6 +25,7 @@ typedef struct {
   bool italic;
   float letter_spacing;
   float line_height;
+  bool wraps;
 } SnFont;
 
 typedef SnMeasured (*SnMeasure)(void *context, SnStr text, const SnFont *font, float max_width);
@@ -49,6 +50,8 @@ typedef struct {
 typedef struct {
   uint32_t id;
   uint32_t parent;
+  SnStr tag;
+  bool disabled;
   float x;
   float y;
   float width;
@@ -60,6 +63,7 @@ typedef struct {
   float border_width[4];
   SnColor border_color[4];
   float border_radius[4];
+  float padding[4];
   SnStr text;
   SnColor color;
   SnFont font;

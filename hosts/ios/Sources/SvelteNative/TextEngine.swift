@@ -9,6 +9,7 @@ struct TextStyle: Hashable {
   var italic: Bool
   var letterSpacing: CGFloat
   var lineHeight: CGFloat
+  var wraps: Bool
 
   init(_ font: SnFont) {
     family = String(font.family)
@@ -17,6 +18,7 @@ struct TextStyle: Hashable {
     italic = font.italic
     letterSpacing = CGFloat(font.letter_spacing)
     lineHeight = CGFloat(font.line_height)
+    wraps = font.wraps
   }
 }
 
@@ -53,7 +55,7 @@ final class TextEngine {
     let string = NSAttributedString(string: text, attributes: attributes)
     let characters = string.string as NSString
     let typesetter = CTTypesetterCreateWithAttributedString(string)
-    let limit = Double(maxWidth.map { $0 + 0.01 } ?? 1e7)
+    let limit = Double(style.wraps ? maxWidth.map { $0 + 0.01 } ?? 1e7 : 1e7)
 
     var lines: Array<(line: CTLine, width: CGFloat, breaksParagraph: Bool)> = []
     var widest: CGFloat = 0
@@ -97,6 +99,7 @@ final class TextEngine {
     var key = style
     key.letterSpacing = 0
     key.lineHeight = 0
+    key.wraps = true
     if let font = fonts[key] { return font }
     let font = resolve(style)
     fonts[key] = font

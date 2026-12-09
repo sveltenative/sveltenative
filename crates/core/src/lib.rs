@@ -239,6 +239,10 @@ impl Core {
             .map(|node| node.frame)
     }
 
+    pub fn tag(&self, id: NodeId) -> Option<&str> {
+        self.tree.element(id).map(|element| element.tag.as_str())
+    }
+
     pub fn is_disabled(&self, id: NodeId) -> bool {
         self.tree.element(id).is_some_and(|element| {
             matches!(

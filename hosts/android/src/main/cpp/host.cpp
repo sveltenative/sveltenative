@@ -7,12 +7,10 @@
 
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace jsi = facebook::jsi;
@@ -20,55 +18,15 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr uint32_t NONE = UINT32_MAX;
 constexpr int STRIDE = 31;
 
 enum Flag : int32_t {
   VISIBLE = 1,
   CLIPS = 1 << 1,
   ITALIC = 1 << 2,
-  BUTTON = 1 << 3,
-  DISABLED = 1 << 4,
+  DISABLED = 1 << 3,
+  WRAPS = 1 << 4,
 };
-
-enum Op : uint32_t {
-  CREATE_ELEMENT = 1,
-  CREATE_TEXT = 2,
-  CREATE_COMMENT = 3,
-  CREATE_FRAGMENT = 4,
-  INSERT = 5,
-  REMOVE = 6,
-  SET_TEXT = 7,
-  SET_ATTR = 8,
-  REMOVE_ATTR = 9,
-  SET_STATE = 10,
-  ADD_SHEET = 11,
-  REMOVE_SHEET = 12,
-  DESTROY = 13,
-};
-
-int arity(uint32_t op) {
-  switch (op) {
-    case CREATE_COMMENT:
-    case CREATE_FRAGMENT:
-    case REMOVE:
-    case REMOVE_SHEET:
-    case DESTROY:
-      return 1;
-    case CREATE_ELEMENT:
-    case CREATE_TEXT:
-    case SET_TEXT:
-    case REMOVE_ATTR:
-    case SET_STATE:
-    case ADD_SHEET:
-      return 2;
-    case INSERT:
-    case SET_ATTR:
-      return 3;
-    default:
-      return -1;
-  }
-}
 
 class Bytes : public jsi::Buffer {
  public:
@@ -120,12 +78,6 @@ int32_t bits(float value) {
   return out;
 }
 
-float px(const SnStr& value) {
-  if (value.ptr == nullptr || value.len == 0) return 0;
-  std::string text(reinterpret_cast<const char*>(value.ptr), value.len);
-  return std::strtof(text.c_str(), nullptr);
-}
-
 double now() {
   using namespace std::chrono;
   static const auto start = steady_clock::now();
@@ -147,8 +99,6 @@ struct Host {
   jmethodID cancel;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
-  std::unordered_map<uint32_t, std::string> tags;
-  std::unordered_set<uint32_t> disabled;
   std::unordered_map<int32_t, std::pair<jsi::Function, std::vector<jsi::Value>>> timers;
   int32_t nextTimer = 1;
   std::vector<int32_t> frame;
@@ -157,34 +107,6 @@ struct Host {
     JNIEnv* env = nullptr;
     vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     return env;
-  }
-
-  void track(const uint32_t* words, size_t count, const std::vector<std::string>& strings) {
-    size_t at = 0;
-    while (at < count) {
-      uint32_t op = words[at];
-      int n = arity(op);
-      if (n < 0 || at + n >= count) break;
-      const uint32_t* args = words + at + 1;
-      switch (op) {
-        case CREATE_ELEMENT:
-          if (args[1] < strings.size()) tags[args[0]] = strings[args[1]];
-          break;
-        case SET_ATTR:
-          if (args[1] < strings.size() && strings[args[1]] == "disabled") disabled.insert(args[0]);
-          break;
-        case REMOVE_ATTR:
-          if (args[1] < strings.size() && strings[args[1]] == "disabled") disabled.erase(args[0]);
-          break;
-        case DESTROY:
-          tags.erase(args[0]);
-          disabled.erase(args[0]);
-          break;
-        default:
-          break;
-      }
-      at += n + 1;
-    }
   }
 
   void apply(jsi::Runtime& rt, const jsi::Object& words, const jsi::Array& list) {
@@ -199,7 +121,6 @@ struct Host {
     std::vector<SnStr> slices;
     slices.reserve(count);
     for (const auto& text : strings) slices.push_back({reinterpret_cast<const uint8_t*>(text.data()), text.size()});
-    track(data, length, strings);
     if (!sn_core_apply(core, data, length, slices.data(), slices.size())) {
       __android_log_print(ANDROID_LOG_ERROR, TAG, "sn_core_apply rejected an op buffer");
     }
@@ -214,17 +135,14 @@ struct Host {
     jclass stringClass = e->FindClass("java/lang/String");
     jobjectArray texts = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
     jobjectArray families = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
-    std::vector<uint32_t> boxedText;
+    jobjectArray tags = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
     std::string lastFamily;
     jstring family = nullptr;
     for (size_t i = 0; i < count; ++i) {
       const SnNode& node = nodes[i];
       int32_t* out = frame.data() + i * STRIDE;
-      auto tag = tags.find(node.id);
-      bool element = tag != tags.end();
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
-                      (element && tag->second == "button" ? BUTTON : 0) |
-                      (disabled.contains(node.id) ? DISABLED : 0);
+                      (node.disabled ? DISABLED : 0) | (node.font.wraps ? WRAPS : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
       out[2] = bits(node.x);
@@ -238,6 +156,7 @@ struct Host {
         out[9 + side] = bits(node.border_width[side]);
         out[13 + side] = argb(node.border_color[side]);
         out[17 + side] = bits(node.border_radius[side]);
+        out[27 + side] = bits(node.padding[side]);
       }
       out[21] = argb(node.color);
       out[22] = bits(node.font.size);
@@ -245,8 +164,12 @@ struct Host {
       out[24] = bits(node.font.letter_spacing);
       out[25] = bits(node.font.line_height);
       out[26] = node.text_align;
+      if (node.tag.len > 0) {
+        jstring tag = javaString(e, node.tag.ptr, node.tag.len);
+        e->SetObjectArrayElement(tags, static_cast<jsize>(i), tag);
+        e->DeleteLocalRef(tag);
+      }
       if (node.text.len == 0) continue;
-      if (element) boxedText.push_back(static_cast<uint32_t>(i));
       jstring text = javaString(e, node.text.ptr, node.text.len);
       e->SetObjectArrayElement(texts, static_cast<jsize>(i), text);
       e->DeleteLocalRef(text);
@@ -259,20 +182,13 @@ struct Host {
       e->SetObjectArrayElement(families, static_cast<jsize>(i), family);
     }
     if (family != nullptr) e->DeleteLocalRef(family);
-    static const char* const PADDING[] = {"padding-top", "padding-right", "padding-bottom", "padding-left"};
-    for (uint32_t index : boxedText) {
-      int32_t* out = frame.data() + index * STRIDE;
-      for (int side = 0; side < 4; ++side) {
-        SnStr property{reinterpret_cast<const uint8_t*>(PADDING[side]), std::strlen(PADDING[side])};
-        out[27 + side] = bits(px(sn_core_computed(core, static_cast<uint32_t>(out[0]), property)));
-      }
-    }
     jintArray packed = e->NewIntArray(static_cast<jsize>(frame.size()));
     e->SetIntArrayRegion(packed, 0, static_cast<jsize>(frame.size()), frame.data());
-    e->CallVoidMethod(owner, render, packed, static_cast<jint>(count), texts, families);
+    e->CallVoidMethod(owner, render, packed, static_cast<jint>(count), texts, families, tags);
     e->DeleteLocalRef(packed);
     e->DeleteLocalRef(texts);
     e->DeleteLocalRef(families);
+    e->DeleteLocalRef(tags);
     e->DeleteLocalRef(stringClass);
   }
 
@@ -390,7 +306,8 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font, float maxW
   jstring content = javaString(e, text.ptr, text.len);
   jstring family = javaString(e, font->family.ptr, font->family.len);
   e->CallVoidMethod(host->owner, host->measure, content, family, font->size, static_cast<jint>(font->weight),
-                    static_cast<jboolean>(font->italic), font->letter_spacing, font->line_height, maxWidth, host->measured);
+                    static_cast<jboolean>(font->italic), font->letter_spacing, font->line_height,
+                    static_cast<jboolean>(font->wraps), maxWidth, host->measured);
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   float out[3] = {0, 0, 0};
@@ -412,8 +329,8 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
-  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFFF[F)V");
-  host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[Ljava/lang/String;)V");
+  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFFZF[F)V");
+  host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
   env->DeleteLocalRef(type);

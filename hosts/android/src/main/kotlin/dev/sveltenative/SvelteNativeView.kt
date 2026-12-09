@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import android.view.MotionEvent
 import android.view.ViewGroup
 
@@ -37,7 +36,7 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
 
-  internal fun apply(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>) {
+  internal fun apply(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>, tags: Array<String?>) {
     generation++
     val cursors = HashMap<ViewGroup, Int>()
     for (index in 0 until count) {
@@ -46,7 +45,7 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
       val view = views.getOrPut(id) { NodeView(context, id, this) }
       val parentNode = views[frame[at + 1]]
       val parent: ViewGroup = parentNode ?: this
-      view.update(frame, at, texts[index], families[index], parentNode)
+      view.update(frame, at, texts[index], families[index], tags[index], parentNode)
       view.generation = generation
       val position = cursors[parent] ?: 0
       cursors[parent] = position + 1
@@ -61,9 +60,6 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
       views.remove(view.nodeId)
     }
     for (view in views.values) updateAccessibility(view)
-    if (pressed != NodeView.NONE && Log.isLoggable(TAG, Log.DEBUG)) {
-      Log.d(TAG, "pressed ${pressed} background #%08X".format(views[pressed]?.fillColor ?: 0))
-    }
   }
 
   private fun updateAccessibility(view: NodeView) {
@@ -162,10 +158,6 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
     }
     val metrics = resources.displayMetrics
     return metrics.widthPixels to metrics.heightPixels
-  }
-
-  private companion object {
-    const val TAG = "SvelteNative"
   }
 }
 
