@@ -1,4 +1,10 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
@@ -13,13 +19,17 @@ type Tree = {
   children?: Array<Tree>;
 };
 
-const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
+const root = mkdtempSync(
+  fileURLToPath(new URL("fixtures/.dev-", import.meta.url)),
+);
+cpSync(fileURLToPath(new URL("fixtures/dev", import.meta.url)), root, {
+  recursive: true,
+});
 const app = `${root}/App.svelte`;
 const source = readFileSync(app, "utf8");
 const main = `${root}/main.ts`;
 const mainSource = readFileSync(main, "utf8");
 const label = `${root}/label.ts`;
-const labelSource = readFileSync(label, "utf8");
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
   if (isMatch(tree)) return tree;
@@ -79,13 +89,11 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
-  writeFileSync(app, source);
-  writeFileSync(label, labelSource);
-  writeFileSync(main, mainSource);
   device.close();
   second.close();
   controller.close();
   await server.close();
+  rmSync(root, { recursive: true, force: true });
 });
 
 it("drives the app over the hub", async () => {
