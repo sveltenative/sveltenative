@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
+import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { Host, HostEnv, HostStorage } from "#host";
@@ -53,7 +54,18 @@ function sqliteStorage(path: string): HostStorage {
   };
 }
 
-function hermesGlobals(): Record<string, unknown> {
+function hermesGlobals(
+  report: (error: unknown) => void,
+): Record<string, unknown> {
+  const guarded =
+    (callback: (...args: Array<unknown>) => void, args: Array<unknown>) =>
+    (): void => {
+      try {
+        callback(...args);
+      } catch (error) {
+        report(error);
+      }
+    };
   return {
     console: {
       log: quiet,
@@ -62,9 +74,15 @@ function hermesGlobals(): Record<string, unknown> {
       error: quiet,
       debug: quiet,
     },
-    setTimeout,
+    setTimeout: (
+      callback: (...args: Array<unknown>) => void,
+      delay?: number,
+      ...args: Array<unknown>
+    ) => setTimeout(guarded(callback, args), delay),
     clearTimeout,
-    queueMicrotask,
+    queueMicrotask: (callback: () => void) => {
+      queueMicrotask(guarded(callback, []));
+    },
     atob,
     btoa,
     TextEncoder,
@@ -79,6 +97,9 @@ export class HeadlessHost {
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
   private readonly storage: HostStorage;
+  private onRejection: ((reason: unknown, promise: unknown) => void) | null =
+    null;
+
   latency = 0;
 
   constructor(
@@ -235,15 +256,30 @@ export class HeadlessHost {
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => host.receive?.(event.data), this.latency);
     });
-    vm.runInContext(
-      source,
-      vm.createContext({ ...hermesGlobals(), __sveltenative: host }),
-      { filename: "sveltenative-client.js" },
+    const globals: Record<string, unknown> = { __sveltenative: host };
+    const report = (error: unknown): void => {
+      (globals.console as Console).error("Uncaught", error);
+    };
+    const context = vm.createContext(
+      Object.assign(globals, hermesGlobals(report)),
     );
+    const ContextPromise = vm.runInContext(
+      "Promise",
+      context,
+    ) as PromiseConstructor;
+    this.onRejection = (reason, promise) => {
+      if (!(promise instanceof ContextPromise)) throw reason;
+      report(reason);
+    };
+    process.on("unhandledRejection", this.onRejection);
+    vm.runInContext(source, context, { filename: "sveltenative-client.js" });
   }
 
   close(): void {
     this.socket?.close();
     this.socket = null;
+    if (this.onRejection != null)
+      process.off("unhandledRejection", this.onRejection);
+    this.onRejection = null;
   }
 }
