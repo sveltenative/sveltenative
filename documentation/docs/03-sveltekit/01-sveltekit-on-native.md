@@ -2,31 +2,29 @@
 title: SvelteKit on native
 ---
 
-A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions that it uses on the web. You swap SvelteKit's Vite plugin for `sveltekitNative`, which takes the same options:
+A SvelteKit app runs on iOS and Android with the same routes, `load` functions, and form actions it uses on the web. You swap SvelteKit's Vite plugin for `sveltenative` and pass the same config to its `kit` option:
 
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltekitNative } from "@sveltenative/core/kit";
+import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltekitNative(
-      { adapter: adapter() },
-      {
-        app: {
-          name: "Todos",
-          id: "com.example.todos",
-          origin: "https://todos.example.com",
-        },
+    sveltenative({
+      kit: { adapter: adapter() },
+      app: {
+        name: "Todos",
+        id: "com.example.todos",
+        origin: "https://todos.example.com",
       },
-    ),
+    }),
   ],
 });
 ```
 
-`sveltekitNative` calls `sveltekit()` with the first argument for the web build, which leaves the web app unchanged. It also adds a native build, which compiles the client half of your app for the native renderer.
+`sveltenative` calls `sveltekit()` with `kit` for the web build, which leaves the web app unchanged. It also adds a native build, which compiles the client half of your app for the native renderer.
 
 ## Where the code runs
 
@@ -56,7 +54,7 @@ There's no `src/main.ts` in a SvelteKit app. Instead, the plugin generates the n
 - keeps SvelteKit's guard against server-only modules: if client code imports something like `src/lib/server` or `$env/static/private`, the native build fails with `server_only_import`, just as the web build does
 - copies the `__data.json` files of [prerendered](https://svelte.dev/docs/kit/page-options#prerender) routes into the native bundle, so those routes load without the network
 
-The second argument takes the plugin's own options, which are the same as for `sveltenative()`. The options cover three things: `app` names the release app and sets its origin, `ui` swaps Bits UI imports for [native components](bits-ui), and `intl` controls the `Intl` polyfills that the plugin adds for Hermes.
+The other options work as they do in any Svelte Native app: `app` names the release app and sets its origin, `ui` swaps Bits UI imports for [native components](bits-ui), and `intl` controls the `Intl` polyfills that the plugin adds for Hermes. Put `preprocess` and `compilerOptions` inside `kit`, as you would for `sveltekit()`, since the plugin's `svelte` option is only for apps without SvelteKit.
 
 `vite build` builds the web app with your adapter as usual, then writes the native bundle to `dist/native`. `sveltenative build ios` and `sveltenative build android` run that build and turn the bundle into an app.
 

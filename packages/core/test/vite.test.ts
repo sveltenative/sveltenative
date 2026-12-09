@@ -2,7 +2,7 @@ import type { ConfigPluginContext, Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { sveltekitNative, templateOf } from "#kit/vite";
+import { templateOf } from "#kit/vite";
 import { lowerUnicodeSets, scoped, sveltenative } from "#vite";
 
 it.each([
@@ -90,11 +90,22 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
   expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
 });
 
+it("rejects Svelte options and an entry beside kit", () => {
+  for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
+    expect(async () =>
+      sveltenative({ kit: {}, ...options } as Parameters<
+        typeof sveltenative
+      >[0]),
+    ).toThrow(
+      "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
+    );
+});
+
 it("keeps the Kit entry rewrites out of the web client environment", async () => {
   const cwd = process.cwd();
   process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
   try {
-    const plugins = await sveltekitNative();
+    const plugins = await sveltenative({ kit: {} });
     const entry = plugins.find(
       (plugin) => plugin.name === "sveltenative:kit-entry",
     );

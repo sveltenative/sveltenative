@@ -104,7 +104,7 @@ export async function bundleApp(root: string, hasDriver = false): Promise<App> {
   const api = plugin?.api as NativeApi | undefined;
   if (api == null || native == null)
     throw new Error(
-      "the Vite config has no Svelte Native plugin; add `sveltenative()` or `sveltekitNative()`",
+      "the Vite config has no Svelte Native plugin; add `sveltenative()`",
     );
   await builder.buildApp();
   const options = api.app;

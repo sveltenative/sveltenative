@@ -102,7 +102,7 @@ export default defineConfig({
 });
 ```
 
-Without `locales`, the plugin reads them from a Paraglide project's `project.inlang/settings.json`, or falls back to `en`; `DateTimeFormat` brings every time zone and uses the device's. To turn the polyfills off, set `intl: false` (`sveltekitNative` from `@sveltenative/core/kit` takes the same option in its second argument).
+Without `locales`, the plugin reads them from a Paraglide project's `project.inlang/settings.json`, or falls back to `en`; `DateTimeFormat` brings every time zone and uses the device's. To turn the polyfills off, set `intl: false`.
 
 This isn't free. With one locale, the polyfills add 1.55 MB minified (423 KB gzipped), plus about 330 KB for each extra locale. The first use of each API costs time too: about 10 ms for `PluralRules`, 21 ms for `NumberFormat`, and around 180 ms for `DateTimeFormat`, measured on the iOS simulator.
 

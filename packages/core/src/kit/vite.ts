@@ -9,7 +9,7 @@ import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#vite";
 import { INTL_MODULE } from "#vite-intl";
 
-type KitConfig = Record<string, unknown> & {
+export type KitConfig = Record<string, unknown> & {
   appDir?: string;
   files?: { src?: string; appTemplate?: string };
   paths?: { base?: string; assets?: string };
@@ -166,13 +166,9 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
   return plugins;
 }
 
-export async function sveltekitNative(
-  config: KitConfig = {},
-  {
-    ui = true,
-    intl = {},
-    app = {},
-  }: { ui?: boolean; intl?: IntlOptions; app?: AppOptions } = {},
+export async function kitPlugins(
+  config: KitConfig,
+  { ui, intl, app }: { ui: boolean; intl: IntlOptions; app: AppOptions },
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
