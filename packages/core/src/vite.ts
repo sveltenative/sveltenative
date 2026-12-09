@@ -683,7 +683,6 @@ export function nativePlugins({
   let isServe = false;
   const nativeSvelte = svelte({
     ...svelteOptions,
-    configFile: false,
     compilerOptions: {
       ...svelteOptions.compilerOptions,
       experimental: { customRenderer: "@sveltenative/core/renderer" },

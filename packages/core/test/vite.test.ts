@@ -1,8 +1,35 @@
 import type { ConfigPluginContext, Plugin } from "vite";
 import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
 import { expect, it } from "vitest";
 import { sveltekitNative, templateOf } from "#kit/vite";
-import { lowerUnicodeSets, scoped } from "#vite";
+import { lowerUnicodeSets, scoped, sveltenative } from "#vite";
+
+it("compiles native components with the preprocessors and compiler options of svelte.config.js", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("fixtures/configured", import.meta.url)),
+    configFile: false,
+    logLevel: "silent",
+    plugins: [sveltenative()],
+    server: { middlewareMode: true, hmr: false, ws: false },
+  });
+  try {
+    const compile = async (environment: string): Promise<string> => {
+      const result =
+        await server.environments[environment]?.transformRequest(
+          "/src/App.svelte",
+        );
+      return result?.code ?? "";
+    };
+    for (const code of [await compile("client"), await compile("native")]) {
+      expect(code).toContain("preprocessed");
+      expect(code).not.toContain("%greeting%");
+      expect(code).not.toContain("disclose-version");
+    }
+  } finally {
+    await server.close();
+  }
+});
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
   const seen: Array<string> = [];

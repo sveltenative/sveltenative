@@ -107,6 +107,6 @@ Existing apps usually need changes in these places:
 - Bits UI components, which draw with native controls once you add `@sveltenative/ui` (see [Bits UI on native](bits-ui))
 
 > [!NOTE]
-> On a plain Svelte app, the native build doesn't read `svelte.config.js`, so preprocessors configured there apply only to the web version. TypeScript in `<script lang="ts">` needs no preprocessor, so most apps aren't affected.
+> The native build reads the same `svelte.config.js` as the web build, so the preprocessors and compiler options you configure there apply to both.
 
 [Known differences](known-differences) lists what still behaves differently from a browser.
