@@ -27,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 54;
+constexpr int STRIDE = 69;
 constexpr int SLOTS = 5;
 constexpr uint32_t NONE = UINT32_MAX;
 
@@ -38,7 +38,6 @@ enum Flag : int32_t {
   DISABLED = 1 << 3,
   RTL = 1 << 4,
   CHECKED = 1 << 5,
-  FOCUSED = 1 << 6,
   READONLY = 1 << 7,
   APPEARANCE = 1 << 8,
   DARK = 1 << 9,
@@ -177,12 +176,17 @@ struct Node {
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
+  float reach = 0;
   bool dirty = true;
   bool realized = false;
   bool changed = true;
   bool lazy = false;
   bool requested = false;
 };
+
+std::string copy(SnStr value) {
+  return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
+}
 
 void encodePath(std::vector<float>& out, const SnSvgPath& path) {
   out.insert(out.end(), path.transform, path.transform + 6);
@@ -211,6 +215,68 @@ void encodePaint(std::vector<float>& out, const SnSvgPaint& paint) {
   }
 }
 
+void encodeShadow(std::vector<float>& out, const SnShadow& shadow) {
+  out.insert(out.end(), {shadow.x, shadow.y, shadow.blur, shadow.spread});
+  encodeColor(out, shadow.color);
+  out.push_back(shadow.inset ? 1.0f : 0.0f);
+}
+
+std::vector<float> encodePaint(const SnPaint& paint) {
+  std::vector<float> out{static_cast<float>(paint.shadow_count)};
+  for (size_t i = 0; i < paint.shadow_count; ++i) encodeShadow(out, paint.shadows[i]);
+  out.push_back(static_cast<float>(paint.layer_count));
+  for (size_t i = 0; i < paint.layer_count; ++i) {
+    const SnLayer& layer = paint.layers[i];
+    out.push_back(layer.kind);
+    out.insert(out.end(), layer.tile, layer.tile + 4);
+    out.insert(out.end(), {static_cast<float>(layer.repeat[0]), static_cast<float>(layer.repeat[1]),
+                           static_cast<float>(layer.clip)});
+    out.insert(out.end(), {layer.start[0], layer.start[1], layer.end[0], layer.end[1], layer.center[0],
+                           layer.center[1], layer.radius[0], layer.radius[1], layer.angle});
+    out.push_back(static_cast<float>(layer.stop_count));
+    for (size_t stop = 0; stop < layer.stop_count; ++stop) {
+      encodeColor(out, layer.stops[stop].color);
+      out.push_back(layer.stops[stop].offset);
+    }
+  }
+  out.push_back(static_cast<float>(paint.filter_count));
+  for (size_t i = 0; i < paint.filter_count; ++i) {
+    const SnFilter& filter = paint.filters[i];
+    out.push_back(filter.kind);
+    out.push_back(filter.amount);
+    encodeShadow(out, filter.shadow);
+    out.insert(out.end(), filter.matrix, filter.matrix + 20);
+  }
+  return out;
+}
+
+bool identity(const float* t) {
+  return t[0] == 1 && t[1] == 0 && t[2] == 0 && t[3] == 1 && t[4] == 0 && t[5] == 0;
+}
+
+std::string encodeFaces(const SnFontFace& face) {
+  std::string out = copy(face.family);
+  auto number = [&out](float value) {
+    out += '\x01';
+    out += std::to_string(value);
+  };
+  number(face.weight[0]);
+  number(face.weight[1]);
+  number(face.style);
+  out += '\x01';
+  for (size_t i = 0; i < face.range_count; ++i) {
+    if (i > 0) out += ',';
+    out += std::to_string(face.ranges[i * 2]) + "-" + std::to_string(face.ranges[i * 2 + 1]);
+  }
+  out += '\x01';
+  for (size_t i = 0; i < face.source_count; ++i) {
+    const SnFontSource& source = face.sources[i];
+    if (i > 0) out += '\x02';
+    out += copy(source.url) + '\x03' + copy(source.format) + '\x03' + (source.local ? "1" : "0");
+  }
+  return out;
+}
+
 std::vector<float> encodeSvg(const SnSvg& svg) {
   std::vector<float> out{static_cast<float>(svg.count)};
   for (size_t i = 0; i < svg.count; ++i) {
@@ -231,10 +297,6 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
     out.push_back(command.dash_offset);
   }
   return out;
-}
-
-std::string copy(SnStr value) {
-  return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
 }
 
 class Chunk : public jsi::MutableBuffer {
@@ -275,6 +337,8 @@ struct Host {
   jmethodID storageClear;
   jmethodID request;
   jmethodID cancelRequest;
+  jmethodID fontFaces;
+  uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
   std::string url;
@@ -285,6 +349,7 @@ struct Host {
   std::map<int32_t, jsi::Function> frames;
   std::map<int32_t, jsi::Function> running;
   std::optional<jsi::Function> swept;
+  std::optional<jsi::Function> shot;
   int32_t nextFrame = 1;
   bool frameRequested = false;
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
@@ -382,6 +447,7 @@ struct Host {
     Node& node = entry->second;
     uint32_t oldParent = node.data.parent;
     uint32_t oldIndex = node.data.index;
+    int32_t oldOrder = node.data.paint_order;
     std::string image = copy(source.image);
     if (created || image != node.image) {
       if (node.requested) cancels.push_back(static_cast<int32_t>(source.id));
@@ -409,14 +475,48 @@ struct Host {
       }
       if (auto* children = childrenOf(source.parent)) children->push_back(source.id);
       reorder.insert(source.parent);
-    } else if (oldIndex != source.index) {
+    } else if (oldIndex != source.index || oldOrder != source.paint_order) {
       reorder.insert(source.parent);
+    }
+    node.reach = std::fmax(0.0f, source.outline_style == 0 ? 0.0f : source.outline_width + source.outline_offset);
+    if (source.outline_style == 1) node.reach = std::fmax(node.reach, source.outline_offset + 3);
+    if (source.effects & 1) {
+      SnPaint paint = sn_core_paint(core, source.id);
+      for (size_t i = 0; i < paint.shadow_count; ++i) {
+        const SnShadow& shadow = paint.shadows[i];
+        if (shadow.inset) continue;
+        node.reach = std::fmax(node.reach, std::fmax(std::fabs(shadow.x), std::fabs(shadow.y)) + shadow.blur + shadow.spread);
+      }
     }
     node.dirty = false;
     markDirty(source.id);
   }
 
+  void syncFonts() {
+    SnFontFaces faces = sn_core_font_faces(core);
+    if (faces.generation == fontGeneration) return;
+    fontGeneration = faces.generation;
+    JNIEnv* e = env();
+    jclass stringClass = e->FindClass("java/lang/String");
+    jobjectArray list = e->NewObjectArray(static_cast<jsize>(faces.count), stringClass, nullptr);
+    for (size_t i = 0; i < faces.count; ++i) {
+      std::string encoded = encodeFaces(faces.faces[i]);
+      jstring text = javaString(e, reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size());
+      e->SetObjectArrayElement(list, static_cast<jsize>(i), text);
+      e->DeleteLocalRef(text);
+    }
+    e->CallVoidMethod(owner, fontFaces, list);
+    if (e->ExceptionCheck()) {
+      e->ExceptionDescribe();
+      e->ExceptionClear();
+    }
+    e->DeleteLocalRef(list);
+    e->DeleteLocalRef(stringClass);
+    sn_core_invalidate_fonts(core);
+  }
+
   void pull() {
+    syncFonts();
     SnChanges changes = sn_core_changes(core);
     std::unordered_set<uint32_t> gone(changes.removed, changes.removed + changes.removed_count);
     for (uint32_t id : gone) forget(id, gone);
@@ -426,7 +526,12 @@ struct Host {
       auto* children = childrenOf(parent);
       if (children == nullptr) continue;
       std::sort(children->begin(), children->end(),
-                [this](uint32_t a, uint32_t b) { return model[a].data.index < model[b].data.index; });
+                [this](uint32_t a, uint32_t b) {
+                  const SnNode& left = model[a].data;
+                  const SnNode& right = model[b].data;
+                  return left.paint_order != right.paint_order ? left.paint_order < right.paint_order
+                                                               : left.index < right.index;
+                });
     }
     reorder.clear();
     static const std::string loading = "loading";
@@ -447,20 +552,38 @@ struct Host {
 
   const Area& bounds(Node& node) {
     if (!node.dirty) return node.bounds;
-    Area area{0, 0, node.data.width, node.data.height};
+    Area area{-node.reach, -node.reach, node.data.width + node.reach, node.data.height + node.reach};
     if (!node.data.clips && (node.data.scroll == 0 || node.data.id == 0)) {
       for (uint32_t id : node.children) {
         Node& child = model[id];
-        const Area& inner = bounds(child);
-        area.left = std::fmin(area.left, child.data.x + inner.left);
-        area.top = std::fmin(area.top, child.data.y + inner.top);
-        area.right = std::fmax(area.right, child.data.x + inner.right);
-        area.bottom = std::fmax(area.bottom, child.data.y + inner.bottom);
+        const Area inner = placed(child);
+        area.left = std::fmin(area.left, inner.left);
+        area.top = std::fmin(area.top, inner.top);
+        area.right = std::fmax(area.right, inner.right);
+        area.bottom = std::fmax(area.bottom, inner.bottom);
       }
     }
     node.bounds = area;
     node.dirty = false;
     return node.bounds;
+  }
+
+  Area placed(Node& child) {
+    Area inner = bounds(child);
+    const float* t = child.data.transform;
+    if (!identity(t)) {
+      float xs[4] = {inner.left, inner.right, inner.left, inner.right};
+      float ys[4] = {inner.top, inner.top, inner.bottom, inner.bottom};
+      Area mapped{INFINITY, INFINITY, -INFINITY, -INFINITY};
+      for (int i = 0; i < 4; ++i) {
+        float x = t[0] * xs[i] + t[2] * ys[i] + t[4];
+        float y = t[1] * xs[i] + t[3] * ys[i] + t[5];
+        mapped = {std::fmin(mapped.left, x), std::fmin(mapped.top, y), std::fmax(mapped.right, x),
+                  std::fmax(mapped.bottom, y)};
+      }
+      inner = mapped;
+    }
+    return inner.shifted(child.data.x, child.data.y);
   }
 
   static Area around(float x, float y, float width, float height, uint8_t axes, float overscan) {
@@ -496,10 +619,12 @@ struct Host {
       x = -left;
       y = -top;
     }
+    if (!identity(node.data.transform)) {
+      nextEnter = nextKeep = {-INFINITY, -INFINITY, INFINITY, INFINITY};
+    }
     for (uint32_t id : node.children) {
       Node& child = model[id];
-      const Area& inner = bounds(child);
-      Area area = inner.shifted(x + child.data.x, y + child.data.y);
+      Area area = placed(child).shifted(x, y);
       bool wanted = child.data.scroll != 0 || pinned.count(id) > 0 || area.meets(child.realized ? nextKeep : nextEnter);
       if (wanted) {
         visit(child, x, y, nextEnter, nextKeep);
@@ -565,7 +690,7 @@ struct Host {
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
-                      (node.focused ? FOCUSED : 0) | (node.readonly ? READONLY : 0) |
+                      (node.readonly ? READONLY : 0) |
                       (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
@@ -608,6 +733,17 @@ struct Host {
       out[50] = node.font.numeric;
       out[51] = static_cast<int32_t>(node.svg & 0xffffffffu);
       out[52] = static_cast<int32_t>(node.svg >> 32);
+      out[53] = node.paint_order;
+      for (int k = 0; k < 6; ++k) out[54 + k] = bits(node.transform[k]);
+      out[60] = node.pointer_events ? 1 : 0;
+      out[61] = bits(node.outline_width);
+      out[62] = node.outline_style;
+      out[63] = argb(node.outline_color);
+      out[64] = bits(node.outline_offset);
+      out[65] = node.overscroll[0] | node.overscroll[1] << 8;
+      out[66] = node.effects;
+      out[67] = static_cast<int32_t>(node.effects_key & 0xffffffffu);
+      out[68] = static_cast<int32_t>(node.effects_key >> 32);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
@@ -688,20 +824,15 @@ struct Host {
   }
 
   jsi::Value layout(jsi::Runtime& rt) {
-    auto viewport = scrollOf(0);
-    jsi::Array out(rt, model.size() * 5);
-    size_t at = 0;
-    auto place = [&](auto& self, uint32_t id, float originX, float originY) -> void {
-      Node& node = model[id];
-      float x = originX + node.data.x;
-      float y = originY + node.data.y;
-      double values[5] = {static_cast<double>(id), x - viewport.first, y - viewport.second, node.data.width,
-                          node.data.height};
-      for (double value : values) out.setValueAtIndex(rt, at++, value);
-      auto shift = id == 0 ? std::pair<float, float>{0, 0} : scrollOf(id);
-      for (uint32_t child : node.children) self(self, child, x - shift.first, y - shift.second);
-    };
-    for (uint32_t id : roots) place(place, id, 0, 0);
+    std::vector<double> values;
+    values.reserve(model.size() * 5);
+    float rect[4];
+    for (const auto& entry : model) {
+      if (!sn_core_rect(core, entry.first, rect)) continue;
+      values.insert(values.end(), {static_cast<double>(entry.first), rect[0], rect[1], rect[2], rect[3]});
+    }
+    jsi::Array out(rt, values.size());
+    for (size_t i = 0; i < values.size(); ++i) out.setValueAtIndex(rt, i, values[i]);
     return out;
   }
 
@@ -875,14 +1006,16 @@ struct Host {
       return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}));
     }));
     bridge.setProperty(rt, "screenshot", function("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      JNIEnv* e = env();
-      auto png = static_cast<jstring>(e->CallObjectMethod(owner, screenshot));
-      check(rt, e);
-      const char* chars = e->GetStringUTFChars(png, nullptr);
-      jsi::Value out = jsi::String::createFromAscii(rt, chars);
-      e->ReleaseStringUTFChars(png, chars);
-      e->DeleteLocalRef(png);
-      return out;
+      auto executor = jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "capture"), 1,
+          [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+            shot = args[0].asObject(rt).asFunction(rt);
+            JNIEnv* e = env();
+            e->CallVoidMethod(owner, screenshot);
+            check(rt, e);
+            return jsi::Value::undefined();
+          });
+      return rt.global().getPropertyAsFunction(rt, "Promise").callAsConstructor(rt, executor);
     }));
     bridge.setProperty(rt, "sweep", function("sweep", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 4) throw jsi::JSError(rt, "sweep takes a target, a distance, a duration, and a callback");
@@ -1148,6 +1281,13 @@ struct Host {
     return result;
   }
 
+  void finishShot(const std::string& png) {
+    if (!shot) return;
+    jsi::Function done = std::move(*shot);
+    shot.reset();
+    enter([&] { done.call(*runtime, jsi::String::createFromAscii(*runtime, png)); });
+  }
+
   void finishSweep(const std::string& result) {
     if (!swept) return;
     jsi::Function done = std::move(*swept);
@@ -1274,7 +1414,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
-  host->screenshot = env->GetMethodID(type, "screenshot", "()Ljava/lang/String;");
+  host->screenshot = env->GetMethodID(type, "screenshot", "()V");
   host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
   host->tap = env->GetMethodID(type, "tap", "(FF)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IF)V");
@@ -1292,6 +1432,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->storageLoad = env->GetMethodID(type, "storageLoad", "()Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "()V");
+  host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
@@ -1361,6 +1502,13 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeKey(JNIEnv* en
   std::string name = chars;
   env->ReleaseStringUTFChars(key, chars);
   return from(handle)->key(static_cast<uint32_t>(id), name);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {
+  const char* chars = env->GetStringUTFChars(png, nullptr);
+  std::string text(chars);
+  env->ReleaseStringUTFChars(png, chars);
+  from(handle)->finishShot(text);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSwept(JNIEnv* env, jobject, jlong handle, jstring result) {
@@ -1445,6 +1593,32 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv*
   return out;
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
+  std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
+                                                                               jbyteArray data) {
+  jsize length = env->GetArrayLength(data);
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
+  SnStr decoded = sn_core_decode_font(from(handle)->core, bytes.data(), bytes.size());
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(decoded.len));
+  if (decoded.len > 0) {
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(decoded.len), reinterpret_cast<const jbyte*>(decoded.ptr));
+  }
+  return out;
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  sn_core_invalidate_fonts(host->core);
+  host->sync(true);
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
@@ -1472,6 +1646,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   host->frames.clear();
   host->running.clear();
   host->swept.reset();
+  host->shot.reset();
   host->runtime.reset();
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);

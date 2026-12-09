@@ -471,6 +471,14 @@ fn gradient_stops_reach_the_host_unrepeated_and_in_srgb() {
     );
     let stops = layer_stops("linear-gradient(in oklch longer hue, red, blue)");
     assert!(stops[4].1[1] > 0.3, "{:?}", stops[4]);
+    assert_eq!(
+        layer_stops("linear-gradient(in oklab 90deg, white, black)"),
+        layer_stops("linear-gradient(90deg in oklab, white, black)")
+    );
+    assert_eq!(
+        layer_stops("linear-gradient(in oklab 90deg, white, black)").len(),
+        10
+    );
 }
 
 static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

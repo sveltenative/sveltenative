@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -40,10 +41,11 @@ class SvelteNativeView @JvmOverloads constructor(
   url: String = baseURL,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  internal val typesetter = Typesetter(density)
+  internal val images = Images(context, baseURL) { host }
+  internal val fonts = Fonts(context, Clients.http(context), images::resolve) { host }
+  internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val network = Network(Clients.http(context)) { host }
-  internal val images = Images(context, baseURL) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
@@ -99,6 +101,7 @@ class SvelteNativeView @JvmOverloads constructor(
     }
 
   init {
+    fonts.onChange = typesetter::reset
     setBackgroundColor(Color.WHITE)
     clipChildren = false
     isMotionEventSplittingEnabled = false
@@ -137,9 +140,27 @@ class SvelteNativeView @JvmOverloads constructor(
     updateEnv(width, height)
   }
 
-  internal fun screenshot(): String {
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    draw(Canvas(bitmap))
+  internal fun screenshot(done: (String) -> Unit) {
+    val window = (context as? Activity)?.window
+    if (window == null || !isAttachedToWindow) {
+      done(encode(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }))
+      return
+    }
+    invalidate()
+    Choreographer.getInstance().postFrameCallback {
+      post {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val origin = IntArray(2).also(::getLocationInWindow)
+        val area = Rect(origin[0], origin[1], origin[0] + width, origin[1] + height)
+        PixelCopy.request(window, area, bitmap, { result ->
+          if (result != PixelCopy.SUCCESS) draw(Canvas(bitmap))
+          done(encode(bitmap))
+        }, handler)
+      }
+    }
+  }
+
+  private fun encode(bitmap: Bitmap): String {
     val out = ByteArrayOutputStream()
     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
     bitmap.recycle()
@@ -187,6 +208,8 @@ class SvelteNativeView @JvmOverloads constructor(
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
 
   internal fun svg(id: Int): FloatArray = host.svg(id)
+
+  internal fun paint(id: Int): FloatArray = host.paint(id)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
@@ -242,6 +265,7 @@ class SvelteNativeView @JvmOverloads constructor(
           if (image != null) images.promote(id)
         }
       val index = view.index
+      val order = view.paintOrder
       view.update(
         frame,
         at,
@@ -256,7 +280,7 @@ class SvelteNativeView @JvmOverloads constructor(
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
-      } else if (index != view.index) {
+      } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }
       touched.add(view)
@@ -297,6 +321,8 @@ class SvelteNativeView @JvmOverloads constructor(
     if (viewportWidth < 0) return
     val html = views[0]
     val axes = html?.scrollAxes ?: 0
+    val overscroll = html?.overscroll ?: 0
+    viewport.overscroll(overscroll and 0xff, overscroll shr 8)
     fun extent(viewport: Int, frameEnd: Int, origin: Float, content: Float, axis: Int) =
       if (html == null || axes and axis == 0) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
     viewport.place(

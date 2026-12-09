@@ -78,7 +78,7 @@ internal class SvgDrawing(values: FloatArray) {
     }
   }
 
-  private class Reader(private val values: FloatArray) {
+  class Reader(private val values: FloatArray) {
     private var position = 0
 
     fun float(): Float = values.getOrElse(position++) { 0f }

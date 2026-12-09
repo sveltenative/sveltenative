@@ -19,6 +19,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public private(set) var url: URL?
 
   private let textEngine = TextEngine()
+  private let fonts: FontLoader
+  private var fontGeneration = UInt32(0)
   private let storage: Storage
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
@@ -44,8 +46,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     storage = Storage(origin: origin)
     self.baseURL = baseURL
     self.url = url ?? baseURL
+    fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
+    textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
+    fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     renderer = Renderer(owner: self, root: root, text: textEngine)
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
@@ -113,6 +119,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     engine = makeEngine()
     renderer.reset()
+    fontGeneration = 0
+    textEngine.show([])
     reported = [:]
     env = nil
     pressed = nil
@@ -188,7 +196,36 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     SvgDrawing(sn_core_svg(core, id))
   }
 
+  func paint(_ id: UInt32, key: UInt64) -> Effects {
+    Effects(sn_core_paint(core, id), key: key)
+  }
+
+  private func decodeFont(_ data: Data) -> Data {
+    data.withUnsafeBytes { bytes in
+      let decoded = sn_core_decode_font(
+        core, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
+      guard let pointer = decoded.ptr, decoded.len > 0 else { return Data() }
+      return Data(bytes: pointer, count: decoded.len)
+    }
+  }
+
+  private func fontsLoaded() {
+    textEngine.reset()
+    sn_core_invalidate_fonts(core)
+    guard isEvaluated else { return }
+    render()
+  }
+
+  private func syncFonts() {
+    let faces = sn_core_font_faces(core)
+    guard faces.generation != fontGeneration else { return }
+    fontGeneration = faces.generation
+    textEngine.show(UnsafeBufferPointer(start: faces.faces, count: faces.count).map(WebFace.init))
+    sn_core_invalidate_fonts(core)
+  }
+
   private func render() {
+    syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
     let applied = CACurrentMediaTime()

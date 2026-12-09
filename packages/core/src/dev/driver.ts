@@ -315,7 +315,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "screenshot": {
       if (native.screenshot == null)
         throw new Error("this host cannot take screenshots");
-      return { png: native.screenshot() };
+      return { png: await native.screenshot() };
     }
     case "tap": {
       if (native.tap == null) throw new Error("this host cannot tap");

@@ -7,7 +7,7 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import kotlin.math.roundToInt
 
-internal class Typesetter(private val density: Float) {
+internal class Typesetter(private val density: Float, private val fonts: Fonts) {
   private data class Font(
     val family: String,
     val size: Float,
@@ -18,10 +18,20 @@ internal class Typesetter(private val density: Float) {
     val features: String,
   )
 
+  private class Segment(val start: Int, val end: Int, val paint: TextPaint)
+
   private val paints = HashMap<Font, TextPaint>()
-  private val faces = HashMap<String, Typeface>()
+  private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
+  private val faces = HashMap<String, Typeface?>()
+  private val families = HashMap<String, List<String>>()
+
   private val metrics = Paint.FontMetrics()
   private val bounds = Rect()
+
+  fun reset() {
+    paints.clear()
+    variants.clear()
+  }
 
   fun paint(
     family: String,
@@ -34,7 +44,7 @@ internal class Typesetter(private val density: Float) {
   ): TextPaint =
     paints.getOrPut(Font(family, size, weight, italic, letterSpacing, numeric, features)) {
       TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(face(family), weight.coerceIn(1, 1000), italic)
+        typeface = primary(family, weight, italic)
         textSize = size * this@Typesetter.density
         this.letterSpacing = if (size > 0) letterSpacing / size else 0f
         fontFeatureSettings = settings(numeric, features)
@@ -54,7 +64,9 @@ internal class Typesetter(private val density: Float) {
   ) {
     val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
     if (text.isNotEmpty()) {
-      out[0] = paint.measureText(text) / density
+      var width = 0f
+      for (segment in segments(text, paint, family, weight, italic)) width += segment.paint.measureText(text, segment.start, segment.end)
+      out[0] = width / density
       return
     }
     paint.getFontMetrics(metrics)
@@ -68,26 +80,87 @@ internal class Typesetter(private val density: Float) {
     out[4] = -bounds.top / density
   }
 
-  fun draw(canvas: Canvas, text: String, paint: TextPaint, width: Float, baseline: Float, rtl: Boolean, wordSpacing: Float) {
-    if (wordSpacing == 0f) {
-      val x = if (rtl) width - paint.measureText(text) else 0f
-      canvas.drawTextRun(text, 0, text.length, 0, text.length, x, baseline, rtl, paint)
-      return
-    }
+  fun draw(
+    canvas: Canvas,
+    text: String,
+    paint: TextPaint,
+    family: String,
+    weight: Int,
+    italic: Boolean,
+    width: Float,
+    baseline: Float,
+    rtl: Boolean,
+    wordSpacing: Float,
+  ) {
     var cursor = if (rtl) width else 0f
-    var start = 0
-    while (start < text.length) {
-      var end = start
-      while (end < text.length && !isSpace(text[end])) end++
-      val word = end
-      while (end < text.length && isSpace(text[end])) end++
-      val extra = wordSpacing * (end - word)
-      val advance = paint.measureText(text, start, end)
-      if (rtl) cursor -= advance + extra
-      canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) cursor + extra else cursor, baseline, rtl, paint)
-      if (!rtl) cursor += advance + extra
-      start = end
+    for (segment in segments(text, paint, family, weight, italic)) {
+      var start = segment.start
+      while (start < segment.end) {
+        var end = if (wordSpacing == 0f) segment.end else start
+        if (wordSpacing != 0f) {
+          while (end < segment.end && !isSpace(text[end])) end++
+          while (end < segment.end && isSpace(text[end])) end++
+        }
+        val extra = wordSpacing * (start until end).count { isSpace(text[it]) }
+        val advance = segment.paint.measureText(text, start, end)
+        if (rtl) cursor -= advance + extra
+        canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) cursor + extra else cursor, baseline, rtl, segment.paint)
+        if (!rtl) cursor += advance + extra
+        start = end
+      }
     }
+  }
+
+  private fun names(family: String): List<String> =
+    families.getOrPut(family) { family.split(',').map { it.trim().trim('"', '\'').lowercase() }.filter { it.isNotEmpty() } }
+
+  private fun matching(name: String, weight: Int, italic: Boolean): List<WebFace>? {
+    val candidates = fonts.faces[name] ?: return null
+    val usable = candidates.filter { it.state != WebFace.State.Failed }
+    val best = usable.minWithOrNull(compareBy<WebFace>({ it.rank(weight, italic).first }, { it.rank(weight, italic).second })) ?: return emptyList()
+    return usable.filter { it.weight == best.weight && it.style == best.style }.asReversed()
+  }
+
+  private fun web(name: String, weight: Int, italic: Boolean, point: Int): Typeface? {
+    for (face in matching(name, weight, italic) ?: return null) {
+      if (!face.covers(point)) continue
+      val typeface = face.typeface(weight)
+      if (typeface == null) fonts.load(face) else return typeface
+    }
+    return null
+  }
+
+  private fun primary(family: String, weight: Int, italic: Boolean): Typeface {
+    for (name in names(family)) {
+      if (fonts.faces.containsKey(name)) {
+        web(name, weight, italic, 0x20)?.let { return it }
+        continue
+      }
+      resolve(name)?.let { return Typeface.create(it, weight.coerceIn(1, 1000), italic) }
+    }
+    return Typeface.create(Typeface.DEFAULT, weight.coerceIn(1, 1000), italic)
+  }
+
+  private fun segments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
+    val names = names(family)
+    if (names.none { fonts.faces.containsKey(it) }) return listOf(Segment(0, text.length, paint))
+    val out = ArrayList<Segment>()
+    var index = 0
+    while (index < text.length) {
+      val point = text.codePointAt(index)
+      val next = index + Character.charCount(point)
+      var chosen: Typeface? = null
+      for (name in names) {
+        chosen = if (fonts.faces.containsKey(name)) web(name, weight, italic, point) else resolve(name)?.let { Typeface.create(it, weight.coerceIn(1, 1000), italic) }
+        if (chosen != null) break
+      }
+      val variant = if (chosen == null || chosen === paint.typeface) paint else variants.getOrPut(paint to chosen) { TextPaint(paint).apply { typeface = chosen } }
+      val last = out.lastOrNull()
+      val joins = last != null && (last.paint === variant || Character.getType(point) == Character.NON_SPACING_MARK.toInt())
+      if (last != null && joins) out[out.size - 1] = Segment(last.start, next, last.paint) else out.add(Segment(index, next, variant))
+      index = next
+    }
+    return out
   }
 
   private fun isSpace(char: Char) = char == ' ' || char == '\u00A0'
@@ -102,18 +175,18 @@ internal class Typesetter(private val density: Float) {
     return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
   }
 
-  private fun face(family: String): Typeface =
-    faces.getOrPut(family) {
-      family.split(',').firstNotNullOfOrNull { resolve(it.trim().trim('"', '\'').lowercase()) } ?: Typeface.DEFAULT
-    }
-
-  private fun resolve(name: String): Typeface? =
-    when (name) {
-      "system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont", "sans-serif" -> Typeface.SANS_SERIF
-      "serif", "ui-serif" -> Typeface.SERIF
-      "monospace", "ui-monospace" -> Typeface.MONOSPACE
-      else -> Typeface.create(name, Typeface.NORMAL).takeIf { it !== Typeface.DEFAULT }
-    }
+  private fun resolve(name: String): Typeface? {
+    if (faces.containsKey(name)) return faces[name]
+    val found =
+      when (name) {
+        "system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont", "sans-serif" -> Typeface.SANS_SERIF
+        "serif", "ui-serif" -> Typeface.SERIF
+        "monospace", "ui-monospace" -> Typeface.MONOSPACE
+        else -> Typeface.create(name, Typeface.NORMAL).takeIf { it !== Typeface.DEFAULT }
+      }
+    faces[name] = found
+    return found
+  }
 
   private companion object {
     val NUMERIC = listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "zero")

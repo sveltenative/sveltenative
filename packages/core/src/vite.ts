@@ -9,6 +9,7 @@ import {
   build,
   DevEnvironment,
   parseSync,
+  searchForWorkspaceRoot,
   transformWithOxc,
   Visitor,
 } from "vite";
@@ -409,7 +410,16 @@ function native(entry: string, kit: KitNative | null): Plugin {
         };
       }
       return {
-        server: { fs: { allow: [PACKAGE_ROOT] } },
+        server: {
+          fs: {
+            allow: [
+              searchForWorkspaceRoot(
+                path.resolve(userConfig.root ?? process.cwd()),
+              ),
+              PACKAGE_ROOT,
+            ],
+          },
+        },
         builder: {
           async buildApp(builder) {
             const names = kit == null ? ["client", NATIVE] : [];
