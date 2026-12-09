@@ -561,7 +561,7 @@ export class WebDevice {
       this.logs.push({ level: "error", text: error.message, time: Date.now() });
     });
     await page.clock.install();
-    await page.goto(this.url, { waitUntil: "commit" });
+    await page.goto(this.url, { waitUntil: "commit", timeout: 0 });
     const socket = new WebSocket(
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
