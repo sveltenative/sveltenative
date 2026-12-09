@@ -403,16 +403,16 @@ const UI_ALIASES = new Map([
 
 function uiAliases(): Plugin {
   let uiRoot: string | null = null;
+  let manifest = "";
   return {
     name: "sveltenative:ui",
     enforce: "pre",
     configResolved(config) {
+      manifest = path.join(config.root, "package.json");
       try {
         uiRoot = path.join(
           path.dirname(
-            createRequire(path.join(config.root, "package.json")).resolve(
-              "@sveltenative/ui/package.json",
-            ),
+            createRequire(manifest).resolve("@sveltenative/ui/package.json"),
           ),
           "src",
         );
@@ -430,7 +430,7 @@ function uiAliases(): Plugin {
         importer.startsWith(uiRoot)
       )
         return null;
-      return this.resolve(target, importer, { ...options, skipSelf: true });
+      return this.resolve(target, manifest, { ...options, skipSelf: true });
     },
   };
 }
