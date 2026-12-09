@@ -2036,10 +2036,22 @@ function isFocusable(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
   }
+}
+
+function detailsOf(summary: SNElement): SNElement | null {
+  const details = summary.parent;
+  if (!(details instanceof SNElement) || details.tag !== "details") return null;
+  const first = details.children.find(
+    (child) => child instanceof SNElement && child.tag === "summary",
+  );
+  return first === summary ? details : null;
 }
 
 type FireInit = EventInit & {
@@ -2167,6 +2179,9 @@ function hasActivation(element: SNElement): boolean {
     case "a": {
       return element.attributes.has("href");
     }
+    case "summary": {
+      return detailsOf(element) != null;
+    }
     default: {
       return false;
     }
@@ -2246,6 +2261,13 @@ function toggle(activator: SNElement | null): Toggle | null {
 function activateAfterClick(activator: SNElement, target: SNElement): void {
   if (activator.tag === "a") {
     followLink(activator);
+    return;
+  }
+  if (activator.tag === "summary") {
+    const details = detailsOf(activator);
+    if (details == null) return;
+    details.toggleAttribute("open");
+    fire(details, "toggle");
     return;
   }
   if (activator.tag === "label") {
@@ -2516,8 +2538,7 @@ function didClick(element: SNElement): boolean {
 function didToggle(element: SNElement, isExpand: boolean): boolean {
   const isOpen =
     element.tag === "summary"
-      ? element.parent instanceof SNElement &&
-        element.parent.attributes.has("open")
+      ? (detailsOf(element)?.attributes.has("open") ?? false)
       : element.attributes.get("aria-expanded") === "true";
   if (isOpen === isExpand || element.disabled) return false;
   accessibilityClick(element);
