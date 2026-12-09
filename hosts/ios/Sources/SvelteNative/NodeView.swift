@@ -291,7 +291,8 @@ final class NodeView: UIView {
       text.show(
         engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
         font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
-        baseline: node.baseline, in: CGRect(origin: .zero, size: size), overhang: (node.textStyle.size / 2).rounded(.up))
+        baseline: node.baseline, in: CGRect(origin: .zero, size: size), overhang: (node.textStyle.size / 2).rounded(.up),
+        rtl: node.rtl)
     }
 
     if node.visible, node.isTextControl, let field, let value {
@@ -461,12 +462,14 @@ final class TextLayer: CALayer {
   private var baseline: CGFloat = 0
   private var contentWidth: CGFloat = 0
   private var overhang: CGFloat = 0
+  private var rtl = false
 
   func show(
     _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
-    overhang: CGFloat
+    overhang: CGFloat, rtl: Bool
   ) {
     self.line = line
+    self.rtl = rtl
     self.font = font
     self.color = color
     self.decoration = decoration.lines == 0 ? nil : decoration
@@ -484,7 +487,8 @@ final class TextLayer: CALayer {
     context.scaleBy(x: 1, y: -1)
     context.setFillColor(color)
     let y = bounds.height - overhang - baseline
-    context.textPosition = CGPoint(x: overhang / 2, y: y)
+    let start = rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    context.textPosition = CGPoint(x: overhang / 2 + start, y: y)
     CTLineDraw(line, context)
     if let decoration, contentWidth > 0 {
       decorate(context, decoration, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)

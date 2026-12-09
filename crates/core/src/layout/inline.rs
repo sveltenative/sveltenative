@@ -11,8 +11,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, ceil64, floor64, snap};
 use crate::style::{
-    ComputedStyle, Display, OverflowWrap, Position, TextAlign, TextTransform, UnicodeBidi,
-    VerticalAlign, WhiteSpace, WordBreak,
+    ComputedStyle, Display, LineHeight, OverflowWrap, Position, TextAlign, TextTransform,
+    UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak,
 };
 use crate::tree::{Kind, NodeId};
 use crate::values::Len;
@@ -367,7 +367,7 @@ impl Layout<'_> {
         let style = self.style(element).expect("styled");
         let font = self.state.fonts.id(style, self.measurer);
         let metrics = self.state.fonts.metrics(font);
-        let line_height = floor64(style.used_line_height(metrics.line_height));
+        let line_height = line_height(style, metrics.line_height);
         let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
         let side = |index: usize| {
             (
@@ -863,6 +863,15 @@ impl Layout<'_> {
     }
 }
 
+fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
+    match style.line_height {
+        LineHeight::Number(number) => {
+            ((f64::from(number) * f64::from(style.font_size) * 64.0).floor() / 64.0) as f32
+        }
+        _ => floor64(style.used_line_height(normal)),
+    }
+}
+
 fn key(piece: Piece) -> u64 {
     (u64::from(piece.item) << 8) | u64::from(piece.level)
 }
@@ -1329,7 +1338,7 @@ impl Layout<'_> {
                 Control::TextField | Control::TextArea => {
                     let font = self.state.fonts.id(style, self.measurer);
                     let metrics = self.state.fonts.metrics(font);
-                    let line_height = floor64(style.used_line_height(metrics.line_height));
+                    let line_height = line_height(style, metrics.line_height);
                     let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
                     let inner_top = style.border(0) + snap(style.padding[0].resolve(basis));
                     let inner_bottom = style.border(2) + snap(style.padding[2].resolve(basis));
