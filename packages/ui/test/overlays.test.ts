@@ -1,5 +1,5 @@
 import "./setup.ts";
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { nativeViews } from "@sveltenative/core/native";
 import { afterEach, expect, it } from "vitest";

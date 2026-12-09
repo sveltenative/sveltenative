@@ -1,4 +1,4 @@
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";

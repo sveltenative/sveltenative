@@ -1,4 +1,4 @@
-import { HeadlessHost } from "@sveltenative/core/dev";
+import { HeadlessHost } from "@sveltenative/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,

@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { AppOptions } from "#vite";
+import type { AppOptions } from "#plugins";
 import type { IntlOptions } from "#vite-intl";
-import { nativePlugins, scoped } from "#vite";
+import { nativePlugins, scoped } from "#plugins";
 import { INTL_MODULE } from "#vite-intl";
 
 export type KitConfig = Record<string, unknown> & {

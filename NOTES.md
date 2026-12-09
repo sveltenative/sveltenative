@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: public entry points
+
+- `@sveltenative/core` has four public entry points: `.` (`start`), `/vite` (`sveltenative()`, plus the `AppOptions`, `IntlOptions`, and `KitConfig` types of its options), `/headless`, and `/native`. The docs cover only these four.
+- Compiled components and the CLI import four more, which live under `/internal/`: `/internal/renderer`, `/internal/html`, `/internal/a11y`, and `/internal/dev`. These stay in `exports` because code outside the package needs them, but the docs leave them out.
+- Modules that only the package and its own tests use stay behind `#` imports. The Vite plugin's internals (`nativePlugins`, `scoped`, `lowerUnicodeSets`, and the rest) moved from `vite.ts` to `plugins.ts`, which `#plugins` reaches. The CLI is a separate package, so it can't use those imports. It gets the two names it needs (`RELEASE_DRIVER` and the `NativeApi` type) from `/internal/dev`.
+- `/headless` exports `walk` and the `AXNode` and `Rect` types, so that a headless test doesn't need an internal entry. `Rect` is defined once, in `a11y.ts`.
+- Prior art checked: Svelte exports `svelte/internal/client`, `svelte/internal/server`, and the other `svelte/internal/*` paths for compiled code, and keeps package-only modules behind `#client`, `#compiler`, and `#shared`. SvelteKit keeps `#app/*` and `#internal` private and exports `@sveltejs/kit/internal` and `@sveltejs/kit/internal/server` for generated code.
+
 ### 2026-12-09: constraint validation
 
 - The DOM facade implements the constraint validation API on controls and forms: `validity`, `validationMessage`, `willValidate`, `setCustomValidity()`, `checkValidity()`, and `reportValidity()`, with Chromium's English messages. A submit through a button, Enter, or `requestSubmit()` validates the form first, unless the form has `novalidate` or the submitter has `formnovalidate`. `submit()` skips validation, as browsers do.

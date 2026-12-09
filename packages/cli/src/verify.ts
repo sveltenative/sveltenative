@@ -1,12 +1,15 @@
-import type { AXNode, ReaderTree } from "@sveltenative/core/a11y";
-import type { Controller, Device, Log } from "@sveltenative/core/dev";
-import { readerMismatches } from "@sveltenative/core/a11y";
+import type {
+  AXNode,
+  ReaderTree,
+  Rect,
+} from "@sveltenative/core/internal/a11y";
+import type { Controller, Device, Log } from "@sveltenative/core/internal/dev";
+import { readerMismatches } from "@sveltenative/core/internal/a11y";
 import { Buffer } from "node:buffer";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-type Rect = { x: number; y: number; width: number; height: number };
 type Tree = {
   tag: string;
   class?: string;

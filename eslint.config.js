@@ -106,7 +106,7 @@ export default antfu(
     },
   },
   {
-    files: ["**/vite.ts", "apps/*/api.ts"],
+    files: ["**/vite.ts", "packages/core/src/plugins.ts", "apps/*/api.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {

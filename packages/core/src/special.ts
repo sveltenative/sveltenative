@@ -242,7 +242,8 @@ function rewriteHtml(
     tag.end,
     `<SN__Html html={${sourceOf(source, tag.expression)}} />`,
   );
-  const line = 'import { Html as SN__Html } from "@sveltenative/core/html";';
+  const line =
+    'import { Html as SN__Html } from "@sveltenative/core/internal/html";';
   if (!imports.includes(line)) imports.unshift(line);
 }
 

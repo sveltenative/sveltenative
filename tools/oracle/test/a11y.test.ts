@@ -1,4 +1,4 @@
-import type { AXNode } from "@sveltenative/core/a11y";
+import type { AXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";

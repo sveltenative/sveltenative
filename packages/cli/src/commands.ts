@@ -1,4 +1,4 @@
-import { OPERATIONS } from "@sveltenative/core/dev";
+import { OPERATIONS } from "@sveltenative/core/internal/dev";
 import {
   FLAGS as CREATE_FLAGS,
   OPTIONS as CREATE_OPTIONS,

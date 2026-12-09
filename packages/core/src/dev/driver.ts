@@ -1,4 +1,5 @@
 import { flushSync } from "svelte";
+import type { Rect } from "#a11y";
 import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
@@ -18,7 +19,6 @@ import {
 import type { Op } from "./protocol.ts";
 import { devState } from "./state.ts";
 
-type Rect = { x: number; y: number; width: number; height: number };
 type TreeNode = {
   tag: string;
   id?: string;

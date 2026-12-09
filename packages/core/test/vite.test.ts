@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
 import { templateOf } from "#kit/vite";
-import { lowerUnicodeSets, scoped, sveltenative } from "#vite";
+import { lowerUnicodeSets, scoped } from "#plugins";
+import { sveltenative } from "#vite";
 
 it.each([
   [

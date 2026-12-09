@@ -1,10 +1,8 @@
-import type { AXNode } from "@sveltenative/core/a11y";
-import type { Log, Message, Op } from "@sveltenative/core/dev";
+import type { AXNode, Rect } from "@sveltenative/core/internal/a11y";
+import type { Log, Message, Op } from "@sveltenative/core/internal/dev";
 import type { Browser, CDPSession, Page } from "playwright-core";
-import { HUB_PATH } from "@sveltenative/core/dev";
+import { HUB_PATH } from "@sveltenative/core/internal/dev";
 import { chromium } from "playwright-core";
-
-type Rect = { x: number; y: number; width: number; height: number };
 
 const STYLES = [
   "display",

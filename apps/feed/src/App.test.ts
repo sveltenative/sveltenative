@@ -1,4 +1,4 @@
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, PAGE_SIZE } from "#api";

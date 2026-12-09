@@ -1,5 +1,11 @@
 #!/usr/bin/env node
-import { Controller, HeadlessHost, isOp, OPS } from "@sveltenative/core/dev";
+import type { Rect } from "@sveltenative/core/internal/a11y";
+import {
+  Controller,
+  HeadlessHost,
+  isOp,
+  OPS,
+} from "@sveltenative/core/internal/dev";
 import { create } from "create-sveltenative";
 import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
@@ -32,7 +38,6 @@ import { rebuildCommand, sourceStamp } from "./stamp.ts";
 import { verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
-type Rect = { x: number; y: number; width: number; height: number };
 type Tree = {
   tag: string;
   class?: string;
