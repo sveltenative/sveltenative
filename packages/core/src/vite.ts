@@ -16,11 +16,13 @@ import {
   Visitor,
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
+import type { IntlOptions } from "./vite-intl.ts";
 import { rewriteBindings } from "./bind.ts";
 import { unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
 import { ANIMATE_MARKER, TRANSITION_MARKER } from "./special.ts";
+import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 
 type Environment = "client" | "native";
 export type KitNative = {
@@ -333,7 +335,7 @@ function nativeSource(entry: string): Plugin {
       }
       if (file === entryFile)
         return {
-          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(DOM)};\n${code}`,
+          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(INTL_MODULE)};\nimport ${JSON.stringify(DOM)};\n${code}`,
           map: null,
         };
       return null;
@@ -663,12 +665,14 @@ export function nativePlugins({
   svelteOptions = {},
   kit = null,
   ui = true,
+  intl = {},
 }: {
   entry: string;
   web: Array<Plugin>;
   svelteOptions?: Parameters<typeof svelte>[0];
   kit?: KitNative | null;
   ui?: boolean;
+  intl?: IntlOptions;
 }): Array<Plugin> {
   let isServe = false;
   const nativeSvelte = svelte({
@@ -692,6 +696,7 @@ export function nativePlugins({
     ...scoped(
       [
         ...(ui ? [uiAliases()] : []),
+        intlPolyfills(intl),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
@@ -709,6 +714,7 @@ export function nativePlugins({
 export function sveltenative({
   entry = "/src/main.ts",
   ui = true,
-}: { entry?: string; ui?: boolean } = {}): Array<Plugin> {
-  return nativePlugins({ entry, web: scoped(svelte(), "client"), ui });
+  intl = {},
+}: { entry?: string; ui?: boolean; intl?: IntlOptions } = {}): Array<Plugin> {
+  return nativePlugins({ entry, web: scoped(svelte(), "client"), ui, intl });
 }
