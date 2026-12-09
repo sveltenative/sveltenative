@@ -2,6 +2,10 @@ import type { AXNode, Rect } from "@sveltenative/core/internal/a11y";
 import type { Log, Message, Op } from "@sveltenative/core/internal/dev";
 import type { Browser, CDPSession, Page } from "playwright-core";
 import { HUB_PATH } from "@sveltenative/core/internal/dev";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
 import { chromium } from "playwright-core";
 
 const STYLES = [
@@ -15,6 +19,33 @@ const STYLES = [
   "line-height",
   "opacity",
 ];
+
+async function launch(): Promise<Browser> {
+  try {
+    return await chromium.launch();
+  } catch (error) {
+    if (!(
+      error instanceof Error &&
+      error.message.includes("Executable doesn't exist")
+    ))
+      throw error;
+  }
+  process.stdout.write("Installing Chromium for the web device\n");
+  const manifest = createRequire(import.meta.url).resolve(
+    "playwright-core/package.json",
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(path.dirname(manifest), "cli.js"),
+      "install",
+      "--only-shell",
+      "chromium",
+    ],
+    { stdio: "inherit" },
+  );
+  return chromium.launch();
+}
 
 function advanceAnimations(milliseconds: number): void {
   for (const animation of document.getAnimations()) {
@@ -538,7 +569,7 @@ export class WebDevice {
   }
 
   async start(): Promise<void> {
-    this.browser = await chromium.launch();
+    this.browser = await launch();
     const context = await this.browser.newContext({
       viewport: { width: 390, height: 844 },
       hasTouch: true,

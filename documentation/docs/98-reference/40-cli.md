@@ -20,7 +20,7 @@ sveltenative dev [platforms...]
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
 ## sveltenative devices
@@ -45,7 +45,7 @@ sveltenative drive <op> [args...]
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--out <file>`: Writes the screenshot to this file, which defaults to `screenshot.png`.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
@@ -87,7 +87,7 @@ sveltenative verify
 
 Options:
 
-- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
 <!-- end generated -->

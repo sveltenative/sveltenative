@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "#devices";
-import { launches, nativeDevices, target } from "#devices";
+import { launches, nativeDevices, targets } from "#devices";
 
 const SIMCTL = JSON.stringify({
   devices: {
@@ -74,7 +74,7 @@ describe("launches", () => {
     ["an emulator serial", "emulator-5586", "emulator-5586"],
     ["an AVD name", "Pixel_9", "emulator-5586"],
   ])("matches %s", (_, on, id) => {
-    expect(ids(launches(devices, [], on))).toEqual([id]);
+    expect(ids(launches(devices, [], [on]))).toEqual([id]);
   });
 
   it("picks the running device on each platform without --on", () => {
@@ -85,24 +85,36 @@ describe("launches", () => {
   });
 
   it("uses --on on its own platform and the running device on the others", () => {
-    expect(ids(launches(devices, ["ios", "android"], "Pixel_9"))).toEqual([
+    expect(ids(launches(devices, ["ios", "android"], ["Pixel_9"]))).toEqual([
       "AAAA-1111",
       "emulator-5586",
     ]);
-    expect(ids(launches(devices, ["android"], "iPhone 17 Pro"))).toEqual([
+    expect(ids(launches(devices, ["android"], ["iPhone 17 Pro"]))).toEqual([
       "emulator-5586",
       "BBBB-2222",
     ]);
   });
 
+  it("takes one --on per platform and checks every name", () => {
+    expect(
+      ids(launches(devices, [], ["iPhone 17 Pro", "emulator-5586"])),
+    ).toEqual(["BBBB-2222", "emulator-5586"]);
+    expect(() => launches(devices, [], ["iPhone 17", "iPhone 17 Pro"])).toThrow(
+      "--on names two iOS simulators (iPhone 17 (AAAA-1111) and iPhone 17 Pro (BBBB-2222)); pass --on once per platform",
+    );
+    expect(() => launches(devices, ["ios"], ["iPhone 17", "Galaxy"])).toThrow(
+      "no simulator or emulator matches Galaxy",
+    );
+  });
+
   it("lists what's running when nothing matches", () => {
-    expect(() => launches(devices, ["ios"], "Galaxy")).toThrow(
+    expect(() => launches(devices, ["ios"], ["Galaxy"])).toThrow(
       "no simulator or emulator matches Galaxy; running: iPhone 17 (AAAA-1111), Pixel_9 (emulator-5586)",
     );
   });
 
   it("asks for a UDID when a name matches more than one simulator", () => {
-    expect(() => launches(devices, [], "iPad Air")).toThrow(
+    expect(() => launches(devices, [], ["iPad Air"])).toThrow(
       "2 devices match iPad Air (CCCC-3333, DDDD-4444); pick one by its ID with --on",
     );
   });
@@ -119,7 +131,7 @@ describe("launches", () => {
   });
 });
 
-describe("target", () => {
+describe("targets", () => {
   const connected = [
     { name: "iPhone 17", platform: "ios" },
     { name: "Pixel_9", platform: "android" },
@@ -133,10 +145,14 @@ describe("target", () => {
     ["an emulator serial", "emulator-5586", "Pixel_9"],
     ["nothing it knows", "Galaxy", "Galaxy"],
   ])("resolves %s", async (_, on, name) => {
-    expect(await target(on, connected, run)).toBe(name);
+    expect(await targets([on], connected, run)).toEqual([name]);
   });
 
-  it("leaves no target alone", async () => {
-    expect(await target(undefined, connected, run)).toBeUndefined();
+  it("leaves no target alone without asking simctl or adb", async () => {
+    expect(await targets([], connected, failing)).toEqual([]);
+    expect(await targets(["ios", "chromium"], connected, failing)).toEqual([
+      "ios",
+      "chromium",
+    ]);
   });
 });

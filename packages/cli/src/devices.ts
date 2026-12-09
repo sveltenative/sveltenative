@@ -145,30 +145,38 @@ function pick(
 export function launches(
   devices: Array<NativeDevice>,
   platforms: ReadonlyArray<NativePlatform>,
-  on?: string,
+  on: ReadonlyArray<string> = [],
 ): Array<NativeDevice> {
-  const named = on == null ? null : match(devices, on);
-  if (on != null && named == null)
-    throw new Error(
-      `no simulator or emulator matches ${on}; ${running(devices)}`,
-    );
-  const wanted = new Set(platforms);
-  if (named != null) wanted.add(named.platform);
-  return [...wanted].map((platform) =>
-    named?.platform === platform ? named : pick(devices, platform),
+  const named = new Map<NativePlatform, NativeDevice>();
+  for (const name of on) {
+    const found = match(devices, name);
+    if (found == null)
+      throw new Error(
+        `no simulator or emulator matches ${name}; ${running(devices)}`,
+      );
+    const other = named.get(found.platform);
+    if (other != null && other.id !== found.id)
+      throw new Error(
+        `--on names two ${KIND[found.platform]}s (${describe(other)} and ${describe(found)}); pass --on once per platform`,
+      );
+    named.set(found.platform, found);
+  }
+  const wanted = new Set([...platforms, ...named.keys()]);
+  return [...wanted].map(
+    (platform) => named.get(platform) ?? pick(devices, platform),
   );
 }
 
-export async function target(
-  on: string | undefined,
+export async function targets(
+  on: ReadonlyArray<string>,
   connected: ReadonlyArray<{ name: string; platform: string }>,
   run: Run,
-): Promise<string | undefined> {
-  if (
-    on == null ||
-    isPlatform(on) ||
-    connected.some((device) => device.name === on)
-  )
-    return on;
-  return match(await nativeDevices(run), on)?.name ?? on;
+): Promise<Array<string>> {
+  const isKnown = (name: string): boolean =>
+    isPlatform(name) || connected.some((device) => device.name === name);
+  if (on.every((name) => isKnown(name))) return [...on];
+  const devices = await nativeDevices(run);
+  return on.map((name) =>
+    isKnown(name) ? name : (match(devices, name)?.name ?? name),
+  );
 }

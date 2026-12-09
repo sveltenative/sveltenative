@@ -12,6 +12,7 @@ my-app/
 ├ .gitignore
 ├ index.html
 ├ package.json
+├ pnpm-workspace.yaml
 ├ tsconfig.json
 └ vite.config.ts
 ```
@@ -73,11 +74,15 @@ The scripts wrap the `sveltenative` [command line](cli):
 - `build:ios` and `build:android` build release apps
 - `check` runs `svelte-check`
 
+## pnpm-workspace.yaml
+
+This file holds the pnpm settings for the app. It turns off the postinstall script of `core-js`, which `@sveltenative/core` depends on. Without that setting, `pnpm install` fails, because pnpm refuses to install a package whose build script you haven't allowed or denied.
+
 ## Generated folders
 
 `.gitignore` already lists these folders, which get created as you work:
 
-- `.sveltenative/` holds the address of the running dev server, and the native projects that a release build generates in `.sveltenative/ios` and `.sveltenative/android`
+- `.sveltenative/` holds the address of the running dev server, the dev app projects that `sveltenative dev` builds (in `.sveltenative/dev-ios` and `.sveltenative/dev-android`), and the native projects that a release build generates (in `.sveltenative/ios` and `.sveltenative/android`)
 - `dist/` holds build output (`dist/web` and `dist/native` from `vite build`) and the release apps in `dist/ios` and `dist/android`
 
 There's no Xcode or Android Studio project to check in. Each release build generates one from the `app` options, so we recommend treating `.sveltenative/` as disposable.

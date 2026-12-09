@@ -30,7 +30,7 @@ import {
   launches,
   nativeDevices,
   PLATFORMS,
-  target,
+  targets,
 } from "./devices.ts";
 import { host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
@@ -57,11 +57,11 @@ async function stdout(command: string, args: Array<string>): Promise<string> {
   return stdout;
 }
 
-async function resolveTarget(
+async function resolveTargets(
   controller: Controller,
-  on: string | undefined,
-): Promise<string | undefined> {
-  return target(on, on == null ? [] : await controller.devices(), stdout);
+  on: Array<string>,
+): Promise<Array<string>> {
+  return targets(on, on.length === 0 ? [] : await controller.devices(), stdout);
 }
 
 function print(text: string): void {
@@ -223,15 +223,15 @@ function platformsOf(names: Array<string>): Set<Platform> {
 
 async function dev(
   names: Array<string>,
-  on: string | undefined,
+  on: Array<string>,
   port: string | undefined,
 ): Promise<void> {
   const platforms = platformsOf(names);
   const native = NATIVE.filter((platform) => platforms.has(platform));
   const devices =
-    on != null || native.length > 0
+    on.length > 0 || native.length > 0
       ? launches(
-          await nativeDevices(stdout, on == null ? native : NATIVE),
+          await nativeDevices(stdout, on.length === 0 ? native : NATIVE),
           native,
           on,
         )
@@ -245,22 +245,33 @@ async function dev(
   await server.listen();
   server.printUrls();
   const url = server.resolvedUrls?.local[0];
-  if (url == null) throw new Error("the dev server has no local address");
-  mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
-  writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
+  if (url == null) {
+    await server.close();
+    throw new Error("the dev server has no local address");
+  }
   const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
   const web = platforms.has("web") ? new WebDevice(url) : null;
-  await headless?.start();
-  await web?.start();
-  for (const device of devices)
-    await (device.platform === "ios"
-      ? launchIos(url, device)
-      : launchAndroid(url, device));
-  const stop = async (): Promise<void> => {
+  const close = async (): Promise<void> => {
     rmSync(path.join(root, STATE), { force: true });
     headless?.close();
     await web?.close();
     await server.close();
+  };
+  try {
+    mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
+    writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
+    await headless?.start();
+    await web?.start();
+    for (const device of devices)
+      await (device.platform === "ios"
+        ? launchIos(url, device)
+        : launchAndroid(url, device));
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  const stop = async (): Promise<void> => {
+    await close();
     process.exit(0);
   };
   process.once("SIGINT", () => void stop());
@@ -270,19 +281,17 @@ async function dev(
 async function drive(
   op: string,
   args: Array<string>,
-  on?: string,
+  on: Array<string>,
   out = "screenshot.png",
   port?: string,
 ): Promise<void> {
   if (!isOp(op))
     throw new Error(`unknown operation ${op}; one of: ${OPS.join(", ")}`);
+  if (on.length > 1) throw new Error("drive takes one --on");
   const controller = await Controller.connect(server(port).url);
   try {
-    const value = await controller.drive(
-      op,
-      args,
-      await resolveTarget(controller, on),
-    );
+    const [target] = await resolveTargets(controller, on);
+    const value = await controller.drive(op, args, target);
     if (op === "screenshot") {
       const file = path.resolve(out);
       writeFileSync(
@@ -312,7 +321,7 @@ async function main(): Promise<number> {
   }
   switch (command) {
     case "dev": {
-      await dev(rest, values.on, values.port);
+      await dev(rest, values.on ?? [], values.port);
       return 0;
     }
     case "devices": {
@@ -325,7 +334,7 @@ async function main(): Promise<number> {
     }
     case "drive": {
       const [op = "", ...args] = rest;
-      await drive(op, args, values.on, values.out, values.port);
+      await drive(op, args, values.on ?? [], values.out, values.port);
       return 0;
     }
     case "build": {
@@ -356,7 +365,7 @@ async function main(): Promise<number> {
       const problems = await verify(
         controller,
         root,
-        await resolveTarget(controller, values.on),
+        await resolveTargets(controller, values.on ?? []),
       );
       controller.close();
       return problems === 0 ? 0 : 1;

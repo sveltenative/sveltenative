@@ -1,3 +1,4 @@
+import type { CompileOptions } from "svelte/compiler";
 import type { Plugin, PluginOption } from "vite";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,7 +17,7 @@ export type KitConfig = Record<string, unknown> & {
   version?: { name?: string };
   outDir?: string;
   preprocess?: unknown;
-  compilerOptions?: Record<string, unknown>;
+  compilerOptions?: CompileOptions;
 };
 
 type Attributes = Record<string, string>;

@@ -9,7 +9,7 @@ export const OPTIONS = {
   simulator: { type: "boolean", default: false },
   driver: { type: "boolean", default: false },
   team: { type: "string" },
-  on: { type: "string" },
+  on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
   help: { type: "boolean", short: "h", default: false },
@@ -32,7 +32,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   on: {
     value: "<device>",
     summary:
-      "Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
+      "Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.",
   },
   out: {
     value: "<file>",
