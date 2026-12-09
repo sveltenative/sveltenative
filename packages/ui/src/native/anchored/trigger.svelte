@@ -62,6 +62,12 @@
       "aria-expanded": anchored.open,
       "aria-controls": anchored.contentId,
     }),
+    ...(anchored.kind === "link-preview" && {
+      role: "button",
+      "aria-haspopup": "dialog",
+      "aria-expanded": anchored.open,
+      "aria-controls": anchored.contentId,
+    }),
     ...(anchored.kind === "tooltip" && {
       type: "button",
       disabled,

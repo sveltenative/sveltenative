@@ -87,14 +87,12 @@ it("leaves a popover an unnamed, non-modal dialog beside the live page", async (
   expect(named(target, "Before")?.role).toBe("button");
 });
 
-it("names a tooltip from its content and describes its trigger with it", async () => {
+it("keeps tooltip content generic and describes its trigger with it, as Bits UI does", async () => {
   const target = await open("show-tooltip");
   const found = surfaces(target);
   expect(found).toHaveLength(1);
-  expect(found[0]).toMatchObject({
-    role: "tooltip",
-    name: "Saved automatically",
-  });
+  expect(found[0]?.role).toBe("generic");
+  expect(found[0]?.focusable).toBeUndefined();
   expect(found[0]?.modal).toBeUndefined();
   expect(named(target, "Hint")?.description).toBe("Saved automatically");
 });
@@ -106,5 +104,9 @@ it("keeps link preview content generic and unnamed, as Bits UI does", async () =
   expect(found[0]?.role).toBe("generic");
   expect(found[0]?.name).toBeUndefined();
   expect(found[0]?.modal).toBeUndefined();
-  expect(named(target, "Ada")?.role).toBe("link");
+  expect(named(target, "Ada")).toMatchObject({
+    role: "button",
+    expanded: true,
+    haspopup: "dialog",
+  });
 });
