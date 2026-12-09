@@ -1,4 +1,10 @@
-# Svelte Native
+<div align="center">
+
+<a href="https://sveltenative.dev"><img src=".github/assets/logo.svg" width="96" height="118" alt="Svelte Native logo"></a>
+
+<h1>Svelte Native</h1>
+
+</div>
 
 Svelte Native lets you write Svelte components with HTML elements and CSS, and run them as native iOS and Android apps and on the web, from one codebase.
 
