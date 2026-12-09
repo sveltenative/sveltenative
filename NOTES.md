@@ -169,7 +169,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
-- On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
+- On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
 - The `width` and `height` attributes of an image do not produce Chromium's `aspect-ratio: auto <width> / <height>`.
 - The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.

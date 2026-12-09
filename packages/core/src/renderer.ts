@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
+import type { FontFaceSet } from "./dom/fonts.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { EventInit } from "./web/events.ts";
@@ -1501,6 +1502,7 @@ export const selection: Selection = {
 export class SNDocument extends EventTarget {
   static readonly DOCUMENT_NODE = DOCUMENT_NODE;
   private titleText = "";
+  declare readonly fonts: FontFaceSet;
   readonly nodeType = DOCUMENT_NODE;
   readonly nodeName = "#document";
   readonly parentNode = null;
@@ -1599,10 +1601,6 @@ export class SNDocument extends EventTarget {
 
   set cookie(value: string) {
     nativeHost()?.setCookie?.(this.URL, value);
-  }
-
-  get fonts(): { ready: Promise<void>; status: string } {
-    return { ready: Promise.resolve(), status: "loaded" };
   }
 
   hasFocus(): boolean {

@@ -1134,6 +1134,24 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
 }
 
 /// # Safety
+/// `core` must be live. The result is JSON and stays valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
+    let core = unsafe { &mut *core };
+    core.value = core.core.fonts_report();
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live. `status` is 0 (unloaded), 1 (loading), 2 (loaded), or 3 (error) for the
+/// face at `index` in `sn_core_font_faces` order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, status: u8) {
+    let core = unsafe { &mut *core };
+    core.core.set_font_status(index as usize, status);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {

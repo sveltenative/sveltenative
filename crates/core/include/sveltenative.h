@@ -296,6 +296,10 @@ bool sn_core_media_matches(SnCore *core, SnStr query);
 
 SnFontFaces sn_core_font_faces(SnCore *core);
 
+SnStr sn_core_fonts(SnCore *core);
+
+void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
+
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);

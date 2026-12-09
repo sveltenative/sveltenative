@@ -13,6 +13,7 @@ final class WebFace: @unchecked Sendable {
   let weight: ClosedRange<CGFloat>
   let style: UInt8
   let ranges: Array<ClosedRange<UInt32>>
+  var index = 0
   var state = State.idle
 
   init(_ face: SnFontFace) {
@@ -33,6 +34,15 @@ final class WebFace: @unchecked Sendable {
   var descriptor: CTFontDescriptor? {
     if case .loaded(let descriptor) = state { return descriptor }
     return nil
+  }
+
+  var status: UInt8 {
+    switch state {
+    case .idle: 0
+    case .loading: 1
+    case .loaded: 2
+    case .failed: 3
+    }
   }
 
   var isFailed: Bool {
@@ -75,6 +85,7 @@ private let supportedFormats: Set<String> = [
 final class FontLoader {
   var decode: (Data) -> Data = { $0 }
   var onLoad: () -> Void = {}
+  var onStatus: (WebFace) -> Void = { _ in }
   private let base: URL?
   private var isScheduled = false
 
@@ -85,20 +96,21 @@ final class FontLoader {
   func load(_ face: WebFace) {
     guard case .idle = face.state else { return }
     face.state = .loading
+    onStatus(face)
     attempt(face, from: 0)
   }
 
   private func attempt(_ face: WebFace, from index: Int) {
     guard index < face.sources.count else {
       face.state = .failed
-      loaded()
+      loaded(face)
       return
     }
     let source = face.sources[index]
     if source.local {
       if let font = UIFont(name: source.url, size: 12) {
         face.state = .loaded(CTFontCopyFontDescriptor(font as CTFont))
-        loaded()
+        loaded(face)
       } else {
         attempt(face, from: index + 1)
       }
@@ -119,7 +131,7 @@ final class FontLoader {
             let descriptor = CTFontManagerCreateFontDescriptorFromData(decoded as CFData)
           {
             face.state = .loaded(descriptor)
-            self.loaded()
+            self.loaded(face)
           } else {
             self.attempt(face, from: index + 1)
           }
@@ -128,7 +140,8 @@ final class FontLoader {
     }.resume()
   }
 
-  private func loaded() {
+  private func loaded(_ face: WebFace) {
+    onStatus(face)
     guard !isScheduled else { return }
     isScheduled = true
     DispatchQueue.main.async {

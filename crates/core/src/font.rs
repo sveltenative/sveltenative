@@ -19,6 +19,62 @@ pub struct FontFace {
     pub stretch: [f32; 2],
     pub ranges: Vec<[u32; 2]>,
     pub display: u8,
+    pub declared: [Option<String>; 3],
+}
+
+impl FontFace {
+    pub fn key(&self) -> String {
+        let urls: Vec<&str> = self
+            .sources
+            .iter()
+            .map(|source| source.url.as_str())
+            .collect();
+        format!(
+            "{}|{}|{:?}|{}|{:?}|{:?}|{:?}",
+            self.family,
+            urls.join(","),
+            self.weight,
+            self.style,
+            self.oblique,
+            self.stretch,
+            self.ranges
+        )
+    }
+
+    pub fn describe(&self) -> serde_json::Value {
+        let declared = |index: usize| {
+            self.declared[index]
+                .clone()
+                .unwrap_or_else(|| "normal".to_owned())
+        };
+        let ranges: Vec<String> = self
+            .ranges
+            .iter()
+            .map(|[start, end]| {
+                if start == end {
+                    format!("U+{start:X}")
+                } else {
+                    format!("U+{start:X}-{end:X}")
+                }
+            })
+            .collect();
+        serde_json::json!({
+            "family": self.family,
+            "weight": declared(0),
+            "style": declared(1),
+            "stretch": declared(2),
+            "unicodeRange": ranges.join(", "),
+            "display": DISPLAYS[usize::from(self.display.min(4))],
+        })
+    }
+}
+
+fn declared(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
 }
 
 pub const NORMAL: u8 = 0;
@@ -156,9 +212,16 @@ pub fn parse(declarations: &[Declaration]) -> Option<FontFace> {
         stretch: [100.0, 100.0],
         ranges: vec![[0, 0x0010_FFFF]],
         display: 0,
+        declared: [None, None, None],
     };
     for declaration in declarations {
-        let value = declaration.value.trim();
+        let raw = declaration.value.trim();
+        let lower = raw.to_ascii_lowercase();
+        let value = if matches!(declaration.name.as_str(), "font-family" | "src") {
+            raw
+        } else {
+            lower.as_str()
+        };
         match declaration.name.as_str() {
             "font-family" => face.family = family(value)?,
             "src" => {
@@ -171,29 +234,30 @@ pub fn parse(declarations: &[Declaration]) -> Option<FontFace> {
             "font-weight" => {
                 if let Some(weight) = range(value, weight) {
                     face.weight = weight;
+                    face.declared[0] = Some(declared(value));
                 }
             }
             "font-stretch" | "font-width" => {
                 if let Some(stretch) = range(value, stretch) {
                     face.stretch = stretch;
+                    face.declared[2] = Some(declared(value));
                 }
             }
             "font-style" => {
                 let words: Vec<&str> = value.split_whitespace().collect();
-                match words.as_slice() {
-                    ["normal"] => face.style = NORMAL,
-                    ["italic"] => face.style = ITALIC,
-                    ["oblique"] => {
-                        face.style = OBLIQUE;
-                        face.oblique = [14.0, 14.0];
-                    }
+                let accepted = match words.as_slice() {
+                    ["normal"] => Some((NORMAL, [0.0, 0.0])),
+                    ["italic"] => Some((ITALIC, [0.0, 0.0])),
+                    ["oblique"] => Some((OBLIQUE, [14.0, 14.0])),
                     ["oblique", rest @ ..] => {
-                        if let Some(angles) = range(&rest.join(" "), angle) {
-                            face.style = OBLIQUE;
-                            face.oblique = angles;
-                        }
+                        range(&rest.join(" "), angle).map(|angles| (OBLIQUE, angles))
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some((style, oblique)) = accepted {
+                    face.style = style;
+                    face.oblique = oblique;
+                    face.declared[1] = Some(declared(value));
                 }
             }
             "unicode-range" => {

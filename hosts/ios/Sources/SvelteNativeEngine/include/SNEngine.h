@@ -35,6 +35,7 @@ NS_SWIFT_UI_ACTOR
               headers:(NSArray<NSArray<NSString *> *> *)headers
                  body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
 - (void)engineCancelRequest:(uint32_t)request;
+- (void)engineLoadFont:(uint32_t)index;
 - (NSDictionary<NSString *, NSNumber *> *)engineStats;
 - (void)engineSweep:(uint32_t)target
                  dy:(double)dy
@@ -69,6 +70,7 @@ NS_SWIFT_UI_ACTOR
 - (void)receive:(NSString *)text;
 - (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
 - (void)resized;
+- (void)fontsChanged;
 - (void)images:(NSArray<NSNumber *> *)results;
 - (void)responded:(uint32_t)request
            status:(NSInteger)status

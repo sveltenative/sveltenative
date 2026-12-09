@@ -95,6 +95,7 @@ pub struct Core {
     main_len: usize,
     surface_nodes: Vec<(NodeId, Vec<RenderNode>)>,
     surfaces: std::collections::HashMap<NodeId, Surface>,
+    font_status: std::collections::HashMap<String, u8>,
     placements: std::cell::OnceCell<Vec<paint::Affine>>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
@@ -127,6 +128,7 @@ impl Core {
             main_len: 0,
             surface_nodes: Vec::new(),
             surfaces: std::collections::HashMap::new(),
+            font_status: std::collections::HashMap::new(),
             placements: std::cell::OnceCell::new(),
             dirty: true,
             measurer,
@@ -1420,6 +1422,31 @@ impl Core {
 
     pub fn font_faces(&self) -> impl Iterator<Item = &font::FontFace> {
         self.styler.font_faces()
+    }
+
+    pub fn font_status(&self, face: &font::FontFace) -> u8 {
+        self.font_status.get(&face.key()).copied().unwrap_or(0)
+    }
+
+    pub fn set_font_status(&mut self, index: usize, status: u8) {
+        if let Some(face) = self.styler.font_faces().nth(index) {
+            self.font_status.insert(face.key(), status.min(3));
+        }
+    }
+
+    pub fn fonts_report(&self) -> String {
+        const STATUS: [&str; 4] = ["unloaded", "loading", "loaded", "error"];
+        let faces: Vec<serde_json::Value> = self
+            .styler
+            .font_faces()
+            .map(|face| {
+                let mut described = face.describe();
+                described["key"] = face.key().into();
+                described["status"] = STATUS[usize::from(self.font_status(face))].into();
+                described
+            })
+            .collect();
+        serde_json::Value::Array(faces).to_string()
     }
 
     pub fn font_generation(&self) -> u32 {

@@ -86,6 +86,9 @@ export type Host = Backend & {
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   animationEvents?: () => void;
+  fonts?: () => string;
+  loadFont?: (index: number) => void;
+  fontsChanged?: () => void;
   send?: (text: string) => void;
   receive?: (text: string) => void;
 };

@@ -363,6 +363,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "animations", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return animations(engine, rt, args[0]);
   });
+  method(host, "fonts", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnStr value = sn_core_fonts(engine->_core);
+    return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));
+  });
+  method(host, "loadFont", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineLoadFont:static_cast<uint32_t>(args[0].asNumber())];
+    return jsi::Value::undefined();
+  });
   method(host, "computed", 2,[](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return computed(engine, rt, args[0], args[1]);
   });
@@ -656,6 +664,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)resized {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+}
+
+- (void)fontsChanged {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "fontsChanged"); });
 }
 
 - (void)images:(NSArray<NSNumber *> *)results {

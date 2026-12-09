@@ -1,4 +1,58 @@
 export const probes: Record<string, () => unknown> = {
+  async fonts() {
+    const style = document.createElement("style");
+    style.textContent = [
+      "@font-face { font-family: 'Probe Sans'; src: url(/missing.woff2) format('woff2'); font-weight: 300 700; font-display: swap; unicode-range: U+0000-00FF, U+0131; }",
+      "@font-face { font-family: Probe Sans; src: url(/missing-italic.woff2); font-style: italic; font-stretch: condensed; }",
+    ].join("\n");
+    document.head.append(style);
+    const faces = [...document.fonts].filter((face) =>
+      face.family.includes("Probe"),
+    );
+    const described = faces.map((face) => [
+      face.family,
+      face.weight,
+      face.style,
+      face.stretch,
+      face.unicodeRange,
+      face.display,
+      face.status,
+    ]);
+    const before = [
+      document.fonts.has(faces[0]!),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.check("16px Unknown"),
+      document.fonts.status,
+    ];
+    const events: Array<string> = [];
+    for (const type of ["loading", "loadingdone", "loadingerror"])
+      document.fonts.addEventListener(type, (event) => {
+        events.push(
+          `${type} ${(event as FontFaceSetLoadEvent).fontfaces.length}`,
+        );
+      });
+    let failure = "";
+    try {
+      await document.fonts.load("italic 16px 'Probe Sans'", "a");
+    } catch (error) {
+      failure = (error as Error).name;
+    }
+    const during = document.fonts.status;
+    await document.fonts.ready;
+    let invalid = "";
+    try {
+      document.fonts.check("Probe Sans");
+    } catch (error) {
+      invalid = (error as Error).name;
+    }
+    const after = [
+      faces.map((face) => face.status),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.status,
+    ];
+    style.remove();
+    return { described, before, failure, during, after, events, invalid };
+  },
   computedStyle() {
     const element = document.createElement("div");
     element.setAttribute(
