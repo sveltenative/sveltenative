@@ -21,7 +21,10 @@
     "./html": "./src/html.ts",
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
-    "./native": "./src/native.ts",
+    "./native": {
+      "sveltenative": "./src/native.svelte.ts",
+      "default": "./src/native-web.ts"
+    },
     "./dev": "./src/dev/index.ts"
   },
   "peerDependencies": {

@@ -54,6 +54,7 @@ pub const KIND_POPUP_BUTTON: u8 = 13;
 pub const KIND_TAB: u8 = 14;
 pub const KIND_OPTION: u8 = 15;
 pub const KIND_MENU_ITEM: u8 = 16;
+pub const KIND_EMBEDDED: u8 = 17;
 
 pub const ROLE_COUNT: u8 = Role::Terminal as u8 + 1;
 
@@ -89,6 +90,7 @@ pub fn platform_kind(node: &Node) -> Option<u8> {
         Role::Tab => KIND_TAB,
         Role::ListBoxOption | Role::MenuListOption | Role::TreeItem => KIND_OPTION,
         Role::MenuItem => KIND_MENU_ITEM,
+        Role::EmbeddedObject => KIND_EMBEDDED,
         _ => return None,
     };
     Some(kind)

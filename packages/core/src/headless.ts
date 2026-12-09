@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { flushSync, mount, unmount } from "svelte";
 import { binding } from "#binding";
 import type { AXAction, AXNode, AXUpdate } from "./a11y.ts";
-import type { HeadlessNative } from "./headless-natives.ts";
+import type { HeadlessNative, ModuleStub } from "./headless-natives.ts";
 import type { CoreStats, Host, HostStorage } from "./host.ts";
 import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
@@ -54,6 +54,7 @@ export type Options = {
   viewport?: Viewport;
   storage?: Map<string, string>;
   images?: (src: string) => ImageSize;
+  modules?: Record<string, ModuleStub>;
 };
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -162,12 +163,12 @@ export class Headless {
 
   constructor(
     component: Component,
-    { viewport, storage, images }: Options = {},
+    { viewport, storage, images, modules }: Options = {},
   ) {
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
     this.core.setViewport(this.viewport);
-    this.natives = new HeadlessNatives(this.core, () => this.viewport);
+    this.natives = new HeadlessNatives(this.core, () => this.viewport, modules);
     Object.assign(globalThis, { IntersectionObserver });
     for (const [name, backend] of [
       ["localStorage", memoryStorage(storage ?? new Map<string, string>())],
@@ -527,3 +528,8 @@ export function render(component: Component, options?: Options): Headless {
 }
 
 export { installWindow } from "./dom/window.ts";
+export type {
+  HeadlessCall,
+  HeadlessView,
+  ModuleStub,
+} from "./headless-natives.ts";

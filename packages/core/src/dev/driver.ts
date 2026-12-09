@@ -4,7 +4,7 @@ import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { host } from "#host";
-import { nativeViews } from "#native";
+import { nativeViews } from "#native-bridge";
 import {
   activeElement,
   body,
