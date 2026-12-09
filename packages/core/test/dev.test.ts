@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import type { Op } from "@sveltenative/core/dev";
 import { Controller, HeadlessHost } from "@sveltenative/core/dev";
 import { sveltenative } from "@sveltenative/core/vite";
@@ -125,6 +125,9 @@ it("runs timers on the seekable clock", async () => {
 
 it("hot-swaps an edited component on every device", async () => {
   second.latency = 200;
+  onTestFinished(() => {
+    second.latency = 0;
+  });
   writeFileSync(app, source.replace("<h1>Counter</h1>", "<h1>Tally</h1>"));
   await until(async () => (await text("h1")) === "Tally");
   await until(async () => (await text("h1", "second")) === "Tally");
@@ -183,8 +186,10 @@ it("keeps the URL when a full reload restarts the app", async () => {
 });
 
 it("fails the requests of a device that disconnects", async () => {
-  const pending = drive("eval", ["new Promise(() => {})"], "second");
+  const pending = expect(
+    drive("eval", ["new Promise(() => {})"], "second"),
+  ).rejects.toThrow("second disconnected");
   await new Promise((resolve) => setTimeout(resolve, 50));
   second.close();
-  await expect(pending).rejects.toThrow("second disconnected");
+  await pending;
 });
