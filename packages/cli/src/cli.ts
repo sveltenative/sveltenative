@@ -174,7 +174,7 @@ async function launchIos(url: string, device: NativeDevice): Promise<void> {
     "--terminate-running-process",
     device.id,
     DEV_APP,
-    "-SNServer",
+    "-sveltenativeServer",
     url,
   ]);
 }
@@ -199,7 +199,7 @@ async function launchAndroid(url: string, device: NativeDevice): Promise<void> {
     "-n",
     `${DEV_APP}/.DevActivity`,
     "--es",
-    "server",
+    "sveltenativeServer",
     url,
   ]);
 }

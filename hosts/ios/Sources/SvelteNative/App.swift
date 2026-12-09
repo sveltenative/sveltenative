@@ -43,7 +43,7 @@ public final class SvelteNativeViewController: UIViewController {
       ?? URL(string: "https://localhost")!
     server =
       bundle.object(forInfoDictionaryKey: "SNDriver") as? Bool == true
-      ? UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:)) : nil
+      ? UserDefaults.standard.string(forKey: "sveltenativeServer").flatMap(URL.init(string:)) : nil
     super.init(nibName: nil, bundle: nil)
   }
 
