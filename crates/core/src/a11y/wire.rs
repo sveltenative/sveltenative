@@ -13,6 +13,7 @@ pub const FLAG_MODAL: u32 = 1 << 4;
 pub const FLAG_MULTISELECTABLE: u32 = 1 << 5;
 pub const FLAG_LIVE_ATOMIC: u32 = 1 << 6;
 pub const FLAG_CLIPS_CHILDREN: u32 = 1 << 7;
+pub const FLAG_SURFACE: u32 = 1 << 8;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -99,8 +100,9 @@ fn state(value: Option<bool>) -> u8 {
     }
 }
 
-fn flags(node: &Node) -> u32 {
+fn flags(node: &Node, surface: bool) -> u32 {
     [
+        (surface, FLAG_SURFACE),
         (node.is_disabled(), FLAG_DISABLED),
         (node.is_read_only(), FLAG_READ_ONLY),
         (node.is_required(), FLAG_REQUIRED),
@@ -148,7 +150,7 @@ fn actions(node: &Node) -> u32 {
     bits
 }
 
-fn node(out: &mut Writer, id: NodeId, node: &Node) {
+fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool) {
     out.u32(id);
     out.u8(node.role() as u8);
     out.u8(match node.toggled() {
@@ -160,7 +162,7 @@ fn node(out: &mut Writer, id: NodeId, node: &Node) {
     out.u8(state(node.is_expanded()));
     out.u8(state(node.is_selected()));
     out.u32(actions(node));
-    out.u32(flags(node));
+    out.u32(flags(node, surface));
     let bounds = node.bounds();
     for value in bounds.map_or([f32::NAN; 4], |rect| {
         [rect.x0, rect.y0, rect.width(), rect.height()].map(|value| value as f32)
@@ -276,7 +278,7 @@ pub fn tree(a11y: &Accessibility, out: &mut Vec<u8>) {
     header(&mut writer, true, a11y.focus(), order.len(), &[]);
     for id in order {
         if let Some(found) = a11y.node(id) {
-            node(&mut writer, id, found);
+            node(&mut writer, id, found, a11y.is_surface(id));
         }
     }
 }
@@ -293,7 +295,7 @@ pub fn diff(a11y: &Accessibility, diff: &Diff, out: &mut Vec<u8>) {
     );
     for &id in &diff.nodes {
         if let Some(found) = a11y.node(id) {
-            node(&mut writer, id, found);
+            node(&mut writer, id, found, a11y.is_surface(id));
         }
     }
 }
