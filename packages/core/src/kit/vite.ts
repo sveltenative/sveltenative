@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { nativePlugins, scoped } from "#vite";
 
 type KitConfig = Record<string, unknown> & {
+  appDir?: string;
   paths?: { base?: string; assets?: string };
   version?: { name?: string };
   outDir?: string;
@@ -14,6 +15,7 @@ type KitConfig = Record<string, unknown> & {
 };
 
 const ENTRY = "virtual:sveltenative/kit-entry";
+const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const DOM = fileURLToPath(new URL("../dom/index.ts", import.meta.url));
 const START = fileURLToPath(new URL("start.ts", import.meta.url));
@@ -38,6 +40,17 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
     resolveId(id) {
       return id === ENTRY ? RESOLVED_ENTRY : null;
     },
+    transform(code, id) {
+      if (
+        !id.startsWith(generated) ||
+        !code.includes("globalThis.__sveltekit_")
+      )
+        return null;
+      return {
+        code: code.replaceAll(KIT_GLOBAL, "globalThis.__sveltenative_kit"),
+        map: null,
+      };
+    },
     load(id) {
       if (id !== RESOLVED_ENTRY) return null;
       const app = isBuild
@@ -47,6 +60,7 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         base: config.paths?.base ?? "",
         assets: config.paths?.assets ?? "",
         version: config.version?.name ?? "",
+        appDir: config.appDir ?? "_app",
       };
       return [
         ...(isBuild ? [] : ['import "/@vite/client";']),
