@@ -22,8 +22,7 @@
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
     "./native": "./src/native.ts",
-    "./dev": "./src/dev/index.ts",
-    "./kit": "./src/kit/vite.ts"
+    "./dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
     "svelte": "^5.60.0",

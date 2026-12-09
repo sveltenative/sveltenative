@@ -16,6 +16,7 @@ import {
   Visitor,
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
+import type { KitConfig } from "./kit/vite.ts";
 import type { IntlOptions } from "./vite-intl.ts";
 import { rewriteBindings } from "./bind.ts";
 import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
@@ -749,19 +750,55 @@ export function nativePlugins({
   ];
 }
 
-export function sveltenative({
-  entry = "/src/main.ts",
-  svelte: svelteOptions = {},
-  ui = true,
-  intl = {},
-  app = {},
-}: {
-  entry?: string;
-  svelte?: Parameters<typeof svelte>[0];
+async function kitMode(
+  kit: KitConfig,
+  options: { ui: boolean; intl: IntlOptions; app: AppOptions },
+): Promise<Array<Plugin>> {
+  const { kitPlugins } = await import("./kit/vite.ts");
+  return kitPlugins(kit, options);
+}
+
+type SvelteNativeOptions = {
   ui?: boolean;
   intl?: IntlOptions;
   app?: AppOptions;
-} = {}): Array<Plugin> {
+};
+
+export function sveltenative(
+  options?: SvelteNativeOptions & {
+    entry?: string;
+    svelte?: Parameters<typeof svelte>[0];
+    kit?: never;
+  },
+): Array<Plugin>;
+export function sveltenative(
+  options: SvelteNativeOptions & {
+    kit: KitConfig;
+    entry?: never;
+    svelte?: never;
+  },
+): Promise<Array<Plugin>>;
+export function sveltenative({
+  entry,
+  svelte: svelteOptions,
+  kit,
+  ui = true,
+  intl = {},
+  app = {},
+}: SvelteNativeOptions & {
+  entry?: string;
+  svelte?: Parameters<typeof svelte>[0];
+  kit?: KitConfig;
+} = {}): Array<Plugin> | Promise<Array<Plugin>> {
+  if (kit != null) {
+    if (svelteOptions != null || entry != null)
+      throw new Error(
+        "sveltenative() takes `svelte` and `entry` only without `kit`; in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`, as you would to sveltekit()",
+      );
+    return kitMode(kit, { ui, intl, app });
+  }
+  entry ??= "/src/main.ts";
+  svelteOptions ??= {};
   return nativePlugins({
     entry,
     web: scoped(svelte(svelteOptions), "client"),

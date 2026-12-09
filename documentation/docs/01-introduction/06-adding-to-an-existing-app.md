@@ -51,26 +51,24 @@ Keep `viewport-fit=cover` in the viewport meta tag of `index.html`, so that [saf
 
 ## A SvelteKit app
 
-Svelte Native works with SvelteKit 3 as well. Replace the `sveltekit` plugin with `sveltekitNative`, which takes the same config as its first argument and Svelte Native's options as its second:
+Svelte Native works with SvelteKit 3 too. Replace the `sveltekit` plugin with `sveltenative`, and pass your SvelteKit config to its `kit` option:
 
 ```ts
 /// file: vite.config.ts
 import adapter from "@sveltejs/adapter-node";
-import { sveltekitNative } from "@sveltenative/core/kit";
+import { sveltenative } from "@sveltenative/core/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    sveltekitNative(
-      { adapter: adapter() },
-      {
-        app: {
-          name: "Notes",
-          id: "com.example.notes",
-          origin: "https://notes.example.com",
-        },
+    sveltenative({
+      kit: { adapter: adapter() },
+      app: {
+        name: "Notes",
+        id: "com.example.notes",
+        origin: "https://notes.example.com",
       },
-    ),
+    }),
   ],
 });
 ```
