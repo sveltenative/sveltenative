@@ -2,7 +2,7 @@ import type { AXNode } from "@sveltenative/core/a11y";
 import type { Log, Message, Op } from "@sveltenative/core/dev";
 import type { Browser, CDPSession, Page } from "playwright-core";
 import { HUB_PATH } from "@sveltenative/core/dev";
-import { chromium } from "playwright-core";
+import { chromium, devices } from "playwright-core";
 
 type Rect = { x: number; y: number; width: number; height: number };
 
@@ -541,8 +541,12 @@ export class WebDevice {
 
   async start(): Promise<void> {
     this.browser = await chromium.launch();
+    const { userAgent, deviceScaleFactor } = devices["Pixel 7"];
     const context = await this.browser.newContext({
       viewport: { width: 390, height: 844 },
+      userAgent,
+      deviceScaleFactor,
+      isMobile: true,
       hasTouch: true,
     });
     const page = await context.newPage();
@@ -557,7 +561,7 @@ export class WebDevice {
       this.logs.push({ level: "error", text: error.message, time: Date.now() });
     });
     await page.clock.install();
-    await page.goto(this.url);
+    await page.goto(this.url, { waitUntil: "commit" });
     const socket = new WebSocket(
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
