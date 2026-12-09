@@ -334,3 +334,83 @@ fn stale_ids_are_ignored_across_the_c_abi() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn changes_list_a_new_parent_before_its_children() {
+    let strings = [
+        "p", "first", "div", "label", "input", "type", "checkbox", " Label",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let page = [
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::CREATE_TEXT,
+            3,
+            1,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &page, &strings));
+        sn_core_changes(core);
+
+        let checkbox = [
+            op::CREATE_ELEMENT,
+            4,
+            2,
+            op::CREATE_ELEMENT,
+            5,
+            3,
+            op::CREATE_ELEMENT,
+            6,
+            4,
+            op::SET_ATTR,
+            6,
+            5,
+            6,
+            op::CREATE_TEXT,
+            7,
+            7,
+            op::INSERT,
+            5,
+            6,
+            op::NONE,
+            op::INSERT,
+            5,
+            7,
+            op::NONE,
+            op::INSERT,
+            4,
+            5,
+            op::NONE,
+            op::INSERT,
+            1,
+            4,
+            op::NONE,
+        ];
+        assert!(apply(core, &checkbox, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let sent: Vec<u32> = nodes.iter().map(|node| node.id).collect();
+        let input = nodes
+            .iter()
+            .find(|node| node.id == 6)
+            .expect("checkbox sent");
+        assert_eq!(input.control, 3);
+        let parent = sent
+            .iter()
+            .position(|&id| id == input.parent)
+            .expect("parent sent");
+        let child = sent.iter().position(|&id| id == 6).expect("child sent");
+        assert!(parent < child, "{sent:?}");
+        sn_core_free(core);
+    }
+}

@@ -1205,6 +1205,10 @@ impl Core {
         self.render.get(*self.render_index.get(&id)?)
     }
 
+    pub fn render_position(&self, id: NodeId) -> Option<usize> {
+        self.render_index.get(&id).copied()
+    }
+
     pub fn fragments(&self, node: NodeId) -> &[RenderNode] {
         let Some(&start) = self.render_index.get(&node) else {
             return &[];
