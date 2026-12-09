@@ -181,16 +181,26 @@ impl Counters {
 }
 
 impl Core {
-    fn pseudo_style(&mut self, id: NodeId, pseudo: Pseudo, rem: f32) -> Option<ComputedStyle> {
+    fn pseudo_style(
+        &mut self,
+        id: NodeId,
+        pseudo: Pseudo,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
         let style = self.styles[id].as_ref()?;
+        let is_marker = pseudo == Pseudo::Marker;
+        if (is_marker && !style.generated.list_item)
+            || matches!(style.display, Display::None | Display::Contents)
+        {
+            return None;
+        }
         let element = self.tree.element(id)?;
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;
         }
-        if matches!(style.display, Display::None | Display::Contents)
-            || (pseudo == Pseudo::Marker && !style.generated.list_item)
-            || (pseudo != Pseudo::Marker && !self.styler.has_pseudo(pseudo))
-        {
+        let is_listed = is_marker && style.generated.list_style_type != ListStyle::None;
+        if !is_listed && !self.styler.may_generate(&self.tree, id, pseudo) {
             return None;
         }
         let lookup = container::Lookup {
@@ -200,16 +210,15 @@ impl Core {
             rem,
             viewport: [self.env.width, self.env.height],
         };
-        let initial = ComputedStyle::initial(&self.env);
         let resolved = self
             .styler
-            .compute_pseudo(&lookup, id, pseudo, style, &initial, &self.env)?;
+            .compute_pseudo(&lookup, id, pseudo, style, initial, &self.env)?;
         let mut resolved = resolved;
         resolve_attributes(&mut resolved, element);
         if pseudo != Pseudo::Marker {
             return wants_box(&resolved).then_some(resolved);
         }
-        let mut marker = marker_style(resolved, style, &initial);
+        let mut marker = marker_style(resolved, style, initial);
         if let Some(symbol) = marker.generated.symbol().map(str::to_owned) {
             let ascent = self.layout.ascent(&marker, &*self.measurer);
             size_symbol(&mut marker, &symbol, ascent);
@@ -222,9 +231,9 @@ impl Core {
         shown.then_some(marker)
     }
 
-    pub(crate) fn generate(&mut self, id: NodeId, rem: f32) {
+    pub(crate) fn generate(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) {
         for pseudo in Pseudo::ALL {
-            let wanted = self.pseudo_style(id, pseudo, rem);
+            let wanted = self.pseudo_style(id, pseudo, rem, initial);
             let existing = self.tree.pseudo(id, pseudo);
             match (existing, wanted) {
                 (None, None) => {}

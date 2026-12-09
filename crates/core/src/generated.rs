@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use cssparser::{ParseError, Parser, Token};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Text(Rc<str>),
     Attr(Rc<str>),
@@ -21,7 +21,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum Content {
     #[default]
     Normal,
@@ -29,14 +29,14 @@ pub enum Content {
     Items(Vec<Item>, Option<Vec<Item>>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListStyle {
     None,
     Named(Rc<str>),
     Text(Rc<str>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Counter {
     pub name: Rc<str>,
     pub value: Option<i32>,
@@ -45,13 +45,13 @@ pub struct Counter {
 
 pub type Quotes = Vec<(Rc<str>, Rc<str>)>;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
     Inside,
     Outside,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Generated {
     pub content: Content,
     pub quotes: Option<Quotes>,
@@ -81,6 +81,18 @@ impl Default for Generated {
 }
 
 impl Generated {
+    pub fn inherit(parent: &Rc<Self>) -> Rc<Self> {
+        let is_shared = parent.content == Content::Normal
+            && !parent.has_counters()
+            && !parent.list_item
+            && parent.marker.is_none();
+        if is_shared {
+            Rc::clone(parent)
+        } else {
+            Rc::new(Self::inherited(parent))
+        }
+    }
+
     pub fn inherited(parent: &Self) -> Self {
         Self {
             quotes: parent.quotes.clone(),

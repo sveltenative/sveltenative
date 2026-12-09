@@ -693,7 +693,7 @@ impl Core {
                 }
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
-                    self.generate(id, rem);
+                    self.generate(id, rem, &initial);
                 }
             }
             let hidden = parent_hidden

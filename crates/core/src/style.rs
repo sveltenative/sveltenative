@@ -465,7 +465,7 @@ impl ComputedStyle {
             dark: parent.dark,
             vars: parent.vars.clone(),
             svg: Svg::inherited(&parent.svg),
-            generated: Rc::new(Generated::inherited(&parent.generated)),
+            generated: Generated::inherit(&parent.generated),
             ..env.clone()
         }
     }
@@ -2255,7 +2255,7 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
-    pseudos: [bool; 3],
+    content_rules: [Vec<(usize, usize)>; 3],
     font_generation: u32,
 }
 
@@ -2381,6 +2381,24 @@ impl Default for Styler {
     }
 }
 
+fn matching_context(
+    is_pseudo: bool,
+    caches: &mut SelectorCaches,
+) -> MatchingContext<'_, crate::select::Impl> {
+    MatchingContext::new(
+        if is_pseudo {
+            MatchingMode::ForStatelessPseudoElement
+        } else {
+            MatchingMode::Normal
+        },
+        None,
+        caches,
+        QuirksMode::NoQuirks,
+        NeedsSelectorFlags::No,
+        MatchingForInvalidation::No,
+    )
+}
+
 impl Styler {
     pub fn new() -> Self {
         let mut styler = Self {
@@ -2389,7 +2407,7 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::new(),
             active: Vec::new(),
-            pseudos: [false; 3],
+            content_rules: Default::default(),
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
@@ -2549,25 +2567,51 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
-        self.pseudos = [false; 3];
+        self.content_rules = Default::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
-                if rule.media.iter().all(|query| media_matches(query, env)) {
-                    self.active.push((e, r));
-                    for selector in &rule.selectors {
-                        if let Some(pseudo) =
-                            selector.pseudo_element().and_then(|pe| pe.generated())
-                        {
-                            self.pseudos[pseudo as usize] = true;
-                        }
+                if !rule.media.iter().all(|query| media_matches(query, env)) {
+                    continue;
+                }
+                self.active.push((e, r));
+                if !rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration.name == "content")
+                {
+                    continue;
+                }
+                for pseudo in Pseudo::ALL {
+                    let wanted = Some(crate::select::PseudoElement::of(pseudo));
+                    if rule
+                        .selectors
+                        .iter()
+                        .any(|selector| selector.pseudo_element().copied() == wanted)
+                    {
+                        self.content_rules[pseudo as usize].push((e, r));
                     }
                 }
             }
         }
     }
 
-    pub fn has_pseudo(&self, pseudo: Pseudo) -> bool {
-        self.pseudos[pseudo as usize]
+    pub fn may_generate(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
+        let rules = &self.content_rules[pseudo as usize];
+        if rules.is_empty() {
+            return false;
+        }
+        let element = El::new(tree, id);
+        let wanted = Some(crate::select::PseudoElement::of(pseudo));
+        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
+        let mut caches = SelectorCaches::default();
+        let mut context = matching_context(true, &mut caches);
+        context.pseudo_element_matching_fn = Some(&is_wanted);
+        rules.iter().any(|&(e, r)| {
+            self.rule(e, r).selectors.iter().any(|selector| {
+                selector.pseudo_element().copied() == wanted
+                    && matches_selector(selector, 0, None, element, &mut context)
+            })
+        })
     }
 
     fn rule(&self, e: usize, r: usize) -> &Rule {
@@ -2641,18 +2685,7 @@ impl Styler {
         let wanted = pseudo.map(crate::select::PseudoElement::of);
         let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
-        let mut context = MatchingContext::new(
-            if pseudo.is_some() {
-                MatchingMode::ForStatelessPseudoElement
-            } else {
-                MatchingMode::Normal
-            },
-            None,
-            &mut caches,
-            QuirksMode::NoQuirks,
-            NeedsSelectorFlags::No,
-            MatchingForInvalidation::No,
-        );
+        let mut context = matching_context(pseudo.is_some(), &mut caches);
         if pseudo.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
@@ -2660,8 +2693,7 @@ impl Styler {
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
             for selector in &rule.selectors {
-                let target = selector.pseudo_element().copied();
-                if pseudo.is_some() != target.is_some() || (pseudo.is_some() && target != wanted) {
+                if selector.pseudo_element().copied() != wanted {
                     continue;
                 }
                 if matches_selector(selector, 0, None, element, &mut context) {
