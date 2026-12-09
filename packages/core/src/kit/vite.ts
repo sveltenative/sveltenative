@@ -108,7 +108,7 @@ export async function sveltekitNative(
     kit: {
       plugins: [
         ...plugins.filter((plugin) => isGuard(plugin)),
-        entryPlugin(kitRoot, config),
+        ...scoped([entryPlugin(kitRoot, config)], "native"),
       ],
       define: {
         __SVELTEKIT_PAYLOAD__: "globalThis.__sveltenative_kit",

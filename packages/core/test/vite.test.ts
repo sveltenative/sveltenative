@@ -1,5 +1,7 @@
 import type { ConfigPluginContext, Plugin } from "vite";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { sveltekitNative } from "#kit/vite";
 import { lowerUnicodeSets, scoped } from "#vite";
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
@@ -42,4 +44,24 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
       /[\p{L}--\p{Script=Latin}]/v.test(sample),
     );
   expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
+});
+
+it("keeps the Kit entry rewrites out of the web client environment", async () => {
+  const cwd = process.cwd();
+  process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
+  try {
+    const plugins = await sveltekitNative();
+    const entry = plugins.find(
+      (plugin) => plugin.name === "sveltenative:kit-entry",
+    );
+    const applies = (name: string): unknown =>
+      entry?.applyToEnvironment?.({
+        name,
+        config: { mode: "development" },
+      } as Parameters<NonNullable<Plugin["applyToEnvironment"]>>[0]);
+    expect(applies("client")).toBe(false);
+    expect(applies("native")).toBe(true);
+  } finally {
+    process.chdir(cwd);
+  }
 });
