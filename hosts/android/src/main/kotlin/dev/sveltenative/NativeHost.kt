@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.facebook.soloader.nativeloader.NativeLoader
+import com.facebook.soloader.nativeloader.SystemDelegate
 
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
@@ -218,6 +220,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   companion object {
     init {
+      if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())
       System.loadLibrary("hermesvm")
       System.loadLibrary("sveltenative")
     }
