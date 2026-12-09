@@ -48,6 +48,7 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val fonts = Fonts(context, Clients.http(context), images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+  internal val overlays = Overlays(this)
   internal val network = Network(Clients.http(context)) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
@@ -70,7 +71,10 @@ class SvelteNativeView @JvmOverloads constructor(
   private var framePosted = false
   private var frameWanted = false
   private var keyboardInset = 0
-  private var safeArea = FloatArray(4)
+  internal var safeArea = FloatArray(4)
+    private set
+  internal var reducedMotion = false
+    private set
   private var viewportWidth = -1
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
@@ -102,7 +106,7 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   private val frameCallback = Choreographer.FrameCallback(::frame)
   private var probe: FrameProbe? = null
-  private val focusListener =
+  internal val focusListener =
     ViewTreeObserver.OnGlobalFocusChangeListener { old, new ->
       if (quiet || applying) return@OnGlobalFocusChangeListener
       when {
@@ -142,6 +146,7 @@ class SvelteNativeView @JvmOverloads constructor(
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
+    overlays.destroy()
     host.destroy()
     storage.flush()
   }
@@ -192,11 +197,12 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  internal fun tap(x: Float, y: Float) {
+  internal fun tap(x: Float, y: Float, surface: Int) {
+    val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
     val time = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
       val event = MotionEvent.obtain(time, time, action, x * density, y * density, 0)
-      dispatchTouchEvent(event)
+      target.dispatchTouchEvent(event)
       event.recycle()
     }
   }
@@ -229,6 +235,18 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
+  internal fun nodeView(id: Int): NodeView? = views[id]
+
+  internal val isDark get() = views[0]?.isDark == true
+
+  internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
+
+  internal fun screenHeight(): Int = if (viewportHeight > 0) viewportHeight else windowSize().second
+
+  internal fun setSurface(id: Int, width: Float, insets: FloatArray?) = host.surface(id, width, insets)
+
+  internal fun nativeEvent(handle: Int, type: String, detail: String): String = host.event(handle, type, detail)
+
   internal fun storageLoad(): String = storage.load()
 
   internal fun storageSet(key: String, value: String?) = storage.set(key, value)
@@ -260,6 +278,7 @@ class SvelteNativeView @JvmOverloads constructor(
     for (id in cancels) images.cancel(id)
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
+    if (!overlays.isEmpty) overlays.rendered()
   }
 
   private fun place(frame: IntArray, count: Int, strings: Array<String?>) {
@@ -268,7 +287,13 @@ class SvelteNativeView @JvmOverloads constructor(
       val id = frame[at]
       val parentId = frame[at + 1]
       val parentView = views[parentId]
-      if (parentId != NodeView.NONE && parentView == null) continue
+      val container =
+        when {
+          parentView != null -> parentView.container
+          parentId != NodeView.NONE -> null
+          id == 0 -> viewport.content
+          else -> overlays.pane(id)
+        } ?: continue
       val text = strings[record * NodeView.SLOTS]
       val image = strings[record * NodeView.SLOTS + 3]
       val view =
@@ -288,7 +313,6 @@ class SvelteNativeView @JvmOverloads constructor(
         strings[record * NodeView.SLOTS + 4],
         parentView,
       )
-      val container = parentView?.container ?: viewport.content
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
@@ -378,7 +402,9 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean = track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+
+  internal fun track(view: ViewGroup, event: MotionEvent, surface: Int, deliver: (MotionEvent) -> Unit): Boolean {
     val x = event.x / density
     val y = event.y / density
     when (event.actionMasked) {
@@ -386,27 +412,43 @@ class SvelteNativeView @JvmOverloads constructor(
         touching = true
         downX = event.x
         downY = event.y
+        val hit = hitTest(surface, x, y)
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
-        pressed = if (isFlingStop) NodeView.NONE else host.hitTest(x, y)
+        pressed = if (isFlingStop) NodeView.NONE else hit
         if (pressed != NodeView.NONE) {
           host.press(pressed)
           host.dispatch(pressed, "pointerdown")
           host.sync()
         }
+        overlays.arm(view, hit, event)
       }
       MotionEvent.ACTION_MOVE ->
-        if (pressed != NodeView.NONE && hypot(event.x - downX, event.y - downY) > touchSlop) release()
-      MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> if (pressed != NodeView.NONE) release()
+        if (hypot(event.x - downX, event.y - downY) > touchSlop) {
+          overlays.disarm()
+          if (pressed != NodeView.NONE) release()
+        }
+      MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+        overlays.disarm()
+        if (pressed != NodeView.NONE) release()
+      }
     }
-    super.dispatchTouchEvent(event)
+    deliver(event)
     val action = event.actionMasked
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
+    if (action == MotionEvent.ACTION_UP) overlays.disarm()
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
       release("pointerup")
-      if (contains(target, host.hitTest(x, y))) activate(target)
+      if (contains(target, hitTest(surface, x, y))) activate(target)
     }
     return true
+  }
+
+  private fun hitTest(surface: Int, x: Float, y: Float): Int =
+    if (surface == NodeView.NONE) host.hitTest(x, y) else host.hitTestSurface(surface, x, y)
+
+  internal fun cancelPress() {
+    if (pressed != NodeView.NONE) release()
   }
 
   private fun activate(target: Int) {
@@ -445,7 +487,7 @@ class SvelteNativeView @JvmOverloads constructor(
     val field = views[id]?.field ?: return
     if (!field.isFocused) return
     silently { field.clearFocus() }
-    keyboard.hideSoftInputFromWindow(windowToken, 0)
+    keyboard.hideSoftInputFromWindow(field.windowToken, 0)
   }
 
   internal fun type(id: Int, text: String) {
@@ -635,7 +677,9 @@ class SvelteNativeView @JvmOverloads constructor(
     val reducedMotion =
       preferredReducedMotion
         ?: (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
+    this.reducedMotion = reducedMotion
     host.setEnv(width / density, height / density, preferredFontScale ?: configuration.fontScale, dark, reducedMotion, safeArea)
+    if (!overlays.isEmpty) overlays.relayout()
   }
 
   private fun windowSize(): Pair<Int, Int> {

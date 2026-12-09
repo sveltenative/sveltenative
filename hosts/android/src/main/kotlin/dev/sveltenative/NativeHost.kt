@@ -39,6 +39,13 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
+  fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
+    if (handle == 0L) NodeView.NONE else nativeHitTestSurface(handle, surface, x, y)
+
+  fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
+
+  fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
+
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
   fun dispatch(id: Int, type: String): Boolean = handle != 0L && nativeDispatch(handle, id, type)
@@ -122,7 +129,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
 
-  fun tap(x: Float, y: Float) = view.tap(x, y)
+  fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)
+
+  fun overlay(id: Int, name: String, method: String, props: String): String = view.overlays.call(id, name, method, props)
 
   fun sweep(id: Int, dy: Float, duration: Double) =
     view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
@@ -194,6 +203,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
+  private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
+  private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
+  private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
