@@ -16,6 +16,8 @@ type Tree = {
 const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
 const app = `${root}/App.svelte`;
 const source = readFileSync(app, "utf8");
+const main = `${root}/main.ts`;
+const mainSource = readFileSync(main, "utf8");
 const label = `${root}/label.ts`;
 const labelSource = readFileSync(label, "utf8");
 
@@ -79,6 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   writeFileSync(app, source);
   writeFileSync(label, labelSource);
+  writeFileSync(main, mainSource);
   device.close();
   second.close();
   controller.close();
@@ -154,6 +157,18 @@ it("navigates through location with the goto, back, and url ops", async () => {
     const { url: current } = (await drive("url")) as { url: string };
     return current === target && (await text(".count")) === "0";
   });
+});
+
+it("keeps the URL when a full reload restarts the app", async () => {
+  await drive("eval", [
+    'history.pushState(null, "", "/pushed"), globalThis.beforeReload = true',
+  ]);
+  writeFileSync(main, `${mainSource}export {};\n`);
+  await until(
+    async () => (await drive("eval", ["globalThis.beforeReload"])) == null,
+  );
+  await until(async () => (await text(".count")) === "0");
+  expect(await drive("url")).toEqual({ url: new URL("/pushed", url).href });
 });
 
 it("fails the requests of a device that disconnects", async () => {

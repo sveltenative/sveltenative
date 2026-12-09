@@ -171,7 +171,7 @@ const transport: ModuleRunnerTransport = {
 
 function receiveVite(payload: Payload): void {
   if (payload.type === "full-reload" && native.reload != null) {
-    native.reload();
+    native.reload("location" in globalThis ? location.href : undefined);
     return;
   }
   if (payload.type === "error")
