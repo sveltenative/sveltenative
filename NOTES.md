@@ -66,6 +66,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Android builds only `arm64-v8a` in rung 1. The host library and the dev app (`hosts/android/devapp`) form one Gradle build with its own wrapper, which pins the Gradle daemon to JDK 21.
 - The dev loop runs on one Vite dev server with two environments: `client` for the web and `native` for Hermes. The native environment's hot channel is a WebSocket hub at `/__sveltenative`. Devices (the dev apps, the headless host, and a headless Chromium page) and controllers (the `sveltenative` CLI) connect to that hub.
 - A device fetches a small client from `/__sveltenative/client.js` and runs Vite's module runner over the hub, which leaves Svelte's HMR working unchanged. Because the driver loads into the same module graph as the app, it reads the app's own renderer.
+- The dev client prefetches a module's static imports as soon as the module arrives, up to 32 at a time, so that a cold start no longer waits on one round trip per module. An HMR update drops whatever it prefetched.
 - All devices share one module graph, which Vite assumes belongs to a single client: once one device fetches an edited module, Vite tells every other device that its old copy is still current. So the hub answers Vite's `cached` and `invalidate` flags for each device by comparing the code it serves with the code that device last received.
 - Hermes V1 cannot parse dynamic `import()`. The dev client build replaces each import expression with a function that rejects, because the code paths that use it (external modules and lazy chunks) never run on a device.
 - Driver operations run inside the app: `tree`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. A tap goes through the host's own touch path (hit test, press state, release, and click), so neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
@@ -139,5 +140,4 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - Native taps fire no touch events, and their pointer and mouse events report `clientX` and `clientY` as 0.
 - Native text inputs draw their value and placeholder in the system font and ignore `font-family`.
-- In native dev, when an app has thousands of source modules (icon sets or message catalogs), it takes tens of seconds to start, because Vite's module runner imports them one at a time.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.

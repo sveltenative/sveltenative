@@ -5,6 +5,7 @@ import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { host } from "#host";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
+import { Prefetcher } from "./prefetch.ts";
 import { setDevState } from "./state.ts";
 
 type Timer = { due: number; callback: () => void; handle?: unknown };
@@ -150,14 +151,21 @@ Object.assign(globalThis, {
   },
 });
 
-const vite: { deliver?: (payload: HotPayload) => void } = {};
+const vite: { deliver?: (payload: HotPayload) => void; runner?: ModuleRunner } =
+  {};
+
+const prefetcher = new Prefetcher(
+  (payload) => send({ channel: "vite", payload }),
+  (payload) => vite.deliver?.(payload),
+  (url) => vite.runner?.evaluatedModules.getModuleByUrl(url)?.meta != null,
+);
 
 const transport: ModuleRunnerTransport = {
   connect({ onMessage }) {
     vite.deliver = onMessage;
   },
   send(payload) {
-    send({ channel: "vite", payload });
+    prefetcher.send(payload);
   },
 };
 
@@ -168,6 +176,7 @@ function receiveVite(payload: Payload): void {
   }
   if (payload.type === "error")
     record("error", [payload.err?.stack ?? payload.err?.message]);
+  if (prefetcher.receive(payload as HotPayload)) return;
   vite.deliver?.(payload as HotPayload);
 }
 
@@ -198,6 +207,7 @@ async function boot(entry: string, driver: string): Promise<void> {
     },
     new ESModulesEvaluator(),
   );
+  vite.runner = runner;
   state.hotContext = (url) => {
     const ensure: unknown = Reflect.get(runner, "ensureModuleHotContext");
     return typeof ensure === "function"
