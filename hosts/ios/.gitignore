@@ -1,3 +1,6 @@
 Frameworks/
 .build/
 .swiftpm/
+DevApp/DevApp.xcodeproj/
+DevApp/Generated/
+DevApp/build/

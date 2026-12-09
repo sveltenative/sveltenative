@@ -4,11 +4,16 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Base64
 import android.view.MotionEvent
 import android.view.ViewGroup
+import java.io.ByteArrayOutputStream
 
 class SvelteNativeView(context: Context) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
@@ -19,6 +24,10 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
   private var pressed = NodeView.NONE
   private var viewportWidth = -1
   private var viewportHeight = -1
+  var onSend: ((String) -> Unit)? = null
+  var onReload: (() -> Unit)? = null
+  var preferredDark: Boolean? = null
+  var preferredFontScale: Float? = null
 
   init {
     setBackgroundColor(Color.WHITE)
@@ -27,12 +36,49 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
   }
 
   fun run(asset: String = "main.hbc") {
-    val (width, height) = windowSize()
-    updateEnv(width, height)
+    prepare()
     host.run(context.assets, asset)
   }
 
+  fun evaluate(source: String, url: String) {
+    prepare()
+    host.evaluate(source, url)
+  }
+
+  fun receive(text: String) = host.receive(text)
+
   fun destroy() = host.destroy()
+
+  private fun prepare() {
+    val (width, height) = windowSize()
+    updateEnv(width, height)
+  }
+
+  internal fun screenshot(): String {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    draw(Canvas(bitmap))
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+  }
+
+  internal fun tap(x: Float, y: Float) {
+    val time = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+      val event = MotionEvent.obtain(time, time, action, x * density, y * density, 0)
+      dispatchTouchEvent(event)
+      event.recycle()
+    }
+  }
+
+  internal fun prefer(dark: Boolean?, fontScale: Float?) {
+    preferredDark = dark ?: preferredDark
+    preferredFontScale = fontScale ?: preferredFontScale
+    if (viewportWidth < 0) return
+    updateEnv(viewportWidth, viewportHeight)
+    host.draw()
+  }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
 
@@ -143,10 +189,11 @@ class SvelteNativeView(context: Context) : ViewGroup(context) {
     viewportWidth = width
     viewportHeight = height
     val configuration = resources.configuration
-    val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val dark =
+      preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     val reducedMotion =
       Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    host.setEnv(width / density, height / density, configuration.fontScale, dark, reducedMotion)
+    host.setEnv(width / density, height / density, preferredFontScale ?: configuration.fontScale, dark, reducedMotion)
   }
 
   private fun windowSize(): Pair<Int, Int> {

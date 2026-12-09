@@ -8,7 +8,7 @@ import process from "node:process";
 const [outDir, hermesVersion] = process.argv.slice(2);
 if (outDir == null || hermesVersion == null) {
   throw new Error(
-    "usage: node scripts/build-android-native.ts <out-dir> <hermes-version>",
+    "usage: node scripts/build-android-core.ts <out-dir> <hermes-version>",
   );
 }
 

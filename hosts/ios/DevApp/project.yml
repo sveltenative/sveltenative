@@ -1,4 +1,4 @@
-name: Counter
+name: DevApp
 options:
   bundleIdPrefix: dev.sveltenative
   deploymentTarget:
@@ -13,49 +13,29 @@ settings:
     DEVELOPMENT_TEAM: ""
 packages:
   SvelteNative:
-    path: ../../../hosts/ios
+    path: ..
 targets:
-  Counter:
+  DevApp:
     type: application
     platform: iOS
     sources:
       - App
-      - path: Bundle/main.hbc
-        buildPhase: resources
     dependencies:
       - package: SvelteNative
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: Counter
+        CFBundleDisplayName: Svelte Native
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sveltenative.counter
-  CounterUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - UITests
-    dependencies:
-      - target: Counter
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: true
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sveltenative.counter.uitests
-        TEST_TARGET_NAME: Counter
-schemes:
-  Counter:
-    build:
-      targets:
-        Counter: all
-        CounterUITests: [test]
-    test:
-      targets:
-        - CounterUITests
+        PRODUCT_NAME: DevApp
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sveltenative.devapp

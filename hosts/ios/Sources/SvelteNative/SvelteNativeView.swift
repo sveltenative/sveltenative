@@ -13,32 +13,30 @@ private let measure: SnMeasure = { context, text, font, maxWidth in
 private let none = UInt32.max
 
 @MainActor
-public final class SvelteNativeView: UIView {
+public final class SvelteNativeView: UIView, SNEngineDelegate {
+  public var onSend: ((String) -> Void)?
+  public var onReload: (() -> Void)?
+
   private let textEngine = TextEngine()
-  private let core: OpaquePointer
+  private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+  private var core: OpaquePointer
   private var engine: SNEngine?
-  private let bytecode: Data
-  private let sourceURL: String
+  private var script: (data: Data, sourceURL: String)?
+  private var isEvaluated = false
   private var views: Dictionary<UInt32, NodeView> = [:]
   private var env: SnEnv?
-  private var isLoaded = false
+  private var fontScale: Float?
   private var touch: (touch: UITouch, target: UInt32)?
 
-  public init(bytecode: Data, sourceURL: String) {
-    self.bytecode = bytecode
-    self.sourceURL = sourceURL
+  public init() {
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
     backgroundColor = .white
     isMultipleTouchEnabled = false
-    engine = SNEngine(core: core) { [weak self] in self?.render() }
+    engine = SNEngine(core: core, name: name, delegate: self)
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
       (view: SvelteNativeView, _: UITraitCollection) in view.syncEnv()
     }
-  }
-
-  public convenience init(contentsOf url: URL) throws {
-    try self.init(bytecode: Data(contentsOf: url), sourceURL: url.lastPathComponent)
   }
 
   @available(*, unavailable)
@@ -51,23 +49,50 @@ public final class SvelteNativeView: UIView {
     sn_core_free(core)
   }
 
+  public func load(_ script: Data, sourceURL: String) {
+    self.script = (script, sourceURL)
+    evaluateIfReady()
+  }
+
+  public func reset() {
+    engine = nil
+    sn_core_free(core)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    engine = SNEngine(core: core, name: name, delegate: self)
+    for view in views.values { view.removeFromSuperview() }
+    views = [:]
+    env = nil
+    touch = nil
+    script = nil
+    isEvaluated = false
+    syncEnv()
+  }
+
+  public func receive(_ text: String) {
+    engine?.receive(text)
+  }
+
   override public func layoutSubviews() {
     super.layoutSubviews()
-    guard bounds.width > 0, bounds.height > 0 else { return }
     syncEnv()
-    if !isLoaded {
-      isLoaded = true
-      if engine?.evaluate(bytecode, sourceURL: sourceURL) != true {
-        log.error("evaluating \(self.sourceURL, privacy: .public) failed")
-      }
+    evaluateIfReady()
+  }
+
+  private func evaluateIfReady() {
+    guard !isEvaluated, let script, bounds.width > 0, bounds.height > 0 else { return }
+    isEvaluated = true
+    syncEnv()
+    if engine?.evaluate(script.data, sourceURL: script.sourceURL) != true {
+      log.error("evaluating \(script.sourceURL, privacy: .public) failed")
     }
   }
 
   private func syncEnv() {
+    guard bounds.width > 0, bounds.height > 0 else { return }
     let next = SnEnv(
       width: Float(bounds.width),
       height: Float(bounds.height),
-      font_scale: Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traitCollection) / 100),
+      font_scale: fontScale ?? Self.scale(of: traitCollection.preferredContentSizeCategory),
       dark: traitCollection.userInterfaceStyle == .dark,
       hover: false,
       coarse_pointer: true,
@@ -75,7 +100,12 @@ public final class SvelteNativeView: UIView {
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     env = next
     sn_core_set_env(core, next)
-    if isLoaded { render() }
+    if isEvaluated { render() }
+  }
+
+  private static func scale(of category: UIContentSizeCategory) -> Float {
+    let traits = UITraitCollection(preferredContentSizeCategory: category)
+    return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
   private func render() {
@@ -138,38 +168,80 @@ public final class SvelteNativeView: UIView {
     CATransaction.commit()
   }
 
-  private func target(of touch: UITouch) -> UInt32 {
-    let point = touch.location(in: self)
-    return sn_core_hit_test(core, Float(point.x), Float(point.y))
-  }
-
-  private func press(_ target: UInt32) {
+  private func press(at point: CGPoint) -> UInt32 {
+    let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
     sn_core_press(core, target)
     render()
-    if target != none {
-    }
+    return target
+  }
+
+  private func release(_ target: UInt32, at point: CGPoint?) {
+    sn_core_press(core, none)
+    render()
+    guard target != none, let point, sn_core_hit_test(core, Float(point.x), Float(point.y)) == target else { return }
+    _ = engine?.dispatch(target, type: "click")
   }
 
   override public func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard touch == nil, let first = touches.first else { return }
-    let target = target(of: first)
-    touch = (first, target)
-    press(target)
+    touch = (first, press(at: first.location(in: self)))
   }
 
   override public func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let touch, touches.contains(touch.touch) else { return }
     self.touch = nil
-    press(none)
-    if touch.target != none, target(of: touch.touch) == touch.target {
-      _ = engine?.dispatch(touch.target, type: "click")
-    }
+    release(touch.target, at: touch.touch.location(in: self))
   }
 
   override public func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     guard let touch, touches.contains(touch.touch) else { return }
     self.touch = nil
-    press(none)
+    release(touch.target, at: nil)
+  }
+
+  public func engineDidApply() {
+    render()
+  }
+
+  public func engineScreenshot() -> String {
+    let format = UIGraphicsImageRendererFormat(for: traitCollection)
+    let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
+      if window == nil || !drawHierarchy(in: bounds, afterScreenUpdates: true) {
+        layer.render(in: context.cgContext)
+      }
+    }
+    return png.base64EncodedString()
+  }
+
+  public func engineTap(x: Double, y: Double) {
+    let point = CGPoint(x: x, y: y)
+    release(press(at: point), at: point)
+  }
+
+  public func engineSetEnv(_ env: Dictionary<String, NSNumber>) {
+    if let dark = env["dark"]?.boolValue {
+      overrideUserInterfaceStyle = dark ? .dark : .light
+    }
+    if let scale = env["fontScale"]?.floatValue {
+      fontScale = scale
+      let categories: Array<UIContentSizeCategory> = [
+        .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
+        .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
+        .accessibilityExtraExtraExtraLarge,
+      ]
+      traitOverrides.preferredContentSizeCategory =
+        categories.min { abs(Self.scale(of: $0) - scale) < abs(Self.scale(of: $1) - scale) } ?? .large
+    }
+    updateTraitsIfNeeded()
+    syncEnv()
+  }
+
+  public func engineSend(_ text: String) {
+    onSend?(text)
+  }
+
+  public func engineReload() {
+    DispatchQueue.main.async { [weak self] in self?.onReload?() }
   }
 }
 

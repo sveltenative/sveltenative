@@ -1,5 +1,6 @@
 plugins {
   id("com.android.library") version "9.5.3"
+  id("com.android.application") version "9.5.3" apply false
 }
 
 group = "dev.sveltenative"
@@ -61,7 +62,7 @@ dependencies {
 val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {
   workingDir = repoRoot
   executable = "node"
-  args("scripts/build-android-native.ts", nativeDir.path, hermesVersion)
+  args("scripts/build-android-core.ts", nativeDir.path, hermesVersion)
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 

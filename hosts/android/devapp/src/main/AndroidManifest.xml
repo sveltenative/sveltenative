@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+
   <application
-    android:label="Counter"
-    android:theme="@style/Counter">
+    android:label="Svelte Native"
+    android:networkSecurityConfig="@xml/network_security_config"
+    android:theme="@style/Theme.DevApp">
     <activity
-      android:name=".MainActivity"
+      android:name=".DevActivity"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"
       android:exported="true">
       <intent-filter>

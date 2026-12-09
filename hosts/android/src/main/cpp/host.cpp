@@ -89,6 +89,10 @@ std::string describe(jsi::Runtime& rt, const jsi::Value& value) {
   return rt.global().getPropertyAsFunction(rt, "String").call(rt, value).getString(rt).utf8(rt);
 }
 
+jstring javaString(JNIEnv* env, const std::u16string& text) {
+  return env->NewString(reinterpret_cast<const jchar*>(text.data()), static_cast<jsize>(text.size()));
+}
+
 struct Host {
   JavaVM* vm;
   jobject owner;
@@ -97,10 +101,17 @@ struct Host {
   jmethodID render;
   jmethodID schedule;
   jmethodID cancel;
+  jmethodID screenshot;
+  jmethodID tap;
+  jmethodID prefer;
+  jmethodID send;
+  jmethodID reload;
+  std::string name;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   std::unordered_map<int32_t, std::pair<jsi::Function, std::vector<jsi::Value>>> timers;
   int32_t nextTimer = 1;
+  int depth = 0;
   std::vector<int32_t> frame;
 
   JNIEnv* env() const {
@@ -192,17 +203,60 @@ struct Host {
     e->DeleteLocalRef(stringClass);
   }
 
-  void drain() {
+  template <typename Body>
+  static void attempt(Body&& body) {
     try {
-      while (!runtime->drainMicrotasks()) {
-      }
+      body();
     } catch (const jsi::JSError& error) {
-      report(error);
+      __android_log_print(ANDROID_LOG_ERROR, TAG, "%s\n%s", error.getMessage().c_str(), error.getStack().c_str());
+    } catch (const jsi::JSIException& error) {
+      __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", error.what());
     }
   }
 
-  static void report(const jsi::JSError& error) {
-    __android_log_print(ANDROID_LOG_ERROR, TAG, "%s\n%s", error.getMessage().c_str(), error.getStack().c_str());
+  template <typename Body>
+  void enter(Body&& body) {
+    ++depth;
+    attempt(body);
+    if (depth > 1) {
+      --depth;
+      return;
+    }
+    attempt([this] {
+      while (!runtime->drainMicrotasks()) {
+      }
+    });
+    --depth;
+  }
+
+  void check(jsi::Runtime& rt, JNIEnv* e) {
+    if (!e->ExceptionCheck()) return;
+    e->ExceptionDescribe();
+    e->ExceptionClear();
+    throw jsi::JSError(rt, "the Android host threw");
+  }
+
+  jsi::Value layout(jsi::Runtime& rt) {
+    size_t count = 0;
+    const SnNode* nodes = sn_core_render(core, &count);
+    std::unordered_map<uint32_t, std::pair<float, float>> origins;
+    jsi::Array out(rt, count * 5);
+    for (size_t i = 0; i < count; ++i) {
+      const SnNode& node = nodes[i];
+      auto parent = origins.find(node.parent);
+      float x = node.x + (parent == origins.end() ? 0 : parent->second.first);
+      float y = node.y + (parent == origins.end() ? 0 : parent->second.second);
+      origins[node.id] = {x, y};
+      double values[5] = {static_cast<double>(node.id), x, y, node.width, node.height};
+      for (size_t k = 0; k < 5; ++k) out.setValueAtIndex(rt, i * 5 + k, values[k]);
+    }
+    return out;
+  }
+
+  jsi::Value computed(jsi::Runtime& rt, uint32_t id, const std::string& property) {
+    SnStr value = sn_core_computed(core, id, {reinterpret_cast<const uint8_t*>(property.data()), property.size()});
+    if (value.len == 0) return jsi::Value::null();
+    return jsi::String::createFromUtf8(rt, value.ptr, value.len);
   }
 
   void install() {
@@ -215,6 +269,58 @@ struct Host {
     jsi::Object bridge(rt);
     bridge.setProperty(rt, "apply", function("apply", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count >= 2) apply(rt, args[0].asObject(rt), args[1].asObject(rt).asArray(rt));
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "android"));
+    bridge.setProperty(rt, "name", jsi::String::createFromUtf8(rt, name));
+    bridge.setProperty(rt, "layout", function("layout", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      return layout(rt);
+    }));
+    bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::null();
+      return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
+    }));
+    bridge.setProperty(rt, "screenshot", function("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto png = static_cast<jstring>(e->CallObjectMethod(owner, screenshot));
+      check(rt, e);
+      const char* chars = e->GetStringUTFChars(png, nullptr);
+      jsi::Value out = jsi::String::createFromAscii(rt, chars);
+      e->ReleaseStringUTFChars(png, chars);
+      e->DeleteLocalRef(png);
+      return out;
+    }));
+    bridge.setProperty(rt, "tap", function("tap", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()));
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "setEnv", function("setEnv", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1 || !args[0].isObject()) return jsi::Value::undefined();
+      jsi::Object options = args[0].asObject(rt);
+      jsi::Value dark = options.getProperty(rt, "dark");
+      jsi::Value fontScale = options.getProperty(rt, "fontScale");
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, prefer, static_cast<jint>(dark.isBool() ? dark.getBool() : -1),
+                        static_cast<jfloat>(fontScale.isNumber() ? fontScale.asNumber() : NAN));
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "send", function("send", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
+      e->CallVoidMethod(owner, send, text);
+      e->DeleteLocalRef(text);
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "reload", function("reload", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, reload);
+      check(rt, e);
       return jsi::Value::undefined();
     }));
     global.setProperty(rt, "__sveltenative", bridge);
@@ -275,28 +381,31 @@ struct Host {
     if (timer == timers.end()) return;
     auto [callback, args] = std::move(timer->second);
     timers.erase(timer);
-    try {
-      callback.call(*runtime, static_cast<const jsi::Value*>(args.data()), args.size());
-    } catch (const jsi::JSError& error) {
-      report(error);
-    }
-    drain();
+    enter([&] { callback.call(*runtime, static_cast<const jsi::Value*>(args.data()), args.size()); });
+  }
+
+  jsi::Value callBridge(const char* method, const jsi::Value& first, const jsi::Value& second) {
+    jsi::Runtime& rt = *runtime;
+    jsi::Value handler = rt.global().getPropertyAsObject(rt, "__sveltenative").getProperty(rt, method);
+    if (!handler.isObject()) return jsi::Value::undefined();
+    return handler.asObject(rt).asFunction(rt).call(rt, first, second);
   }
 
   bool dispatch(uint32_t id, const std::string& type) {
-    jsi::Runtime& rt = *runtime;
     bool result = false;
-    try {
-      jsi::Value handler = rt.global().getPropertyAsObject(rt, "__sveltenative").getProperty(rt, "dispatch");
-      if (handler.isObject()) {
-        jsi::Value value = handler.asObject(rt).asFunction(rt).call(rt, static_cast<double>(id), jsi::String::createFromUtf8(rt, type));
-        result = value.isBool() && value.getBool();
-      }
-    } catch (const jsi::JSError& error) {
-      report(error);
-    }
-    drain();
+    enter([&] {
+      jsi::Value value = callBridge("dispatch", jsi::Value(static_cast<double>(id)), jsi::String::createFromUtf8(*runtime, type));
+      result = value.isBool() && value.getBool();
+    });
     return result;
+  }
+
+  void receive(const std::u16string& text) {
+    enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size()), jsi::Value::undefined()); });
+  }
+
+  void evaluate(std::shared_ptr<const jsi::Buffer> code, const std::string& url) {
+    enter([&] { runtime->evaluateJavaScript(std::move(code), url); });
   }
 };
 
@@ -323,9 +432,13 @@ Host* from(jlong handle) {
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured) {
+JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
+                                                                      jstring name) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
+  const char* chars = env->GetStringUTFChars(name, nullptr);
+  host->name = chars;
+  env->ReleaseStringUTFChars(name, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
@@ -333,6 +446,11 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
+  host->screenshot = env->GetMethodID(type, "screenshot", "()Ljava/lang/String;");
+  host->tap = env->GetMethodID(type, "tap", "(FF)V");
+  host->prefer = env->GetMethodID(type, "prefer", "(IF)V");
+  host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
+  host->reload = env->GetMethodID(type, "reload", "()V");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
@@ -362,14 +480,24 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, j
   auto* start = static_cast<const uint8_t*>(AAsset_getBuffer(asset));
   std::vector<uint8_t> bytes(start, start + AAsset_getLength(asset));
   AAsset_close(asset);
-  try {
-    host->runtime->evaluateJavaScript(std::make_shared<Bytes>(std::move(bytes)), url);
-  } catch (const jsi::JSError& error) {
-    Host::report(error);
-  } catch (const jsi::JSIException& error) {
-    __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", error.what());
-  }
-  host->drain();
+  host->evaluate(std::make_shared<Bytes>(std::move(bytes)), url);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeEvaluate(JNIEnv* env, jobject, jlong handle,
+                                                                       jbyteArray source, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string name = chars;
+  env->ReleaseStringUTFChars(url, chars);
+  std::string code(static_cast<size_t>(env->GetArrayLength(source)), '\0');
+  env->GetByteArrayRegion(source, 0, static_cast<jsize>(code.size()), reinterpret_cast<jbyte*>(code.data()));
+  from(handle)->evaluate(std::make_shared<jsi::StringBuffer>(std::move(code)), name);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReceive(JNIEnv* env, jobject, jlong handle, jstring text) {
+  const jchar* chars = env->GetStringChars(text, nullptr);
+  std::u16string message(reinterpret_cast<const char16_t*>(chars), static_cast<size_t>(env->GetStringLength(text)));
+  env->ReleaseStringChars(text, chars);
+  from(handle)->receive(message);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRender(JNIEnv*, jobject, jlong handle) {

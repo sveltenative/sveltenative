@@ -17,10 +17,12 @@ import process from "node:process";
 const HERMES_VERSION = "260318099.0.9";
 const HERMES_URL = `https://repo1.maven.org/maven2/com/facebook/hermes/hermes-ios/${HERMES_VERSION}/hermes-ios-${HERMES_VERSION}-hermes-ios-release.tar.gz`;
 const RUST_TARGETS = ["aarch64-apple-ios", "aarch64-apple-ios-sim"];
+const SIMULATOR = "sn-ios";
 
 const root = path.resolve(import.meta.dirname, "..");
 const frameworks = path.join(root, "hosts", "ios", "Frameworks");
 const hermes = path.join(frameworks, "hermes");
+const devApp = path.join(root, "hosts", "ios", "DevApp");
 
 function run(command: string, args: Array<string>, cwd = root): void {
   execFileSync(command, args, {
@@ -102,14 +104,9 @@ async function fetchHermes(): Promise<void> {
   const destroot = path.join(scratch, "destroot");
 
   rmSync(hermes, { recursive: true, force: true });
-  mkdirSync(path.join(hermes, "bin"), { recursive: true });
   cpSync(path.join(destroot, "include"), path.join(hermes, "include"), {
     recursive: true,
   });
-  cpSync(
-    path.join(destroot, "bin", "hermesc"),
-    path.join(hermes, "bin", "hermesc"),
-  );
   cpSync(path.join(scratch, "LICENSE"), path.join(hermes, "LICENSE"));
   rmSync(path.join(frameworks, "hermesvm.xcframework"), {
     recursive: true,
@@ -130,23 +127,38 @@ async function fetchHermes(): Promise<void> {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-function buildApp(name: string): void {
-  const app = path.join(root, "apps", name);
-  run("pnpm", ["--filter", name, "run", "build:native"]);
-  const bundle = path.join(app, "ios", "Bundle");
-  mkdirSync(bundle, { recursive: true });
-  run(path.join(hermes, "bin", "hermesc"), [
-    "-emit-binary",
-    "-O",
-    "-w",
-    "-out",
-    path.join(bundle, "main.hbc"),
-    path.join(app, "dist", "native", "main.js"),
+function buildDevApp(): void {
+  run("xcodegen", ["generate", "--quiet"], devApp);
+  run("xcodebuild", [
+    "-project",
+    path.join(devApp, "DevApp.xcodeproj"),
+    "-scheme",
+    "DevApp",
+    "-configuration",
+    "Debug",
+    "-destination",
+    `platform=iOS Simulator,name=${SIMULATOR}`,
+    "-derivedDataPath",
+    path.join(devApp, "build"),
+    "-quiet",
+    "build",
   ]);
-  run("xcodegen", ["generate", "--quiet"], path.join(app, "ios"));
+  run("xcrun", [
+    "simctl",
+    "install",
+    SIMULATOR,
+    path.join(
+      devApp,
+      "build",
+      "Build",
+      "Products",
+      "Debug-iphonesimulator",
+      "DevApp.app",
+    ),
+  ]);
 }
 
 mkdirSync(frameworks, { recursive: true });
 await fetchHermes();
 buildCore();
-for (const app of process.argv.slice(2)) buildApp(app);
+buildDevApp();
