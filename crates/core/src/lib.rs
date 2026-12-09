@@ -1,6 +1,7 @@
 pub mod container;
 pub mod css;
 pub mod ffi;
+pub mod grid;
 pub mod layout;
 pub mod select;
 pub mod style;
@@ -557,6 +558,21 @@ impl Core {
             "left" => Some(3),
             _ => None,
         };
+        if let Some(columns) = match name {
+            "grid-template-columns" => Some(true),
+            "grid-template-rows" => Some(false),
+            _ => None,
+        } && matches!(
+            style.display,
+            style::Display::Grid | style::Display::InlineGrid
+        ) && let Some(taffy::DetailedLayoutInfo::Grid(info)) = self.layout.detailed(id)
+        {
+            return Some(grid::used_tracks(if columns {
+                &info.columns
+            } else {
+                &info.rows
+            }));
+        }
         let used = match (side("margin-"), side("padding-")) {
             (Some(i), _) if style.margin[i].is_none_or(|len| len.pct != 0.0) => Some((i, true)),
             (_, Some(i)) if style.padding[i].pct != 0.0 => Some((i, false)),

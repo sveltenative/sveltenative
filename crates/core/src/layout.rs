@@ -125,6 +125,12 @@ fn dimension(value: Option<Len>) -> Dimension {
 }
 
 fn taffy_style(style: &ComputedStyle) -> Style {
+    let mut out = box_style(style);
+    crate::grid::apply(&style.grid, &mut out);
+    out
+}
+
+fn box_style(style: &ComputedStyle) -> Style {
     let side = |values: [Option<Len>; 4]| Rect {
         top: lpa(values[0]),
         right: lpa(values[1]),
@@ -317,6 +323,10 @@ impl LayoutState {
 
     fn flags(&self, id: NodeId) -> u8 {
         self.flags.get(id as usize).copied().unwrap_or(0)
+    }
+
+    pub fn detailed(&self, id: NodeId) -> Option<&taffy::DetailedLayoutInfo> {
+        Some(self.taffy.detailed_layout_info(self.built.get(&id)?.node))
     }
 }
 

@@ -141,3 +141,41 @@ fn container_queries_pick_a_container_that_supports_the_axis() {
     assert_eq!(value(&mut core, size, "container-type"), "size");
     assert_eq!(value(&mut core, inline, "container-name"), "none");
 }
+
+#[test]
+fn grid_tracks_placement_and_computed_values() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".g { display: grid; width: 300px; grid-template-columns: [a] 100px [b] 1fr 2fr [c]; grid-auto-rows: 10px; }
+         .x { grid-column: b / span 2; grid-row: 2; }
+         .y { grid-area: 1 / 1 / 3 / 2; }
+         .t { grid-template: \"h h\" 20px [m] \"n .\" / 1fr 1fr; grid-row: span 3 / -1; grid-column: x 2 / auto; }",
+    );
+    let g = b.element(BODY, "div", &[("class", "g")]);
+    let x = b.element(g, "div", &[("class", "x")]);
+    let y = b.element(g, "div", &[("class", "y")]);
+    let t = b.element(BODY, "div", &[("class", "t")]);
+    let mut core = b.core();
+    assert_eq!(
+        core.frame(x).map(|f| (f.x, f.y, f.width, f.height)),
+        Some((100.0, 10.0, 200.0, 10.0))
+    );
+    assert_eq!(core.frame(y).map(|f| (f.x, f.height)), Some((0.0, 20.0)));
+    assert_eq!(
+        value(&mut core, g, "grid-template-columns"),
+        "[a] 100px [b] 66.6562px 133.344px [c]"
+    );
+    assert_eq!(value(&mut core, g, "grid-template-rows"), "10px 10px");
+    assert_eq!(value(&mut core, x, "grid-column-start"), "b");
+    assert_eq!(value(&mut core, x, "grid-column-end"), "span 2");
+    assert_eq!(value(&mut core, y, "grid-row-end"), "3");
+    assert_eq!(
+        value(&mut core, t, "grid-template-areas"),
+        "\"h h\" \"n .\""
+    );
+    assert_eq!(value(&mut core, t, "grid-template-rows"), "20px [m] auto");
+    assert_eq!(value(&mut core, t, "grid-template-columns"), "1fr 1fr");
+    assert_eq!(value(&mut core, t, "grid-row-start"), "span 3");
+    assert_eq!(value(&mut core, t, "grid-row-end"), "-1");
+    assert_eq!(value(&mut core, t, "grid-column-start"), "2 x");
+}

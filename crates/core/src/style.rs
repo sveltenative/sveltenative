@@ -15,6 +15,7 @@ use taffy::style::{
 
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
+use crate::grid::{self, Grid};
 use crate::select::El;
 use crate::tree::NodeId;
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -207,6 +208,7 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub grid: Rc<Grid>,
     pub vars: Rc<HashMap<String, String>>,
 }
 
@@ -310,6 +312,7 @@ impl ComputedStyle {
             },
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            grid: Rc::new(Grid::default()),
             vars: Rc::new(HashMap::new()),
         }
     }
@@ -504,6 +507,12 @@ fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if let Some(physical) = logical(name) {
         return expand(&physical, value);
     }
+    if matches!(
+        name,
+        "grid-row" | "grid-column" | "grid-area" | "grid-template" | "grid"
+    ) {
+        return grid::expand(name, value, keyword).unwrap_or_default();
+    }
     match name {
         "margin" => sides("margin", ""),
         "padding" => sides("padding", ""),
@@ -526,6 +535,8 @@ fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "border-block" => [expand("border-top", value), expand("border-bottom", value)].concat(),
         "border-inline" => [expand("border-left", value), expand("border-right", value)].concat(),
         "gap" | "grid-gap" => pair("row-gap", "column-gap"),
+        "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
+        "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
         "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
         "list-style" => vec![("list-style-type".to_owned(), value.to_owned())],
@@ -813,6 +824,10 @@ fn overflow(value: &str) -> Option<Overflow> {
 
 impl ComputedStyle {
     fn copy(&mut self, name: &str, from: &Self) {
+        if grid::is_longhand(name) {
+            grid::copy(Rc::make_mut(&mut self.grid), name, &from.grid);
+            return;
+        }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
         {
@@ -912,6 +927,9 @@ impl ComputedStyle {
                 len(v).map(Some)
             }
         };
+        if grid::is_longhand(name) {
+            return grid::set(Rc::make_mut(&mut self.grid), name, value, units);
+        }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
         {
@@ -1354,16 +1372,11 @@ impl ComputedStyle {
     }
 
     pub fn css_value(&self, name: &str) -> Option<String> {
+        if let Some(value) = grid::css_value(&self.grid, name) {
+            return Some(value);
+        }
         let px = |v: f32| format!("{}px", trim_float(v));
-        let len = |l: Len| {
-            if l.pct == 0.0 {
-                px(l.px)
-            } else if l.px == 0.0 {
-                format!("{}%", trim_float(l.pct))
-            } else {
-                format!("calc({}% + {})", trim_float(l.pct), px(l.px))
-            }
-        };
+        let len = Len::css;
         let auto = |l: Option<Len>| l.map_or_else(|| "auto".to_owned(), len);
         if let Some(rest) = name.strip_prefix("margin-") {
             return side_index(rest).map(|i| auto(self.margin[i]));

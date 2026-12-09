@@ -18,6 +18,19 @@ impl Len {
     pub fn resolve(self, basis: f32) -> f32 {
         self.px + self.pct / 100.0 * basis
     }
+
+    pub fn css(self) -> String {
+        let px = |v: f32| format!("{}px", serialize_number(v));
+        if self.pct == 0.0 {
+            px(self.px)
+        } else if self.px == 0.0 {
+            format!("{}%", serialize_number(self.pct))
+        } else if self.px < 0.0 {
+            format!("calc({}% - {})", serialize_number(self.pct), px(-self.px))
+        } else {
+            format!("calc({}% + {})", serialize_number(self.pct), px(self.px))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
