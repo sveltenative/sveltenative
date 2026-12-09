@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
+import type { FontFaceSet } from "./dom/fonts.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { EventInit } from "./web/events.ts";
@@ -431,6 +432,10 @@ export abstract class SNNode extends EventTarget {
     return other === this;
   }
 
+  cloneNode(isDeep = false): SNChild | SNFragment {
+    return cloneOf(this, isDeep);
+  }
+
   appendChild<T extends SNChild | SNFragment>(node: T): T {
     insertNode(asParent(this, "appendChild"), node, null);
     return node;
@@ -708,6 +713,7 @@ export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
+  private templateContent: SNFragment | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
@@ -722,6 +728,11 @@ export class SNElement extends SNContainer {
     super(nodeId);
     this.tag = tag;
     this.namespaceURI = SVG_TAGS.has(tag) ? SVG_NAMESPACE : HTML_NAMESPACE;
+    if (tag === "template")
+      Object.defineProperty(this, "content", {
+        get: () => this.templateFragment(),
+        enumerable: true,
+      });
   }
 
   override get nodeName(): string {
@@ -801,17 +812,24 @@ export class SNElement extends SNContainer {
     this.textContent = value;
   }
 
+  templateFragment(): SNFragment | undefined {
+    if (this.tag !== "template") return undefined;
+    this.templateContent ??= createFragment();
+    return this.templateContent;
+  }
+
   get innerHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   set innerHTML(value: string) {
-    this.replaceChildren();
-    insertNode(this, parseHTML(this, value), null);
+    const target = this.templateFragment() ?? this;
+    target.replaceChildren();
+    insertNode(target, parseHTML(this, value), null);
   }
 
   getHTML(): string {
-    return childrenHTML(this);
+    return childrenHTML(this.templateFragment() ?? this);
   }
 
   get outerHTML(): string {
@@ -964,8 +982,7 @@ export class SNElement extends SNContainer {
   }
 
   get method(): string {
-    const method = (this.attributes.get("method") ?? "get").toLowerCase();
-    return method === "post" || method === "dialog" ? method : "get";
+    return formMethod(this.attributes.get("method") ?? "get");
   }
 
   set method(value: string) {
@@ -973,10 +990,28 @@ export class SNElement extends SNContainer {
   }
 
   get enctype(): string {
-    const type = (this.attributes.get("enctype") ?? "").toLowerCase();
-    return type === "multipart/form-data" || type === "text/plain"
-      ? type
-      : "application/x-www-form-urlencoded";
+    return formEnctype(this.attributes.get("enctype") ?? "");
+  }
+
+  get formAction(): string {
+    const action = this.attributes.get("formaction");
+    return action == null || action === ""
+      ? roots().document.URL
+      : resolveURL(action);
+  }
+
+  set formAction(value: string) {
+    writeAttribute(this, "formaction", value);
+  }
+
+  get formMethod(): string {
+    const method = this.attributes.get("formmethod");
+    return method == null ? "" : formMethod(method);
+  }
+
+  get formEnctype(): string {
+    const type = this.attributes.get("formenctype");
+    return type == null ? "" : formEnctype(type);
   }
 
   get elements(): Array<SNElement> {
@@ -1335,6 +1370,7 @@ reflect(SNElement.prototype, {
   alt: "string",
   placeholder: "string",
   target: "string",
+  formTarget: "string",
   rel: "string",
   download: "string",
   role: "string",
@@ -1389,7 +1425,7 @@ function serialize(node: SNChild): string {
     .join("");
   const open = `<${node.tag}${attributes}>`;
   if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${childrenHTML(node)}</${node.tag}>`;
+  return `${open}${childrenHTML(node.templateFragment() ?? node)}</${node.tag}>`;
 }
 
 export class SNFragment extends SNContainer {
@@ -1479,6 +1515,7 @@ export const selection: Selection = {
 export class SNDocument extends EventTarget {
   static readonly DOCUMENT_NODE = DOCUMENT_NODE;
   private titleText = "";
+  declare readonly fonts: FontFaceSet;
   readonly nodeType = DOCUMENT_NODE;
   readonly nodeName = "#document";
   readonly parentNode = null;
@@ -1577,10 +1614,6 @@ export class SNDocument extends EventTarget {
 
   set cookie(value: string) {
     nativeHost()?.setCookie?.(this.URL, value);
-  }
-
-  get fonts(): { ready: Promise<void>; status: string } {
-    return { ready: Promise.resolve(), status: "loaded" };
   }
 
   hasFocus(): boolean {
@@ -1724,10 +1757,12 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   const element = createElement(node.tagName);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
-  if (node.tagName === "template") return element;
-  for (const child of node.childNodes) {
+  const parent = element.templateFragment() ?? element;
+  const children =
+    "content" in node ? node.content.childNodes : node.childNodes;
+  for (const child of children) {
     const built = fromParsed(child);
-    if (built != null) insertNode(element, built, null);
+    if (built != null) insertNode(parent, built, null);
   }
   return element;
 }
@@ -1736,6 +1771,28 @@ function createFragment(): SNFragment {
   const fragment = new SNFragment(bridge.id());
   bridge.emit(OP.createFragment, fragment.nodeId);
   return fragment;
+}
+
+function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
+  if (node instanceof SNText) return createText(node.data);
+  if (node instanceof SNComment) return createComment(node.data);
+  if (node instanceof SNElement) {
+    const copy = createElement(node.tag);
+    for (const [name, value] of node.attributes)
+      writeAttribute(copy, name, value);
+    if (!isDeep) return copy;
+    copyChildren(node, copy);
+    const content = node.templateFragment();
+    if (content != null) copyChildren(content, copy.templateFragment() ?? copy);
+    return copy;
+  }
+  const copy = createFragment();
+  if (isDeep && node instanceof SNContainer) copyChildren(node, copy);
+  return copy;
+}
+
+function copyChildren(from: SNContainer, to: SNElement | SNFragment): void {
+  for (const child of from.nodes()) insertNode(to, cloneOf(child, true), null);
 }
 
 export const document = new SNDocument();
@@ -1982,6 +2039,18 @@ function formEntries(
     entries.push(...controlEntries(control, name, submitter));
   }
   return entries;
+}
+
+function formMethod(value: string): string {
+  const method = value.toLowerCase();
+  return method === "post" || method === "dialog" ? method : "get";
+}
+
+function formEnctype(value: string): string {
+  const type = value.toLowerCase();
+  return type === "multipart/form-data" || type === "text/plain"
+    ? type
+    : "application/x-www-form-urlencoded";
 }
 
 function formTarget(
@@ -2819,10 +2888,8 @@ export function didPerformAction(
 }
 
 function resolveURL(url: string): string {
-  const base = nativeHost()?.baseURL;
-  if (base == null) return url;
   try {
-    return new URL(url, base).href;
+    return new URL(url, roots().document.baseURI).href;
   } catch {
     return url;
   }

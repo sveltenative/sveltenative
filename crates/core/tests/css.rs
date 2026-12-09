@@ -833,3 +833,29 @@ fn layout_dependent_insets_resolve_to_used_values() {
         assert_eq!(value(&mut core, id, name), want, "{name}");
     }
 }
+
+#[test]
+fn font_faces_report_declared_descriptors_and_host_load_status() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-face { font-family: 'Face'; src: url(a.woff2); font-weight: 300  BOLD; unicode-range: U+0-FF, U+131; font-display: swap; }
+         @font-face { font-family: Face; src: url(b.woff2); font-style: oblique 10deg; }",
+    );
+    let mut core = b.core();
+    core.update();
+    let report = |core: &sveltenative_core::Core| -> serde_json::Value {
+        serde_json::from_str(&core.fonts_report()).expect("json")
+    };
+    let faces = report(&core);
+    assert_eq!(faces[0]["weight"], "300 bold");
+    assert_eq!(faces[0]["unicodeRange"], "U+0-FF, U+131");
+    assert_eq!(faces[0]["display"], "swap");
+    assert_eq!(faces[1]["style"], "oblique 10deg");
+    assert_eq!(faces[1]["weight"], "normal");
+    assert_eq!(faces[1]["status"], "unloaded");
+    core.set_font_status(1, 2);
+    core.update();
+    let faces = report(&core);
+    assert_eq!(faces[0]["status"], "unloaded");
+    assert_eq!(faces[1]["status"], "loaded");
+}

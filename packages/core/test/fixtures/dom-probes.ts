@@ -1,4 +1,116 @@
 export const probes: Record<string, () => unknown> = {
+  adoptedStyleSheets() {
+    const element = document.createElement("div");
+    element.className = "adopted-probe";
+    document.body.append(element);
+    const color = (): string => getComputedStyle(element).color;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(".adopted-probe { color: rgb(1, 2, 3); }");
+    const out: Array<unknown> = ["adoptedStyleSheets" in document, color()];
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    out.push(color(), document.adoptedStyleSheets.length);
+    sheet.insertRule(".adopted-probe { color: rgb(4, 5, 6); }", 1);
+    out.push(color());
+    sheet.deleteRule(1);
+    out.push(color());
+    document.adoptedStyleSheets.pop();
+    out.push(color(), document.adoptedStyleSheets.length);
+    const late = new CSSStyleSheet();
+    document.adoptedStyleSheets.push(late);
+    late.replaceSync(".adopted-probe { color: rgb(7, 8, 9); }");
+    out.push(color());
+    document.adoptedStyleSheets = [];
+    out.push(color());
+    try {
+      sheet.deleteRule(5);
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    element.remove();
+    return out;
+  },
+  template() {
+    const template = document.createElement("template");
+    template.innerHTML = '<li class="a">one</li><li>two</li>';
+    const host = document.createElement("div");
+    host.innerHTML = '<template id="t"><p>in</p></template><span>out</span>';
+    const parsed = host.querySelector("template");
+    const clone = template.cloneNode(true) as HTMLTemplateElement;
+    const shallow = template.cloneNode(false) as HTMLTemplateElement;
+    const node = template.content.firstChild?.cloneNode(true) as HTMLElement;
+    document.body.append(node);
+    const out = {
+      childNodes: template.childNodes.length,
+      content: template.content.childNodes.length,
+      html: template.getHTML(),
+      outer: host.getHTML(),
+      parsed: [parsed?.childNodes.length, parsed?.content.firstChild?.nodeName],
+      clone: clone.content.childNodes.length,
+      shallow: shallow.content.childNodes.length,
+      node: [
+        node.className,
+        node.textContent,
+        node.parentNode === document.body,
+      ],
+      div: "content" in host,
+    };
+    node.remove();
+    return out;
+  },
+  async fonts() {
+    const style = document.createElement("style");
+    style.textContent = [
+      "@font-face { font-family: 'Probe Sans'; src: url(/missing.woff2) format('woff2'); font-weight: 300 700; font-display: swap; unicode-range: U+0000-00FF, U+0131; }",
+      "@font-face { font-family: Probe Sans; src: url(/missing-italic.woff2); font-style: italic; font-stretch: condensed; }",
+    ].join("\n");
+    document.head.append(style);
+    const faces = [...document.fonts].filter((face) =>
+      face.family.includes("Probe"),
+    );
+    const described = faces.map((face) => [
+      face.family,
+      face.weight,
+      face.style,
+      face.stretch,
+      face.unicodeRange,
+      face.display,
+      face.status,
+    ]);
+    const before = [
+      document.fonts.has(faces[0]!),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.check("16px Unknown"),
+      document.fonts.status,
+    ];
+    const events: Array<string> = [];
+    for (const type of ["loading", "loadingdone", "loadingerror"])
+      document.fonts.addEventListener(type, (event) => {
+        events.push(
+          `${type} ${(event as FontFaceSetLoadEvent).fontfaces.length}`,
+        );
+      });
+    let failure = "";
+    try {
+      await document.fonts.load("italic 16px 'Probe Sans'", "a");
+    } catch (error) {
+      failure = (error as Error).name;
+    }
+    const during = document.fonts.status;
+    await document.fonts.ready;
+    let invalid = "";
+    try {
+      document.fonts.check("Probe Sans");
+    } catch (error) {
+      invalid = (error as Error).name;
+    }
+    const after = [
+      faces.map((face) => face.status),
+      document.fonts.check("16px 'Probe Sans'"),
+      document.fonts.status,
+    ];
+    style.remove();
+    return { described, before, failure, during, after, events, invalid };
+  },
   computedStyle() {
     const element = document.createElement("div");
     element.setAttribute(
@@ -426,5 +538,63 @@ export const probes: Record<string, () => unknown> = {
     ];
     form.remove();
     return out;
+  },
+
+  cloneNode() {
+    const form = document.createElement("form");
+    form.setAttribute("method", "POST");
+    form.setAttribute("action", "/save?/add");
+    form.setAttribute("class", "editor");
+    const input = document.createElement("input");
+    input.setAttribute("name", "title");
+    input.setAttribute("value", "milk");
+    form.append(input, document.createTextNode("note"));
+    document.body.append(form);
+    const shallow = HTMLFormElement.prototype.cloneNode.call(form) as Element;
+    const deep = form.cloneNode(true) as HTMLFormElement;
+    deep.setAttribute("class", "copy");
+    const out = [
+      shallow instanceof HTMLFormElement,
+      shallow.childNodes.length,
+      shallow.isConnected,
+      shallow.parentNode,
+      (shallow as HTMLFormElement).method,
+      new URL((shallow as HTMLFormElement).action).pathname,
+      (shallow as HTMLFormElement).enctype,
+      deep.outerHTML,
+      form.className,
+      deep.firstChild === input,
+      document.createTextNode("text").cloneNode().textContent,
+      document.createDocumentFragment().cloneNode().nodeType,
+    ];
+    form.remove();
+    return out;
+  },
+
+  relativeURLs() {
+    history.replaceState(null, "", "/lists/one?page=2");
+    const form = document.createElement("form");
+    form.setAttribute("action", "?/clear");
+    const image = document.createElement("img");
+    image.setAttribute("src", "photo.png");
+    const button = document.createElement("button");
+    const before = [button.formAction === location.href, button.formMethod];
+    button.setAttribute("formaction", "../all");
+    button.setAttribute("formmethod", "POST");
+    button.setAttribute("formenctype", "Multipart/Form-Data");
+    button.setAttribute("formtarget", "_self");
+    const path = (url: string): string => {
+      const parsed = new URL(url);
+      return parsed.pathname + parsed.search;
+    };
+    return [
+      ...before,
+      path(form.action),
+      path(image.src),
+      path(button.formAction),
+      button.formMethod,
+      button.formEnctype,
+      button.formTarget,
+    ];
   },
 };

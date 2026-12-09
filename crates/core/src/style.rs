@@ -16,12 +16,13 @@ use taffy::style::{
 use crate::computed;
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
+use crate::generated::{self, Generated};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
 use crate::svg::{self, Svg};
-use crate::tree::NodeId;
+use crate::tree::{NodeId, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy)]
@@ -69,13 +70,52 @@ pub enum Display {
     Grid,
     InlineGrid,
     WebkitBox,
+    Table,
+    InlineTable,
+    TableRowGroup,
+    TableHeaderGroup,
+    TableFooterGroup,
+    TableRow,
+    TableCell,
+    TableCaption,
+    TableColumn,
+    TableColumnGroup,
 }
 
 impl Display {
     pub fn is_inline_level(self) -> bool {
         matches!(
             self,
-            Self::Inline | Self::InlineBlock | Self::InlineFlex | Self::InlineGrid
+            Self::Inline
+                | Self::InlineBlock
+                | Self::InlineFlex
+                | Self::InlineGrid
+                | Self::InlineTable
+        )
+    }
+
+    pub fn is_table(self) -> bool {
+        matches!(self, Self::Table | Self::InlineTable)
+    }
+
+    pub fn is_table_part(self) -> bool {
+        matches!(
+            self,
+            Self::TableRowGroup
+                | Self::TableHeaderGroup
+                | Self::TableFooterGroup
+                | Self::TableRow
+                | Self::TableCell
+                | Self::TableCaption
+                | Self::TableColumn
+                | Self::TableColumnGroup
+        )
+    }
+
+    pub fn is_row_group(self) -> bool {
+        matches!(
+            self,
+            Self::TableRowGroup | Self::TableHeaderGroup | Self::TableFooterGroup
         )
     }
 
@@ -91,6 +131,16 @@ impl Display {
             Self::Grid => "grid",
             Self::InlineGrid => "inline-grid",
             Self::WebkitBox => "-webkit-box",
+            Self::Table => "table",
+            Self::InlineTable => "inline-table",
+            Self::TableRowGroup => "table-row-group",
+            Self::TableHeaderGroup => "table-header-group",
+            Self::TableFooterGroup => "table-footer-group",
+            Self::TableRow => "table-row",
+            Self::TableCell => "table-cell",
+            Self::TableCaption => "table-caption",
+            Self::TableColumn => "table-column",
+            Self::TableColumnGroup => "table-column-group",
         }
     }
 }
@@ -125,6 +175,7 @@ pub enum TextAlign {
     Left,
     Right,
     Center,
+    WebkitCenter,
     Justify,
 }
 
@@ -303,6 +354,10 @@ pub struct ComputedStyle {
     pub font_family: Rc<str>,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
+    pub border_collapse: bool,
+    pub border_spacing: [f32; 2],
+    pub table_fixed: bool,
+    pub caption_bottom: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
@@ -335,6 +390,7 @@ pub struct ComputedStyle {
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
     pub svg: Rc<Svg>,
+    pub generated: Rc<Generated>,
     pub collapse: bool,
     pub pointer_events: bool,
     pub vars: Rc<HashMap<String, String>>,
@@ -422,6 +478,10 @@ impl ComputedStyle {
             font_family: Rc::from(""),
             line_height: LineHeight::Normal,
             text_align: TextAlign::Start,
+            border_collapse: false,
+            border_spacing: [0.0; 2],
+            table_fixed: false,
+            caption_bottom: false,
             visible: true,
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
@@ -458,13 +518,14 @@ impl ComputedStyle {
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
             svg: Rc::new(Svg::default()),
+            generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: true,
             vars: Rc::new(HashMap::new()),
         }
     }
 
-    fn inheriting(parent: &Self, env: &Self) -> Self {
+    pub(crate) fn inheriting(parent: &Self, env: &Self) -> Self {
         Self {
             color: parent.color,
             font_size: parent.font_size,
@@ -473,6 +534,10 @@ impl ComputedStyle {
             font_family: parent.font_family.clone(),
             line_height: parent.line_height,
             text_align: parent.text_align,
+            border_collapse: parent.border_collapse,
+            border_spacing: parent.border_spacing,
+            table_fixed: false,
+            caption_bottom: parent.caption_bottom,
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
@@ -493,6 +558,7 @@ impl ComputedStyle {
             dark: parent.dark,
             vars: parent.vars.clone(),
             svg: Svg::inherited(&parent.svg),
+            generated: Generated::inherit(&parent.generated),
             ..env.clone()
         }
     }
@@ -532,6 +598,9 @@ const INHERITED: &[&str] = &[
     "font-family",
     "line-height",
     "text-align",
+    "border-collapse",
+    "border-spacing",
+    "caption-side",
     "visibility",
     "pointer-events",
     "white-space",
@@ -704,7 +773,11 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
         "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
-        "list-style" => vec![("list-style-type".to_owned(), value.to_owned())],
+        "list-style" if keyword => generated::INHERITED[1..]
+            .iter()
+            .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
+            .collect(),
+        "list-style" => generated::expand(value).unwrap_or_default(),
         "text-decoration" => {
             if keyword {
                 return ["line", "style", "color"]
@@ -1009,7 +1082,7 @@ fn overflow(value: &str) -> Option<Overflow> {
 }
 
 impl ComputedStyle {
-    fn copy(&mut self, name: &str, from: &Self) {
+    pub(crate) fn copy(&mut self, name: &str, from: &Self) {
         if grid::is_longhand(name) {
             grid::copy(Rc::make_mut(&mut self.grid), name, &from.grid);
             return;
@@ -1047,7 +1120,12 @@ impl ComputedStyle {
             return;
         }
         match name {
-            "display" => self.display = from.display,
+            "display" => {
+                self.display = from.display;
+                if self.generated.list_item != from.generated.list_item {
+                    Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
+                }
+            }
             "position" => self.position = from.position,
             "width" => self.width = from.width,
             "height" => self.height = from.height,
@@ -1090,6 +1168,10 @@ impl ComputedStyle {
             "font-family" => self.font_family = from.font_family.clone(),
             "line-height" => self.line_height = from.line_height,
             "text-align" => self.text_align = from.text_align,
+            "border-collapse" => self.border_collapse = from.border_collapse,
+            "border-spacing" => self.border_spacing = from.border_spacing,
+            "table-layout" => self.table_fixed = from.table_fixed,
+            "caption-side" => self.caption_bottom = from.caption_bottom,
             "visibility" => {
                 self.visible = from.visible;
                 self.collapse = from.collapse;
@@ -1129,6 +1211,9 @@ impl ComputedStyle {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
             _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
+            _ if generated::is_longhand(name) => {
+                generated::copy(Rc::make_mut(&mut self.generated), name, &from.generated);
+            }
             _ => {}
         }
     }
@@ -1150,6 +1235,9 @@ impl ComputedStyle {
         }
         if paint::is_longhand(name) {
             return paint::set(Rc::make_mut(&mut self.paint), name, value, units, self.dark);
+        }
+        if generated::is_longhand(name) {
+            return generated::set(Rc::make_mut(&mut self.generated), name, value);
         }
         if svg::is_longhand(name) {
             return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
@@ -1205,14 +1293,21 @@ impl ComputedStyle {
                 let display = match parts.as_slice() {
                     ["none"] => Display::None,
                     ["contents"] => Display::Contents,
-                    [
-                        "block" | "flow-root" | "list-item" | "table" | "table-row" | "table-cell",
-                    ]
-                    | ["block", "flow-root"] => Display::Block,
-                    ["inline"] => Display::Inline,
-                    ["inline-block" | "inline-table"] | ["inline", "flow-root"] => {
-                        Display::InlineBlock
+                    ["block" | "flow-root" | "list-item"] | ["block", "flow-root"] => {
+                        Display::Block
                     }
+                    ["inline"] => Display::Inline,
+                    ["inline-block"] | ["inline", "flow-root"] => Display::InlineBlock,
+                    ["table"] | ["block", "table"] => Display::Table,
+                    ["inline-table"] | ["inline", "table"] => Display::InlineTable,
+                    ["table-row-group"] => Display::TableRowGroup,
+                    ["table-header-group"] => Display::TableHeaderGroup,
+                    ["table-footer-group"] => Display::TableFooterGroup,
+                    ["table-row"] => Display::TableRow,
+                    ["table-cell"] => Display::TableCell,
+                    ["table-caption"] => Display::TableCaption,
+                    ["table-column"] => Display::TableColumn,
+                    ["table-column-group"] => Display::TableColumnGroup,
                     ["flex"] | ["block", "flex"] => Display::Flex,
                     ["inline-flex"] | ["inline", "flex"] => Display::InlineFlex,
                     ["grid"] | ["block", "grid"] => Display::Grid,
@@ -1220,6 +1315,10 @@ impl ComputedStyle {
                     ["-webkit-box"] => Display::WebkitBox,
                     _ => return false,
                 };
+                let list_item = matches!(parts.as_slice(), ["list-item"]);
+                if self.generated.list_item != list_item {
+                    Rc::make_mut(&mut self.generated).list_item = list_item;
+                }
                 self.display = display;
                 true
             }
@@ -1493,13 +1592,53 @@ impl ComputedStyle {
             "object-position" => values::position(value, units)
                 .map(|position| self.object_position = position)
                 .is_some(),
+            "border-collapse" => match value {
+                "separate" | "collapse" => {
+                    self.border_collapse = value == "collapse";
+                    true
+                }
+                _ => false,
+            },
+            "table-layout" => match value {
+                "auto" | "fixed" => {
+                    self.table_fixed = value == "fixed";
+                    true
+                }
+                _ => false,
+            },
+            "caption-side" => match value {
+                "top" | "bottom" => {
+                    self.caption_bottom = value == "bottom";
+                    true
+                }
+                _ => false,
+            },
+            "border-spacing" => {
+                let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
+                    .into_iter()
+                    .map(|part| {
+                        len(part)
+                            .filter(|l| l.pct == 0.0 && l.px >= 0.0)
+                            .map(|l| l.px)
+                    })
+                    .collect();
+                match parts.as_slice() {
+                    [Some(both)] => self.border_spacing = [*both, *both],
+                    [Some(horizontal), Some(vertical)] => {
+                        self.border_spacing = [*horizontal, *vertical];
+                    }
+                    _ => return false,
+                }
+                true
+            }
             "text-align" => {
                 self.text_align = match value {
                     "start" => TextAlign::Start,
                     "end" => TextAlign::End,
                     "left" => TextAlign::Left,
                     "right" => TextAlign::Right,
-                    "center" => TextAlign::Center,
+                    "center" | "-internal-center" => TextAlign::Center,
+                    "-webkit-center" => TextAlign::WebkitCenter,
                     "justify" => TextAlign::Justify,
                     _ => return false,
                 };
@@ -1542,7 +1681,6 @@ impl ComputedStyle {
                     .map(|l| self.letter_spacing = l.resolve(self.font_size))
                     .is_some(),
             },
-            "list-style-type" => value == "none",
             "direction" => {
                 self.rtl = match value {
                     "ltr" => false,
@@ -1798,7 +1936,32 @@ impl ComputedStyle {
             {
                 "flow-root".to_owned()
             }
+            "display" if self.generated.list_item && self.display == Display::Block => {
+                "list-item".to_owned()
+            }
+            "display" if self.generated.marker == Some(generated::Marker::Outside) => {
+                "inline-block".to_owned()
+            }
+            "display" if self.generated.marker == Some(generated::Marker::Inside) => {
+                "inline".to_owned()
+            }
             "display" => self.display.keyword().to_owned(),
+            "border-collapse" => if self.border_collapse {
+                "collapse"
+            } else {
+                "separate"
+            }
+            .to_owned(),
+            "border-spacing" => {
+                let [horizontal, vertical] = self.border_spacing;
+                if horizontal == vertical {
+                    px(horizontal)
+                } else {
+                    format!("{} {}", px(horizontal), px(vertical))
+                }
+            }
+            "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
+            "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
@@ -1904,6 +2067,7 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
+            _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
                 return paint::css_value(&self.paint, name, self.color)
                     .or_else(|| computed::value(self, name));
@@ -2289,6 +2453,7 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
+    content_rules: [Vec<(usize, usize)>; 3],
     font_generation: u32,
 }
 
@@ -2338,6 +2503,132 @@ fn dimension_value(value: &str) -> Option<String> {
     }
 }
 
+fn list_type(value: &str) -> Option<&'static str> {
+    Some(match value.trim() {
+        "1" => "decimal",
+        "a" => "lower-alpha",
+        "A" => "upper-alpha",
+        "i" => "lower-roman",
+        "I" => "upper-roman",
+        other => match other.to_ascii_lowercase().as_str() {
+            "disc" => "disc",
+            "circle" => "circle",
+            "square" => "square",
+            "none" => "none",
+            _ => return None,
+        },
+    })
+}
+
+fn list_hints(element: &crate::tree::Element, css: &mut String) {
+    if matches!(element.tag.as_str(), "ol" | "ul" | "li")
+        && let Some(kind) = element.attr("type").and_then(list_type)
+    {
+        css.push_str(&format!("list-style-type: {kind};"));
+    }
+}
+
+fn pixels(value: &str) -> Option<u32> {
+    let digits: String = value
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+fn table_hints(
+    tree: &crate::tree::Tree,
+    id: NodeId,
+    element: &crate::tree::Element,
+    css: &mut String,
+) {
+    let tag = element.tag.as_str();
+    if !matches!(
+        tag,
+        "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "col" | "colgroup"
+    ) {
+        return;
+    }
+    let names: &[&str] = match tag {
+        "table" => &["width", "height"],
+        "td" | "th" => &["width", "height"],
+        "tr" => &["height"],
+        "col" | "colgroup" => &["width"],
+        _ => &[],
+    };
+    for &name in names {
+        if let Some(value) = element.attr(name).and_then(dimension_value) {
+            css.push_str(&format!("{name}: {value};"));
+        }
+    }
+    if let Some(color) = element
+        .attr("bgcolor")
+        .filter(|_| !matches!(tag, "col" | "colgroup"))
+    {
+        css.push_str(&format!("background-color: {};", color.trim()));
+    }
+    if tag != "table" {
+        if let Some(align) = element
+            .attr("valign")
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            && matches!(align.as_str(), "top" | "middle" | "bottom" | "baseline")
+        {
+            css.push_str(&format!("vertical-align: {align};"));
+        }
+        if let Some(align) = element
+            .attr("align")
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            && matches!(align.as_str(), "left" | "right" | "center" | "justify")
+        {
+            css.push_str(&format!("text-align: {align};"));
+        }
+    }
+    if tag == "table" {
+        if let Some(spacing) = element.attr("cellspacing").and_then(pixels) {
+            css.push_str(&format!("border-spacing: {spacing}px;"));
+        }
+        if let Some(border) = element
+            .attr("border")
+            .map(|value| pixels(value).unwrap_or(1))
+        {
+            css.push_str(&format!("border-width: {border}px;"));
+            if border > 0 {
+                css.push_str("border-style: outset;");
+            }
+        }
+        return;
+    }
+    if !matches!(tag, "td" | "th") {
+        return;
+    }
+    if element.attr("nowrap").is_some() {
+        css.push_str("white-space: nowrap;");
+    }
+    let mut current = tree.node(id).parent;
+    let mut table = None;
+    for _ in 0..3 {
+        let Some(parent) = current else { break };
+        if let Some(found) = tree.element(parent).filter(|parent| parent.tag == "table") {
+            table = Some(found);
+            break;
+        }
+        current = tree.node(parent).parent;
+    }
+    let Some(table) = table else { return };
+    if let Some(padding) = table.attr("cellpadding").and_then(pixels) {
+        css.push_str(&format!("padding: {padding}px;"));
+    }
+    if table
+        .attr("border")
+        .is_some_and(|value| pixels(value).unwrap_or(1) > 0)
+    {
+        css.push_str("border-width: 1px; border-style: inset; border-color: inherit;");
+    }
+}
+
 fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let Some(element) = tree.element(id) else {
         return Vec::new();
@@ -2351,6 +2642,8 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         }
     }
     if !element.svg {
+        list_hints(element, &mut css);
+        table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let nested = tree
@@ -2388,6 +2681,24 @@ impl Default for Styler {
     }
 }
 
+fn matching_context(
+    is_pseudo: bool,
+    caches: &mut SelectorCaches,
+) -> MatchingContext<'_, crate::select::Impl> {
+    MatchingContext::new(
+        if is_pseudo {
+            MatchingMode::ForStatelessPseudoElement
+        } else {
+            MatchingMode::Normal
+        },
+        None,
+        caches,
+        QuirksMode::NoQuirks,
+        NeedsSelectorFlags::No,
+        MatchingForInvalidation::No,
+    )
+}
+
 impl Styler {
     pub fn new() -> Self {
         let mut styler = Self {
@@ -2396,6 +2707,7 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::new(),
             active: Vec::new(),
+            content_rules: Default::default(),
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
@@ -2555,13 +2867,51 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
+        self.content_rules = Default::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
-                if rule.media.iter().all(|query| media_matches(query, env)) {
-                    self.active.push((e, r));
+                if !rule.media.iter().all(|query| media_matches(query, env)) {
+                    continue;
+                }
+                self.active.push((e, r));
+                if !rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration.name == "content")
+                {
+                    continue;
+                }
+                for pseudo in Pseudo::ALL {
+                    let wanted = Some(crate::select::PseudoElement::of(pseudo));
+                    if rule
+                        .selectors
+                        .iter()
+                        .any(|selector| selector.pseudo_element().copied() == wanted)
+                    {
+                        self.content_rules[pseudo as usize].push((e, r));
+                    }
                 }
             }
         }
+    }
+
+    pub fn may_generate(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
+        let rules = &self.content_rules[pseudo as usize];
+        if rules.is_empty() {
+            return false;
+        }
+        let element = El::new(tree, id);
+        let wanted = Some(crate::select::PseudoElement::of(pseudo));
+        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
+        let mut caches = SelectorCaches::default();
+        let mut context = matching_context(true, &mut caches);
+        context.pseudo_element_matching_fn = Some(&is_wanted);
+        rules.iter().any(|&(e, r)| {
+            self.rule(e, r).selectors.iter().any(|selector| {
+                selector.pseudo_element().copied() == wanted
+                    && matches_selector(selector, 0, None, element, &mut context)
+            })
+        })
     }
 
     fn rule(&self, e: usize, r: usize) -> &Rule {
@@ -2578,50 +2928,8 @@ impl Styler {
         pseudo: Option<&PseudoElement>,
     ) -> (ComputedStyle, Vec<String>) {
         let tree = lookup.tree;
-        let rem = lookup.rem;
-        let element = El::new(tree, id);
-        let mut caches = SelectorCaches::default();
-        let mut context = MatchingContext::new(
-            if pseudo.is_some() {
-                MatchingMode::ForStatelessPseudoElement
-            } else {
-                MatchingMode::Normal
-            },
-            None,
-            &mut caches,
-            QuirksMode::NoQuirks,
-            NeedsSelectorFlags::No,
-            MatchingForInvalidation::No,
-        );
         let mut matched: Vec<Matched> = Vec::new();
-        for &(e, r) in &self.active {
-            let rule = self.rule(e, r);
-            let mut best: Option<u32> = None;
-            for selector in &rule.selectors {
-                if selector.pseudo_element() == pseudo
-                    && matches_selector(selector, 0, None, element, &mut context)
-                {
-                    best = best.max(Some(selector.specificity()));
-                }
-            }
-            if let Some(specificity) = best
-                && rule
-                    .containers
-                    .iter()
-                    .all(|queries| lookup.matches(id, queries))
-            {
-                let entry = &self.entries[e];
-                for (d, declaration) in rule.declarations.iter().enumerate() {
-                    matched.push(Matched {
-                        declaration,
-                        origin: entry.origin,
-                        rank: &entry.ranks[r],
-                        specificity,
-                        order: (e, r, d),
-                    });
-                }
-            }
-        }
+        self.collect(lookup, id, pseudo.copied(), &mut matched);
         let hints = if pseudo.is_none() {
             hints_of(tree, id)
         } else {
@@ -2650,6 +2958,93 @@ impl Styler {
                 order: (usize::MAX, 0, d),
             });
         }
+        self.resolve(lookup, id, pseudo.is_some(), matched, parent, initial, env)
+    }
+
+    pub fn compute_pseudo(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: Pseudo,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<ComputedStyle> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, Some(PseudoElement::of(pseudo)), &mut matched);
+        if matched.is_empty() && pseudo != Pseudo::Marker {
+            return None;
+        }
+        let (style, _) = self.resolve(lookup, id, true, matched, parent, initial, env);
+        Some(style)
+    }
+
+    fn collect<'s>(
+        &'s self,
+        lookup: &Lookup,
+        id: NodeId,
+        wanted: Option<PseudoElement>,
+        matched: &mut Vec<Matched<'s>>,
+    ) {
+        let element = El::new(lookup.tree, id);
+        let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
+        let mut caches = SelectorCaches::default();
+        let mut context = matching_context(wanted.is_some(), &mut caches);
+        if wanted.is_some() {
+            context.pseudo_element_matching_fn = Some(&is_wanted);
+        }
+        let tag = lookup
+            .tree
+            .element(id)
+            .map_or("", |element| element.tag.as_str());
+        for &(e, r) in &self.active {
+            let rule = self.rule(e, r);
+            let mut best: Option<u32> = None;
+            for (selector, required) in rule.selectors.iter().zip(&rule.tags) {
+                if required
+                    .as_ref()
+                    .is_some_and(|names| names[0] != tag && names[1] != tag)
+                    || selector.pseudo_element().copied() != wanted
+                {
+                    continue;
+                }
+                if matches_selector(selector, 0, None, element, &mut context) {
+                    best = best.max(Some(selector.specificity()));
+                }
+            }
+            if let Some(specificity) = best
+                && rule
+                    .containers
+                    .iter()
+                    .all(|queries| lookup.matches(id, queries))
+            {
+                let entry = &self.entries[e];
+                for (d, declaration) in rule.declarations.iter().enumerate() {
+                    matched.push(Matched {
+                        declaration,
+                        origin: entry.origin,
+                        rank: &entry.ranks[r],
+                        specificity,
+                        order: (e, r, d),
+                    });
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        is_pseudo: bool,
+        mut matched: Vec<Matched>,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> (ComputedStyle, Vec<String>) {
+        let rem = lookup.rem;
+        let is_root = id == crate::tree::HTML && !is_pseudo;
         matched.sort_by(compare);
 
         let mut vars: HashMap<String, String> = parent
@@ -2754,7 +3149,10 @@ impl Styler {
             "inherit" => style.copy(name, parent),
             "initial" => style.copy(name, initial),
             "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name) || svg::INHERITED.contains(&name) {
+                if INHERITED.contains(&name)
+                    || svg::INHERITED.contains(&name)
+                    || generated::INHERITED.contains(&name)
+                {
                     style.copy(name, parent);
                 } else {
                     style.copy(name, initial);
@@ -2772,7 +3170,7 @@ impl Styler {
             apply(&mut style, "font-size", value, &units);
         }
         units.em = style.font_size;
-        if id == crate::tree::HTML {
+        if is_root {
             units.rem = style.font_size;
         }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color") {
@@ -2783,7 +3181,7 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
-        let blockifies = id == crate::tree::HTML
+        let blockifies = is_root
             || matches!(
                 parent.display,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
@@ -2792,6 +3190,8 @@ impl Styler {
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,
+                Display::InlineTable => Display::Table,
+                display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,
                 Display::InlineGrid => Display::Grid,
                 other => other,

@@ -37,6 +37,12 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
 
+  fun loadFont(index: Int) = view.fonts.load(index)
+
+  fun fontStatus(index: Int, status: Int) { if (handle != 0L) nativeFontStatus(handle, index, status) }
+
+  fun fontsChanged() { if (handle != 0L) nativeFontsChanged(handle) }
+
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
   fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
@@ -205,6 +211,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativePaint(handle: Long, id: Int): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
   private external fun nativeInvalidateFonts(handle: Long)
+  private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
+  private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)

@@ -1733,7 +1733,7 @@ impl Layout<'_> {
         let align_right = match root_style.text_align {
             TextAlign::Left => Some(false),
             TextAlign::Right => Some(true),
-            TextAlign::Center => None,
+            TextAlign::Center | TextAlign::WebkitCenter => None,
             TextAlign::Start | TextAlign::Justify => Some(rtl),
             TextAlign::End => Some(!rtl),
         };
@@ -2141,13 +2141,17 @@ impl Layout<'_> {
         };
         let style = std::mem::take(&mut self.state.boxes[b].style);
         let basis = inputs.parent_size.width.unwrap_or(0.0);
-        let (padding, border) = match self.state.boxes[b]
-            .element
-            .and_then(|element| self.style(element))
-        {
+        let element = self.state.boxes[b].element;
+        let (padding, mut border) = match element.and_then(|element| self.style(element)) {
             Some(style) => super::edges(style, basis),
             None => ([0.0; 4], [0.0; 4]),
         };
+        if let Some((used, _)) = element
+            .filter(|_| !self.state.borders.is_empty())
+            .and_then(|element| self.state.borders.get(&element))
+        {
+            border = *used;
+        }
         let inset: [f32; 4] = std::array::from_fn(|side| padding[side] + border[side]);
         let horizontal = inset[1] + inset[3];
         let origin = (inset[3], inset[0]);

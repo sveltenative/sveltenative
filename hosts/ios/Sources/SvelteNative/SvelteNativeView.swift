@@ -56,6 +56,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     textEngine.want = { [weak self] face in self?.fonts.load(face) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
+    fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     renderer = Renderer(owner: self, root: root, text: textEngine)
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
@@ -231,6 +232,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     guard isEvaluated else { return }
     render()
     renderer.refreshControls()
+    engine?.fontsChanged()
+  }
+
+  private func fontStatus(_ face: WebFace) {
+    sn_core_set_font_status(core, UInt32(face.index), face.status)
+    guard face.status == 1 else { return }
+    DispatchQueue.main.async { [weak self] in self?.engine?.fontsChanged() }
   }
 
   private func syncFonts() {
@@ -516,6 +524,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineCancelRequest(_ request: UInt32) {
     transport.cancel(request)
+  }
+
+  public func engineLoadFont(_ index: UInt32) {
+    syncFonts()
+    guard Int(index) < textEngine.all.count else { return }
+    fonts.load(textEngine.all[Int(index)])
   }
 
   public func engineStats() -> Dictionary<String, NSNumber> {

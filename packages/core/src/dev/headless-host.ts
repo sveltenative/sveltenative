@@ -4,6 +4,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { Host, HostEnv, HostStorage } from "#host";
+import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
 import { imageSize } from "#image-size";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
@@ -32,6 +33,9 @@ type NativeCore = {
   tick: (now: number) => number;
   animating: () => boolean;
   animations: (request: string) => string;
+  fonts: () => string;
+  fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
+  setFontStatus: (index: number, status: number) => void;
 };
 
 const native = createRequire(import.meta.url)(
@@ -108,6 +112,7 @@ function hermesGlobals(
 
 export class HeadlessHost {
   private readonly url: string;
+  private page: string | null = null;
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
@@ -202,6 +207,7 @@ export class HeadlessHost {
       platform: "headless",
       name: this.name,
       baseURL: new URL("/", this.url).href,
+      ...(this.page != null && { url: this.page }),
       viewport: () => [this.env.width, this.env.height],
       apply: (words, strings) => {
         core.apply(words, strings);
@@ -218,6 +224,12 @@ export class HeadlessHost {
         const result = core.animations(request);
         this.wake(core, host);
         return result;
+      },
+      fonts: () => core.fonts(),
+      loadFont: (index) => {
+        void loadFontFace(core, index, this.page ?? this.url).then(() => {
+          host.fontsChanged?.();
+        });
       },
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
@@ -312,7 +324,8 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket.send(text),
-      reload: () => {
+      reload: (url) => {
+        this.page = url ?? this.page;
         this.close();
         void this.start();
       },

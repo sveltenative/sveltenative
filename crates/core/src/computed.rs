@@ -48,6 +48,7 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             TextAlign::Left => "left",
             TextAlign::Right => "right",
             TextAlign::Center => "center",
+            TextAlign::WebkitCenter => "-webkit-center",
             TextAlign::Justify => "justify",
         }),
         "white-space" => keyword(match style.white_space {

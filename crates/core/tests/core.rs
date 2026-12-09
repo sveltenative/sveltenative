@@ -354,8 +354,18 @@ fn incremental_round_trip(seed: u32, extra: &str) {
             nodes
                 .iter()
                 .map(|node| {
+                    let pseudo = |id: u32| {
+                        if sveltenative_core::tree::is_pseudo(id) {
+                            sveltenative_core::tree::PSEUDO
+                        } else {
+                            id
+                        }
+                    };
                     let mut node = node.clone();
-                    node.id = node.id.min(sveltenative_core::layout::SYNTHETIC);
+                    node.id = pseudo(node.id.min(sveltenative_core::layout::SYNTHETIC));
+                    node.node = pseudo(node.node);
+                    node.style_of = pseudo(node.style_of);
+                    node.parent = node.parent.map(pseudo);
                     node
                 })
                 .collect::<Vec<_>>()

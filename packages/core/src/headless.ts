@@ -8,7 +8,9 @@ import type { Host, HostStorage } from "./host.ts";
 import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
+import { installFonts } from "./dom/fonts.ts";
 import { keyboardChanged } from "./dom/window.ts";
+import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
@@ -26,6 +28,7 @@ import renderer, {
   hostLoaded,
   hostScrolled,
   html,
+  nativeHost,
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
@@ -73,6 +76,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  pseudo: (id: number, tag: string) => number | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
@@ -90,6 +94,9 @@ type NativeCore = {
   a11yChanges: () => Uint8Array;
   a11yFocusOrder: () => Array<number>;
   animations: (request: string) => string;
+  fonts: () => string;
+  fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
+  setFontStatus: (index: number, status: number) => void;
 };
 
 const native = createRequire(import.meta.url)(
@@ -174,6 +181,10 @@ export class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
+      fonts: () => this.core.fonts(),
+      loadFont: (index) => {
+        void this.loadFont(index);
+      },
       viewport: () => [this.viewport.width, this.viewport.height],
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
@@ -184,6 +195,7 @@ export class Headless {
     connect(host);
     this.natives.connect(host);
     installAnimations();
+    installFonts();
     this.time = (
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
     ).now;
@@ -192,6 +204,15 @@ export class Headless {
     this.scrollTo(html.nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
     this.settle();
+  }
+
+  private async loadFont(index: number): Promise<void> {
+    await loadFontFace(
+      this.core,
+      index,
+      nativeHost()?.url ?? "http://localhost/",
+    );
+    nativeHost()?.fontsChanged?.();
   }
 
   private scrollTo(id: number, x: number, y: number): void {
@@ -311,6 +332,11 @@ export class Headless {
   style(element: SNElement, property: string): string | null {
     this.settle();
     return this.core.computed(element.nodeId, property);
+  }
+
+  pseudo(element: SNElement, tag: string): number | null {
+    this.settle();
+    return this.core.pseudo(element.nodeId, tag) ?? null;
   }
 
   pointer(element: SNElement, type: string): void {

@@ -192,6 +192,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
         "label" => Role::Label,
         "legend" => Role::Legend,
         "li" if scope.list_parent => Role::ListItem,
+        "::marker" => Role::ListMarker,
         "main" => Role::Main,
         "mark" => Role::Mark,
         "math" => Role::Math,
@@ -298,6 +299,7 @@ pub fn is_always_included(role: Role) -> bool {
             | Role::Definition
             | Role::DescriptionList
             | Role::Details
+            | Role::ListMarker
             | Role::Dialog
             | Role::Emphasis
             | Role::FigureCaption
@@ -359,6 +361,7 @@ pub fn allows_name_from_content(role: Role) -> bool {
             | Role::Tooltip
             | Role::TreeItem
             | Role::DisclosureTriangle
+            | Role::ListMarker
             | Role::Term
             | Role::Row
             | Role::Math

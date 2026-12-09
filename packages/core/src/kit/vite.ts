@@ -1,4 +1,5 @@
 import type { Plugin, PluginOption } from "vite";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -7,6 +8,7 @@ import { nativePlugins, scoped } from "#vite";
 
 type KitConfig = Record<string, unknown> & {
   appDir?: string;
+  files?: { src?: string; appTemplate?: string };
   paths?: { base?: string; assets?: string };
   version?: { name?: string };
   outDir?: string;
@@ -14,7 +16,32 @@ type KitConfig = Record<string, unknown> & {
   compilerOptions?: Record<string, unknown>;
 };
 
+type Attributes = Record<string, string>;
+export type Template = {
+  html: Attributes;
+  body: Attributes;
+  target: { tag: string; attributes: Attributes } | null;
+};
+
 const ENTRY = "virtual:sveltenative/kit-entry";
+const TAG = /<(\/?)([a-z][\w-]*)((?:[\s/][^>]*)?)>/gi;
+const ATTRIBUTE =
+  /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const VOID = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const DOM = fileURLToPath(new URL("../dom/index.ts", import.meta.url));
@@ -24,8 +51,43 @@ const GUARDS = new Set([
   "vite-plugin-sveltekit-remote-guard",
 ]);
 
+function attributesOf(source: string): Attributes {
+  const found: Attributes = {};
+  for (const [, name = "", double, single, bare] of source.matchAll(
+    ATTRIBUTE,
+  )) {
+    const value = double ?? single ?? bare ?? "";
+    if (!value.includes("%sveltekit.")) found[name.toLowerCase()] = value;
+  }
+  return found;
+}
+
+export function templateOf(source: string): Template {
+  const placeholder = source.indexOf("%sveltekit.body%");
+  const template: Template = { html: {}, body: {}, target: null };
+  const open: Array<{ tag: string; attributes: Attributes }> = [];
+  for (const match of source.matchAll(TAG)) {
+    const [, closing, name = "", rest = ""] = match;
+    const tag = name.toLowerCase();
+    if (closing !== "") {
+      const index = open.findLastIndex((item) => item.tag === tag);
+      if (index !== -1 && match.index < placeholder) open.splice(index);
+      continue;
+    }
+    const attributes = attributesOf(rest.replace(/\/$/, ""));
+    if (tag === "html" || tag === "body") template[tag] = attributes;
+    if (match.index < placeholder && !VOID.has(tag) && !rest.endsWith("/"))
+      open.push({ tag, attributes });
+  }
+  const target = open.at(-1);
+  if (target != null && target.tag !== "body" && target.tag !== "html")
+    template.target = target;
+  return template;
+}
+
 function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
   let generated = "";
+  let appTemplate = "";
   let isBuild = false;
   return {
     name: "sveltenative:kit-entry",
@@ -35,6 +97,11 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         resolved.root,
         config.outDir ?? ".svelte-kit",
         "generated",
+      );
+      appTemplate = path.resolve(
+        resolved.root,
+        config.files?.appTemplate ??
+          path.join(config.files?.src ?? "src", "app.html"),
       );
     },
     resolveId(id) {
@@ -53,6 +120,7 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
     },
     load(id) {
       if (id !== RESOLVED_ENTRY) return null;
+      this.addWatchFile(appTemplate);
       const app = isBuild
         ? path.join(generated, "build", "client-optimized", "app.js")
         : path.join(generated, "dev", "client", "app.js");
@@ -61,13 +129,14 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         assets: config.paths?.assets ?? "",
         version: config.version?.name ?? "",
         appDir: config.appDir ?? "_app",
+        template: templateOf(readFileSync(appTemplate, "utf8")),
       };
       return [
         ...(isBuild ? [] : ['import "/@vite/client";']),
         `import ${JSON.stringify(DOM)};`,
         `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
         `import { startKit } from ${JSON.stringify(START)};`,
-        `void startKit(init, start, () => import(${JSON.stringify(app)}), ${JSON.stringify(payload)});`,
+        `void startKit(init, start, () => import(${JSON.stringify(app)}), () => import(${JSON.stringify(path.join(kitRoot, "src/runtime/client/client.js"))}), ${JSON.stringify(payload)});`,
       ].join("\n");
     },
   };

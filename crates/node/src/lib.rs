@@ -195,6 +195,16 @@ impl Core {
     }
 
     #[napi]
+    pub fn fonts(&self) -> String {
+        self.inner.fonts_report()
+    }
+
+    #[napi]
+    pub fn set_font_status(&mut self, index: u32, status: u8) {
+        self.inner.set_font_status(index as usize, status);
+    }
+
+    #[napi]
     pub fn font_faces(&self) -> Vec<FontFace> {
         let pair = |values: [f32; 2]| values.map(f64::from).to_vec();
         self.inner
@@ -366,6 +376,11 @@ impl Core {
     #[napi(js_name = "a11yFocusOrder")]
     pub fn a11y_focus_order(&mut self) -> Vec<u32> {
         self.inner.focus_order()
+    }
+
+    #[napi]
+    pub fn pseudo(&mut self, id: u32, tag: String) -> Option<u32> {
+        self.inner.pseudo_node(id, &tag)
     }
 
     #[napi]

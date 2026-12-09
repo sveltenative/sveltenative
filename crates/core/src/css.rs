@@ -3,7 +3,7 @@ use cssparser::{
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
     parse_important,
 };
-use selectors::parser::{ParseRelative, Selector, SelectorList};
+use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
 use crate::container::{self, ContainerQuery};
 use crate::font::{self, FontFace};
@@ -20,6 +20,7 @@ pub struct Declaration {
 #[derive(Debug, Clone)]
 pub struct Rule {
     pub selectors: Vec<Selector<Impl>>,
+    pub tags: Vec<Option<[String; 2]>>,
     pub declarations: Vec<Declaration>,
     pub layer: Option<Vec<String>>,
     pub media: Vec<String>,
@@ -373,8 +374,10 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
     ) -> Result<(), Fail<'i>> {
         let declarations = parse_declarations(input);
         if !declarations.is_empty() {
+            let tags = selectors.iter().map(rightmost_tag).collect();
             self.sheet.rules.push(Rule {
                 selectors,
+                tags,
                 declarations,
                 layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
                 media: self.media.clone(),
@@ -398,4 +401,11 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
     };
     sheet_parser.nested(&mut parser);
     sheet
+}
+
+fn rightmost_tag(selector: &Selector<Impl>) -> Option<[String; 2]> {
+    selector.iter().find_map(|component| match component {
+        Component::LocalName(local) => Some([local.name.0.clone(), local.lower_name.0.clone()]),
+        _ => None,
+    })
 }

@@ -12,7 +12,7 @@ use accesskit::{
 
 use crate::Core;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, HTML, Kind, NodeId, Tree};
+use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
@@ -44,8 +44,8 @@ struct Ctx {
 
 #[derive(Default)]
 pub struct Accessibility {
-    entries: Vec<Option<Exposure>>,
-    dirty: Vec<u8>,
+    entries: NodeVec<Option<Exposure>>,
+    dirty: NodeVec<u8>,
     pending: bool,
     built: bool,
     nodes: HashMap<NodeId, Node>,
@@ -459,7 +459,11 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     if !core.style(id).is_some_and(|style| {
         matches!(
             style.display,
-            Display::Block | Display::InlineBlock | Display::WebkitBox
+            Display::Block
+                | Display::InlineBlock
+                | Display::WebkitBox
+                | Display::TableCell
+                | Display::TableCaption
         )
     }) {
         return false;
@@ -493,6 +497,46 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
 
 fn shown(style: Option<&ComputedStyle>) -> bool {
     style.is_some_and(|style| style.display != Display::None && style.visible)
+}
+
+pub(crate) enum Generated {
+    Plain,
+    Alt(String),
+    Hidden,
+    Unnamed,
+}
+
+pub(crate) fn generated(core: &Core, tree: &Tree, id: NodeId) -> Generated {
+    if !is_pseudo(id) {
+        return Generated::Plain;
+    }
+    let Some(parent) = tree.node(id).parent else {
+        return Generated::Plain;
+    };
+    let Some(style) = core.style(parent) else {
+        return Generated::Plain;
+    };
+    let crate::generated::Content::Items(_, alt) = &style.generated.content else {
+        return Generated::Plain;
+    };
+    let index = tree.children(parent).position(|child| child == id);
+    if let Some(alt) = alt {
+        if index != Some(0) {
+            return Generated::Hidden;
+        }
+        let mut text = String::new();
+        for item in alt {
+            if let crate::generated::Item::Text(part) = item {
+                text.push_str(part);
+            }
+        }
+        return Generated::Alt(text);
+    }
+    let runs = crate::pseudo::runs(style);
+    match index.and_then(|index| runs.get(index)) {
+        Some(crate::pseudo::Run::Counter) => Generated::Unnamed,
+        _ => Generated::Plain,
+    }
 }
 
 pub fn rendered_text(core: &Core, id: NodeId) -> String {
@@ -633,14 +677,12 @@ impl Accessibility {
         if tree.get(id).is_none() {
             return;
         }
-        if self.dirty.len() < tree.capacity() {
-            self.dirty.resize(tree.capacity(), 0);
-        }
+        self.dirty.ensure(tree, 0);
         self.pending = true;
-        self.dirty[id as usize] |= if subtree { SUBTREE | SELF } else { SELF };
+        self.dirty[id] |= if subtree { SUBTREE | SELF } else { SELF };
         let mut current = tree.node(id).parent;
         while let Some(parent) = current {
-            let flags = &mut self.dirty[parent as usize];
+            let flags = &mut self.dirty[parent];
             if *flags & SELF != 0 {
                 break;
             }
@@ -668,7 +710,7 @@ impl Accessibility {
             tree.children(id).collect()
         };
         while let Some(current) = stack.pop() {
-            if let Some(entry) = self.entries.get_mut(current as usize) {
+            if let Some(entry) = self.entries.get_mut(current) {
                 *entry = None;
             }
             self.drop_node(current);
@@ -766,15 +808,11 @@ impl Accessibility {
             self.mark(tree, id, false);
         }
         if full || self.pending {
-            if self.dirty.len() < tree.capacity() {
-                self.dirty.resize(tree.capacity(), 0);
-            }
+            self.dirty.ensure(tree, 0);
             for id in std::mem::take(&mut self.related) {
                 self.mark(tree, id, false);
             }
-            if self.entries.len() < tree.capacity() {
-                self.entries.resize(tree.capacity(), None);
-            }
+            self.entries.ensure(tree, None);
             let names = Names::new(core);
             let mut out = Vec::new();
             self.visit(&names, HTML, &Ctx::default(), full, &mut out);
@@ -838,13 +876,12 @@ impl Accessibility {
     }
 
     fn visit(&mut self, names: &Names, id: NodeId, ctx: &Ctx, forced: bool, out: &mut Vec<NodeId>) {
-        let index = id as usize;
-        let flags = self.dirty.get_mut(index).map_or(0, std::mem::take);
+        let flags = self.dirty.get_mut(id).map_or(0, std::mem::take);
         let forced = forced || flags & SUBTREE != 0;
         if !forced
             && flags == 0
             && !space::is_blank_text(names.core, id)
-            && let Some(Some(exposure)) = self.entries.get(index)
+            && let Some(Some(exposure)) = self.entries.get(id)
         {
             match exposure {
                 Exposure::Included => out.push(id),
@@ -864,10 +901,8 @@ impl Accessibility {
             Exposure::Ignored(list) => out.extend(list),
             Exposure::Excluded => {}
         }
-        if self.entries.len() <= index {
-            self.entries.resize(index + 1, None);
-        }
-        self.entries[index] = Some(exposure);
+        self.entries.ensure(names.tree, None);
+        self.entries[id] = Some(exposure);
     }
 
     fn visit_children(
@@ -879,7 +914,32 @@ impl Accessibility {
         forced: bool,
     ) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let children: Vec<NodeId> = names.tree.children(id).collect();
+        let mut children: Vec<NodeId> = names.tree.children(id).collect();
+        if names
+            .core
+            .style(id)
+            .is_some_and(|style| style.display.is_table())
+        {
+            let display = |child: NodeId| names.core.style(child).map(|style| style.display);
+            if let Some(index) = children
+                .iter()
+                .position(|&child| display(child) == Some(Display::TableHeaderGroup))
+            {
+                let header = children.remove(index);
+                let at = children
+                    .iter()
+                    .position(|&child| display(child) != Some(Display::TableCaption))
+                    .unwrap_or(children.len());
+                children.insert(at, header);
+            }
+            if let Some(index) = children
+                .iter()
+                .position(|&child| display(child) == Some(Display::TableFooterGroup))
+            {
+                let footer = children.remove(index);
+                children.push(footer);
+            }
+        }
         let mut legend_seen = false;
         for child in children {
             let mut child_ctx = ctx;
@@ -920,7 +980,11 @@ impl Accessibility {
         let text = if ctx.leaf || ctx.label_text || !visible || in_closed_details(names.tree, id) {
             String::new()
         } else {
-            rendered_text(names.core, id)
+            match generated(names.core, names.tree, id) {
+                Generated::Hidden => String::new(),
+                Generated::Alt(text) => text,
+                Generated::Plain | Generated::Unnamed => rendered_text(names.core, id),
+            }
         };
         if text.is_empty() {
             self.drop_node(id);
@@ -955,6 +1019,10 @@ impl Accessibility {
             || element.svg && tag != "svg"
             || tag == "input" && role::input_type(element) == "hidden"
             || in_closed_details(tree, id)
+            || tag == "::marker"
+                && tree
+                    .element(tree.originating(id))
+                    .is_some_and(|element| element.tag == "summary")
         {
             return self.exclude(names, id);
         }
@@ -993,6 +1061,11 @@ impl Accessibility {
         if !explicit {
             role = match role {
                 Some(Role::Table) if tag == "table" && !is_data_table(core, id, element) => {
+                    Some(Role::LayoutTable)
+                }
+                Some(Role::GenericContainer)
+                    if core.style(id).is_some_and(|style| style.display.is_table()) =>
+                {
                     Some(Role::LayoutTable)
                 }
                 Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),
@@ -1098,7 +1171,15 @@ impl Accessibility {
             leaf: ctx.leaf
                 || matches!(
                     tag,
-                    "img" | "hr" | "progress" | "meter" | "option" | "input" | "textarea" | "map"
+                    "img"
+                        | "hr"
+                        | "progress"
+                        | "meter"
+                        | "option"
+                        | "input"
+                        | "textarea"
+                        | "map"
+                        | "::marker"
                 ),
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
@@ -1221,7 +1302,25 @@ impl Accessibility {
                 .map(|&id| AxId(id.into()))
                 .collect::<Vec<_>>(),
         );
-        let (name, source) = named.unwrap_or_else(|| names.name(id, role));
+        let (name, source) = named.unwrap_or_else(|| {
+            if tag == "::marker" {
+                let mut text = String::new();
+                let is_custom = names.core.style(id).is_some_and(|style| {
+                    matches!(
+                        style.generated.content,
+                        crate::generated::Content::Items(..)
+                    )
+                });
+                for child in tree.children(id).filter(|_| !is_custom) {
+                    if let Kind::Text(part) = &tree.node(child).kind {
+                        text.push_str(part);
+                    }
+                }
+                (text, NameSource::Contents)
+            } else {
+                names.name(id, role)
+            }
+        });
         if role == Role::LineBreak {
             node.set_label("\n");
         } else if !name.is_empty() {

@@ -342,6 +342,7 @@ struct Host {
   jmethodID request;
   jmethodID cancelRequest;
   jmethodID fontFaces;
+  jmethodID loadFont;
   jmethodID overlay;
   uint32_t fontGeneration = 0;
   std::string name;
@@ -1038,6 +1039,15 @@ struct Host {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "fonts", function("fonts", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      SnStr value = sn_core_fonts(core);
+      return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
+    }));
+    bridge.setProperty(rt, "loadFont", function("loadFont", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      syncFonts();
+      if (count > 0 && args[0].isNumber()) call(rt, loadFont, static_cast<jint>(args[0].asNumber()));
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "animations", function("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 1) return jsi::Value::null();
       std::string text = args[0].asString(rt).utf8(rt);
@@ -1530,6 +1540,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "()V");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
+  host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->overlay = env->GetMethodID(type, "overlay",
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   env->DeleteLocalRef(type);
@@ -1720,6 +1731,17 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JN
   Host* host = from(handle);
   sn_core_invalidate_fonts(host->core);
   host->sync(true);
+  host->enter([&] { host->callBridge("fontsChanged"); });
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
+                                                                         jint status) {
+  sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
+  Host* host = from(handle);
+  host->enter([&] { host->callBridge("fontsChanged"); });
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,

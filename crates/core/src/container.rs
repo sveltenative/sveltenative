@@ -341,7 +341,7 @@ impl Query {
 
 pub struct Lookup<'a> {
     pub tree: &'a Tree,
-    pub styles: &'a [Option<ComputedStyle>],
+    pub styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
     pub sizes: &'a HashMap<NodeId, [f32; 2]>,
     pub rem: f32,
     pub viewport: [f32; 2],
@@ -350,7 +350,7 @@ pub struct Lookup<'a> {
 impl Lookup<'_> {
     fn ancestors(&self, id: NodeId) -> impl Iterator<Item = (NodeId, &ComputedStyle)> + '_ {
         std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
-            .filter_map(|id| Some((id, self.styles.get(id as usize)?.as_ref()?)))
+            .filter_map(|id| Some((id, self.styles.get(id)?.as_ref()?)))
     }
 
     pub fn matches(&self, id: NodeId, queries: &[ContainerQuery]) -> bool {

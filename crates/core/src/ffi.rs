@@ -553,8 +553,15 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         3 => cut & CUT_LEFT != 0,
         _ => false,
     };
+    let used = if node.paint == Paint::Box {
+        core.used_border(node.node)
+    } else {
+        None
+    };
     let border = |side: usize| {
-        if is_text
+        if let Some((widths, _)) = used {
+            widths[side]
+        } else if is_text
             || is_cut(side)
             || matches!(
                 style.border_style[side],
@@ -625,9 +632,12 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
             style.background_color.resolve(style.color).into()
         },
         border_width: [border(0), border(1), border(2), border(3)],
-        border_color: style
-            .border_color
-            .map(|color| color.resolve(style.color).into()),
+        border_color: match used {
+            Some((_, colors)) => colors.map(Into::into),
+            None => style
+                .border_color
+                .map(|color| color.resolve(style.color).into()),
+        },
         border_style: std::array::from_fn(|side| match style.border_style[side] {
             BorderStyle::Dashed => 1,
             BorderStyle::Dotted => 2,
@@ -663,7 +673,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         color: style.color.into(),
         font: font_of(style),
         text_align: match style.text_align {
-            TextAlign::Center => 1,
+            TextAlign::Center | TextAlign::WebkitCenter => 1,
             TextAlign::Right | TextAlign::End => 2,
             TextAlign::Justify => 3,
             _ => 0,
@@ -1139,6 +1149,24 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
         count: faces.len(),
         generation: core.font_generation(),
     }
+}
+
+/// # Safety
+/// `core` must be live. The result is JSON and stays valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_fonts(core: *mut SnCore) -> SnStr {
+    let core = unsafe { &mut *core };
+    core.value = core.core.fonts_report();
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live. `status` is 0 (unloaded), 1 (loading), 2 (loaded), or 3 (error) for the
+/// face at `index` in `sn_core_font_faces` order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, status: u8) {
+    let core = unsafe { &mut *core };
+    core.core.set_font_status(index as usize, status);
 }
 
 /// # Safety

@@ -131,7 +131,11 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
-- Element nodes have no `cloneNode`, and `FormData` leaves out file inputs.
+- On native, `FormData` leaves out file inputs.
+- On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
+- Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
+- The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
+- SvelteKit's router handling of GET forms is untested on native.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
 - Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
 - `avdmanager` writes `target=android-0` into a new AVD's config.
@@ -155,19 +159,32 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
-- The core never generates list markers, so lists show no bullets or numbers on screen or in the accessibility tree.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
-- Because tables lay out as blocks, the table rows and cells in the accessibility tree have block geometry.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
-- The core has no generated content (`content` on `::before` and `::after`), so CSS-generated text never reaches accessible names.
 - Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
-- On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
+- On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
 - The `width` and `height` attributes of an image do not produce Chromium's `aspect-ratio: auto <width> / <height>`.
 - The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.
 - A relatively positioned inline element ignores a percentage `top` or `bottom`.
-- Because the core collapses some values when it parses them, `getComputedStyle` reports `min-content`, `max-content`, and `fit-content` sizes as `auto` or `none`, `break-spaces` as `pre-wrap`, `oblique` as `italic`, `list-item` and the table `display` values as `block`, and drops the `unsafe` alignment keyword.
-- Because the core does not store `cursor`, `float`, `list-style-*`, `text-shadow`, or `text-decoration-thickness`, `getComputedStyle` returns an empty string for them. The core also does not serialize the `grid` or `list-style` shorthands.
+- `getComputedStyle` reports the sizes of `min-content`, `max-content`, and `fit-content` as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`. It also drops the `unsafe` alignment keyword. Both happen because the core collapses some values when it parses them.
+- `getComputedStyle` returns an empty string for `cursor`, `float`, `text-shadow`, or `text-decoration-thickness`, because the core does not store them. The core also does not serialize the `grid` or `list-style` shorthands.
 - An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
+- The core ignores images in `content` and `@counter-style` rules.
+- A `::before` or `::after` with only spaces as its content gets an empty accessible name, while Chromium keeps the spaces.
+- An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.
+- When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
+- Hosts paint a table's background and border over its captions too, while Chromium paints them only around the grid.
+- Hosts draw collapsed table borders as two half-width borders in the winning edge's color, so double, dotted, and dashed collapsed borders look different from Chromium.
+- Hosts paint borders on table rows and row groups in the separated border model, where Chromium paints none.
+- Tables ignore `visibility: collapse` on rows and columns, `empty-cells` and `position: relative` on cells and rows, and percentage heights inside cells.
+- An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
+- A table part inside an inline box is not wrapped in an anonymous inline table.
+- `text-align: -webkit-center` on captions centers their text but not their block children.
+- Because `innerText` returns `textContent`, it includes the text of `display: none` elements, which Chromium leaves out.
+- `scrollY` and `scrollTop` keep their old value after `scrollTo()` until the host reports the scroll, while Chromium updates them synchronously.
+- On a page whose content is taller than the viewport, `document.documentElement.scrollHeight` returns the viewport height, while Chromium returns the content height.
+- The DOM facade has no `document.scrollingElement`.
+- Hermes has no `Intl.Locale`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.DisplayNames`, or `Intl.Segmenter`, so a library that constructs one of them throws on native. React Native apps load the @formatjs polyfills for these.

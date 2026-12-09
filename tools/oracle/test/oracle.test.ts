@@ -7,6 +7,8 @@ import { fixtures } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
   PROPERTIES,
+  PSEUDO_PROPERTIES,
+  PSEUDOS,
   SEEK_FIXTURES,
   SEEK_PROPERTIES,
   SEEK_TIMES,
@@ -19,16 +21,111 @@ import { startOracle, VIEWPORT } from "./harness.ts";
 
 const oracle = await startOracle();
 const { page } = oracle;
+const cdp = await page.context().newCDPSession(page);
+
+type Pseudo = {
+  where: string;
+  rect: Array<number>;
+  styles: Record<string, string>;
+};
+type DomNode = {
+  nodeId: number;
+  nodeType: number;
+  nodeName: string;
+  pseudoType?: string;
+  children?: Array<DomNode>;
+  pseudoElements?: Array<DomNode>;
+};
+
+function elementsUnder(node: DomNode, out: Array<DomNode>): void {
+  const children = node.children ?? [];
+  for (const child of children) {
+    if (child.nodeType !== 1) continue;
+    out.push(child);
+    elementsUnder(child, out);
+  }
+}
+
+function bodyOf(node: DomNode): DomNode | null {
+  if (node.nodeName === "BODY") return node;
+  const children = node.children ?? [];
+  for (const child of children) {
+    const found = bodyOf(child);
+    if (found != null) return found;
+  }
+  return null;
+}
+
+function bounds(quads: Array<Array<number>>): Array<number> | null {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const quad of quads) {
+    for (const [index, value] of quad.entries()) {
+      if (index % 2 === 0) {
+        left = Math.min(left, value);
+        right = Math.max(right, value);
+      } else {
+        top = Math.min(top, value);
+        bottom = Math.max(bottom, value);
+      }
+    }
+  }
+  return left === Infinity ? null : [left, top, right - left, bottom - top];
+}
+
+async function quadsOf(nodeId: number): Promise<Array<Array<number>>> {
+  try {
+    const { quads } = await cdp.send("DOM.getContentQuads", { nodeId });
+    return quads;
+  } catch {
+    return [];
+  }
+}
+
+async function chromiumPseudos(): Promise<Array<Pseudo>> {
+  const { root } = (await cdp.send("DOM.getDocument", {
+    depth: -1,
+    pierce: true,
+  })) as { root: DomNode };
+  const body = bodyOf(root);
+  const elements: Array<DomNode> = [];
+  if (body != null) elementsUnder(body, elements);
+  const out: Array<Pseudo> = [];
+  for (const [index, element] of elements.entries()) {
+    const pseudos = element.pseudoElements ?? [];
+    for (const kind of PSEUDOS) {
+      const pseudo = pseudos.find((node) => node.pseudoType === kind);
+      if (pseudo == null) continue;
+      const rect = bounds(await quadsOf(pseudo.nodeId));
+      if (rect == null) continue;
+      const styles = await page.evaluate(
+        ([at, type, properties]) => {
+          const target = document.body.querySelectorAll("*")[at];
+          if (target == null) return {};
+          const computed = getComputedStyle(target, `::${type}`);
+          return Object.fromEntries(
+            properties.map((name) => [name, computed.getPropertyValue(name)]),
+          );
+        },
+        [index, kind, PSEUDO_PROPERTIES] as const,
+      );
+      out.push({ where: `#${index} ::${kind}`, rect, styles });
+    }
+  }
+  return out;
+}
 
 afterAll(async () => {
   await oracle.close();
 });
 
-async function chromiumMeasure(name: string): Promise<Array<Measured>> {
+type Measurement = { boxes: Array<Measured>; pseudos: Array<Pseudo> };
+
+async function chromiumMeasure(name: string): Promise<Measurement> {
   await oracle.open(name);
-  return page.evaluate<Array<Measured>>(
+  const boxes = await page.evaluate<Array<Measured>>(
     `measure(${JSON.stringify(PROPERTIES)}, ${JSON.stringify(SHAPES)})`,
   );
+  return { boxes, pseudos: await chromiumPseudos() };
 }
 
 function outerSvg(element: SNElement): SNElement | null {
@@ -41,13 +138,33 @@ function outerSvg(element: SNElement): SNElement | null {
   return found;
 }
 
-async function headlessMeasure(name: string): Promise<Array<Measured>> {
+function headlessPseudos(
+  app: ReturnType<typeof render>,
+  element: SNElement,
+  index: number,
+): Array<Pseudo> {
+  const out: Array<Pseudo> = [];
+  for (const kind of PSEUDOS) {
+    const id = app.pseudo(element, `::${kind}`);
+    const rect = id == null ? null : app.core.rect(id);
+    if (id == null || rect == null) continue;
+    const styles: Record<string, string> = {};
+    for (const property of PSEUDO_PROPERTIES)
+      styles[property] = app.core.computed(id, property) ?? "(unsupported)";
+    out.push({ where: `#${index} ::${kind}`, rect, styles });
+  }
+  return out;
+}
+
+async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const out: Array<Measured> = [];
+  const pseudos: Array<Pseudo> = [];
   const ids = [...app.elements()].map((element) => element.nodeId);
-  for (const element of app.elements()) {
+  for (const [index, element] of [...app.elements()].entries()) {
+    pseudos.push(...headlessPseudos(app, element, index));
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
     for (const property of PROPERTIES)
@@ -92,7 +209,7 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
     });
   }
   await app.destroy();
-  return out;
+  return { boxes: out, pseudos };
 }
 
 function isOff(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
@@ -192,6 +309,34 @@ function differences(
   return out;
 }
 
+function pseudoDifferences(
+  expected: Array<Pseudo>,
+  actual: Array<Pseudo>,
+): Array<string> {
+  const out: Array<string> = [];
+  const found = new Map(actual.map((pseudo) => [pseudo.where, pseudo]));
+  for (const want of expected) {
+    const got = found.get(want.where);
+    found.delete(want.where);
+    if (got == null) {
+      out.push(`${want.where}: missing in core`);
+      continue;
+    }
+    if (isOff(want.rect, got.rect))
+      out.push(
+        `${want.where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
+      );
+    for (const property of PSEUDO_PROPERTIES) {
+      if (want.styles[property] !== got.styles[property])
+        out.push(
+          `${want.where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
+        );
+    }
+  }
+  for (const where of found.keys()) out.push(`${where}: missing in chromium`);
+  return out;
+}
+
 type Seeked = Array<Record<string, string>>;
 
 async function chromiumSeek(name: string, time: number): Promise<Seeked> {
@@ -249,11 +394,12 @@ describe("chromium oracle", () => {
   for (const name of fixtures.keys()) {
     if (name.startsWith("a11y:") || SEEK_FIXTURES.includes(name)) continue;
     it(name, async () => {
-      const diff = differences(
-        await chromiumMeasure(name),
-        await headlessMeasure(name),
-      );
-      expect(diff).toEqual([]);
+      const expected = await chromiumMeasure(name);
+      const actual = await headlessMeasure(name);
+      expect([
+        ...differences(expected.boxes, actual.boxes),
+        ...pseudoDifferences(expected.pseudos, actual.pseudos),
+      ]).toEqual([]);
     });
   }
 });

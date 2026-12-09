@@ -177,6 +177,25 @@ impl ToCss for PseudoElement {
 
 impl selectors::parser::PseudoElement for PseudoElement {}
 
+impl PseudoElement {
+    pub fn of(pseudo: crate::tree::Pseudo) -> Self {
+        match pseudo {
+            crate::tree::Pseudo::Marker => Self::Marker,
+            crate::tree::Pseudo::Before => Self::Before,
+            crate::tree::Pseudo::After => Self::After,
+        }
+    }
+
+    pub fn generated(self) -> Option<crate::tree::Pseudo> {
+        match self {
+            Self::Marker => Some(crate::tree::Pseudo::Marker),
+            Self::Before => Some(crate::tree::Pseudo::Before),
+            Self::After => Some(crate::tree::Pseudo::After),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Impl;
 
@@ -301,7 +320,7 @@ impl<'a> El<'a> {
         let mut current = self.tree.node(self.id);
         loop {
             let next = if forward { current.next } else { current.prev }?;
-            if self.tree.element(next).is_some() {
+            if !crate::tree::is_pseudo(next) && self.tree.element(next).is_some() {
                 return Some(Self::new(self.tree, next));
             }
             current = self.tree.node(next);
@@ -502,6 +521,7 @@ impl selectors::Element for El<'_> {
     fn is_empty(&self) -> bool {
         self.tree
             .children(self.id)
+            .filter(|&child| !crate::tree::is_pseudo(child))
             .all(|child| match &self.tree.node(child).kind {
                 crate::tree::Kind::Text(text) => text.is_empty(),
                 crate::tree::Kind::Element(_) => false,
