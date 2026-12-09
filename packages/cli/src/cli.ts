@@ -13,6 +13,7 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import { OPTIONS, usage } from "./commands.ts";
 import { verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
@@ -29,14 +30,6 @@ type Tree = {
 const STATE = path.join(".sveltenative", "dev.json");
 const DEV_APP = "dev.sveltenative.devapp";
 const run = promisify(execFile);
-const USAGE = `Usage:
-  sveltenative dev [--headless] [--web] [--ios] [--android] [--device <name>] [--port <port>]
-  sveltenative devices [--port <port>]
-  sveltenative drive <op> [args...] [--on <device>] [--out <file>] [--port <port>]
-  sveltenative verify [--on <device>] [--port <port>]
-
-Driver operations: ${OPS.join(", ")}
-`;
 
 function print(text: string): void {
   process.stdout.write(`${text}\n`);
@@ -237,21 +230,11 @@ async function drive(
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: {
-      on: { type: "string" },
-      out: { type: "string" },
-      port: { type: "string" },
-      device: { type: "string" },
-      headless: { type: "boolean", default: false },
-      web: { type: "boolean", default: false },
-      ios: { type: "boolean", default: false },
-      android: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false },
-    },
+    options: OPTIONS,
   });
   const [command, ...rest] = positionals;
   if (command == null || values.help) {
-    print(USAGE);
+    print(usage());
     return command == null && !values.help ? 1 : 0;
   }
   switch (command) {
@@ -287,7 +270,7 @@ async function main(): Promise<number> {
       return problems === 0 ? 0 : 1;
     }
     default: {
-      print(USAGE);
+      print(usage());
       return 1;
     }
   }

@@ -3,31 +3,100 @@ export const CLIENT_PATH = "/__sveltenative/client.js";
 
 export type Platform = "ios" | "android" | "web" | "headless";
 
-export const OPS = [
-  "tree",
-  "a11y",
-  "layout",
-  "styles",
-  "screenshot",
-  "tap",
-  "type",
-  "scroll",
-  "eval",
-  "logs",
-  "clock",
-  "perf",
-  "frames",
-  "prefer",
-  "surfaces",
-  "dismiss",
-  "select",
-  "longpress",
-  "goto",
-  "back",
-  "url",
-] as const;
+export const OPERATIONS = {
+  tree: {
+    args: "[selector]",
+    summary:
+      "Prints the element tree with each element's tag, classes, label, text, and layout box, starting at the matched element or the root.",
+  },
+  a11y: {
+    args: "",
+    summary: "Prints the accessibility tree that the core computes.",
+  },
+  layout: {
+    args: "<selector>",
+    summary:
+      "Prints the border box of the matched element in viewport coordinates.",
+  },
+  styles: {
+    args: "[selector] [property...]",
+    summary:
+      "Prints computed values for the matched element, either the properties you name or a default set.",
+  },
+  screenshot: { args: "", summary: "Saves a PNG screenshot of the device." },
+  tap: {
+    args: "<selector | x,y>",
+    summary:
+      "Taps the center of the matched element, or a point, through the host's own touch handling.",
+  },
+  type: {
+    args: "<selector> <text...>",
+    summary:
+      "Types text into the matched input or textarea, where `\\n` starts a new line.",
+  },
+  scroll: {
+    args: "[selector] [dx] [dy]",
+    summary:
+      "Scrolls a container (the page by default) by the given distances.",
+  },
+  eval: {
+    args: "<expression>",
+    summary:
+      "Evaluates a JavaScript expression in the app and prints the result as JSON.",
+  },
+  logs: {
+    args: "[count]",
+    summary: "Prints the most recent console entries (50 by default).",
+  },
+  clock: {
+    args: "[pause | resume | advance <ms> | now]",
+    summary:
+      "Pauses, resumes, or advances the app's clock, which drives timers, `performance.now()`, and animations.",
+  },
+  perf: {
+    args: "",
+    summary:
+      "Prints statistics about recent flushes from the renderer to the core.",
+  },
+  frames: {
+    args: "[selector] [dy] [ms]",
+    summary:
+      "Scrolls a container over a distance and duration on the display link and reports the long and dropped frames.",
+  },
+  prefer: {
+    args: "[dark=<bool>] [fontScale=<n>] [reducedMotion=<bool>] [width=<px>] [height=<px>]",
+    summary:
+      "Changes the device's preferences (dark mode, text scale, reduced motion, and, where the viewport can change, its size).",
+  },
+  surfaces: {
+    args: "",
+    summary: "Lists the native overlays that are currently presented.",
+  },
+  dismiss: {
+    args: "[reason]",
+    summary: "Dismisses the topmost overlay the way a user would.",
+  },
+  select: {
+    args: "<title>",
+    summary: "Selects the item with this title in the open menu.",
+  },
+  longpress: {
+    args: "<selector>",
+    summary:
+      "Long-presses the matched element, which opens its context menu if it has one.",
+  },
+  goto: {
+    args: "<url>",
+    summary:
+      "Navigates to a URL, through the SvelteKit router when the app uses it.",
+  },
+  back: { args: "", summary: "Goes back one entry in the history." },
+  url: { args: "", summary: "Prints the current URL." },
+} as const satisfies Record<string, { args: string; summary: string }>;
 
-export type Op = (typeof OPS)[number];
+export type Op = keyof typeof OPERATIONS;
+
+export const OPS = Object.keys(OPERATIONS) as Array<Op>;
 
 export type Device = { name: string; platform: Platform };
 
@@ -51,5 +120,5 @@ export type Message =
   | { channel: "log"; device?: string; log: Log };
 
 export function isOp(name: string): name is Op {
-  return (OPS as ReadonlyArray<string>).includes(name);
+  return Object.hasOwn(OPERATIONS, name);
 }

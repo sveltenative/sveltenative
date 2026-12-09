@@ -17,10 +17,14 @@ import {
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
 import { rewriteBindings } from "./bind.ts";
-import { unsupportedCss } from "./css-support.ts";
+import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { CLIENT_PATH } from "./dev/protocol.ts";
-import { ANIMATE_MARKER, TRANSITION_MARKER } from "./special.ts";
+import {
+  ANIMATE_MARKER,
+  NO_NATIVE_EFFECT,
+  TRANSITION_MARKER,
+} from "./special.ts";
 
 type Environment = "client" | "native";
 export type KitNative = {
@@ -50,8 +54,6 @@ const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NO_IMPORT =
   "var __sveltenative_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
-const UNSUPPORTED =
-  "{declaration} is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.";
 const EACH_IS_ANIMATED = 8;
 const SCRIPT = /\.(?:[cm]?[jt]s|svelte)(?:$|\?)/;
 const NATIVE_CONDITIONS = [
@@ -321,14 +323,14 @@ function nativeSource(entry: string): Plugin {
           : unsupportedCss(code, file);
         for (const { declaration, start } of warnings)
           this.warn(
-            UNSUPPORTED.replaceAll("{declaration}", () => declaration),
+            UNSUPPORTED_CSS.replaceAll("{declaration}", () => declaration),
             start,
           );
         const rewritten = rewriteBindings(code, file);
         if (rewritten == null) return null;
         if (!file.includes("/node_modules/"))
           for (const feature of rewritten.dropped)
-            this.warn(`${feature} has no effect on native platforms`);
+            this.warn(NO_NATIVE_EFFECT.replaceAll("{feature}", () => feature));
         return { code: rewritten.code, map: rewritten.map };
       }
       if (file === entryFile)

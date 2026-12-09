@@ -11,7 +11,7 @@ const TARGETS: Record<Special["type"], string> = {
   SvelteBody: "document.body",
 };
 
-const BINDINGS = new Map<string, Binding>(
+export const BINDINGS = new Map<string, Binding>(
   Object.entries({
     innerWidth: { events: ["resize"], read: "window.innerWidth" },
     innerHeight: { events: ["resize"], read: "window.innerHeight" },
@@ -154,6 +154,8 @@ function hasComponentEvents(
   return true;
 }
 
+export const NO_NATIVE_EFFECT = "{feature} has no effect on native platforms";
+
 export const TRANSITION_MARKER = "__sn_transition";
 export const ANIMATE_MARKER = "__sn_animate";
 
@@ -174,7 +176,7 @@ function motionMarker(
   return `{@attach ${TRANSITION_MARKER}(${flags}, () => ${node.name}, ${params})}`;
 }
 
-const HEAD_NO_OPS = new Set(["meta", "link"]);
+export const HEAD_NO_OPS = new Set(["meta", "link"]);
 
 function titleOf(source: string, element: AST.TitleElement): string {
   const parts = element.fragment.nodes.map((child) =>
