@@ -1,0 +1,14 @@
+{
+  "name": "@sveltenative/core",
+  "type": "module",
+  "version": "0.0.0",
+  "license": "MIT",
+  "exports": {
+    "./renderer": "./src/renderer.ts",
+    "./vite": "./src/vite.ts",
+    "./headless": "./src/headless.ts"
+  },
+  "peerDependencies": {
+    "svelte": "^5.60.0"
+  }
+}

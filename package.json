@@ -9,8 +9,9 @@
   "scripts": {
     "prepare": "simple-git-hooks",
     "fast": "pnpm run check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm run test",
-    "check": "pnpm -r --if-present run check",
-    "test": "vitest run",
+    "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings",
+    "build:node": "node scripts/build-node.ts",
+    "test": "pnpm run build:node && vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
     "format": "oxfmt --check && cargo fmt --check",

@@ -9,4 +9,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+napi = "3"
+napi-derive = "3"
 sveltenative-core = { path = "../core" }
+
+[build-dependencies]
+napi-build = "2"
