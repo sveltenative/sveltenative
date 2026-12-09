@@ -16,7 +16,13 @@ export type HostStorage = {
 export type Host = Backend & {
   platform?: string;
   name?: string;
-  reload?: () => void;
+  reload?: (url?: string) => void;
+  url?: string;
+  cookie?: (url: string) => string;
+  setCookie?: (url: string, cookie: string) => void;
+  openURL?: (url: string) => void;
+  back?: () => boolean;
+  visibility?: (isHidden: boolean) => void;
   storage?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   focus?: (id: number) => void;

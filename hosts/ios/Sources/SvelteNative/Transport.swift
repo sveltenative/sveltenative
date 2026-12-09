@@ -45,6 +45,28 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.resume()
   }
 
+  static func cookie(for url: String) -> String {
+    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "" }
+    return cookies.filter { !$0.isHTTPOnly }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+  }
+
+  static func setCookie(_ line: String, for url: String) {
+    guard let target = URL(string: url),
+      let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: target).first,
+      !cookie.isHTTPOnly
+    else { return }
+    let storage = HTTPCookieStorage.shared
+    let previous = storage.cookies?.first {
+      $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
+    }
+    if previous?.isHTTPOnly == true { return }
+    if let expires = cookie.expiresDate, expires <= Date() {
+      if let previous { storage.deleteCookie(previous) }
+    } else {
+      storage.setCookie(cookie)
+    }
+  }
+
   func cancel(_ id: UInt32) {
     guard let task = tasks.removeValue(forKey: id) else { return }
     requests[task.taskIdentifier] = nil

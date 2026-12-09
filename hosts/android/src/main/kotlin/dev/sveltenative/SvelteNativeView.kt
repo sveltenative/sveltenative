@@ -19,11 +19,15 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
+import java.net.URI
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -32,11 +36,12 @@ import kotlin.math.roundToInt
 class SvelteNativeView @JvmOverloads constructor(
   context: Context,
   origin: String = context.packageName,
-  baseURL: String = "file:///android_asset/",
+  private val baseURL: String = "file:///android_asset/",
+  url: String = baseURL,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
   internal val typesetter = Typesetter(density)
-  private val host = NativeHost(this, baseURL)
+  private val host = NativeHost(this, baseURL, url)
   internal val network = Network(Clients.http(context)) { host }
   internal val images = Images(context, baseURL) { host }
   private val storage = Storage.of(context, origin)
@@ -64,11 +69,24 @@ class SvelteNativeView @JvmOverloads constructor(
   private var viewportWidth = -1
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
+  private var hidden = false
+  private var backDispatcher: OnBackPressedDispatcher? = null
+  var url = url
+    private set
   var onSend: ((String) -> Unit)? = null
   var onReload: (() -> Unit)? = null
   var preferredDark: Boolean? = null
   var preferredFontScale: Float? = null
 
+  private val backCallback =
+    object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (host.back()) return
+        isEnabled = false
+        backDispatcher?.onBackPressed()
+        isEnabled = true
+      }
+    }
   private val frameCallback = Choreographer.FrameCallback(::frame)
   private var probe: FrameProbe? = null
   private val focusListener =
@@ -156,6 +174,14 @@ class SvelteNativeView @JvmOverloads constructor(
     preferredFontScale = fontScale ?: preferredFontScale
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
+  }
+
+  internal fun navigate(next: String): Boolean {
+    val base = URI(baseURL)
+    val target = runCatching { base.resolve(next) }.getOrNull() ?: return false
+    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return false
+    url = target.toString()
+    return true
   }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
@@ -476,6 +502,7 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    backDispatcher = findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.also { it.addCallback(backCallback) }
     val window = (context as? Activity)?.window ?: return
     WindowCompat.setDecorFitsSystemWindows(window, false)
     @Suppress("DEPRECATION")
@@ -502,12 +529,17 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    backCallback.remove()
+    backDispatcher = null
     super.onDetachedFromWindow()
   }
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
     if (visibility != VISIBLE) storage.flush()
+    if (hidden == (visibility != VISIBLE)) return
+    hidden = !hidden
+    host.visibility(hidden)
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

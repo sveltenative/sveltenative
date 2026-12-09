@@ -252,12 +252,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 - (instancetype)initWithCore:(SnCore *)core
                         name:(NSString *)name
                      baseURL:(NSString *)baseURL
+                         url:(NSString *)url
                     delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
     _delegate = delegate;
     _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build());
-    [self installGlobals:name baseURL:baseURL];
+    [self installGlobals:name baseURL:baseURL url:url];
   }
   return self;
 }
@@ -269,7 +270,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _runtime.reset();
 }
 
-- (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL {
+- (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
   jsi::Runtime &rt = *_runtime;
   jsi::Object global = rt.global();
   __weak SNEngine *weak = self;
@@ -290,6 +291,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   host.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "ios"));
   host.setProperty(rt, "name", jsString(rt, name));
   host.setProperty(rt, "baseURL", jsString(rt, baseURL));
+  host.setProperty(rt, "url", jsString(rt, url));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);
     return jsi::Value::undefined();
@@ -366,8 +368,19 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineSend:string(rt, args[0])];
     return jsi::Value::undefined();
   });
-  method(host, "reload", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineReload];
+  method(host, "reload", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
+    return jsi::Value::undefined();
+  });
+  method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
+  });
+  method(host, "setCookie", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
   });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -552,6 +565,19 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)focused:(int32_t)target {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
+}
+
+- (BOOL)back {
+  bool handled = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "back");
+    handled = result.isBool() && result.getBool();
+  });
+  return handled;
+}
+
+- (void)visibility:(BOOL)hidden {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
