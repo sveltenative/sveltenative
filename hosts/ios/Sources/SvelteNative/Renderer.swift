@@ -401,7 +401,8 @@ final class Renderer {
     let field =
       node.isTextControl
       ? FieldConfig(
-        node, font: text.font(for: node.textStyle) as UIFont, inForm: isInForm(entry),
+        node, font: text.font(for: node.textStyle) as UIFont,
+        placeholderFont: text.font(for: node.placeholderStyle) as UIFont, inForm: isInForm(entry),
         attribute: { owner.attribute(node.id, $0) })
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil

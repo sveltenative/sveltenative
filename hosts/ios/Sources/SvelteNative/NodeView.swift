@@ -34,6 +34,7 @@ struct Node {
   var wordSpacing: CGFloat
   var color: SnColor
   var textStyle: TextStyle
+  var placeholderStyle: TextStyle
   var textAlign: UInt8
   var control: UInt8
   var checked: Bool
@@ -86,6 +87,7 @@ struct Node {
     wordSpacing = CGFloat(node.word_spacing)
     color = node.color
     textStyle = TextStyle(node.font)
+    placeholderStyle = TextStyle(node.placeholder_font)
     textAlign = node.text_align
     control = node.control
     checked = node.checked

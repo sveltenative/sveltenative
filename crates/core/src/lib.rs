@@ -594,46 +594,67 @@ impl Core {
                     self.animation.resample(id, parent_style)
                 };
                 let is_resample = resampled.is_some();
-                let mut style = match resampled {
-                    Some(style) => style,
-                    None => {
-                        let lookup = container::Lookup {
-                            tree: &self.tree,
-                            styles: &self.styles,
-                            sizes: &self.containers,
-                            rem: if parent.is_some() {
-                                rem
-                            } else {
-                                self.env.medium()
-                            },
-                            viewport,
-                        };
-                        let (base, important) =
-                            self.styler
-                                .compute(&lookup, id, parent_style, &initial, &self.env);
-                        let units = values::Units {
-                            medium: self.env.medium(),
-                            em: base.font_size,
-                            rem: if id == HTML { base.font_size } else { rem },
-                            vw: viewport[0],
-                            vh: viewport[1],
-                            cqw: viewport[0],
-                            cqh: viewport[1],
-                        };
-                        let styler = &self.styler;
-                        let keyframes = |name: &str| styler.keyframes(name).cloned();
-                        self.animation.style(
-                            id,
-                            base,
-                            important,
-                            self.styles[id as usize].as_ref(),
-                            parent_style,
-                            units,
-                            parent_hidden,
-                            &keyframes,
-                        )
-                    }
-                };
+                let mut style =
+                    match resampled {
+                        Some(style) => style,
+                        None => {
+                            let lookup = container::Lookup {
+                                tree: &self.tree,
+                                styles: &self.styles,
+                                sizes: &self.containers,
+                                rem: if parent.is_some() {
+                                    rem
+                                } else {
+                                    self.env.medium()
+                                },
+                                viewport,
+                            };
+                            let (base, important) = self.styler.compute(
+                                &lookup,
+                                id,
+                                parent_style,
+                                &initial,
+                                &self.env,
+                                None,
+                            );
+                            let units = values::Units {
+                                medium: self.env.medium(),
+                                em: base.font_size,
+                                rem: if id == HTML { base.font_size } else { rem },
+                                vw: viewport[0],
+                                vh: viewport[1],
+                                cqw: viewport[0],
+                                cqh: viewport[1],
+                            };
+                            let styler = &self.styler;
+                            let keyframes = |name: &str| styler.keyframes(name).cloned();
+                            let mut animated = self.animation.style(
+                                id,
+                                base,
+                                important,
+                                self.styles[id as usize].as_ref(),
+                                parent_style,
+                                units,
+                                parent_hidden,
+                                &keyframes,
+                            );
+                            if self.tree.element(id).is_some_and(|element| {
+                                matches!(&*element.tag, "input" | "textarea")
+                            }) {
+                                let (placeholder, _) = styler.compute(
+                                    &lookup,
+                                    id,
+                                    &animated,
+                                    &initial,
+                                    &self.env,
+                                    Some(&select::PseudoElement::Placeholder),
+                                );
+                                animated.placeholder =
+                                    Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));
+                            }
+                            animated
+                        }
+                    };
                 if let Some(rtl) = auto_direction(&self.tree, id) {
                     style.rtl = rtl;
                 }

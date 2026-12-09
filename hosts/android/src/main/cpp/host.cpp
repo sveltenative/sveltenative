@@ -27,8 +27,8 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 69;
-constexpr int SLOTS = 5;
+constexpr int STRIDE = 72;
+constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
 constexpr uint32_t TICK_CHANGED = 4;
@@ -176,6 +176,7 @@ struct Node {
   std::string text;
   std::string family;
   std::string features;
+  std::string placeholderFamily;
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
@@ -467,11 +468,12 @@ struct Host {
     }
     node.data = source;
     node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
-        SnStr{nullptr, 0};
+        node.data.placeholder_font.family = node.data.placeholder_font.features = SnStr{nullptr, 0};
     node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
     node.features = copy(source.font.features);
+    node.placeholderFamily = copy(source.placeholder_font.family);
     node.changed = true;
     if (source.focused) {
       focusedId = source.id;
@@ -754,10 +756,14 @@ struct Host {
       out[66] = node.effects;
       out[67] = static_cast<int32_t>(node.effects_key & 0xffffffffu);
       out[68] = static_cast<int32_t>(node.effects_key >> 32);
+      out[69] = bits(node.placeholder_font.size);
+      out[70] = node.placeholder_font.weight | (node.placeholder_font.italic ? 1 << 16 : 0);
+      out[71] = bits(node.placeholder_font.letter_spacing);
       put(i * SLOTS, item.text);
       put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
+      if (node.control != 0) put(i * SLOTS + 5, item.placeholderFamily);
       if (item.text.empty() && node.control == 0) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);

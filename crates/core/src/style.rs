@@ -18,7 +18,7 @@ use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
-use crate::select::El;
+use crate::select::{El, PseudoElement};
 use crate::svg::{self, Svg};
 use crate::tree::NodeId;
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -229,7 +229,34 @@ pub enum TextTransform {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Placeholder {
+    pub color: Rgba,
+    pub font_size: f32,
+    pub font_weight: u16,
+    pub italic: bool,
+    pub font_family: Rc<str>,
+    pub letter_spacing: f32,
+}
+
+impl Placeholder {
+    pub fn of(style: &ComputedStyle) -> Self {
+        Self {
+            color: Rgba {
+                a: style.color.a * style.opacity,
+                ..style.color
+            },
+            font_size: style.font_size,
+            font_weight: style.font_weight,
+            italic: style.italic,
+            font_family: style.font_family.clone(),
+            letter_spacing: style.letter_spacing,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
+    pub placeholder: Option<Rc<Placeholder>>,
     pub display: Display,
     pub position: Position,
     pub inset: [Option<Len>; 4],
@@ -381,6 +408,7 @@ impl ComputedStyle {
             aspect_ratio: None,
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
+            placeholder: None,
             z_index: None,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -2509,13 +2537,18 @@ impl Styler {
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
+        pseudo: Option<&PseudoElement>,
     ) -> (ComputedStyle, Vec<String>) {
         let tree = lookup.tree;
         let rem = lookup.rem;
         let element = El::new(tree, id);
         let mut caches = SelectorCaches::default();
         let mut context = MatchingContext::new(
-            MatchingMode::Normal,
+            if pseudo.is_some() {
+                MatchingMode::ForStatelessPseudoElement
+            } else {
+                MatchingMode::Normal
+            },
             None,
             &mut caches,
             QuirksMode::NoQuirks,
@@ -2527,7 +2560,9 @@ impl Styler {
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
             for selector in &rule.selectors {
-                if matches_selector(selector, 0, None, element, &mut context) {
+                if selector.pseudo_element() == pseudo
+                    && matches_selector(selector, 0, None, element, &mut context)
+                {
                     best = best.max(Some(selector.specificity()));
                 }
             }
@@ -2549,7 +2584,11 @@ impl Styler {
                 }
             }
         }
-        let hints = hints_of(tree, id);
+        let hints = if pseudo.is_none() {
+            hints_of(tree, id)
+        } else {
+            Vec::new()
+        };
         for (d, declaration) in hints.iter().enumerate() {
             matched.push(Matched {
                 declaration,
@@ -2561,7 +2600,7 @@ impl Styler {
         }
         let inline = tree
             .element(id)
-            .filter(|el| !el.style_attr.is_empty())
+            .filter(|el| pseudo.is_none() && !el.style_attr.is_empty())
             .map(|el| css::parse_style_attribute(&el.style_attr))
             .unwrap_or_default();
         for (d, declaration) in inline.iter().enumerate() {

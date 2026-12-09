@@ -295,6 +295,10 @@ select {
   color: fieldtext;
 }
 
+::placeholder {
+  color: #757575;
+}
+
 input {
   padding-block: 1px;
   padding-inline: 2px;

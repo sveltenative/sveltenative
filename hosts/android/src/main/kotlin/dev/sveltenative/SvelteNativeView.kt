@@ -292,6 +292,7 @@ class SvelteNativeView @JvmOverloads constructor(
         strings[record * NodeView.SLOTS + 2],
         image,
         strings[record * NodeView.SLOTS + 4],
+        strings[record * NodeView.SLOTS + 5],
         parentView,
       )
       val container = parentView?.container ?: viewport.content

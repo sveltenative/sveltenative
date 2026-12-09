@@ -83,6 +83,7 @@ typedef struct {
   bool appearance;
   SnColor accent;
   SnColor placeholder_color;
+  SnFont placeholder_font;
   SnColor caret_color;
   bool dark;
   uint8_t decoration;

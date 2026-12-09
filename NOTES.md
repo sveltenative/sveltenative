@@ -149,4 +149,3 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
-- Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).

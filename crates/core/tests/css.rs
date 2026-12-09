@@ -664,3 +664,31 @@ fn negative_z_children_know_whether_their_parent_is_a_stacking_context() {
     assert!(stacking(&core, back));
     assert_eq!(core.paint_order(core.render_node(back).expect("back")), -1);
 }
+
+#[test]
+fn placeholder_rules_style_only_the_placeholder_of_text_fields() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".field { color: rgb(255 0 0); font-family: serif; }
+         .field::placeholder { color: rgb(0 0 255); opacity: 0.5; font-weight: 700; }
+         .plain::placeholder { letter-spacing: 2px; }",
+    );
+    let field = b.element(BODY, "input", &[("class", "field"), ("placeholder", "x")]);
+    let plain = b.element(BODY, "textarea", &[("class", "plain")]);
+    let box_ = b.element(BODY, "div", &[("class", "field")]);
+    let mut core = b.core();
+    core.update();
+    let style = core.style(field).expect("field style");
+    assert!(close(style.color.r, 1.0) && close(style.color.b, 0.0));
+    let placeholder = style.placeholder.clone().expect("field placeholder");
+    assert!(close(placeholder.color.b, 1.0) && close(placeholder.color.a, 0.5));
+    assert_eq!(placeholder.font_weight, 700);
+    assert_eq!(&*placeholder.font_family, "serif");
+    let plain = core
+        .style(plain)
+        .and_then(|style| style.placeholder.clone())
+        .expect("plain placeholder");
+    assert!(close(plain.color.r, 117.0 / 255.0));
+    assert!(close(plain.letter_spacing, 2.0));
+    assert!(core.style(box_).expect("div style").placeholder.is_none());
+}
