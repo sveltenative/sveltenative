@@ -137,9 +137,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - On Android, a view with opacity below 1 draws into an offscreen layer clipped to its bounds, which hides its box shadow while a shadowed popover fades in.
 - `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
-- On iOS, some pages show opaque black rounded rectangles that draw above everything else, including modal overlays. The rectangles follow open popovers, but Android draws the same pages without them.
 - Native taps fire no touch events, and their pointer and mouse events report `clientX` and `clientY` as 0.
-- On native, `<svelte:head>` content is dropped, so `document.title` stays empty.
 - Native text inputs draw their value and placeholder in the system font and ignore `font-family`.
 - In native dev, when an app has thousands of source modules (icon sets or message catalogs), it takes tens of seconds to start, because Vite's module runner imports them one at a time.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
