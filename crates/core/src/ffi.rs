@@ -928,6 +928,33 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
 }
 
 /// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick(now)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
+    let core = unsafe { &*core };
+    core.core.animating()
+}
+
+/// # Safety
+/// `core` must be live and `request` valid. The result stays valid until the next call on
+/// `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -> SnStr {
+    let core = unsafe { &mut *core };
+    let request = unsafe { request.to_string() };
+    core.value = core.core.animation_request(&request);
+    SnStr::of(&core.value)
+}
+
+/// # Safety
 /// `core` must be live and `selector` valid. The result stays valid until the next call on
 /// `core`; `valid` is false when the selector does not parse.
 #[unsafe(no_mangle)]

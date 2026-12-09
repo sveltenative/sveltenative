@@ -587,9 +587,17 @@ fn transitions_animations_and_keyframes_are_stored() {
     let offsets: Vec<Vec<f32>> = pulse.frames.iter().map(|(at, _)| at.clone()).collect();
     assert_eq!(offsets, vec![vec![0.0, 0.5], vec![1.0]]);
     assert_eq!(pulse.frames[1].1[0].value.trim(), "0.5");
-    assert!(!sveltenative_core::style::supports_declaration(
+    assert!(sveltenative_core::style::supports_declaration(
         "transition",
         "opacity 1s"
+    ));
+    assert!(sveltenative_core::style::supports_declaration(
+        "animation-timing-function",
+        "linear(0, 0.5 50%, 1)"
+    ));
+    assert!(!sveltenative_core::style::supports_declaration(
+        "animation-duration",
+        "fast"
     ));
 }
 
