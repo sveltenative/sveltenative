@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+pub mod computed;
 pub mod container;
 pub mod css;
 pub mod ffi;
@@ -897,7 +898,58 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
+        if let Some(physical) = style::logical(name) {
+            let physical = if self.style(id)?.rtl {
+                computed::flip(&physical)
+            } else {
+                physical
+            };
+            return self.css_value(id, &physical);
+        }
+        if computed::is_shorthand(name) {
+            let style = self.style(id)?.clone();
+            return computed::shorthand(name, &style, |longhand| self.css_value(id, longhand));
+        }
         let style = self.styles.get(id as usize).and_then(Option::as_ref)?;
+        let px = |value: f32| format!("{}px", values::serialize_number(value));
+        if let Some(vertical) = match name {
+            "min-width" => Some(false),
+            "min-height" => Some(true),
+            _ => None,
+        } && (if vertical {
+            style.min_height
+        } else {
+            style.min_width
+        })
+        .is_none()
+        {
+            let item = !matches!(
+                style.position,
+                style::Position::Absolute | style::Position::Fixed
+            ) && !matches!(
+                style.display,
+                style::Display::None | style::Display::Contents
+            ) && self
+                .tree
+                .node(id)
+                .parent
+                .and_then(|parent| self.style(parent))
+                .is_some_and(|parent| {
+                    matches!(
+                        parent.display,
+                        style::Display::Flex
+                            | style::Display::InlineFlex
+                            | style::Display::Grid
+                            | style::Display::InlineGrid
+                    )
+                });
+            return Some(if item { "auto".to_owned() } else { px(0.0) });
+        }
+        if let Some(side) = style::side_index(name)
+            && let Some(used) = self.used_inset(id, style, side)
+        {
+            return Some(px(used));
+        }
         let side = |prefix: &str| match name.strip_prefix(prefix)? {
             "top" => Some(0),
             "right" => Some(1),
@@ -970,7 +1022,7 @@ impl Core {
                     outer - node.padding[start] - node.padding[end] - border(start) - border(end)
                 }
             };
-            return Some(format!("{}px", values::serialize_number(used.max(0.0))));
+            return Some(px((used.max(0.0) * 64.0).round() / 64.0));
         }
         if matches!(name, "transform" | "transform-origin")
             && let Some(node) = self.render_node(id)
@@ -995,6 +1047,109 @@ impl Core {
             });
         }
         style.css_value(name)
+    }
+
+    fn layout_origin(&self, id: NodeId) -> Option<[f32; 2]> {
+        let mut node = self.render_node(id)?;
+        let mut origin = [node.frame.x, node.frame.y];
+        while let Some(parent) = node.parent {
+            node = self.render_node(parent)?;
+            origin[0] += node.frame.x;
+            origin[1] += node.frame.y;
+        }
+        Some(origin)
+    }
+
+    fn padding_box(&self, id: NodeId) -> Option<[f32; 4]> {
+        let style = self.style(id)?;
+        let frame = self.render_node(id)?.frame;
+        let [x, y] = self.layout_origin(id)?;
+        Some([
+            x + style.border(3),
+            y + style.border(0),
+            frame.width - style.border(1) - style.border(3),
+            frame.height - style.border(0) - style.border(2),
+        ])
+    }
+
+    fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        std::iter::successors(self.tree.node(id).parent, |&parent| {
+            self.tree.node(parent).parent
+        })
+    }
+
+    fn used_inset(&self, id: NodeId, style: &ComputedStyle, side: usize) -> Option<f32> {
+        use style::{Display, Position};
+        if matches!(style.display, Display::None | Display::Contents)
+            || style.position == Position::Static
+        {
+            return None;
+        }
+        let node = self.render_node(id)?;
+        let vertical = side.is_multiple_of(2);
+        let axis = usize::from(vertical);
+        let viewport = [0.0, 0.0, self.env.width, self.env.height];
+        match style.position {
+            Position::Relative => {
+                let parent = self.tree.node(id).parent?;
+                let parent_node = self.render_node(parent)?;
+                let parent_style = self.style(parent)?;
+                let [start, end] = if vertical { [0, 2] } else { [3, 1] };
+                let size = if vertical {
+                    parent_node.frame.height
+                } else {
+                    parent_node.frame.width
+                };
+                let basis = size
+                    - parent_node.padding[start]
+                    - parent_node.padding[end]
+                    - parent_style.border(start)
+                    - parent_style.border(end);
+                Some(match (style.inset[side], style.inset[(side + 2) % 4]) {
+                    (Some(len), _) => len.resolve(basis),
+                    (None, Some(opposite)) => -opposite.resolve(basis),
+                    (None, None) => 0.0,
+                })
+            }
+            Position::Sticky => {
+                let len = style.inset[side].filter(|len| len.pct != 0.0)?;
+                let scrollport = self
+                    .ancestors(id)
+                    .find(|&ancestor| {
+                        self.style(ancestor).is_some_and(|style| {
+                            style.overflow_x != Overflow::Visible
+                                || style.overflow_y != Overflow::Visible
+                        })
+                    })
+                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .unwrap_or(viewport);
+                Some(len.resolve(scrollport[2 + axis]))
+            }
+            _ => {
+                let block = if style.position == Position::Fixed {
+                    viewport
+                } else {
+                    self.ancestors(id)
+                        .find(|&ancestor| {
+                            self.style(ancestor)
+                                .is_some_and(|style| style.position != Position::Static)
+                        })
+                        .and_then(|ancestor| self.padding_box(ancestor))
+                        .unwrap_or(viewport)
+                };
+                if let Some(len) = style.inset[side] {
+                    return Some(len.resolve(block[2 + axis]));
+                }
+                let [x, y] = self.layout_origin(id)?;
+                let (frame, margin) = (node.frame, node.margin);
+                Some(match side {
+                    0 => y - margin[0] - block[1],
+                    1 => block[0] + block[2] - (x + frame.width + margin[1]),
+                    2 => block[1] + block[3] - (y + frame.height + margin[2]),
+                    _ => x - margin[3] - block[0],
+                })
+            }
+        }
     }
 
     pub fn rendered(&self) -> &[RenderNode] {

@@ -1,4 +1,57 @@
 export const probes: Record<string, () => unknown> = {
+  computedStyle() {
+    const element = document.createElement("div");
+    element.setAttribute(
+      "style",
+      [
+        "position: absolute",
+        "width: 40px",
+        "height: 10px",
+        "top: 5px",
+        "margin: 1px 2px 3px",
+        "font-family: Helvetica Neue, 'Inter', serif",
+        "font-feature-settings: 'tnum', 'liga' 0",
+        "overflow: hidden auto",
+        "aspect-ratio: 16 / 9",
+        "flex: 1",
+        "letter-spacing: 0",
+        "text-decoration: underline dotted",
+        "transition: opacity 1s",
+        "--space: 4px 2px",
+      ].join("; "),
+    );
+    document.body.append(element);
+    const style = getComputedStyle(element);
+    const out = [
+      style.fontFamily,
+      style.getPropertyValue("font-feature-settings"),
+      style.font,
+      style.overflow,
+      style.overflowY,
+      style.aspectRatio,
+      style.flex,
+      style.flexBasis,
+      style.letterSpacing,
+      style.getPropertyValue("--space"),
+      style.margin,
+      style.inlineSize,
+      style.textDecoration,
+      style.transition,
+      style.minWidth,
+      style.top,
+      style.left,
+      style.whiteSpace,
+      style.webkitLineClamp,
+      style.alignSelf,
+      style[0],
+      [...style][1],
+      style.item(2),
+      style[style.length] === undefined,
+      style.length > 100,
+    ];
+    element.remove();
+    return out;
+  },
   shadowedCurrentTarget() {
     const log: Array<string> = [];
     const outer = document.createElement("div");

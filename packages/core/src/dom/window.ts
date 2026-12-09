@@ -411,7 +411,7 @@ onLayout(() => {
   });
 });
 
-function getComputedStyle(
+export function getComputedStyle(
   element: SNElement,
 ): ReturnType<typeof computedStyle> {
   return computedStyle((name) => {

@@ -137,7 +137,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Background position and size lists of different lengths animate discretely.
 - `animation-timeline` with scroll and view timelines is not supported.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
-- `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - The core never generates list markers, so lists show no bullets or numbers on screen or in the accessibility tree.

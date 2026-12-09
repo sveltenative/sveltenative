@@ -20,6 +20,55 @@ const NOT_PROPERTIES = new Set([
   "constructor",
 ]);
 
+const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
+  accent-color align-content align-items align-self animation-delay
+  animation-direction animation-duration animation-fill-mode
+  animation-iteration-count animation-name animation-play-state
+  animation-timing-function appearance aspect-ratio background-clip
+  background-color background-image background-origin background-position
+  background-repeat background-size block-size border-block-end-color
+  border-block-end-style border-block-end-width border-block-start-color
+  border-block-start-style border-block-start-width border-bottom-color
+  border-bottom-left-radius border-bottom-right-radius border-bottom-style
+  border-bottom-width border-end-end-radius border-end-start-radius
+  border-inline-end-color border-inline-end-style border-inline-end-width
+  border-inline-start-color border-inline-start-style
+  border-inline-start-width border-left-color border-left-style
+  border-left-width border-right-color border-right-style border-right-width
+  border-start-end-radius border-start-start-radius border-top-color
+  border-top-left-radius border-top-right-radius border-top-style
+  border-top-width bottom box-shadow box-sizing caret-color color
+  color-scheme column-gap container-name container-type direction display
+  fill fill-opacity fill-rule filter flex-basis flex-direction flex-grow
+  flex-shrink flex-wrap font-family font-feature-settings font-size
+  font-style font-variant-numeric font-weight grid-auto-columns
+  grid-auto-flow grid-auto-rows grid-column-end grid-column-start
+  grid-row-end grid-row-start grid-template-areas grid-template-columns
+  grid-template-rows height inline-size inset-block-end inset-block-start
+  inset-inline-end inset-inline-start isolation justify-content
+  justify-items justify-self left letter-spacing line-height
+  margin-block-end margin-block-start margin-bottom margin-inline-end
+  margin-inline-start margin-left margin-right margin-top max-block-size
+  max-height max-inline-size max-width min-block-size min-height
+  min-inline-size min-width object-fit object-position opacity outline-color
+  outline-offset outline-style outline-width overflow-wrap overflow-x
+  overflow-y overscroll-behavior-x overscroll-behavior-y padding-block-end
+  padding-block-start padding-bottom padding-inline-end padding-inline-start
+  padding-left padding-right padding-top pointer-events position right
+  rotate row-gap scale stop-color stop-opacity stroke stroke-dasharray
+  stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
+  stroke-opacity stroke-width text-align text-decoration
+  text-decoration-color text-decoration-line text-decoration-style
+  text-indent text-overflow text-transform text-wrap-mode top transform
+  transform-origin transition-behavior transition-delay transition-duration
+  transition-property transition-timing-function translate unicode-bidi
+  vector-effect vertical-align visibility white-space-collapse width
+  will-change word-break word-spacing z-index -webkit-box-orient
+  -webkit-line-clamp
+`
+  .trim()
+  .split(/\s+/);
+
 export function kebab(name: string): string {
   if (name === "cssFloat") return "float";
   if (name.startsWith("--")) return name;
@@ -100,12 +149,8 @@ function serialize(declarations: Array<Declaration>): string {
     .join(" ");
 }
 
-function withProperties<T extends object>(
-  target: T,
-  read: (name: string) => string,
-  write: ((name: string, value: string) => void) | null,
-): T {
-  return new Proxy(target, {
+function withProperties(style: CSSStyleDeclaration): CSSStyleDeclaration {
+  return new Proxy(style, {
     get(object, key, receiver) {
       if (
         typeof key !== "string" ||
@@ -113,16 +158,16 @@ function withProperties<T extends object>(
         Reflect.has(object, key)
       )
         return Reflect.get(object, key, receiver) as unknown;
-      if (/^\d+$/.test(key))
-        return (object as { item: (index: number) => string }).item(
-          Number(key),
-        );
-      return read(kebab(key));
+      if (/^\d+$/.test(key)) {
+        const index = Number(key);
+        return index < object.length ? object.item(index) : undefined;
+      }
+      return object.getPropertyValue(kebab(key));
     },
     set(object, key, value: unknown, receiver) {
-      if (write == null || typeof key !== "string" || Reflect.has(object, key))
+      if (typeof key !== "string" || Reflect.has(object, key))
         return Reflect.set(object, key, value, receiver);
-      write(kebab(key), value == null ? "" : String(value));
+      object.setProperty(kebab(key), value == null ? "" : String(value));
       return true;
     },
   });
@@ -162,7 +207,9 @@ export class CSSStyleDeclaration {
   }
 
   get length(): number {
-    return this.computed == null ? this.declarations().length : 0;
+    return this.computed == null
+      ? this.declarations().length
+      : COMPUTED_PROPERTIES.length;
   }
 
   get parentRule(): null {
@@ -178,7 +225,13 @@ export class CSSStyleDeclaration {
   }
 
   item(index: number): string {
+    if (this.computed != null) return COMPUTED_PROPERTIES[index] ?? "";
     return this.declarations()[index]?.name ?? "";
+  }
+
+  *[Symbol.iterator](): Iterator<string> {
+    const { length } = this;
+    for (let index = 0; index < length; index += 1) yield this.item(index);
   }
 
   getPropertyValue(name: string): string {
@@ -234,19 +287,11 @@ export class CSSStyleDeclaration {
 }
 
 export function inlineStyle(owner: Owner): CSSStyleDeclaration {
-  const style = new CSSStyleDeclaration(owner);
-  return withProperties(
-    style,
-    (name) => style.getPropertyValue(name),
-    (name, value) => {
-      style.setProperty(name, value);
-    },
-  );
+  return withProperties(new CSSStyleDeclaration(owner));
 }
 
 export function computedStyle(
   read: (name: string) => string | null,
 ): CSSStyleDeclaration {
-  const style = new CSSStyleDeclaration(null, read);
-  return withProperties(style, (name) => read(name) ?? "", null);
+  return withProperties(new CSSStyleDeclaration(null, read));
 }

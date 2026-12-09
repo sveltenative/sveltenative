@@ -13,6 +13,7 @@ use taffy::style::{
     AlignContent, AlignItems, BoxSizing, FlexDirection, FlexWrap, JustifyContent, Overflow,
 };
 
+use crate::computed;
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::grid::{self, Grid};
@@ -288,7 +289,8 @@ pub struct ComputedStyle {
     pub column_gap: Option<Len>,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
-    pub aspect_ratio: Option<f32>,
+    pub overflow_auto: [bool; 2],
+    pub aspect_ratio: Option<[f32; 2]>,
     pub object_fit: ObjectFit,
     pub object_position: [Len; 2],
     pub z_index: Option<i32>,
@@ -405,6 +407,7 @@ impl ComputedStyle {
             column_gap: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            overflow_auto: [false; 2],
             aspect_ratio: None,
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
@@ -558,7 +561,7 @@ fn four<'a>(parts: &[&'a str]) -> Option<[&'a str; 4]> {
     })
 }
 
-fn logical(name: &str) -> Option<String> {
+pub(crate) fn logical(name: &str) -> Option<String> {
     let map = |suffix: &str| match suffix {
         "block-start" => Some("top"),
         "block-end" => Some("bottom"),
@@ -1066,8 +1069,14 @@ impl ComputedStyle {
             "justify-self" => self.justify_self = from.justify_self,
             "row-gap" => self.row_gap = from.row_gap,
             "column-gap" => self.column_gap = from.column_gap,
-            "overflow-x" => self.overflow_x = from.overflow_x,
-            "overflow-y" => self.overflow_y = from.overflow_y,
+            "overflow-x" => {
+                self.overflow_x = from.overflow_x;
+                self.overflow_auto[0] = from.overflow_auto[0];
+            }
+            "overflow-y" => {
+                self.overflow_y = from.overflow_y;
+                self.overflow_auto[1] = from.overflow_auto[1];
+            }
             "aspect-ratio" => self.aspect_ratio = from.aspect_ratio,
             "object-fit" => self.object_fit = from.object_fit,
             "object-position" => self.object_position = from.object_position,
@@ -1290,7 +1299,15 @@ impl ComputedStyle {
                     self.flex_basis = None;
                     true
                 }
-                _ => len(value).map(|v| self.flex_basis = Some(v)).is_some(),
+                _ => len(value)
+                    .map(|v| {
+                        self.flex_basis = Some(if v == Len::ZERO && value.ends_with('%') {
+                            Len::ZERO_PERCENT
+                        } else {
+                            v
+                        });
+                    })
+                    .is_some(),
             },
             "justify-content" => content_alignment(value)
                 .map(|v| self.justify_content = v)
@@ -1322,17 +1339,31 @@ impl ComputedStyle {
                 }
                 true
             }
-            "overflow-x" => overflow(value).map(|v| self.overflow_x = v).is_some(),
-            "overflow-y" => overflow(value).map(|v| self.overflow_y = v).is_some(),
+            "overflow-x" | "overflow-y" => {
+                let Some(parsed) = overflow(value) else {
+                    return false;
+                };
+                let axis = usize::from(name == "overflow-y");
+                if axis == 0 {
+                    self.overflow_x = parsed;
+                } else {
+                    self.overflow_y = parsed;
+                }
+                self.overflow_auto[axis] = value == "auto";
+                true
+            }
             "aspect-ratio" => {
                 if value == "auto" {
                     self.aspect_ratio = None;
                     return true;
                 }
                 let ratio = value.split_once('/').map_or_else(
-                    || values::number(value, units),
+                    || Some([values::number(value, units)?, 1.0]),
                     |(a, b)| {
-                        Some(values::number(a.trim(), units)? / values::number(b.trim(), units)?)
+                        Some([
+                            values::number(a.trim(), units)?,
+                            values::number(b.trim(), units)?,
+                        ])
                     },
                 );
                 ratio.map(|r| self.aspect_ratio = Some(r)).is_some()
@@ -1873,8 +1904,15 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
-            _ => return paint::css_value(&self.paint, name, self.color),
+            _ => {
+                return paint::css_value(&self.paint, name, self.color)
+                    .or_else(|| computed::value(self, name));
+            }
         })
+    }
+
+    pub fn ratio(&self) -> Option<f32> {
+        self.aspect_ratio.map(|[width, height]| width / height)
     }
 }
 
