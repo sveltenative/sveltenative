@@ -42,6 +42,7 @@ export type AXRecord = AXState & {
   scroll?: { x: number; y: number; maxX: number; maxY: number };
   /** The element is a surface root: its subtree's rects are relative to the surface's origin, not the page. */
   surface?: true;
+  kind?: (typeof KINDS)[number];
   children: Array<number>;
 };
 
@@ -100,6 +101,25 @@ const FLAGS = [
   "atomic",
 ] as const;
 const SURFACE = 1 << 8;
+export const KINDS = [
+  "none",
+  "text",
+  "button",
+  "link",
+  "heading",
+  "image",
+  "checkbox",
+  "radio",
+  "switch",
+  "textField",
+  "searchField",
+  "adjustable",
+  "progress",
+  "popupButton",
+  "tab",
+  "option",
+  "menuItem",
+] as const;
 const TRISTATE = [undefined, "false", "true", "mixed"] as const;
 const LIVE = ["off", "polite", "assertive"] as const;
 const CURRENT = ["false", "true", "page", "step", "location", "date", "time"];
@@ -173,6 +193,10 @@ function tags(reader: Reader, record: AXRecord): void {
       }
       case 1: {
         record.name = reader.text();
+        break;
+      }
+      case 21: {
+        record.kind = pick(KINDS, reader.u8());
         break;
       }
       case 2: {
@@ -419,4 +443,80 @@ export function* walk(node: AXNode): Generator<AXNode> {
   yield node;
   const children = node.children ?? [];
   for (const child of children) yield* walk(child);
+}
+
+export type ReaderElement = {
+  id: number;
+  kind: string;
+  label: string;
+  value?: string;
+  checked?: "true" | "false" | "mixed";
+  selected?: boolean;
+  disabled?: boolean;
+  frame: [number, number, number, number];
+};
+
+export type ReaderTree = {
+  active: boolean;
+  containers: Array<{ surface: number; elements: Array<ReaderElement> }>;
+};
+
+function presented(
+  node: AXNode,
+  surface: number,
+  out: Map<number, Array<AXNode>>,
+): void {
+  const own = node.surface === true ? node.id : surface;
+  if (node.kind != null && node.kind !== "none") {
+    if (node.kind !== "text" || (node.name ?? "") !== "") {
+      const list = out.get(own) ?? [];
+      list.push(node);
+      out.set(own, list);
+    }
+    return;
+  }
+  const children = node.children ?? [];
+  for (const child of children) presented(child, own, out);
+}
+
+export function readerMismatches(
+  root: AXNode,
+  reader: ReaderTree,
+): Array<string> {
+  const expected = new Map<number, Array<AXNode>>();
+  presented(root, 0, expected);
+  const problems: Array<string> = [];
+  for (const container of reader.containers) {
+    const wanted = expected.get(container.surface) ?? [];
+    const found = new Map(
+      container.elements.map((element) => [element.id, element]),
+    );
+    for (const node of wanted) {
+      const element = found.get(node.id);
+      const what = `${node.kind ?? ""} "${node.name ?? ""}"`;
+      found.delete(node.id);
+      if (element == null) {
+        problems.push(`${what} is missing from the screen reader tree`);
+        continue;
+      }
+      const checked = node.checked ?? node.pressed;
+      for (const [field, want, have] of [
+        ["kind", node.kind, element.kind],
+        ["label", node.name ?? "", element.label],
+        ["checked", checked, element.checked],
+        ["selected", node.selected === true, element.selected === true],
+        ["disabled", node.disabled === true, element.disabled === true],
+      ] as const) {
+        if (want !== have)
+          problems.push(
+            `${what} has ${field} ${JSON.stringify(have)} on the screen reader, not ${JSON.stringify(want)}`,
+          );
+      }
+    }
+    for (const element of found.values())
+      problems.push(
+        `the screen reader shows ${element.kind} "${element.label}", which the core's tree doesn't present`,
+      );
+  }
+  return problems;
 }

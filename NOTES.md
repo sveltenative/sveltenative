@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: screen readers
+
+- The hosts map the core's accessibility tree onto VoiceOver and TalkBack themselves, without AccessKit's platform adapters (accesskit_ios 0.3 and accesskit_android 0.10). Because those adapters expect the app to draw its own text inputs, they can't hand the screen reader our real UITextField and EditText. They would also add accesskit_consumer, objc2, and jni to the core. Prior art we checked: AccessKit's accesskit_ios and accesskit_android adapters, Flutter's semantics bridge on iOS and Android, Compose's AndroidComposeViewAccessibilityDelegateCompat, and React Native's per-view accessibility props.
+- The core sends a platform kind with each node: text, button, link, heading, image, checkbox, radio, switch, text field, search field, adjustable, progress, popup button, tab, option, or menu item. A node with a kind is one element for the screen reader and hides its descendants. Both hosts and `verify` use this rule, so they can't drift apart.
+- On iOS, the root view and each surface container return a flat list of UIAccessibilityElements (keyed by node ID) and the real UITextField for text fields. After the first query builds the list, each render applies `sn_core_a11y_changes`. The host posts `layoutChanged` when focus moves, `screenChanged` when a surface opens, and an announcement when a live region changes. It drops the model when VoiceOver turns off.
+- On Android, the root view and each overlay pane return an AccessibilityNodeProvider whose virtual view IDs are node IDs. The real EditText joins the tree as a child view with a hint that carries the accessible name. Everything else is flat, while lists, list items, and scroll containers become group nodes with collection info and scroll actions. Hover events drive touch exploration. Because the provider exists only while an accessibility service is on, nothing runs when TalkBack is off.
+- Reading order follows the document, as in Chrome and Safari. Tab and Shift-Tab follow the core's focus order on both platforms (key commands on iOS and the root's key dispatch on Android). Before focus moves, each press fires a `keydown` that the page can cancel. Focus that the keyboard moves matches `:focus-visible`.
+- The `reader` driver op returns what the platform presents, which it reads back from the UIAccessibilityElements or AccessibilityNodeInfos. `verify` compares that with the core's tree for kind, name, checked, selected, and disabled.
+- Measured on feed: with the reader on, a refresh takes about 0.2 ms after a like on both platforms. During a 2 s scroll sweep, Android refreshes about 110 times, and those refreshes take 5 to 16 ms in total with no frames dropped. With the reader off, neither host refreshes at all.
+
 ### 2026-12-09: Intl on Hermes
 
 - On the iOS simulator, Hermes V1 has `Intl.getCanonicalLocales`, `NumberFormat`, `DateTimeFormat`, and `Collator`. It has no `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, `DurationFormat`, or `supportedValuesOf`. Its `NumberFormat` ignores `notation` and `signDisplay`, formats `unit: "kilometer"` in miles, and has no `formatToParts` (its `DateTimeFormat` has no `formatRange`). Libraries hit these at startup: paraglide's runtime and chart utilities construct `Intl.Locale`, date libraries call `formatToParts`, and validation and schema libraries reach for `Segmenter` and `supportedValuesOf`.
@@ -97,6 +107,11 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
+- Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
+- iOS presents lists flat, without list containers.
+- On Android, the first Tab after touch input only leaves touch mode, as in other Android apps.
+- At the largest text size, an open dialog lays out wider than the screen on both platforms (48 to 464 of 411 on Android).
 - iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
 - Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
@@ -169,7 +184,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
-- Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.

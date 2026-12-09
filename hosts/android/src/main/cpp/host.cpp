@@ -46,6 +46,16 @@ enum Flag : int32_t {
   STACKING = 1 << 10,
 };
 
+class Copied : public jsi::MutableBuffer {
+ public:
+  Copied(const uint8_t* data, size_t length) : bytes_(data, data + length) {}
+  size_t size() const override { return bytes_.size(); }
+  uint8_t* data() override { return bytes_.data(); }
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
 class Random : public jsi::MutableBuffer {
  public:
   explicit Random(size_t length) : bytes_(length) {
@@ -172,7 +182,6 @@ struct Area {
 
 struct Node {
   SnNode data{};
-  std::string tag;
   std::string text;
   std::string family;
   std::string features;
@@ -344,6 +353,7 @@ struct Host {
   jmethodID fontFaces;
   jmethodID loadFont;
   jmethodID overlay;
+  jmethodID reader;
   uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
@@ -472,7 +482,6 @@ struct Host {
     node.data = source;
     node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
         node.data.placeholder_font.family = node.data.placeholder_font.features = SnStr{nullptr, 0};
-    node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
     node.features = copy(source.font.features);
@@ -786,7 +795,6 @@ struct Host {
       out[71] = bits(node.placeholder_font.letter_spacing);
       out[72] = node.border_style[0] | node.border_style[1] << 8 | node.border_style[2] << 16 | node.border_style[3] << 24;
       put(i * SLOTS, item.text);
-      put(i * SLOTS + 2, item.tag);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
       if (node.control != 0) put(i * SLOTS + 5, item.placeholderFamily);
@@ -1111,6 +1119,32 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "a11y", function("a11y", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      SnBytes bytes = sn_core_a11y_tree(core);
+      return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Copied>(bytes.ptr, bytes.len)));
+    }));
+    bridge.setProperty(rt, "a11yRoles", function("a11yRoles", 0, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      jsi::Array out(rt, 256);
+      for (int code = 0; code < 256; ++code) {
+        SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
+        out.setValueAtIndex(rt, code, jsi::String::createFromUtf8(rt, name.ptr, name.len));
+      }
+      return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "focusOrder", function("focusOrder", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      SnIds ids = sn_core_a11y_focus_order(core);
+      jsi::Array out(rt, ids.len);
+      for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
+      return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "reader", function("reader", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, reader));
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "native", function("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 4) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
       JNIEnv* e = env();
@@ -1387,6 +1421,25 @@ struct Host {
     return out;
   }
 
+  bool action(uint32_t id, const std::string& name, const std::u16string& value) {
+    bool result = false;
+    enter([&] {
+      jsi::Value out = callBridge("action", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, name),
+                                  jsi::String::createFromUtf16(*runtime, value.data(), value.size()));
+      result = out.isBool() && out.getBool();
+    });
+    return result;
+  }
+
+  bool tab(bool backward) {
+    bool result = false;
+    enter([&] {
+      jsi::Value out = callBridge("tab", backward);
+      result = out.isBool() && out.getBool();
+    });
+    return result;
+  }
+
   bool key(uint32_t id, const std::string& name) {
     bool result = true;
     enter([&] {
@@ -1555,6 +1608,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->overlay = env->GetMethodID(type, "overlay",
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+  host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
@@ -1624,6 +1678,32 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeKey(JNIEnv* en
   std::string name = chars;
   env->ReleaseStringUTFChars(key, chars);
   return from(handle)->key(static_cast<uint32_t>(id), name);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle,
+                                                                       jboolean full) {
+  SnCore* core = from(handle)->core;
+  SnBytes bytes = full ? sn_core_a11y_tree(core) : sn_core_a11y_changes(core);
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes.len));
+  if (bytes.len > 0) env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes.len), reinterpret_cast<const jbyte*>(bytes.ptr));
+  return out;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
+  SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
+  return javaString(env, name.ptr, name.len);
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                         jstring name, jstring value) {
+  const char* chars = env->GetStringUTFChars(name, nullptr);
+  std::string action = chars;
+  env->ReleaseStringUTFChars(name, chars);
+  return from(handle)->action(static_cast<uint32_t>(id), action, nativeString(env, value));
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeTab(JNIEnv*, jobject, jlong handle, jboolean backward) {
+  return from(handle)->tab(backward);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {

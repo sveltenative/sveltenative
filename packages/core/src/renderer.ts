@@ -2379,6 +2379,7 @@ function detailsOf(summary: SNElement): SNElement | null {
 
 type FireInit = EventInit & {
   key?: string;
+  shiftKey?: boolean;
   keyCode?: number;
   data?: string | null;
   inputType?: string;
@@ -2457,7 +2458,11 @@ function commitChange(element: SNElement): void {
   fire(element, "change", { bubbles: true });
 }
 
-function focusElement(next: SNElement | null, isFromHost: boolean): void {
+function focusElement(
+  next: SNElement | null,
+  isFromHost: boolean,
+  isKeyboard = false,
+): void {
   if (next != null && !isFocusable(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
@@ -2477,7 +2482,7 @@ function focusElement(next: SNElement | null, isFromHost: boolean): void {
   bridge.emit(
     OP.setState,
     next.nodeId,
-    FOCUS | (next.isTextControl ? FOCUS_VISIBLE : 0),
+    FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
   fire(next, "focus", { relatedTarget: previous });
@@ -3010,7 +3015,46 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       element.scrollIntoView();
       return true;
     },
+    escape: (element) => {
+      const target = focus.element ?? element;
+      const init = { bubbles: true, cancelable: true, key: "Escape" };
+      const down = fire(target, "keydown", init);
+      fire(target, "keyup", init);
+      return down.defaultPrevented;
+    },
   };
+
+export function didTabFocus(isBackward: boolean): boolean {
+  const target = focus.element ?? body;
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey: isBackward,
+  };
+  const down = fire(target, "keydown", init);
+  fire(target, "keyup", init);
+  if (down.defaultPrevented) return true;
+  const order: Array<SNElement> = [];
+  const ids = nativeHost()?.focusOrder?.() ?? [];
+  for (const id of ids) {
+    const element = bridge.element(id);
+    if (element != null) order.push(element);
+  }
+  if (order.length === 0) return false;
+  const index = focus.element == null ? -1 : order.indexOf(focus.element);
+  const step = isBackward ? -1 : 1;
+  const next =
+    index === -1
+      ? order.at(isBackward ? -1 : 0)
+      : order.at((index + step) % order.length);
+  if (next == null) return false;
+  focusElement(next, false, true);
+  const rect = next.getBoundingClientRect();
+  const height = nativeHost()?.viewport?.()[1] ?? 0;
+  if (rect.top < 0 || rect.bottom > height) next.scrollIntoView();
+  return true;
+}
 
 export function didPerformAction(
   id: number,
