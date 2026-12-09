@@ -20,11 +20,13 @@ type NativeCore = {
   press: (id: number | null) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  a11yTree: () => Uint8Array<ArrayBuffer>;
+  a11yFocusOrder: () => Array<number>;
 };
 
 const native = createRequire(import.meta.url)(
   "../../../../crates/node/sveltenative.node",
-) as { Core: new () => NativeCore };
+) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
 
 function quiet(): void {}
 
@@ -214,6 +216,15 @@ export class HeadlessHost {
       },
       rect: (id) => core.rect(id),
       layout: () => core.layout(),
+      a11y: () => {
+        const bytes = core.a11yTree();
+        return bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        );
+      },
+      a11yRoles: () => native.a11yRoles(),
+      focusOrder: () => core.a11yFocusOrder(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
       mediaMatches: (query) => core.mediaMatches(query),

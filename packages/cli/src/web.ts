@@ -1,3 +1,4 @@
+import type { AXNode } from "@sveltenative/core/a11y";
 import type { Log, Message, Op } from "@sveltenative/core/dev";
 import type { Browser, CDPSession, Page } from "playwright-core";
 import { HUB_PATH } from "@sveltenative/core/dev";
@@ -192,6 +193,74 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
 
 type Started = { page: Page; cdp: CDPSession };
 
+type ChromiumValue = { value?: unknown };
+type ChromiumNode = {
+  nodeId: string;
+  ignored: boolean;
+  role?: ChromiumValue;
+  name?: ChromiumValue;
+  description?: ChromiumValue;
+  value?: ChromiumValue;
+  properties?: Array<{ name: string; value: ChromiumValue }>;
+  childIds?: Array<string>;
+  backendDOMNodeId?: number;
+};
+
+function text(value: ChromiumValue | undefined): string {
+  return typeof value?.value === "string" ? value.value : "";
+}
+
+function axNode(node: ChromiumNode, children: Array<AXNode>): AXNode {
+  const out: AXNode = {
+    id: node.backendDOMNodeId ?? 0,
+    role: text(node.role),
+    name: text(node.name),
+  };
+  const description = text(node.description);
+  const value = text(node.value);
+  if (description !== "") out.description = description;
+  if (value !== "") out.value = value;
+  const properties = node.properties ?? [];
+  for (const property of properties) {
+    if (property.value.value !== true) continue;
+    if (property.name === "focusable") out.focusable = true;
+    else if (property.name === "disabled") out.disabled = true;
+  }
+  if (children.length > 0) out.children = children;
+  return out;
+}
+
+function axChildren(
+  nodes: Map<string, ChromiumNode>,
+  ids: Array<string>,
+  depth: number,
+): Array<AXNode> {
+  const out: Array<AXNode> = [];
+  if (depth > 512) return out;
+  for (const id of ids) {
+    const node = nodes.get(id);
+    if (node == null || text(node.role) === "InlineTextBox") continue;
+    const children = axChildren(nodes, node.childIds ?? [], depth + 1);
+    if (node.ignored) out.push(...children);
+    else out.push(axNode(node, children));
+  }
+  return out;
+}
+
+async function accessibilityTree(cdp: CDPSession): Promise<AXNode | null> {
+  const { nodes } = (await cdp.send("Accessibility.getFullAXTree")) as {
+    nodes: Array<ChromiumNode>;
+  };
+  const first = nodes[0];
+  if (first == null) return null;
+  const [root] = axChildren(
+    new Map(nodes.map((node) => [node.nodeId, node])),
+    [first.nodeId],
+    0,
+  );
+  return root ?? null;
+}
+
 export class WebDevice {
   private readonly url: string;
   private readonly logs: Array<Log> = [];
@@ -229,6 +298,9 @@ export class WebDevice {
           ...(properties.length > 0 ? properties : STYLES),
         ];
         return page.evaluate(inPage, [op, values] as const);
+      }
+      case "a11y": {
+        return accessibilityTree(cdp);
       }
       case "screenshot": {
         const png = await page.screenshot();
