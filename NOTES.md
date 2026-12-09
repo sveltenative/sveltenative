@@ -75,7 +75,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- No host draws `outline` yet, so a styled field gets no focus ring.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -87,7 +86,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
-- No host draws box shadows, background images, filters, or transforms yet.
 - Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
 - 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
 - A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
@@ -95,7 +93,18 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Container query units used only in `style` attributes do not mark the container dependency.
 - A gradient's interpolation hint becomes a single midpoint stop.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
-- The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
+- The iOS host draws CSS radii with circular corner curves.
+- The iOS host does not draw the `blur()` filter.
+- The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.
+- No host draws `url()` images in `background-image`.
+- No host draws `background-clip: text`.
+- On Android 9 through 11, the host skips `blur()` and `drop-shadow()`. It draws the color filters through a hardware layer, which clips overflowing shadows and outlines.
+- `groove`, `ridge`, `inset`, and `outset` outlines draw as `solid`.
+- Every `font-display` value behaves as `swap`.
+- `background-repeat: space` and `round` behave as `repeat`.
+- On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
+- On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
+- On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
