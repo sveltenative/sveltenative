@@ -4,30 +4,17 @@ title: Overview
 
 Svelte Native compiles Svelte components, written with HTML elements, CSS, and TypeScript...
 
-```svelte
-<!--- file: App.svelte --->
-<script lang="ts">
-  let count = $state(0);
-</script>
+```svelte src=./examples/Counter.svelte run twoslash
 
-<button onclick={() => count++}>
-  clicks: {count}
-</button>
-
-<style>
-  button {
-    padding: 12px 20px;
-    border-radius: 12px;
-    font-size: 24px;
-  }
-</style>
 ```
 
 ...into native iOS and Android apps, and into a web app, from one codebase.
 
 On iOS and Android, that `<button>` is a UIKit view or an Android view, which the core lays out by the same rules Chromium uses, with the text drawn by the platform's own engine. On the web, it's an ordinary `<button>`.
 
-> [!NOTE] Svelte Native is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
+:::note
+Svelte Native is in early development and not ready for use. It runs on iOS 26 and later, and on Android 9 (API level 28) and later.
+:::
 
 ## What to expect
 

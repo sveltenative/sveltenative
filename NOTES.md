@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: documentation on mdsvex
+
+- The site at sveltenative.dev compiles every page under `documentation/docs` with mdsvex 1.x, so each page is a Svelte component. Before Vite runs, the site copies this folder into its source tree, either at a pinned commit or from a local checkout through `DOCS_SOURCE`. A page with only a title is left out until it has a body.
+- Pages keep the conventions of the Svelte docs: numbered folders and files, a `title` in the frontmatter, links by slug (`[CSS properties](css-properties)`), and `/// file:` or `<!--- file: --->` as the first line of a code block for its file name. Notes are mdsvex callouts (`:::note`), since mdsvex doesn't read GitHub's `> [!NOTE]`.
+- A live example is a component in an `examples` folder next to the page, shown with a fence such as ` ```svelte src=./examples/Counter.svelte run `. The site renders the component above its code, both on the server and in the browser.
+- `scripts/docs.ts` writes the generated reference tables into the pages themselves, between `<!-- generated: name -->` and `<!-- end generated -->`, in place of `@include` and the `.generated` folder. Each page then reads whole, both on GitHub and in the site's link checker and table of contents.
+- The site build fails if a link points to a missing page or heading, or if two pages share the same slug.
+- Prior art checked: svelte.dev's docs pipeline (its markdown renderer, `@include`, file headers, notes, and llms.txt) and the mdsvex 1.x docs on templates, components, highlighting, code that runs, links, and its first-party plugins.
+
 ### 2026-12-09: screen readers
 
 - The hosts map the core's accessibility tree onto VoiceOver and TalkBack themselves, without AccessKit's platform adapters (accesskit_ios 0.3 and accesskit_android 0.10). Because those adapters expect the app to draw its own text inputs, they can't hand the screen reader our real UITextField and EditText. They would also add accesskit_consumer, objc2, and jni to the core. Prior art we checked: AccessKit's accesskit_ios and accesskit_android adapters, Flutter's semantics bridge on iOS and Android, Compose's AndroidComposeViewAccessibilityDelegateCompat, and React Native's per-view accessibility props.
