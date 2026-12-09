@@ -19,12 +19,14 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.view.Choreographer
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import androidx.activity.OnBackPressedCallback
@@ -56,6 +58,8 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val overlays = Overlays(this)
+  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
+  private var refreshPosted = false
   internal val network = Network(http) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
@@ -234,7 +238,8 @@ class SvelteNativeView @JvmOverloads constructor(
     val interval = 1000.0 / (display?.refreshRate ?: 60f)
     probe = FrameProbe(box, dy, density, duration, interval) { result ->
       probe = null
-      completion(result)
+      val stats = accessibility.stats.entries.joinToString(",") { (key, value) -> "\"$key\":$value" }
+      completion(result.dropLast(1) + "," + stats + "}")
     }
   }
 
@@ -326,7 +331,31 @@ class SvelteNativeView @JvmOverloads constructor(
         post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
       }
     }
+    if (accessibility.isActive && !refreshPosted) {
+      refreshPosted = true
+      post {
+        refreshPosted = false
+        accessibility.refresh()
+      }
+    }
   }
+
+  override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
+
+  private val tabListener = OnUnhandledKeyEventListener { _, event -> tab(event) }
+
+  private fun tab(event: KeyEvent): Boolean {
+    if (event.keyCode != KeyEvent.KEYCODE_TAB || event.isCtrlPressed || event.isAltPressed) return false
+    if (event.action == KeyEvent.ACTION_DOWN) host.tab(event.isShiftPressed)
+    return true
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean = tab(event) || super.dispatchKeyEvent(event)
+
+  internal fun reader(): String = accessibility.readerJSON()
 
   private fun place(frame: IntArray, count: Int, strings: Array<String?>) {
     for (record in 0 until count) {
@@ -355,7 +384,6 @@ class SvelteNativeView @JvmOverloads constructor(
         at,
         text,
         strings[record * NodeView.SLOTS + 1],
-        strings[record * NodeView.SLOTS + 2],
         image,
         strings[record * NodeView.SLOTS + 4],
         strings[record * NodeView.SLOTS + 5],
@@ -371,10 +399,6 @@ class SvelteNativeView @JvmOverloads constructor(
     }
     for (container in unordered) container.reorder()
     unordered.clear()
-    for (view in touched) {
-      updateAccessibility(view)
-      generateSequence(views[view.parentId]) { views[it.parentId] }.firstOrNull { it.isButton }?.let(::updateAccessibility)
-    }
     touched.clear()
     placeViewport()
     updateBars()
@@ -433,20 +457,6 @@ class SvelteNativeView @JvmOverloads constructor(
     val controller = WindowCompat.getInsetsController(window, this)
     if (controller.isAppearanceLightStatusBars != isLight) controller.isAppearanceLightStatusBars = isLight
     if (controller.isAppearanceLightNavigationBars != isLight) controller.isAppearanceLightNavigationBars = isLight
-  }
-
-  private fun updateAccessibility(view: NodeView) {
-    val inButton = generateSequence(views[view.parentId]) { views[it.parentId] }.any { it.isButton }
-    val label =
-      when {
-        view.isButton -> view.label()
-        view.text != null && !inButton -> view.text
-        else -> null
-      }
-    if (view.contentDescription?.toString() != label) view.contentDescription = label
-    val importance =
-      if (label != null || view.isToggle) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
-    if (view.importantForAccessibility != importance) view.importantForAccessibility = importance
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -596,6 +606,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   private fun scrolled(box: ScrollBox) {
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     pendingScrolls.add(box)
@@ -656,6 +667,8 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    accessibility.attach()
+    addOnUnhandledKeyEventListener(tabListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
       false,
@@ -688,6 +701,8 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    accessibility.detach()
+    removeOnUnhandledKeyEventListener(tabListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
     backDispatcher = null

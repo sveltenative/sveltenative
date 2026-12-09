@@ -345,7 +345,7 @@
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Pickers</h2>
     <Select.Root type="single" bind:value={city}>
-      <Select.Trigger class="select-trigger">
+      <Select.Trigger class="select-trigger" aria-label="City">
         <Select.Value placeholder="Pick a city" />
       </Select.Trigger>
       <Select.Content>

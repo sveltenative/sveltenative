@@ -13,6 +13,11 @@ export const OPERATIONS = {
     args: "",
     summary: "Prints the accessibility tree that the core computes.",
   },
+  reader: {
+    args: "",
+    summary:
+      "Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects.",
+  },
   layout: {
     args: "<selector>",
     summary:

@@ -40,6 +40,8 @@ export type Host = Backend & {
   a11y?: () => ArrayBuffer;
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
+  tab?: (isBackward: boolean) => boolean;
+  reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
   loaded?: (id: number, width: number, height: number) => void;
   failed?: (id: number) => void;
@@ -47,6 +49,7 @@ export type Host = Backend & {
   viewport?: () => Array<number>;
   resized?: () => void;
   rect?: (id: number) => Array<number> | null;
+  scrollSize?: (id: number) => Array<number> | null;
   hitTest?: (x: number, y: number) => number | null;
   request?: (
     id: number,

@@ -13,6 +13,7 @@ import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
   rect: (id: number) => Array<number> | null;
+  scrollSize: (id: number) => Array<number> | null;
   setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
   computed: (id: number, property: string) => string | null;
   query: (scope: number, selector: string) => Array<number> | null;
@@ -292,6 +293,7 @@ export class HeadlessHost {
         requests.get(id)?.abort();
       },
       rect: (id) => core.rect(id),
+      scrollSize: (id) => core.scrollSize(id),
       hitTest: (x, y) => core.hitTest(x, y),
       layout: () => core.layout(),
       a11y: () => {

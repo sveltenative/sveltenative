@@ -18,6 +18,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -84,6 +85,11 @@ internal class Pane(context: Context, private val surface: Int, private val root
   @SuppressLint("ClickableViewAccessibility")
   override fun dispatchTouchEvent(event: MotionEvent): Boolean = root.track(this, event, surface) { super.dispatchTouchEvent(it) }
 
+  override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = root.accessibility.provider(surface, this)
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    root.accessibility.hover(surface, this, event) || super.dispatchHoverEvent(event)
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(root.focusListener)
@@ -108,6 +114,9 @@ internal class Overlays(private val root: SvelteNativeView) {
   val isEmpty get() = overlays.isEmpty()
 
   fun pane(surface: Int): Pane? = panes[surface]
+
+  fun dismiss(surface: Int): Boolean =
+    overlays.values.firstOrNull { (it as? Surfaced)?.surface == surface }?.userDismiss("escape") ?: false
 
   fun call(handle: Int, name: String, method: String, json: String): String {
     if (method == "has") return (name in KINDS).toString()

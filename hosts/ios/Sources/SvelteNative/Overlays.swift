@@ -64,6 +64,20 @@ final class SurfaceView: UIView {
     guard self.point(inside: point, with: event) else { return nil }
     return owner.hitView(at: point, surface: surface) ?? self
   }
+
+  override var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override var accessibilityElements: Array<Any>? {
+    get { owner.accessibility.list(surface) }
+    set {}
+  }
+
+  override func accessibilityPerformEscape() -> Bool {
+    owner.escape(surface)
+  }
 }
 
 @MainActor
@@ -738,6 +752,16 @@ final class Overlays {
 
   func follow() {
     for overlay in overlays.values { (overlay as? Presented)?.follow() }
+  }
+
+  func escape(_ surface: UInt32) -> Bool {
+    for overlay in overlays.values {
+      guard let presented = overlay as? Presented, presented.surface == surface else { continue }
+      guard presented.request("escape") else { return false }
+      presented.dismiss()
+      return true
+    }
+    return false
   }
 
   func container(_ surface: UInt32) -> UIView? {

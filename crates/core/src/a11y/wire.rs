@@ -36,8 +36,63 @@ pub const TAG_ORIENTATION: u8 = 17;
 pub const TAG_CONTROLS: u8 = 18;
 pub const TAG_TRANSFORM: u8 = 19;
 pub const TAG_SCROLL: u8 = 20;
+pub const TAG_KIND: u8 = 21;
+
+pub const KIND_TEXT: u8 = 1;
+pub const KIND_BUTTON: u8 = 2;
+pub const KIND_LINK: u8 = 3;
+pub const KIND_HEADING: u8 = 4;
+pub const KIND_IMAGE: u8 = 5;
+pub const KIND_CHECKBOX: u8 = 6;
+pub const KIND_RADIO: u8 = 7;
+pub const KIND_SWITCH: u8 = 8;
+pub const KIND_TEXT_FIELD: u8 = 9;
+pub const KIND_SEARCH_FIELD: u8 = 10;
+pub const KIND_ADJUSTABLE: u8 = 11;
+pub const KIND_PROGRESS: u8 = 12;
+pub const KIND_POPUP_BUTTON: u8 = 13;
+pub const KIND_TAB: u8 = 14;
+pub const KIND_OPTION: u8 = 15;
+pub const KIND_MENU_ITEM: u8 = 16;
 
 pub const ROLE_COUNT: u8 = Role::Terminal as u8 + 1;
+
+pub fn platform_kind(node: &Node) -> Option<u8> {
+    let kind = match node.role() {
+        Role::Label if node.children().is_empty() => KIND_TEXT,
+        Role::Button | Role::DefaultButton | Role::DisclosureTriangle | Role::ColorWell => {
+            KIND_BUTTON
+        }
+        Role::Link => KIND_LINK,
+        Role::Heading => KIND_HEADING,
+        Role::Image | Role::Canvas => KIND_IMAGE,
+        Role::CheckBox | Role::MenuItemCheckBox => KIND_CHECKBOX,
+        Role::RadioButton | Role::MenuItemRadio => KIND_RADIO,
+        Role::Switch => KIND_SWITCH,
+        Role::TextInput
+        | Role::EmailInput
+        | Role::PasswordInput
+        | Role::PhoneNumberInput
+        | Role::UrlInput
+        | Role::MultilineTextInput
+        | Role::NumberInput
+        | Role::EditableComboBox
+        | Role::DateInput
+        | Role::DateTimeInput
+        | Role::WeekInput
+        | Role::MonthInput
+        | Role::TimeInput => KIND_TEXT_FIELD,
+        Role::SearchInput => KIND_SEARCH_FIELD,
+        Role::Slider | Role::SpinButton => KIND_ADJUSTABLE,
+        Role::ProgressIndicator | Role::Meter => KIND_PROGRESS,
+        Role::ComboBox => KIND_POPUP_BUTTON,
+        Role::Tab => KIND_TAB,
+        Role::ListBoxOption | Role::MenuListOption | Role::TreeItem => KIND_OPTION,
+        Role::MenuItem => KIND_MENU_ITEM,
+        _ => return None,
+    };
+    Some(kind)
+}
 
 pub fn role_name(code: u8) -> &'static str {
     Role::n(code).map_or("Unknown", |role| super::role::name(role, false))
@@ -256,6 +311,7 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool) {
             out.f32(value as f32);
         }
     }
+    out.code(TAG_KIND, platform_kind(node));
     out.u8(TAG_END);
 }
 

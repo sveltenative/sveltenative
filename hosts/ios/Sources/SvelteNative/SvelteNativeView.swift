@@ -30,6 +30,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let transport = Transport()
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
+  private(set) lazy var accessibility = Accessibility(
+    core: { [unowned self] in core }, engine: { [unowned self] in engine },
+    control: { [unowned self] in renderer.view($0)?.control },
+    container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var engine: SNEngine?
@@ -154,6 +158,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     engine = makeEngine()
     renderer.reset()
+    accessibility.reset()
     fontGeneration = 0
     textEngine.show([])
     reported = [:]
@@ -285,6 +290,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       programmatic { _ = control.becomeFirstResponder() }
     }
     if overlays.didRender() { render() }
+    accessibility.refresh()
   }
 
   func scheduleRender() {
@@ -511,6 +517,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let offset = scroller.contentOffset
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
+    accessibility.scrolled()
     overlays.follow()
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
@@ -565,7 +572,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineStats() -> Dictionary<String, NSNumber> {
-    renderer.stats
+    renderer.stats.merging(accessibility.stats) { first, _ in first }
   }
 
   public func engineSweep(
@@ -579,8 +586,46 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sweep = FrameProbe(scroller: scroller, dy: dy, duration: duration / 1000) { [weak self] result in
       guard let self else { return }
       sweep = nil
-      completion(result.merging(renderer.stats) { first, _ in first })
+      completion(result.merging(engineStats()) { first, _ in first })
     }
+  }
+
+  func escape(_ surface: UInt32) -> Bool {
+    overlays.escape(surface)
+  }
+
+  public func engineReader() -> String {
+    accessibility.readerJSON()
+  }
+
+  override public var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override public var accessibilityElements: Array<Any>? {
+    get { accessibility.list(noNode) }
+    set {}
+  }
+
+  override public var canBecomeFirstResponder: Bool { true }
+
+  override public var keyCommands: Array<UIKeyCommand>? {
+    [UIKeyModifierFlags(), .shift].map { flags in
+      let command = UIKeyCommand(input: "\t", modifierFlags: flags, action: #selector(tabKey(_:)))
+      command.wantsPriorityOverSystemBehavior = true
+      return command
+    }
+  }
+
+  override public func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil, focusedControl == nil { _ = becomeFirstResponder() }
+  }
+
+  @objc private func tabKey(_ command: UIKeyCommand) {
+    _ = engine?.tab(command.modifierFlags.contains(.shift))
+    if focusedControl == nil, !isFirstResponder { _ = becomeFirstResponder() }
   }
 
   public func engineScreenshot() -> String {
@@ -677,6 +722,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     if pendingFocus == target { pendingFocus = nil }
     guard let control = renderer.view(target)?.control, control.isFirstResponder else { return }
     programmatic { _ = control.resignFirstResponder() }
+    if window != nil { _ = becomeFirstResponder() }
   }
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {

@@ -16,7 +16,7 @@ installWindow();
 Object.assign(globalThis, { FormData });
 
 const browser = await chromium.launch();
-const page = await browser.newPage();
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
     body: "<!doctype html><html><head></head><body></body></html>",

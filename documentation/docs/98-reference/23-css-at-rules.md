@@ -6,4 +6,28 @@ On a device, media queries respond to the device itself: `width` and `height` tr
 
 The core skips any at-rule it doesn't apply, along with everything inside it, so those rules take effect only in the web build.
 
-@include .generated/css-at-rules.md
+<!-- generated: css-at-rules -->
+
+## At-rules
+
+The core applies these at-rules:
+
+`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@keyframes`, `@-webkit-keyframes`
+
+The core skips these at-rules and every rule inside them:
+
+`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@namespace`, `@page`, `@position-try`, `@scope`, `@starting-style`, `@view-transition`
+
+## Media queries
+
+Media queries support these media types and features:
+
+`all`, `screen`, `hover`, `any-hover`, `color`, `pointer`, `any-pointer`, `min-width`, `max-width`, `min-height`, `max-height`, `width`, `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`
+
+## Container queries
+
+Container queries support these size features:
+
+`width`, `inline-size`, `height`, `block-size`, `aspect-ratio`, `orientation`
+
+<!-- end generated -->

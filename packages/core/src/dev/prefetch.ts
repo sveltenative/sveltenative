@@ -1,7 +1,16 @@
 import type { HotPayload } from "vite";
 
 type Invoke = { id: string; name?: string; data?: unknown };
-type Answer = { result?: { code?: unknown } } | undefined;
+type Answer =
+  | {
+      result?: {
+        code?: unknown;
+        cache?: true;
+        url?: unknown;
+        invalidate?: boolean;
+      };
+    }
+  | undefined;
 
 const IMPORT = /__vite_ssr_import__\("([^"]+)"/g;
 const PREFIX = "sn-prefetch-";
@@ -29,6 +38,8 @@ export class Prefetcher {
   private readonly queue: Array<{ url: string; importer: string }> = [];
   private readonly seen = new Set<string>();
   private readonly stale = new Set<string>();
+  private readonly verified = new Set<string>();
+  private readonly aliases = new Map<string, Answer>();
   private nextId = 0;
   private readonly post: (payload: HotPayload) => void;
   private readonly deliver: (payload: HotPayload) => void;
@@ -47,7 +58,15 @@ export class Prefetcher {
     this.limit = limit;
   }
 
+  private verify(url: string, answer: Answer): void {
+    this.verified.add(url);
+    const result = answer?.result;
+    if (typeof result?.url === "string" && result.url !== url)
+      this.aliases.set(url, { result: { ...result, invalidate: false } });
+  }
+
   private answer(id: string, url: string, answer: Answer): void {
+    this.verify(url, answer);
     queueMicrotask(() =>
       this.deliver({
         type: "custom",
@@ -91,6 +110,8 @@ export class Prefetcher {
     this.answers.clear();
     this.queue.length = 0;
     this.seen.clear();
+    this.verified.clear();
+    this.aliases.clear();
   }
 
   send(payload: HotPayload): void {
@@ -103,6 +124,14 @@ export class Prefetcher {
     const [url, , options] = args;
     const id = invoke.id.slice("send:".length);
     this.seen.add(url);
+    const local =
+      options.cached === true
+        ? { result: { cache: true as const } }
+        : this.aliases.get(url);
+    if (local != null && this.verified.has(url)) {
+      this.answer(id, url, local);
+      return;
+    }
     if (options.cached !== true && this.answers.has(url)) {
       this.answer(id, url, this.answers.get(url));
       this.answers.delete(url);
@@ -130,6 +159,7 @@ export class Prefetcher {
     const requested = this.requested.get(id);
     if (requested != null) {
       this.requested.delete(id);
+      this.verify(requested, answer);
       this.scan(requested, answer);
       return false;
     }

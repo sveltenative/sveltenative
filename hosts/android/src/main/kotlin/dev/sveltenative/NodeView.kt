@@ -12,10 +12,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
-import android.os.Bundle
 import android.text.TextPaint
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import coil3.request.Disposable
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -121,8 +119,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private val scrollRect = Rect()
   private val fieldRect = Rect()
 
-  private var tag: String? = null
-  val isButton get() = tag == "button"
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
@@ -150,7 +146,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     svgKey = 0L
     svg = null
     text = null
-    tag = null
     absoluteX = Float.NaN
     absoluteY = Float.NaN
     field?.let { if (it.isFocused) it.clearFocus() }
@@ -165,7 +160,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     at: Int,
     text: String?,
     family: String?,
-    tag: String?,
     image: String?,
     features: String?,
     placeholderFamily: String?,
@@ -238,7 +232,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     this.text = text
     this.family = family ?: ""
     this.features = features ?: ""
-    this.tag = tag
     this.image = image
     configureField()
     place(parent)
@@ -391,7 +384,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       attribute("value"),
       attribute("placeholder"),
     )
-    input.contentDescription = attribute("aria-label")
   }
 
   private fun placeField() {
@@ -786,42 +778,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       }
     }
     stroke.pathEffect = null
-  }
-
-  override fun getAccessibilityClassName(): CharSequence =
-    when {
-      control == CHECKBOX -> "android.widget.CheckBox"
-      control == RADIO -> "android.widget.RadioButton"
-      isButton -> "android.widget.Button"
-      text != null -> "android.widget.TextView"
-      else -> "android.view.ViewGroup"
-    }
-
-  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-    super.onInitializeAccessibilityNodeInfo(info)
-    if (!isButton && !isToggle) return
-    if (isToggle) {
-      info.isCheckable = true
-      info.isChecked = flags and CHECKED != 0
-    }
-    info.isClickable = !isDisabled
-    info.isEnabled = !isDisabled
-    if (!isDisabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
-  }
-
-  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-    if ((isButton || isToggle) && action == AccessibilityNodeInfo.ACTION_CLICK) return root.click(nodeId)
-    return super.performAccessibilityAction(action, arguments)
-  }
-
-  fun label(): String {
-    val out = StringBuilder()
-    fun collect(view: NodeView) {
-      view.text?.let(out::append)
-      for (child in view.container.nodes()) collect(child)
-    }
-    collect(this)
-    return out.toString().trim()
   }
 
   companion object {
