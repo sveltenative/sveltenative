@@ -27,7 +27,8 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 48;
+constexpr int STRIDE = 52;
+constexpr int SLOTS = 5;
 constexpr uint32_t NONE = UINT32_MAX;
 
 enum Flag : int32_t {
@@ -35,7 +36,7 @@ enum Flag : int32_t {
   CLIPS = 1 << 1,
   ITALIC = 1 << 2,
   DISABLED = 1 << 3,
-  WRAPS = 1 << 4,
+  RTL = 1 << 4,
   CHECKED = 1 << 5,
   FOCUSED = 1 << 6,
   READONLY = 1 << 7,
@@ -172,6 +173,7 @@ struct Node {
   std::string tag;
   std::string text;
   std::string family;
+  std::string features;
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
@@ -335,10 +337,12 @@ struct Host {
       if (!node.image.empty()) images.push_back(source.id);
     }
     node.data = source;
-    node.data.tag = node.data.text = node.data.font.family = node.data.image = SnStr{nullptr, 0};
+    node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
+        SnStr{nullptr, 0};
     node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
+    node.features = copy(source.font.features);
     node.changed = true;
     if (source.focused) {
       focusedId = source.id;
@@ -493,7 +497,7 @@ struct Host {
     size_t count = emitted.size();
     frame.assign(count * STRIDE, 0);
     jclass stringClass = e->FindClass("java/lang/String");
-    jobjectArray strings = e->NewObjectArray(static_cast<jsize>(count * 4), stringClass, nullptr);
+    jobjectArray strings = e->NewObjectArray(static_cast<jsize>(count * SLOTS), stringClass, nullptr);
     std::string lastFamily;
     jstring family = nullptr;
     auto put = [&](size_t slot, const std::string& value) {
@@ -507,7 +511,7 @@ struct Host {
       const SnNode& node = item.data;
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
-                      (node.disabled ? DISABLED : 0) | (node.font.wraps ? WRAPS : 0) | (node.checked ? CHECKED : 0) |
+                      (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
                       (node.focused ? FOCUSED : 0) | (node.readonly ? READONLY : 0) |
                       (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0);
       out[0] = static_cast<int32_t>(node.id);
@@ -546,16 +550,20 @@ struct Host {
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
-      put(i * 4, item.text);
-      put(i * 4 + 2, item.tag);
-      put(i * 4 + 3, item.image);
+      out[48] = bits(node.baseline);
+      out[49] = bits(node.word_spacing);
+      out[50] = node.font.numeric;
+      put(i * SLOTS, item.text);
+      put(i * SLOTS + 2, item.tag);
+      put(i * SLOTS + 3, item.image);
+      put(i * SLOTS + 4, item.features);
       if (item.text.empty()) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
         family = javaString(e, reinterpret_cast<const uint8_t*>(item.family.data()), item.family.size());
         lastFamily = item.family;
       }
-      e->SetObjectArrayElement(strings, static_cast<jsize>(i * 4 + 1), family);
+      e->SetObjectArrayElement(strings, static_cast<jsize>(i * SLOTS + 1), family);
     }
     if (family != nullptr) e->DeleteLocalRef(family);
     jobjectArray sources = e->NewObjectArray(static_cast<jsize>(loads.size()), stringClass, nullptr);
@@ -1115,19 +1123,21 @@ struct Host {
   }
 };
 
-SnMeasured measureText(void* context, SnStr text, const SnFont* font, float maxWidth) {
+SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
   jstring content = javaString(e, text.ptr, text.len);
   jstring family = javaString(e, font->family.ptr, font->family.len);
+  jstring features = javaString(e, font->features.ptr, font->features.len);
   e->CallVoidMethod(host->owner, host->measure, content, family, font->size, static_cast<jint>(font->weight),
-                    static_cast<jboolean>(font->italic), font->letter_spacing, font->line_height,
-                    static_cast<jboolean>(font->wraps), maxWidth, host->measured);
+                    static_cast<jboolean>(font->italic), font->letter_spacing, static_cast<jint>(font->numeric),
+                    features, host->measured);
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
-  float out[3] = {0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 3, out);
-  return {out[0], out[1], out[2]};
+  e->DeleteLocalRef(features);
+  float out[5] = {0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 5, out);
+  return {out[0], out[1], out[2], out[3], out[4]};
 }
 
 Host* from(jlong handle) {
@@ -1151,7 +1161,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
-  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFFZF[F)V");
+  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");

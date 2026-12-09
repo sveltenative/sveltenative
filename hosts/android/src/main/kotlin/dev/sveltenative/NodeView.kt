@@ -67,6 +67,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var fontSize = 0f
   private var fontWeight = 400
   private var letterSpacing = 0f
+  private var numeric = 0
+  private var features = ""
+  private var baseline = 0f
+  private var wordSpacing = 0f
   private var lineHeight = -1f
   private var textAlign = 0
   private var accent = 0
@@ -130,7 +134,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
-  fun update(frame: IntArray, at: Int, text: String?, family: String?, tag: String?, image: String?, parent: NodeView?) {
+  fun update(
+    frame: IntArray,
+    at: Int,
+    text: String?,
+    family: String?,
+    tag: String?,
+    image: String?,
+    features: String?,
+    parent: NodeView?,
+  ) {
     parentId = frame[at + 1]
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
@@ -165,8 +178,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     index = frame[at + 41]
     restoreX = Float.fromBits(frame[at + 46])
     restoreY = Float.fromBits(frame[at + 47])
+    baseline = Float.fromBits(frame[at + 48])
+    wordSpacing = Float.fromBits(frame[at + 49])
+    numeric = frame[at + 50]
     this.text = text
     this.family = family ?: ""
+    this.features = features ?: ""
     this.tag = tag
     this.image = image
     configureField()
@@ -260,7 +277,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
     val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it, 0) }
     val attribute = { name: String -> root.attribute(nodeId, name) }
-    val paint = root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing)
+    val paint = textPaint()
     input.configure(
       TextField.Options(
         multiline = control == TEXT_AREA,
@@ -523,25 +540,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
+  private fun textPaint(): TextPaint =
+    root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
+
   private fun drawText(canvas: Canvas, text: String) {
     val density = root.density
-    val paint = root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing)
-    val left = (borderWidth[3] + padding[3]) * density
-    val top = (borderWidth[0] + padding[0]) * density
-    val contentWidth = (boxWidth - borderWidth[1] - borderWidth[3] - padding[1] - padding[3]) * density
-    val block = root.typesetter.layout(text, paint, lineHeight, contentWidth.takeIf { flags and WRAPS != 0 })
+    val paint = textPaint()
     paint.color = color
-    for ((index, line) in block.lines.withIndex()) {
-      val x =
-        when (textAlign) {
-          1 -> left + (contentWidth - line.width) / 2
-          2 -> left + contentWidth - line.width
-          else -> left
-        }
-      val baseline = top + index * block.lineHeight + block.baseline
-      canvas.drawText(text, line.start, line.end, x, baseline, paint)
-      if (decoration != 0 && line.width > 0f) drawDecoration(canvas, paint, x, x + line.width, baseline)
-    }
+    val width = boxWidth * density
+    val y = baseline * density
+    root.typesetter.draw(canvas, text, paint, width, y, flags and RTL != 0, wordSpacing * density)
+    if (decoration != 0 && width > 0f) drawDecoration(canvas, paint, 0f, width, y)
   }
 
   private fun drawDecoration(canvas: Canvas, paint: TextPaint, start: Float, end: Float, baseline: Float) {
@@ -624,7 +633,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 48
+    const val STRIDE = 52
+    const val SLOTS = 5
     const val BOX = 0
     const val TEXT = 1
     const val FIELD = 2
@@ -645,7 +655,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val CLIPS = 1 shl 1
     const val ITALIC = 1 shl 2
     const val DISABLED = 1 shl 3
-    const val WRAPS = 1 shl 4
+    const val RTL = 1 shl 4
     const val CHECKED = 1 shl 5
     const val FOCUSED = 1 shl 6
     const val READONLY = 1 shl 7

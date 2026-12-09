@@ -8,7 +8,7 @@ import android.os.Looper
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(3)
+  private val measured = FloatArray(5)
   private var handle = nativeCreate(measured, deviceName, baseURL)
 
   fun setEnv(width: Float, height: Float, fontScale: Float, dark: Boolean, reducedMotion: Boolean, safeArea: FloatArray) =
@@ -68,11 +68,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
     weight: Int,
     italic: Boolean,
     letterSpacing: Float,
-    lineHeight: Float,
-    wraps: Boolean,
-    maxWidth: Float,
+    numeric: Int,
+    features: String,
     out: FloatArray,
-  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, lineHeight, wraps, maxWidth, out)
+  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
 
   fun render(
     frame: IntArray,

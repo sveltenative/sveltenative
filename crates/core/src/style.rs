@@ -1469,19 +1469,32 @@ impl ComputedStyle {
                 true
             }
             "font-feature-settings" => {
-                let valid = value == "normal"
-                    || values::split_top_level(value, ',').iter().all(|feature| {
-                        let feature = feature.trim();
-                        let tag = feature
-                            .strip_prefix('"')
-                            .and_then(|rest| rest.get(..5))
-                            .or_else(|| feature.strip_prefix('\'').and_then(|rest| rest.get(..5)));
-                        tag.is_some_and(|tag| tag.len() == 5 && tag.is_ascii())
-                    });
-                if valid {
-                    self.font_features = Rc::from(if value == "normal" { "" } else { value });
+                if value == "normal" {
+                    self.font_features = Rc::from("");
+                    return true;
                 }
-                valid
+                let mut features = Vec::new();
+                for feature in values::split_top_level(value, ',') {
+                    let feature = feature.trim();
+                    let Some(quote) = feature.chars().next().filter(|&ch| ch == '"' || ch == '\'')
+                    else {
+                        return false;
+                    };
+                    let Some((tag, rest)) = feature[1..].split_once(quote) else {
+                        return false;
+                    };
+                    let setting = match rest.trim() {
+                        "" | "on" => Some(1),
+                        "off" => Some(0),
+                        number => number.parse::<u32>().ok(),
+                    };
+                    let (true, Some(setting)) = (tag.len() == 4 && tag.is_ascii(), setting) else {
+                        return false;
+                    };
+                    features.push(format!("{tag}={setting}"));
+                }
+                self.font_features = Rc::from(features.join(","));
+                true
             }
             "color-scheme" => {
                 let mut scheme = 0;

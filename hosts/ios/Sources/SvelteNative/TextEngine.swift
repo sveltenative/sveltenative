@@ -8,8 +8,8 @@ struct TextStyle: Hashable {
   var weight: UInt16
   var italic: Bool
   var letterSpacing: CGFloat
-  var lineHeight: CGFloat
-  var wraps: Bool
+  var numeric: UInt8
+  var features: String
 
   init(_ font: SnFont) {
     family = String(font.family)
@@ -17,65 +17,45 @@ struct TextStyle: Hashable {
     weight = font.weight
     italic = font.italic
     letterSpacing = CGFloat(font.letter_spacing)
-    lineHeight = CGFloat(font.line_height)
-    wraps = font.wraps
+    numeric = font.numeric
+    features = String(font.features)
   }
-}
-
-struct TextLayout {
-  var lines: Array<(line: CTLine, width: CGFloat, breaksParagraph: Bool)>
-  var lineHeight: CGFloat
-  var baseline: CGFloat
-  var width: CGFloat
-  var font: CTFont
-
-  var height: CGFloat { lineHeight * CGFloat(lines.count) }
 }
 
 final class TextEngine {
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
 
-  func measure(_ text: SnStr, _ font: SnFont, maxWidth: Float) -> SnMeasured {
-    let layout = layout(String(text), style: TextStyle(font), maxWidth: maxWidth < 0 ? nil : CGFloat(maxWidth))
-    return SnMeasured(width: Float(layout.width), height: Float(layout.height), baseline: Float(layout.baseline))
+  func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {
+    let style = TextStyle(font)
+    let resolved = self.font(for: style)
+    let ascent = CTFontGetAscent(resolved).rounded()
+    let descent = CTFontGetDescent(resolved).rounded()
+    let string = String(text)
+    let width = string.isEmpty ? 0 : CTLineGetTypographicBounds(line(string, style: style), nil, nil, nil)
+    return SnMeasured(
+      width: Float(width), ascent: Float(ascent), descent: Float(descent),
+      line_height: Float(ascent + descent + CTFontGetLeading(resolved).rounded()),
+      x_height: Float(CTFontGetXHeight(resolved)))
   }
 
-  func layout(_ text: String, style: TextStyle, maxWidth: CGFloat?) -> TextLayout {
-    let font = font(for: style)
-    let ascent = CTFontGetAscent(font).rounded()
-    let descent = CTFontGetDescent(font).rounded()
-    let normal = ascent + descent + CTFontGetLeading(font).rounded()
-    let lineHeight = style.lineHeight < 0 ? normal : style.lineHeight
-    let baseline = ((lineHeight - ascent - descent) / 2).rounded(.down) + ascent
-
+  func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {
     var attributes: Dictionary<NSAttributedString.Key, Any> = [
-      .font: font,
+      .font: font(for: style),
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
     ]
     if style.letterSpacing != 0 { attributes[.kern] = style.letterSpacing }
-    let string = NSAttributedString(string: textPresentation(text), attributes: attributes)
-    let characters = string.string as NSString
-    let typesetter = CTTypesetterCreateWithAttributedString(string)
-    let limit = Double(style.wraps ? maxWidth.map { $0 + 0.01 } ?? 1e7 : 1e7)
-
-    var lines: Array<(line: CTLine, width: CGFloat, breaksParagraph: Bool)> = []
-    var widest: CGFloat = 0
-    var start = 0
-    while start < characters.length {
-      var count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, limit))
-      count = extendToWordEnd(characters, start: start, count: count)
-      let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
-      let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-      let last = characters.character(at: start + count - 1)
-      lines.append((line, width, start + count == characters.length || isNewline(last)))
-      widest = max(widest, width)
-      start += count
+    let presented = textPresentation(text)
+    let string = NSMutableAttributedString(
+      string: rtl ? "\u{202E}\(presented)\u{202C}" : presented, attributes: attributes)
+    if wordSpacing != 0 {
+      let characters = string.string as NSString
+      for index in 0..<characters.length {
+        let unit = characters.character(at: index)
+        guard unit == 0x20 || unit == 0xA0 else { continue }
+        string.addAttribute(.kern, value: style.letterSpacing + wordSpacing, range: NSRange(location: index, length: 1))
+      }
     }
-    if lines.isEmpty {
-      lines.append((CTLineCreateWithAttributedString(string), 0, true))
-    }
-    return TextLayout(
-      lines: lines, lineHeight: lineHeight, baseline: baseline, width: (widest * 64).rounded(.up) / 64, font: font)
+    return CTLineCreateWithAttributedString(string)
   }
 
   private func textPresentation(_ text: String) -> String {
@@ -96,30 +76,9 @@ final class TextEngine {
     return String(scalars)
   }
 
-  private func extendToWordEnd(_ characters: NSString, start: Int, count: Int) -> Int {
-    let end = start + count
-    guard end < characters.length, !isBreak(characters.character(at: end)) else { return count }
-    for index in start..<end where isBreak(characters.character(at: index)) || characters.character(at: index) == 0x2D {
-      return count
-    }
-    var next = end
-    while next < characters.length, !isBreak(characters.character(at: next)) { next += 1 }
-    return next - start
-  }
-
-  private func isBreak(_ unit: unichar) -> Bool {
-    unit == 0x20 || unit == 0x09 || isNewline(unit)
-  }
-
-  private func isNewline(_ unit: unichar) -> Bool {
-    unit == 0x0A || unit == 0x0D || unit == 0x2028 || unit == 0x2029
-  }
-
   func font(for style: TextStyle) -> CTFont {
     var key = style
     key.letterSpacing = 0
-    key.lineHeight = 0
-    key.wraps = true
     if let font = fonts[key] { return font }
     let font = resolve(style)
     fonts[key] = font
@@ -154,7 +113,29 @@ final class TextEngine {
     if style.italic, let italic = resolved.withSymbolicTraits(resolved.symbolicTraits.union(.traitItalic)) {
       resolved = italic
     }
+    let features = Self.features(style)
+    if !features.isEmpty {
+      resolved = resolved.addingAttributes([.featureSettings: features])
+    }
     return UIFont(descriptor: resolved, size: style.size) as CTFont
+  }
+
+  private static func features(_ style: TextStyle) -> Array<Dictionary<UIFontDescriptor.FeatureKey, Any>> {
+    var settings: Array<(String, Int)> = []
+    for (bit, tag) in [(1, "lnum"), (2, "onum"), (4, "pnum"), (8, "tnum"), (16, "zero")] where style.numeric & UInt8(bit) != 0 {
+      settings.append((tag, 1))
+    }
+    for feature in style.features.split(separator: ",") {
+      let parts = feature.split(separator: "=")
+      guard parts.count == 2, let value = Int(parts[1]) else { continue }
+      settings.append((String(parts[0]), value))
+    }
+    return settings.map { tag, value in
+      [
+        UIFontDescriptor.FeatureKey(kCTFontOpenTypeFeatureTag as String): tag,
+        UIFontDescriptor.FeatureKey(kCTFontOpenTypeFeatureValue as String): value,
+      ]
+    }
   }
 
   private static func weight(_ css: UInt16) -> UIFont.Weight {

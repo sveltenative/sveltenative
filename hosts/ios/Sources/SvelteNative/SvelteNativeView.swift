@@ -6,9 +6,9 @@ import UIKit.UIGestureRecognizerSubclass
 
 private let log = Logger(subsystem: "dev.sveltenative", category: "host")
 
-private let measure: SnMeasure = { context, text, font, maxWidth in
-  guard let context, let font else { return SnMeasured(width: 0, height: 0, baseline: 0) }
-  return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee, maxWidth: maxWidth)
+private let measure: SnMeasure = { context, text, font in
+  guard let context, let font else { return SnMeasured() }
+  return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
 @MainActor
