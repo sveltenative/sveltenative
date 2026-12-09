@@ -133,6 +133,10 @@ class Bridge {
 
   connect(backend: Backend): void {
     this.backend = backend;
+    this.words = [];
+    this.strings = [];
+    for (const [css, id] of this.sheets)
+      this.emit(OP.addSheet, id, this.string(css));
     this.flush();
   }
 

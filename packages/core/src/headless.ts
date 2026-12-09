@@ -72,6 +72,10 @@ export class Headless {
     throw new Error("no matching element");
   }
 
+  elements(): Generator<SNElement> {
+    return elements(body);
+  }
+
   byTag(tag: string): SNElement {
     return this.find((element) => element.tag === tag);
   }

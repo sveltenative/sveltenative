@@ -139,7 +139,7 @@ fn tailwind_variables_and_calc() {
     assert_eq!(style.css_value("line-height").as_deref(), Some("28px"));
     assert_eq!(
         style.css_value("background-color").as_deref(),
-        Some("rgb(43, 127, 255)")
+        Some("oklch(0.623 0.214 259.815)")
     );
 }
 
@@ -185,11 +185,7 @@ fn button_shrinks_to_fit_its_label() {
     let label = b.text(button, "Count: 0");
     let mut core = b.core();
     let f = core.frame(button).expect("button frame");
-    assert!(
-        (f.width - (8.0 * 13.3333 + 12.0 + 4.0)).abs() < 0.01,
-        "{f:?}"
-    );
-    assert!((f.height - (13.3333 + 2.0 + 4.0)).abs() < 0.01, "{f:?}");
+    assert_eq!((f.width, f.height), (6825.0 / 64.0 + 16.0, 14.0 + 6.0));
     assert_eq!(core.frame(label).map(|l| (l.x, l.y)), Some((8.0, 3.0)));
 }
 

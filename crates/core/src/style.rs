@@ -1155,12 +1155,7 @@ impl ComputedStyle {
 }
 
 fn trim_float(value: f32) -> String {
-    let rounded = (value * 1000.0).round() / 1000.0;
-    if rounded.fract() == 0.0 {
-        format!("{}", rounded as i64)
-    } else {
-        format!("{rounded}")
-    }
+    values::serialize_number(value)
 }
 
 pub fn supports_declaration(name: &str, value: &str) -> bool {
@@ -1702,6 +1697,20 @@ impl Styler {
             if name != "font-size" && name != "color" {
                 apply(&mut style, name, value, &units);
             }
+        }
+        let blockifies = id == crate::tree::HTML
+            || matches!(
+                parent.display,
+                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+            )
+            || matches!(style.position, Position::Absolute | Position::Fixed);
+        if blockifies {
+            style.display = match style.display {
+                Display::Inline | Display::InlineBlock => Display::Block,
+                Display::InlineFlex => Display::Flex,
+                Display::InlineGrid => Display::Grid,
+                other => other,
+            };
         }
         style
     }

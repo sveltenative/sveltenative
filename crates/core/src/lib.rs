@@ -189,6 +189,35 @@ impl Core {
         &self.render
     }
 
+    pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
+        self.update();
+        let style = self.styles.get(id as usize).and_then(Option::as_ref)?;
+        let side = |prefix: &str| match name.strip_prefix(prefix)? {
+            "top" => Some(0),
+            "right" => Some(1),
+            "bottom" => Some(2),
+            "left" => Some(3),
+            _ => None,
+        };
+        let used = match (side("margin-"), side("padding-")) {
+            (Some(i), _) if style.margin[i].is_none_or(|len| len.pct != 0.0) => Some((i, true)),
+            (_, Some(i)) if style.padding[i].pct != 0.0 => Some((i, false)),
+            _ => None,
+        };
+        if let Some((i, is_margin)) = used
+            && style.display != style::Display::None
+            && let Some(node) = self.render.iter().find(|node| node.id == id)
+        {
+            let value = if is_margin {
+                node.margin[i]
+            } else {
+                node.padding[i]
+            };
+            return Some(format!("{}px", values::serialize_number(value)));
+        }
+        style.css_value(name)
+    }
+
     pub fn rendered(&self) -> &[RenderNode] {
         &self.render
     }

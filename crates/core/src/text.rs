@@ -62,11 +62,26 @@ pub fn collapse(text: &str, style: &ComputedStyle) -> String {
 
 pub struct Ahem;
 
+impl Ahem {
+    pub fn advance(size: f32, letter_spacing: f32) -> f64 {
+        (f64::from(size) * 100.0 + 1e-3).floor() / 100.0 + f64::from(letter_spacing)
+    }
+
+    pub fn run_width(chars: usize, advance: f64) -> f32 {
+        ((chars as f64 * advance * 64.0 - 1e-3).ceil() / 64.0) as f32
+    }
+
+    pub fn ascent_descent(size: f32) -> (f32, f32) {
+        ((size * 0.8).round(), (size * 0.2).round())
+    }
+}
+
 impl TextMeasurer for Ahem {
     fn measure(&self, text: &str, style: &ComputedStyle, max_width: Option<f32>) -> Measured {
         let size = style.font_size;
-        let advance = size + style.letter_spacing;
-        let line_height = style.used_line_height(size);
+        let advance = Self::advance(size, style.letter_spacing);
+        let (ascent, descent) = Self::ascent_descent(size);
+        let line_height = style.used_line_height(ascent + descent);
         let wraps = matches!(
             style.white_space,
             WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine
@@ -74,17 +89,16 @@ impl TextMeasurer for Ahem {
         let mut widest = 0.0f32;
         let mut lines = 0usize;
         for paragraph in text.split('\n') {
-            let words: Vec<&str> = paragraph.split(' ').collect();
             let mut current = 0usize;
             let mut first = true;
-            for word in &words {
+            for word in paragraph.split(' ') {
                 let length = word.chars().count();
                 let candidate = if first { length } else { current + 1 + length };
                 if !first
                     && wraps
-                    && max_width.is_some_and(|max| candidate as f32 * advance > max + 0.01)
+                    && max_width.is_some_and(|max| Self::run_width(candidate, advance) > max)
                 {
-                    widest = widest.max(current as f32 * advance);
+                    widest = widest.max(Self::run_width(current, advance));
                     lines += 1;
                     current = length;
                 } else {
@@ -92,13 +106,13 @@ impl TextMeasurer for Ahem {
                 }
                 first = false;
             }
-            widest = widest.max(current as f32 * advance);
+            widest = widest.max(Self::run_width(current, advance));
             lines += 1;
         }
         Measured {
             width: widest,
             height: lines as f32 * line_height,
-            baseline: (line_height - size) / 2.0 + size * 0.8,
+            baseline: (line_height - ascent - descent) / 2.0 + ascent,
         }
     }
 }

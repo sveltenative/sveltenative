@@ -238,11 +238,37 @@ pub fn split_top_level(value: &str, separator: char) -> Vec<&str> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Modern {
+    pub prefix: &'static str,
+    pub channels: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgba {
     pub r: f32,
     pub g: f32,
     pub b: f32,
     pub a: f32,
+    pub modern: Option<Modern>,
+}
+
+pub fn serialize_number(value: f32) -> String {
+    if value == 0.0 || !value.is_finite() {
+        return "0".to_owned();
+    }
+    let magnitude = f64::from(value).abs().log10().floor() as i32;
+    let decimals = (5 - magnitude).max(0) as usize;
+    let text = format!("{:.*}", decimals, f64::from(value));
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    if text == "-0" {
+        "0".to_owned()
+    } else {
+        text.to_owned()
+    }
 }
 
 impl Rgba {
@@ -251,12 +277,14 @@ impl Rgba {
         g: 0.0,
         b: 0.0,
         a: 0.0,
+        modern: None,
     };
     pub const BLACK: Self = Self {
         r: 0.0,
         g: 0.0,
         b: 0.0,
         a: 1.0,
+        modern: None,
     };
 
     pub fn rgb8(r: u8, g: u8, b: u8) -> Self {
@@ -265,12 +293,22 @@ impl Rgba {
             g: f32::from(g) / 255.0,
             b: f32::from(b) / 255.0,
             a: 1.0,
+            modern: None,
         }
     }
 
     pub fn to_css(self) -> String {
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let (r, g, b) = (channel(self.r), channel(self.g), channel(self.b));
+        if let Some(modern) = self.modern {
+            let [first, second, third] = modern.channels.map(serialize_number);
+            let alpha = if self.a >= 1.0 {
+                String::new()
+            } else {
+                format!(" / {}", serialize_number(self.a))
+            };
+            return format!("{}{first} {second} {third}{alpha})", modern.prefix);
+        }
         if self.a >= 1.0 {
             format!("rgb({r}, {g}, {b})")
         } else {
@@ -375,6 +413,7 @@ fn from_linear(rgb: [f32; 3], alpha: f32) -> Rgba {
         g: srgb_encode(rgb[1]).clamp(0.0, 1.0),
         b: srgb_encode(rgb[2]).clamp(0.0, 1.0),
         a: alpha.clamp(0.0, 1.0),
+        modern: None,
     }
 }
 
@@ -389,6 +428,39 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
 
 fn convert(color: Color) -> ColorValue {
     let v = |value: Option<f32>| value.unwrap_or(0.0);
+    let modern: Option<Modern> = match &color {
+        Color::Lab(c) => Some(("lab(", [c.lightness, c.a, c.b])),
+        Color::Lch(c) => Some(("lch(", [c.lightness, c.chroma, c.hue])),
+        Color::Oklab(c) => Some(("oklab(", [c.lightness, c.a, c.b])),
+        Color::Oklch(c) => Some(("oklch(", [c.lightness, c.chroma, c.hue])),
+        Color::ColorFunction(c) => Some((
+            match c.color_space {
+                PredefinedColorSpace::Srgb => "color(srgb ",
+                PredefinedColorSpace::SrgbLinear => "color(srgb-linear ",
+                PredefinedColorSpace::DisplayP3 => "color(display-p3 ",
+                PredefinedColorSpace::DisplayP3Linear => "color(display-p3-linear ",
+                PredefinedColorSpace::A98Rgb => "color(a98-rgb ",
+                PredefinedColorSpace::ProphotoRgb => "color(prophoto-rgb ",
+                PredefinedColorSpace::Rec2020 => "color(rec2020 ",
+                PredefinedColorSpace::XyzD50 => "color(xyz-d50 ",
+                PredefinedColorSpace::XyzD65 => "color(xyz-d65 ",
+            },
+            [c.c1, c.c2, c.c3],
+        )),
+        _ => None,
+    }
+    .map(|(prefix, channels)| Modern {
+        prefix,
+        channels: channels.map(v),
+    });
+    match convert_rgba(color) {
+        ColorValue::Rgba(rgba) => ColorValue::Rgba(Rgba { modern, ..rgba }),
+        current => current,
+    }
+}
+
+fn convert_rgba(color: Color) -> ColorValue {
+    let v = |value: Option<f32>| value.unwrap_or(0.0);
     let alpha = |value: Option<f32>| value.unwrap_or(1.0);
     ColorValue::Rgba(match color {
         Color::CurrentColor => return ColorValue::Current,
@@ -397,6 +469,7 @@ fn convert(color: Color) -> ColorValue {
             g: f32::from(rgba.green) / 255.0,
             b: f32::from(rgba.blue) / 255.0,
             a: rgba.alpha,
+            modern: None,
         },
         Color::Hsl(c) => {
             let [r, g, b] = hsl(v(c.hue), v(c.saturation), v(c.lightness));
@@ -405,6 +478,7 @@ fn convert(color: Color) -> ColorValue {
                 g,
                 b,
                 a: alpha(c.alpha),
+                modern: None,
             }
         }
         Color::Hwb(c) => {
@@ -420,6 +494,7 @@ fn convert(color: Color) -> ColorValue {
                 g,
                 b,
                 a: alpha(c.alpha),
+                modern: None,
             }
         }
         Color::Lab(c) => from_linear(
@@ -518,6 +593,7 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
             g: mixed[1].clamp(0.0, 1.0),
             b: mixed[2].clamp(0.0, 1.0),
             a: out_alpha,
+            modern: None,
         },
         "srgb-linear" => from_linear(mixed, out_alpha),
         _ => from_linear(oklab_to_linear(mixed[0], mixed[1], mixed[2]), out_alpha),
@@ -529,15 +605,19 @@ fn system_color(name: &str) -> Option<Rgba> {
         "canvas" | "field" => Rgba::rgb8(255, 255, 255),
         "canvastext" | "fieldtext" | "buttontext" => Rgba::rgb8(0, 0, 0),
         "buttonface" => Rgba::rgb8(239, 239, 239),
-        "buttonborder" => Rgba::rgb8(118, 118, 118),
+        "buttonborder" => Rgba::rgb8(0, 0, 0),
         "threedface" => Rgba::rgb8(192, 192, 192),
-        "graytext" => Rgba::rgb8(109, 109, 109),
+        "graytext" => Rgba::rgb8(128, 128, 128),
         "linktext" => Rgba::rgb8(0, 0, 238),
         "visitedtext" => Rgba::rgb8(85, 26, 139),
         "activetext" => Rgba::rgb8(255, 0, 0),
-        "highlight" => Rgba::rgb8(181, 213, 255),
+        "highlight" => Rgba {
+            a: 0.6,
+            ..Rgba::rgb8(128, 188, 254)
+        },
         "highlighttext" | "selecteditemtext" => Rgba::rgb8(0, 0, 0),
-        "selecteditem" | "accentcolor" => Rgba::rgb8(0, 117, 255),
+        "selecteditem" => Rgba::rgb8(179, 215, 255),
+        "accentcolor" => Rgba::rgb8(0, 117, 255),
         "accentcolortext" => Rgba::rgb8(255, 255, 255),
         "mark" => Rgba::rgb8(255, 255, 0),
         "marktext" => Rgba::rgb8(0, 0, 0),

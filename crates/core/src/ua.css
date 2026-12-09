@@ -193,6 +193,12 @@ button {
   box-sizing: border-box;
 }
 
+button:disabled {
+  color: rgba(16, 16, 16, 0.3);
+  background-color: rgba(239, 239, 239, 0.3);
+  border-color: rgba(118, 118, 118, 0.3);
+}
+
 fieldset {
   margin-inline: 2px;
   padding-block: 0.35em 0.625em;

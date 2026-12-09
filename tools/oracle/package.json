@@ -1,0 +1,12 @@
+{
+  "name": "@sveltenative/oracle",
+  "type": "module",
+  "private": true,
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "svelte": "^5.60.2"
+  }
+}

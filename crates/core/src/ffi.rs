@@ -315,10 +315,6 @@ pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {
 pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: SnStr) -> SnStr {
     let core = unsafe { &mut *core };
     let property = unsafe { property.to_string() };
-    core.value = core
-        .core
-        .computed(id)
-        .and_then(|style| style.css_value(&property))
-        .unwrap_or_default();
+    core.value = core.core.css_value(id, &property).unwrap_or_default();
     SnStr::of(&core.value)
 }

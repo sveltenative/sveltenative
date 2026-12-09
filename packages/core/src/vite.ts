@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 export type Target = "web" | "native";
 
-const STYLE = "\0sveltenative-style:";
 const RENDERER = fileURLToPath(new URL("renderer.ts", import.meta.url));
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const NATIVE_CONDITIONS = [
@@ -27,38 +26,42 @@ export function lowerCss(code: string, filename: string): string {
   return new TextDecoder().decode(result.code);
 }
 
-function nativeStyles(): Plugin {
-  return {
-    name: "sveltenative:styles",
-    enforce: "post",
-    resolveId(id) {
-      return id.startsWith(STYLE) ? id : null;
-    },
-    async load(id) {
-      if (!id.startsWith(STYLE)) return null;
-      const filename = id.slice(STYLE.length, -".js".length);
-      const resolved = await this.resolve(filename);
-      const meta = (
-        this.getModuleInfo(filename) ?? this.getModuleInfo(resolved?.id ?? "")
-      )?.meta as { svelte?: { css?: { code?: string } } } | undefined;
-      const css = lowerCss(meta?.svelte?.css?.code ?? "", filename);
-      return [
-        `import { addStyle } from ${JSON.stringify(RENDERER)};`,
-        `addStyle(${JSON.stringify(css)});`,
-      ].join("\n");
-    },
-    transform(code, id) {
-      if (!id.endsWith(".svelte")) return null;
-      const match = VIRTUAL_CSS.exec(code);
-      if (match == null) return null;
-      const style = `import ${JSON.stringify(`${STYLE}${id.split("?", 1)[0] ?? id}.js`)};`;
-      return (
-        code.slice(0, match.index) +
+type Compiled = {
+  code: string;
+  meta?: { svelte?: { css?: { code?: string } | null } };
+};
+type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
+
+function inlineStyles(plugin: Plugin): void {
+  const hook = plugin.transform;
+  if (
+    hook == null ||
+    typeof hook === "function" ||
+    plugin.name !== "vite-plugin-svelte:compile"
+  )
+    return;
+  const original = hook.handler as Handler;
+  const handler: Handler = async function handler(
+    this: unknown,
+    ...args: Array<unknown>
+  ) {
+    const result = (await original.apply(this, args)) as
+      | Compiled
+      | null
+      | undefined;
+    const match = result == null ? null : VIRTUAL_CSS.exec(result.code);
+    if (result == null || match == null) return result;
+    const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
+    const style = `import { addStyle as __sveltenative_addStyle } from ${JSON.stringify(RENDERER)}; __sveltenative_addStyle(${JSON.stringify(css)});`;
+    return {
+      ...result,
+      code:
+        result.code.slice(0, match.index) +
         style +
-        code.slice(match.index + match[0].length)
-      );
-    },
+        result.code.slice(match.index + match[0].length),
+    };
   };
+  hook.handler = handler as typeof hook.handler;
 }
 
 function nativeTarget(): Plugin {
@@ -104,20 +107,24 @@ function only(plugins: Array<Plugin>, target: Target): Array<Plugin> {
 }
 
 export function sveltenative(): Array<Plugin> {
+  const native = svelte({
+    compilerOptions: {
+      experimental: { customRenderer: "@sveltenative/core/renderer" },
+    },
+    dynamicCompileOptions: () => ({ generate: "client" }),
+  });
+  for (const plugin of native) inlineStyles(plugin);
   return [
-    ...only(svelte(), "web"),
     ...only(
       [
-        ...svelte({
-          compilerOptions: {
-            experimental: { customRenderer: "@sveltenative/core/renderer" },
-          },
-          dynamicCompileOptions: () => ({ generate: "client" }),
-        }),
-        nativeStyles(),
-        nativeTarget(),
+        ...svelte(),
+        {
+          name: "sveltenative:web",
+          config: () => ({ build: { outDir: "dist/web" } }),
+        },
       ],
-      "native",
+      "web",
     ),
+    ...only([...native, nativeTarget()], "native"),
   ];
 }

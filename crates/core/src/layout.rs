@@ -25,6 +25,8 @@ pub struct RenderNode {
     pub frame: Frame,
     pub text: Option<String>,
     pub style_of: NodeId,
+    pub margin: [f32; 4],
+    pub padding: [f32; 4],
 }
 
 struct Leaf {
@@ -39,13 +41,17 @@ enum Owner {
     Anonymous,
 }
 
+fn snap(px: f32) -> f32 {
+    (px * 64.0).trunc() / 64.0
+}
+
 fn lpa(value: Option<Len>) -> LengthPercentageAuto {
     match value {
         None => LengthPercentageAuto::auto(),
         Some(len) if len.pct != 0.0 && len.px == 0.0 => {
             LengthPercentageAuto::percent(len.pct / 100.0)
         }
-        Some(len) => LengthPercentageAuto::length(len.px),
+        Some(len) => LengthPercentageAuto::length(snap(len.px)),
     }
 }
 
@@ -53,7 +59,7 @@ fn lp(len: Len) -> LengthPercentage {
     if len.pct != 0.0 && len.px == 0.0 {
         LengthPercentage::percent(len.pct / 100.0)
     } else {
-        LengthPercentage::length(len.px)
+        LengthPercentage::length(snap(len.px))
     }
 }
 
@@ -61,7 +67,7 @@ fn dimension(value: Option<Len>) -> Dimension {
     match value {
         None => Dimension::auto(),
         Some(len) if len.pct != 0.0 && len.px == 0.0 => Dimension::percent(len.pct / 100.0),
-        Some(len) => Dimension::length(len.px),
+        Some(len) => Dimension::length(snap(len.px)),
     }
 }
 
@@ -538,7 +544,12 @@ impl<'a> Layout<'a> {
             let (px, py) = parent
                 .and_then(|p| element_origin.get(&p).copied())
                 .unwrap_or((0.0, 0.0));
+            let used = self.taffy.layout(*node).expect("layout");
+            let sides =
+                |rect: taffy::geometry::Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
             out.push(RenderNode {
+                margin: sides(used.margin),
+                padding: sides(used.padding),
                 id,
                 parent,
                 frame: Frame {

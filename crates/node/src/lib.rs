@@ -73,7 +73,7 @@ impl Core {
 
     #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
-        self.inner.computed(id)?.css_value(&property)
+        self.inner.css_value(id, &property)
     }
 
     #[napi]
