@@ -654,3 +654,12 @@ pub unsafe extern "C" fn sn_core_set_scroll(core: *mut SnCore, id: u32, x: f32, 
     let core = unsafe { &mut *core };
     core.core.set_scroll(id, x, y);
 }
+
+/// # Safety
+/// `core` must be live and `query` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_media_matches(core: *mut SnCore, query: SnStr) -> bool {
+    let core = unsafe { &mut *core };
+    let query = unsafe { query.to_string() };
+    core.core.media_matches(&query)
+}

@@ -704,4 +704,8 @@ impl Core {
         frame.frame.y -= vy;
         Some(frame.frame)
     }
+
+    pub fn media_matches(&self, query: &str) -> bool {
+        style::media_matches(query, &self.env)
+    }
 }

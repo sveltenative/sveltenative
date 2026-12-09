@@ -134,6 +134,8 @@ SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
+bool sn_core_media_matches(SnCore *core, SnStr query);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
