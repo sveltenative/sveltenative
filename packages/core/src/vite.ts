@@ -36,7 +36,8 @@ export type AppOptions = {
   icon?: string;
   splash?: { image?: string; background?: string };
 };
-export type NativeApi = { app: AppOptions; release: { driver: boolean } };
+export type NativeApi = { app: AppOptions };
+export const RELEASE_DRIVER = Symbol.for("sveltenative.driver");
 export type KitNative = {
   define: Record<string, string>;
   plugins: Array<Plugin>;
@@ -346,20 +347,21 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
-function nativeSource(entry: string, release: NativeApi["release"]): Plugin {
+function nativeSource(entry: string): Plugin {
   let entryFile = "";
   let isBuild = false;
+  let hasDriver = false;
   return {
     name: "sveltenative:native-source",
     enforce: "pre",
     configResolved(config) {
       entryFile = path.join(config.root, entry);
       isBuild = config.command === "build";
+      hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
     },
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
-      const hasDriver = isBuild && release.driver;
       if (hasDriver && id === `\0${entry}`)
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
@@ -380,11 +382,15 @@ function nativeModules(): Plugin {
       if (
         id === "svelte" &&
         importer != null &&
-        importer !== SVELTE_SHIM &&
+        importer.split("?", 1)[0] !== SVELTE_SHIM &&
         !importer.includes("/node_modules/svelte/")
       )
-        return SVELTE_SHIM;
-      if (id === "@sveltenative/core/renderer") return RENDERER;
+        return this.resolve(SVELTE_SHIM, importer, {
+          ...options,
+          skipSelf: true,
+        });
+      if (id === "@sveltenative/core/renderer")
+        return this.resolve(RENDERER, importer, { ...options, skipSelf: true });
       if (
         (id === "svelte" || id.startsWith("svelte/")) &&
         importer?.startsWith(PACKAGE_ROOT) === true
@@ -707,7 +713,7 @@ export function nativePlugins({
   app?: AppOptions;
 }): Array<Plugin> {
   let isServe = false;
-  const api: NativeApi = { app, release: { driver: false } };
+  const api: NativeApi = { app };
   const nativeSvelte = svelte({
     ...svelteOptions,
     configFile: false,
@@ -731,7 +737,7 @@ export function nativePlugins({
         ...(ui ? [uiAliases()] : []),
         intlPolyfills(intl),
         nativeModules(),
-        nativeSource(entry, api.release),
+        nativeSource(entry),
         ...nativeSvelte,
         inlineCss(),
         unicodeSets(),
