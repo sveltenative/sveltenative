@@ -17,6 +17,21 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: implementation calls for rung 2
+
+- Svelte's custom renderer does not support `bind:` on elements yet, so a pre-transform in the native Vite environment rewrites `bind:value`, `bind:checked`, and `bind:group` into an attribute and an event handler. The pre-transform parses each component with `svelte/compiler` and edits the source with magic-string. It handles function bindings, turns the values of number and range inputs into numbers, and runs the component's own `oninput` or `onchange` handler after the write. We delete it when Svelte gives custom renderers a binding hook. Prior art checked: NativeScript's svelte-native, which also rewrites bindings in a preprocessor.
+- A form control keeps its state in attributes (`value` and `checked`). JS owns the behavior a browser gives controls: checkbox and radio toggling (which a click handler can undo with `preventDefault`), label activation, submit and reset buttons, implicit submission (under the HTML rule, Enter submits a form that has no submit button only when the form has a single text field), focus and blur events, and `change` (which fires only after the user edits a field).
+- `localStorage` and `sessionStorage` are synchronous in-memory maps. `localStorage` loads once from the host's SQLite store at launch and writes each change through to it, with a quota of 5,000,000 characters. Prior art checked: expo-sqlite's `localStorage`.
+- `crypto.getRandomValues` and `crypto.randomUUID` read from the host's secure random source (`setInterval` and `requestAnimationFrame` are provided natively by both hosts).
+- The core owns scroll offsets and content sizes. Each host draws native scroll views and reports their offsets back to JS synchronously. `html` scrolls the viewport.
+- `env(safe-area-inset-*)` resolves after `var()` (native apps behave as if the page set `viewport-fit=cover`).
+- The core supports `text-decoration` (line, style, color, and the shorthand) and propagates it to descendant text. The user-agent stylesheet underlines `a[href]`, `u`, and `ins`, and strikes through `s`, `strike`, and `del`.
+- The core supports `color-scheme`, `light-dark()`, and dark system colors. Each node tells its host whether it uses dark colors, and the host draws controls and the root canvas to match. Like Chromium, controls stay light unless the page opts into dark.
+- The Vite plugin warns at compile time about each CSS declaration that the core does not support yet. The core answers through `supports_declaration`.
+- The driver matches selectors with the core's own selector engine (`sn_core_query`), which the cascade also uses, instead of a parser of its own.
+- The headless test harness shares one core across renders, because an unmounted Svelte root can keep a branch node alive.
+- `build:node` replaces the Node binding with an atomic rename, because macOS kills a process whose loaded library is overwritten in place.
+
 ### 2026-12-09: implementation calls for rung 1
 
 - The JS renderer keeps a mirror of the tree. Svelte's renderer API reads the tree synchronously (`getFirstChild`, `getNextSibling`, and `getParent`), so the renderer keeps light JS nodes and sends one-way ops to the core. Event propagation (capture, bubble, and `preventDefault`) runs over that mirror in JS. The core only needs to know which nodes have listeners.
@@ -44,6 +59,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Inline controls inside line boxes: a checkbox does not sit on the text baseline, an inline label fragment has the wrong height, and a collapsible space at the start of a wrapped line stays.
+- Because `outline` is not supported, no host draws a focus ring around a styled field.
+- Text decorations still propagate into inline-blocks and out-of-flow descendants.
+- A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
+- Android does not draw `:active` styles on controls, because the node data has no pressed state.
+- On iOS, a text field's placeholder shrinks at the largest text sizes.
+- When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.
+- In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
 - A `calc()` that mixes a length and a percentage resolves to the length alone.
 - A text leaf's frame spans the full line width rather than its widest line.
 - Because inline elements with element children lay out as nested flex rows, a line cannot break inside them.
@@ -52,9 +75,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - Hit testing ignores `z-index` and `pointer-events`, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
-- Neither host applies safe-area insets yet, so content can sit under the status bar.
 - The Android host draws right-to-left text and `text-align: justify` as left-aligned.
-- The hosts provide `setTimeout` but not `setInterval`.
-- The root canvas stays white in dark mode.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
