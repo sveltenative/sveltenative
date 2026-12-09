@@ -332,6 +332,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
+  override fun hasOverlappingRendering() = effects.shadows.all { it.inset }
+
   fun refreshField() {
     if (field != null) configureField()
   }
