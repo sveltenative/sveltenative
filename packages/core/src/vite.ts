@@ -5,6 +5,7 @@ import { Features, transform } from "lightningcss";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import rewritePattern from "regexpu-core";
 import {
   build,
   DevEnvironment,
@@ -157,6 +158,46 @@ export function scoped(
       return plugin.applyToEnvironment?.(env) ?? true;
     },
   }));
+}
+
+export function lowerUnicodeSets(code: string): string | null {
+  if (!/\/[dgimsuy]*v/.test(code)) return null;
+  const literals: Array<{ start: number; end: number; text: string }> = [];
+  new Visitor({
+    Literal(node) {
+      if (!("regex" in node) || !node.regex.flags.includes("v")) return;
+      let flags = node.regex.flags;
+      const pattern = rewritePattern(node.regex.pattern, flags, {
+        unicodeSetsFlag: "transform",
+        onNewFlags: (next) => {
+          flags = next;
+        },
+      });
+      literals.push({
+        start: node.start,
+        end: node.end,
+        text: `/${pattern}/${flags}`,
+      });
+    },
+  }).visit(parseSync("module.js", code).program);
+  if (literals.length === 0) return null;
+  let out = code;
+  const descending = literals.toSorted((a, b) => b.start - a.start);
+  for (const { start, end, text } of descending)
+    out = `${out.slice(0, start)}${text}${out.slice(end)}`;
+  return out;
+}
+
+function unicodeSets(): Plugin {
+  return {
+    name: "sveltenative:unicode-sets",
+    enforce: "post",
+    transform(code, id) {
+      if (!SCRIPT.test(id)) return null;
+      const out = lowerUnicodeSets(code);
+      return out == null ? null : { code: out, map: null };
+    },
+  };
 }
 
 function lowerSyntax(): Plugin {
@@ -529,6 +570,7 @@ export function nativePlugins({
         nativeSource(entry),
         ...nativeSvelte,
         inlineCss(),
+        unicodeSets(),
         lowerSyntax(),
       ],
       NATIVE,
