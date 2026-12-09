@@ -95,6 +95,7 @@ typedef struct {
   float image_rect[4];
   float transform[6];
   int32_t paint_order;
+  bool stacking;
   bool pointer_events;
   float outline_width;
   uint8_t outline_style;

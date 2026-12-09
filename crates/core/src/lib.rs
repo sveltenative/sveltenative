@@ -1100,12 +1100,23 @@ impl Core {
     }
 
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
-        let Some(style) = (node.node == node.style_of)
+        match self.stacking(node) {
+            Some((Some(z), _, _)) if z < 0 => z,
+            Some((Some(z), _, _)) if z > 0 => z.saturating_add(1),
+            Some((z, is_context, positioned)) if z.is_some() || is_context || positioned => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn is_stacking_context(&self, node: &RenderNode) -> bool {
+        self.stacking(node)
+            .is_some_and(|(_, is_context, _)| is_context)
+    }
+
+    fn stacking(&self, node: &RenderNode) -> Option<(Option<i32>, bool, bool)> {
+        let style = (node.node == node.style_of)
             .then(|| self.style(node.style_of))
-            .flatten()
-        else {
-            return 0;
-        };
+            .flatten()?;
         let positioned = style.position != style::Position::Static;
         let item = node
             .parent
@@ -1119,20 +1130,17 @@ impl Core {
                         | style::Display::InlineGrid
                 )
             });
-        match style.z_index.filter(|_| positioned || item) {
-            Some(z) if z < 0 => z,
-            Some(z) if z > 0 => z.saturating_add(1),
-            z if positioned
-                || z.is_some()
-                || style.opacity < 1.0
-                || style.paint.has_transform()
-                || !style.paint.filters.is_empty()
-                || style.paint.isolate =>
-            {
-                1
-            }
-            _ => 0,
-        }
+        let z = style.z_index.filter(|_| positioned || item);
+        let is_context = z.is_some()
+            || matches!(
+                style.position,
+                style::Position::Fixed | style::Position::Sticky
+            )
+            || style.opacity < 1.0
+            || style.paint.has_transform()
+            || !style.paint.filters.is_empty()
+            || style.paint.isolate;
+        Some((z, is_context, positioned))
     }
 
     fn step(&self, index: usize) -> paint::Affine {

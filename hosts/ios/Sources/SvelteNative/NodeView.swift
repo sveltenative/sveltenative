@@ -51,6 +51,7 @@ struct Node {
   var svg: UInt64
   var transform: CGAffineTransform
   var paintOrder: Int
+  var isStacking: Bool
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -105,6 +106,7 @@ struct Node {
     transform = CGAffineTransform(
       a: CGFloat(t.0), b: CGFloat(t.1), c: CGFloat(t.2), d: CGFloat(t.3), tx: CGFloat(t.4), ty: CGFloat(t.5))
     paintOrder = Int(node.paint_order)
+    isStacking = node.stacking
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -278,8 +280,8 @@ final class NodeView: UIView {
 
   var isLowered: Bool { face != nil }
 
-  func restack() -> Bool {
-    let lowered = contentView === self && subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 }
+  func restack(isStacking: Bool) -> Bool {
+    let lowered = contentView === self && !isStacking && subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 }
     guard lowered else {
       guard let face else { return false }
       face.removeFromSuperlayer()

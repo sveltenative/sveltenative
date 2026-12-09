@@ -497,7 +497,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private val isLowered: Boolean
     get() {
-      if (scroll != null) return false
+      if (scroll != null || flags and STACKING != 0) return false
       for (position in 0 until childCount) return (getChildAt(position) as? NodeView ?: continue).paintOrder < 0
       return false
     }
@@ -516,7 +516,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-    if (child is NodeView && child.paintOrder < 0 && scroll == null && !drawingLowered) return false
+    if (child is NodeView && child.paintOrder < 0 && isLowered && !drawingLowered) return false
     return super.drawChild(canvas, child, drawingTime)
   }
 
@@ -816,6 +816,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val DASHED = 3
     private const val WAVY = 4
     const val DARK = 1 shl 9
+    const val STACKING = 1 shl 10
 
     private class Palette(
       val accent: Int,

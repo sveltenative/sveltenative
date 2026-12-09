@@ -120,6 +120,7 @@ final class Renderer {
           needsCull = true
         }
         if old.paintOrder != node.paintOrder { dirty.insert(node.parent) }
+        if old.isStacking != node.isStacking { dirty.insert(node.id) }
         entry.node = node
         if old.image != node.image { source(entry) }
         if refresh(entry) { refiltered.append(node.id) }
@@ -479,7 +480,7 @@ final class Renderer {
   }
 
   private func restack(_ entry: Entry, _ view: NodeView) {
-    if view.restack() { configure(entry, view) }
+    if view.restack(isStacking: entry.node.isStacking) { configure(entry, view) }
   }
 
   private func accessibility(_ entry: Entry, _ view: NodeView) {

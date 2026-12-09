@@ -146,6 +146,7 @@ pub struct SnNode {
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
     pub paint_order: i32,
+    pub stacking: bool,
     pub pointer_events: bool,
     pub outline_width: f32,
     pub outline_style: u8,
@@ -311,7 +312,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     }
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
-    (node.paint_order, node.effects_key, node.svg).hash(&mut hasher);
+    (node.paint_order, node.stacking, node.effects_key, node.svg).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -668,6 +669,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         },
         transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
         paint_order: core.paint_order(node),
+        stacking: core.is_stacking_context(node),
         pointer_events: style.pointer_events,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0

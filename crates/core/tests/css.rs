@@ -638,3 +638,29 @@ fn selector_lists_keep_rules_with_pseudos_chromium_accepts() {
     assert_eq!(value(&mut core, locked, "margin-right"), "6px");
     assert_eq!(value(&mut core, details, "color"), "rgb(0, 128, 0)");
 }
+
+#[test]
+fn negative_z_children_know_whether_their_parent_is_a_stacking_context() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".isolated { isolation: isolate; }
+         .faded { opacity: 0.5; }
+         .layer { position: relative; z-index: 0; }
+         .back { position: absolute; z-index: -1; }",
+    );
+    let plain = b.element(BODY, "div", &[]);
+    let isolated = b.element(BODY, "div", &[("class", "isolated")]);
+    let faded = b.element(BODY, "div", &[("class", "faded")]);
+    let layer = b.element(BODY, "div", &[("class", "layer")]);
+    let back = b.element(isolated, "div", &[("class", "back")]);
+    let mut core = b.core();
+    core.render_nodes();
+    let stacking =
+        |core: &Core, id: u32| core.is_stacking_context(core.render_node(id).expect("render node"));
+    assert!(!stacking(&core, plain));
+    assert!(stacking(&core, isolated));
+    assert!(stacking(&core, faded));
+    assert!(stacking(&core, layer));
+    assert!(stacking(&core, back));
+    assert_eq!(core.paint_order(core.render_node(back).expect("back")), -1);
+}
