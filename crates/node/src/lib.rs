@@ -42,6 +42,84 @@ pub struct Viewport {
     pub safe_area: Option<Vec<f64>>,
 }
 
+#[napi(object)]
+pub struct SvgCommand {
+    pub kind: String,
+    pub node: Option<u32>,
+    pub transform: Vec<f64>,
+    pub bounds: Option<Vec<f64>>,
+    pub verbs: Vec<u32>,
+    pub points: Vec<f64>,
+    pub paint: Option<String>,
+    pub width: Option<f64>,
+    pub dashes: Vec<f64>,
+    pub opacity: Option<f64>,
+    pub clips: u32,
+}
+
+#[napi(object)]
+pub struct Svg {
+    pub key: String,
+    pub commands: Vec<SvgCommand>,
+}
+
+fn svg_command(
+    list: &sveltenative_core::vector::DisplayList,
+    command: &sveltenative_core::vector::Command,
+) -> SvgCommand {
+    use sveltenative_core::vector::{Command, Paint, span};
+    let floats = |values: &[f32]| values.iter().copied().map(f64::from).collect::<Vec<f64>>();
+    let mut out = SvgCommand {
+        kind: "pop".to_owned(),
+        node: None,
+        transform: Vec::new(),
+        bounds: None,
+        verbs: Vec::new(),
+        points: Vec::new(),
+        paint: None,
+        width: None,
+        dashes: Vec::new(),
+        opacity: None,
+        clips: 0,
+    };
+    let (shape, paint) = match command {
+        Command::Fill { node, shape, paint } => {
+            out.kind = "fill".to_owned();
+            out.node = Some(*node);
+            (shape, paint)
+        }
+        Command::Stroke {
+            node,
+            shape,
+            paint,
+            stroke,
+        } => {
+            out.kind = "stroke".to_owned();
+            out.node = Some(*node);
+            out.width = Some(f64::from(stroke.width));
+            out.dashes = floats(&list.dashes[span(stroke.dashes)]);
+            (shape, paint)
+        }
+        Command::Push { opacity, clips } => {
+            out.kind = "push".to_owned();
+            out.opacity = Some(f64::from(*opacity));
+            out.clips = u32::try_from(clips.1).unwrap_or(u32::MAX);
+            return out;
+        }
+        Command::Pop => return out,
+    };
+    out.transform = floats(&shape.transform);
+    out.bounds = list.bounds(shape).map(|bounds| floats(&bounds));
+    out.verbs = list.verbs(shape).iter().copied().map(u32::from).collect();
+    out.points = floats(list.points(shape));
+    out.paint = Some(match paint {
+        Paint::Color(color) => color.to_css(),
+        Paint::Linear { .. } => "linear-gradient".to_owned(),
+        Paint::Radial { .. } => "radial-gradient".to_owned(),
+    });
+    out
+}
+
 #[napi]
 pub struct Core {
     inner: sveltenative_core::Core,
@@ -199,6 +277,19 @@ impl Core {
     #[napi]
     pub fn press(&mut self, id: Option<u32>) {
         self.inner.press(id);
+    }
+
+    #[napi]
+    pub fn svg(&mut self, id: u32) -> Option<Svg> {
+        let list = self.inner.drawing(id)?.clone();
+        Some(Svg {
+            key: self.inner.drawing_key(id).to_string(),
+            commands: list
+                .commands
+                .iter()
+                .map(|command| svg_command(&list, command))
+                .collect(),
+        })
     }
 
     #[napi]

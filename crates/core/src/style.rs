@@ -19,6 +19,7 @@ use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
 use crate::select::El;
+use crate::svg::{self, Svg};
 use crate::tree::NodeId;
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
@@ -213,6 +214,7 @@ pub struct ComputedStyle {
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
+    pub svg: Rc<Svg>,
     pub collapse: bool,
     pub pointer_events: bool,
     pub vars: Rc<HashMap<String, String>>,
@@ -321,6 +323,7 @@ impl ComputedStyle {
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
+            svg: Rc::new(Svg::default()),
             collapse: false,
             pointer_events: true,
             vars: Rc::new(HashMap::new()),
@@ -348,6 +351,7 @@ impl ComputedStyle {
             color_scheme: parent.color_scheme,
             dark: parent.dark,
             vars: parent.vars.clone(),
+            svg: Svg::inherited(&parent.svg),
             ..env.clone()
         }
     }
@@ -958,6 +962,7 @@ impl ComputedStyle {
             _ if paint::is_longhand(name) => {
                 paint::copy(Rc::make_mut(&mut self.paint), name, &from.paint)
             }
+            _ if svg::is_longhand(name) => svg::copy(Rc::make_mut(&mut self.svg), name, &from.svg),
             _ => {}
         }
     }
@@ -979,6 +984,9 @@ impl ComputedStyle {
         }
         if paint::is_longhand(name) {
             return paint::set(Rc::make_mut(&mut self.paint), name, value, units, self.dark);
+        }
+        if svg::is_longhand(name) {
+            return svg::set(Rc::make_mut(&mut self.svg), name, value, units, self.dark);
         }
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
@@ -1553,6 +1561,7 @@ impl ComputedStyle {
                 .z_index
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
+            _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ => return paint::css_value(&self.paint, name, self.color),
         })
     }
@@ -1979,18 +1988,48 @@ fn dimension_value(value: &str) -> Option<String> {
     }
 }
 
-fn hints_of(element: &crate::tree::Element) -> Vec<Declaration> {
-    if !DIMENSION_HINTS.contains(&element.tag.as_str()) {
+fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
+    let Some(element) = tree.element(id) else {
         return Vec::new();
+    };
+    let mut css = String::new();
+    if DIMENSION_HINTS.contains(&element.tag.as_str()) || (element.svg && element.tag == "svg") {
+        for name in ["width", "height"] {
+            if let Some(value) = element.attr(name).and_then(dimension_value) {
+                css.push_str(&format!("{name}: {value};"));
+            }
+        }
     }
-    let css: String = ["width", "height"]
-        .iter()
-        .filter_map(|name| {
-            let value = dimension_value(element.attr(name)?)?;
-            Some(format!("{name}: {value};"))
-        })
-        .collect();
-    css::parse_style_attribute(&css)
+    if !element.svg {
+        return css::parse_style_attribute(&css);
+    }
+    let nested = tree
+        .node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.svg);
+    if nested {
+        css.push_str("transform-origin: 0 0;");
+    }
+    let mut hints = css::parse_style_attribute(&css);
+    for (name, value) in &element.attrs {
+        let value = if name == "transform" {
+            svg::transform_attribute(value)
+        } else {
+            svg::PRESENTATION
+                .contains(&name.as_str())
+                .then(|| value.trim().to_owned())
+        };
+        let Some(value) = value.filter(|value| !value.contains([';', '{', '}', '!'])) else {
+            continue;
+        };
+        hints.extend(
+            css::parse_style_attribute(&format!("{name}: {value}"))
+                .into_iter()
+                .filter(|declaration| declaration.name == *name),
+        );
+    }
+    hints
 }
 
 impl Default for Styler {
@@ -2226,7 +2265,7 @@ impl Styler {
                 }
             }
         }
-        let hints = tree.element(id).map(hints_of).unwrap_or_default();
+        let hints = hints_of(tree, id);
         for (d, declaration) in hints.iter().enumerate() {
             matched.push(Matched {
                 declaration,
@@ -2350,7 +2389,7 @@ impl Styler {
             "inherit" => style.copy(name, parent),
             "initial" => style.copy(name, initial),
             "unset" | "revert" | "revert-layer" => {
-                if INHERITED.contains(&name) {
+                if INHERITED.contains(&name) || svg::INHERITED.contains(&name) {
                     style.copy(name, parent);
                 } else {
                     style.copy(name, initial);

@@ -97,6 +97,7 @@ typedef struct {
   uint8_t overscroll[2];
   uint8_t effects;
   uint64_t effects_key;
+  uint64_t svg;
 } SnNode;
 
 typedef struct {
@@ -186,6 +187,51 @@ typedef struct {
   size_t filter_count;
 } SnPaint;
 
+typedef struct {
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+  float transform[6];
+  uint8_t rule;
+} SnSvgPath;
+
+typedef struct {
+  uint8_t kind;
+  SnColor color;
+  float start[2];
+  float end[2];
+  float radius;
+  float start_radius;
+  float transform[6];
+  uint8_t spread;
+  const SnStop *stops;
+  size_t stop_count;
+} SnSvgPaint;
+
+typedef struct {
+  uint8_t kind;
+  uint32_t node;
+  SnSvgPath path;
+  SnSvgPaint paint;
+  float width;
+  uint8_t cap;
+  uint8_t join;
+  float miter;
+  const float *dashes;
+  size_t dash_count;
+  float dash_offset;
+  float opacity;
+  const SnSvgPath *clips;
+  size_t clip_count;
+} SnSvgCommand;
+
+typedef struct {
+  const SnSvgCommand *commands;
+  size_t count;
+  uint64_t key;
+} SnSvg;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -225,6 +271,8 @@ void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 SnFontFaces sn_core_font_faces(SnCore *core);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
+
+SnSvg sn_core_svg(SnCore *core, uint32_t id);
 
 #ifdef __cplusplus
 }  // extern "C"

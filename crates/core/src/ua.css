@@ -285,3 +285,7 @@ a:focus-visible {
 input:is([type="checkbox" i], [type="radio" i]):focus-visible {
   outline-offset: 2px;
 }
+
+svg:not(:root) {
+  overflow: hidden;
+}

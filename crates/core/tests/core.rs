@@ -355,3 +355,112 @@ fn incremental_round_trip(seed: u32, extra: &str) {
         }
     }
 }
+
+#[test]
+fn svg_sizes_like_a_replaced_element() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("style", "width: 100px")]);
+    let fill = b.element(div, "svg", &[("viewBox", "0 0 40 20")]);
+    let icon = b.element(
+        BODY,
+        "svg",
+        &[("width", "24"), ("height", "24"), ("class", "size-4")],
+    );
+    let blank = b.element(BODY, "svg", &[("style", "display: block")]);
+    b.sheet(".size-4 { width: 16px; height: 16px; }");
+    let mut core = b.core();
+    assert_eq!(core.absolute_frame(fill), frame(8.0, 8.0, 100.0, 50.0));
+    assert_eq!(
+        core.frame(icon).map(|f| (f.width, f.height)),
+        Some((16.0, 16.0))
+    );
+    assert_eq!(
+        core.frame(blank).map(|f| (f.width, f.height)),
+        Some((300.0, 150.0))
+    );
+}
+
+#[test]
+fn svg_presentation_attributes_sit_below_author_css() {
+    let mut b = Builder::new();
+    b.sheet(".thin { stroke-width: 1.5; } .muted { color: rgb(1, 2, 3); }");
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("stroke", "currentColor"),
+            ("stroke-width", "2"),
+            ("fill", "none"),
+            ("class", "muted"),
+        ],
+    );
+    let gradient = b.element(svg, "linearGradient", &[("id", "g")]);
+    let stop = b.element(gradient, "stop", &[("stop-color", "red")]);
+    let path = b.element(
+        svg,
+        "path",
+        &[("class", "thin"), ("transform", "rotate(90 12 12)")],
+    );
+    let mut core = b.core();
+    assert_eq!(core.tag(gradient), Some("linearGradient"));
+    let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name);
+    assert_eq!(
+        value(&mut core, path, "stroke-width").as_deref(),
+        Some("1.5px")
+    );
+    assert_eq!(
+        value(&mut core, path, "stroke").as_deref(),
+        Some("rgb(1, 2, 3)")
+    );
+    assert_eq!(value(&mut core, path, "fill").as_deref(), Some("none"));
+    assert_eq!(
+        value(&mut core, stop, "stop-color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+    assert_eq!(
+        value(&mut core, path, "transform-origin").as_deref(),
+        Some("0px 0px")
+    );
+    assert_eq!(
+        value(&mut core, path, "transform").as_deref(),
+        Some("matrix(0, 1, -1, 0, 24, 0)")
+    );
+    assert_eq!(core.frame(path), None);
+}
+
+#[test]
+fn svg_drawings_change_only_with_their_subtree() {
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("width", "24"),
+            ("height", "24"),
+            ("stroke", "currentColor"),
+        ],
+    );
+    let path = b.element(svg, "path", &[("d", "M0 0L24 24")]);
+    let text = b.element(BODY, "p", &[]);
+    b.text(text, "hello");
+    let mut core = b.core();
+    core.update();
+    let key = core.drawing_key(svg);
+    assert_ne!(key, 0);
+    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(2));
+
+    let mut more = Builder::new();
+    more.next = 100;
+    more.text(text, " world");
+    core.apply(&more.words, &more.strings).expect("ops apply");
+    core.update();
+    assert_eq!(core.drawing_key(svg), key);
+
+    let mut change = Builder::new();
+    let (name, value) = (change.string("d"), change.string("M0 0L12 12"));
+    change.words.extend([op::SET_ATTR, path, name, value]);
+    core.apply(&change.words, &change.strings)
+        .expect("ops apply");
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+}

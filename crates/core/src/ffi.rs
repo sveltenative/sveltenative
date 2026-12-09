@@ -152,6 +152,7 @@ pub struct SnNode {
     pub overscroll: [u8; 2],
     pub effects: u8,
     pub effects_key: u64,
+    pub svg: u64,
 }
 
 pub const SN_EFFECT_SHADOWS: u8 = 1;
@@ -302,7 +303,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     }
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
-    (node.paint_order, node.effects_key).hash(&mut hasher);
+    (node.paint_order, node.effects_key, node.svg).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -415,8 +416,73 @@ impl TextMeasurer for Callback {
     }
 }
 
+pub const SN_SVG_FILL: u8 = 0;
+pub const SN_SVG_STROKE: u8 = 1;
+pub const SN_SVG_PUSH: u8 = 2;
+pub const SN_SVG_POP: u8 = 3;
+
+pub const SN_SVG_PAINT_NONE: u8 = 0;
+pub const SN_SVG_PAINT_COLOR: u8 = 1;
+pub const SN_SVG_PAINT_LINEAR: u8 = 2;
+pub const SN_SVG_PAINT_RADIAL: u8 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgPath {
+    pub verbs: *const u8,
+    pub verb_count: usize,
+    pub points: *const f32,
+    pub point_count: usize,
+    pub transform: [f32; 6],
+    pub rule: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgPaint {
+    pub kind: u8,
+    pub color: SnColor,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub radius: f32,
+    pub start_radius: f32,
+    pub transform: [f32; 6],
+    pub spread: u8,
+    pub stops: *const SnStop,
+    pub stop_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgCommand {
+    pub kind: u8,
+    pub node: u32,
+    pub path: SnSvgPath,
+    pub paint: SnSvgPaint,
+    pub width: f32,
+    pub cap: u8,
+    pub join: u8,
+    pub miter: f32,
+    pub dashes: *const f32,
+    pub dash_count: usize,
+    pub dash_offset: f32,
+    pub opacity: f32,
+    pub clips: *const SnSvgPath,
+    pub clip_count: usize,
+}
+
+#[repr(C)]
+pub struct SnSvg {
+    pub commands: *const SnSvgCommand,
+    pub count: usize,
+    pub key: u64,
+}
+
 pub struct SnCore {
     core: Core,
+    svg_commands: Vec<SnSvgCommand>,
+    svg_clips: Vec<SnSvgPath>,
+    svg_stops: Vec<SnStop>,
     nodes: Vec<SnNode>,
     value: String,
     ids: Vec<u32>,
@@ -566,6 +632,11 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         overscroll: style.paint.overscroll,
         effects,
         effects_key,
+        svg: if is_text {
+            0
+        } else {
+            core.drawing_key(node.id)
+        },
     }
 }
 
@@ -618,6 +689,9 @@ fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
 pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -> *mut SnCore {
     Box::into_raw(Box::new(SnCore {
         core: Core::new(Box::new(Callback { context, measure })),
+        svg_commands: Vec::new(),
+        svg_clips: Vec::new(),
+        svg_stops: Vec::new(),
         nodes: Vec::new(),
         value: String::new(),
         ids: Vec::new(),
@@ -1059,5 +1133,175 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         layer_count: layers.len(),
         filters: filters.as_ptr(),
         filter_count: filters.len(),
+    }
+}
+
+fn svg_path(list: &crate::vector::DisplayList, shape: &crate::vector::Shape) -> SnSvgPath {
+    let verbs = list.verbs(shape);
+    let points = list.points(shape);
+    SnSvgPath {
+        verbs: verbs.as_ptr(),
+        verb_count: verbs.len(),
+        points: points.as_ptr(),
+        point_count: points.len() / 2,
+        transform: shape.transform,
+        rule: shape.rule,
+    }
+}
+
+fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPaint {
+    use crate::vector::{Paint, span};
+    let mut out = SnSvgPaint {
+        kind: SN_SVG_PAINT_NONE,
+        color: Rgba::TRANSPARENT.into(),
+        start: [0.0; 2],
+        end: [0.0; 2],
+        radius: 0.0,
+        start_radius: 0.0,
+        transform: paint::IDENTITY_AFFINE,
+        spread: 0,
+        stops: stops.as_ptr(),
+        stop_count: 0,
+    };
+    match paint {
+        None => {}
+        Some(Paint::Color(color)) => {
+            out.kind = SN_SVG_PAINT_COLOR;
+            out.color = (*color).into();
+        }
+        Some(Paint::Linear {
+            start,
+            end,
+            transform,
+            spread,
+            stops: range,
+        }) => {
+            out.kind = SN_SVG_PAINT_LINEAR;
+            out.start = *start;
+            out.end = *end;
+            out.transform = *transform;
+            out.spread = *spread;
+            out.stops = stops[span(*range)].as_ptr();
+            out.stop_count = range.1;
+        }
+        Some(Paint::Radial {
+            focal,
+            center,
+            radius,
+            focal_radius,
+            transform,
+            spread,
+            stops: range,
+        }) => {
+            out.kind = SN_SVG_PAINT_RADIAL;
+            out.start = *focal;
+            out.end = *center;
+            out.radius = *radius;
+            out.start_radius = *focal_radius;
+            out.transform = *transform;
+            out.spread = *spread;
+            out.stops = stops[span(*range)].as_ptr();
+            out.stop_count = range.1;
+        }
+    }
+    out
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Commands are in
+/// paint order; every path transform maps path coordinates into the node's border box. `key`
+/// matches the node's `svg` field, and is 0 when the node draws no SVG.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
+    use crate::vector::{Command, span};
+    let SnCore {
+        core,
+        svg_commands,
+        svg_clips,
+        svg_stops,
+        ..
+    } = unsafe { &mut *core };
+    svg_commands.clear();
+    svg_clips.clear();
+    svg_stops.clear();
+    core.update();
+    let key = core.drawing_key(id);
+    let Some(list) = core.drawing(id) else {
+        return SnSvg {
+            commands: svg_commands.as_ptr(),
+            count: 0,
+            key: 0,
+        };
+    };
+    svg_stops.extend(list.stops.iter().map(|(color, offset)| SnStop {
+        color: (*color).into(),
+        offset: *offset,
+    }));
+    svg_clips.extend(list.clips.iter().map(|shape| svg_path(list, shape)));
+    let empty_path = SnSvgPath {
+        verbs: list.verbs.as_ptr(),
+        verb_count: 0,
+        points: list.points.as_ptr(),
+        point_count: 0,
+        transform: paint::IDENTITY_AFFINE,
+        rule: 0,
+    };
+    for command in &list.commands {
+        let mut out = SnSvgCommand {
+            kind: SN_SVG_POP,
+            node: u32::MAX,
+            path: empty_path,
+            paint: svg_paint(None, svg_stops),
+            width: 0.0,
+            cap: 0,
+            join: 0,
+            miter: 4.0,
+            dashes: list.dashes.as_ptr(),
+            dash_count: 0,
+            dash_offset: 0.0,
+            opacity: 1.0,
+            clips: svg_clips.as_ptr(),
+            clip_count: 0,
+        };
+        match command {
+            Command::Fill { node, shape, paint } => {
+                out.kind = SN_SVG_FILL;
+                out.node = *node;
+                out.path = svg_path(list, shape);
+                out.paint = svg_paint(Some(paint), svg_stops);
+            }
+            Command::Stroke {
+                node,
+                shape,
+                paint,
+                stroke,
+            } => {
+                let dashes = &list.dashes[span(stroke.dashes)];
+                out.kind = SN_SVG_STROKE;
+                out.node = *node;
+                out.path = svg_path(list, shape);
+                out.paint = svg_paint(Some(paint), svg_stops);
+                out.width = stroke.width;
+                out.cap = stroke.cap;
+                out.join = stroke.join;
+                out.miter = stroke.miter;
+                out.dashes = dashes.as_ptr();
+                out.dash_count = dashes.len();
+                out.dash_offset = stroke.offset;
+            }
+            Command::Push { opacity, clips } => {
+                out.kind = SN_SVG_PUSH;
+                out.opacity = *opacity;
+                out.clips = svg_clips[span(*clips)].as_ptr();
+                out.clip_count = clips.1;
+            }
+            Command::Pop => {}
+        }
+        svg_commands.push(out);
+    }
+    SnSvg {
+        commands: svg_commands.as_ptr(),
+        count: svg_commands.len(),
+        key,
     }
 }

@@ -8,9 +8,11 @@ pub mod motion;
 pub mod paint;
 pub mod select;
 pub mod style;
+pub mod svg;
 pub mod text;
 pub mod tree;
 pub mod values;
+pub mod vector;
 
 use layout::{Frame, Layout, LayoutState, RenderNode};
 use style::{ComputedStyle, Env, Reach, Styler};
@@ -57,6 +59,14 @@ pub enum OpError {
     Hierarchy(usize),
 }
 
+struct Drawing {
+    key: u64,
+    offset: [f32; 2],
+    size: [f32; 2],
+    markup: vector::Markup,
+    list: Option<vector::DisplayList>,
+}
+
 pub struct Core {
     tree: Tree,
     styler: Styler,
@@ -74,6 +84,8 @@ pub struct Core {
     measurer: Box<dyn TextMeasurer>,
     scroll: std::collections::HashMap<NodeId, (f32, f32)>,
     containers: std::collections::HashMap<NodeId, [f32; 2]>,
+    drawings: std::collections::HashMap<NodeId, Drawing>,
+    redraw: std::collections::HashSet<NodeId>,
 }
 
 impl Core {
@@ -98,6 +110,14 @@ impl Core {
             measurer,
             scroll: std::collections::HashMap::new(),
             containers: std::collections::HashMap::new(),
+            drawings: std::collections::HashMap::new(),
+            redraw: std::collections::HashSet::new(),
+        }
+    }
+
+    fn vector_changed(&mut self, id: NodeId) {
+        if let Some(root) = self.tree.get(id).and_then(|_| self.tree.svg_root(id)) {
+            self.redraw.insert(root);
         }
     }
 
@@ -258,6 +278,8 @@ impl Core {
                     {
                         return Err(OpError::Hierarchy(at));
                     }
+                    self.vector_changed(args[0]);
+                    self.vector_changed(args[1]);
                     let moved: Vec<NodeId> = match self.tree.node(args[1]).kind {
                         Kind::Fragment => self.tree.children(args[1]).collect(),
                         _ => vec![args[1]],
@@ -281,6 +303,7 @@ impl Core {
                     return Err(OpError::MissingNode(args[0], at));
                 }
                 op::REMOVE => {
+                    self.vector_changed(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     if let Some(parent) = parent {
                         self.layout.invalidate(&self.tree, parent);
@@ -297,6 +320,7 @@ impl Core {
                         node.kind = Kind::Text(text(args[1])?.clone());
                     }
                     if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
+                        self.vector_changed(parent);
                         self.invalidate(parent, RESTYLE_SELF);
                         self.layout.invalidate(&self.tree, parent);
                     }
@@ -348,6 +372,7 @@ impl Core {
                         return Err(OpError::MissingNode(args[0], at));
                     }
                     if let Some(parent) = self.tree.node(args[0]).parent {
+                        self.vector_changed(parent);
                         self.layout.invalidate(&self.tree, parent);
                         self.position_changed(args[0]);
                         self.focus_moved(&[args[0]]);
@@ -371,11 +396,10 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId) {
         self.element_changed(id);
         self.changes.attributes.push(id);
-        if self
-            .tree
-            .element(id)
-            .is_some_and(|element| matches!(element.tag.as_str(), "img" | "input" | "textarea"))
-        {
+        self.vector_changed(id);
+        if self.tree.element(id).is_some_and(|element| {
+            matches!(element.tag.as_str(), "img" | "input" | "textarea" | "svg")
+        }) {
             self.layout.invalidate(&self.tree, id);
         }
     }
@@ -445,6 +469,12 @@ impl Core {
                     rem = style.font_size;
                     force_children = true;
                 }
+                if self.styles[id as usize].as_ref() != Some(&style)
+                    && self.tree.element(id).is_some_and(|element| element.svg)
+                    && let Some(root) = self.tree.svg_root(id)
+                {
+                    self.redraw.insert(root);
+                }
                 if let Some(previous) = &self.styles[id as usize] {
                     if *previous != style {
                         force_children = true;
@@ -496,7 +526,88 @@ impl Core {
                 break;
             }
         }
+        self.sync_drawings();
         self.dirty = false;
+    }
+
+    fn sync_drawings(&mut self) {
+        let forced = std::mem::take(&mut self.redraw);
+        let mut roots: Vec<NodeId> = forced.iter().copied().collect();
+        if self.changes.layout {
+            self.drawings
+                .retain(|id, _| self.render_index.contains_key(id));
+            roots.extend(
+                self.render
+                    .iter()
+                    .filter(|node| node.id == node.style_of && node.text.is_none())
+                    .map(|node| node.id)
+                    .filter(|&id| {
+                        self.tree
+                            .element(id)
+                            .is_some_and(|element| element.svg && element.tag == "svg")
+                    }),
+            );
+        }
+        roots.sort_unstable();
+        roots.dedup();
+        for id in roots {
+            let (Some(node), Some(style)) = (self.render_node(id), self.style(id)) else {
+                continue;
+            };
+            if !self
+                .tree
+                .element(id)
+                .is_some_and(|element| element.svg && element.tag == "svg")
+            {
+                continue;
+            }
+            let left = style.border(3) + node.padding[3];
+            let top = style.border(0) + node.padding[0];
+            let size = [
+                (node.frame.width - left - style.border(1) - node.padding[1]).max(0.0),
+                (node.frame.height - top - style.border(2) - node.padding[2]).max(0.0),
+            ];
+            let offset = [left, top];
+            let previous = self.drawings.get(&id);
+            if !forced.contains(&id)
+                && previous.is_some_and(|drawing| drawing.size == size && drawing.offset == offset)
+            {
+                continue;
+            }
+            let markup = vector::markup(&self.tree, &self.styles, id, size);
+            if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
+            {
+                continue;
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&markup.text, &mut hasher);
+            std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
+            let key = std::hash::Hasher::finish(&hasher).max(1);
+            self.drawings.insert(
+                id,
+                Drawing {
+                    key,
+                    offset,
+                    size,
+                    markup,
+                    list: None,
+                },
+            );
+            self.changes.styles.push(id);
+        }
+    }
+
+    pub fn drawing_key(&self, id: NodeId) -> u64 {
+        self.drawings.get(&id).map_or(0, |drawing| drawing.key)
+    }
+
+    pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
+        self.update();
+        let drawing = self.drawings.get_mut(&id)?;
+        if drawing.list.is_none() {
+            drawing.list = Some(vector::build(&drawing.markup, drawing.offset));
+        }
+        drawing.list.as_ref()
     }
 
     fn sync_containers(&mut self) -> bool {
@@ -597,7 +708,7 @@ impl Core {
         {
             let atomic = style.display != style::Display::Inline
                 || self.control(id).is_some()
-                || matches!(self.tag(id), Some("img" | "button" | "select"));
+                || matches!(self.tag(id), Some("img" | "button" | "select" | "svg"));
             let snap = |value: f32| (value * 64.0).trunc() / 64.0;
             let frame = node.frame;
             let size = if atomic {

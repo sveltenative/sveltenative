@@ -84,6 +84,7 @@ struct Leaf {
     boxed: bool,
     sizing: Option<Sizing>,
     natural: Option<(f32, f32)>,
+    vector: Option<Option<f32>>,
     strut: bool,
 }
 
@@ -434,6 +435,7 @@ impl<'a> Layout<'a> {
                     boxed,
                     sizing: None,
                     natural: None,
+                    vector: None,
                     strut: false,
                 },
             )
@@ -471,11 +473,7 @@ impl<'a> Layout<'a> {
             }
             Item::Element(id) => {
                 let style = self.style(id)?;
-                if self
-                    .tree
-                    .element(id)
-                    .is_some_and(|element| element.tag == "img")
-                {
+                if self.tree.element(id).is_some_and(is_replaced) {
                     return self.element(id);
                 }
                 if style.display == Display::Inline && self.only_text(id) {
@@ -569,6 +567,7 @@ impl<'a> Layout<'a> {
                 rows,
             }),
             natural: None,
+            vector: None,
             strut: false,
         })
     }
@@ -603,6 +602,38 @@ impl<'a> Layout<'a> {
                 boxed: true,
                 sizing: None,
                 natural: Some(natural),
+                vector: None,
+                strut: false,
+            },
+        ))
+    }
+
+    fn vector(&self, id: NodeId, style: &ComputedStyle) -> Option<(Style, Leaf)> {
+        let element = self
+            .tree
+            .element(id)
+            .filter(|element| element.svg && element.tag == "svg")?;
+        let ratio = element
+            .attr("viewBox")
+            .and_then(crate::svg::view_box)
+            .map(|[_, _, width, height]| width / height);
+        let mut taffy_style = taffy_style(style);
+        taffy_style.item_is_replaced = true;
+        if style.aspect_ratio.is_none() && !has_definite_size(style) {
+            taffy_style.aspect_ratio = ratio;
+        }
+        if ratio.is_some() && style.width.is_none() && style.height.is_none() {
+            taffy_style.size.width = Dimension::percent(1.0);
+        }
+        Some((
+            taffy_style,
+            Leaf {
+                text: String::new(),
+                style_of: id,
+                boxed: true,
+                sizing: None,
+                natural: None,
+                vector: Some(ratio),
                 strut: false,
             },
         ))
@@ -656,7 +687,9 @@ impl<'a> Layout<'a> {
                 ..taffy_style(style)
             };
             (node_style, Vec::new(), Some(leaf))
-        } else if let Some((node_style, leaf)) = self.image(id, style) {
+        } else if let Some((node_style, leaf)) =
+            self.image(id, style).or_else(|| self.vector(id, style))
+        {
             (node_style, Vec::new(), Some(leaf))
         } else {
             (taffy_style(style), self.contents(id, style), None)
@@ -770,11 +803,17 @@ impl<'a> Layout<'a> {
                     boxed: false,
                     sizing: None,
                     natural: None,
+                    vector: None,
                     strut: true,
                 },
             )
             .expect("taffy strut");
         self.own(strut, Owner::Anonymous);
+        let full = self
+            .state
+            .taffy
+            .style(*first)
+            .is_ok_and(|style| style.size.width == Dimension::percent(1.0));
         let group = container(
             &mut self.state.taffy,
             Style {
@@ -785,6 +824,14 @@ impl<'a> Layout<'a> {
                 min_size: Size {
                     width: LengthPercentageAuto::length(0.0),
                     height: LengthPercentageAuto::auto(),
+                },
+                size: Size {
+                    width: if full {
+                        Dimension::percent(1.0)
+                    } else {
+                        Dimension::auto()
+                    },
+                    height: Dimension::auto(),
                 },
                 ..Style::default()
             },
@@ -896,6 +943,13 @@ impl<'a> Layout<'a> {
                                     width: 0.0,
                                     ..measurer.measure("0", text_style, None)
                                 },
+                                _ if let Some(ratio) = leaf.vector => {
+                                    let fill = match available.width {
+                                        AvailableSpace::Definite(width) => width,
+                                        _ => 0.0,
+                                    };
+                                    vector(ratio, known, fill)
+                                }
                                 (Some(natural), _) => replaced(natural, known),
                                 (None, Some(sizing)) => intrinsic(sizing, text_style, measurer),
                                 (None, None) => measurer.measure(&leaf.text, text_style, max_width),
@@ -913,6 +967,10 @@ impl<'a> Layout<'a> {
                         0.0
                     };
                     output.baselines.first = Some(match (leaf.natural, leaf.sizing) {
+                        _ if leaf.vector.is_some() => {
+                            output.size.height
+                                + text_style.margin[2].map_or(0.0, |margin| margin.px)
+                        }
                         (Some(_), _) => {
                             output.size.height
                                 + text_style.margin[2].map_or(0.0, |margin| margin.px)
@@ -1040,6 +1098,27 @@ impl<'a> Layout<'a> {
             });
         }
         tree_order(self.tree, out)
+    }
+}
+
+fn is_replaced(element: &crate::tree::Element) -> bool {
+    element.tag == "img" || (element.svg && element.tag == "svg")
+}
+
+fn vector(ratio: Option<f32>, known: Size<Option<f32>>, fill: f32) -> Measured {
+    let (width, height) = match (known.width, known.height, ratio) {
+        (Some(width), Some(height), _) => (width, height),
+        (Some(width), None, Some(ratio)) => (width, width / ratio),
+        (Some(width), None, None) => (width, 150.0),
+        (None, Some(height), Some(ratio)) => (height * ratio, height),
+        (None, Some(height), None) => (300.0, height),
+        (None, None, Some(ratio)) => (fill, fill / ratio),
+        (None, None, None) => (300.0, 150.0),
+    };
+    Measured {
+        width,
+        height,
+        baseline: height,
     }
 }
 

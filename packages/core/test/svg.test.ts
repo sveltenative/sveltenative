@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { render } from "@sveltenative/core/headless";
+import Icon from "./fixtures/Icon.svelte";
+
+describe("svg", () => {
+  it("draws an icon as one replaced box and redraws when its paint changes", async () => {
+    const app = render(Icon);
+    const svg = app.byTag("svg");
+    expect(app.rect(svg)).toMatchObject({ width: 24, height: 24 });
+    expect(app.style(app.byTag("path"), "stroke")).toBe("rgb(0, 0, 255)");
+
+    const before = app.core.svg(svg.id);
+    expect(before?.commands.map((command) => command.kind)).toEqual([
+      "stroke",
+      "stroke",
+    ]);
+    expect(before?.commands[1]).toMatchObject({
+      verbs: [0, 1, 1],
+      points: [9, 12, 11, 14, 15, 10],
+      paint: "rgb(0, 0, 255)",
+      width: 2,
+    });
+
+    app.click(app.byTag("button"));
+    const after = app.core.svg(svg.id);
+    expect(after?.key).not.toBe(before?.key);
+    expect(after?.commands[0]?.paint).toBe("rgb(255, 0, 0)");
+
+    app.click(app.byText("badge"));
+    const badge = app.core.svg(svg.id);
+    expect(badge?.commands.at(-1)).toMatchObject({
+      kind: "fill",
+      paint: "linear-gradient",
+    });
+    expect(app.core.hitTest(20, 20)).toBe(svg.id);
+    await app.destroy();
+  });
+});

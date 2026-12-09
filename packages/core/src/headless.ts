@@ -41,6 +41,21 @@ export type Options = {
 };
 export type Rect = { x: number; y: number; width: number; height: number };
 
+export type SvgCommand = {
+  kind: "fill" | "stroke" | "push" | "pop";
+  node: number | null;
+  transform: Array<number>;
+  bounds: Array<number> | null;
+  verbs: Array<number>;
+  points: Array<number>;
+  paint: string | null;
+  width: number | null;
+  dashes: Array<number>;
+  opacity: number | null;
+  clips: number;
+};
+export type SvgDrawing = { key: string; commands: Array<SvgCommand> };
+
 type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
   setViewport: (viewport: Viewport) => void;
@@ -49,6 +64,7 @@ type NativeCore = {
   hitTest: (x: number, y: number) => number | null;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  svg: (id: number) => SvgDrawing | null;
 };
 
 const native = createRequire(import.meta.url)(

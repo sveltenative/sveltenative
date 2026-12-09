@@ -12,4 +12,6 @@ cssparser = "0.38.0"
 cssparser-color = "0.6"
 precomputed-hash = "0.1"
 selectors = "0.43"
+svgtypes = "0.16.2"
 taffy = "0.16"
+usvg = { version = "0.51.0", default-features = false }

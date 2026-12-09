@@ -66,6 +66,20 @@ export const PROPERTIES = [
   "animation-direction",
   "animation-fill-mode",
   "animation-play-state",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "stroke",
+  "stroke-width",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "vector-effect",
+  "stop-color",
+  "stop-opacity",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,
@@ -75,11 +89,29 @@ export const PROPERTIES = [
   ]),
 ];
 
+export const SHAPES = [
+  "path",
+  "rect",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+];
+
+export type Geometry = {
+  bbox: [number, number, number, number];
+  ctm: [number, number, number, number, number, number];
+};
+
 export type Measured = {
   tag: string;
   rect: [number, number, number, number];
   styles: Record<string, string>;
   hit: number;
+  inSvg: boolean;
+  geometry: Geometry | null;
 };
 
 export const TOLERANCE = 1 / 64 + 1e-4;
+export const GEOMETRY_TOLERANCE = 1e-3;
