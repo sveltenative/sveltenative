@@ -132,6 +132,11 @@ impl Core {
         self.dirty = true;
     }
 
+    pub fn invalidate_fonts(&mut self) {
+        self.layout = LayoutState::default();
+        self.dirty = true;
+    }
+
     fn invalidate(&mut self, id: NodeId, bits: u8) {
         if self.full_restyle || self.tree.get(id).is_none() {
             return;

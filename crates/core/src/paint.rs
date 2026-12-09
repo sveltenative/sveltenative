@@ -1605,3 +1605,224 @@ pub fn resolve_stops(gradient: &Gradient, length: f32, current: Rgba) -> Vec<(Rg
         })
         .collect()
 }
+
+pub type ColorMatrix = [f32; 20];
+
+pub const IDENTITY_COLORS: ColorMatrix = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    0.0,
+];
+
+fn rgb_matrix(rows: [[f32; 3]; 3], offset: f32) -> ColorMatrix {
+    let mut matrix = IDENTITY_COLORS;
+    for (row, values) in rows.iter().enumerate() {
+        matrix[row * 5..row * 5 + 3].copy_from_slice(values);
+        matrix[row * 5 + 4] = offset;
+    }
+    matrix
+}
+
+pub fn filter_matrix(filter: &Filter) -> Option<ColorMatrix> {
+    let amount = filter.amount;
+    let inverse = 1.0 - amount.min(1.0);
+    Some(match FILTERS[usize::from(filter.kind)] {
+        "brightness" => rgb_matrix(
+            [[amount, 0.0, 0.0], [0.0, amount, 0.0], [0.0, 0.0, amount]],
+            0.0,
+        ),
+        "contrast" => rgb_matrix(
+            [[amount, 0.0, 0.0], [0.0, amount, 0.0], [0.0, 0.0, amount]],
+            0.5 - 0.5 * amount,
+        ),
+        "invert" => {
+            let slope = 1.0 - 2.0 * amount.min(1.0);
+            rgb_matrix(
+                [[slope, 0.0, 0.0], [0.0, slope, 0.0], [0.0, 0.0, slope]],
+                amount.min(1.0),
+            )
+        }
+        "grayscale" => rgb_matrix(
+            [
+                [
+                    0.2126 + 0.7874 * inverse,
+                    0.7152 - 0.7152 * inverse,
+                    0.0722 - 0.0722 * inverse,
+                ],
+                [
+                    0.2126 - 0.2126 * inverse,
+                    0.7152 + 0.2848 * inverse,
+                    0.0722 - 0.0722 * inverse,
+                ],
+                [
+                    0.2126 - 0.2126 * inverse,
+                    0.7152 - 0.7152 * inverse,
+                    0.0722 + 0.9278 * inverse,
+                ],
+            ],
+            0.0,
+        ),
+        "sepia" => rgb_matrix(
+            [
+                [
+                    0.393 + 0.607 * inverse,
+                    0.769 - 0.769 * inverse,
+                    0.189 - 0.189 * inverse,
+                ],
+                [
+                    0.349 - 0.349 * inverse,
+                    0.686 + 0.314 * inverse,
+                    0.168 - 0.168 * inverse,
+                ],
+                [
+                    0.272 - 0.272 * inverse,
+                    0.534 - 0.534 * inverse,
+                    0.131 + 0.869 * inverse,
+                ],
+            ],
+            0.0,
+        ),
+        "saturate" => rgb_matrix(
+            [
+                [
+                    0.213 + 0.787 * amount,
+                    0.715 - 0.715 * amount,
+                    0.072 - 0.072 * amount,
+                ],
+                [
+                    0.213 - 0.213 * amount,
+                    0.715 + 0.285 * amount,
+                    0.072 - 0.072 * amount,
+                ],
+                [
+                    0.213 - 0.213 * amount,
+                    0.715 - 0.715 * amount,
+                    0.072 + 0.928 * amount,
+                ],
+            ],
+            0.0,
+        ),
+        "hue-rotate" => {
+            let (sin, cos) = amount.to_radians().sin_cos();
+            rgb_matrix(
+                [
+                    [
+                        0.213 + cos * 0.787 - sin * 0.213,
+                        0.715 - cos * 0.715 - sin * 0.715,
+                        0.072 - cos * 0.072 + sin * 0.928,
+                    ],
+                    [
+                        0.213 - cos * 0.213 + sin * 0.143,
+                        0.715 + cos * 0.285 + sin * 0.140,
+                        0.072 - cos * 0.072 - sin * 0.283,
+                    ],
+                    [
+                        0.213 - cos * 0.213 - sin * 0.787,
+                        0.715 - cos * 0.715 + sin * 0.715,
+                        0.072 + cos * 0.928 + sin * 0.072,
+                    ],
+                ],
+                0.0,
+            )
+        }
+        _ => return None,
+    })
+}
+
+const SAMPLES: usize = 8;
+const MAX_STOPS: usize = 4096;
+
+fn lerp(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+        modern: None,
+    }
+}
+
+fn color_at(stops: &[(Rgba, f32)], at: f32) -> Rgba {
+    let after = stops.iter().position(|&(_, offset)| offset > at);
+    match after {
+        None => stops[stops.len() - 1].0,
+        Some(0) => stops[0].0,
+        Some(index) => {
+            let (a, from) = stops[index - 1];
+            let (b, to) = stops[index];
+            lerp(
+                a,
+                b,
+                if to > from {
+                    (at - from) / (to - from)
+                } else {
+                    1.0
+                },
+            )
+        }
+    }
+}
+
+pub fn spread_stops(gradient: &Gradient, stops: Vec<(Rgba, f32)>, extent: f32) -> Vec<(Rgba, f32)> {
+    let Some(&(last, end)) = stops.last() else {
+        return stops;
+    };
+    let (space, hue) = match &gradient.space {
+        Some((space, hue)) => (space.as_str(), hue.as_deref()),
+        None if stops.iter().any(|(color, _)| color.modern.is_some()) => ("oklab", None),
+        None => ("srgb", None),
+    };
+    let first = stops[0].1;
+    let period = end - first;
+    let stops = if !gradient.repeating {
+        stops
+    } else if period <= 1e-6 {
+        vec![(last, 0.0), (last, extent)]
+    } else {
+        let low = ((0.0 - first) / period).floor() as i64;
+        let high = ((extent - first) / period).ceil() as i64;
+        let limit = (MAX_STOPS / stops.len()).max(1) as i64;
+        (low..high.min(low + limit))
+            .flat_map(|repeat| {
+                let shift = repeat as f32 * period;
+                stops
+                    .iter()
+                    .map(move |&(color, offset)| (color, offset + shift))
+            })
+            .collect()
+    };
+    let srgb = values::is_srgb_space(space);
+    let mut sampled = Vec::with_capacity(stops.len());
+    for pair in stops.windows(2) {
+        let ((a, from), (b, to)) = (pair[0], pair[1]);
+        sampled.push((a, from));
+        let differs = (a.r, a.g, a.b, a.a) != (b.r, b.g, b.b, b.a);
+        if to > from && differs && (!srgb || a.a != b.a) {
+            for step in 1..=SAMPLES {
+                let t = step as f32 / (SAMPLES + 1) as f32;
+                sampled.push((
+                    values::interpolate(a, b, t, space, hue),
+                    from + (to - from) * t,
+                ));
+            }
+        }
+    }
+    sampled.extend(stops.last().copied());
+    let mut out: Vec<(Rgba, f32)> = sampled
+        .iter()
+        .copied()
+        .filter(|&(_, offset)| (0.0..=extent).contains(&offset))
+        .collect();
+    if out.first().is_none_or(|&(_, offset)| offset > 0.0) && sampled[0].1 < 0.0 {
+        out.insert(0, (color_at(&sampled, 0.0), 0.0));
+    }
+    if out.last().is_none_or(|&(_, offset)| offset < extent)
+        && sampled[sampled.len() - 1].1 > extent
+    {
+        out.push((color_at(&sampled, extent), extent));
+    }
+    if out.is_empty() {
+        let color = color_at(&sampled, 0.0);
+        out = vec![(color, 0.0), (color, extent)];
+    }
+    out
+}

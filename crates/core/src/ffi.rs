@@ -178,6 +178,7 @@ pub struct SnFilter {
     pub kind: u8,
     pub amount: f32,
     pub shadow: SnShadow,
+    pub matrix: [f32; 20],
 }
 
 #[repr(C)]
@@ -191,7 +192,6 @@ pub struct SnStop {
 #[derive(Clone, Copy)]
 pub struct SnLayer {
     pub kind: u8,
-    pub repeating: bool,
     pub url: SnStr,
     pub origin: [f32; 4],
     pub position: [f32; 4],
@@ -204,7 +204,6 @@ pub struct SnLayer {
     pub center: [f32; 2],
     pub radius: [f32; 2],
     pub angle: f32,
-    pub space: SnStr,
     pub stops: *const SnStop,
     pub stop_count: usize,
 }
@@ -499,6 +498,7 @@ pub struct SnCore {
     layers: Vec<SnLayer>,
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
+    font_data: Vec<u8>,
 }
 
 #[repr(C)]
@@ -752,6 +752,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         layers: Vec::new(),
         stops: Vec::new(),
         filters: Vec::new(),
+        font_data: Vec::new(),
     }))
 }
 
@@ -1015,6 +1016,41 @@ pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
 }
 
 /// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
+    let core = unsafe { &mut *core };
+    core.core.invalidate_fonts();
+}
+
+/// # Safety
+/// `core` must be live and `data` must point to `len` readable bytes. The result stays valid
+/// until the next call on `core`. WOFF and WOFF2 data come back as an OpenType font; other data
+/// comes back unchanged; data that fails to decode comes back empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_decode_font(
+    core: *mut SnCore,
+    data: *const u8,
+    len: usize,
+) -> SnStr {
+    let core = unsafe { &mut *core };
+    let bytes = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    core.font_data = match bytes.get(..4) {
+        Some(b"wOFF") => wuff::decompress_woff1(bytes).unwrap_or_default(),
+        Some(b"wOF2") => wuff::decompress_woff2(bytes).unwrap_or_default(),
+        _ => bytes.to_vec(),
+    };
+    SnStr {
+        ptr: core.font_data.as_ptr(),
+        len: core.font_data.len(),
+    }
+}
+
+/// # Safety
 /// `core` must be live. The result stays valid until the next call on `core`. Layers are
 /// listed topmost first; rects are relative to the node's border box.
 #[unsafe(no_mangle)]
@@ -1071,6 +1107,7 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
             },
             |shadow| shadow_of(&shadow, current),
         ),
+        matrix: paint::filter_matrix(filter).unwrap_or(paint::IDENTITY_COLORS),
     }));
     let border = [0, 1, 2, 3].map(|side| style.border(side));
     let boxes = [
@@ -1119,7 +1156,6 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         let start = stops.len();
         let mut layer = SnLayer {
             kind: 0,
-            repeating: false,
             url: SnStr::EMPTY,
             origin,
             position: [x.px, x.pct, y.px, y.pct],
@@ -1132,7 +1168,6 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
             center: [0.0; 2],
             radius: [0.0; 2],
             angle: 0.0,
-            space: SnStr::EMPTY,
             stops: std::ptr::null(),
             stop_count: 0,
         };
@@ -1149,24 +1184,46 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
                     paint::Shape::Radial { .. } => 3,
                     paint::Shape::Conic { .. } => 4,
                 };
-                layer.repeating = gradient.repeating;
+                let resolved = paint::resolve_stops(gradient, geometry.length, current);
+                let mut radius = geometry.radius;
+                let extent = if layer.kind == 3 {
+                    let [cx, cy] = geometry.center;
+                    let [rx, ry] = radius;
+                    if rx > 0.0 && ry > 0.0 {
+                        [
+                            (0.0, 0.0),
+                            (tile[2], 0.0),
+                            (0.0, tile[3]),
+                            (tile[2], tile[3]),
+                        ]
+                        .into_iter()
+                        .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
+                        .fold(0.0, f32::max)
+                        .max(1e-3)
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let spread = if layer.kind == 3 && (radius[0] <= 0.0 || radius[1] <= 0.0) {
+                    let last = resolved
+                        .last()
+                        .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
+                    radius = [1.0, 1.0];
+                    vec![(last, 0.0), (last, 1.0)]
+                } else {
+                    paint::spread_stops(gradient, resolved, extent)
+                };
                 layer.start = geometry.start;
                 layer.end = geometry.end;
                 layer.center = geometry.center;
-                layer.radius = geometry.radius;
+                layer.radius = radius.map(|r| r * extent);
                 layer.angle = geometry.angle;
-                layer.space = gradient
-                    .space
-                    .as_ref()
-                    .map_or(SnStr::EMPTY, |(space, _)| SnStr::of(space));
-                stops.extend(
-                    paint::resolve_stops(gradient, geometry.length, current)
-                        .into_iter()
-                        .map(|(color, offset)| SnStop {
-                            color: color.into(),
-                            offset,
-                        }),
-                );
+                stops.extend(spread.into_iter().map(|(color, offset)| SnStop {
+                    color: color.into(),
+                    offset: offset / extent,
+                }));
             }
         }
         ranges.push((start, stops.len() - start));

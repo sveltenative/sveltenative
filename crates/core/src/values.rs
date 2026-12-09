@@ -465,6 +465,141 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
     [channel(0.0), channel(8.0), channel(4.0)]
 }
 
+fn to_hsl(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb;
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    if delta <= 1e-6 {
+        return [f32::NAN, 0.0, lightness];
+    }
+    let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs()).max(1e-6);
+    let hue = if max == r {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    [hue * 60.0, saturation, lightness]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Space {
+    Srgb,
+    Linear,
+    Oklab,
+    Oklch,
+    Hsl,
+}
+
+fn space_of(name: &str) -> Space {
+    match name {
+        "srgb" => Space::Srgb,
+        "oklab" | "lab" => Space::Oklab,
+        "oklch" | "lch" => Space::Oklch,
+        "hsl" | "hwb" => Space::Hsl,
+        _ => Space::Linear,
+    }
+}
+
+fn channels(color: Rgba, space: Space) -> [f32; 3] {
+    let encoded = [color.r, color.g, color.b];
+    let linear = encoded.map(srgb_decode);
+    match space {
+        Space::Srgb => encoded,
+        Space::Linear => linear,
+        Space::Oklab => linear_to_oklab(linear),
+        Space::Oklch => {
+            let [l, a, b] = linear_to_oklab(linear);
+            let chroma = a.hypot(b);
+            let hue = if chroma < 1e-4 {
+                f32::NAN
+            } else {
+                b.atan2(a).to_degrees().rem_euclid(360.0)
+            };
+            [l, chroma, hue]
+        }
+        Space::Hsl => to_hsl(encoded),
+    }
+}
+
+fn from_channels(values: [f32; 3], alpha: f32, space: Space) -> Rgba {
+    match space {
+        Space::Srgb => Rgba {
+            r: values[0].clamp(0.0, 1.0),
+            g: values[1].clamp(0.0, 1.0),
+            b: values[2].clamp(0.0, 1.0),
+            a: alpha.clamp(0.0, 1.0),
+            modern: None,
+        },
+        Space::Linear => from_linear(values, alpha),
+        Space::Oklab => from_linear(oklab_to_linear(values[0], values[1], values[2]), alpha),
+        Space::Oklch => {
+            let (sin, cos) = values[2].to_radians().sin_cos();
+            from_linear(
+                oklab_to_linear(values[0], values[1] * cos, values[1] * sin),
+                alpha,
+            )
+        }
+        Space::Hsl => {
+            let rgb = hsl(values[0].rem_euclid(360.0), values[1], values[2]);
+            from_channels(rgb, alpha, Space::Srgb)
+        }
+    }
+}
+
+fn hues(a: f32, b: f32, method: Option<&str>) -> (f32, f32) {
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => return (0.0, 0.0),
+        (true, false) => return (b, b),
+        (false, true) => return (a, a),
+        _ => {}
+    }
+    let delta = b - a;
+    let b = match method.unwrap_or("shorter") {
+        "longer" if delta > 0.0 && delta < 180.0 => b - 360.0,
+        "longer" if delta < 0.0 && delta > -180.0 => b + 360.0,
+        "increasing" if delta < 0.0 => b + 360.0,
+        "decreasing" if delta > 0.0 => b - 360.0,
+        "shorter" if delta > 180.0 => b - 360.0,
+        "shorter" if delta < -180.0 => b + 360.0,
+        _ => b,
+    };
+    (a, b)
+}
+
+pub fn is_srgb_space(name: &str) -> bool {
+    space_of(name) == Space::Srgb
+}
+
+pub fn interpolate(a: Rgba, b: Rgba, t: f32, space: &str, hue: Option<&str>) -> Rgba {
+    let space = space_of(space);
+    let alpha = a.a + (b.a - a.a) * t;
+    let (mut ca, mut cb) = (channels(a, space), channels(b, space));
+    let polar = match space {
+        Space::Oklch => Some(2),
+        Space::Hsl => Some(0),
+        _ => None,
+    };
+    if let Some(index) = polar {
+        (ca[index], cb[index]) = hues(ca[index], cb[index], hue);
+    }
+    let mixed: [f32; 3] = std::array::from_fn(|i| {
+        if Some(i) == polar {
+            return ca[i] + (cb[i] - ca[i]) * t;
+        }
+        let (pa, pb) = (ca[i] * a.a, cb[i] * b.a);
+        let value = pa + (pb - pa) * t;
+        if alpha > 0.0 {
+            value / alpha
+        } else {
+            ca[i] + (cb[i] - ca[i]) * t
+        }
+    });
+    from_channels(mixed, alpha, space)
+}
+
 fn convert(color: Color) -> ColorValue {
     let v = |value: Option<f32>| value.unwrap_or(0.0);
     let modern: Option<Modern> = match &color {

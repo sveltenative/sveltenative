@@ -160,7 +160,6 @@ typedef struct {
 
 typedef struct {
   uint8_t kind;
-  bool repeating;
   SnStr url;
   float origin[4];
   float position[4];
@@ -173,7 +172,6 @@ typedef struct {
   float center[2];
   float radius[2];
   float angle;
-  SnStr space;
   const SnStop *stops;
   size_t stop_count;
 } SnLayer;
@@ -182,6 +180,7 @@ typedef struct {
   uint8_t kind;
   float amount;
   SnShadow shadow;
+  float matrix[20];
 } SnFilter;
 
 typedef struct {
@@ -242,6 +241,8 @@ typedef double Matrix[16];
 
 typedef float Affine[6];
 
+typedef float ColorMatrix[20];
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -275,6 +276,10 @@ SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 void sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 SnFontFaces sn_core_font_faces(SnCore *core);
+
+void sn_core_invalidate_fonts(SnCore *core);
+
+SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 

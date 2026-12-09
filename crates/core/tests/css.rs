@@ -394,7 +394,159 @@ fn paint_reaches_the_host() {
         let radial = layers[1];
         assert_eq!((radial.kind, radial.clip), (3, 1));
         assert_eq!(radial.tile, [0.0, 0.0, 220.0, 120.0]);
-        assert_eq!((radial.center, radial.radius), ([20.0, 30.0], [20.0, 20.0]));
+        let extent = 10.0_f32.hypot(4.5);
+        assert_eq!(radial.center, [20.0, 30.0]);
+        assert!(close(radial.radius[0], 20.0 * extent) && close(radial.radius[1], 20.0 * extent));
+        let stops = std::slice::from_raw_parts(radial.stops, radial.stop_count);
+        assert!(close(stops[1].offset, 1.0 / extent) && stops[1].color.b == 1.0);
+        assert_eq!(filters[0].matrix, sveltenative_core::paint::IDENTITY_COLORS);
+        sn_core_free(core);
+    }
+}
+
+fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let style = format!("width: 100px; height: 50px; background: {css}");
+    let strings = [str_of(css), str_of("div"), str_of("style"), str_of(&style)];
+    let words = [
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::SET_ATTR,
+        2,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        sn_core_changes(core);
+        let paint = sn_core_paint(core, 2);
+        let layer = *paint.layers;
+        let stops = std::slice::from_raw_parts(layer.stops, layer.stop_count)
+            .iter()
+            .map(|stop| {
+                (
+                    stop.offset,
+                    [stop.color.r, stop.color.g, stop.color.b, stop.color.a],
+                )
+            })
+            .collect();
+        sn_core_free(core);
+        stops
+    }
+}
+
+#[test]
+fn gradient_stops_reach_the_host_unrepeated_and_in_srgb() {
+    let stops = layer_stops("repeating-linear-gradient(90deg, red 0 10px, blue 10px 20px)");
+    assert_eq!(stops.len(), 20);
+    assert_eq!(stops[2], (0.1, [0.0, 0.0, 1.0, 1.0]));
+    assert_eq!(stops[19], (1.0, [0.0, 0.0, 1.0, 1.0]));
+    let stops = layer_stops("linear-gradient(90deg, red -50%, blue 150%)");
+    assert_eq!(stops.len(), 2);
+    assert!(close(stops[0].1[0], 0.75) && close(stops[1].1[2], 0.75));
+    let stops = layer_stops("linear-gradient(in oklab, white, black)");
+    assert_eq!(stops.len(), 10);
+    let middle = stops[4].1[0];
+    assert!(middle > 0.4 && middle < 0.5, "{middle}");
+    let stops = layer_stops("linear-gradient(transparent, rgb(0 0 255))");
+    assert_eq!(stops.len(), 10);
+    assert!(
+        stops
+            .iter()
+            .all(|(_, color)| color[2] == 1.0 || color[3] == 0.0)
+    );
+    let stops = layer_stops("linear-gradient(in oklch longer hue, red, blue)");
+    assert!(stops[4].1[1] > 0.3, "{:?}", stops[4]);
+}
+
+static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+extern "C" fn generational(
+    _context: *mut std::ffi::c_void,
+    text: sveltenative_core::ffi::SnStr,
+    font: *const sveltenative_core::ffi::SnFont,
+) -> sveltenative_core::ffi::SnMeasured {
+    let size = unsafe { (*font).size };
+    let scale = GENERATION.load(std::sync::atomic::Ordering::Relaxed) as f32;
+    sveltenative_core::ffi::SnMeasured {
+        width: text.len as f32 * size * scale,
+        ascent: size * 0.8,
+        descent: size * 0.2,
+        line_height: size,
+        x_height: size * 0.5,
+    }
+}
+
+#[test]
+fn loaded_fonts_relayout_text() {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_decode_font, sn_core_free,
+        sn_core_invalidate_fonts, sn_core_new,
+    };
+    let css = "@font-face { font-family: Web; src: url(web.woff2); } span { font: 10px Web; }";
+    let strings = [str_of(css), str_of("span"), str_of("abc")];
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+        op::CREATE_TEXT,
+        3,
+        2,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), generational);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let width = |core| {
+            let changes = sn_core_changes(core);
+            std::slice::from_raw_parts(changes.nodes, changes.count)
+                .iter()
+                .find(|node| node.id == 2)
+                .map(|node| node.width)
+        };
+        assert_eq!(width(core), Some(30.0));
+        assert_eq!(width(core), None);
+        GENERATION.store(2, std::sync::atomic::Ordering::Relaxed);
+        sn_core_invalidate_fonts(core);
+        assert_eq!(width(core), Some(60.0));
+        let plain = b"\0\x01\0\0rest";
+        let decoded = sn_core_decode_font(core, plain.as_ptr(), plain.len());
+        assert_eq!(std::slice::from_raw_parts(decoded.ptr, decoded.len), plain);
+        let broken = b"wOF2broken";
+        assert_eq!(
+            sn_core_decode_font(core, broken.as_ptr(), broken.len()).len,
+            0
+        );
         sn_core_free(core);
     }
 }
