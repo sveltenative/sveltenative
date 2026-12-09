@@ -29,6 +29,7 @@ import {
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 
 type Environment = "client" | "native";
+export type AppOptions = { name?: string; id?: string; origin?: string };
 export type KitNative = {
   define: Record<string, string>;
   plugins: Array<Plugin>;
@@ -556,7 +557,7 @@ async function nativeOptimizeDeps(
   };
 }
 
-function native(entry: string, kit: KitNative | null): Plugin {
+function native(entry: string, kit: KitNative | null, app: AppOptions): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
     () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
@@ -567,6 +568,7 @@ function native(entry: string, kit: KitNative | null): Plugin {
   );
   return {
     name: "sveltenative:native",
+    api: { app },
     async config(userConfig, env) {
       if (env.mode === "test") {
         const conditions = NATIVE_CONDITIONS.filter(
@@ -628,8 +630,8 @@ function native(entry: string, kit: KitNative | null): Plugin {
               outDir: "dist/native",
               target: TARGET,
               emptyOutDir: true,
-              copyPublicDir: false,
               minify: true,
+              sourcemap: true,
               rolldownOptions: {
                 input: entry.replace(/^\//, ""),
                 output: {
@@ -668,6 +670,7 @@ export function nativePlugins({
   kit = null,
   ui = true,
   intl = {},
+  app = {},
 }: {
   entry: string;
   web: Array<Plugin>;
@@ -675,6 +678,7 @@ export function nativePlugins({
   kit?: KitNative | null;
   ui?: boolean;
   intl?: IntlOptions;
+  app?: AppOptions;
 }): Array<Plugin> {
   let isServe = false;
   const nativeSvelte = svelte({
@@ -709,7 +713,7 @@ export function nativePlugins({
       NATIVE,
     ),
     ...(kit?.plugins ?? []),
-    native(entry, kit),
+    native(entry, kit, app),
   ];
 }
 
@@ -717,6 +721,18 @@ export function sveltenative({
   entry = "/src/main.ts",
   ui = true,
   intl = {},
-}: { entry?: string; ui?: boolean; intl?: IntlOptions } = {}): Array<Plugin> {
-  return nativePlugins({ entry, web: scoped(svelte(), "client"), ui, intl });
+  app = {},
+}: {
+  entry?: string;
+  ui?: boolean;
+  intl?: IntlOptions;
+  app?: AppOptions;
+} = {}): Array<Plugin> {
+  return nativePlugins({
+    entry,
+    web: scoped(svelte(), "client"),
+    ui,
+    intl,
+    app,
+  });
 }

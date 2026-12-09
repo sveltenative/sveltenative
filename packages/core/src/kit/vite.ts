@@ -1,9 +1,10 @@
 import type { Plugin, PluginOption } from "vite";
-import { readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { AppOptions } from "#vite";
 import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#vite";
 import { INTL_MODULE } from "#vite-intl";
@@ -47,6 +48,7 @@ const VOID = new Set([
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const DOM = fileURLToPath(new URL("../dom/index.ts", import.meta.url));
+const GLOBALS = fileURLToPath(new URL("../web/globals.ts", import.meta.url));
 const START = fileURLToPath(new URL("start.ts", import.meta.url));
 const GUARDS = new Set([
   "vite-plugin-sveltekit-guard",
@@ -89,17 +91,19 @@ export function templateOf(source: string): Template {
 
 function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
   let generated = "";
+  let prerendered = "";
   let appTemplate = "";
   let isBuild = false;
   return {
     name: "sveltenative:kit-entry",
     configResolved(resolved) {
       isBuild = resolved.command === "build";
-      generated = path.resolve(
+      const outDir = path.resolve(
         resolved.root,
         config.outDir ?? ".svelte-kit",
-        "generated",
       );
+      generated = path.join(outDir, "generated");
+      prerendered = path.join(outDir, "output", "prerendered", "dependencies");
       appTemplate = path.resolve(
         resolved.root,
         config.files?.appTemplate ??
@@ -108,6 +112,10 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
     },
     resolveId(id) {
       return id === ENTRY ? RESOLVED_ENTRY : null;
+    },
+    writeBundle({ dir }) {
+      if (dir != null && existsSync(prerendered))
+        cpSync(prerendered, dir, { recursive: true });
     },
     transform(code, id) {
       if (
@@ -134,7 +142,9 @@ function entryPlugin(kitRoot: string, config: KitConfig): Plugin {
         template: templateOf(readFileSync(appTemplate, "utf8")),
       };
       return [
-        ...(isBuild ? [] : ['import "/@vite/client";']),
+        isBuild
+          ? `import ${JSON.stringify(GLOBALS)};`
+          : 'import "/@vite/client";',
         `import ${JSON.stringify(INTL_MODULE)};`,
         `import ${JSON.stringify(DOM)};`,
         `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
@@ -157,7 +167,11 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 
 export async function sveltekitNative(
   config: KitConfig = {},
-  { ui = true, intl = {} }: { ui?: boolean; intl?: IntlOptions } = {},
+  {
+    ui = true,
+    intl = {},
+    app = {},
+  }: { ui?: boolean; intl?: IntlOptions; app?: AppOptions } = {},
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
@@ -169,6 +183,7 @@ export async function sveltekitNative(
   return nativePlugins({
     ui,
     intl,
+    app,
     entry: ENTRY,
     web: scoped(
       plugins.filter((plugin) => !isGuard(plugin)),

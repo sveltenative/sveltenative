@@ -43,6 +43,33 @@ Options:
 - `--out <file>`: Writes the screenshot to this file, which defaults to `screenshot.png`.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
+## sveltenative build
+
+Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.
+
+```sh
+sveltenative build <ios|android>
+```
+
+Options:
+
+- `--simulator`: Builds for the iOS simulator instead of a device.
+- `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
+
+## sveltenative create
+
+Creates a new app in the directory, which must be empty or missing. `pnpm create sveltenative` runs the same command.
+
+```sh
+sveltenative create <directory>
+```
+
+Options:
+
+- `--kit`: Creates a SvelteKit app instead of a plain Svelte app.
+- `--tailwind`: Adds Tailwind CSS.
+- `--ui`: Adds `@sveltenative/ui`, which draws Bits UI components with native controls.
+
 ## sveltenative verify
 
 Checks every connected device in light mode, dark mode, and at the largest text size, and exits with an error if it finds problems.
