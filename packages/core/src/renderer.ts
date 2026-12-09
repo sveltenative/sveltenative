@@ -60,7 +60,7 @@ type Listener = {
 export class SNElement extends SNContainer {
   readonly kind = "element";
   readonly tag: string;
-  readonly attributes = new Map<string, unknown>();
+  readonly attributes = new Map<string, string>();
   readonly listeners = new Map<string, Array<Listener>>();
 
   constructor(id: number, tag: string) {
@@ -354,6 +354,24 @@ function invoke(
   }
 }
 
+const FORM_CONTROLS = new Set([
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "option",
+  "optgroup",
+  "fieldset",
+]);
+
+export function activate(target: SNElement, type: string): SNEvent | null {
+  if (FORM_CONTROLS.has(target.tag) && target.attributes.has("disabled"))
+    return null;
+  const event = new SNEvent(type, { bubbles: true, cancelable: true });
+  dispatch(target, event);
+  return event;
+}
+
 export function dispatch(target: SNElement, event: SNEvent): void {
   event.target = target;
   const path: Array<SNElement> = [];
@@ -431,20 +449,22 @@ export default createRenderer<{
     bridge.emit(OP.setText, node.id, bridge.string(text));
   },
   getAttribute(element, name) {
-    return attributeText(element.attributes.get(name));
+    return element.attributes.get(name) ?? null;
   },
   setAttribute(element, name, value: unknown) {
-    element.attributes.set(name, value);
     const text = attributeText(value);
-    if (text == null)
+    if (text == null) {
+      element.attributes.delete(name);
       bridge.emit(OP.removeAttribute, element.id, bridge.string(name));
-    else
+    } else {
+      element.attributes.set(name, text);
       bridge.emit(
         OP.setAttribute,
         element.id,
         bridge.string(name),
         bridge.string(text),
       );
+    }
   },
   removeAttribute(element, name) {
     element.attributes.delete(name);

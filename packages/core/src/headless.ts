@@ -2,12 +2,11 @@ import type { Component } from "svelte";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
 import renderer, {
+  activate,
   body,
   connect,
-  dispatch,
   flush,
   SNElement,
-  SNEvent,
 } from "./renderer.ts";
 
 export type Viewport = {
@@ -101,10 +100,7 @@ export class Headless {
   }
 
   click(element: SNElement): void {
-    dispatch(
-      element,
-      new SNEvent("click", { bubbles: true, cancelable: true }),
-    );
+    activate(element, "click");
     this.settle();
   }
 
