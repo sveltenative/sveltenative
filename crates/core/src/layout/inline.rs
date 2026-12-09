@@ -533,7 +533,7 @@ impl Layout<'_> {
                 let Some(style) = self.style(node) else {
                     return;
                 };
-                if style.display == Display::None {
+                if style.display == Display::None || self.state.surfaces.contains(&node) {
                     return;
                 }
                 let style_of = builder.boxes[usize::from(owner)].element;

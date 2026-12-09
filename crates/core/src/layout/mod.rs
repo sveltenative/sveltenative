@@ -1,6 +1,6 @@
 mod inline;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use taffy::prelude::length;
@@ -357,14 +357,43 @@ pub struct LayoutState {
     flags: Vec<u8>,
     marked: Vec<NodeId>,
     fonts: Fonts,
-    synthetic: HashMap<(NodeId, u32), NodeId>,
+    synthetic: HashMap<NodeId, HashMap<(NodeId, u32), NodeId>>,
     next_synthetic: u32,
     pass: u32,
+    pub surfaces: HashSet<NodeId>,
+    viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceSpec {
+    pub id: NodeId,
+    pub width: f32,
+    pub fit: bool,
+}
+
+#[derive(Default)]
+pub struct Laid {
+    pub main: Option<Vec<RenderNode>>,
+    pub surfaces: Vec<(NodeId, Vec<RenderNode>)>,
 }
 
 impl LayoutState {
     pub fn needs_layout(&self) -> bool {
         self.root.is_none() || !self.marked.is_empty()
+    }
+
+    pub fn reset(&mut self, keep_fonts: bool) {
+        let fonts = if keep_fonts {
+            std::mem::take(&mut self.fonts)
+        } else {
+            Fonts::default()
+        };
+        let surfaces = std::mem::take(&mut self.surfaces);
+        *self = Self {
+            fonts,
+            surfaces,
+            ..Self::default()
+        };
     }
 
     fn box_of(&self, id: NodeId) -> Option<usize> {
@@ -381,7 +410,7 @@ impl LayoutState {
         }
         let mut current = Some(id);
         while let Some(node) = current {
-            if self.box_of(node).is_some() {
+            if self.box_of(node).is_some() || self.surfaces.contains(&node) {
                 break;
             }
             current = tree.get(node).and_then(|node| node.parent);
@@ -399,6 +428,9 @@ impl LayoutState {
             }
             self.flags[index] |= bits;
             bits = DIRTY_DESCENDANTS;
+            if self.surfaces.contains(&node) {
+                break;
+            }
             current = tree.get(node).and_then(|node| node.parent);
         }
     }
@@ -670,6 +702,7 @@ impl<'a> Layout<'a> {
         for child in self.tree.children(id) {
             match &self.tree.node(child).kind {
                 Kind::Text(_) => out.push(child),
+                Kind::Element(_) if self.state.surfaces.contains(&child) => {}
                 Kind::Element(_) => match self.style(child).map(|style| style.display) {
                     None | Some(Display::None) => {}
                     Some(Display::Contents) => self.flatten(child, out),
@@ -1019,13 +1052,38 @@ impl<'a> Layout<'a> {
         output
     }
 
-    pub fn run(mut self, width: f32, height: f32) -> Vec<RenderNode> {
+    pub fn run(mut self, width: f32, height: f32, surfaces: &[SurfaceSpec]) -> Laid {
         self.state.pass = self.state.pass.wrapping_add(1).max(1);
         let capacity = self.tree.capacity();
         if self.state.of.len() < capacity {
             self.state.of.resize(capacity, VACANT);
         }
-        let html = self.visit(HTML);
+        let is_main = self.state.root.is_none() || self.state.flags(HTML) != 0;
+        let html = if is_main { self.visit(HTML) } else { None };
+        let mut dirty = Vec::new();
+        for spec in surfaces {
+            let previous = self.state.viewports.get(&spec.id).map(|(_, spec)| *spec);
+            if previous != Some(*spec) || self.state.flags(spec.id) != 0 {
+                let b = self.visit(spec.id).unwrap_or(usize::MAX);
+                dirty.push((*spec, b));
+            } else if let Some(b) = self.state.box_of(spec.id) {
+                self.state.boxes[b].claim = self.state.pass;
+            }
+        }
+        let stale: Vec<NodeId> = self
+            .state
+            .viewports
+            .keys()
+            .copied()
+            .filter(|id| !surfaces.iter().any(|spec| spec.id == *id))
+            .collect();
+        for id in stale {
+            if let Some((viewport, _)) = self.state.viewports.remove(&id) {
+                self.release(viewport);
+                self.state.vacate(viewport);
+            }
+            self.state.synthetic.remove(&id);
+        }
         while let Some(id) = self.dropped.pop() {
             self.free(id);
         }
@@ -1034,45 +1092,88 @@ impl<'a> Layout<'a> {
                 *flags = 0;
             }
         }
-        let Some(html) = html else {
-            let fonts = std::mem::take(&mut self.state.fonts);
-            *self.state = LayoutState {
-                fonts,
-                ..LayoutState::default()
+        let mut laid = Laid::default();
+        if is_main {
+            let Some(html) = html else {
+                self.state.reset(true);
+                return Laid {
+                    main: Some(Vec::new()),
+                    surfaces: Vec::new(),
+                };
             };
-            return Vec::new();
-        };
-        let root = match self.state.root {
-            Some(root) => root,
-            None => {
-                let root = self.state.alloc(None, HTML);
-                self.state.root = Some(root);
-                root
+            let root = match self.state.root {
+                Some(root) => root,
+                None => {
+                    let root = self.state.alloc(None, HTML);
+                    self.state.root = Some(root);
+                    root
+                }
+            };
+            let node = &mut self.state.boxes[root];
+            node.style = Style {
+                display: TaffyDisplay::Block,
+                size: Size {
+                    width: length(width),
+                    height: length(height),
+                },
+                ..Style::default()
+            };
+            node.children = vec![html];
+            node.cache.clear();
+            taffy::compute_root_layout(
+                &mut self,
+                taffy::NodeId::from(root),
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(height),
+                },
+            );
+            laid.main = Some(self.emit(root, HTML, [width, height]));
+        }
+        for (spec, b) in dirty {
+            let viewport = match self.state.viewports.get(&spec.id) {
+                Some(&(viewport, _)) => viewport,
+                None => self.state.alloc(None, spec.id),
+            };
+            self.state.viewports.insert(spec.id, (viewport, spec));
+            if b == usize::MAX {
+                self.state.boxes[viewport].children.clear();
+                laid.surfaces.push((spec.id, Vec::new()));
+                continue;
             }
-        };
-        let node = &mut self.state.boxes[root];
-        node.style = Style {
-            display: TaffyDisplay::Block,
-            size: Size {
-                width: length(width),
-                height: length(height),
-            },
-            ..Style::default()
-        };
-        node.children = vec![html];
-        node.cache.clear();
-        taffy::compute_root_layout(
-            &mut self,
-            taffy::NodeId::from(root),
-            Size {
-                width: AvailableSpace::Definite(width),
-                height: AvailableSpace::Definite(height),
-            },
-        );
-        self.emit(root, width, height)
+            let node = &mut self.state.boxes[viewport];
+            node.style = Style {
+                display: TaffyDisplay::Flex,
+                flex_direction: taffy::FlexDirection::Column,
+                align_items: if spec.fit {
+                    taffy::AlignItems::FLEX_START
+                } else {
+                    taffy::AlignItems::STRETCH
+                },
+                size: Size {
+                    width: length(spec.width),
+                    height: Dimension::auto(),
+                },
+                ..Style::default()
+            };
+            node.children = vec![b];
+            node.cache.clear();
+            taffy::compute_root_layout(
+                &mut self,
+                taffy::NodeId::from(viewport),
+                Size {
+                    width: AvailableSpace::Definite(spec.width),
+                    height: AvailableSpace::MaxContent,
+                },
+            );
+            let size = self.state.boxes[viewport].layout.size;
+            let nodes = self.emit(viewport, spec.id, [size.width, size.height]);
+            laid.surfaces.push((spec.id, nodes));
+        }
+        laid
     }
 
-    fn emit(&mut self, root: usize, width: f32, height: f32) -> Vec<RenderNode> {
+    fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
         let viewport = self.state.boxes[root].layout;
         let viewport_content = [
             width + viewport.scroll_width(),
@@ -1166,6 +1267,9 @@ impl<'a> Layout<'a> {
             }
         }
         for node in &mut out {
+            if node.node == top {
+                continue;
+            }
             let mut current = self.tree.node(node.node).parent;
             while let Some(parent) = current {
                 if let Some((x, y)) = origin[parent as usize] {
@@ -1174,12 +1278,15 @@ impl<'a> Layout<'a> {
                     node.frame.y -= y;
                     break;
                 }
+                if parent == top {
+                    break;
+                }
                 current = self.tree.node(parent).parent;
             }
         }
         let mut order = vec![u32::MAX; capacity];
         let mut next = 0u32;
-        let mut stack = vec![HTML];
+        let mut stack = vec![top];
         while let Some(id) = stack.pop() {
             order[id as usize] = next;
             next += 1;
@@ -1188,7 +1295,8 @@ impl<'a> Layout<'a> {
             stack[start..].reverse();
         }
         out.sort_by_key(|node| order[node.node as usize]);
-        let previous = std::mem::take(&mut self.state.synthetic);
+        let previous = self.state.synthetic.remove(&top).unwrap_or_default();
+        let mut synthetic = HashMap::new();
         let mut index = 0;
         while index < out.len() {
             let node = out[index].node;
@@ -1202,13 +1310,14 @@ impl<'a> Layout<'a> {
                         SYNTHETIC | self.state.next_synthetic
                     }
                 };
-                self.state.synthetic.insert((node, ordinal), id);
+                synthetic.insert((node, ordinal), id);
                 out[next].id = id;
                 ordinal += 1;
                 next += 1;
             }
             index = next;
         }
+        self.state.synthetic.insert(top, synthetic);
         out
     }
 }

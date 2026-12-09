@@ -265,6 +265,10 @@ bool sn_core_rect(SnCore *core, uint32_t id, float *rect);
 
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 
+uint32_t sn_core_hit_test_surface(SnCore *core, uint32_t surface, float x, float y);
+
+void sn_core_set_surface(SnCore *core, uint32_t id, float width, const float *insets);
+
 void sn_core_press(SnCore *core, uint32_t id);
 
 SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);

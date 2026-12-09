@@ -298,6 +298,30 @@ impl Core {
     }
 
     #[napi]
+    pub fn hit_test_surface(&mut self, surface: u32, x: f64, y: f64) -> Option<u32> {
+        self.inner.hit_test_surface(surface, x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn set_surface(&mut self, id: u32, width: Option<f64>, insets: Option<Vec<f64>>) {
+        let insets = insets.map_or([0.0; 4], |sides| {
+            std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
+        });
+        self.inner.set_surface(
+            id,
+            width.map(|width| sveltenative_core::Surface {
+                width: width as f32,
+                insets,
+            }),
+        );
+    }
+
+    #[napi]
+    pub fn surfaces(&self) -> Vec<u32> {
+        self.inner.surface_roots()
+    }
+
+    #[napi]
     pub fn press(&mut self, id: Option<u32>) {
         self.inner.press(id);
     }

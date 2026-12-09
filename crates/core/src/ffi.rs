@@ -914,6 +914,44 @@ pub unsafe extern "C" fn sn_core_hit_test(core: *mut SnCore, x: f32, y: f32) -> 
 }
 
 /// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_hit_test_surface(
+    core: *mut SnCore,
+    surface: u32,
+    x: f32,
+    y: f32,
+) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core
+        .hit_test_surface(surface, x, y)
+        .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `core` must be live and `insets` must be null or point to four floats (top, right, bottom,
+/// left). A negative `width` forgets the surface's size.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_surface(
+    core: *mut SnCore,
+    id: u32,
+    width: f32,
+    insets: *const f32,
+) {
+    let core = unsafe { &mut *core };
+    let insets = if insets.is_null() {
+        [0.0; 4]
+    } else {
+        let values = unsafe { std::slice::from_raw_parts(insets, 4) };
+        [values[0], values[1], values[2], values[3]]
+    };
+    core.core.set_surface(
+        id,
+        (width >= 0.0).then_some(crate::Surface { width, insets }),
+    );
+}
+
+/// # Safety
 /// `core` must be live. Pass `u32::MAX` to release.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_press(core: *mut SnCore, id: u32) {

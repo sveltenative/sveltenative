@@ -368,3 +368,14 @@ input:is([type="checkbox" i], [type="radio" i]):focus-visible {
 svg:not(:root) {
   overflow: hidden;
 }
+
+[data-sn-surface] {
+  position: relative !important;
+  inset: auto !important;
+  margin: 0 !important;
+  translate: none !important;
+  scale: none !important;
+  rotate: none !important;
+  transform: none !important;
+  animation-name: none !important;
+}
