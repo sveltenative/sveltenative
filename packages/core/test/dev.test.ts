@@ -126,3 +126,20 @@ it("hot-swaps an edited component on every device", async () => {
   const perf = (await drive("perf")) as { flushes: number };
   expect(perf.flushes).toBeGreaterThan(0);
 });
+
+it("navigates through location with the goto, back, and url ops", async () => {
+  await expect(drive("back")).rejects.toThrow("there is no page to go back to");
+  const target = new URL("/settings?tab=2", url).href;
+  expect(await drive("goto", ["/settings?tab=2"])).toEqual({ url: target });
+  await until(async () => {
+    const { url: current } = (await drive("url")) as { url: string };
+    return current === target && (await text(".count")) === "0";
+  });
+});
+
+it("fails the requests of a device that disconnects", async () => {
+  const pending = drive("eval", ["new Promise(() => {})"], "second");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  second.close();
+  await expect(pending).rejects.toThrow("second disconnected");
+});

@@ -308,6 +308,40 @@ function scroll(args: Array<string>): unknown {
   return element.scrollPosition;
 }
 
+type Router = { goto: (url: string) => Promise<boolean> };
+
+function router(): Router | null {
+  return (
+    (Reflect.get(globalThis, "__sveltenative_router") as Router | undefined) ??
+    null
+  );
+}
+
+async function goto(args: Array<string>): Promise<unknown> {
+  const url = new URL(args.join(" ") || "/", location.href);
+  const isRouted = (await router()?.goto(url.href)) ?? false;
+  if (!isRouted) {
+    setTimeout(() => {
+      location.assign(url.href);
+    }, 0);
+    return { url: url.href };
+  }
+  settle();
+  return { url: location.href };
+}
+
+async function back(): Promise<unknown> {
+  const native = host();
+  if (native.back == null) history.back();
+  else if (!native.back()) throw new Error("there is no page to go back to");
+  if (!devState().clock.isPaused)
+    await new Promise<void>((resolve) => {
+      addEventListener("popstate", () => resolve(), { once: true });
+    });
+  settle();
+  return { url: location.href };
+}
+
 export async function drive(op: Op, args: Array<string>): Promise<unknown> {
   const native = host();
   switch (op) {
@@ -371,6 +405,15 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       native.setEnv(env(args));
       settle();
       return env(args);
+    }
+    case "goto": {
+      return goto(args);
+    }
+    case "back": {
+      return back();
+    }
+    case "url": {
+      return { url: location.href };
     }
   }
 }

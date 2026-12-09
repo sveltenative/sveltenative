@@ -81,6 +81,14 @@ async function sweepInPage([selector, dy, milliseconds]: readonly [
   };
 }
 
+function followLink(url: string): void {
+  const link = document.createElement("a");
+  link.href = url;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
   const normalize = (text: string | null): string =>
     (text ?? "").replaceAll(/\s+/g, " ").trim();
@@ -298,6 +306,19 @@ export class WebDevice {
       case "prefer": {
         await this.prefer(this.started, args);
         return args;
+      }
+      case "goto": {
+        const url = new URL(args.join(" ") || "/", page.url()).href;
+        await page.evaluate(followLink, url);
+        await page.waitForURL(url, { waitUntil: "commit" });
+        return { url: page.url() };
+      }
+      case "back": {
+        await page.goBack({ waitUntil: "commit" });
+        return { url: page.url() };
+      }
+      case "url": {
+        return { url: page.url() };
       }
     }
   }

@@ -17,6 +17,9 @@ export const OPS = [
   "perf",
   "frames",
   "prefer",
+  "goto",
+  "back",
+  "url",
 ] as const;
 
 export type Op = (typeof OPS)[number];
