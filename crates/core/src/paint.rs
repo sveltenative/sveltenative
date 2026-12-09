@@ -1022,7 +1022,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
                 repeat_words.push(part);
             } else if is_box(part) {
                 boxes.push(part);
-            } else if matches!(part, "scroll" | "fixed" | "local") {
+            } else if part == "scroll" {
             } else if is_position_word(part, units) {
                 position_words.push(part);
             } else if part == "none" || image(part, units, dark).is_some() {
