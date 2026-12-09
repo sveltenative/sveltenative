@@ -1921,6 +1921,7 @@ class TextBuilder {
   }
 
   lineBreaks(count: number): void {
+    if (count === 0) return;
     this.breaks = Math.max(this.breaks, count);
     this.space = false;
   }
