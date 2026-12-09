@@ -599,10 +599,15 @@ export function installWindow(): void {
   define("document", document);
   define("location", location);
   define("history", history);
+  const languages = Object.freeze(
+    host?.languages != null && host.languages.length > 0
+      ? [...host.languages]
+      : ["en-US"],
+  );
   define("navigator", {
     userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
-    language: "en-US",
-    languages: ["en-US"],
+    language: languages[0],
+    languages,
     onLine: true,
     cookieEnabled: true,
     maxTouchPoints: 5,

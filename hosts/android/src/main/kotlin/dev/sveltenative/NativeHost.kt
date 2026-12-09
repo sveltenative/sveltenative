@@ -5,6 +5,7 @@ import android.content.res.AssetManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
@@ -14,7 +15,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(5)
   private val cookies = Clients.cookies(view.context)
-  private var handle = nativeCreate(measured, deviceName, baseURL, url)
+  private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
   fun setEnv(width: Float, height: Float, fontScale: Float, dark: Boolean, reducedMotion: Boolean, safeArea: FloatArray) =
     nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3])
@@ -200,7 +201,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun storageClear() = view.storageClear()
 
-  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String): Long
+  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetEnv(
     handle: Long,
     width: Float,
