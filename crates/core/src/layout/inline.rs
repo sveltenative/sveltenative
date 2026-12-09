@@ -553,8 +553,9 @@ impl Layout<'_> {
                     builder.word_start = true;
                     return;
                 }
-                let atomic =
-                    Inline::is_atomic_tag(&element.tag) || Control::of(self.tree, node).is_some();
+                let atomic = Inline::is_atomic_tag(&element.tag)
+                    || (element.svg && element.tag == "svg")
+                    || Control::of(self.tree, node).is_some();
                 match style.display {
                     Display::Contents => {
                         let nodes: Vec<NodeId> = self.tree.children(node).collect();
@@ -1332,7 +1333,7 @@ impl Layout<'_> {
         let top = margin[0];
         let bottom = top + size.height + margin[2];
         match self.state.boxes[child].content {
-            Content::Image => bottom,
+            Content::Image | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
                 Control::TextField | Control::TextArea => {

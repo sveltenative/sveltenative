@@ -1,0 +1,232 @@
+import SvelteNativeCore
+import UIKit
+
+struct SvgGradient {
+  var radial: Bool
+  var start: CGPoint
+  var end: CGPoint
+  var startRadius: CGFloat
+  var radius: CGFloat
+  var transform: CGAffineTransform
+  var gradient: CGGradient?
+}
+
+enum SvgPaint {
+  case none
+  case color(CGColor?)
+  case gradient(SvgGradient)
+}
+
+enum SvgCommand {
+  case fill(CGPath, SvgPaint, evenOdd: Bool)
+  case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat)
+  case push(opacity: CGFloat, clip: CGPath?)
+  case pop
+}
+
+struct SvgDrawing {
+  var key: UInt64
+  var commands: Array<SvgCommand>
+
+  init(_ svg: SnSvg) {
+    key = svg.key
+    commands = UnsafeBufferPointer(start: svg.commands, count: svg.count).map(Self.command)
+  }
+
+  private static func affine(_ value: (Float, Float, Float, Float, Float, Float)) -> CGAffineTransform {
+    CGAffineTransform(
+      a: CGFloat(value.0), b: CGFloat(value.1), c: CGFloat(value.2), d: CGFloat(value.3), tx: CGFloat(value.4),
+      ty: CGFloat(value.5))
+  }
+
+  private static func path(_ shape: SnSvgPath, transformed: Bool) -> CGPath {
+    let path = CGMutablePath()
+    let verbs = UnsafeBufferPointer(start: shape.verbs, count: shape.verb_count)
+    let points = UnsafeBufferPointer(start: shape.points, count: shape.point_count * 2)
+    var index = 0
+    func next() -> CGPoint {
+      defer { index += 2 }
+      return CGPoint(x: CGFloat(points[index]), y: CGFloat(points[index + 1]))
+    }
+    for verb in verbs {
+      switch verb {
+      case 0: path.move(to: next())
+      case 1: path.addLine(to: next())
+      case 2:
+        let control = next()
+        path.addQuadCurve(to: next(), control: control)
+      case 3:
+        let first = next()
+        let second = next()
+        path.addCurve(to: next(), control1: first, control2: second)
+      default: path.closeSubpath()
+      }
+    }
+    guard transformed else { return path }
+    var transform = affine(shape.transform)
+    return path.copy(using: &transform) ?? path
+  }
+
+  private static func paint(_ paint: SnSvgPaint) -> SvgPaint {
+    switch paint.kind {
+    case 1: return .color(paint.color.cgColor)
+    case 2, 3:
+      let stops = UnsafeBufferPointer(start: paint.stops, count: paint.stop_count)
+      let space = CGColorSpace(name: CGColorSpace.extendedSRGB)
+      let colors = stops.map { stop in
+        stop.color.cgColor ?? CGColor(srgbRed: CGFloat(stop.color.r), green: CGFloat(stop.color.g), blue: CGFloat(stop.color.b), alpha: 0)
+      }
+      var locations = stops.map { CGFloat($0.offset) }
+      let gradient = space.flatMap { CGGradient(colorsSpace: $0, colors: colors as CFArray, locations: &locations) }
+      return .gradient(
+        SvgGradient(
+          radial: paint.kind == 3, start: CGPoint(x: CGFloat(paint.start.0), y: CGFloat(paint.start.1)),
+          end: CGPoint(x: CGFloat(paint.end.0), y: CGFloat(paint.end.1)), startRadius: CGFloat(paint.start_radius),
+          radius: CGFloat(paint.radius), transform: affine(paint.transform), gradient: gradient))
+    default: return .none
+    }
+  }
+
+  private static func command(_ command: SnSvgCommand) -> SvgCommand {
+    switch command.kind {
+    case 0:
+      return .fill(path(command.path, transformed: true), paint(command.paint), evenOdd: command.path.rule == 1)
+    case 1:
+      let dashes = UnsafeBufferPointer(start: command.dashes, count: command.dash_count).map { CGFloat($0) }
+      return .stroke(
+        path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
+        width: CGFloat(command.width), cap: [.butt, .round, .square][Int(min(command.cap, 2))],
+        join: [.miter, .round, .bevel][Int(min(command.join, 2))], miter: CGFloat(command.miter), dashes: dashes,
+        phase: CGFloat(command.dash_offset))
+    case 2:
+      let shapes = UnsafeBufferPointer(start: command.clips, count: command.clip_count)
+      let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      return .push(opacity: CGFloat(command.opacity), clip: clip)
+    default: return .pop
+    }
+  }
+}
+
+extension UnsafeBufferPointer<SnSvgPath> {
+  fileprivate func union(_ convert: (SnSvgPath) -> CGPath) -> CGPath? {
+    var union: CGPath?
+    for shape in self {
+      let path = convert(shape)
+      union = union.map { $0.union(path) } ?? path
+    }
+    return union
+  }
+}
+
+final class SvgLayer: CALayer {
+  var drawing: SvgDrawing? {
+    didSet { setNeedsDisplay() }
+  }
+  var origin = CGPoint.zero
+
+  override init() {
+    super.init()
+    needsDisplayOnBoundsChange = true
+  }
+
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func draw(in context: CGContext) {
+    guard let drawing else { return }
+    context.translateBy(x: -origin.x, y: -origin.y)
+    var layers: Array<Bool> = []
+    for command in drawing.commands {
+      switch command {
+      case .fill(let path, let paint, let evenOdd):
+        context.saveGState()
+        context.addPath(path)
+        Self.fill(context, paint, rule: evenOdd ? .evenOdd : .winding)
+        context.restoreGState()
+      case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase):
+        context.saveGState()
+        context.concatenate(transform)
+        context.addPath(path)
+        context.setLineWidth(width)
+        context.setLineCap(cap)
+        context.setLineJoin(join)
+        context.setMiterLimit(miter)
+        if !dashes.isEmpty { context.setLineDash(phase: phase, lengths: dashes) }
+        if case .color(let color) = paint {
+          if let color {
+            context.setStrokeColor(color)
+            context.strokePath()
+          }
+        } else {
+          context.replacePathWithStrokedPath()
+          Self.fill(context, paint, rule: .winding)
+        }
+        context.restoreGState()
+      case .push(let opacity, let clip):
+        context.saveGState()
+        if let clip {
+          context.addPath(clip)
+          context.clip()
+        }
+        let isLayer = opacity < 1
+        if isLayer {
+          context.setAlpha(opacity)
+          context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        layers.append(isLayer)
+      case .pop:
+        if layers.popLast() == true { context.endTransparencyLayer() }
+        context.restoreGState()
+      }
+    }
+  }
+
+  private static func fill(_ context: CGContext, _ paint: SvgPaint, rule: CGPathFillRule) {
+    switch paint {
+    case .none: break
+    case .color(let color):
+      guard let color else { return }
+      context.setFillColor(color)
+      context.fillPath(using: rule)
+    case .gradient(let gradient):
+      guard let drawn = gradient.gradient else { return }
+      context.clip(using: rule)
+      context.concatenate(gradient.transform)
+      let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+      if gradient.radial {
+        context.drawRadialGradient(
+          drawn, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: gradient.end,
+          endRadius: gradient.radius, options: options)
+      } else {
+        context.drawLinearGradient(drawn, start: gradient.start, end: gradient.end, options: options)
+      }
+    }
+  }
+}
+
+extension NodeView {
+  func showSvg(_ node: Node, scale: CGFloat, load: () -> SvgDrawing) {
+    guard node.visible, node.svg != 0 else {
+      vector?.removeFromSuperlayer()
+      vector = nil
+      return
+    }
+    let drawn = vector ?? SvgLayer()
+    if vector == nil {
+      layer.addSublayer(drawn)
+      vector = drawn
+    }
+    let content = CGRect(origin: .zero, size: bounds.size).inset(by: node.contentInset)
+    drawn.contentsScale = scale
+    drawn.masksToBounds = node.clips
+    drawn.frame = content
+    drawn.origin = content.origin
+    if drawn.drawing?.key != node.svg { drawn.drawing = load() }
+  }
+}

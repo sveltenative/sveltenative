@@ -18,6 +18,19 @@ impl Len {
     pub fn resolve(self, basis: f32) -> f32 {
         self.px + self.pct / 100.0 * basis
     }
+
+    pub fn css(self) -> String {
+        let px = |v: f32| format!("{}px", serialize_number(v));
+        if self.pct == 0.0 {
+            px(self.px)
+        } else if self.px == 0.0 {
+            format!("{}%", serialize_number(self.pct))
+        } else if self.px < 0.0 {
+            format!("calc({}% - {})", serialize_number(self.pct), px(-self.px))
+        } else {
+            format!("calc({}% + {})", serialize_number(self.pct), px(self.px))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +40,22 @@ pub struct Units {
     pub rem: f32,
     pub vw: f32,
     pub vh: f32,
+    pub cqw: f32,
+    pub cqh: f32,
+}
+
+impl Units {
+    pub fn viewport(viewport: [f32; 2], font_size: f32) -> Self {
+        Self {
+            medium: font_size,
+            em: font_size,
+            rem: font_size,
+            vw: viewport[0],
+            vh: viewport[1],
+            cqw: viewport[0],
+            cqh: viewport[1],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +81,10 @@ fn unit_to_px(value: f32, unit: &str, units: &Units) -> Option<f32> {
         "vh" | "svh" | "lvh" | "dvh" => value * units.vh / 100.0,
         "vmin" => value * units.vw.min(units.vh) / 100.0,
         "vmax" => value * units.vw.max(units.vh) / 100.0,
+        "cqw" | "cqi" => value * units.cqw / 100.0,
+        "cqh" | "cqb" => value * units.cqh / 100.0,
+        "cqmin" => value * units.cqw.min(units.cqh) / 100.0,
+        "cqmax" => value * units.cqw.max(units.cqh) / 100.0,
         "pt" => value * 4.0 / 3.0,
         "pc" => value * 16.0,
         "in" => value * 96.0,
@@ -312,7 +345,13 @@ impl Rgba {
         if self.a >= 1.0 {
             format!("rgb({r}, {g}, {b})")
         } else {
-            let alpha = (self.a.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+            let byte = (self.a.clamp(0.0, 1.0) * 255.0).round();
+            let short = (byte / 255.0 * 100.0).round() / 100.0;
+            let alpha = if (short * 255.0).round() == byte {
+                short
+            } else {
+                (byte / 255.0 * 1000.0).round() / 1000.0
+            };
             format!("rgba({r}, {g}, {b}, {alpha})")
         }
     }

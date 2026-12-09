@@ -160,6 +160,8 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
 
+  internal fun svg(id: Int): FloatArray = host.svg(id)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String): String? = host.input(id, value)
@@ -209,7 +211,7 @@ class SvelteNativeView @JvmOverloads constructor(
       val text = strings[record * NodeView.SLOTS]
       val image = strings[record * NodeView.SLOTS + 3]
       val view =
-        views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image), id).also {
+        views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image, frame[at + 51] or frame[at + 52] != 0), id).also {
           views[id] = it
           if (image != null) images.promote(id)
         }

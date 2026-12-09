@@ -22,6 +22,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
 
   fun sync() { if (handle != 0L) nativeSync(handle) }
 
+  fun svg(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeSvg(handle, id)
+
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
@@ -155,6 +157,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
+  private external fun nativeSvg(handle: Long, id: Int): FloatArray
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean

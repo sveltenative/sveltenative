@@ -75,7 +75,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- Because `outline` is not supported, no host draws a focus ring around a styled field.
+- No host draws `outline` yet, so a styled field gets no focus ring.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -86,7 +86,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
-- Hit testing ignores `z-index` and `pointer-events`, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
+- `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
+- No host draws box shadows, background images, filters, or transforms yet.
+- Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
+- 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
+- A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
+- `container-type: size` and `inline-size` do not apply size containment to layout.
+- Container query units used only in `style` attributes do not mark the container dependency.
+- A gradient's interpolation hint becomes a single midpoint stop.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
 - `Response.body` is always `null`, because the JS `fetch` has no `ReadableStream`.
@@ -96,3 +103,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - The core does not cache text measurements, so every relayout measures each text leaf again.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
+- Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
+- The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
+- The Android host ignores the focal point of a radial SVG gradient below API 31.
+- SVG children ignore `transform-box` and any percentage in `transform-origin`.
+- The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
+- The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
+- `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
+- If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
+- The iOS host measures the whitespace between two inline replaced elements as 0 wide, while Chromium keeps the space.

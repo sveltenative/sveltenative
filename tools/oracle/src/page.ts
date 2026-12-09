@@ -1,5 +1,5 @@
 import { mount } from "svelte";
-import type { Measured } from "./properties.ts";
+import type { Geometry, Measured } from "./properties.ts";
 import { fixtures } from "./fixtures.ts";
 
 type Box = [number, number, number, number];
@@ -32,20 +32,53 @@ function clientRects(element: Element, isInline: boolean): Array<Box> {
   return out;
 }
 
-function measure(properties: ReadonlyArray<string>): Array<Measured> {
+function geometry(
+  element: Element,
+  computed: CSSStyleDeclaration,
+  shapes: ReadonlyArray<string>,
+): Geometry | null {
+  if (
+    !(element instanceof SVGGraphicsElement) ||
+    !shapes.includes(element.localName) ||
+    element.closest("defs, clipPath, mask, pattern, symbol, marker") != null ||
+    computed.display === "none" ||
+    computed.vectorEffect !== "none" ||
+    (computed.fill === "none" && computed.stroke === "none")
+  )
+    return null;
+  const box = element.getBBox();
+  const matrix = element.getCTM();
+  if (matrix == null) return null;
+  return {
+    bbox: [box.x, box.y, box.width, box.height],
+    ctm: [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f],
+  };
+}
+
+function measure(
+  properties: ReadonlyArray<string>,
+  shapes: ReadonlyArray<string>,
+): Array<Measured> {
   const out: Array<Measured> = [];
-  for (const element of document.body.querySelectorAll("*")) {
+  const all = [...document.body.querySelectorAll("*")];
+  for (const element of all) {
     const { x, y, width, height } = element.getBoundingClientRect();
     const computed = getComputedStyle(element);
     const styles: Record<string, string> = {};
     for (const property of properties)
       styles[property] = computed.getPropertyValue(property);
+    let target = document.elementFromPoint(x + width / 2, y + height / 2);
+    while (target instanceof SVGElement && target.ownerSVGElement != null)
+      target = target.ownerSVGElement;
     out.push({
       tag: element.localName,
       rect: [x, y, width, height],
       rects: clientRects(element, computed.display === "inline"),
       text: textRects(element),
       styles,
+      hit: target == null ? -1 : all.indexOf(target),
+      inSvg: element instanceof SVGElement && element.ownerSVGElement != null,
+      geometry: geometry(element, computed, shapes),
     });
   }
   return out;

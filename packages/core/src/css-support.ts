@@ -4,6 +4,8 @@ import { parse } from "svelte/compiler";
 
 type Unsupported = { declaration: string; start: number };
 
+const DESCRIPTORS = new Set(["font-face", "property", "counter-style", "page"]);
+
 const native = createRequire(import.meta.url)(
   "../../../crates/node/sveltenative.node",
 ) as { supports: (name: string, value: string) => boolean };
@@ -22,10 +24,13 @@ function* declarations(node: unknown): Generator<AST.CSS.Declaration> {
     return;
   }
   if (node == null || typeof node !== "object") return;
-  if ((node as { type?: unknown }).type === "Declaration") {
+  const { type, name } = node as { type?: unknown; name?: unknown };
+  if (type === "Declaration") {
     yield node as AST.CSS.Declaration;
     return;
   }
+  if (type === "Atrule" && typeof name === "string" && DESCRIPTORS.has(name))
+    return;
   for (const [key, value] of Object.entries(node)) {
     if (key === "prelude" || key === "metadata") continue;
     yield* declarations(value);

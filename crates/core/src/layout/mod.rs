@@ -178,6 +178,12 @@ fn dimension(value: Option<Len>) -> Dimension {
 }
 
 fn taffy_style(style: &ComputedStyle) -> Style {
+    let mut out = box_style(style);
+    crate::grid::apply(&style.grid, &mut out);
+    out
+}
+
+fn box_style(style: &ComputedStyle) -> Style {
     let side = |values: [Option<Len>; 4]| Rect {
         top: lpa(values[0]),
         right: lpa(values[1]),
@@ -191,7 +197,8 @@ fn taffy_style(style: &ComputedStyle) -> Style {
             Display::Grid | Display::InlineGrid => TaffyDisplay::Grid,
             Display::InlineBlock | Display::WebkitBox => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
-                || style.overflow_y != taffy::Overflow::Visible =>
+                || style.overflow_y != taffy::Overflow::Visible
+                || style.container_type != crate::container::NORMAL =>
             {
                 TaffyDisplay::FlowRoot
             }
@@ -277,6 +284,7 @@ enum Content {
     Flow,
     Inline,
     Image,
+    Vector(Option<f32>),
     Control(Sizing),
 }
 
@@ -377,6 +385,10 @@ impl LayoutState {
 
     fn flags(&self, id: NodeId) -> u8 {
         self.flags.get(id as usize).copied().unwrap_or(0)
+    }
+
+    pub fn detailed(&self, id: NodeId) -> Option<&DetailedLayoutInfo> {
+        Some(&self.boxes[self.box_of(id)?].detailed)
     }
 
     fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
@@ -599,6 +611,20 @@ impl<'a> Layout<'a> {
                     };
             }
             Content::Image
+        } else if let Some(element) = element.filter(|element| element.svg && element.tag == "svg")
+        {
+            let ratio = element
+                .attr("viewBox")
+                .and_then(crate::svg::view_box)
+                .map(|[_, _, width, height]| width / height);
+            node_style.item_is_replaced = true;
+            if style.aspect_ratio.is_none() && !has_definite_size(style) {
+                node_style.aspect_ratio = ratio;
+            }
+            if ratio.is_some() && style.width.is_none() && style.height.is_none() {
+                node_style.size.width = Dimension::percent(1.0);
+            }
+            Content::Vector(ratio)
         } else {
             inline = self.contents(id, style, &mut children);
             if inline.is_some() {
@@ -858,7 +884,7 @@ impl<'a> Layout<'a> {
             inputs,
             &style,
             |_, _| 0.0,
-            |known, _| match (content, element_style) {
+            |known, available| match (content, element_style) {
                 (Content::Control(sizing), Some(element_style)) => {
                     let size = self.intrinsic_control(sizing, element_style);
                     Size {
@@ -866,6 +892,7 @@ impl<'a> Layout<'a> {
                         height: known.height.unwrap_or(size.height),
                     }
                 }
+                (Content::Vector(ratio), _) => vector(ratio, known, available.width),
                 _ => replaced(natural, known),
             },
         );
@@ -934,7 +961,9 @@ impl<'a> Layout<'a> {
             let display = tree.state.boxes[b].style.display;
             let mut output = match content {
                 Content::Inline => tree.compute_inline(b, inputs),
-                Content::Image | Content::Control(_) => tree.compute_replaced(b, inputs),
+                Content::Image | Content::Vector(_) | Content::Control(_) => {
+                    tree.compute_replaced(b, inputs)
+                }
                 Content::Flow if tree.state.boxes[b].children.is_empty() => {
                     taffy::compute_leaf_layout(
                         inputs,
@@ -1175,6 +1204,25 @@ fn replaced(natural: (f32, f32), known: Size<Option<f32>>) -> Size<f32> {
         (Some(width), None) => (width, ratio.map_or(natural_height, |ratio| width / ratio)),
         (None, Some(height)) => (ratio.map_or(natural_width, |ratio| height * ratio), height),
         (None, None) => (natural_width, natural_height),
+    };
+    Size { width, height }
+}
+
+fn vector(ratio: Option<f32>, known: Size<Option<f32>>, available: AvailableSpace) -> Size<f32> {
+    let (width, height) = match (known.width, known.height, ratio) {
+        (Some(width), Some(height), _) => (width, height),
+        (Some(width), None, Some(ratio)) => (width, width / ratio),
+        (Some(width), None, None) => (width, 150.0),
+        (None, Some(height), Some(ratio)) => (height * ratio, height),
+        (None, Some(height), None) => (300.0, height),
+        (None, None, Some(ratio)) => {
+            let fill = match available {
+                AvailableSpace::Definite(width) => width,
+                _ => 0.0,
+            };
+            (fill, fill / ratio)
+        }
+        (None, None, None) => (300.0, 150.0),
     };
     Size { width, height }
 }

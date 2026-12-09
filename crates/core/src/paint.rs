@@ -1,0 +1,1607 @@
+use std::rc::Rc;
+
+use crate::values::{self, ColorValue, Len, Rgba, Units};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: ColorValue,
+    pub inset: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Filter {
+    pub kind: u8,
+    pub amount: f32,
+    pub shadow: Option<Shadow>,
+}
+
+pub const FILTERS: [&str; 10] = [
+    "blur",
+    "brightness",
+    "contrast",
+    "grayscale",
+    "hue-rotate",
+    "invert",
+    "opacity",
+    "saturate",
+    "sepia",
+    "drop-shadow",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Transform {
+    Matrix([f64; 16]),
+    Translate(Len, Len, f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Direction {
+    Angle(f32),
+    Side(Option<bool>, Option<bool>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    FarthestCorner,
+}
+
+const EXTENTS: [(&str, Extent); 4] = [
+    ("closest-side", Extent::ClosestSide),
+    ("farthest-side", Extent::FarthestSide),
+    ("closest-corner", Extent::ClosestCorner),
+    ("farthest-corner", Extent::FarthestCorner),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    Linear(Direction),
+    Radial {
+        circle: bool,
+        explicit_shape: bool,
+        extent: Extent,
+        radii: Option<(Len, Option<Len>)>,
+        at: Option<[Len; 2]>,
+    },
+    Conic {
+        from: f32,
+        at: Option<[Len; 2]>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stop {
+    pub color: Option<ColorValue>,
+    pub position: Option<Len>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gradient {
+    pub shape: Shape,
+    pub repeating: bool,
+    pub space: Option<(String, Option<String>)>,
+    pub stops: Vec<Stop>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    None,
+    Url(Rc<str>),
+    Gradient(Rc<Gradient>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Size {
+    Cover,
+    Contain,
+    Explicit(Option<Len>, Option<Len>),
+}
+
+pub const REPEATS: [&str; 4] = ["repeat", "space", "round", "no-repeat"];
+pub const BOXES: [&str; 4] = ["border-box", "padding-box", "content-box", "text"];
+pub const OUTLINE_STYLES: [&str; 10] = [
+    "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
+];
+const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paint {
+    pub shadows: Vec<Shadow>,
+    pub images: Vec<Image>,
+    pub sizes: Vec<Size>,
+    pub positions: Vec<[Len; 2]>,
+    pub repeats: Vec<[u8; 2]>,
+    pub clips: Vec<u8>,
+    pub origins: Vec<u8>,
+    pub transform: Vec<Transform>,
+    pub translate: Option<(Len, Len, f32)>,
+    pub scale: Option<[f32; 3]>,
+    pub rotate: Option<([f32; 3], f32)>,
+    pub origin: ([Len; 2], f32),
+    pub outline_width: f32,
+    pub outline_style: u8,
+    pub outline_color: ColorValue,
+    pub outline_offset: f32,
+    pub filters: Vec<Filter>,
+    pub will_change: Rc<str>,
+    pub overscroll: [u8; 2],
+    pub isolate: bool,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        let center = Len { px: 0.0, pct: 50.0 };
+        Self {
+            shadows: Vec::new(),
+            images: vec![Image::None],
+            sizes: vec![Size::Explicit(None, None)],
+            positions: vec![[ZERO_PERCENT; 2]],
+            repeats: vec![[0, 0]],
+            clips: vec![0],
+            origins: vec![1],
+            transform: Vec::new(),
+            translate: None,
+            scale: None,
+            rotate: None,
+            origin: ([center, center], 0.0),
+            outline_width: 3.0,
+            outline_style: 0,
+            outline_color: ColorValue::Current,
+            outline_offset: 0.0,
+            filters: Vec::new(),
+            will_change: Rc::from("auto"),
+            overscroll: [0, 0],
+            isolate: false,
+        }
+    }
+}
+
+impl Paint {
+    pub fn has_transform(&self) -> bool {
+        !self.transform.is_empty()
+            || self.translate.is_some()
+            || self.scale.is_some()
+            || self.rotate.is_some()
+    }
+
+    pub fn has_background_image(&self) -> bool {
+        self.images.iter().any(|image| *image != Image::None)
+    }
+}
+
+fn words(value: &str) -> Vec<&str> {
+    values::split_top_level(value, ' ')
+}
+
+fn px(value: &str, units: &Units) -> Option<f32> {
+    values::length(value, units)
+        .filter(|len| len.pct == 0.0)
+        .map(|len| len.px)
+}
+
+pub fn angle(value: &str) -> Option<f32> {
+    if value == "0" {
+        return Some(0.0);
+    }
+    let split = value.find(|c: char| c.is_ascii_alphabetic())?;
+    let number: f32 = value[..split].parse().ok()?;
+    Some(match &*value[split..].to_ascii_lowercase() {
+        "deg" => number,
+        "rad" => number.to_degrees(),
+        "grad" => number * 0.9,
+        "turn" => number * 360.0,
+        _ => return None,
+    })
+}
+
+fn fraction(value: &str, units: &Units) -> Option<f32> {
+    match values::number_or_length(value, units)? {
+        Ok(number) => Some(number),
+        Err(len) if len.px == 0.0 => Some(len.pct / 100.0),
+        Err(_) => None,
+    }
+}
+
+fn color(value: &str, dark: bool) -> Option<ColorValue> {
+    values::color(value, Rgba::BLACK, dark)
+}
+
+fn shadow(value: &str, units: &Units, dark: bool, filter: bool) -> Option<Shadow> {
+    let mut lengths = Vec::new();
+    let mut color_value = None;
+    let mut inset = false;
+    for part in words(value) {
+        if part.eq_ignore_ascii_case("inset") && !inset && !filter {
+            inset = true;
+        } else if let Some(length) = px(part, units) {
+            lengths.push(length);
+        } else if color_value.is_none() {
+            color_value = Some(color(part, dark)?);
+        } else {
+            return None;
+        }
+    }
+    let max = if filter { 3 } else { 4 };
+    if !(2..=max).contains(&lengths.len()) || lengths.get(2).is_some_and(|blur| *blur < 0.0) {
+        return None;
+    }
+    Some(Shadow {
+        x: lengths[0],
+        y: lengths[1],
+        blur: lengths.get(2).copied().unwrap_or(0.0),
+        spread: lengths.get(3).copied().unwrap_or(0.0),
+        color: color_value.unwrap_or(ColorValue::Current),
+        inset,
+    })
+}
+
+fn function(value: &str) -> Option<(String, &str)> {
+    let open = value.find('(')?;
+    let inner = value[open + 1..].strip_suffix(')')?;
+    Some((value[..open].trim().to_ascii_lowercase(), inner.trim()))
+}
+
+fn functions(value: &str) -> Option<Vec<(String, &str)>> {
+    words(value).into_iter().map(function).collect()
+}
+
+fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
+    let kind = u8::try_from(FILTERS.iter().position(|known| *known == name)?).ok()?;
+    let (amount, shadow) = match name {
+        "blur" if args.is_empty() => (0.0, None),
+        "blur" => (px(args, units).filter(|blur| *blur >= 0.0)?, None),
+        "hue-rotate" if args.is_empty() => (0.0, None),
+        "hue-rotate" => (angle(args)?, None),
+        "drop-shadow" => (0.0, Some(shadow(args, units, dark, true)?)),
+        _ if args.is_empty() => (1.0, None),
+        _ => (fraction(args, units).filter(|amount| *amount >= 0.0)?, None),
+    };
+    Some(Filter {
+        kind,
+        amount,
+        shadow,
+    })
+}
+
+type Matrix = [f64; 16];
+
+pub const IDENTITY: Matrix = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+    let mut out = [0.0; 16];
+    for column in 0..4 {
+        for row in 0..4 {
+            out[column * 4 + row] = (0..4).map(|k| a[k * 4 + row] * b[column * 4 + k]).sum();
+        }
+    }
+    out
+}
+
+fn translation(x: f64, y: f64, z: f64) -> Matrix {
+    let mut out = IDENTITY;
+    out[12] = x;
+    out[13] = y;
+    out[14] = z;
+    out
+}
+
+fn scaling(x: f64, y: f64, z: f64) -> Matrix {
+    let mut out = IDENTITY;
+    out[0] = x;
+    out[5] = y;
+    out[10] = z;
+    out
+}
+
+fn rotation(axis: [f32; 3], degrees: f32) -> Matrix {
+    let [x, y, z] = axis.map(f64::from);
+    let length = (x * x + y * y + z * z).sqrt();
+    if length == 0.0 {
+        return IDENTITY;
+    }
+    let (x, y, z) = (x / length, y / length, z / length);
+    let angle = f64::from(degrees).to_radians();
+    let (s, c) = angle.sin_cos();
+    let t = 1.0 - c;
+    [
+        t * x * x + c,
+        t * x * y + s * z,
+        t * x * z - s * y,
+        0.0,
+        t * x * y - s * z,
+        t * y * y + c,
+        t * y * z + s * x,
+        0.0,
+        t * x * z + s * y,
+        t * y * z - s * x,
+        t * z * z + c,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+}
+
+fn skewing(ax: f32, ay: f32) -> Matrix {
+    let mut out = IDENTITY;
+    out[4] = f64::from(ax).to_radians().tan();
+    out[1] = f64::from(ay).to_radians().tan();
+    out
+}
+
+fn transform_function(name: &str, args: &str, units: &Units) -> Option<Transform> {
+    let list: Vec<&str> = values::split_top_level(args, ',');
+    let numbers = || -> Option<Vec<f64>> {
+        list.iter()
+            .map(|arg| values::number(arg, units).map(f64::from))
+            .collect()
+    };
+    let scale_value = |arg: &str| fraction(arg, units).map(f64::from);
+    let len = |arg: &str| values::length(arg, units);
+    let matrix = match (name, list.as_slice()) {
+        ("matrix", _) => {
+            let [a, b, c, d, e, f] = numbers()?[..] else {
+                return None;
+            };
+            [
+                a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0,
+            ]
+        }
+        ("matrix3d", _) => numbers()?.try_into().ok()?,
+        ("translate", [x]) => return Some(Transform::Translate(len(x)?, Len::ZERO, 0.0)),
+        ("translate", [x, y]) => return Some(Transform::Translate(len(x)?, len(y)?, 0.0)),
+        ("translatex", [x]) => return Some(Transform::Translate(len(x)?, Len::ZERO, 0.0)),
+        ("translatey", [y]) => return Some(Transform::Translate(Len::ZERO, len(y)?, 0.0)),
+        ("translatez", [z]) => translation(0.0, 0.0, f64::from(px(z, units)?)),
+        ("translate3d", [x, y, z]) => {
+            return Some(Transform::Translate(len(x)?, len(y)?, px(z, units)?));
+        }
+        ("scale", [x]) => {
+            let x = scale_value(x)?;
+            scaling(x, x, 1.0)
+        }
+        ("scale", [x, y]) => scaling(scale_value(x)?, scale_value(y)?, 1.0),
+        ("scalex", [x]) => scaling(scale_value(x)?, 1.0, 1.0),
+        ("scaley", [y]) => scaling(1.0, scale_value(y)?, 1.0),
+        ("scalez", [z]) => scaling(1.0, 1.0, scale_value(z)?),
+        ("scale3d", [x, y, z]) => scaling(scale_value(x)?, scale_value(y)?, scale_value(z)?),
+        ("rotate" | "rotatez", [a]) => rotation([0.0, 0.0, 1.0], angle(a)?),
+        ("rotatex", [a]) => rotation([1.0, 0.0, 0.0], angle(a)?),
+        ("rotatey", [a]) => rotation([0.0, 1.0, 0.0], angle(a)?),
+        ("rotate3d", [x, y, z, a]) => rotation(
+            [
+                values::number(x, units)?,
+                values::number(y, units)?,
+                values::number(z, units)?,
+            ],
+            angle(a)?,
+        ),
+        ("skew", [x]) => skewing(angle(x)?, 0.0),
+        ("skew", [x, y]) => skewing(angle(x)?, angle(y)?),
+        ("skewx", [x]) => skewing(angle(x)?, 0.0),
+        ("skewy", [y]) => skewing(0.0, angle(y)?),
+        ("perspective", ["none"]) => IDENTITY,
+        ("perspective", [d]) => {
+            let distance = px(d, units).filter(|d| *d >= 0.0)?;
+            let mut out = IDENTITY;
+            out[11] = -1.0 / f64::from(distance.max(1.0));
+            out
+        }
+        _ => return None,
+    };
+    Some(Transform::Matrix(matrix))
+}
+
+fn transform_origin(value: &str, units: &Units) -> Option<([Len; 2], f32)> {
+    let parts = words(value);
+    let (xy, z) = match parts.as_slice() {
+        [a, b, z] => (format!("{a} {b}"), px(z, units)?),
+        _ => (value.to_owned(), 0.0),
+    };
+    Some((position(&xy, units)?, z))
+}
+
+const ZERO_PERCENT: Len = Len { px: 0.0, pct: -0.0 };
+
+fn edge(word: &str) -> Option<(Option<bool>, Len)> {
+    let percent = |pct: f32| Len { px: 0.0, pct };
+    Some(match word {
+        "left" => (Some(true), ZERO_PERCENT),
+        "right" => (Some(true), percent(100.0)),
+        "top" => (Some(false), ZERO_PERCENT),
+        "bottom" => (Some(false), percent(100.0)),
+        "center" => (None, percent(50.0)),
+        _ => return None,
+    })
+}
+
+fn offset(word: &str, units: &Units) -> Option<Len> {
+    let len = values::length(word, units)?;
+    Some(if len == Len::ZERO && word.ends_with('%') {
+        ZERO_PERCENT
+    } else {
+        len
+    })
+}
+
+fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
+    let center = Len { px: 0.0, pct: 50.0 };
+    let parts = words(value);
+    let component = |word: &str| edge(word).or_else(|| offset(word, units).map(|len| (None, len)));
+    match parts.as_slice() {
+        [only] => {
+            let (axis, len) = component(only)?;
+            return Some(if axis == Some(false) {
+                [center, len]
+            } else {
+                [len, center]
+            });
+        }
+        [first, second] => {
+            let (a_axis, a) = component(first)?;
+            let (b_axis, b) = component(second)?;
+            return match (a_axis, b_axis) {
+                (Some(x), Some(y)) if x == y => None,
+                (Some(false), _) | (_, Some(true)) => Some([b, a]),
+                _ => Some([a, b]),
+            };
+        }
+        _ => {}
+    }
+    let mut out: [Option<Len>; 2] = [None, None];
+    let mut index = 0;
+    while index < parts.len() {
+        let (axis, base) = edge(parts[index])?;
+        let shift = parts.get(index + 1).and_then(|next| offset(next, units));
+        let slot = axis.map_or(usize::from(out[0].is_some()), |horizontal| {
+            usize::from(!horizontal)
+        });
+        let len = match shift {
+            Some(shift) if axis.is_some() => {
+                index += 1;
+                if base.pct == 100.0 {
+                    Len {
+                        px: -shift.px,
+                        pct: 100.0 - shift.pct,
+                    }
+                } else {
+                    shift
+                }
+            }
+            _ => base,
+        };
+        if out[slot].replace(len).is_some() {
+            return None;
+        }
+        index += 1;
+    }
+    Some([out[0]?, out[1]?])
+}
+
+fn len_css(len: Len) -> String {
+    if len.px == 0.0 && len.pct == 0.0 && len.pct.is_sign_negative() {
+        "0%".to_owned()
+    } else {
+        len.css()
+    }
+}
+
+fn interpolation(parts: &[&str]) -> Option<(String, Option<String>)> {
+    match parts {
+        [space] => Some(((*space).to_ascii_lowercase(), None)),
+        [space, method, "hue"] => Some((
+            (*space).to_ascii_lowercase(),
+            Some((*method).to_ascii_lowercase()),
+        )),
+        _ => None,
+    }
+}
+
+fn split_in<'a>(parts: &'a [&'a str]) -> (&'a [&'a str], Option<&'a [&'a str]>) {
+    match parts
+        .iter()
+        .position(|part| part.eq_ignore_ascii_case("in"))
+    {
+        Some(at) => (&parts[..at], Some(&parts[at + 1..])),
+        None => (parts, None),
+    }
+}
+
+fn stops(args: &[&str], conic: bool, units: &Units, dark: bool) -> Option<Vec<Stop>> {
+    let mut out = Vec::new();
+    for arg in args {
+        let parts = words(arg);
+        let mut color_value = None;
+        let mut positions = Vec::new();
+        for part in parts {
+            let position = if conic {
+                angle(part).map(Len::px).or_else(|| {
+                    values::length(part, units).filter(|len| len.px == 0.0 || part == "0")
+                })
+            } else {
+                values::length(part, units)
+            };
+            match position {
+                Some(position) => positions.push(position),
+                None if color_value.is_none() => color_value = Some(color(part, dark)?),
+                None => return None,
+            }
+        }
+        match (color_value, positions.as_slice()) {
+            (None, [hint]) => out.push(Stop {
+                color: None,
+                position: Some(*hint),
+            }),
+            (Some(color), []) => out.push(Stop {
+                color: Some(color),
+                position: None,
+            }),
+            (Some(color), [one]) => out.push(Stop {
+                color: Some(color),
+                position: Some(*one),
+            }),
+            (Some(color), [one, two]) => {
+                for position in [*one, *two] {
+                    out.push(Stop {
+                        color: Some(color),
+                        position: Some(position),
+                    });
+                }
+            }
+            _ => return None,
+        }
+    }
+    let valid = out.len() >= 2
+        && out.first().is_some_and(|stop| stop.color.is_some())
+        && out.last().is_some_and(|stop| stop.color.is_some())
+        && out
+            .windows(2)
+            .all(|pair| pair[0].color.is_some() || pair[1].color.is_some());
+    valid.then_some(out)
+}
+
+fn gradient(value: &str, units: &Units, dark: bool) -> Option<Gradient> {
+    let (name, inner) = function(value)?;
+    let (repeating, kind) = match name.strip_prefix("repeating-") {
+        Some(kind) => (true, kind.to_owned()),
+        None => (false, name),
+    };
+    let args = values::split_top_level(inner, ',');
+    let first = words(args.first()?);
+    let is_stop = first.iter().any(|part| color(part, dark).is_some());
+    let (config, stop_args) = if is_stop {
+        (Vec::new(), &args[..])
+    } else {
+        (first, &args[1..])
+    };
+    let (config, space) = split_in(&config);
+    let space = match space {
+        Some(parts) => Some(interpolation(parts)?),
+        None => None,
+    };
+    let shape = match kind.as_str() {
+        "linear-gradient" => Shape::Linear(match config {
+            [] => Direction::Side(None, Some(true)),
+            [one] => Direction::Angle(angle(one)?),
+            ["to", sides @ ..] if !sides.is_empty() && sides.len() <= 2 => {
+                let mut horizontal = None;
+                let mut vertical = None;
+                for side in sides {
+                    match *side {
+                        "left" | "right" if horizontal.is_none() => {
+                            horizontal = Some(*side == "right");
+                        }
+                        "top" | "bottom" if vertical.is_none() => {
+                            vertical = Some(*side == "bottom");
+                        }
+                        _ => return None,
+                    }
+                }
+                Direction::Side(horizontal, vertical)
+            }
+            _ => return None,
+        }),
+        "radial-gradient" => {
+            let (before, at) = match config.iter().position(|part| *part == "at") {
+                Some(index) => (
+                    &config[..index],
+                    Some(position(&config[index + 1..].join(" "), units)?),
+                ),
+                None => (config, None),
+            };
+            let mut circle = None;
+            let mut extent = None;
+            let mut radii = Vec::new();
+            for part in before {
+                match *part {
+                    "circle" | "ellipse" if circle.is_none() => circle = Some(*part == "circle"),
+                    _ => {
+                        if let Some((_, found)) = EXTENTS.iter().find(|(name, _)| name == part) {
+                            if extent.replace(*found).is_some() {
+                                return None;
+                            }
+                        } else {
+                            radii.push(values::length(part, units)?);
+                        }
+                    }
+                }
+            }
+            let radii = match (radii.as_slice(), circle, extent) {
+                ([], _, _) => None,
+                ([r], Some(true) | None, None) if r.pct == 0.0 => Some((*r, None)),
+                ([rx, ry], Some(false) | None, None) => Some((*rx, Some(*ry))),
+                _ => return None,
+            };
+            Shape::Radial {
+                circle: circle.unwrap_or(matches!(radii, Some((_, None)))),
+                explicit_shape: circle.is_some(),
+                extent: extent.unwrap_or(Extent::FarthestCorner),
+                radii,
+                at,
+            }
+        }
+        "conic-gradient" => {
+            let mut from = 0.0;
+            let mut at = None;
+            let mut index = 0;
+            while index < config.len() {
+                match config[index] {
+                    "from" => {
+                        from = angle(config.get(index + 1)?)?;
+                        index += 2;
+                    }
+                    "at" => {
+                        let end = config[index + 1..]
+                            .iter()
+                            .position(|part| *part == "from")
+                            .map_or(config.len(), |offset| index + 1 + offset);
+                        at = Some(position(&config[index + 1..end].join(" "), units)?);
+                        index = end;
+                    }
+                    _ => return None,
+                }
+            }
+            Shape::Conic { from, at }
+        }
+        _ => return None,
+    };
+    let conic = matches!(shape, Shape::Conic { .. });
+    Some(Gradient {
+        shape,
+        repeating,
+        space,
+        stops: stops(stop_args, conic, units, dark)?,
+    })
+}
+
+fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
+    if value == "none" {
+        return Some(Image::None);
+    }
+    if let Some((name, inner)) = function(value)
+        && name == "url"
+    {
+        let url = inner.trim_matches(|c| c == '"' || c == '\'');
+        return Some(Image::Url(Rc::from(url)));
+    }
+    gradient(value, units, dark).map(|gradient| Image::Gradient(Rc::new(gradient)))
+}
+
+fn size(value: &str, units: &Units) -> Option<Size> {
+    let auto = |word: &str| {
+        if word == "auto" {
+            Some(None)
+        } else {
+            values::length(word, units)
+                .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
+                .map(Some)
+        }
+    };
+    match words(value).as_slice() {
+        ["cover"] => Some(Size::Cover),
+        ["contain"] => Some(Size::Contain),
+        [w] => Some(Size::Explicit(auto(w)?, None)),
+        [w, h] => Some(Size::Explicit(auto(w)?, auto(h)?)),
+        _ => None,
+    }
+}
+
+fn repeat(value: &str) -> Option<[u8; 2]> {
+    let index = |word: &str| {
+        REPEATS
+            .iter()
+            .position(|known| *known == word)
+            .and_then(|index| u8::try_from(index).ok())
+    };
+    match words(value).as_slice() {
+        ["repeat-x"] => Some([0, 3]),
+        ["repeat-y"] => Some([3, 0]),
+        [one] => index(one).map(|i| [i, i]),
+        [x, y] => Some([index(x)?, index(y)?]),
+        _ => None,
+    }
+}
+
+fn keyword(list: &[&str], value: &str) -> Option<u8> {
+    list.iter()
+        .position(|known| *known == value)
+        .and_then(|index| u8::try_from(index).ok())
+}
+
+fn list<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+    values::split_top_level(value, ',')
+        .into_iter()
+        .map(parse)
+        .collect()
+}
+
+pub fn is_longhand(name: &str) -> bool {
+    matches!(
+        name,
+        "box-shadow"
+            | "background-image"
+            | "background-size"
+            | "background-position"
+            | "background-repeat"
+            | "background-clip"
+            | "background-origin"
+            | "transform"
+            | "translate"
+            | "scale"
+            | "rotate"
+            | "transform-origin"
+            | "outline-width"
+            | "outline-style"
+            | "outline-color"
+            | "outline-offset"
+            | "filter"
+            | "will-change"
+            | "overscroll-behavior-x"
+            | "overscroll-behavior-y"
+            | "isolation"
+    )
+}
+
+pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool) -> bool {
+    match name {
+        "box-shadow" => {
+            if value == "none" {
+                paint.shadows.clear();
+                return true;
+            }
+            list(value, |item| shadow(item, units, dark, false))
+                .map(|shadows| paint.shadows = shadows)
+                .is_some()
+        }
+        "background-image" => list(value, |item| image(item, units, dark))
+            .map(|images| paint.images = images)
+            .is_some(),
+        "background-size" => list(value, |item| size(item, units))
+            .map(|sizes| paint.sizes = sizes)
+            .is_some(),
+        "background-position" => list(value, |item| position(item, units))
+            .map(|positions| paint.positions = positions)
+            .is_some(),
+        "background-repeat" => list(value, repeat)
+            .map(|repeats| paint.repeats = repeats)
+            .is_some(),
+        "background-clip" => list(value, |item| keyword(&BOXES, item))
+            .map(|clips| paint.clips = clips)
+            .is_some(),
+        "background-origin" => list(value, |item| keyword(&BOXES[..3], item))
+            .map(|origins| paint.origins = origins)
+            .is_some(),
+        "transform" => {
+            if value == "none" {
+                paint.transform.clear();
+                return true;
+            }
+            functions(value)
+                .and_then(|list| {
+                    list.into_iter()
+                        .map(|(name, args)| transform_function(&name, args, units))
+                        .collect::<Option<Vec<Transform>>>()
+                })
+                .map(|transform| paint.transform = transform)
+                .is_some()
+        }
+        "translate" => {
+            let parsed = match words(value).as_slice() {
+                ["none"] => Some(None),
+                [x] => values::length(x, units).map(|x| Some((x, Len::ZERO, 0.0))),
+                [x, y] => values::length(x, units)
+                    .zip(values::length(y, units))
+                    .map(|(x, y)| Some((x, y, 0.0))),
+                [x, y, z] => values::length(x, units)
+                    .zip(values::length(y, units))
+                    .zip(px(z, units))
+                    .map(|((x, y), z)| Some((x, y, z))),
+                _ => None,
+            };
+            parsed.map(|parsed| paint.translate = parsed).is_some()
+        }
+        "scale" => {
+            let factor = |word: &str| fraction(word, units);
+            let parsed = match words(value).as_slice() {
+                ["none"] => Some(None),
+                [x] => factor(x).map(|x| Some([x, x, 1.0])),
+                [x, y] => factor(x).zip(factor(y)).map(|(x, y)| Some([x, y, 1.0])),
+                [x, y, z] => factor(x)
+                    .zip(factor(y))
+                    .zip(factor(z))
+                    .map(|((x, y), z)| Some([x, y, z])),
+                _ => None,
+            };
+            parsed.map(|parsed| paint.scale = parsed).is_some()
+        }
+        "rotate" => {
+            let number = |word: &str| values::number(word, units);
+            let parsed = match words(value).as_slice() {
+                ["none"] => Some(None),
+                [a] => angle(a).map(|a| Some(([0.0, 0.0, 1.0], a))),
+                [axis, a] | [a, axis] if angle(a).is_some() => {
+                    let axis = match *axis {
+                        "x" => [1.0, 0.0, 0.0],
+                        "y" => [0.0, 1.0, 0.0],
+                        "z" => [0.0, 0.0, 1.0],
+                        _ => return false,
+                    };
+                    angle(a).map(|a| Some((axis, a)))
+                }
+                [x, y, z, a] => number(x)
+                    .zip(number(y))
+                    .zip(number(z))
+                    .zip(angle(a))
+                    .map(|(((x, y), z), a)| Some(([x, y, z], a))),
+                _ => None,
+            };
+            parsed.map(|parsed| paint.rotate = parsed).is_some()
+        }
+        "transform-origin" => transform_origin(value, units)
+            .map(|origin| paint.origin = origin)
+            .is_some(),
+        "outline-width" => match value {
+            "thin" => Some(1.0),
+            "medium" => Some(3.0),
+            "thick" => Some(5.0),
+            _ => px(value, units).filter(|width| *width >= 0.0),
+        }
+        .map(|width| paint.outline_width = width)
+        .is_some(),
+        "outline-style" => keyword(&OUTLINE_STYLES, value)
+            .map(|style| paint.outline_style = style)
+            .is_some(),
+        "outline-color" => {
+            let parsed = if value == "auto" {
+                Some(ColorValue::Current)
+            } else {
+                color(value, dark)
+            };
+            parsed.map(|color| paint.outline_color = color).is_some()
+        }
+        "outline-offset" => px(value, units)
+            .map(|offset| paint.outline_offset = offset)
+            .is_some(),
+        "filter" => {
+            if value == "none" {
+                paint.filters.clear();
+                return true;
+            }
+            functions(value)
+                .and_then(|list| {
+                    list.into_iter()
+                        .map(|(name, args)| filter(&name, args, units, dark))
+                        .collect::<Option<Vec<Filter>>>()
+                })
+                .map(|filters| paint.filters = filters)
+                .is_some()
+        }
+        "will-change" => {
+            let items: Vec<&str> = values::split_top_level(value, ',')
+                .into_iter()
+                .map(str::trim)
+                .collect();
+            let valid = !items.is_empty()
+                && items.iter().all(|item| {
+                    item.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                });
+            if valid {
+                paint.will_change = Rc::from(items.join(", "));
+            }
+            valid
+        }
+        "overscroll-behavior-x" | "overscroll-behavior-y" => keyword(&OVERSCROLL, value)
+            .map(|behavior| paint.overscroll[usize::from(name.ends_with('y'))] = behavior)
+            .is_some(),
+        "isolation" => {
+            paint.isolate = match value {
+                "auto" => false,
+                "isolate" => true,
+                _ => return false,
+            };
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
+    match name {
+        "box-shadow" => paint.shadows = from.shadows.clone(),
+        "background-image" => paint.images = from.images.clone(),
+        "background-size" => paint.sizes = from.sizes.clone(),
+        "background-position" => paint.positions = from.positions.clone(),
+        "background-repeat" => paint.repeats = from.repeats.clone(),
+        "background-clip" => paint.clips = from.clips.clone(),
+        "background-origin" => paint.origins = from.origins.clone(),
+        "transform" => paint.transform = from.transform.clone(),
+        "translate" => paint.translate = from.translate,
+        "scale" => paint.scale = from.scale,
+        "rotate" => paint.rotate = from.rotate,
+        "transform-origin" => paint.origin = from.origin,
+        "outline-width" => paint.outline_width = from.outline_width,
+        "outline-style" => paint.outline_style = from.outline_style,
+        "outline-color" => paint.outline_color = from.outline_color,
+        "outline-offset" => paint.outline_offset = from.outline_offset,
+        "filter" => paint.filters = from.filters.clone(),
+        "will-change" => paint.will_change = from.will_change.clone(),
+        "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
+        "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
+        "isolation" => paint.isolate = from.isolate,
+        _ => {}
+    }
+}
+
+fn is_box(word: &str) -> bool {
+    BOXES[..3].contains(&word)
+}
+
+fn is_position_word(word: &str, units: &Units) -> bool {
+    matches!(word, "left" | "right" | "top" | "bottom" | "center")
+        || values::length(word, units).is_some()
+}
+
+pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
+    let units = &crate::style::NO_UNITS;
+    let dark = false;
+    const NAMES: [&str; 7] = [
+        "background-image",
+        "background-position",
+        "background-size",
+        "background-repeat",
+        "background-origin",
+        "background-clip",
+        "background-color",
+    ];
+    if keyword {
+        return NAMES
+            .iter()
+            .map(|name| ((*name).to_owned(), value.to_owned()))
+            .collect();
+    }
+    let layers = values::split_top_level(value, ',');
+    let mut columns: [Vec<String>; 6] = Default::default();
+    let mut color_value = "transparent".to_owned();
+    for (index, layer) in layers.iter().enumerate() {
+        let mut image_value = "none".to_owned();
+        let mut position_words: Vec<&str> = Vec::new();
+        let mut size_words: Vec<&str> = Vec::new();
+        let mut repeat_words: Vec<&str> = Vec::new();
+        let mut boxes: Vec<&str> = Vec::new();
+        let mut after_slash = false;
+        for part in words(layer) {
+            let (part, slash) = match part.split_once('/') {
+                Some((before, after)) => {
+                    if !before.trim().is_empty() {
+                        position_words.push(before.trim());
+                    }
+                    after_slash = true;
+                    (after.trim(), true)
+                }
+                None => (part, false),
+            };
+            if part.is_empty() {
+                continue;
+            }
+            if after_slash && (slash || size_words.len() < 2) && (size(part, units).is_some()) {
+                size_words.push(part);
+                continue;
+            }
+            after_slash = false;
+            if repeat(part).is_some() {
+                repeat_words.push(part);
+            } else if is_box(part) {
+                boxes.push(part);
+            } else if part == "scroll" {
+            } else if is_position_word(part, units) {
+                position_words.push(part);
+            } else if part == "none" || image(part, units, dark).is_some() {
+                image_value = part.to_owned();
+            } else if index + 1 == layers.len() && color(part, dark).is_some() {
+                color_value = part.to_owned();
+            } else {
+                return Vec::new();
+            }
+        }
+        let or = |words: &[&str], fallback: &str| {
+            if words.is_empty() {
+                fallback.to_owned()
+            } else {
+                words.join(" ")
+            }
+        };
+        columns[0].push(image_value);
+        columns[1].push(or(&position_words, "0% 0%"));
+        columns[2].push(or(&size_words, "auto"));
+        columns[3].push(or(&repeat_words, "repeat"));
+        columns[4].push(boxes.first().copied().unwrap_or("padding-box").to_owned());
+        columns[5].push(
+            boxes
+                .get(1)
+                .or(boxes.first())
+                .copied()
+                .unwrap_or("border-box")
+                .to_owned(),
+        );
+    }
+    let mut out: Vec<(String, String)> = NAMES[..6]
+        .iter()
+        .zip(columns)
+        .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
+        .collect();
+    out.push(("background-color".to_owned(), color_value));
+    out
+}
+
+fn number(value: f64) -> String {
+    if value.abs() < 1e-6 {
+        return "0".to_owned();
+    }
+    values::serialize_number(value as f32)
+}
+
+pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
+    let mut parts = vec![
+        shadow.color.resolve(current).to_css(),
+        format!("{}px", values::serialize_number(shadow.x)),
+        format!("{}px", values::serialize_number(shadow.y)),
+        format!("{}px", values::serialize_number(shadow.blur)),
+    ];
+    if !filter {
+        parts.push(format!("{}px", values::serialize_number(shadow.spread)));
+    }
+    if shadow.inset {
+        parts.push("inset".to_owned());
+    }
+    parts.join(" ")
+}
+
+fn position_css(at: [Len; 2]) -> String {
+    format!("{} {}", len_css(at[0]), len_css(at[1]))
+}
+
+fn is_center(at: [Len; 2]) -> bool {
+    at.iter().all(|len| len.px == 0.0 && len.pct == 50.0)
+}
+
+fn gradient_css(gradient: &Gradient, current: Rgba) -> String {
+    let mut head: Vec<String> = Vec::new();
+    let conic = matches!(gradient.shape, Shape::Conic { .. });
+    let name = match gradient.shape {
+        Shape::Linear(direction) => {
+            match direction {
+                Direction::Angle(angle) if angle != 180.0 => {
+                    head.push(format!("{}deg", values::serialize_number(angle)));
+                }
+                Direction::Side(horizontal, vertical)
+                    if (horizontal, vertical) != (None, Some(true)) =>
+                {
+                    let mut sides = vec!["to"];
+                    sides.extend(horizontal.map(|right| if right { "right" } else { "left" }));
+                    sides.extend(vertical.map(|bottom| if bottom { "bottom" } else { "top" }));
+                    head.push(sides.join(" "));
+                }
+                _ => {}
+            }
+            "linear-gradient"
+        }
+        Shape::Radial {
+            circle,
+            explicit_shape,
+            extent,
+            radii,
+            at,
+        } => {
+            let mut shape = Vec::new();
+            match radii {
+                Some((rx, None)) => shape.push(rx.css()),
+                Some((rx, Some(ry))) => shape.push(format!("{} {}", rx.css(), ry.css())),
+                None => {
+                    if circle && explicit_shape {
+                        shape.push("circle".to_owned());
+                    }
+                    if extent != Extent::FarthestCorner {
+                        let name = EXTENTS
+                            .iter()
+                            .find(|(_, known)| *known == extent)
+                            .map_or("", |(name, _)| name);
+                        shape.push(name.to_owned());
+                    }
+                }
+            }
+            if let Some(at) = at.filter(|at| !is_center(*at)) {
+                shape.push(format!("at {}", position_css(at)));
+            }
+            if !shape.is_empty() {
+                head.push(shape.join(" "));
+            }
+            "radial-gradient"
+        }
+        Shape::Conic { from, at } => {
+            let mut shape = Vec::new();
+            if from != 0.0 {
+                shape.push(format!("from {}deg", values::serialize_number(from)));
+            }
+            if let Some(at) = at.filter(|at| !is_center(*at)) {
+                shape.push(format!("at {}", position_css(at)));
+            }
+            if !shape.is_empty() {
+                head.push(shape.join(" "));
+            }
+            "conic-gradient"
+        }
+    };
+    if let Some((space, hue)) = &gradient.space {
+        let legacy = gradient.stops.iter().all(|stop| {
+            stop.color
+                .is_none_or(|color| color.resolve(current).modern.is_none())
+        });
+        let default = if legacy { "srgb" } else { "oklab" };
+        if space != default || hue.is_some() {
+            let method = match hue {
+                Some(hue) => format!("in {space} {hue} hue"),
+                None => format!("in {space}"),
+            };
+            match head.last_mut() {
+                Some(last) => {
+                    last.push(' ');
+                    last.push_str(&method);
+                }
+                None => head.push(method),
+            }
+        }
+    }
+    let position_css = |len: Len| {
+        if conic && len.pct == 0.0 {
+            format!("{}deg", values::serialize_number(len.px))
+        } else {
+            len.css()
+        }
+    };
+    for stop in &gradient.stops {
+        let mut parts = Vec::new();
+        parts.extend(stop.color.map(|color| color.resolve(current).to_css()));
+        parts.extend(stop.position.map(position_css));
+        head.push(parts.join(" "));
+    }
+    let prefix = if gradient.repeating { "repeating-" } else { "" };
+    format!("{prefix}{name}({})", head.join(", "))
+}
+
+fn size_css(size: Size) -> String {
+    match size {
+        Size::Cover => "cover".to_owned(),
+        Size::Contain => "contain".to_owned(),
+        Size::Explicit(None, None) => "auto".to_owned(),
+        Size::Explicit(w, h) => {
+            let part = |len: Option<Len>| len.map_or_else(|| "auto".to_owned(), Len::css);
+            format!("{} {}", part(w), part(h))
+        }
+    }
+}
+
+fn repeat_css(repeat: [u8; 2]) -> String {
+    let name = |index: u8| REPEATS[usize::from(index.min(3))];
+    match repeat {
+        [0, 3] => "repeat-x".to_owned(),
+        [3, 0] => "repeat-y".to_owned(),
+        [x, y] if x == y => name(x).to_owned(),
+        [x, y] => format!("{} {}", name(x), name(y)),
+    }
+}
+
+fn joined<T>(items: &[T], each: impl Fn(&T) -> String) -> String {
+    items.iter().map(each).collect::<Vec<String>>().join(", ")
+}
+
+pub fn matrix_css(matrix: &Matrix) -> String {
+    let affine = [2, 3, 6, 7, 8, 9, 11, 14].iter().all(|&i| matrix[i] == 0.0)
+        && matrix[10] == 1.0
+        && matrix[15] == 1.0;
+    if affine {
+        let values = [0, 1, 4, 5, 12, 13].map(|i| number(matrix[i]));
+        format!("matrix({})", values.join(", "))
+    } else {
+        format!("matrix3d({})", matrix.map(number).join(", "))
+    }
+}
+
+pub fn transform_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
+    let mut out = IDENTITY;
+    for transform in &paint.transform {
+        let next = match transform {
+            Transform::Matrix(matrix) => *matrix,
+            Transform::Translate(x, y, z) => translation(
+                f64::from(x.resolve(size[0])),
+                f64::from(y.resolve(size[1])),
+                f64::from(*z),
+            ),
+        };
+        out = multiply(&out, &next);
+    }
+    out
+}
+
+pub fn full_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
+    let ([ox, oy], oz) = paint.origin;
+    let (ox, oy, oz) = (
+        f64::from(ox.resolve(size[0])),
+        f64::from(oy.resolve(size[1])),
+        f64::from(oz),
+    );
+    let mut out = translation(ox, oy, oz);
+    if let Some((x, y, z)) = paint.translate {
+        out = multiply(
+            &out,
+            &translation(
+                f64::from(x.resolve(size[0])),
+                f64::from(y.resolve(size[1])),
+                f64::from(z),
+            ),
+        );
+    }
+    if let Some((axis, degrees)) = paint.rotate {
+        out = multiply(&out, &rotation(axis, degrees));
+    }
+    if let Some([x, y, z]) = paint.scale {
+        out = multiply(&out, &scaling(f64::from(x), f64::from(y), f64::from(z)));
+    }
+    out = multiply(&out, &transform_matrix(paint, size));
+    multiply(&out, &translation(-ox, -oy, -oz))
+}
+
+pub fn affine(matrix: &Matrix) -> [f32; 6] {
+    [0, 1, 4, 5, 12, 13].map(|i| matrix[i] as f32)
+}
+
+pub fn transform_css(paint: &Paint, size: [f32; 2]) -> String {
+    if paint.transform.is_empty() {
+        return "none".to_owned();
+    }
+    matrix_css(&transform_matrix(paint, size))
+}
+
+pub fn origin_css(paint: &Paint, size: [f32; 2]) -> String {
+    let ([x, y], z) = paint.origin;
+    let px = |value: f32| format!("{}px", values::serialize_number(value));
+    let mut parts = vec![px(x.resolve(size[0])), px(y.resolve(size[1]))];
+    if z != 0.0 {
+        parts.push(px(z));
+    }
+    parts.join(" ")
+}
+
+pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
+    let is_zero = |len: Len| len.px == 0.0 && len.pct == 0.0;
+    Some(match name {
+        "box-shadow" if paint.shadows.is_empty() => "none".to_owned(),
+        "box-shadow" => joined(&paint.shadows, |shadow| shadow_css(shadow, current, false)),
+        "background-image" => joined(&paint.images, |image| match image {
+            Image::None => "none".to_owned(),
+            Image::Url(url) => format!("url(\"{url}\")"),
+            Image::Gradient(gradient) => gradient_css(gradient, current),
+        }),
+        "background-size" => joined(&paint.sizes, |size| size_css(*size)),
+        "background-position" => joined(&paint.positions, |at| position_css(*at)),
+        "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
+        "background-clip" => joined(&paint.clips, |clip| BOXES[usize::from(*clip)].to_owned()),
+        "background-origin" => joined(&paint.origins, |origin| {
+            BOXES[usize::from(*origin)].to_owned()
+        }),
+        "transform" => transform_css(paint, [0.0, 0.0]),
+        "transform-origin" => {
+            let ([x, y], z) = paint.origin;
+            let mut parts = vec![len_css(x), len_css(y)];
+            if z != 0.0 {
+                parts.push(format!("{}px", values::serialize_number(z)));
+            }
+            parts.join(" ")
+        }
+        "translate" => match paint.translate {
+            None => "none".to_owned(),
+            Some((x, y, z)) if is_zero(y) && z == 0.0 => x.css(),
+            Some((x, y, 0.0)) => format!("{} {}", x.css(), y.css()),
+            Some((x, y, z)) => format!("{} {} {}px", x.css(), y.css(), values::serialize_number(z)),
+        },
+        "scale" => match paint.scale {
+            None => "none".to_owned(),
+            Some([x, y, z]) if z == 1.0 && x == y => values::serialize_number(x),
+            Some([x, y, 1.0]) => format!(
+                "{} {}",
+                values::serialize_number(x),
+                values::serialize_number(y)
+            ),
+            Some(scale) => scale.map(values::serialize_number).join(" "),
+        },
+        "rotate" => match paint.rotate {
+            None => "none".to_owned(),
+            Some((axis, degrees)) => {
+                let angle = format!("{}deg", values::serialize_number(degrees));
+                let [x, y, z] = axis;
+                match (x != 0.0, y != 0.0, z != 0.0) {
+                    (false, false, _) => angle,
+                    (true, false, false) => format!("x {angle}"),
+                    (false, true, false) => format!("y {angle}"),
+                    _ => format!("{} {angle}", axis.map(values::serialize_number).join(" ")),
+                }
+            }
+        },
+        "outline-width" => format!("{}px", values::serialize_number(paint.outline_width)),
+        "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
+        "outline-color" => paint.outline_color.resolve(current).to_css(),
+        "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
+        "filter" if paint.filters.is_empty() => "none".to_owned(),
+        "filter" => paint
+            .filters
+            .iter()
+            .map(|filter| {
+                let name = FILTERS[usize::from(filter.kind)];
+                let amount = match (name, filter.shadow) {
+                    (_, Some(shadow)) => shadow_css(&shadow, current, true),
+                    ("blur", _) => format!("{}px", values::serialize_number(filter.amount)),
+                    ("hue-rotate", _) => format!("{}deg", values::serialize_number(filter.amount)),
+                    _ => values::serialize_number(filter.amount),
+                };
+                format!("{name}({amount})")
+            })
+            .collect::<Vec<String>>()
+            .join(" "),
+        "will-change" => paint.will_change.to_string(),
+        "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
+        "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
+        "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
+        _ => return None,
+    })
+}
+
+pub type Affine = [f32; 6];
+
+pub const IDENTITY_AFFINE: Affine = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+pub fn compose(m: &Affine, n: &Affine) -> Affine {
+    [
+        m[0] * n[0] + m[2] * n[1],
+        m[1] * n[0] + m[3] * n[1],
+        m[0] * n[2] + m[2] * n[3],
+        m[1] * n[2] + m[3] * n[3],
+        m[0] * n[4] + m[2] * n[5] + m[4],
+        m[1] * n[4] + m[3] * n[5] + m[5],
+    ]
+}
+
+pub fn apply(m: &Affine, x: f32, y: f32) -> (f32, f32) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+pub fn invert(m: &Affine) -> Option<Affine> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let [a, b, c, d, _, _] = m.map(|v| v / det);
+    Some([d, -b, -c, a, c * m[5] - d * m[4], b * m[4] - a * m[5]])
+}
+
+pub fn bounds(m: &Affine, width: f32, height: f32) -> [f32; 4] {
+    let corners =
+        [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| apply(m, x, y));
+    let xs = corners.map(|(x, _)| x);
+    let ys = corners.map(|(_, y)| y);
+    let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
+    let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
+    let (left, top) = (min(xs), min(ys));
+    [left, top, max(xs) - left, max(ys) - top]
+}
+
+pub struct Geometry {
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub center: [f32; 2],
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub length: f32,
+}
+
+pub fn geometry(gradient: &Gradient, width: f32, height: f32) -> Geometry {
+    let middle = Len { px: 0.0, pct: 50.0 };
+    let center_of = |at: Option<[Len; 2]>| {
+        let [x, y] = at.unwrap_or([middle, middle]);
+        [x.resolve(width), y.resolve(height)]
+    };
+    match gradient.shape {
+        Shape::Linear(direction) => {
+            let degrees = match direction {
+                Direction::Angle(angle) => angle,
+                Direction::Side(Some(right), Some(bottom)) => {
+                    let sx = if right { 1.0 } else { -1.0 };
+                    let sy = if bottom { 1.0 } else { -1.0 };
+                    (sx * height).atan2(-sy * width).to_degrees()
+                }
+                Direction::Side(Some(right), None) => {
+                    if right {
+                        90.0
+                    } else {
+                        270.0
+                    }
+                }
+                Direction::Side(None, Some(false)) => 0.0,
+                Direction::Side(None, _) => 180.0,
+            };
+            let exact = |value: f64| {
+                if value.abs() < 1e-9 {
+                    0.0
+                } else {
+                    value as f32
+                }
+            };
+            let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+            let (sin, cos) = (exact(sin), exact(cos));
+            let length = (width * sin).abs() + (height * cos).abs();
+            let (dx, dy) = (sin * length / 2.0, -cos * length / 2.0);
+            let (cx, cy) = (width / 2.0, height / 2.0);
+            Geometry {
+                start: [cx - dx, cy - dy],
+                end: [cx + dx, cy + dy],
+                center: [cx, cy],
+                radius: [0.0, 0.0],
+                angle: degrees,
+                length,
+            }
+        }
+        Shape::Radial {
+            circle,
+            extent,
+            radii,
+            at,
+            ..
+        } => {
+            let center = center_of(at);
+            let [cx, cy] = center;
+            let (near_x, far_x) = (
+                cx.abs().min((width - cx).abs()),
+                cx.abs().max((width - cx).abs()),
+            );
+            let (near_y, far_y) = (
+                cy.abs().min((height - cy).abs()),
+                cy.abs().max((height - cy).abs()),
+            );
+            let pick = |x: f32, y: f32, corner: bool| match (circle, corner) {
+                (true, true) => [x.hypot(y); 2],
+                (true, false) => [x.min(y); 2],
+                (false, true) => [x * std::f32::consts::SQRT_2, y * std::f32::consts::SQRT_2],
+                (false, false) => [x, y],
+            };
+            let radius = match radii {
+                Some((r, None)) => [r.resolve(width); 2],
+                Some((rx, Some(ry))) => [rx.resolve(width), ry.resolve(height)],
+                None => match extent {
+                    Extent::ClosestSide => pick(near_x, near_y, false),
+                    Extent::FarthestSide if circle => [far_x.max(far_y); 2],
+                    Extent::FarthestSide => [far_x, far_y],
+                    Extent::ClosestCorner => pick(near_x, near_y, true),
+                    Extent::FarthestCorner => pick(far_x, far_y, true),
+                },
+            };
+            Geometry {
+                start: center,
+                end: center,
+                center,
+                radius,
+                angle: 0.0,
+                length: radius[0],
+            }
+        }
+        Shape::Conic { from, at } => {
+            let center = center_of(at);
+            Geometry {
+                start: center,
+                end: center,
+                center,
+                radius: [0.0, 0.0],
+                angle: from,
+                length: 360.0,
+            }
+        }
+    }
+}
+
+fn mix(a: Rgba, b: Rgba) -> Rgba {
+    Rgba {
+        r: (a.r + b.r) / 2.0,
+        g: (a.g + b.g) / 2.0,
+        b: (a.b + b.b) / 2.0,
+        a: (a.a + b.a) / 2.0,
+        modern: None,
+    }
+}
+
+pub fn resolve_stops(gradient: &Gradient, length: f32, current: Rgba) -> Vec<(Rgba, f32)> {
+    let count = gradient.stops.len();
+    let mut offsets: Vec<Option<f32>> = gradient
+        .stops
+        .iter()
+        .map(|stop| {
+            stop.position.map(|position| {
+                if length > 0.0 {
+                    position.resolve(length) / length
+                } else {
+                    0.0
+                }
+            })
+        })
+        .collect();
+    if offsets[0].is_none() {
+        offsets[0] = Some(0.0);
+    }
+    if offsets[count - 1].is_none() {
+        offsets[count - 1] = Some(1.0);
+    }
+    let mut highest = f32::NEG_INFINITY;
+    for offset in offsets.iter_mut().flatten() {
+        highest = highest.max(*offset);
+        *offset = highest;
+    }
+    let mut index = 0;
+    while index < count {
+        if offsets[index].is_some() {
+            index += 1;
+            continue;
+        }
+        let before = offsets[index - 1].unwrap_or(0.0);
+        let end = (index..count)
+            .find(|&at| offsets[at].is_some())
+            .unwrap_or(count - 1);
+        let after = offsets[end].unwrap_or(1.0);
+        let steps = (end - index + 1) as f32;
+        for (step, slot) in offsets[index..end].iter_mut().enumerate() {
+            *slot = Some(before + (after - before) * (step + 1) as f32 / steps);
+        }
+        index = end;
+    }
+    let colors: Vec<Option<Rgba>> = gradient
+        .stops
+        .iter()
+        .map(|stop| stop.color.map(|color| color.resolve(current)))
+        .collect();
+    (0..count)
+        .map(|at| {
+            let offset = offsets[at].unwrap_or(0.0);
+            let color = colors[at].unwrap_or_else(|| {
+                let previous = colors[at - 1].unwrap_or(Rgba::TRANSPARENT);
+                let next = colors[at + 1].unwrap_or(Rgba::TRANSPARENT);
+                mix(previous, next)
+            });
+            (color, offset)
+        })
+        .collect()
+}

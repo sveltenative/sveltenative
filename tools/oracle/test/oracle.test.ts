@@ -1,13 +1,14 @@
+import type { SNElement } from "@sveltenative/core/renderer";
 import { render } from "@sveltenative/core/headless";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { Measured } from "#properties";
+import type { Geometry, Measured } from "#properties";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
-import { PROPERTIES, TOLERANCE } from "#properties";
+import { GEOMETRY_TOLERANCE, PROPERTIES, SHAPES, TOLERANCE } from "#properties";
 
 const VIEWPORT = { width: 390, height: 844 };
 const server = await createServer({
@@ -48,8 +49,18 @@ async function chromiumMeasure(name: string): Promise<Array<Measured>> {
   await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
   await page.waitForSelector("body[data-ready]");
   return page.evaluate<Array<Measured>>(
-    `measure(${JSON.stringify(PROPERTIES)})`,
+    `measure(${JSON.stringify(PROPERTIES)}, ${JSON.stringify(SHAPES)})`,
   );
+}
+
+function outerSvg(element: SNElement): SNElement | null {
+  let found: SNElement | null = null;
+  let current = element.parent;
+  while (current?.kind === "element") {
+    if (current.tag === "svg") found = current;
+    current = current.parent;
+  }
+  return found;
 }
 
 async function headlessMeasure(name: string): Promise<Array<Measured>> {
@@ -57,6 +68,7 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const out: Array<Measured> = [];
+  const ids = [...app.elements()].map((element) => element.id);
   for (const element of app.elements()) {
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
@@ -75,12 +87,30 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
         rect.height,
       ],
     );
+    const target = app.core.hitTest(x + width / 2, y + height / 2);
+    const hit = target == null ? -1 : ids.indexOf(target);
+    const owner = outerSvg(element);
+    const command =
+      owner == null || !SHAPES.includes(element.tag)
+        ? undefined
+        : app.core
+            .svg(owner.id)
+            ?.commands.find((item) => item.node === element.id);
+    const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = command?.bounds ?? [];
+    const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
+      command?.transform ?? [];
     out.push({
       tag: element.tag,
       rect: [x, y, width, height],
       rects,
       text,
       styles,
+      hit,
+      inSvg: owner != null,
+      geometry:
+        command == null
+          ? null
+          : { bbox: [bx, by, bw, bh], ctm: [a, b, c, d, e, f] },
     });
   }
   await app.destroy();
@@ -107,26 +137,42 @@ function listDifference(
   return `chromium ${list(wanted)}; core ${list(found)}`;
 }
 
-function elementDifferences(
-  where: string,
-  want: Measured,
-  got: Measured,
-): Array<string> {
+function geometryValues(geometry: Geometry): Array<number> {
+  return [...geometry.bbox, ...geometry.ctm];
+}
+
+function geometryDifference(want: Measured, got: Measured): string | null {
+  if (want.geometry == null) return null;
+  const expected = geometryValues(want.geometry);
+  const actual = got.geometry == null ? null : geometryValues(got.geometry);
+  const isWrong =
+    actual == null ||
+    actual.some((value, index) => {
+      const off = Math.abs(value - (expected[index] ?? NaN));
+      return Number.isNaN(off) || off > GEOMETRY_TOLERANCE;
+    });
+  if (!isWrong) return null;
+  return `geometry: chromium ${expected.join(", ")}; core ${actual?.join(", ") ?? "none"}`;
+}
+
+function boxDifferences(want: Measured, got: Measured): Array<string> {
+  if (want.inSvg !== got.inSvg)
+    return [`chromium inSvg ${want.inSvg}; core ${got.inSvg}`];
+  if (want.inSvg) {
+    const geometry = geometryDifference(want, got);
+    return geometry == null ? [] : [geometry];
+  }
   const out: Array<string> = [];
   if (isOff(want.rect, got.rect))
     out.push(
-      `${where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
+      `rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
     );
   for (const key of ["rects", "text"] as const) {
     const difference = listDifference(want[key], got[key]);
-    if (difference != null) out.push(`${where} ${key}: ${difference}`);
+    if (difference != null) out.push(`${key}: ${difference}`);
   }
-  for (const property of PROPERTIES) {
-    if (want.styles[property] !== got.styles[property])
-      out.push(
-        `${where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
-      );
-  }
+  if (want.hit !== got.hit)
+    out.push(`hit at center: chromium #${want.hit}; core #${got.hit}`);
   return out;
 }
 
@@ -147,7 +193,15 @@ function differences(
       out.push(`${where}: core has <${got.tag}>`);
       break;
     }
-    out.push(...elementDifferences(where, want, got));
+    for (const difference of boxDifferences(want, got))
+      out.push(`${where} ${difference}`);
+    for (const property of PROPERTIES) {
+      if (want.styles[property] !== got.styles[property]) {
+        out.push(
+          `${where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
+        );
+      }
+    }
   }
   return out;
 }
