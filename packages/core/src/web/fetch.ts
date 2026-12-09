@@ -412,6 +412,10 @@ export function createFetch(
       (request.body == null ? null : await request.bytes());
     signal?.throwIfAborted();
     const headers = new Headers(request.headers);
+    const userAgent = (globalThis.navigator as Navigator | undefined)
+      ?.userAgent;
+    if (userAgent != null && !headers.has("user-agent"))
+      headers.set("user-agent", userAgent);
     if (
       origin != null &&
       request.method !== "GET" &&
