@@ -3,6 +3,7 @@ import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { host } from "#host";
+import { nativeViews } from "#native";
 import {
   activeElement,
   body,
@@ -173,13 +174,93 @@ function labelOf(element: SNElement): string | null {
   return element.attributes.get("placeholder") ?? null;
 }
 
-function point(args: Array<string>): { x: number; y: number } {
+function surfaceOf(element: SNElement): SNElement | null {
+  let current: SNParent | null = element;
+  while (current instanceof SNElement) {
+    if (current.attributes.has("data-sn-surface")) return current;
+    current = current.parent;
+  }
+  return null;
+}
+
+function point(args: Array<string>): {
+  x: number;
+  y: number;
+  surface?: number;
+} {
   const target = args.join(" ");
   const coordinates = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(target);
   if (coordinates != null)
     return { x: Number(coordinates[1]), y: Number(coordinates[2]) };
-  const rect = rectOf(find(target));
-  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  const element = find(target);
+  const rect = rectOf(element);
+  const surface = surfaceOf(element);
+  return {
+    x: rect.x + rect.width / 2,
+    y: rect.y + rect.height / 2,
+    ...(surface != null && { surface: surface.nodeId }),
+  };
+}
+
+function surfaces(): unknown {
+  return nativeViews().map((view) => {
+    const surface =
+      typeof view.props.surface === "number"
+        ? elementById(view.props.surface)
+        : undefined;
+    return {
+      handle: view.handle,
+      name: view.name,
+      ...(surface != null && {
+        surface: surface.nodeId,
+        text: textOf(surface).slice(0, 120),
+      }),
+      ...(typeof view.props.anchor === "number" && {
+        anchor: view.props.anchor,
+      }),
+    };
+  });
+}
+
+function topView(name?: string): { handle: number; name: string } {
+  const views = nativeViews().filter(
+    (view) =>
+      (name == null || view.name === name) &&
+      (view.name !== "menu" || view.props.open === true),
+  );
+  const top = views.at(-1);
+  if (top == null) throw new Error("nothing is presented");
+  return top;
+}
+
+function userAction(
+  view: { handle: number; name: string },
+  method: string,
+  props: Record<string, unknown>,
+): string {
+  const call = host().native;
+  if (call == null) throw new Error("this host has no native views");
+  const result = call(view.handle, view.name, method, JSON.stringify(props));
+  settle();
+  return result;
+}
+
+async function longpress(args: Array<string>): Promise<unknown> {
+  const element = find(args.join(" "));
+  const menu = nativeViews().find(
+    (view) => view.name === "menu" && view.props.anchor === element.nodeId,
+  );
+  if (menu != null) {
+    userAction(menu, "user-open", {});
+    return { menu: menu.handle };
+  }
+  const native = host();
+  native.dispatch?.(element.nodeId, "pointerdown");
+  settle();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  native.dispatch?.(element.nodeId, "pointerup");
+  settle();
+  return { pressed: element.nodeId };
 }
 
 function serializable(value: unknown): unknown {
@@ -337,10 +418,10 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "tap": {
       if (native.tap == null) throw new Error("this host cannot tap");
-      const { x, y } = point(args);
-      native.tap(x, y);
+      const { x, y, surface } = point(args);
+      native.tap(x, y, surface);
       settle();
-      return { x, y };
+      return { x, y, surface };
     }
     case "type": {
       return type(args);
@@ -364,6 +445,20 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "frames": {
       return frames(args);
+    }
+    case "surfaces": {
+      return surfaces();
+    }
+    case "dismiss": {
+      const [reason = "outside"] = args;
+      return { dismissed: userAction(topView(), "user-dismiss", { reason }) };
+    }
+    case "select": {
+      userAction(topView("menu"), "user-select", { title: args.join(" ") });
+      return { selected: args.join(" ") };
+    }
+    case "longpress": {
+      return longpress(args);
     }
     case "prefer": {
       if (native.setEnv == null)

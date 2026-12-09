@@ -2,8 +2,10 @@ import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
+import type { HeadlessNative } from "./headless-natives.ts";
 import type { Host, HostStorage } from "./host.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
+import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -67,6 +69,12 @@ type NativeCore = {
   rect: (id: number) => Array<number> | null;
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
+  hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  setSurface: (
+    id: number,
+    width?: number | null,
+    insets?: Array<number> | null,
+  ) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
   query: (scope: number, selector: string) => Array<number> | null;
@@ -128,6 +136,7 @@ export class Headless {
   private viewport: Viewport;
   private time: number;
   readonly core = shared;
+  readonly natives: HeadlessNatives;
 
   constructor(
     component: Component,
@@ -136,6 +145,7 @@ export class Headless {
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
     this.core.setViewport(this.viewport);
+    this.natives = new HeadlessNatives(this.core, () => this.viewport);
     Object.assign(globalThis, { IntersectionObserver });
     for (const [name, backend] of [
       ["localStorage", memoryStorage(storage ?? new Map<string, string>())],
@@ -157,8 +167,11 @@ export class Headless {
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
+      native: (handle, name, method, props) =>
+        this.natives.call(handle, name, method, props),
     };
     connect(host);
+    this.natives.connect(host);
     installAnimations();
     this.time = (
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
@@ -221,7 +234,10 @@ export class Headless {
       flushSync();
       flush();
       rounds += 1;
-    } while ((this.loadImages() || this.tick()) && rounds < SETTLE_ROUNDS);
+    } while (
+      (this.loadImages() || this.tick() || this.natives.step()) &&
+      rounds < SETTLE_ROUNDS
+    );
   }
 
   now(): number {
@@ -286,6 +302,11 @@ export class Headless {
     return this.core.computed(element.nodeId, property);
   }
 
+  pointer(element: SNElement, type: string): void {
+    activate(element, type);
+    this.settle();
+  }
+
   click(element: SNElement): void {
     activate(element, "pointerdown");
     activate(element, "pointerup");
@@ -338,6 +359,50 @@ export class Headless {
     };
   }
 
+  surfaces(): Array<HeadlessNative> {
+    this.settle();
+    return this.natives.presented();
+  }
+
+  dismiss(reason = "outside"): boolean {
+    const top = this.natives.top();
+    if (top == null) throw new Error("nothing is presented");
+    const isDismissed = this.natives.dismiss(top.handle, reason);
+    this.settle();
+    return isDismissed;
+  }
+
+  select(id: string): void {
+    const top = this.natives.top();
+    if (top?.name !== "menu") throw new Error("no menu is open");
+    this.natives.select(top.handle, id);
+    this.settle();
+  }
+
+  openMenu(anchor: SNElement): void {
+    for (const view of this.natives.views.values()) {
+      if (view.name !== "menu" || view.props.anchor !== anchor.nodeId) continue;
+      this.natives.open(view.handle);
+      this.settle();
+      return;
+    }
+    throw new Error("no context menu is attached");
+  }
+
+  tapAt(x: number, y: number, surface?: SNElement): SNElement | null {
+    this.settle();
+    const id =
+      surface == null
+        ? this.core.hitTest(x, y)
+        : this.core.hitTestSurface(surface.nodeId, x, y);
+    for (const element of elements(html)) {
+      if (element.nodeId !== id) continue;
+      this.click(element);
+      return element;
+    }
+    return null;
+  }
+
   resize(viewport: Viewport): void {
     this.viewport = viewport;
     this.core.setViewport(viewport);
@@ -346,9 +411,13 @@ export class Headless {
   async destroy(): Promise<void> {
     await unmount(this.instance);
     this.settle();
+    for (const handle of this.natives.views.keys())
+      this.natives.call(handle, "", "destroy", "");
   }
 }
 
 export function render(component: Component, options?: Options): Headless {
   return new Headless(component, options);
 }
+
+export { installWindow } from "./dom/window.ts";

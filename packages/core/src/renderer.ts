@@ -2051,7 +2051,12 @@ export function activeElement(): SNElement {
 }
 
 function isFocusable(element: SNElement): boolean {
-  if (element.disabled || !isConnected(element)) return false;
+  if (
+    element.disabled ||
+    !isConnected(element) ||
+    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null
+  )
+    return false;
   if (element.attributes.has("tabindex")) return true;
   switch (element.tag) {
     case "input": {

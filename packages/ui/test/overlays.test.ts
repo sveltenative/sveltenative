@@ -1,0 +1,224 @@
+import "./setup.ts";
+import type { SNElement } from "@sveltenative/core/renderer";
+import { render } from "@sveltenative/core/headless";
+import { afterEach, expect, it } from "vitest";
+import Overlays from "./fixtures/Overlays.svelte";
+
+type App = ReturnType<typeof render>;
+const apps: Array<App> = [];
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.destroy();
+});
+
+function open(): App {
+  const app = render(Overlays);
+  apps.push(app);
+  return app;
+}
+
+function byClass(target: App, name: string): SNElement {
+  return target.find((element) =>
+    (element.attributes.get("class") ?? "").split(" ").includes(name),
+  );
+}
+
+function state(target: App): Array<string> {
+  return target.text(byClass(target, "state")).split(" ");
+}
+
+async function frame(target: App): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      target.settle();
+      resolve();
+    }, 40);
+  });
+}
+
+it("presents a dialog as a surface, moves focus in, and makes the page inert", async () => {
+  const target = open();
+  const trigger = byClass(target, "dialog-trigger");
+  target.click(trigger);
+  await frame(target);
+  const [surface] = target.surfaces();
+  const content = byClass(target, "dialog");
+  expect(surface?.name).toBe("dialog");
+  expect(surface?.props.surface).toBe(content.nodeId);
+  expect(content.attributes.get("data-sn-surface")).toBe("fill");
+  expect(content.attributes.get("data-state")).toBe("open");
+  expect(content.attributes.get("role")).toBe("dialog");
+  expect(target.focused().attributes.get("class")).toBe("name");
+  expect(byClass(target, "main").attributes.has("inert")).toBe(true);
+  expect(target.rect(content).width).toBe(390);
+  expect(target.rect(trigger).height).toBeGreaterThan(0);
+});
+
+it("closes a dialog from its close button and returns focus to the trigger", async () => {
+  const target = open();
+  const trigger = byClass(target, "dialog-trigger");
+  trigger.focus();
+  target.click(trigger);
+  await frame(target);
+  target.click(byClass(target, "dialog-close"));
+  expect(state(target)[0]).toBe("false");
+  expect(target.surfaces()).toEqual([]);
+  expect(() => byClass(target, "dialog")).toThrow();
+  expect(byClass(target, "main").attributes.has("inert")).toBe(false);
+  expect(target.focused().attributes.get("class")).toBe("dialog-trigger");
+});
+
+it("lets onInteractOutside cancel a native dismissal synchronously", () => {
+  const target = open();
+  target.click(byClass(target, "dialog-trigger"));
+  expect(target.dismiss("outside")).toBe(false);
+  expect(state(target)[0]).toBe("true");
+  expect(target.surfaces()).toHaveLength(1);
+  expect(target.dismiss("outside")).toBe(true);
+  expect(state(target)[0]).toBe("false");
+  expect(target.surfaces()).toEqual([]);
+  expect(target.text(byClass(target, "log"))).toBe("outside outside");
+});
+
+it("closes on back as Escape and ignores outside taps on an alert dialog", () => {
+  const target = open();
+  target.click(byClass(target, "alert-trigger"));
+  expect(target.surfaces()[0]?.name).toBe("alert");
+  expect(byClass(target, "alert").attributes.get("data-sn-surface")).toBe(
+    "fit",
+  );
+  expect(target.dismiss("outside")).toBe(false);
+  expect(state(target)[1]).toBe("true");
+  expect(target.dismiss("escape")).toBe(true);
+  expect(state(target)[1]).toBe("false");
+});
+
+it("maps drawer snap points to detents and follows the selected detent", () => {
+  const target = open();
+  target.click(byClass(target, "drawer-trigger"));
+  const [sheet] = target.surfaces();
+  expect(sheet?.name).toBe("sheet");
+  expect(sheet?.props.detents).toEqual([{ fraction: 0.5 }, { fraction: 1 }]);
+  expect(sheet?.props.selected).toBe(0);
+  expect(sheet?.props.grabber).toBe(true);
+  target.core.setSurface(byClass(target, "drawer").nodeId, 390, [0, 0, 34, 0]);
+  expect(
+    target.natives.call(
+      sheet?.handle ?? 0,
+      "sheet",
+      "user-dismiss",
+      '{"reason":"outside"}',
+    ),
+  ).toBe("true");
+  target.settle();
+  expect(state(target)[2]).toBe("false");
+});
+
+it("builds a native menu from the content and runs the selected item", () => {
+  const target = open();
+  target.click(byClass(target, "menu-trigger"));
+  const [menu] = target.surfaces();
+  expect(menu?.name).toBe("menu");
+  expect(menu?.items).toMatchObject([
+    {
+      kind: "section",
+      title: "Account",
+      children: [
+        { kind: "item", title: "Profile", shortcut: "⌘P" },
+        { kind: "item", title: "Billing", disabled: true },
+      ],
+    },
+    {
+      kind: "section",
+      children: [
+        { kind: "checkbox", title: "Bold", checked: false },
+        { kind: "radio", title: "Small", checked: false },
+        { kind: "radio", title: "Medium", checked: true },
+        {
+          kind: "submenu",
+          title: "Share",
+          children: [{ kind: "item", title: "Email" }],
+        },
+      ],
+    },
+  ]);
+  expect(state(target)[6]).toBe("true");
+  target.natives.call(
+    menu?.handle ?? 0,
+    "menu",
+    "user-select",
+    '{"title":"Profile"}',
+  );
+  target.settle();
+  expect(target.text(byClass(target, "log"))).toBe("profile");
+  expect(state(target)[6]).toBe("false");
+  target.click(byClass(target, "menu-trigger"));
+  target.natives.call(
+    target.surfaces()[0]?.handle ?? 0,
+    "menu",
+    "user-select",
+    '{"title":"Bold"}',
+  );
+  target.settle();
+  target.click(byClass(target, "menu-trigger"));
+  target.natives.call(
+    target.surfaces()[0]?.handle ?? 0,
+    "menu",
+    "user-select",
+    '{"title":"Small"}',
+  );
+  target.settle();
+  expect(state(target).slice(7)).toEqual(["true", "small"]);
+});
+
+it("opens a context menu from the platform's long press", () => {
+  const target = open();
+  target.openMenu(byClass(target, "area"));
+  expect(target.surfaces()[0]?.items).toMatchObject([{ title: "Copy" }]);
+  target.natives.call(
+    target.surfaces()[0]?.handle ?? 0,
+    "menu",
+    "user-select",
+    '{"title":"Copy"}',
+  );
+  target.settle();
+  expect(target.text(byClass(target, "log"))).toBe("copy");
+});
+
+it("anchors a popover to its trigger and closes from inside", () => {
+  const target = open();
+  const trigger = byClass(target, "popover-trigger");
+  target.click(trigger);
+  const [popover] = target.surfaces();
+  expect(popover?.props).toMatchObject({
+    anchor: trigger.nodeId,
+    side: "top",
+    arrow: true,
+  });
+  expect(trigger.attributes.get("aria-expanded")).toBe("true");
+  expect(byClass(target, "popover").attributes.get("data-sn-surface")).toBe(
+    "fit",
+  );
+  const content = byClass(target, "popover");
+  const done = byClass(target, "popover-close");
+  const box = target.rect(done);
+  expect(target.tapAt(box.x + 1, box.y + 1, content)).toBe(done);
+  expect(state(target)[4]).toBe("false");
+  expect(target.surfaces()).toEqual([]);
+});
+
+it("opens a tooltip on long press", async () => {
+  const target = open();
+  const trigger = byClass(target, "tooltip-trigger");
+  target.pointer(trigger, "pointerdown");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  target.settle();
+  expect(state(target)[5]).toBe("true");
+  expect(target.surfaces()[0]?.props).toMatchObject({
+    side: "top",
+    haptic: true,
+  });
+  expect(byClass(target, "tooltip").attributes.get("role")).toBe("tooltip");
+  target.dismiss("outside");
+  expect(state(target)[5]).toBe("false");
+});

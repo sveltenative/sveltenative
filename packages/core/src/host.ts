@@ -70,7 +70,14 @@ export type Host = Backend & {
     duration: number,
     done: (result: Record<string, number>) => void,
   ) => void;
-  tap?: (x: number, y: number) => void;
+  tap?: (x: number, y: number, surface?: number) => void;
+  native?: (
+    handle: number,
+    name: string,
+    method: string,
+    props: string,
+  ) => string;
+  nativeEvent?: (handle: number, type: string, detail: string) => string;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
   animationEvents?: () => void;

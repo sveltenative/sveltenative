@@ -85,6 +85,7 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
 
 export async function sveltekitNative(
   config: KitConfig = {},
+  { ui = true }: { ui?: boolean } = {},
 ): Promise<Array<Plugin>> {
   const require = createRequire(path.join(process.cwd(), "package.json"));
   const kitRoot = path.dirname(require.resolve("@sveltejs/kit/package.json"));
@@ -94,6 +95,7 @@ export async function sveltekitNative(
   const plugins = flatten(await sveltekit(config));
   const isGuard = (plugin: Plugin): boolean => GUARDS.has(plugin.name);
   return nativePlugins({
+    ui,
     entry: ENTRY,
     web: scoped(
       plugins.filter((plugin) => !isGuard(plugin)),
