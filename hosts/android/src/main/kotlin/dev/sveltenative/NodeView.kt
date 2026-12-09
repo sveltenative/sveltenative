@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -13,6 +14,7 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.text.TextPaint
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import coil3.request.Disposable
 import kotlin.math.ceil
@@ -51,6 +53,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var contentHeight = 0f
     private set
+  var paintOrder = 0
+    private set
+  private val transform = FloatArray(6)
+  private var transformed = false
+  private val placed = Matrix()
+  private var outlineWidth = 0f
+  private var outlineStyle = 0
+  private var outlineColor = 0
+  private var outlineOffset = 0f
+  var overscroll = 0
+    private set
+  private var opacity = 1f
+  private var effects = Effects.NONE
+  private var drawingLowered = false
 
   private var relativeX = 0f
   private var relativeY = 0f
@@ -154,7 +170,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
     flags = frame[at + 6]
-    alpha = Float.fromBits(frame[at + 7])
+    opacity = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
     for (side in 0 until 4) {
       borderWidth[side] = Float.fromBits(frame[at + 9 + side])
@@ -185,6 +201,24 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     baseline = Float.fromBits(frame[at + 48])
     wordSpacing = Float.fromBits(frame[at + 49])
     numeric = frame[at + 50]
+    paintOrder = frame[at + 53]
+    val wasTransformed = transformed
+    var moved = false
+    for (k in 0 until 6) {
+      val value = Float.fromBits(frame[at + 54 + k])
+      if (transform[k] != value) moved = true
+      transform[k] = value
+    }
+    transformed = !(transform[0] == 1f && transform[1] == 0f && transform[2] == 0f && transform[3] == 1f && transform[4] == 0f && transform[5] == 0f)
+    if (moved || wasTransformed != transformed) (parent as? View)?.invalidate()
+    outlineWidth = Float.fromBits(frame[at + 61])
+    outlineStyle = frame[at + 62]
+    outlineColor = frame[at + 63]
+    outlineOffset = Float.fromBits(frame[at + 64])
+    overscroll = frame[at + 65]
+    val effectsKey = (frame[at + 67].toLong() and 0xffffffffL) or (frame[at + 68].toLong() shl 32)
+    if (effectsKey != effects.key) applyEffects(if (frame[at + 66] == 0) Effects.NONE else Effects(effectsKey, root.paint(nodeId)))
+    alpha = opacity * effects.opacity
     val key = (frame[at + 51].toLong() and 0xffffffffL) or (frame[at + 52].toLong() shl 32)
     if (key != svgKey) svg = if (key == 0L) null else SvgDrawing(root.svg(nodeId))
     svgKey = key
@@ -197,6 +231,29 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     place(parent)
     updateImage()
     invalidate()
+  }
+
+  fun placedTransform(): Matrix? {
+    if (!transformed) return null
+    val d = root.density
+    placed.setValues(floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, 0f, 0f, 1f))
+    placed.preTranslate(-frameLeft.toFloat(), -frameTop.toFloat())
+    placed.postTranslate(frameLeft.toFloat(), frameTop.toFloat())
+    return placed
+  }
+
+  private fun applyEffects(next: Effects) {
+    effects = next
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      setRenderEffect(next.renderEffect(root.density))
+      return
+    }
+    val filter = next.colorFilter()
+    if (filter == null) {
+      if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
+    } else {
+      setLayerType(LAYER_TYPE_HARDWARE, Paint().apply { colorFilter = filter })
+    }
   }
 
   fun place(parent: NodeView?) {
@@ -249,6 +306,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     containerY = absoluteY + borderWidth[0]
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
+    box.overscroll(overscroll and 0xff, overscroll shr 8)
     val left = px(absoluteX)
     val top = px(absoluteY)
     scrollRect.set(
@@ -376,9 +434,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   override fun onDraw(canvas: Canvas) {
-    if (flags and VISIBLE == 0) return
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
+    if (isLowered) drawLowered(canvas, w, h)
+    if (flags and VISIBLE == 0) return
+    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, w, h, outerRadii(w, h), root.density, fill)
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
@@ -393,11 +453,74 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
     val outer = outerRadii(w, h)
-    if (fillColor ushr 24 != 0) {
-      fill.color = fillColor
-      if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(roundRect(0f, 0f, w, h, outer), fill)
+    if (effects.layers.isEmpty() && effects.shadows.none { it.inset }) {
+      if (fillColor ushr 24 != 0) {
+        fill.color = fillColor
+        if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(roundRect(0f, 0f, w, h, outer), fill)
+      }
+    } else {
+      drawLayers(canvas, w, h, border, outer)
     }
     if (border.any { it > 0f }) drawBorder(canvas, w, h, border, outer)
+  }
+
+  private fun drawLayers(canvas: Canvas, w: Float, h: Float, border: FloatArray, outer: FloatArray) {
+    val density = root.density
+    val boxes =
+      listOf(
+        FloatArray(4),
+        border,
+        FloatArray(4) { border[it] + padding[it] * density },
+      )
+    fun area(kind: Int): Pair<RectF, Path> {
+      val edges = boxes[kind.coerceIn(0, 2)]
+      val rect = RectF(edges[3], edges[0], w - edges[1], h - edges[2])
+      return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, innerRadii(outer, edges))
+    }
+    if (fillColor ushr 24 != 0) {
+      fill.color = fillColor
+      canvas.drawPath(area(effects.layers.lastOrNull()?.clip ?: 0).second, fill)
+    }
+    for (layer in effects.layers.asReversed()) {
+      if (layer.clip > 2) continue
+      val (rect, path) = area(layer.clip)
+      canvas.drawLayer(layer, path, rect, density, fill)
+    }
+    canvas.drawInsetShadows(effects.shadows, area(1).first, innerRadii(outer, border), density, fill)
+  }
+
+  private val isLowered: Boolean
+    get() {
+      if (scroll != null) return false
+      for (position in 0 until childCount) return (getChildAt(position) as? NodeView ?: continue).paintOrder < 0
+      return false
+    }
+
+  private fun drawLowered(canvas: Canvas, w: Float, h: Float) {
+    val clips = flags and CLIPS != 0
+    if (clips) {
+      val border = borders()
+      canvas.save()
+      canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], innerRadii(outerRadii(w, h), border)))
+    }
+    drawingLowered = true
+    for (child in nodes()) if (child.paintOrder < 0) drawNode(canvas, child)
+    drawingLowered = false
+    if (clips) canvas.restore()
+  }
+
+  override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+    if (child is NodeView && child.paintOrder < 0 && scroll == null && !drawingLowered) return false
+    return super.drawChild(canvas, child, drawingTime)
+  }
+
+  override fun onDrawForeground(canvas: Canvas) {
+    super.onDrawForeground(canvas)
+    if (flags and VISIBLE == 0 || outlineStyle == 0 || outlineColor ushr 24 == 0) return
+    if (outlineWidth <= 0f && outlineStyle != 1) return
+    val w = (frameRight - frameLeft).toFloat()
+    val h = (frameBottom - frameTop).toFloat()
+    canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineOffset, w, h, outerRadii(w, h), root.density, fill, stroke)
   }
 
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
@@ -441,13 +564,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val palette = palette()
     stroke.color = if (isDisabled) palette.disabledBorder else palette.border
     canvas.drawRoundRect(line / 2, line / 2, w - line / 2, h - line / 2, corner, corner, stroke)
-    if (flags and FOCUSED != 0) {
-      val ring = 2 * density
-      stroke.strokeWidth = ring
-      stroke.color = palette.focusRing
-      val inset = ring / 2
-      canvas.drawRoundRect(inset, inset, w - inset, h - inset, corner + density, corner + density, stroke)
-    }
   }
 
   private fun drawToggle(canvas: Canvas, w: Float, h: Float) {
@@ -528,8 +644,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       max(0f, outer[7] - border[2]),
     )
 
-  private fun roundRect(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) =
-    Path().apply { addRoundRect(l, t, max(l, r), max(t, b), radii, Path.Direction.CW) }
+  private fun roundRect(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) = roundedPath(l, t, r, b, radii)
 
   private fun drawBorder(canvas: Canvas, w: Float, h: Float, border: FloatArray, outer: FloatArray) {
     val (top, right, bottom, left) = border.toList()
@@ -574,7 +689,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     paint.color = color
     val width = boxWidth * density
     val y = baseline * density
-    root.typesetter.draw(canvas, text, paint, width, y, flags and RTL != 0, wordSpacing * density)
+    root.typesetter.draw(canvas, text, paint, family, fontWeight, flags and ITALIC != 0, width, y, flags and RTL != 0, wordSpacing * density)
     if (decoration != 0 && width > 0f) drawDecoration(canvas, paint, 0f, width, y)
   }
 
@@ -658,7 +773,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 54
+    const val STRIDE = 69
     const val SLOTS = 5
     const val BOX = 0
     const val TEXT = 1
@@ -684,7 +799,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val DISABLED = 1 shl 3
     const val RTL = 1 shl 4
     const val CHECKED = 1 shl 5
-    const val FOCUSED = 1 shl 6
     const val READONLY = 1 shl 7
     const val APPEARANCE = 1 shl 8
     const val TEXT_FIELD = 1
@@ -709,7 +823,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       val disabledBorder: Int,
       val disabledAccent: Int,
       val disabledFill: Int,
-      val focusRing: Int,
       val darkMark: Int,
     )
 
@@ -721,7 +834,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
         disabledBorder = 0x4D767676,
         disabledAccent = 0x4D767676,
         disabledFill = 0x99EFEFEF.toInt(),
-        focusRing = 0xFF101010.toInt(),
         darkMark = 0xFF202124.toInt(),
       )
 
@@ -733,7 +845,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
         disabledBorder = 0x4D858585,
         disabledAccent = 0x4D858585,
         disabledFill = 0x4D3B3B3B,
-        focusRing = Color.WHITE,
         darkMark = 0xFF3B3B3B.toInt(),
       )
 

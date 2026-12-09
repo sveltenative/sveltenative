@@ -27,6 +27,14 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun svg(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeSvg(handle, id)
 
+  fun paint(id: Int): FloatArray = if (handle == 0L) FloatArray(3) else nativePaint(handle, id)
+
+  fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
+
+  fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
+
+  fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
+
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
@@ -110,7 +118,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     timers.remove(id)?.let(handler::removeCallbacks)
   }
 
-  fun screenshot(): String = view.screenshot()
+  fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
 
   fun tap(x: Float, y: Float) = view.tap(x, y)
 
@@ -176,6 +184,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
+  private external fun nativePaint(handle: Long, id: Int): FloatArray
+  private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+  private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean
@@ -186,6 +197,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
   private external fun nativeSwept(handle: Long, result: String)
+  private external fun nativeShot(handle: Long, png: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeFrame(handle: Long, nanos: Long)

@@ -47,6 +47,13 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     horizontal.setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
   }
 
+  fun overscroll(x: Int, y: Int) {
+    overScrollMode = if (y == NONE) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
+    horizontal.overScrollMode = if (x == NONE) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
+    isNestedScrollingEnabled = y == AUTO
+    horizontal.isNestedScrollingEnabled = x == AUTO
+  }
+
   val offsetX get() = horizontal.scrollX
   val offsetY get() = scrollY
 
@@ -101,5 +108,10 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
       }
     val range = max(0, getChildAt(0).height - (height - paddingTop - paddingBottom))
     return delta.coerceIn(-scrollY, max(0, range - scrollY))
+  }
+
+  private companion object {
+    const val AUTO = 0
+    const val NONE = 2
   }
 }
