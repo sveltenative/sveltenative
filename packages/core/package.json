@@ -8,6 +8,7 @@
       "sveltenative": "./src/start-native.ts",
       "default": "./src/start-web.ts"
     },
+    "./a11y": "./src/a11y.ts",
     "./renderer": "./src/renderer.ts",
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",

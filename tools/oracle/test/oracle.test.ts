@@ -1,53 +1,20 @@
 import type { SNElement } from "@sveltenative/core/renderer";
 import { render } from "@sveltenative/core/headless";
-import { sveltenative } from "@sveltenative/core/vite";
-import { Buffer } from "node:buffer";
-import { chromium } from "playwright-core";
-import { createServer } from "vite";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type { Geometry, Measured } from "#properties";
-import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
 import { GEOMETRY_TOLERANCE, PROPERTIES, SHAPES, TOLERANCE } from "#properties";
+import { startOracle, VIEWPORT } from "./harness.ts";
 
-const VIEWPORT = { width: 390, height: 844 };
-const server = await createServer({
-  root: new URL("..", import.meta.url).pathname,
-  configFile: false,
-  logLevel: "error",
-  mode: "development",
-  plugins: sveltenative(),
-  server: {
-    port: 0,
-    fs: { allow: [new URL("../../..", import.meta.url).pathname] },
-  },
-});
-await server.listen();
-const browser = await chromium.launch();
-const page = await browser.newPage({
-  viewport: VIEWPORT,
-  deviceScaleFactor: 1,
-});
-const font = Buffer.from(ahem());
-await page.route("**/ahem.ttf", async (route) =>
-  route.fulfill({ body: font, contentType: "font/ttf" }),
-);
-await page.addInitScript(() => {
-  Object.defineProperty(globalThis, "fetch", {
-    value: async () => new Promise<Response>(() => {}),
-  });
-});
-vi.stubGlobal("fetch", async () => new Promise<Response>(() => {}));
+const oracle = await startOracle();
+const { page } = oracle;
 
 afterAll(async () => {
-  await browser.close();
-  await server.close();
+  await oracle.close();
 });
 
 async function chromiumMeasure(name: string): Promise<Array<Measured>> {
-  const base = server.resolvedUrls?.local[0] ?? "";
-  await page.goto(`${base}?fixture=${encodeURIComponent(name)}`);
-  await page.waitForSelector("body[data-ready]");
+  await oracle.open(name);
   return page.evaluate<Array<Measured>>(
     `measure(${JSON.stringify(PROPERTIES)}, ${JSON.stringify(SHAPES)})`,
   );
@@ -208,6 +175,7 @@ function differences(
 
 describe("chromium oracle", () => {
   for (const name of fixtures.keys()) {
+    if (name.startsWith("a11y:")) continue;
     it(name, async () => {
       const diff = differences(
         await chromiumMeasure(name),

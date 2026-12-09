@@ -2,7 +2,9 @@ import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
+import type { AXAction, AXNode, AXUpdate } from "./a11y.ts";
 import type { Host, HostStorage } from "./host.ts";
+import { decode, tree } from "./a11y.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -10,6 +12,8 @@ import renderer, {
   body,
   clear,
   connect,
+  didPerformAction,
+  elementById,
   emulateTyping,
   flush,
   hostFailed,
@@ -68,11 +72,15 @@ type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
+  a11yTree: () => Uint8Array;
+  a11yChanges: () => Uint8Array;
+  a11yFocusOrder: () => Array<number>;
 };
 
 const native = createRequire(import.meta.url)(
   "../../../crates/node/sveltenative.node",
-) as { Core: new () => NativeCore };
+) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
+const roles = native.a11yRoles();
 
 function* elements(root: SNElement): Generator<SNElement> {
   for (const child of root.nodes()) {
@@ -301,6 +309,39 @@ export class Headless {
       x: state[5] ?? 0,
       y: state[6] ?? 0,
     };
+  }
+
+  a11y(): AXNode {
+    this.settle();
+    const root = tree(decode(this.core.a11yTree(), roles));
+    if (root == null) throw new Error("the accessibility tree has no root");
+    return root;
+  }
+
+  a11yChanges(): AXUpdate {
+    this.settle();
+    return decode(this.core.a11yChanges(), roles);
+  }
+
+  focusOrder(): Array<SNElement> {
+    this.settle();
+    const out: Array<SNElement> = [];
+    for (const id of this.core.a11yFocusOrder()) {
+      const element = elementById(id);
+      if (element != null) out.push(element);
+    }
+    return out;
+  }
+
+  act(target: SNElement | number, action: AXAction, value?: string): boolean {
+    this.settle();
+    const isDone = didPerformAction(
+      typeof target === "number" ? target : target.nodeId,
+      action,
+      value,
+    );
+    this.settle();
+    return isDone;
   }
 
   resize(viewport: Viewport): void {
