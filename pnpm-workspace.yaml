@@ -16,6 +16,8 @@ packages:
   - apps/*
   - tools/*
 
+overrides:
+  katex: ^0.18.2
 allowBuilds:
   esbuild: true
   simple-git-hooks: true
