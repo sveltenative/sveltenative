@@ -1,7 +1,7 @@
 mod inline;
 mod table;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
 
 use taffy::prelude::length;
@@ -388,6 +388,13 @@ struct BoxNode {
 }
 
 impl BoxNode {
+    fn stale(&self) -> bool {
+        match self.shown {
+            Some(shown) if self.element.is_none() => shown.location != self.layout.location,
+            shown => shown != Some(self.layout),
+        }
+    }
+
     fn new(element: Option<NodeId>, style_of: NodeId) -> Self {
         Self {
             part: Part::Other,
@@ -673,6 +680,7 @@ impl<'a> Layout<'a> {
         node.cache.clear();
         if let Some(inline) = &mut node.inline {
             inline.memo = None;
+            inline.arranged = None;
         }
     }
 
@@ -958,9 +966,7 @@ impl<'a> Layout<'a> {
 
     fn shift_content(&mut self, b: usize, shift: f32, output: &mut LayoutOutput) {
         if let Some(inline) = self.state.boxes[b].inline.as_mut() {
-            for fragment in &mut inline.fragments {
-                fragment.y += shift;
-            }
+            inline.shift(shift);
         }
         for index in 0..self.state.boxes[b].children.len() {
             let child = self.state.boxes[b].children[index];
@@ -1913,12 +1919,19 @@ impl<'a> Layout<'a> {
         }
         let performed = std::mem::take(&mut self.state.performed);
         for &p in &performed {
-            queue(self.state, p, &mut work);
+            let node = &self.state.boxes[p];
+            if p == root
+                || node.stale()
+                || node.epoch != epoch
+                || node.inline.as_ref().is_some_and(|inline| inline.changed)
+            {
+                queue(self.state, p, &mut work);
+            }
             children.clear();
             self.placed(p, &mut children);
             for &child in &children {
                 let node = &self.state.boxes[child];
-                if node.shown != Some(node.layout) || node.epoch != epoch {
+                if node.stale() || node.epoch != epoch {
                     queue(self.state, child, &mut work);
                 }
             }
@@ -1928,7 +1941,7 @@ impl<'a> Layout<'a> {
             let b = work[next];
             next += 1;
             let node = &self.state.boxes[b];
-            if node.epoch != epoch || node.element.is_none() && node.shown != Some(node.layout) {
+            if node.epoch != epoch || node.element.is_none() && node.stale() {
                 children.clear();
                 self.placed(b, &mut children);
                 for &child in &children {
@@ -1957,7 +1970,8 @@ impl<'a> Layout<'a> {
         };
         let mut fresh: Vec<(NodeId, usize, RenderNode)> = Vec::with_capacity(work.len());
         let mut spans: Vec<(NodeId, usize, usize)> = Vec::with_capacity(work.len());
-        let mut groups: HashMap<NodeId, usize> = HashMap::with_capacity(work.len());
+        let mut groups: HashMap<NodeId, usize> =
+            HashMap::with_capacity_and_hasher(work.len(), Default::default());
         let mut stale = dead;
         for &b in &work {
             let Some((x, y)) = self.origin_of(b, root) else {
@@ -2035,8 +2049,8 @@ impl<'a> Layout<'a> {
                     })
             }
         };
-        let mut anchors: HashMap<usize, NodeId> = HashMap::new();
-        let mut followers: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut anchors: HashMap<usize, NodeId> = HashMap::default();
+        let mut followers: HashMap<NodeId, NodeId> = HashMap::default();
         let mut parents: Vec<(Option<NodeId>, f32, f32)> = Vec::with_capacity(spans.len());
         for &(node, _, _) in &spans {
             let parent = if node == top {
@@ -2135,7 +2149,7 @@ impl<'a> Layout<'a> {
         }
         let synthetic = self.state.synthetic.entry(top).or_default();
         let mut next_synthetic = self.state.next_synthetic;
-        let mut inserted: HashMap<NodeId, Vec<RenderNode>> = HashMap::new();
+        let mut inserted: HashMap<NodeId, Vec<RenderNode>> = HashMap::default();
         let mut ops: Vec<(usize, usize, Vec<RenderNode>)> = Vec::new();
         for (node, parent, mut list) in placed {
             match run(node) {
@@ -2248,6 +2262,9 @@ impl<'a> Layout<'a> {
         }
         for &b in &work {
             let node = &mut self.state.boxes[b];
+            if let Some(inline) = node.inline.as_mut() {
+                inline.changed = false;
+            }
             node.shown = Some(node.layout);
             node.epoch = epoch;
             node.emitted = u32::from(node.element.is_some())
@@ -2256,7 +2273,9 @@ impl<'a> Layout<'a> {
                     .as_ref()
                     .map_or(0, |inline| inline.fragments.len() as u32);
             node.inline_nodes = inline_nodes(node.inline.as_deref());
-            if let Some(element) = node.element {
+            if let Some(element) = node.element
+                && self.state.borders.contains_key(&element)
+            {
                 laid.touched.push(element);
             }
         }
@@ -2417,7 +2436,7 @@ impl<'a> Layout<'a> {
         }
         out.sort_by_key(|node| order[node.node]);
         let previous = self.state.synthetic.remove(&top).unwrap_or_default();
-        let mut synthetic = HashMap::new();
+        let mut synthetic = HashMap::default();
         let mut index = 0;
         while index < out.len() {
             let node = out[index].node;

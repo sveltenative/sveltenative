@@ -271,10 +271,13 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         .j { text-align: justify; width: 90px }
         .clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; width: 50px }
         .box { padding: 0 3px; border: 1px solid; margin: 0 2px }
+        .pct { width: 60%; text-indent: 5% }
+        .vw { width: 30vw }
+        @media (width < 360px) { .d { padding-left: 11px } }
     ";
     let classes = [
         "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
-        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "",
+        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "pct", "vw", "",
     ];
     let tags = ["div", "li", "p", "span", "input"];
     let mut seed = seed;
@@ -292,6 +295,7 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
     let mut next = setup.next;
     let mut frames = sveltenative_core::ffi::Frames::default();
     let mut patched = 0;
+    let mut width = 400.0;
     for round in 0..120 {
         let live: Vec<u32> = (BODY..next)
             .filter(|&id| incremental.tree().is_attached(id) && incremental.tag(id).is_some())
@@ -369,6 +373,14 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         if let Some(target) = press {
             incremental.press(target);
         }
+        if round % 4 == 2 {
+            width = [400.0, 320.0, 377.5, 410.0, 150.0][random(5)];
+            incremental.set_env(Env {
+                width,
+                height: 800.0,
+                ..Env::default()
+            });
+        }
         incremental.update();
         frames.collect(&mut incremental);
         incremental.accessibility_changes();
@@ -384,6 +396,11 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
                 full.press(*target);
             }
         }
+        full.set_env(Env {
+            width,
+            height: 800.0,
+            ..Env::default()
+        });
         full.update();
         let normalize = |nodes: &[sveltenative_core::layout::RenderNode]| {
             nodes

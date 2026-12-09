@@ -127,7 +127,26 @@ pub(super) struct Inline {
     rtl: bool,
     plaintext: bool,
     pub memo: Option<(u32, f32, f32)>,
+    pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
+    pub changed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Cached {
+    need: f32,
+    limit: f32,
+    height: f32,
+    first: Option<f32>,
+    last: Option<f32>,
+    right: f32,
+    origin: Option<(f32, f32)>,
+}
+
+struct Fit {
+    need: f32,
+    limit: f32,
+    exact: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -334,6 +353,20 @@ fn reorder(levels: &[u8]) -> Vec<usize> {
 }
 
 impl Inline {
+    pub(super) fn shift(&mut self, dy: f32) {
+        for fragment in &mut self.fragments {
+            fragment.y += dy;
+        }
+        self.changed |= dy != 0.0;
+        if let Some(Cached {
+            origin: Some((_, y)),
+            ..
+        }) = &mut self.arranged
+        {
+            *y += dy;
+        }
+    }
+
     fn piece_kind(&self, k: usize) -> ItemKind {
         self.items[self.pieces[k].item as usize].kind
     }
@@ -502,6 +535,8 @@ impl Layout<'_> {
             rtl: root_style.rtl,
             plaintext,
             memo: None,
+            arranged: None,
+            changed: true,
             fragments: Vec::new(),
         };
         self.segment(&mut inline, base);
@@ -1085,9 +1120,10 @@ impl Layout<'_> {
         indent: f32,
         intrinsic: bool,
         basis: f32,
-    ) -> Vec<LineSpan> {
+    ) -> (Vec<LineSpan>, Fit) {
         let count = inline.pieces.len();
         let mut lines = Vec::new();
+        let mut fit = Fit::new();
         let mut cut = Cut {
             piece: 0,
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
@@ -1163,12 +1199,14 @@ impl Layout<'_> {
                 let segment_width = hanging.unwrap_or(next).total();
                 if segment_content && segment_width > available + EPSILON {
                     if content {
+                        fit.limit = fit.limit.min(segment_width);
                         let end = Cut {
                             piece: segment_start as u32,
                             byte: inline.pieces[segment_start].start,
                         };
                         break (self.trim_open(inline, cut, end), false, width);
                     }
+                    fit.exact = false;
                     if let Some((split, split_width)) = self.emergency(
                         inline,
                         atomics,
@@ -1183,6 +1221,9 @@ impl Layout<'_> {
                     ) {
                         break (split, false, split_width);
                     }
+                }
+                if segment_content {
+                    fit.need = fit.need.max(segment_width);
                 }
                 run = next;
                 content |= segment_content;
@@ -1220,7 +1261,7 @@ impl Layout<'_> {
             });
             cut = end;
         }
-        lines
+        (lines, fit)
     }
 
     fn atomics(
@@ -1383,11 +1424,13 @@ impl Layout<'_> {
         let minimum = self.atomics(inline, AvailableSpace::MinContent, None, false);
         let min = self
             .break_lines(inline, &minimum, 0.0, indent, true, 0.0)
+            .0
             .iter()
             .fold(0.0f32, |widest, line| widest.max(line.width));
         let maximum = self.atomics(inline, AvailableSpace::MaxContent, None, false);
         let max = self
             .break_lines(inline, &maximum, f32::INFINITY, indent, true, 0.0)
+            .0
             .iter()
             .fold(0.0f32, |widest, line| widest.max(line.width))
             .max(min);
@@ -1406,16 +1449,60 @@ impl Layout<'_> {
     ) -> Arranged {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
+        if let Some(cached) = inline.arranged
+            && width >= cached.need - EPSILON
+            && width < cached.limit - EPSILON
+            && (!emit || cached.origin.is_some())
+        {
+            if emit
+                && let Some((x, y)) = cached.origin
+                && (x, y) != origin
+            {
+                for fragment in &mut inline.fragments {
+                    fragment.x += origin.0 - x;
+                    fragment.y += origin.1 - y;
+                }
+                inline.changed = true;
+                inline.arranged = Some(Cached {
+                    origin: Some(origin),
+                    ..cached
+                });
+            }
+            return Arranged {
+                height: cached.height,
+                first: cached.first,
+                last: cached.last,
+                right: cached.right,
+                oof: OofCandidates::new(),
+            };
+        }
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
         let indent = snap(style.text_indent.resolve(width));
-        let lines = self.break_lines(inline, &atomics, width, indent, false, width);
+        let (lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
             .then_some(style.line_clamp)
             .flatten()
             .map(|lines| lines as usize);
         let clips = style.overflow_x != taffy::Overflow::Visible;
+        let reusable = fit.exact
+            && clamp.is_none()
+            && !(style.ellipsis && clips)
+            && !inline.rtl
+            && matches!(style.text_align, TextAlign::Start | TextAlign::Left)
+            && style.text_indent.pct == 0.0
+            && inline.atomics.is_empty()
+            && inline.oofs.is_empty()
+            && inline.boxes.iter().all(|inline_box| {
+                inline_box
+                    .margin
+                    .iter()
+                    .chain(&inline_box.inner)
+                    .chain(&inline_box.padding)
+                    .all(|len| len.pct == 0.0)
+            });
         if emit {
             inline.fragments.clear();
+            inline.changed = true;
         }
         let mut arranged = Arranged {
             height: 0.0,
@@ -1464,6 +1551,15 @@ impl Layout<'_> {
                 arranged.height = top;
             }
         }
+        inline.arranged = reusable.then_some(Cached {
+            need: fit.need,
+            limit: fit.limit,
+            height: arranged.height,
+            first: arranged.first,
+            last: arranged.last,
+            right: arranged.right,
+            origin: emit.then_some(origin),
+        });
         arranged
     }
 
@@ -2240,6 +2336,16 @@ impl Layout<'_> {
         self.state.boxes[b].style = style;
         self.state.boxes[b].inline = Some(inline);
         output
+    }
+}
+
+impl Fit {
+    fn new() -> Self {
+        Self {
+            need: 0.0,
+            limit: f32::INFINITY,
+            exact: true,
+        }
     }
 }
 
