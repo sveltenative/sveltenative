@@ -128,11 +128,12 @@ async function inspect(
   device: Device,
 ): Promise<Array<string>> {
   const tree = (await controller.drive("tree", [], device.name)) as Tree;
+  const overflowing = device.platform === "headless" ? [] : overflows(tree);
   const a11y = await accessibility(controller, device);
-  if (a11y == null) return overflows(tree);
+  if (a11y == null) return overflowing;
   const platform = await reader(controller, device);
   const mismatches = platform == null ? [] : readerMismatches(a11y, platform);
-  return [...unnamed(a11y), ...overflows(tree), ...mismatches];
+  return [...unnamed(a11y), ...overflowing, ...mismatches];
 }
 
 async function verifyDevice(

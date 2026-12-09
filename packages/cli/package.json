@@ -16,7 +16,8 @@
     "./build": "./src/build.ts",
     "./devices": "./src/devices.ts",
     "./ios": "./src/ios.ts",
-    "./stamp": "./src/stamp.ts"
+    "./stamp": "./src/stamp.ts",
+    "./verify": "./src/verify.ts"
   },
   "bin": {
     "sveltenative": "./src/cli.ts"
