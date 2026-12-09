@@ -378,6 +378,7 @@ class SvelteNativeView @JvmOverloads constructor(
         pressed = if (isFlingStop) NodeView.NONE else host.hitTest(x, y)
         if (pressed != NodeView.NONE) {
           host.press(pressed)
+          host.dispatch(pressed, "pointerdown")
           host.sync()
         }
       }
@@ -390,7 +391,7 @@ class SvelteNativeView @JvmOverloads constructor(
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
-      release()
+      release("pointerup")
       if (contains(target, host.hitTest(x, y))) activate(target)
     }
     return true
@@ -405,9 +406,11 @@ class SvelteNativeView @JvmOverloads constructor(
     click(target)
   }
 
-  private fun release() {
+  private fun release(type: String = "pointercancel") {
+    val target = pressed
     pressed = NodeView.NONE
     host.press(NodeView.NONE)
+    host.dispatch(target, type)
     host.sync()
   }
 

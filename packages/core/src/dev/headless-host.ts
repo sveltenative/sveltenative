@@ -221,8 +221,10 @@ export class HeadlessHost {
         const id = core.hitTest(x, y);
         if (id == null) return;
         core.press(id);
-        host.dispatch?.(id, "click");
+        host.dispatch?.(id, "pointerdown");
         core.press(null);
+        host.dispatch?.(id, "pointerup");
+        host.dispatch?.(id, "click");
       },
       storage: this.storage,
       randomBytes: (length) => {

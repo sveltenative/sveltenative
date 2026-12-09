@@ -260,12 +260,14 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private func press(at point: CGPoint) -> UInt32 {
     let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
     sn_core_press(core, target)
+    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown") }
     render()
     return target
   }
 
   private func release(_ target: UInt32, at point: CGPoint?) {
     sn_core_press(core, noNode)
+    if target != noNode { _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup") }
     render()
     guard target != noNode, let point, sn_core_hit_test(core, Float(point.x), Float(point.y)) == target else { return }
     _ = engine?.dispatch(target, type: "click")

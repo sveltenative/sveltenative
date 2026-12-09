@@ -2048,6 +2048,8 @@ type FireInit = EventInit & {
   inputType?: string;
   relatedTarget?: SNElement | null;
   submitter?: SNElement | null;
+  pointerId?: number;
+  buttons?: number;
 };
 
 const EVENT_KINDS = new Map<string, string>([
@@ -2285,12 +2287,54 @@ function click(target: SNElement, isTrusted = true): Event | null {
   return event;
 }
 
-export function activate(target: SNElement, type: string): Event | null {
-  if (type !== "click") {
-    if (target.disabled) return null;
-    return fire(target, type, { bubbles: true, cancelable: true });
+const pointer: { target: SNElement | null; isMouseSuppressed: boolean } = {
+  target: null,
+  isMouseSuppressed: false,
+};
+
+function firePointer(target: SNElement, type: string): Event {
+  return fire(target, type, {
+    bubbles: true,
+    cancelable: type !== "pointercancel",
+    pointerId: 1,
+    buttons: type === "pointerdown" ? 1 : 0,
+  });
+}
+
+function press(target: SNElement, type: string): Event | null {
+  if (type === "pointerdown") {
+    pointer.target = target;
+    const event = firePointer(target, type);
+    pointer.isMouseSuppressed = event.defaultPrevented;
+    return event;
   }
+  const captured = pointer.target ?? target;
+  pointer.target = null;
+  if (type === "pointercancel") pointer.isMouseSuppressed = false;
+  return firePointer(captured, type);
+}
+
+export function activate(target: SNElement, type: string): Event | null {
   if (target.disabled) return null;
+  if (type.startsWith("pointer")) return press(target, type);
+  if (type !== "click")
+    return fire(target, type, { bubbles: true, cancelable: true });
+  const isMouseSuppressed = pointer.isMouseSuppressed;
+  pointer.isMouseSuppressed = false;
+  const mousedown = isMouseSuppressed
+    ? null
+    : fire(target, "mousedown", {
+        bubbles: true,
+        cancelable: true,
+        buttons: 1,
+      });
+  if (mousedown?.defaultPrevented !== true) moveFocus(target);
+  if (!isMouseSuppressed)
+    fire(target, "mouseup", { bubbles: true, cancelable: true });
+  return click(target);
+}
+
+function moveFocus(target: SNElement): void {
   const focusable = closest(target, isFocusable);
   const label = closest(target, (element) => element.tag === "label");
   const isOwnLabel =
@@ -2300,7 +2344,6 @@ export function activate(target: SNElement, type: string): Event | null {
     labeledControl(label) === focus.element;
   if (!isOwnLabel && (focusable == null || !isInside(focusable, focus.element)))
     focusElement(focusable, false);
-  return click(target);
 }
 
 function implicitSubmit(input: SNElement): void {
