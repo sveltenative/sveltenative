@@ -51,9 +51,13 @@ pub struct Accessibility {
     nodes: HashMap<NodeId, Node>,
     changed: HashSet<NodeId>,
     removed: HashSet<NodeId>,
-    related: HashSet<NodeId>,
+    related: HashMap<NodeId, Vec<NodeId>>,
+    marked: Vec<NodeId>,
+    relinked: bool,
     seen: HashSet<NodeId>,
     pub(crate) geometry: bool,
+    pub(crate) placed: u32,
+    pub(crate) moved: Vec<(NodeId, bool)>,
     scrolled: HashSet<NodeId>,
     focus: NodeId,
     sent_focus: Option<NodeId>,
@@ -678,6 +682,7 @@ impl Accessibility {
         }
         self.dirty.ensure(tree, 0);
         self.pending = true;
+        self.marked.push(id);
         self.dirty[id] |= if subtree { SUBTREE | SELF } else { SELF };
         let mut current = tree.node(id).parent;
         while let Some(parent) = current {
@@ -688,6 +693,60 @@ impl Accessibility {
             *flags |= SELF;
             current = tree.node(parent).parent;
         }
+    }
+
+    pub fn siblings_changed(&mut self, tree: &Tree, parent: NodeId) {
+        if tree.get(parent).is_none() || tree.element_children(parent).nth(2).is_some() {
+            return;
+        }
+        let children: Vec<NodeId> = tree.element_children(parent).collect();
+        for child in children {
+            self.mark(tree, child, false);
+        }
+    }
+
+    pub fn relink(&mut self) {
+        self.relinked = true;
+    }
+
+    pub fn inserted(&mut self, tree: &Tree, id: NodeId) {
+        if !self.relinked {
+            self.relinked = links(tree, id);
+        }
+    }
+
+    fn mark_related(&mut self, tree: &Tree) {
+        let marked = std::mem::take(&mut self.marked);
+        if self.related.is_empty() || marked.is_empty() && !self.relinked {
+            return;
+        }
+        let related: Vec<NodeId> = if std::mem::take(&mut self.relinked) {
+            self.related.keys().copied().collect()
+        } else {
+            let mut affected = HashSet::new();
+            for id in marked {
+                let mut current = Some(id);
+                while let Some(node) = current
+                    && tree.get(node).is_some()
+                    && affected.insert(node)
+                {
+                    current = tree.node(node).parent;
+                }
+            }
+            self.related
+                .iter()
+                .filter(|(_, targets)| targets.iter().any(|target| affected.contains(target)))
+                .map(|(&id, _)| id)
+                .collect()
+        };
+        for id in related {
+            if tree.get(id).is_some() {
+                self.mark(tree, id, false);
+            } else {
+                self.related.remove(&id);
+            }
+        }
+        self.marked.clear();
     }
 
     pub fn scrolled(&mut self, id: NodeId) {
@@ -712,6 +771,12 @@ impl Accessibility {
             if let Some(entry) = self.entries.get_mut(current) {
                 *entry = None;
             }
+            if inclusive {
+                self.related.remove(&current);
+                self.relinked |= tree
+                    .element(current)
+                    .is_some_and(|element| element.id.is_some() || element.tag == "label");
+            }
             self.drop_node(current);
             stack.extend(tree.children(current));
         }
@@ -726,6 +791,7 @@ impl Accessibility {
     }
 
     fn put(&mut self, id: NodeId, node: Node) {
+        self.placed += 1;
         self.seen.insert(id);
         if self.nodes.get(&id) != Some(&node) {
             self.nodes.insert(id, node);
@@ -789,14 +855,18 @@ impl Accessibility {
         let tree = core.tree();
         let full = !self.built;
         if full {
+            core.prime_placements();
             self.entries.clear();
             self.seen.clear();
             self.related.clear();
         }
         if full || self.pending {
             self.dirty.ensure(tree, 0);
-            for id in std::mem::take(&mut self.related) {
-                self.mark(tree, id, false);
+            if full {
+                self.marked.clear();
+                self.relinked = false;
+            } else {
+                self.mark_related(tree);
             }
             self.entries.ensure(tree, None);
             let names = Names::new(core);
@@ -818,9 +888,15 @@ impl Accessibility {
             self.geometry = false;
         }
         self.seen.clear();
+        if full || self.moved.len() > self.nodes.len() / 8 {
+            self.moved.clear();
+            self.geometry |= !full;
+        }
         if self.geometry {
             self.geometry = false;
             self.scrolled.clear();
+            self.moved.clear();
+            core.prime_placements();
             let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
             for id in ids {
                 self.replace(core, id);
@@ -828,6 +904,17 @@ impl Accessibility {
         } else {
             for id in std::mem::take(&mut self.scrolled) {
                 self.replace(core, id);
+            }
+            let mut stack = std::mem::take(&mut self.moved);
+            let mut visited = HashSet::new();
+            while let Some((id, subtree)) = stack.pop() {
+                if tree.get(id).is_none() || !visited.insert(id) {
+                    continue;
+                }
+                self.replace(core, id);
+                if subtree {
+                    stack.extend(tree.children(id).map(|child| (child, true)));
+                }
             }
         }
         let focus = core
@@ -843,16 +930,15 @@ impl Accessibility {
         if id & POPUP != 0 {
             return;
         }
-        let Some(node) = self.nodes.get(&id) else {
+        let Some(node) = self.nodes.get_mut(&id) else {
             return;
         };
+        self.placed += 1;
         let placement = placement(core, id);
         if placed(node, &placement) {
             return;
         }
-        let mut next = node.clone();
-        place(&mut next, &placement);
-        self.nodes.insert(id, next);
+        place(node, &placement);
         self.changed.insert(id);
     }
 
@@ -1302,11 +1388,17 @@ impl Accessibility {
         } else if !name.is_empty() {
             node.set_label(name);
         }
-        let relational = ["aria-labelledby", "aria-describedby", "aria-controls"]
-            .iter()
-            .any(|attr| element.attr(attr).is_some());
-        if relational || name::is_labelable(element) {
-            self.related.insert(id);
+        let mut targets = Vec::new();
+        for attr in ["aria-labelledby", "aria-describedby", "aria-controls"] {
+            targets.extend(names.refs(element, attr));
+        }
+        if name::is_labelable(element) {
+            targets.extend(names.labels_of(id));
+        }
+        if targets.is_empty() {
+            self.related.remove(&id);
+        } else {
+            self.related.insert(id, targets);
         }
         let description = Self::description(names, id, element, source);
         if !description.is_empty() {
@@ -1736,4 +1828,18 @@ fn radio_key(tree: &Tree, id: NodeId) -> Option<(Option<NodeId>, String)> {
         current = tree.node(ancestor).parent;
     }
     Some((form, name.to_owned()))
+}
+
+fn links(tree: &Tree, id: NodeId) -> bool {
+    let mut stack = vec![id];
+    while let Some(current) = stack.pop() {
+        if tree
+            .element(current)
+            .is_some_and(|element| element.id.is_some() || element.tag == "label")
+        {
+            return true;
+        }
+        stack.extend(tree.children(current));
+    }
+    false
 }

@@ -121,9 +121,23 @@ fn svg_command(
     out
 }
 
+#[napi(object)]
+pub struct Stats {
+    pub restyled: u32,
+    pub built: u32,
+    pub laid_out: u32,
+    pub measured: u32,
+    pub reused: u32,
+    pub placed: u32,
+    pub full: u32,
+    pub accessible: u32,
+    pub sent: u32,
+}
+
 #[napi]
 pub struct Core {
     inner: sveltenative_core::Core,
+    frames: sveltenative_core::ffi::Frames,
 }
 
 #[napi]
@@ -132,6 +146,7 @@ impl Core {
     pub fn new() -> Self {
         Self {
             inner: sveltenative_core::Core::new(Box::new(Ahem)),
+            frames: sveltenative_core::ffi::Frames::default(),
         }
     }
 
@@ -356,6 +371,29 @@ impl Core {
                 .map(|command| svg_command(&list, command))
                 .collect(),
         })
+    }
+
+    #[napi]
+    pub fn frame(&mut self) -> u32 {
+        self.frames.collect(&mut self.inner);
+        self.inner.accessibility_changes();
+        (self.frames.nodes.len() + self.frames.removed.len()) as u32
+    }
+
+    #[napi]
+    pub fn stats(&mut self) -> Stats {
+        let stats = self.inner.take_stats();
+        Stats {
+            restyled: stats.restyled,
+            built: stats.built,
+            laid_out: stats.laid_out,
+            measured: stats.measured,
+            reused: stats.reused,
+            placed: stats.placed,
+            full: stats.full,
+            accessible: stats.accessible,
+            sent: std::mem::take(&mut self.frames.sent),
+        }
     }
 
     #[napi(js_name = "a11yTree")]

@@ -116,6 +116,18 @@ typedef struct {
 } SnChanges;
 
 typedef struct {
+  uint32_t restyled;
+  uint32_t built;
+  uint32_t laid_out;
+  uint32_t measured;
+  uint32_t reused;
+  uint32_t placed;
+  uint32_t full;
+  uint32_t accessible;
+  uint32_t sent;
+} SnStats;
+
+typedef struct {
   const uint32_t *ptr;
   size_t len;
   bool valid;
@@ -267,6 +279,8 @@ bool sn_core_apply(SnCore *core,
 void sn_core_set_env(SnCore *core, SnEnv env);
 
 SnChanges sn_core_changes(SnCore *core);
+
+SnStats sn_core_stats(SnCore *core);
 
 bool sn_core_rect(SnCore *core, uint32_t id, float *rect);
 

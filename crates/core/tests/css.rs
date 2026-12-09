@@ -859,3 +859,42 @@ fn font_faces_report_declared_descriptors_and_host_load_status() {
     assert_eq!(faces[0]["status"], "unloaded");
     assert_eq!(faces[1]["status"], "loaded");
 }
+
+#[test]
+fn a_resize_restyles_only_what_depends_on_the_viewport() {
+    let resize = |core: &mut Core, width: f32| {
+        core.set_env(Env {
+            width,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.update();
+        core.take_stats()
+    };
+
+    let mut b = Builder::new();
+    b.sheet(".box { width: 50%; height: 10px; }");
+    let plain = b.element(BODY, "div", &[("class", "box")]);
+    let mut core = b.core();
+    core.update();
+    core.take_stats();
+    assert_eq!(resize(&mut core, 300.0).restyled, 0);
+    assert_eq!(core.frame(plain).map(|f| f.width), Some(142.0));
+
+    let mut b = Builder::new();
+    b.sheet(".box { color: red; } @media (width < 350px) { .box { color: blue; } }");
+    let media = b.element(BODY, "div", &[("class", "box")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, media, "color"), "rgb(255, 0, 0)");
+    assert!(resize(&mut core, 300.0).restyled > 0);
+    assert_eq!(value(&mut core, media, "color"), "rgb(0, 0, 255)");
+
+    let mut b = Builder::new();
+    b.sheet(".box { width: 10vw; }");
+    let units = b.element(BODY, "div", &[("class", "box")]);
+    let inline = b.element(BODY, "div", &[("style", "width: 20vw")]);
+    let mut core = b.core();
+    resize(&mut core, 300.0);
+    assert_eq!(core.frame(units).map(|f| f.width), Some(30.0));
+    assert_eq!(core.frame(inline).map(|f| f.width), Some(60.0));
+}

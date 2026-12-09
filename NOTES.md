@@ -128,7 +128,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
-- The core does not cache text measurements, so every relayout measures each text leaf again.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
@@ -164,7 +163,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
 - Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
-- After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
+- In a release build, resizing the feed app with 1,000 posts costs about 28 ms of core time, while Chromium lays out the same tree in 7.4 ms. Taffy and line breaking take about 10 ms of that; the rest goes to the host frame diff and the accessibility bounds, both of which revisit every node that moved.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.

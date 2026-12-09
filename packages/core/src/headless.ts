@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, AXUpdate } from "./a11y.ts";
 import type { HeadlessNative } from "./headless-natives.ts";
-import type { Host, HostStorage } from "./host.ts";
+import type { CoreStats, Host, HostStorage } from "./host.ts";
 import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -96,6 +96,8 @@ type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  frame: () => number;
+  stats: () => CoreStats;
 };
 
 const native = createRequire(import.meta.url)(
@@ -273,6 +275,11 @@ export class Headless {
 
   now(): number {
     return this.time;
+  }
+
+  stats(): CoreStats {
+    this.core.frame();
+    return this.core.stats();
   }
 
   advance(milliseconds: number): void {

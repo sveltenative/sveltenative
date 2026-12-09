@@ -126,8 +126,12 @@ it("hot-swaps an edited component on every device", async () => {
   expect(await drive("styles", ["h1", "font-size"], "second")).toEqual({
     "font-size": "20px",
   });
-  const perf = (await drive("perf")) as { flushes: number };
+  const perf = (await drive("perf")) as {
+    flushes: number;
+    core: { restyled: number } | null;
+  };
   expect(perf.flushes).toBeGreaterThan(0);
+  expect(perf.core?.restyled).toBeTypeOf("number");
 });
 
 it("navigates through location with the goto, back, and url ops", async () => {

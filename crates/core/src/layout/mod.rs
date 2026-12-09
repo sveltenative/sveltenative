@@ -377,6 +377,14 @@ struct BoxNode {
     claim: u32,
     marker: Option<usize>,
     first: Option<f32>,
+    up: usize,
+    shown: Option<taffy::Layout>,
+    emitted: u32,
+    inline_nodes: Vec<NodeId>,
+    epoch: u32,
+    adopted: Vec<usize>,
+    slot: usize,
+    queued: u32,
 }
 
 impl BoxNode {
@@ -398,6 +406,14 @@ impl BoxNode {
             claim: 0,
             marker: None,
             first: None,
+            up: usize::MAX,
+            shown: None,
+            emitted: 0,
+            inline_nodes: Vec::new(),
+            epoch: 0,
+            adopted: Vec::new(),
+            slot: usize::MAX,
+            queued: 0,
         }
     }
 }
@@ -406,8 +422,21 @@ const DIRTY: u8 = 1;
 const DIRTY_DESCENDANTS: u8 = 2;
 const VACANT: u32 = u32::MAX;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub restyled: u32,
+    pub built: u32,
+    pub laid_out: u32,
+    pub measured: u32,
+    pub reused: u32,
+    pub placed: u32,
+    pub full: u32,
+    pub accessible: u32,
+}
+
 #[derive(Default)]
 pub struct LayoutState {
+    pub stats: Stats,
     boxes: Vec<BoxNode>,
     vacant: Vec<usize>,
     of: NodeVec<u32>,
@@ -421,6 +450,15 @@ pub struct LayoutState {
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
     pub surfaces: HashSet<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
+    performed: Vec<usize>,
+    hoisted: Vec<usize>,
+    dead: Vec<NodeId>,
+    orphans: Vec<usize>,
+    rehoisted: Vec<usize>,
+    origins: Vec<(u32, Option<(f32, f32)>)>,
+    chain: Vec<usize>,
+    epoch: u32,
+    restructured: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -434,12 +472,26 @@ pub struct SurfaceSpec {
 pub struct Laid {
     pub main: Option<Vec<RenderNode>>,
     pub surfaces: Vec<(NodeId, Vec<RenderNode>)>,
+    pub moved: Vec<NodeId>,
+    pub shifted: Vec<NodeId>,
+    pub touched: Vec<NodeId>,
+    pub inserted: Vec<NodeId>,
+    pub removed: Vec<NodeId>,
+    pub reparented: Vec<NodeId>,
+    pub spliced: Option<usize>,
 }
 
 impl LayoutState {
     pub(crate) fn ascent(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
         let font = self.fonts.id(style, measurer);
         self.fonts.metrics(font).ascent
+    }
+
+    pub fn take_stats(&mut self) -> Stats {
+        let mut stats = std::mem::take(&mut self.stats);
+        stats.reused += std::mem::take(&mut self.fonts.hits);
+        stats.measured += std::mem::take(&mut self.fonts.misses);
+        stats
     }
 
     pub fn needs_layout(&self) -> bool {
@@ -454,8 +506,10 @@ impl LayoutState {
         };
         let surfaces = std::mem::take(&mut self.surfaces);
         *self = Self {
+            stats: self.stats,
             fonts,
             surfaces,
+            restructured: true,
             ..Self::default()
         };
     }
@@ -525,8 +579,20 @@ impl LayoutState {
         }
     }
 
+    pub fn forget(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        self.dead.extend(nodes);
+    }
+
+    pub fn restructure(&mut self) {
+        self.restructured = true;
+    }
+
     fn vacate(&mut self, index: usize) {
-        self.boxes[index] = BoxNode::new(None, HTML);
+        let node = std::mem::replace(&mut self.boxes[index], BoxNode::new(None, HTML));
+        if node.emitted > 0 && node.epoch == self.epoch {
+            self.dead.extend(node.element);
+            self.dead.extend(node.inline_nodes);
+        }
         self.vacant.push(index);
     }
 }
@@ -704,6 +770,7 @@ impl<'a> Layout<'a> {
     }
 
     fn build(&mut self, id: NodeId) -> Option<usize> {
+        self.state.stats.built += 1;
         let style = self.style(id)?;
         if style.display == Display::None {
             return None;
@@ -1491,6 +1558,7 @@ impl<'a> Layout<'a> {
         }
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
+            tree.state.stats.laid_out += 1;
             let mut output = tree.algorithm(b, inputs, block);
             if inputs.run_mode != RunMode::PerformLayout {
                 return output;
@@ -1513,6 +1581,8 @@ impl<'a> Layout<'a> {
                     tree.place_marker(b, marker, output.size, basis);
                 }
             }
+            tree.adopt(b);
+            tree.state.performed.push(b);
             output
         });
         if inputs.run_mode == RunMode::PerformLayout {
@@ -1527,7 +1597,13 @@ impl<'a> Layout<'a> {
         output
     }
 
-    pub fn run(mut self, width: f32, height: f32, surfaces: &[SurfaceSpec]) -> Laid {
+    pub fn run(
+        mut self,
+        width: f32,
+        height: f32,
+        surfaces: &[SurfaceSpec],
+        previous: Option<(&mut Vec<RenderNode>, &HashMap<NodeId, usize>)>,
+    ) -> Laid {
         self.state.pass = self.state.pass.wrapping_add(1).max(1);
         self.state.of.ensure(self.tree, VACANT);
         let is_main = self.state.root.is_none() || self.state.flags(HTML) != 0;
@@ -1570,7 +1646,7 @@ impl<'a> Layout<'a> {
                 self.state.reset(true);
                 return Laid {
                     main: Some(Vec::new()),
-                    surfaces: Vec::new(),
+                    ..Laid::default()
                 };
             };
             let root = match self.state.root {
@@ -1600,8 +1676,24 @@ impl<'a> Layout<'a> {
                     height: AvailableSpace::Definite(height),
                 },
             );
-            laid.main = Some(self.emit(root, HTML, [width, height]));
+            self.adopt(root);
+            let restructured = std::mem::take(&mut self.state.restructured);
+            let patched = match previous {
+                Some((render, index)) if !restructured && !render.is_empty() => {
+                    self.patch(root, HTML, [width, height], render, index, &mut laid)
+                }
+                _ => false,
+            };
+            if !patched {
+                laid = Laid::default();
+                self.state.dead.clear();
+                self.state.orphans.clear();
+                self.state.rehoisted.clear();
+                self.state.stats.full += 1;
+                laid.main = Some(self.emit(root, HTML, [width, height]));
+            }
         }
+        self.state.performed.clear();
         for (spec, b) in dirty {
             let viewport = match self.state.viewports.get(&spec.id) {
                 Some(&(viewport, _)) => viewport,
@@ -1642,95 +1734,648 @@ impl<'a> Layout<'a> {
             let nodes = self.emit(viewport, spec.id, [size.width, size.height]);
             laid.surfaces.push((spec.id, nodes));
         }
+        self.state.performed.clear();
+        self.state.restructured = false;
         laid
     }
 
-    fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
+    fn adopt(&mut self, b: usize) {
+        let mut stack = vec![b];
+        while let Some(parent) = stack.pop() {
+            for index in 0..self.state.boxes[parent].children.len() {
+                let child = self.state.boxes[parent].children[index];
+                let node = &mut self.state.boxes[child];
+                if matches!(
+                    node.style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) {
+                    if node.up == parent {
+                        node.up = usize::MAX;
+                        self.state.orphans.push(child);
+                    }
+                    continue;
+                }
+                node.slot = index;
+                if node.up != parent {
+                    node.up = parent;
+                    node.shown = None;
+                }
+                if matches!(node.part, Part::Section(_) | Part::Row | Part::Group) {
+                    stack.push(child);
+                }
+            }
+            self.state.rehoisted.push(parent);
+        }
+    }
+
+    fn placed(&self, b: usize, out: &mut Vec<usize>) {
+        let node = &self.state.boxes[b];
+        for &child in &node.children {
+            let child_node = &self.state.boxes[child];
+            if matches!(
+                child_node.style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) {
+                continue;
+            }
+            out.push(child);
+            if matches!(child_node.part, Part::Section(_) | Part::Row | Part::Group) {
+                self.placed(child, out);
+            }
+        }
+        out.extend(&node.hoisted);
+    }
+
+    fn origin_of(&mut self, b: usize, root: usize) -> Option<(f32, f32)> {
+        let pass = self.state.pass;
+        let count = self.state.boxes.len();
+        if self.state.origins.len() < count {
+            self.state.origins.resize(count, (0, None));
+        }
+        let mut chain = std::mem::take(&mut self.state.chain);
+        chain.clear();
+        let mut current = b;
+        let base = loop {
+            let (stamp, origin) = self.state.origins[current];
+            if stamp == pass {
+                break origin;
+            }
+            chain.push(current);
+            if current == root {
+                break Some((0.0, 0.0));
+            }
+            let node = &self.state.boxes[current];
+            let up = node.up;
+            if up == usize::MAX || chain.len() > count {
+                break None;
+            }
+            let parent = &self.state.boxes[up];
+            let positioned = matches!(
+                node.style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            );
+            let linked = parent.hoisted.contains(&current)
+                || !positioned && parent.children.get(node.slot) == Some(&current);
+            if !linked {
+                break None;
+            }
+            current = up;
+        };
+        let mut origin = base;
+        for &link in chain.iter().rev() {
+            origin = origin.map(|(x, y)| {
+                let location = self.state.boxes[link].layout.location;
+                (x + location.x, y + location.y)
+            });
+            self.state.origins[link] = (pass, origin);
+        }
+        self.state.chain = chain;
+        self.state.origins[b].1
+    }
+
+    fn patch(
+        &mut self,
+        root: usize,
+        top: NodeId,
+        size: [f32; 2],
+        render: &mut Vec<RenderNode>,
+        index: &HashMap<NodeId, usize>,
+        laid: &mut Laid,
+    ) -> bool {
+        let pass = self.state.pass;
+        let viewport_content = self.viewport_content(root, size);
+        let mut work: Vec<usize> = Vec::new();
+        let queue = |state: &mut LayoutState, b: usize, work: &mut Vec<usize>| {
+            if state.boxes[b].queued != pass {
+                state.boxes[b].queued = pass;
+                work.push(b);
+            }
+        };
+        let epoch = self.state.epoch;
+        let mut dead = std::mem::take(&mut self.state.dead);
+        let mut orphans = std::mem::take(&mut self.state.orphans);
+        let mut rehoisted = std::mem::take(&mut self.state.rehoisted);
+        rehoisted.sort_unstable();
+        rehoisted.dedup();
+        let mut arrived = Vec::new();
+        for &parent in &rehoisted {
+            let old = std::mem::take(&mut self.state.boxes[parent].adopted);
+            let current = self.state.boxes[parent].hoisted.clone();
+            for &child in &old {
+                if self.state.boxes[child].up == parent && !current.contains(&child) {
+                    self.state.boxes[child].up = usize::MAX;
+                    orphans.push(child);
+                }
+            }
+            for &child in &current {
+                let node = &mut self.state.boxes[child];
+                if node.up != parent {
+                    node.up = parent;
+                    node.shown = None;
+                    arrived.push(child);
+                }
+            }
+            self.state.boxes[parent].adopted = current;
+        }
+        let mut children = Vec::new();
+        for b in orphans {
+            if self.state.boxes[b].up != usize::MAX {
+                continue;
+            }
+            let mut stack = vec![b];
+            while let Some(current) = stack.pop() {
+                let node = &mut self.state.boxes[current];
+                if node.epoch == epoch && node.emitted > 0 {
+                    dead.extend(node.element);
+                    dead.extend_from_slice(&node.inline_nodes);
+                }
+                node.epoch = 0;
+                node.shown = None;
+                let adopted = std::mem::take(&mut node.adopted);
+                children.clear();
+                self.placed(current, &mut children);
+                stack.extend_from_slice(&children);
+                stack.extend(
+                    adopted
+                        .into_iter()
+                        .filter(|&child| self.state.boxes[child].up == current),
+                );
+            }
+        }
+        for &child in &arrived {
+            queue(self.state, child, &mut work);
+            if !self.state.hoisted.contains(&child) {
+                self.state.hoisted.push(child);
+            }
+        }
+        let performed = std::mem::take(&mut self.state.performed);
+        for &p in &performed {
+            queue(self.state, p, &mut work);
+            children.clear();
+            self.placed(p, &mut children);
+            for &child in &children {
+                let node = &self.state.boxes[child];
+                if node.shown != Some(node.layout) || node.epoch != epoch {
+                    queue(self.state, child, &mut work);
+                }
+            }
+        }
+        let mut next = 0;
+        while next < work.len() {
+            let b = work[next];
+            next += 1;
+            let node = &self.state.boxes[b];
+            if node.epoch != epoch || node.element.is_none() && node.shown != Some(node.layout) {
+                children.clear();
+                self.placed(b, &mut children);
+                for &child in &children {
+                    queue(self.state, child, &mut work);
+                }
+            }
+        }
+        if work.is_empty() && dead.is_empty() {
+            return true;
+        }
+        if !work.is_empty() {
+            let boxes = &self.state.boxes;
+            self.state.hoisted.retain(|&b| boxes[b].up != usize::MAX);
+            for index in 0..self.state.hoisted.len() {
+                let b = self.state.hoisted[index];
+                queue(self.state, b, &mut work);
+            }
+        }
+        let run = |node: NodeId| -> Option<(usize, usize)> {
+            let start = *index.get(&node).filter(|&&start| start < render.len())?;
+            let length = render[start..]
+                .iter()
+                .take_while(|entry| entry.node == node)
+                .count();
+            Some((start, length))
+        };
+        let mut fresh: Vec<(NodeId, usize, RenderNode)> = Vec::with_capacity(work.len());
+        let mut spans: Vec<(NodeId, usize, usize)> = Vec::with_capacity(work.len());
+        let mut groups: HashMap<NodeId, usize> = HashMap::with_capacity(work.len());
+        let mut stale = dead;
+        for &b in &work {
+            let Some((x, y)) = self.origin_of(b, root) else {
+                return false;
+            };
+            let node = &self.state.boxes[b];
+            if node.emitted > 0 && node.epoch == epoch {
+                stale.extend(node.element);
+                stale.extend_from_slice(&node.inline_nodes);
+            }
+            let from = fresh.len();
+            if let Some(element) = node.element {
+                fresh.push((
+                    element,
+                    b,
+                    self.box_node(b, element, x, y, viewport_content),
+                ));
+            }
+            if let Some(inline) = &node.inline {
+                for fragment in &inline.fragments {
+                    if Some(fragment.node) != node.element
+                        && self.state.box_of(fragment.node).is_some_and(|other| {
+                            let other = &self.state.boxes[other];
+                            other.epoch == epoch && other.emitted > 0
+                        })
+                    {
+                        return false;
+                    }
+                    fresh.push((fragment.node, b, fragment_node(fragment, x, y)));
+                }
+                fresh[from..].sort_by_key(|&(node, _, _)| node);
+            }
+            for (at, &(node, _, _)) in fresh.iter().enumerate().skip(from) {
+                match spans.last_mut() {
+                    Some(span) if span.0 == node && at > from => span.2 += 1,
+                    _ => {
+                        if groups.insert(node, spans.len()).is_some() {
+                            return false;
+                        }
+                        spans.push((node, at, 1));
+                    }
+                }
+            }
+        }
+        for &(node, start, length) in &spans {
+            if self.state.boxes[fresh[start].1].element == Some(node)
+                && run(node).is_some_and(|(_, old)| old != length)
+            {
+                return false;
+            }
+        }
+        let removing: HashSet<NodeId> = stale
+            .into_iter()
+            .filter(|node| !groups.contains_key(node) && run(*node).is_some())
+            .collect();
+        if groups.contains_key(&top) && run(top).is_none() || removing.contains(&top) {
+            return false;
+        }
+        let present = |node: NodeId| {
+            groups.contains_key(&node) || !removing.contains(&node) && run(node).is_some()
+        };
+        let boxed = |node: NodeId| match groups.get(&node) {
+            Some(&span) => {
+                let (_, start, length) = spans[span];
+                fresh[start..start + length]
+                    .iter()
+                    .any(|(_, _, entry)| entry.paint == Paint::Box)
+            }
+            None => {
+                !removing.contains(&node)
+                    && run(node).is_some_and(|(start, length)| {
+                        render[start..start + length]
+                            .iter()
+                            .any(|entry| entry.paint == Paint::Box)
+                    })
+            }
+        };
+        let mut anchors: HashMap<usize, NodeId> = HashMap::new();
+        let mut followers: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut parents: Vec<(Option<NodeId>, f32, f32)> = Vec::with_capacity(spans.len());
+        for &(node, _, _) in &spans {
+            let parent = if node == top {
+                None
+            } else {
+                let mut current = self.tree.node(node).parent;
+                loop {
+                    let Some(parent) = current else {
+                        break None;
+                    };
+                    if boxed(parent) {
+                        break Some(parent);
+                    }
+                    if parent == top {
+                        break None;
+                    }
+                    current = self.tree.node(parent).parent;
+                }
+            };
+            let (ox, oy) = match parent {
+                Some(parent) => {
+                    let Some(origin) = self
+                        .state
+                        .box_of(parent)
+                        .and_then(|b| self.origin_of(b, root))
+                    else {
+                        return false;
+                    };
+                    origin
+                }
+                None => (0.0, 0.0),
+            };
+            parents.push((parent, ox, oy));
+            if run(node).is_none() {
+                let mut current = node;
+                let previous = loop {
+                    if current == top {
+                        return false;
+                    }
+                    let candidate = match self.tree.node(current).prev {
+                        Some(mut sibling) => {
+                            while let Some(last) = self.tree.node(sibling).last_child {
+                                sibling = last;
+                            }
+                            sibling
+                        }
+                        None => match self.tree.node(current).parent {
+                            Some(parent) => parent,
+                            None => return false,
+                        },
+                    };
+                    if present(candidate) {
+                        break candidate;
+                    }
+                    current = candidate;
+                };
+                let slot = match run(previous) {
+                    Some((start, length)) => anchors.insert(start + length, node).map(|_| ()),
+                    None => followers.insert(previous, node).map(|_| ()),
+                };
+                if slot.is_some() {
+                    return false;
+                }
+            }
+        }
+        let mut entries = fresh.into_iter().map(|(_, _, entry)| entry);
+        let mut placed: Vec<(NodeId, Option<NodeId>, Vec<RenderNode>)> = Vec::new();
+        let mut updates: Vec<(usize, RenderNode)> = Vec::new();
+        for (&(node, _, length), &(parent, ox, oy)) in spans.iter().zip(&parents) {
+            let list = entries.by_ref().take(length).map(|mut entry| {
+                if node != top {
+                    entry.parent = parent;
+                    if parent.is_some() {
+                        entry.frame.x -= ox;
+                        entry.frame.y -= oy;
+                    }
+                }
+                entry
+            });
+            match run(node) {
+                Some((start, old)) if old == length => {
+                    for (offset, mut entry) in list.enumerate() {
+                        let old = &render[start + offset];
+                        entry.id = old.id;
+                        if old.parent != entry.parent {
+                            laid.reparented.extend(old.parent);
+                            laid.reparented.extend(entry.parent);
+                        }
+                        if *old != entry {
+                            updates.push((start + offset, entry));
+                        }
+                    }
+                }
+                _ => placed.push((node, parent, list.collect())),
+            }
+        }
+        let synthetic = self.state.synthetic.entry(top).or_default();
+        let mut next_synthetic = self.state.next_synthetic;
+        let mut inserted: HashMap<NodeId, Vec<RenderNode>> = HashMap::new();
+        let mut ops: Vec<(usize, usize, Vec<RenderNode>)> = Vec::new();
+        for (node, parent, mut list) in placed {
+            match run(node) {
+                Some((start, length)) => {
+                    for (offset, fresh) in list.iter_mut().enumerate() {
+                        match render.get(start + offset).filter(|_| offset < length) {
+                            Some(old) => {
+                                fresh.id = old.id;
+                                if *old != *fresh {
+                                    laid.moved.push(fresh.id);
+                                }
+                            }
+                            None => {
+                                fresh.id =
+                                    allocate(synthetic, &mut next_synthetic, node, offset as u32);
+                                laid.inserted.push(fresh.id);
+                            }
+                        }
+                    }
+                    for (offset, old) in render[start..start + length].iter().enumerate() {
+                        if offset >= list.len() {
+                            synthetic.remove(&(node, offset as u32));
+                            laid.removed.push(old.id);
+                        }
+                    }
+                    laid.reparented.extend(parent);
+                    ops.push((start, length, list));
+                }
+                None => {
+                    for (offset, fresh) in list.iter_mut().enumerate() {
+                        fresh.id = if offset == 0 {
+                            node
+                        } else {
+                            allocate(synthetic, &mut next_synthetic, node, offset as u32)
+                        };
+                        laid.inserted.push(fresh.id);
+                    }
+                    laid.reparented.extend(parent);
+                    inserted.insert(node, list);
+                }
+            }
+        }
+        for &node in &removing {
+            let (start, length) = run(node).expect("run");
+            for (offset, old) in render[start..start + length].iter().enumerate() {
+                if offset > 0 {
+                    synthetic.remove(&(node, offset as u32));
+                }
+                laid.removed.push(old.id);
+                laid.reparented.extend(old.parent);
+            }
+            ops.push((start, length, Vec::new()));
+        }
+        self.state.next_synthetic = next_synthetic;
+        let mut chained = 0;
+        for (&at, &first) in &anchors {
+            let mut entries = Vec::new();
+            let mut current = Some(first);
+            while let Some(node) = current {
+                let Some(list) = inserted.remove(&node) else {
+                    return false;
+                };
+                chained += 1;
+                entries.extend(list);
+                current = followers.get(&node).copied();
+            }
+            ops.push((at, 0, entries));
+        }
+        if !inserted.is_empty() || chained < anchors.len() {
+            return false;
+        }
+        self.state.stats.placed += (updates.len() + laid.inserted.len()) as u32;
+        for (at, fresh) in updates {
+            laid.moved.push(fresh.id);
+            let old = &render[at].frame;
+            if old.x != fresh.frame.x || old.y != fresh.frame.y {
+                laid.shifted.push(fresh.node);
+            }
+            render[at] = fresh;
+        }
+        if !ops.is_empty() {
+            ops.sort_by_key(|&(at, length, _)| (at, length));
+            let mut merged: Vec<(usize, usize, Vec<RenderNode>)> = Vec::with_capacity(ops.len());
+            for (at, length, entries) in ops {
+                match merged.last_mut() {
+                    Some(last) if last.0 == at && last.1 == 0 => {
+                        last.1 = length;
+                        last.2.extend(entries);
+                    }
+                    _ => merged.push((at, length, entries)),
+                }
+            }
+            laid.spliced = merged.first().map(|op| op.0);
+            if merged.len() <= 8 {
+                for (at, length, entries) in merged.into_iter().rev() {
+                    render.splice(at..at + length, entries);
+                }
+            } else {
+                let old = std::mem::take(render);
+                let mut rest = old.into_iter();
+                let mut at = 0;
+                for (start, length, entries) in merged {
+                    render.extend(rest.by_ref().take(start - at));
+                    render.extend(entries);
+                    rest.by_ref().take(length).for_each(drop);
+                    at = start + length;
+                }
+                render.extend(rest);
+            }
+        }
+        for &b in &work {
+            let node = &mut self.state.boxes[b];
+            node.shown = Some(node.layout);
+            node.epoch = epoch;
+            node.emitted = u32::from(node.element.is_some())
+                + node
+                    .inline
+                    .as_ref()
+                    .map_or(0, |inline| inline.fragments.len() as u32);
+            node.inline_nodes = inline_nodes(node.inline.as_deref());
+            if let Some(element) = node.element {
+                laid.touched.push(element);
+            }
+        }
+        true
+    }
+
+    fn box_node(
+        &self,
+        b: usize,
+        element: NodeId,
+        x: f32,
+        y: f32,
+        viewport_content: [f32; 2],
+    ) -> RenderNode {
+        let used = self.state.boxes[b].layout;
+        let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
+        let (w, h) = (used.size.width, used.size.height);
+        let content = if element == HTML {
+            [viewport_content[0].max(w), viewport_content[1].max(h)]
+        } else {
+            let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
+            [
+                used.scroll_width()
+                    + client(
+                        w,
+                        used.border.left,
+                        used.border.right,
+                        used.scrollbar_size.width,
+                    ),
+                used.scroll_height()
+                    + client(
+                        h,
+                        used.border.top,
+                        used.border.bottom,
+                        used.scrollbar_size.height,
+                    ),
+            ]
+        };
+        RenderNode {
+            id: element,
+            node: element,
+            parent: None,
+            frame: Frame {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            style_of: element,
+            margin: sides(used.margin),
+            padding: sides(used.padding),
+            content,
+            paint: Paint::Box,
+            hidden: false,
+        }
+    }
+
+    fn viewport_content(&self, root: usize, [width, height]: [f32; 2]) -> [f32; 2] {
         let viewport = self.state.boxes[root].layout;
-        let viewport_content = [
+        [
             width + viewport.scroll_width(),
             height + viewport.scroll_height(),
-        ];
+        ]
+    }
+
+    fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
+        let viewport_content = self.viewport_content(root, [width, height]);
         let mut out = Vec::new();
+        let is_main = top == HTML;
+        if is_main {
+            self.state.hoisted.clear();
+        }
+        if is_main {
+            self.state.epoch = self.state.epoch.wrapping_add(1).max(1);
+        }
+        let epoch = if is_main { self.state.epoch } else { 0 };
         let mut stack = vec![(root, 0.0f32, 0.0f32)];
         while let Some((b, px, py)) = stack.pop() {
+            let before = out.len();
             let node = &self.state.boxes[b];
             let used = node.layout;
             let (x, y) = (px + used.location.x, py + used.location.y);
             if let Some(element) = node.element {
-                let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
-                let (w, h) = (used.size.width, used.size.height);
-                let content = if element == HTML {
-                    [viewport_content[0].max(w), viewport_content[1].max(h)]
-                } else {
-                    let client =
-                        |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
-                    [
-                        used.scroll_width()
-                            + client(
-                                w,
-                                used.border.left,
-                                used.border.right,
-                                used.scrollbar_size.width,
-                            ),
-                        used.scroll_height()
-                            + client(
-                                h,
-                                used.border.top,
-                                used.border.bottom,
-                                used.scrollbar_size.height,
-                            ),
-                    ]
-                };
-                out.push(RenderNode {
-                    id: element,
-                    node: element,
-                    parent: None,
-                    frame: Frame {
-                        x,
-                        y,
-                        width: w,
-                        height: h,
-                    },
-                    style_of: element,
-                    margin: sides(used.margin),
-                    padding: sides(used.padding),
-                    content,
-                    paint: Paint::Box,
-                    hidden: false,
-                });
+                out.push(self.box_node(b, element, x, y, viewport_content));
             }
             if let Some(inline) = &node.inline {
                 for fragment in &inline.fragments {
-                    out.push(RenderNode {
-                        id: fragment.node,
-                        node: fragment.node,
-                        parent: None,
-                        frame: Frame {
-                            x: x + fragment.x,
-                            y: y + fragment.y,
-                            width: fragment.width,
-                            height: fragment.height,
-                        },
-                        style_of: fragment.style_of,
-                        margin: fragment.margin,
-                        padding: fragment.padding,
-                        content: [fragment.width, fragment.height],
-                        paint: fragment.paint.clone(),
-                        hidden: fragment.hidden,
-                    });
+                    out.push(fragment_node(fragment, x, y));
                 }
             }
+            let emitted = (out.len() - before) as u32;
+            let node = &mut self.state.boxes[b];
+            node.shown = Some(used);
+            node.emitted = emitted;
+            node.epoch = epoch;
+            node.inline_nodes = inline_nodes(node.inline.as_deref());
+            let node = &self.state.boxes[b];
+            let from = stack.len();
             for &child in node.children.iter().rev() {
                 let position = self.state.boxes[child].style.position;
                 if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
                     stack.push((child, x, y));
                 }
             }
+            let hoisted_from = stack.len();
             for &child in node.hoisted.iter().rev() {
                 stack.push((child, x, y));
             }
+            if is_main {
+                let node = &mut self.state.boxes[b];
+                if !node.hoisted.is_empty() || !node.adopted.is_empty() {
+                    node.adopted = node.hoisted.clone();
+                }
+            }
+            for (index, &(child, _, _)) in stack.iter().enumerate().skip(from) {
+                self.state.boxes[child].up = b;
+                if is_main && index >= hoisted_from {
+                    self.state.hoisted.push(child);
+                }
+            }
         }
+        self.state.stats.placed += out.len() as u32;
         let mut origin: NodeVec<Option<(f32, f32)>> = NodeVec::new();
         origin.ensure(self.tree, None);
         for node in &out {
@@ -1792,6 +2437,52 @@ impl<'a> Layout<'a> {
         }
         self.state.synthetic.insert(top, synthetic);
         out
+    }
+}
+
+fn allocate(
+    synthetic: &mut HashMap<(NodeId, u32), NodeId>,
+    next: &mut u32,
+    node: NodeId,
+    ordinal: u32,
+) -> NodeId {
+    *next = (*next + 1) & !SYNTHETIC;
+    let id = SYNTHETIC | *next;
+    synthetic.insert((node, ordinal), id);
+    id
+}
+
+fn inline_nodes(inline: Option<&Inline>) -> Vec<NodeId> {
+    let mut out: Vec<NodeId> = Vec::new();
+    if let Some(inline) = inline {
+        for fragment in &inline.fragments {
+            if out.last() != Some(&fragment.node) {
+                out.push(fragment.node);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+    out
+}
+
+fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
+    RenderNode {
+        id: fragment.node,
+        node: fragment.node,
+        parent: None,
+        frame: Frame {
+            x: x + fragment.x,
+            y: y + fragment.y,
+            width: fragment.width,
+            height: fragment.height,
+        },
+        style_of: fragment.style_of,
+        margin: fragment.margin,
+        padding: fragment.padding,
+        content: [fragment.width, fragment.height],
+        paint: fragment.paint.clone(),
+        hidden: fragment.hidden,
     }
 }
 
@@ -1929,11 +2620,19 @@ impl LayoutContainingBlock for Layout<'_> {
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
-        self.state.boxes[usize::from(node)].hoisted.clear();
+        let b = usize::from(node);
+        if !self.state.boxes[b].hoisted.is_empty() {
+            self.state.rehoisted.push(b);
+        }
+        self.state.boxes[b].hoisted.clear();
     }
 
     fn add_hoisted_children(&mut self, node: taffy::NodeId, hoisted: &[taffy::NodeId]) {
-        self.state.boxes[usize::from(node)]
+        let b = usize::from(node);
+        if !hoisted.is_empty() {
+            self.state.rehoisted.push(b);
+        }
+        self.state.boxes[b]
             .hoisted
             .extend(hoisted.iter().map(|&id| usize::from(id)));
     }

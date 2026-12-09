@@ -8,6 +8,18 @@ export type HostEnv = {
   reducedMotion?: boolean;
 };
 
+export type CoreStats = {
+  restyled: number;
+  built: number;
+  laidOut: number;
+  measured: number;
+  reused: number;
+  placed: number;
+  full: number;
+  accessible: number;
+  sent: number;
+};
+
 export type HostStorage = {
   load: () => string;
   set: (key: string, value: string | null) => void;
@@ -65,6 +77,7 @@ export type Host = Backend & {
   received?: (id: number, chunk: ArrayBuffer) => void;
   completed?: (id: number, error: string | null) => void;
   layout?: () => Array<number>;
+  stats?: () => CoreStats;
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
   mediaMatches?: (query: string) => boolean;
