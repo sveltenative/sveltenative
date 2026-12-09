@@ -230,6 +230,14 @@ pub fn number(value: &str, units: &Units) -> Option<f32> {
     })
 }
 
+pub fn integer(value: &str, units: &Units) -> Option<i32> {
+    value.parse::<i32>().ok().or_else(|| {
+        number(value, units)
+            .filter(|_| value.contains('('))
+            .map(|n| n.round() as i32)
+    })
+}
+
 pub fn number_or_length(value: &str, units: &Units) -> Option<Result<f32, Len>> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(Ok(number)),
@@ -880,5 +888,32 @@ pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
             }
         }
         _ => None,
+    }
+}
+
+pub fn to_oklab(color: Rgba) -> [f32; 3] {
+    match color.modern {
+        Some(Modern {
+            prefix: "oklab(",
+            channels,
+        }) => channels,
+        Some(Modern {
+            prefix: "oklch(",
+            channels: [l, c, h],
+        }) => {
+            let (sin, cos) = h.to_radians().sin_cos();
+            [l, c * cos, c * sin]
+        }
+        _ => linear_to_oklab([color.r, color.g, color.b].map(srgb_decode)),
+    }
+}
+
+pub fn from_oklab(lab: [f32; 3], alpha: f32) -> Rgba {
+    Rgba {
+        modern: Some(Modern {
+            prefix: "oklab(",
+            channels: lab,
+        }),
+        ..from_linear(oklab_to_linear(lab[0], lab[1], lab[2]), alpha)
     }
 }

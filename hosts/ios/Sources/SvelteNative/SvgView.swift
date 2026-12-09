@@ -226,6 +226,7 @@ extension NodeView {
     drawn.contentsScale = scale
     drawn.masksToBounds = node.clips
     drawn.frame = content
+    Self.round(drawn, radii: node.clips ? contentRadii : [])
     drawn.origin = content.origin
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
   }

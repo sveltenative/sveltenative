@@ -22,11 +22,17 @@ type NativeCore = {
   scroll: (id: number) => Array<number> | null;
   a11yTree: () => Uint8Array<ArrayBuffer>;
   a11yFocusOrder: () => Array<number>;
+  tick: (now: number) => number;
+  animating: () => boolean;
+  animations: (request: string) => string;
 };
 
 const native = createRequire(import.meta.url)(
   "../../../../crates/node/sveltenative.node",
 ) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
+
+const FRAME = 1000 / 60;
+const EVENTS = 2;
 
 function quiet(): void {}
 
@@ -101,6 +107,7 @@ export class HeadlessHost {
   private readonly storage: HostStorage;
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
+  private ticker: ReturnType<typeof setInterval> | null = null;
 
   latency = 0;
 
@@ -116,6 +123,17 @@ export class HeadlessHost {
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
+  }
+
+  private wake(core: NativeCore, host: Host): void {
+    if (this.ticker != null || !core.animating()) return;
+    this.ticker = setInterval(() => {
+      if ((core.tick(performance.now()) & EVENTS) !== 0)
+        host.animationEvents?.();
+      if (core.animating() || this.ticker == null) return;
+      clearInterval(this.ticker);
+      this.ticker = null;
+    }, FRAME);
   }
 
   async start(): Promise<void> {
@@ -171,6 +189,12 @@ export class HeadlessHost {
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
+        this.wake(core, host);
+      },
+      animations: (request) => {
+        const result = core.animations(request);
+        this.wake(core, host);
+        return result;
       },
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
@@ -215,6 +239,7 @@ export class HeadlessHost {
         requests.get(id)?.abort();
       },
       rect: (id) => core.rect(id),
+      hitTest: (x, y) => core.hitTest(x, y),
       layout: () => core.layout(),
       a11y: () => {
         const bytes = core.a11yTree();
@@ -232,10 +257,10 @@ export class HeadlessHost {
         const id = core.hitTest(x, y);
         if (id == null) return;
         core.press(id);
-        host.dispatch?.(id, "pointerdown");
+        host.dispatch?.(id, "pointerdown", x, y);
         core.press(null);
-        host.dispatch?.(id, "pointerup");
-        host.dispatch?.(id, "click");
+        host.dispatch?.(id, "pointerup", x, y);
+        host.dispatch?.(id, "click", x, y);
       },
       storage: this.storage,
       randomBytes: (length) => {
@@ -289,6 +314,8 @@ export class HeadlessHost {
   }
 
   close(): void {
+    if (this.ticker != null) clearInterval(this.ticker);
+    this.ticker = null;
     this.socket?.close();
     this.socket = null;
     if (this.onRejection != null)

@@ -123,3 +123,18 @@ export type Measured = {
 
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
+
+export const SEEK_FIXTURES = ["Seek"];
+export const SEEK_TIMES = [0, 150, 400, 650, 990];
+export const SEEK_PROPERTIES = [
+  "transform",
+  "translate",
+  "scale",
+  "rotate",
+  "opacity",
+  "color",
+  "background-color",
+  "width",
+  "box-shadow",
+  "filter",
+];

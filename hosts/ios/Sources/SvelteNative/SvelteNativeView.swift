@@ -36,7 +36,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var reported: Dictionary<UInt32, CGPoint> = [:]
   private var env: SnEnv?
   private var fontScale: Float?
+  private var reducedMotion: Bool?
   private var pressed: UInt32?
+  private var lastTouch = CGPoint.zero
+  private var touchStart = CGPoint.zero
   private var focusedControl: (any TextControl)?
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
@@ -59,6 +62,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     root.delegate = self
     addSubview(root)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
+    touches.onMoved = { [weak self] point in
+      guard let self, let target = pressed else { return }
+      move(target, to: point)
+    }
     touches.onEnded = { [weak self] point in
       guard let self, let target = pressed else { return }
       pressed = nil
@@ -84,6 +91,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     center.addObserver(
       self, selector: #selector(flushStorage), name: UIApplication.willTerminateNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+      object: nil)
+  }
+
+  @objc private func reduceMotionChanged() {
+    syncEnv()
   }
 
   @available(*, unavailable)
@@ -167,7 +181,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       dark: traitCollection.userInterfaceStyle == .dark,
       hover: false,
       coarse_pointer: true,
-      reduced_motion: UIAccessibility.isReduceMotionEnabled,
+      reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
       safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
@@ -214,6 +228,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sn_core_invalidate_fonts(core)
     guard isEvaluated else { return }
     render()
+    renderer.refreshControls()
   }
 
   private func syncFonts() {
@@ -260,17 +275,31 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private func press(at point: CGPoint) -> UInt32 {
     let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
     sn_core_press(core, target)
-    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown") }
+    lastTouch = point
+    touchStart = point
+    if target != noNode { _ = engine?.dispatch(target, type: "pointerdown", x: point.x, y: point.y) }
     render()
     return target
   }
 
+  private func move(_ target: UInt32, to point: CGPoint) {
+    guard target != noNode, point != lastTouch else { return }
+    lastTouch = point
+    _ = engine?.dispatch(target, type: "pointermove", x: point.x, y: point.y)
+    render()
+  }
+
   private func release(_ target: UInt32, at point: CGPoint?) {
     sn_core_press(core, noNode)
-    if target != noNode { _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup") }
+    let at = point ?? lastTouch
+    if target != noNode {
+      _ = engine?.dispatch(target, type: point == nil ? "pointercancel" : "pointerup", x: at.x, y: at.y)
+    }
     render()
-    guard target != noNode, let point, sn_core_hit_test(core, Float(point.x), Float(point.y)) == target else { return }
-    _ = engine?.dispatch(target, type: "click")
+    guard target != noNode, let point, hypot(point.x - touchStart.x, point.y - touchStart.y) <= tapSlop,
+      sn_core_hit_test(core, Float(point.x), Float(point.y)) == target
+    else { return }
+    _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
   }
 
   func resign(_ control: any TextControl) {
@@ -457,6 +486,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineSetEnv(_ env: Dictionary<String, NSNumber>) {
+    if let reduced = env["reducedMotion"]?.boolValue {
+      reducedMotion = reduced
+    }
     if let dark = env["dark"]?.boolValue {
       overrideUserInterfaceStyle = dark ? .dark : .light
     }
@@ -557,9 +589,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 }
 
+private let tapSlop: CGFloat = 10
+
 final class TouchRecognizer: UIGestureRecognizer {
   var onBegan: ((CGPoint) -> Void)?
   var onEnded: ((CGPoint?) -> Void)?
+  var onMoved: ((CGPoint) -> Void)?
   private var tracked: UITouch?
 
   init() {
@@ -578,6 +613,11 @@ final class TouchRecognizer: UIGestureRecognizer {
         ignore(touch, for: event)
       }
     }
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let tracked, touches.contains(tracked) else { return }
+    onMoved?(tracked.location(in: view))
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

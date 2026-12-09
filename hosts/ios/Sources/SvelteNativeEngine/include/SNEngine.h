@@ -51,7 +51,7 @@ NS_SWIFT_UI_ACTOR
 - (instancetype)init NS_UNAVAILABLE;
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL;
-- (BOOL)dispatch:(uint32_t)target type:(NSString *)type;
+- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (void)focused:(int32_t)target;

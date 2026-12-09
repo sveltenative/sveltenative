@@ -18,6 +18,14 @@ const STYLES = [
   "opacity",
 ];
 
+function advanceAnimations(milliseconds: number): void {
+  for (const animation of document.getAnimations()) {
+    const { currentTime } = animation;
+    if (typeof currentTime === "number" && animation.playState === "running")
+      animation.currentTime = currentTime + milliseconds;
+  }
+}
+
 async function sweepInPage([selector, dy, milliseconds]: readonly [
   string,
   number,
@@ -343,7 +351,7 @@ export class WebDevice {
         return this.logs.slice(-Number(args[0] ?? 50));
       }
       case "clock": {
-        return this.clock(page, args);
+        return this.clock(this.started, args);
       }
       case "frames": {
         const [selector = "html", dy = "4000", milliseconds = "2000"] = args;
@@ -366,24 +374,32 @@ export class WebDevice {
     }
   }
 
-  private async clock(page: Page, args: Array<string>): Promise<unknown> {
+  private async clock(
+    { page, cdp }: Started,
+    args: Array<string>,
+  ): Promise<unknown> {
     const [action, amount] = args;
     switch (action) {
       case "pause": {
         const now = await page.evaluate(() => Date.now());
         await page.clock.pauseAt(now);
+        await cdp.send("Animation.enable");
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
         this.isPaused = true;
 
         break;
       }
       case "resume": {
         await page.clock.resume();
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
         this.isPaused = false;
 
         break;
       }
       case "advance": {
-        await page.clock.runFor(Number(amount ?? 0));
+        const milliseconds = Number(amount ?? 0);
+        await page.clock.runFor(milliseconds);
+        await page.evaluate(advanceAnimations, milliseconds);
 
         break;
       }
@@ -416,6 +432,14 @@ export class WebDevice {
         }
         case "height": {
           viewport.height = Number(value);
+
+          break;
+        }
+        case "reducedMotion": {
+          const isReduced = value !== "false" && value !== "0";
+          await page.emulateMedia({
+            reducedMotion: isReduced ? "reduce" : "no-preference",
+          });
 
           break;
         }

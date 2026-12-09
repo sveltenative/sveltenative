@@ -40,6 +40,7 @@ pub struct Viewport {
     pub font_scale: Option<f64>,
     pub dark: Option<bool>,
     pub safe_area: Option<Vec<f64>>,
+    pub reduced_motion: Option<bool>,
 }
 
 #[napi(object)]
@@ -148,6 +149,7 @@ impl Core {
             height: viewport.height as f32,
             font_scale: viewport.font_scale.unwrap_or(1.0) as f32,
             dark: viewport.dark.unwrap_or(false),
+            reduced_motion: viewport.reduced_motion.unwrap_or(false),
             safe_area: viewport.safe_area.map_or([0.0; 4], |sides| {
                 std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
             }),
@@ -170,6 +172,21 @@ impl Core {
                 text: node.text().map(str::to_owned),
             })
             .collect()
+    }
+
+    #[napi]
+    pub fn tick(&mut self, now: f64) -> u32 {
+        self.inner.tick(now)
+    }
+
+    #[napi]
+    pub fn animating(&self) -> bool {
+        self.inner.animating()
+    }
+
+    #[napi]
+    pub fn animations(&mut self, request: String) -> String {
+        self.inner.animation_request(&request)
     }
 
     #[napi]

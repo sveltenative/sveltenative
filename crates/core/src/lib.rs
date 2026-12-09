@@ -1,4 +1,5 @@
 pub mod a11y;
+pub mod animation;
 pub mod container;
 pub mod css;
 pub mod ffi;
@@ -43,6 +44,7 @@ const CONTAINER_PASSES: usize = 4;
 const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
+const RESTYLE_ANIMATION: u8 = 8;
 
 #[derive(Default)]
 pub struct Changes {
@@ -89,6 +91,7 @@ pub struct Core {
     drawings: std::collections::HashMap<NodeId, Drawing>,
     redraw: std::collections::HashSet<NodeId>,
     a11y: a11y::Accessibility,
+    animation: animation::Engine,
 }
 
 impl Core {
@@ -117,7 +120,94 @@ impl Core {
             drawings: std::collections::HashMap::new(),
             redraw: std::collections::HashSet::new(),
             a11y: a11y::Accessibility::default(),
+            animation: animation::Engine::default(),
         }
+    }
+
+    fn subtree(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if self.tree.get(current).is_none() {
+                continue;
+            }
+            out.push(current);
+            stack.extend(self.tree.children(current));
+        }
+        out
+    }
+
+    fn animation_changed(&mut self, id: NodeId) {
+        if self.tree.element(id).is_none() {
+            return;
+        }
+        let bits = if self.animation.has_base(id) {
+            RESTYLE_ANIMATION
+        } else {
+            RESTYLE_SELF
+        };
+        self.invalidate(id, bits);
+        self.dirty = true;
+    }
+
+    pub fn tick(&mut self, now: f64) -> u32 {
+        self.update();
+        if !self.animation.has_any() {
+            self.animation.observe(now);
+            return 0;
+        }
+        let outcome = self.animation.tick(now);
+        let changed = !outcome.changed.is_empty();
+        for id in outcome.changed {
+            self.animation_changed(id);
+        }
+        let mut flags = 0;
+        if outcome.active {
+            flags |= ffi::SN_TICK_ACTIVE;
+        }
+        if outcome.events {
+            flags |= ffi::SN_TICK_EVENTS;
+        }
+        if changed {
+            flags |= ffi::SN_TICK_CHANGED;
+        }
+        flags
+    }
+
+    pub fn animating(&self) -> bool {
+        self.animation.animating() || self.animation.has_events()
+    }
+
+    pub fn animation_request(&mut self, request: &str) -> String {
+        self.update();
+        let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
+        let ops: Vec<serde_json::Value> = match parsed {
+            serde_json::Value::Array(list) => list,
+            single => vec![single],
+        };
+        let is_batch = ops.len() != 1;
+        let mut results = Vec::with_capacity(ops.len());
+        for op in &ops {
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
+                let time = op
+                    .get("time")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(self.animation.now);
+                self.animation.freeze(Some(time), 0.0);
+                results.push(serde_json::json!({"flags": self.tick(time)}));
+                continue;
+            }
+            results.push(self.animation.request(op, &self.tree));
+        }
+        for id in self.animation.take_touched() {
+            self.animation_changed(id);
+        }
+        let out = if is_batch {
+            serde_json::Value::Array(results)
+        } else {
+            results.pop().unwrap_or_default()
+        };
+        out.to_string()
     }
 
     fn vector_changed(&mut self, id: NodeId) {
@@ -327,6 +417,10 @@ impl Core {
                     return Err(OpError::MissingNode(args[0], at));
                 }
                 op::REMOVE => {
+                    if self.animation.has_any() {
+                        let removed = self.subtree(args[0]);
+                        self.animation.detach(&removed);
+                    }
                     self.vector_changed(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     if let Some(parent) = parent {
@@ -411,6 +505,11 @@ impl Core {
                         self.children_changed(parent);
                         self.a11y.mark(&self.tree, parent, false);
                     }
+                    if self.animation.has_any() {
+                        for id in self.subtree(args[0]) {
+                            self.animation.forget(id);
+                        }
+                    }
                     self.tree.destroy(args[0]);
                     self.focused.retain(|&id| self.tree.get(id).is_some());
                     self.active.retain(|&id| self.tree.get(id).is_some());
@@ -475,34 +574,65 @@ impl Core {
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let viewport = [self.env.width, self.env.height];
-        let mut stack = vec![(HTML, full)];
-        while let Some((id, forced)) = stack.pop() {
+        let mut stack = vec![(HTML, full, false)];
+        while let Some((id, forced, parent_hidden)) = stack.pop() {
             let flags = std::mem::take(&mut self.restyle[id as usize]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
-            if force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none() {
+            let needs_compute =
+                force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none();
+            if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 let parent = self.tree.node(id).parent.filter(|_| id != HTML);
-                let lookup = container::Lookup {
-                    tree: &self.tree,
-                    styles: &self.styles,
-                    sizes: &self.containers,
-                    rem: if parent.is_some() {
-                        rem
-                    } else {
-                        self.env.medium()
-                    },
-                    viewport,
+                let parent_style = match parent {
+                    Some(parent) => self.styles[parent as usize]
+                        .as_ref()
+                        .expect("parent styled"),
+                    None => &initial,
                 };
-                let mut style = match parent {
-                    Some(parent) => {
-                        let parent_style = self.styles[parent as usize]
-                            .as_ref()
-                            .expect("parent styled");
-                        self.styler
-                            .compute(&lookup, id, parent_style, &initial, &self.env)
+                let resampled = if needs_compute {
+                    None
+                } else {
+                    self.animation.resample(id, parent_style)
+                };
+                let is_resample = resampled.is_some();
+                let mut style = match resampled {
+                    Some(style) => style,
+                    None => {
+                        let lookup = container::Lookup {
+                            tree: &self.tree,
+                            styles: &self.styles,
+                            sizes: &self.containers,
+                            rem: if parent.is_some() {
+                                rem
+                            } else {
+                                self.env.medium()
+                            },
+                            viewport,
+                        };
+                        let (base, important) =
+                            self.styler
+                                .compute(&lookup, id, parent_style, &initial, &self.env);
+                        let units = values::Units {
+                            medium: self.env.medium(),
+                            em: base.font_size,
+                            rem: if id == HTML { base.font_size } else { rem },
+                            vw: viewport[0],
+                            vh: viewport[1],
+                            cqw: viewport[0],
+                            cqh: viewport[1],
+                        };
+                        let styler = &self.styler;
+                        let keyframes = |name: &str| styler.keyframes(name).cloned();
+                        self.animation.style(
+                            id,
+                            base,
+                            important,
+                            self.styles[id as usize].as_ref(),
+                            parent_style,
+                            units,
+                            parent_hidden,
+                            &keyframes,
+                        )
                     }
-                    None => self
-                        .styler
-                        .compute(&lookup, id, &initial, &initial, &self.env),
                 };
                 if let Some(rtl) = auto_direction(&self.tree, id) {
                     style.rtl = rtl;
@@ -519,7 +649,9 @@ impl Core {
                 }
                 if let Some(previous) = &self.styles[id as usize] {
                     if *previous != style {
-                        force_children = true;
+                        if !is_resample || self.animation.inherits(id) {
+                            force_children = true;
+                        }
                         self.changes.styles.push(id);
                         if previous.display != style.display
                             || previous.visible != style.visible
@@ -543,11 +675,15 @@ impl Core {
                 }
                 self.styles[id as usize] = Some(style);
             }
+            let hidden = parent_hidden
+                || self.styles[id as usize]
+                    .as_ref()
+                    .is_some_and(|style| style.display == style::Display::None);
             if force_children || flags & RESTYLE_DESCENDANTS != 0 {
                 stack.extend(
                     self.tree
                         .element_children(id)
-                        .map(|child| (child, force_children)),
+                        .map(|child| (child, force_children, hidden)),
                 );
             }
         }
@@ -779,6 +915,42 @@ impl Core {
             };
             return Some(format!("{}px", values::serialize_number(value)));
         }
+        if let Some(vertical) = match name {
+            "width" => Some(false),
+            "height" => Some(true),
+            _ => None,
+        } && !matches!(
+            style.display,
+            style::Display::None | style::Display::Contents
+        ) && (style.display != style::Display::Inline
+            || self.control(id).is_some()
+            || matches!(self.tag(id), Some("img" | "button" | "select" | "svg")))
+            && let Some(node) = self.render_node(id)
+        {
+            let [start, end] = if vertical { [0, 2] } else { [3, 1] };
+            let border = |i: usize| {
+                if matches!(
+                    style.border_style[i],
+                    style::BorderStyle::None | style::BorderStyle::Hidden
+                ) {
+                    0.0
+                } else {
+                    style.border_width[i]
+                }
+            };
+            let outer = if vertical {
+                node.frame.height
+            } else {
+                node.frame.width
+            };
+            let used = match style.box_sizing {
+                taffy::BoxSizing::BorderBox => outer,
+                taffy::BoxSizing::ContentBox => {
+                    outer - node.padding[start] - node.padding[end] - border(start) - border(end)
+                }
+            };
+            return Some(format!("{}px", values::serialize_number(used.max(0.0))));
+        }
         if matches!(name, "transform" | "transform-origin")
             && let Some(node) = self.render_node(id)
         {
@@ -960,12 +1132,23 @@ impl Core {
     }
 
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
-        let Some(style) = (node.node == node.style_of)
+        match self.stacking(node) {
+            Some((Some(z), _, _)) if z < 0 => z,
+            Some((Some(z), _, _)) if z > 0 => z.saturating_add(1),
+            Some((z, is_context, positioned)) if z.is_some() || is_context || positioned => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn is_stacking_context(&self, node: &RenderNode) -> bool {
+        self.stacking(node)
+            .is_some_and(|(_, is_context, _)| is_context)
+    }
+
+    fn stacking(&self, node: &RenderNode) -> Option<(Option<i32>, bool, bool)> {
+        let style = (node.node == node.style_of)
             .then(|| self.style(node.style_of))
-            .flatten()
-        else {
-            return 0;
-        };
+            .flatten()?;
         let positioned = style.position != style::Position::Static;
         let item = node
             .parent
@@ -979,20 +1162,17 @@ impl Core {
                         | style::Display::InlineGrid
                 )
             });
-        match style.z_index.filter(|_| positioned || item) {
-            Some(z) if z < 0 => z,
-            Some(z) if z > 0 => z.saturating_add(1),
-            z if positioned
-                || z.is_some()
-                || style.opacity < 1.0
-                || style.paint.has_transform()
-                || !style.paint.filters.is_empty()
-                || style.paint.isolate =>
-            {
-                1
-            }
-            _ => 0,
-        }
+        let z = style.z_index.filter(|_| positioned || item);
+        let is_context = z.is_some()
+            || matches!(
+                style.position,
+                style::Position::Fixed | style::Position::Sticky
+            )
+            || style.opacity < 1.0
+            || style.paint.has_transform()
+            || !style.paint.filters.is_empty()
+            || style.paint.isolate;
+        Some((z, is_context, positioned))
     }
 
     fn step(&self, index: usize, scrolled: bool) -> paint::Affine {

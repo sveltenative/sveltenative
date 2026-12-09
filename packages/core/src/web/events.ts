@@ -141,6 +141,17 @@ type Listener = {
 };
 
 const registry = new WeakMap<object, Map<string, Array<Listener>>>();
+const PASSIVE_BY_DEFAULT = new Set([
+  "touchstart",
+  "touchmove",
+  "wheel",
+  "mousewheel",
+]);
+const passiveRoots = new WeakSet<object>();
+
+export function makePassiveByDefault(target: object): void {
+  passiveRoots.add(target);
+}
 
 function listenersOf(target: object): Map<string, Array<Listener>> {
   let map = registry.get(target);
@@ -224,7 +235,7 @@ export class EventTarget {
       once = false,
       signal,
       capture = false,
-      passive = false,
+      passive = PASSIVE_BY_DEFAULT.has(type) && passiveRoots.has(this),
     } = typeof options === "boolean" ? { capture: options } : options;
     if (signal?.aborted === true) return;
     const listeners = listenersOf(this);
@@ -353,6 +364,11 @@ type ModifierInit = {
   metaKey?: boolean;
 };
 
+export function scroll(axis: "scrollX" | "scrollY"): number {
+  const value: unknown = Reflect.get(globalThis, axis);
+  return typeof value === "number" ? value : 0;
+}
+
 export type MouseEventInit = UIEventInit &
   ModifierInit & {
     button?: number;
@@ -377,8 +393,13 @@ export class MouseEvent extends UIEvent {
   readonly metaKey: boolean;
   readonly relatedTarget: EventTarget | null;
 
+  readonly pageX: number;
+  readonly pageY: number;
+
   constructor(type: string, init: MouseEventInit = {}) {
     super(type, init);
+    this.pageX = (init.clientX ?? 0) + scroll("scrollX");
+    this.pageY = (init.clientY ?? 0) + scroll("scrollY");
     this.button = init.button ?? 0;
     this.buttons = init.buttons ?? 0;
     this.clientX = init.clientX ?? 0;
@@ -397,14 +418,6 @@ export class MouseEvent extends UIEvent {
   }
 
   get y(): number {
-    return this.clientY;
-  }
-
-  get pageX(): number {
-    return this.clientX;
-  }
-
-  get pageY(): number {
     return this.clientY;
   }
 
@@ -454,6 +467,102 @@ export class PointerEvent extends MouseEvent {
     this.width = init.width ?? 1;
     this.height = init.height ?? 1;
     this.pressure = init.pressure ?? 0;
+  }
+}
+
+export type TouchInit = {
+  identifier: number;
+  target: EventTarget | object;
+  clientX?: number;
+  clientY?: number;
+  screenX?: number;
+  screenY?: number;
+  pageX?: number;
+  pageY?: number;
+  radiusX?: number;
+  radiusY?: number;
+  rotationAngle?: number;
+  force?: number;
+};
+
+export class Touch {
+  readonly identifier: number;
+  readonly target: EventTarget | object;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly pageX: number;
+  readonly pageY: number;
+  readonly radiusX: number;
+  readonly radiusY: number;
+  readonly rotationAngle: number;
+  readonly force: number;
+
+  constructor(init: TouchInit) {
+    this.identifier = init.identifier;
+    this.target = init.target;
+    this.clientX = init.clientX ?? 0;
+    this.clientY = init.clientY ?? 0;
+    this.screenX = init.screenX ?? 0;
+    this.screenY = init.screenY ?? 0;
+    this.pageX = init.pageX ?? 0;
+    this.pageY = init.pageY ?? 0;
+    this.radiusX = init.radiusX ?? 0;
+    this.radiusY = init.radiusY ?? 0;
+    this.rotationAngle = init.rotationAngle ?? 0;
+    this.force = init.force ?? 0;
+  }
+}
+
+export class TouchList {
+  readonly [index: number]: Touch;
+  readonly length: number;
+
+  constructor(touches: Array<Touch> = []) {
+    this.length = touches.length;
+    for (const [index, touch] of touches.entries())
+      Object.defineProperty(this, index, { value: touch, enumerable: true });
+  }
+
+  item(index: number): Touch | null {
+    return this[index] ?? null;
+  }
+
+  *[Symbol.iterator](): Generator<Touch> {
+    for (let index = 0; index < this.length; index++) yield this[index]!;
+  }
+}
+
+export type TouchEventInit = UIEventInit &
+  ModifierInit & {
+    touches?: Array<Touch>;
+    targetTouches?: Array<Touch>;
+    changedTouches?: Array<Touch>;
+  };
+
+export class TouchEvent extends UIEvent {
+  readonly touches: TouchList;
+  readonly targetTouches: TouchList;
+  readonly changedTouches: TouchList;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+
+  constructor(type: string, init: TouchEventInit = {}) {
+    super(type, init);
+    this.touches = new TouchList(init.touches);
+    this.targetTouches = new TouchList(init.targetTouches);
+    this.changedTouches = new TouchList(init.changedTouches);
+    this.ctrlKey = init.ctrlKey ?? false;
+    this.shiftKey = init.shiftKey ?? false;
+    this.altKey = init.altKey ?? false;
+    this.metaKey = init.metaKey ?? false;
+  }
+
+  getModifierState(key: string): boolean {
+    return MouseEvent.prototype.getModifierState.call(this, key);
   }
 }
 

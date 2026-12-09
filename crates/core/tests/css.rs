@@ -305,6 +305,10 @@ fn transforms_move_rects_and_hit_testing_follows_paint_order() {
     assert_eq!(core.hit_test(10.0, 80.0), Some(top));
     set_attr(&mut core, top, "style", "z-index: 0");
     assert_eq!(core.hit_test(10.0, 80.0), Some(bottom));
+    set_attr(&mut core, top, "style", "z-index: calc(1 * 5)");
+    assert_eq!(value(&mut core, top, "z-index"), "5");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(top));
+    set_attr(&mut core, top, "style", "z-index: 0");
     set_attr(&mut core, ghost, "style", "pointer-events: auto");
     assert_eq!(core.hit_test(10.0, 80.0), Some(ghost));
     set_attr(&mut core, hidden, "style", "visibility: visible");
@@ -587,9 +591,17 @@ fn transitions_animations_and_keyframes_are_stored() {
     let offsets: Vec<Vec<f32>> = pulse.frames.iter().map(|(at, _)| at.clone()).collect();
     assert_eq!(offsets, vec![vec![0.0, 0.5], vec![1.0]]);
     assert_eq!(pulse.frames[1].1[0].value.trim(), "0.5");
-    assert!(!sveltenative_core::style::supports_declaration(
+    assert!(sveltenative_core::style::supports_declaration(
         "transition",
         "opacity 1s"
+    ));
+    assert!(sveltenative_core::style::supports_declaration(
+        "animation-timing-function",
+        "linear(0, 0.5 50%, 1)"
+    ));
+    assert!(!sveltenative_core::style::supports_declaration(
+        "animation-duration",
+        "fast"
     ));
 }
 
@@ -625,4 +637,30 @@ fn selector_lists_keep_rules_with_pseudos_chromium_accepts() {
     assert_eq!(value(&mut core, field, "margin-right"), "5px");
     assert_eq!(value(&mut core, locked, "margin-right"), "6px");
     assert_eq!(value(&mut core, details, "color"), "rgb(0, 128, 0)");
+}
+
+#[test]
+fn negative_z_children_know_whether_their_parent_is_a_stacking_context() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".isolated { isolation: isolate; }
+         .faded { opacity: 0.5; }
+         .layer { position: relative; z-index: 0; }
+         .back { position: absolute; z-index: -1; }",
+    );
+    let plain = b.element(BODY, "div", &[]);
+    let isolated = b.element(BODY, "div", &[("class", "isolated")]);
+    let faded = b.element(BODY, "div", &[("class", "faded")]);
+    let layer = b.element(BODY, "div", &[("class", "layer")]);
+    let back = b.element(isolated, "div", &[("class", "back")]);
+    let mut core = b.core();
+    core.render_nodes();
+    let stacking =
+        |core: &Core, id: u32| core.is_stacking_context(core.render_node(id).expect("render node"));
+    assert!(!stacking(&core, plain));
+    assert!(stacking(&core, isolated));
+    assert!(stacking(&core, faded));
+    assert!(stacking(&core, layer));
+    assert!(stacking(&core, back));
+    assert_eq!(core.paint_order(core.render_node(back).expect("back")), -1);
 }

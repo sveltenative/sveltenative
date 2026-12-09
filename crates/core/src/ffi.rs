@@ -146,6 +146,7 @@ pub struct SnNode {
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
     pub paint_order: i32,
+    pub stacking: bool,
     pub pointer_events: bool,
     pub outline_width: f32,
     pub outline_style: u8,
@@ -156,6 +157,10 @@ pub struct SnNode {
     pub effects_key: u64,
     pub svg: u64,
 }
+
+pub const SN_TICK_ACTIVE: u32 = 1;
+pub const SN_TICK_EVENTS: u32 = 2;
+pub const SN_TICK_CHANGED: u32 = 4;
 
 pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
@@ -307,7 +312,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     }
     floats(&mut hasher, &node.transform);
     floats(&mut hasher, &[node.outline_width, node.outline_offset]);
-    (node.paint_order, node.effects_key, node.svg).hash(&mut hasher);
+    (node.paint_order, node.stacking, node.effects_key, node.svg).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -671,6 +676,7 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         },
         transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
         paint_order: core.paint_order(node),
+        stacking: core.is_stacking_context(node),
         pointer_events: style.pointer_events,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
@@ -932,6 +938,33 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
     let core = unsafe { &mut *core };
     let property = unsafe { property.to_string() };
     core.value = core.core.css_value(id, &property).unwrap_or_default();
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick(now)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
+    let core = unsafe { &*core };
+    core.core.animating()
+}
+
+/// # Safety
+/// `core` must be live and `request` valid. The result stays valid until the next call on
+/// `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -> SnStr {
+    let core = unsafe { &mut *core };
+    let request = unsafe { request.to_string() };
+    core.value = core.core.animation_request(&request);
     SnStr::of(&core.value)
 }
 

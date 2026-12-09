@@ -37,6 +37,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 - Svelte's custom renderer does not support `bind:` on elements yet, so a pre-transform in the native Vite environment rewrites `bind:value`, `bind:checked`, and `bind:group` into an attribute and an event handler. The pre-transform parses each component with `svelte/compiler` and edits the source with magic-string. It handles function bindings, turns the values of number and range inputs into numbers, and runs the component's own `oninput` or `onchange` handler after the write. We delete it when Svelte gives custom renderers a binding hook. Prior art checked: NativeScript's svelte-native, which also rewrites bindings in a preprocessor.
 - A form control keeps its state in attributes (`value` and `checked`). JS owns the behavior a browser gives controls: checkbox and radio toggling (which a click handler can undo with `preventDefault`), label activation, submit and reset buttons, implicit submission (under the HTML rule, Enter submits a form that has no submit button only when the form has a single text field), focus and blur events, and `change` (which fires only after the user edits a field).
+- A native tap fires `pointerdown`, `touchstart`, `pointerup`, `touchend`, then the compatibility mouse events and `click`, with real coordinates, in the order mobile Chromium uses. A drag fires `pointermove` and `touchmove`. When a scroll view takes over the gesture, the target gets `pointercancel` and `touchcancel`. Canceling `pointerdown` skips the mouse events; canceling `touchstart` or `touchend` also skips `click`.
 - `localStorage` and `sessionStorage` are synchronous in-memory maps. `localStorage` loads once from the host's SQLite store at launch and writes each change through to it, with a quota of 5,000,000 characters. Prior art checked: expo-sqlite's `localStorage`.
 - `crypto.getRandomValues` and `crypto.randomUUID` read from the host's secure random source (`setInterval` and `requestAnimationFrame` are provided natively by both hosts).
 - The core owns scroll offsets and content sizes. Each host draws native scroll views and reports their offsets back to JS synchronously. `html` scrolls the viewport.
@@ -66,6 +67,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Android builds only `arm64-v8a` in rung 1. The host library and the dev app (`hosts/android/devapp`) form one Gradle build with its own wrapper, which pins the Gradle daemon to JDK 21.
 - The dev loop runs on one Vite dev server with two environments: `client` for the web and `native` for Hermes. The native environment's hot channel is a WebSocket hub at `/__sveltenative`. Devices (the dev apps, the headless host, and a headless Chromium page) and controllers (the `sveltenative` CLI) connect to that hub.
 - A device fetches a small client from `/__sveltenative/client.js` and runs Vite's module runner over the hub, which leaves Svelte's HMR working unchanged. Because the driver loads into the same module graph as the app, it reads the app's own renderer.
+- The dev client prefetches a module's static imports as soon as the module arrives, up to 32 at a time, so that a cold start no longer waits on one round trip per module. An HMR update drops whatever it prefetched.
 - All devices share one module graph, which Vite assumes belongs to a single client: once one device fetches an edited module, Vite tells every other device that its old copy is still current. So the hub answers Vite's `cached` and `invalidate` flags for each device by comparing the code it serves with the code that device last received.
 - Hermes V1 cannot parse dynamic `import()`. The dev client build replaces each import expression with a function that rejects, because the code paths that use it (external modules and lazy chunks) never run on a device.
 - Driver operations run inside the app: `tree`, `a11y`, `layout`, `styles`, `screenshot`, `tap`, `eval`, `logs`, `clock`, `perf`, and `prefer`, plus `type` and `scroll` for text inputs and scroll views. Because a tap goes through the host's own touch path (hit test, press state, release, and click), neither XCUITest nor Espresso is involved. The web device answers the same operations through Playwright and the Chrome DevTools Protocol.
@@ -128,11 +130,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
-- On iOS, some pages show opaque black rounded rectangles that draw above everything else, including modal overlays. The rectangles follow open popovers, but Android draws the same pages without them.
-- Native taps fire no touch events, and their pointer and mouse events report `clientX` and `clientY` as 0.
-- On native, `<svelte:head>` content is dropped, so `document.title` stays empty.
-- Native text inputs draw their value and placeholder in the system font and ignore `font-family`.
-- In native dev, when an app has thousands of source modules (icon sets or message catalogs), it takes tens of seconds to start, because Vite's module runner imports them one at a time.
+- The core ignores `@starting-style`, so an element's first style never starts a transition.
+- Custom properties always animate discretely, even when `@property` registers a syntax.
+- Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.
+- Gradient stops in `background-image` animate discretely.
+- Background position and size lists of different lengths animate discretely.
+- `animation-timeline` with scroll and view timelines is not supported.
+- Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
+- `getComputedStyle` returns an empty string for `min-width` and `min-height` when they are `auto`.
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - The core never generates list markers, so lists show no bullets or numbers on screen or in the accessibility tree.
@@ -142,3 +147,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The core has no generated content (`content` on `::before` and `::after`), so CSS-generated text never reaches accessible names.
 - Neither native host exposes the core's accessibility tree to VoiceOver or TalkBack yet.
 - After any relayout, the accessibility diff rechecks the bounds of every node, which takes 6.6 ms for 14,474 nodes in a release build.
+- On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
+- On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
+- `{@html}` outside `<svelte:head>` fails at runtime on native, because Svelte's custom renderer does not support it.
+- Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).

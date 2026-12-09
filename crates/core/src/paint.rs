@@ -32,10 +32,38 @@ pub const FILTERS: [&str; 10] = [
     "drop-shadow",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Transform {
-    Matrix([f64; 16]),
     Translate(Len, Len, f32),
+    Scale(f32, f32, f32),
+    Rotate([f32; 3], f32),
+    Skew(f32, f32),
+    Perspective(Option<f32>),
+    Matrix([f64; 16]),
+    Blend(Rc<crate::animation::transform::Blend>),
+}
+
+impl Transform {
+    pub fn matrix(&self, size: [f32; 2]) -> Matrix {
+        match *self {
+            Self::Blend(ref blend) => blend.matrix(size),
+            Self::Translate(x, y, z) => translation(
+                f64::from(x.resolve(size[0])),
+                f64::from(y.resolve(size[1])),
+                f64::from(z),
+            ),
+            Self::Scale(x, y, z) => scaling(f64::from(x), f64::from(y), f64::from(z)),
+            Self::Rotate(axis, degrees) => rotation(axis, degrees),
+            Self::Skew(x, y) => skewing(x, y),
+            Self::Perspective(None) => IDENTITY,
+            Self::Perspective(Some(distance)) => {
+                let mut out = IDENTITY;
+                out[11] = -1.0 / f64::from(distance.max(1.0));
+                out
+            }
+            Self::Matrix(matrix) => matrix,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -269,7 +297,7 @@ fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
     })
 }
 
-type Matrix = [f64; 16];
+pub type Matrix = [f64; 16];
 
 pub const IDENTITY: Matrix = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -285,7 +313,7 @@ pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     out
 }
 
-fn translation(x: f64, y: f64, z: f64) -> Matrix {
+pub fn translation(x: f64, y: f64, z: f64) -> Matrix {
     let mut out = IDENTITY;
     out[12] = x;
     out[13] = y;
@@ -293,7 +321,7 @@ fn translation(x: f64, y: f64, z: f64) -> Matrix {
     out
 }
 
-fn scaling(x: f64, y: f64, z: f64) -> Matrix {
+pub fn scaling(x: f64, y: f64, z: f64) -> Matrix {
     let mut out = IDENTITY;
     out[0] = x;
     out[5] = y;
@@ -301,7 +329,7 @@ fn scaling(x: f64, y: f64, z: f64) -> Matrix {
     out
 }
 
-fn rotation(axis: [f32; 3], degrees: f32) -> Matrix {
+pub fn rotation(axis: [f32; 3], degrees: f32) -> Matrix {
     let [x, y, z] = axis.map(f64::from);
     let length = (x * x + y * y + z * z).sqrt();
     if length == 0.0 {
@@ -345,39 +373,36 @@ fn transform_function(name: &str, args: &str, units: &Units) -> Option<Transform
             .map(|arg| values::number(arg, units).map(f64::from))
             .collect()
     };
-    let scale_value = |arg: &str| fraction(arg, units).map(f64::from);
+    let factor = |arg: &str| fraction(arg, units);
     let len = |arg: &str| values::length(arg, units);
-    let matrix = match (name, list.as_slice()) {
+    Some(match (name, list.as_slice()) {
         ("matrix", _) => {
             let [a, b, c, d, e, f] = numbers()?[..] else {
                 return None;
             };
-            [
+            Transform::Matrix([
                 a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0,
-            ]
+            ])
         }
-        ("matrix3d", _) => numbers()?.try_into().ok()?,
-        ("translate", [x]) => return Some(Transform::Translate(len(x)?, Len::ZERO, 0.0)),
-        ("translate", [x, y]) => return Some(Transform::Translate(len(x)?, len(y)?, 0.0)),
-        ("translatex", [x]) => return Some(Transform::Translate(len(x)?, Len::ZERO, 0.0)),
-        ("translatey", [y]) => return Some(Transform::Translate(Len::ZERO, len(y)?, 0.0)),
-        ("translatez", [z]) => translation(0.0, 0.0, f64::from(px(z, units)?)),
-        ("translate3d", [x, y, z]) => {
-            return Some(Transform::Translate(len(x)?, len(y)?, px(z, units)?));
-        }
+        ("matrix3d", _) => Transform::Matrix(numbers()?.try_into().ok()?),
+        ("translate" | "translatex", [x]) => Transform::Translate(len(x)?, Len::ZERO, 0.0),
+        ("translate", [x, y]) => Transform::Translate(len(x)?, len(y)?, 0.0),
+        ("translatey", [y]) => Transform::Translate(Len::ZERO, len(y)?, 0.0),
+        ("translatez", [z]) => Transform::Translate(Len::ZERO, Len::ZERO, px(z, units)?),
+        ("translate3d", [x, y, z]) => Transform::Translate(len(x)?, len(y)?, px(z, units)?),
         ("scale", [x]) => {
-            let x = scale_value(x)?;
-            scaling(x, x, 1.0)
+            let x = factor(x)?;
+            Transform::Scale(x, x, 1.0)
         }
-        ("scale", [x, y]) => scaling(scale_value(x)?, scale_value(y)?, 1.0),
-        ("scalex", [x]) => scaling(scale_value(x)?, 1.0, 1.0),
-        ("scaley", [y]) => scaling(1.0, scale_value(y)?, 1.0),
-        ("scalez", [z]) => scaling(1.0, 1.0, scale_value(z)?),
-        ("scale3d", [x, y, z]) => scaling(scale_value(x)?, scale_value(y)?, scale_value(z)?),
-        ("rotate" | "rotatez", [a]) => rotation([0.0, 0.0, 1.0], angle(a)?),
-        ("rotatex", [a]) => rotation([1.0, 0.0, 0.0], angle(a)?),
-        ("rotatey", [a]) => rotation([0.0, 1.0, 0.0], angle(a)?),
-        ("rotate3d", [x, y, z, a]) => rotation(
+        ("scale", [x, y]) => Transform::Scale(factor(x)?, factor(y)?, 1.0),
+        ("scalex", [x]) => Transform::Scale(factor(x)?, 1.0, 1.0),
+        ("scaley", [y]) => Transform::Scale(1.0, factor(y)?, 1.0),
+        ("scalez", [z]) => Transform::Scale(1.0, 1.0, factor(z)?),
+        ("scale3d", [x, y, z]) => Transform::Scale(factor(x)?, factor(y)?, factor(z)?),
+        ("rotate" | "rotatez", [a]) => Transform::Rotate([0.0, 0.0, 1.0], angle(a)?),
+        ("rotatex", [a]) => Transform::Rotate([1.0, 0.0, 0.0], angle(a)?),
+        ("rotatey", [a]) => Transform::Rotate([0.0, 1.0, 0.0], angle(a)?),
+        ("rotate3d", [x, y, z, a]) => Transform::Rotate(
             [
                 values::number(x, units)?,
                 values::number(y, units)?,
@@ -385,20 +410,13 @@ fn transform_function(name: &str, args: &str, units: &Units) -> Option<Transform
             ],
             angle(a)?,
         ),
-        ("skew", [x]) => skewing(angle(x)?, 0.0),
-        ("skew", [x, y]) => skewing(angle(x)?, angle(y)?),
-        ("skewx", [x]) => skewing(angle(x)?, 0.0),
-        ("skewy", [y]) => skewing(0.0, angle(y)?),
-        ("perspective", ["none"]) => IDENTITY,
-        ("perspective", [d]) => {
-            let distance = px(d, units).filter(|d| *d >= 0.0)?;
-            let mut out = IDENTITY;
-            out[11] = -1.0 / f64::from(distance.max(1.0));
-            out
-        }
+        ("skew" | "skewx", [x]) => Transform::Skew(angle(x)?, 0.0),
+        ("skew", [x, y]) => Transform::Skew(angle(x)?, angle(y)?),
+        ("skewy", [y]) => Transform::Skew(0.0, angle(y)?),
+        ("perspective", ["none"]) => Transform::Perspective(None),
+        ("perspective", [d]) => Transform::Perspective(Some(px(d, units).filter(|d| *d >= 0.0)?)),
         _ => return None,
-    };
-    Some(Transform::Matrix(matrix))
+    })
 }
 
 fn transform_origin(value: &str, units: &Units) -> Option<([Len; 2], f32)> {
@@ -1234,15 +1252,7 @@ pub fn matrix_css(matrix: &Matrix) -> String {
 pub fn transform_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
     let mut out = IDENTITY;
     for transform in &paint.transform {
-        let next = match transform {
-            Transform::Matrix(matrix) => *matrix,
-            Transform::Translate(x, y, z) => translation(
-                f64::from(x.resolve(size[0])),
-                f64::from(y.resolve(size[1])),
-                f64::from(*z),
-            ),
-        };
-        out = multiply(&out, &next);
+        out = multiply(&out, &transform.matrix(size));
     }
     out
 }

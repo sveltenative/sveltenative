@@ -2,6 +2,7 @@ import { flushSync } from "svelte";
 import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
+import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { host } from "#host";
 import {
   activeElement,
@@ -54,6 +55,12 @@ onFlush((flushed) => {
   flushes.push(flushed);
   if (flushes.length > 200) flushes.shift();
 });
+
+const FRAME = 1000 / 60;
+
+function timeline(action: () => void): void {
+  if (host().animations != null) action();
+}
 
 function settle(): void {
   flushSync();
@@ -195,6 +202,10 @@ function env(args: Array<string>): HostEnv {
         out.dark = value !== "false" && value !== "0";
         break;
       }
+      case "reducedMotion": {
+        out.reducedMotion = value !== "false" && value !== "0";
+        break;
+      }
       case "fontScale":
       case "width":
       case "height": {
@@ -215,14 +226,21 @@ function clock(args: Array<string>): unknown {
   switch (action) {
     case "pause": {
       state.pause();
+      timeline(() => setTimelineClock(state.now()));
       break;
     }
     case "resume": {
       state.resume();
+      timeline(() => setTimelineClock(null, state.offset));
       break;
     }
     case "advance": {
-      state.advance(Number(amount ?? 0));
+      const end = state.now() + Number(amount ?? 0);
+      do {
+        state.advance(Math.min(FRAME, end - state.now()));
+        timeline(() => stepAnimations(state.now()));
+        settle();
+      } while (state.now() < end);
       break;
     }
     case "now":

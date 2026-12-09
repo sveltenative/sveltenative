@@ -4,11 +4,14 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
@@ -59,6 +62,9 @@ class SvelteNativeView @JvmOverloads constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  private var isTap = false
+  private var lastX = 0f
+  private var lastY = 0f
   private var lastFling = 0L
   private var applying = false
   private var quiet = false
@@ -79,6 +85,14 @@ class SvelteNativeView @JvmOverloads constructor(
   var onReload: (() -> Unit)? = null
   var preferredDark: Boolean? = null
   var preferredFontScale: Float? = null
+  var preferredReducedMotion: Boolean? = null
+
+  private val motionObserver =
+    object : ContentObserver(Handler(Looper.getMainLooper())) {
+      override fun onChange(selfChange: Boolean) {
+        if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
+      }
+    }
 
   private val backCallback =
     object : OnBackPressedCallback(true) {
@@ -101,7 +115,10 @@ class SvelteNativeView @JvmOverloads constructor(
     }
 
   init {
-    fonts.onChange = typesetter::reset
+    fonts.onChange = {
+      typesetter.reset()
+      for (view in views.values) view.refreshField()
+    }
     setBackgroundColor(Color.WHITE)
     clipChildren = false
     isMotionEventSplittingEnabled = false
@@ -190,9 +207,10 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  internal fun prefer(dark: Boolean?, fontScale: Float?) {
+  internal fun prefer(dark: Boolean?, fontScale: Float?, reducedMotion: Boolean?) {
     preferredDark = dark ?: preferredDark
     preferredFontScale = fontScale ?: preferredFontScale
+    preferredReducedMotion = reducedMotion ?: preferredReducedMotion
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
   }
@@ -375,15 +393,25 @@ class SvelteNativeView @JvmOverloads constructor(
         downX = event.x
         downY = event.y
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
+        isTap = true
+        lastX = x
+        lastY = y
         pressed = if (isFlingStop) NodeView.NONE else host.hitTest(x, y)
         if (pressed != NodeView.NONE) {
           host.press(pressed)
-          host.dispatch(pressed, "pointerdown")
+          host.dispatch(pressed, "pointerdown", x, y)
           host.sync()
         }
       }
-      MotionEvent.ACTION_MOVE ->
-        if (pressed != NodeView.NONE && hypot(event.x - downX, event.y - downY) > touchSlop) release()
+      MotionEvent.ACTION_MOVE -> {
+        if (hypot(event.x - downX, event.y - downY) > touchSlop) isTap = false
+        if (pressed != NodeView.NONE && (x != lastX || y != lastY)) {
+          lastX = x
+          lastY = y
+          host.dispatch(pressed, "pointermove", x, y)
+          host.sync()
+        }
+      }
       MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> if (pressed != NodeView.NONE) release()
     }
     super.dispatchTouchEvent(event)
@@ -391,26 +419,28 @@ class SvelteNativeView @JvmOverloads constructor(
     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
+      lastX = x
+      lastY = y
       release("pointerup")
-      if (contains(target, host.hitTest(x, y))) activate(target)
+      if (isTap && contains(target, host.hitTest(x, y))) activate(target, x, y)
     }
     return true
   }
 
-  private fun activate(target: Int) {
+  private fun activate(target: Int, x: Float, y: Float) {
     val field = views[target]?.field
     if (field != null && !field.isFocused && field.isEnabled) {
       field.requestFocus()
       showKeyboard(field)
     }
-    click(target)
+    host.dispatch(target, "click", x, y)
   }
 
   private fun release(type: String = "pointercancel") {
     val target = pressed
     pressed = NodeView.NONE
     host.press(NodeView.NONE)
-    host.dispatch(target, type)
+    host.dispatch(target, type, lastX, lastY)
     host.sync()
   }
 
@@ -484,6 +514,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   private fun scrolled(box: ScrollBox) {
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     pendingScrolls.add(box)
     postFrame()
@@ -542,6 +573,11 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    context.contentResolver.registerContentObserver(
+      Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+      false,
+      motionObserver,
+    )
     backDispatcher = findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.also { it.addCallback(backCallback) }
     val window = (context as? Activity)?.window ?: return
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -569,6 +605,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
     backDispatcher = null
     super.onDetachedFromWindow()
@@ -615,7 +652,8 @@ class SvelteNativeView @JvmOverloads constructor(
     val dark =
       preferredDark ?: (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     val reducedMotion =
-      Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+      preferredReducedMotion
+        ?: (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
     host.setEnv(width / density, height / density, preferredFontScale ?: configuration.fontScale, dark, reducedMotion, safeArea)
   }
 

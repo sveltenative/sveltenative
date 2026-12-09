@@ -23,10 +23,14 @@ export function settle(): void {
 
 const native = host();
 connect(native);
-native.dispatch = (id, type) => {
+native.dispatch = (id, type, x, y) => {
   const target = elementById(id);
   if (target == null) return false;
-  const event = activate(target, type);
+  const event = activate(
+    target,
+    type,
+    x == null || y == null ? undefined : { x, y },
+  );
   settle();
   return event != null && !event.defaultPrevented;
 };

@@ -154,6 +154,77 @@ function hasComponentEvents(
   return true;
 }
 
+export const TRANSITION_MARKER = "__sn_transition";
+export const ANIMATE_MARKER = "__sn_animate";
+
+function motionMarker(
+  source: string,
+  node: AST.TransitionDirective | AST.AnimateDirective,
+): string {
+  const params =
+    node.expression == null
+      ? "null"
+      : `() => (${sourceOf(source, node.expression)})`;
+  if (node.type === "AnimateDirective")
+    return `{@attach ${ANIMATE_MARKER}(() => ${node.name}, ${params})}`;
+  const flags =
+    (node.intro ? 1 : 0) +
+    (node.outro ? 2 : 0) +
+    (node.modifiers.includes("global") ? 4 : 0);
+  return `{@attach ${TRANSITION_MARKER}(${flags}, () => ${node.name}, ${params})}`;
+}
+
+const HEAD_NO_OPS = new Set(["meta", "link"]);
+
+function titleOf(source: string, element: AST.TitleElement): string {
+  const parts = element.fragment.nodes.map((child) =>
+    child.type === "Text"
+      ? JSON.stringify(child.data)
+      : child.type === "ExpressionTag"
+        ? `((${sourceOf(source, child.expression)}) ?? "")`
+        : '""',
+  );
+  return `{#if ((document.title = [${parts.join(", ")}].join("")), false)}{/if}`;
+}
+
+function unwrapHead(
+  source: string,
+  node: AST.SvelteHead,
+  out: MagicString,
+  dropped: Array<string>,
+): void {
+  const { nodes: children } = node.fragment;
+  if (children.length === 0) {
+    out.remove(node.start, node.end);
+    return;
+  }
+  out.remove(node.start, located(children[0]).start);
+  out.remove(located(children.at(-1)).end, node.end);
+  for (const child of nodes(children)) {
+    switch (child.type) {
+      case "HtmlTag": {
+        out.remove(child.start, child.end);
+        dropped.push("<svelte:head> {@html}");
+        break;
+      }
+      case "TitleElement": {
+        out.overwrite(
+          child.start,
+          child.end,
+          titleOf(source, child as AST.TitleElement),
+        );
+        break;
+      }
+      case "RegularElement": {
+        const { name } = child as AST.RegularElement;
+        if (!HEAD_NO_OPS.has(name)) dropped.push(`<svelte:head> <${name}>`);
+        break;
+      }
+      default:
+    }
+  }
+}
+
 export function rewriteSpecial(
   source: string,
   root: AST.Root,
@@ -180,14 +251,20 @@ export function rewriteSpecial(
     }
     switch (node.type) {
       case "SvelteHead": {
-        dropped.push("<svelte:head>");
-        out.remove(node.start, node.end);
+        unwrapHead(source, node as AST.SvelteHead, out, dropped);
         isChanged = true;
         break;
       }
       case "TransitionDirective":
       case "AnimateDirective": {
-        out.remove(node.start, node.end);
+        out.overwrite(
+          node.start,
+          node.end,
+          motionMarker(
+            source,
+            node as AST.TransitionDirective | AST.AnimateDirective,
+          ),
+        );
         isChanged = true;
         break;
       }

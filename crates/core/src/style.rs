@@ -598,7 +598,7 @@ fn is_border_style(value: &str) -> bool {
     border_style(value).is_some()
 }
 
-fn expand(name: &str, value: &str) -> Vec<(String, String)> {
+pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     let parts = values::split_top_level(value, ' ');
     let keyword = matches!(
         value,
@@ -899,11 +899,11 @@ fn border_style(value: &str) -> Option<BorderStyle> {
     })
 }
 
-fn side_index(side: &str) -> Option<usize> {
+pub(crate) fn side_index(side: &str) -> Option<usize> {
     SIDES.iter().position(|s| *s == side)
 }
 
-fn corner_index(name: &str) -> Option<usize> {
+pub(crate) fn corner_index(name: &str) -> Option<usize> {
     [
         "border-top-left-radius",
         "border-top-right-radius",
@@ -1096,7 +1096,7 @@ impl ComputedStyle {
         }
     }
 
-    fn set(&mut self, name: &str, value: &str, parent: &Self, units: &Units) -> bool {
+    pub(crate) fn set(&mut self, name: &str, value: &str, parent: &Self, units: &Units) -> bool {
         let len = |v: &str| values::length(v, units);
         let auto_or_len = |v: &str| {
             if v == "auto" {
@@ -1314,7 +1314,9 @@ impl ComputedStyle {
                     self.z_index = None;
                     true
                 }
-                _ => value.parse::<i32>().map(|v| self.z_index = Some(v)).is_ok(),
+                _ => values::integer(value, units)
+                    .map(|v| self.z_index = Some(v))
+                    .is_some(),
             },
             "opacity" => values::number_or_length(value, units)
                 .map(|v| {
@@ -1552,9 +1554,8 @@ impl ComputedStyle {
                     self.line_clamp = None;
                     true
                 }
-                _ => value
-                    .parse::<u32>()
-                    .ok()
+                _ => values::integer(value, units)
+                    .and_then(|lines| u32::try_from(lines).ok())
                     .filter(|lines| *lines > 0)
                     .map(|lines| self.line_clamp = Some(lines))
                     .is_some(),
@@ -1876,9 +1877,6 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     if NO_EFFECT.contains(&name) {
         return true;
     }
-    if motion::index(name).is_some() || matches!(name, "transition" | "animation") {
-        return false;
-    }
     let env = Env::default();
     let initial = ComputedStyle::initial(&env);
     let mut scratch = initial.clone();
@@ -1900,7 +1898,11 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
             .all(|(longhand, v)| is_keyword(v) || scratch.set(longhand, v, &initial, &units))
 }
 
-fn substitute(value: &str, vars: &HashMap<String, String>, depth: u32) -> Option<String> {
+pub(crate) fn substitute(
+    value: &str,
+    vars: &HashMap<String, String>,
+    depth: u32,
+) -> Option<String> {
     if !value.contains("var(") {
         return Some(value.to_owned());
     }
@@ -2507,7 +2509,7 @@ impl Styler {
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
-    ) -> ComputedStyle {
+    ) -> (ComputedStyle, Vec<String>) {
         let tree = lookup.tree;
         let rem = lookup.rem;
         let element = El::new(tree, id);
@@ -2629,6 +2631,7 @@ impl Styler {
         };
 
         let mut declared: Vec<(String, String)> = Vec::new();
+        let mut important: Vec<String> = Vec::new();
         for m in matched
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
@@ -2636,6 +2639,9 @@ impl Styler {
             let value = substitute(&m.declaration.value, &vars, 0)
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
             for (longhand, v) in expand(&m.declaration.name, value.trim()) {
+                if m.declaration.important && !important.contains(&longhand) {
+                    important.push(longhand.clone());
+                }
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
                     slot.1 = v;
                 } else {
@@ -2714,6 +2720,6 @@ impl Styler {
                 other => other,
             };
         }
-        style
+        (style, important)
     }
 }

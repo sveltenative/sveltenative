@@ -97,6 +97,9 @@ jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
 
 }
 
+constexpr uint32_t TickEvents = 2;
+constexpr uint32_t TickChanged = 4;
+
 @interface SNFrameTarget : NSObject
 @property(nonatomic, weak) SNEngine *engine;
 @end
@@ -153,6 +156,12 @@ static bool enter(SNEngine *engine, Body &&body) {
   return ok;
 }
 
+static void applied(SNEngine *engine) {
+  if (engine->_batching) engine->_appliedInBatch = true;
+  else [engine->_delegate engineDidApply];
+  if (sn_core_animating(engine->_core)) [engine wake];
+}
+
 static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsValue, const jsi::Value &stringsValue) {
   jsi::Object words = wordsValue.asObject(rt);
   auto length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
@@ -171,8 +180,15 @@ static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsVal
 
   if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size()))
     report(OS_LOG_TYPE_ERROR, "sn_core_apply rejected the op buffer");
-  if (engine->_batching) engine->_appliedInBatch = true;
-  else [engine->_delegate engineDidApply];
+  applied(engine);
+}
+
+static jsi::Value animations(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &request) {
+  std::string text = request.asString(rt).utf8(rt);
+  SnStr value = sn_core_animations(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+  jsi::String out = jsi::String::createFromUtf8(rt, value.ptr, value.len);
+  applied(engine);
+  return out;
 }
 
 static jsi::Value layout(SNEngine *engine, jsi::Runtime &rt) {
@@ -302,6 +318,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "rect", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return rect(engine, rt, args[0]);
   });
+  method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+    return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
+  });
   method(host, "viewport", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     jsi::Array out(rt, 2);
     out.setValueAtIndex(rt, 0, engine->_viewport[0]);
@@ -340,6 +360,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                         }];
     return jsi::Value::undefined();
   });
+  method(host, "animations", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return animations(engine, rt, args[0]);
+  });
   method(host, "computed", 2,[](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return computed(engine, rt, args[0], args[1]);
   });
@@ -360,7 +383,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     jsi::Object env = args[0].asObject(rt);
     NSMutableDictionary<NSString *, NSNumber *> *values = [NSMutableDictionary dictionary];
-    for (const char *key : {"dark", "fontScale", "width", "height"}) {
+    for (const char *key : {"dark", "fontScale", "width", "height", "reducedMotion"}) {
       jsi::Value value = env.getProperty(rt, key);
       if (value.isBool()) values[@(key)] = @(value.getBool());
       else if (value.isNumber()) values[@(key)] = @(value.getNumber());
@@ -522,6 +545,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _frames.clear();
   _cancelledFrames.clear();
   double now = link.timestamp * 1000;
+  uint32_t flags = sn_core_tick(_core, now);
+  if (flags & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (flags & TickChanged) applied(self);
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
@@ -531,7 +559,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (_cancelledFrames.contains(id)) continue;
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
-  if (_frames.empty() && _pendingScroll.empty()) link.paused = YES;
+  if (_frames.empty() && _pendingScroll.empty() && !sn_core_animating(_core)) link.paused = YES;
 }
 
 - (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
@@ -540,10 +568,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
 }
 
-- (BOOL)dispatch:(uint32_t)target type:(NSString *)type {
+- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
   bool proceed = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type));
+    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
     proceed = result.isBool() && result.getBool();
   });
   return proceed;

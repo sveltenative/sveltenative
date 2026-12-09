@@ -144,7 +144,7 @@ fn linear(inner: &str) -> Option<String> {
     Some(format!("linear({})", parts.join(", ")))
 }
 
-fn easing(word: &str) -> Option<String> {
+pub fn easing(word: &str) -> Option<String> {
     let lower = word.to_ascii_lowercase();
     if EASINGS.contains(&lower.as_str()) {
         return Some(lower);

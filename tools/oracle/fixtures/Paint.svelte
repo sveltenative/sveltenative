@@ -1,5 +1,6 @@
 <div class="page">
   <div class="shadow">shadow</div>
+  <div class="stacked">stacked</div>
   <div class="layers"></div>
   <div class="radial"></div>
   <div class="conic"></div>
@@ -47,6 +48,14 @@
       0 1px 2px rgb(0 0 0 / 0.1),
       inset 0 0 0 1px red,
       3px 3px currentcolor;
+  }
+
+  .stacked {
+    width: 80px;
+    border-radius: 8px;
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.1),
+      0 32px 64px rgb(0 0 0 / 0.1);
   }
 
   .layers {
@@ -138,7 +147,7 @@
   }
 
   .high {
-    z-index: -1;
+    z-index: calc(10 * -1);
   }
 
   .flat {

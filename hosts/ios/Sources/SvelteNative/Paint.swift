@@ -139,7 +139,8 @@ struct Effects {
 func drawShadow(_ context: CGContext, _ path: CGPath, color: SnColor, offset: CGSize, blur: CGFloat, evenOdd: Bool) {
   guard let cgColor = color.cgColor else { return }
   let box = path.boundingBoxOfPath
-  let shift = box.width + blur * 4 + abs(offset.width) + 64
+  let area = context.boundingBoxOfClipPath
+  let shift = box.maxX - area.minX + blur * 4 + abs(offset.width) + 64
   let base = context.ctm
   let scale = (abs(base.a * base.d - base.b * base.c)).squareRoot()
   let mapped = CGSize(width: shift + offset.width, height: offset.height).applying(

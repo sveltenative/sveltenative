@@ -332,6 +332,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     }
   }
 
+  override fun hasOverlappingRendering() = effects.shadows.all { it.inset }
+
+  fun refreshField() {
+    if (field != null) configureField()
+  }
+
   private fun configureField() {
     if (control != TEXT_FIELD && control != TEXT_AREA) {
       field?.let {
@@ -491,7 +497,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private val isLowered: Boolean
     get() {
-      if (scroll != null) return false
+      if (scroll != null || flags and STACKING != 0) return false
       for (position in 0 until childCount) return (getChildAt(position) as? NodeView ?: continue).paintOrder < 0
       return false
     }
@@ -510,7 +516,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-    if (child is NodeView && child.paintOrder < 0 && scroll == null && !drawingLowered) return false
+    if (child is NodeView && child.paintOrder < 0 && isLowered && !drawingLowered) return false
     return super.drawChild(canvas, child, drawingTime)
   }
 
@@ -523,12 +529,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineOffset, w, h, outerRadii(w, h), root.density, fill, stroke)
   }
 
+  private fun clipContent(canvas: Canvas, w: Float, h: Float) {
+    val border = borders()
+    val inset = FloatArray(4) { border[it] + padding[it] * root.density }
+    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+  }
+
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
     val density = root.density
-    val border = borders()
-    val inset = FloatArray(4) { border[it] + padding[it] * density }
     canvas.save()
-    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+    clipContent(canvas, w, h)
     val left = imageRect[0] * density
     val top = imageRect[1] * density
     canvas.drawBitmap(image, null, RectF(left, top, left + imageRect[2] * density, top + imageRect[3] * density), picture)
@@ -536,18 +546,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   private fun drawSvg(canvas: Canvas, drawing: SvgDrawing, w: Float, h: Float) {
-    val density = root.density
-    val border = borders()
     val count = canvas.save()
-    if (flags and CLIPS != 0) {
-      canvas.clipRect(
-        border[3] + padding[3] * density,
-        border[0] + padding[0] * density,
-        w - border[1] - padding[1] * density,
-        h - border[2] - padding[2] * density,
-      )
-    }
-    canvas.scale(density, density)
+    if (flags and CLIPS != 0) clipContent(canvas, w, h)
+    canvas.scale(root.density, root.density)
     drawing.draw(canvas)
     canvas.restoreToCount(count)
   }
@@ -815,6 +816,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val DASHED = 3
     private const val WAVY = 4
     const val DARK = 1 shl 9
+    const val STACKING = 1 shl 10
 
     private class Palette(
       val accent: Int,

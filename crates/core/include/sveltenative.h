@@ -95,6 +95,7 @@ typedef struct {
   float image_rect[4];
   float transform[6];
   int32_t paint_order;
+  bool stacking;
   bool pointer_events;
   float outline_width;
   uint8_t outline_style;
@@ -273,6 +274,12 @@ uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 void sn_core_press(SnCore *core, uint32_t id);
 
 SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
+
+uint32_t sn_core_tick(SnCore *core, double now);
+
+bool sn_core_animating(SnCore *core);
+
+SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 

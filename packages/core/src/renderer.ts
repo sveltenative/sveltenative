@@ -15,7 +15,10 @@ import {
   KeyboardEvent,
   MouseEvent,
   PointerEvent,
+  scroll,
   SubmitEvent,
+  Touch,
+  TouchEvent,
 } from "./web/events.ts";
 import { FormData } from "./web/form-data.ts";
 
@@ -679,6 +682,26 @@ export function nativeHost(): Host | null {
   return connection.host;
 }
 
+export type Animator = {
+  animate: (element: SNElement, keyframes: unknown, options: unknown) => object;
+  list: (scope: SNElement | null, isSubtree: boolean) => Array<object>;
+};
+
+const animation: { animator: Animator | null } = { animator: null };
+
+export function setAnimator(animator: Animator): void {
+  animation.animator = animator;
+}
+
+function animator(): Animator {
+  if (animation.animator == null)
+    throw new DOMException(
+      "Animations need the DOM to be installed.",
+      "NotSupportedError",
+    );
+  return animation.animator;
+}
+
 export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
   private tokenList: DOMTokenList | null = null;
@@ -1104,7 +1127,12 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "tabindex", String(value));
   }
 
+  get currentCSSZoom(): number {
+    return 1;
+  }
+
   getBoundingClientRect(): DOMRectLike {
+    bridge.flush();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(this.nodeId) ?? [];
     return {
@@ -1238,12 +1266,12 @@ export class SNElement extends SNContainer {
     click(this, false);
   }
 
-  animate(): { finished: Promise<void>; cancel: () => void } {
-    return { finished: Promise.resolve(), cancel: () => {} };
+  animate(keyframes: unknown, options?: unknown): object {
+    return animator().animate(this, keyframes, options);
   }
 
-  getAnimations(): Array<unknown> {
-    return [];
+  getAnimations(options?: { subtree?: boolean }): Array<object> {
+    return animator().list(this, options?.subtree === true);
   }
 
   attachShadow(): never {
@@ -1419,6 +1447,10 @@ export class SNDocument extends EventTarget {
     return html;
   }
 
+  getAnimations(): Array<object> {
+    return animator().list(null, true);
+  }
+
   get head(): SNElement {
     return head;
   }
@@ -1576,8 +1608,10 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  elementFromPoint(): SNElement | null {
-    return null;
+  elementFromPoint(x: number, y: number): SNElement | null {
+    bridge.flush();
+    const id = nativeHost()?.hitTest?.(x, y);
+    return id == null ? null : (bridge.element(id) ?? null);
   }
 
   getSelection(): Selection {
@@ -2062,6 +2096,10 @@ type FireInit = EventInit & {
   submitter?: SNElement | null;
   pointerId?: number;
   buttons?: number;
+  clientX?: number;
+  clientY?: number;
+  screenX?: number;
+  screenY?: number;
 };
 
 const EVENT_KINDS = new Map<string, string>([
@@ -2284,11 +2322,16 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
   else if (activator.type === "reset") reset(form);
 }
 
-function click(target: SNElement, isTrusted = true): Event | null {
+function click(
+  target: SNElement,
+  isTrusted = true,
+  at: FireInit = {},
+): Event | null {
   if (target.disabled) return null;
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
   const event = new MouseEvent("click", {
+    ...at,
     bubbles: true,
     cancelable: true,
     detail: 1,
@@ -2309,51 +2352,122 @@ function click(target: SNElement, isTrusted = true): Event | null {
   return event;
 }
 
-const pointer: { target: SNElement | null; isMouseSuppressed: boolean } = {
-  target: null,
-  isMouseSuppressed: false,
+export type Point = { x: number; y: number };
+
+const TOUCHES: Record<string, string> = {
+  pointerdown: "touchstart",
+  pointermove: "touchmove",
+  pointerup: "touchend",
+  pointercancel: "touchcancel",
 };
 
-function firePointer(target: SNElement, type: string): Event {
-  return fire(target, type, {
+const pointer: {
+  target: SNElement | null;
+  at: FireInit;
+  isMouseSuppressed: boolean;
+  isClickSuppressed: boolean;
+} = {
+  target: null,
+  at: {},
+  isMouseSuppressed: false,
+  isClickSuppressed: false,
+};
+
+function centerOf(target: SNElement): Point {
+  const rect = target.getBoundingClientRect();
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+function coordinates(point: Point): FireInit {
+  return {
+    clientX: point.x,
+    clientY: point.y,
+    screenX: point.x,
+    screenY: point.y,
+  };
+}
+
+function fireTouch(target: SNElement, type: string, point: Point): Event {
+  const touch = new Touch({
+    identifier: 1,
+    target,
+    ...coordinates(point),
+    pageX: point.x + scroll("scrollX"),
+    pageY: point.y + scroll("scrollY"),
+    radiusX: 12,
+    radiusY: 12,
+    force: 1,
+  });
+  const isDown = type === "touchstart" || type === "touchmove";
+  const event = new TouchEvent(type, {
+    bubbles: true,
+    cancelable: type !== "touchcancel",
+    touches: isDown ? [touch] : [],
+    targetTouches: isDown ? [touch] : [],
+    changedTouches: [touch],
+  });
+  event.isTrusted = true;
+  dispatch(target, event);
+  return event;
+}
+
+function press(target: SNElement, type: string, point: Point): Event {
+  if (type === "pointerdown") {
+    pointer.target = target;
+    pointer.isMouseSuppressed = false;
+    pointer.isClickSuppressed = false;
+  }
+  const captured = pointer.target ?? target;
+  pointer.at = coordinates(point);
+  const isPressed = type === "pointerdown" || type === "pointermove";
+  const event = fire(captured, type, {
+    ...pointer.at,
     bubbles: true,
     cancelable: type !== "pointercancel",
     pointerId: 1,
-    buttons: type === "pointerdown" ? 1 : 0,
+    buttons: isPressed ? 1 : 0,
   });
-}
-
-function press(target: SNElement, type: string): Event | null {
-  if (type === "pointerdown") {
-    pointer.target = target;
-    const event = firePointer(target, type);
-    pointer.isMouseSuppressed = event.defaultPrevented;
-    return event;
-  }
-  const captured = pointer.target ?? target;
+  const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
+  if (type === "pointerdown" && event.defaultPrevented)
+    pointer.isMouseSuppressed = true;
+  if (type !== "pointermove" && touch.defaultPrevented)
+    pointer.isClickSuppressed = true;
+  if (isPressed) return event;
   pointer.target = null;
-  if (type === "pointercancel") pointer.isMouseSuppressed = false;
-  return firePointer(captured, type);
+  if (type === "pointercancel") {
+    pointer.isMouseSuppressed = false;
+    pointer.isClickSuppressed = false;
+  }
+  return event;
 }
 
-export function activate(target: SNElement, type: string): Event | null {
+export function activate(
+  target: SNElement,
+  type: string,
+  point?: Point,
+): Event | null {
   if (target.disabled) return null;
-  if (type.startsWith("pointer")) return press(target, type);
+  if (type.startsWith("pointer"))
+    return press(target, type, point ?? centerOf(pointer.target ?? target));
   if (type !== "click")
     return fire(target, type, { bubbles: true, cancelable: true });
-  const isMouseSuppressed = pointer.isMouseSuppressed;
+  const at = point == null ? pointer.at : coordinates(point);
+  const { isMouseSuppressed, isClickSuppressed } = pointer;
   pointer.isMouseSuppressed = false;
+  pointer.isClickSuppressed = false;
+  if (isClickSuppressed) return null;
   const mousedown = isMouseSuppressed
     ? null
     : fire(target, "mousedown", {
+        ...at,
         bubbles: true,
         cancelable: true,
         buttons: 1,
       });
   if (mousedown?.defaultPrevented !== true) moveFocus(target);
   if (!isMouseSuppressed)
-    fire(target, "mouseup", { bubbles: true, cancelable: true });
-  return click(target);
+    fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
+  return click(target, true, at);
 }
 
 function moveFocus(target: SNElement): void {
@@ -2449,14 +2563,31 @@ export function hostFocused(id: number): void {
 }
 
 function accessibilityClick(target: SNElement): void {
-  const down = firePointer(target, "pointerdown");
+  const at = coordinates(centerOf(target));
+  const down = fire(target, "pointerdown", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+    buttons: 1,
+  });
   const isMouseSuppressed = down.defaultPrevented;
   if (!isMouseSuppressed)
-    fire(target, "mousedown", { bubbles: true, cancelable: true, buttons: 1 });
-  firePointer(target, "pointerup");
+    fire(target, "mousedown", {
+      ...at,
+      bubbles: true,
+      cancelable: true,
+      buttons: 1,
+    });
+  fire(target, "pointerup", {
+    ...at,
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+  });
   if (!isMouseSuppressed)
-    fire(target, "mouseup", { bubbles: true, cancelable: true });
-  click(target);
+    fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
+  click(target, true, at);
 }
 
 function setControlValue(element: SNElement, value: string): void {
