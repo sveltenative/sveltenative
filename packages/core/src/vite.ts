@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import type { Logger, Plugin } from "vite";
+import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
   transformWithOxc,
   Visitor,
 } from "vite";
+import { crawlFrameworkPkgs } from "vitefu";
 import { rewriteBindings } from "./bind.ts";
 import { unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
@@ -107,6 +108,37 @@ function inlineStyles(plugin: Plugin): void {
 }
 
 type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
+type ConfigEnvironment = Extract<
+  NonNullable<Plugin["configEnvironment"]>,
+  (...args: Array<never>) => unknown
+>;
+
+function isInScope(
+  environment: Environment | "web",
+  name: string,
+  mode: string,
+): boolean {
+  if (mode === "test") return environment === NATIVE;
+  return environment === "web" ? name !== NATIVE : name === environment;
+}
+
+function scopedConfigEnvironment(
+  hook: NonNullable<Plugin["configEnvironment"]>,
+  environment: Environment | "web",
+): NonNullable<Plugin["configEnvironment"]> {
+  const handler: ConfigEnvironment =
+    typeof hook === "function" ? hook : hook.handler;
+  const wrapped: ConfigEnvironment = function (
+    this,
+    name,
+    config,
+    env,
+  ): ReturnType<ConfigEnvironment> {
+    if (!isInScope(environment, name, env.mode)) return null;
+    return handler.call(this, name, config, env);
+  };
+  return typeof hook === "function" ? wrapped : { ...hook, handler: wrapped };
+}
 
 export function scoped(
   plugins: Array<Plugin>,
@@ -114,14 +146,14 @@ export function scoped(
 ): Array<Plugin> {
   return plugins.map((plugin) => ({
     ...plugin,
+    ...(plugin.configEnvironment != null && {
+      configEnvironment: scopedConfigEnvironment(
+        plugin.configEnvironment,
+        environment,
+      ),
+    }),
     applyToEnvironment(env): Applies {
-      const isMatch =
-        env.config.mode === "test"
-          ? environment === NATIVE
-          : environment === "web"
-            ? env.name !== NATIVE
-            : env.name === environment;
-      if (!isMatch) return false;
+      if (!isInScope(environment, env.name, env.config.mode)) return false;
       return plugin.applyToEnvironment?.(env) ?? true;
     },
   }));
@@ -167,7 +199,12 @@ function nativeSource(entry: string): Plugin {
             UNSUPPORTED.replaceAll("{declaration}", () => declaration),
             start,
           );
-        return rewriteBindings(code, file);
+        const rewritten = rewriteBindings(code, file);
+        if (rewritten == null) return null;
+        if (!file.includes("/node_modules/"))
+          for (const feature of rewritten.dropped)
+            this.warn(`${feature} has no effect on native platforms`);
+        return { code: rewritten.code, map: rewritten.map };
       }
       if (file === entryFile)
         return {
@@ -191,6 +228,16 @@ function nativeModules(): Plugin {
         !importer.includes("/node_modules/svelte/")
       )
         return SVELTE_SHIM;
+      if (id === "@sveltenative/core/renderer") return RENDERER;
+      if (
+        (id === "svelte" || id.startsWith("svelte/")) &&
+        importer?.startsWith(PACKAGE_ROOT) === true
+      )
+        return this.resolve(
+          id,
+          path.join(this.environment.config.root, "package.json"),
+          { ...options, skipSelf: true },
+        );
       if (
         importer == null ||
         !CSS_FILE.test(id) ||
@@ -302,6 +349,45 @@ async function serveDevClient(
   }
 }
 
+const UNBUNDLED = ["svelte", "@sveltejs/kit", "@sveltenative/core"];
+
+function isSvelteLibrary(json: Record<string, unknown>): boolean {
+  return (
+    json.svelte != null ||
+    JSON.stringify(json.exports ?? null).includes('"svelte"')
+  );
+}
+
+function doesDependOnSvelte(json: Record<string, unknown>): boolean {
+  const { dependencies, peerDependencies } = json as {
+    dependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+  };
+  return dependencies?.svelte != null || peerDependencies?.svelte != null;
+}
+
+async function nativeOptimizeDeps(
+  config: UserConfig,
+): Promise<{ include: Array<string>; exclude: Array<string> }> {
+  const { optimizeDeps } = await crawlFrameworkPkgs({
+    root: config.root ?? process.cwd(),
+    isBuild: false,
+    viteUserConfig: config,
+    isFrameworkPkgByJson: isSvelteLibrary,
+    isSemiFrameworkPkgByJson: doesDependOnSvelte,
+  });
+  const excluded = new Set(optimizeDeps.exclude);
+  return {
+    include: optimizeDeps.include.filter((chain) =>
+      chain
+        .split(">")
+        .slice(0, -1)
+        .every((name) => excluded.has(name.trim())),
+    ),
+    exclude: [...UNBUNDLED, ...excluded],
+  };
+}
+
 function native(entry: string, kit: KitNative | null): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
@@ -313,7 +399,7 @@ function native(entry: string, kit: KitNative | null): Plugin {
   );
   return {
     name: "sveltenative:native",
-    config(user, env) {
+    async config(userConfig, env) {
       if (env.mode === "test") {
         const conditions = NATIVE_CONDITIONS.filter(
           (condition) => condition !== "browser",
@@ -327,7 +413,9 @@ function native(entry: string, kit: KitNative | null): Plugin {
         server: {
           fs: {
             allow: [
-              searchForWorkspaceRoot(path.resolve(user.root ?? process.cwd())),
+              searchForWorkspaceRoot(
+                path.resolve(userConfig.root ?? process.cwd()),
+              ),
               PACKAGE_ROOT,
             ],
           },
@@ -346,7 +434,14 @@ function native(entry: string, kit: KitNative | null): Plugin {
           [NATIVE]: {
             consumer: kit == null ? "server" : "client",
             resolve: { conditions: NATIVE_CONDITIONS, noExternal: true },
-            optimizeDeps: { noDiscovery: true, include: [] },
+            optimizeDeps:
+              env.command === "serve"
+                ? {
+                    ...(await nativeOptimizeDeps(userConfig)),
+                    noDiscovery: false,
+                    entries: [],
+                  }
+                : { noDiscovery: true, include: [] },
             define: {
               ...kit?.define,
               "process.env.NODE_ENV": JSON.stringify(

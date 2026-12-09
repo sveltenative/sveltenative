@@ -61,7 +61,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("sends resolved requests and streams the response body", async () => {
+it("sends resolved requests with the navigator user agent and streams the response body", async () => {
   const { fetch, sent, respond, receive, complete } = transport();
   const pending = fetch("api/posts.json", {
     method: "post",
@@ -76,6 +76,7 @@ it("sends resolved requests and streams the response body", async () => {
       headers: [
         ["content-type", "text/plain;charset=UTF-8"],
         ["origin", "http://localhost:5173"],
+        ["user-agent", navigator.userAgent],
         ["x-token", "abc"],
       ],
       body: '{"page":1}',

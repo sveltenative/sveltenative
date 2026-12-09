@@ -393,9 +393,16 @@ class MutationObserver {
   }
 }
 
+const rendering = { isQueued: false };
+
 onLayout(() => {
-  refreshMedia();
-  for (const observer of resizeObservers) observer.check();
+  if (rendering.isQueued) return;
+  rendering.isQueued = true;
+  queueMicrotask(() => {
+    rendering.isQueued = false;
+    refreshMedia();
+    for (const observer of resizeObservers) observer.check();
+  });
 });
 
 function getComputedStyle(
@@ -552,10 +559,10 @@ export function installWindow(): void {
   });
   define("screen", {
     get width() {
-      return host?.viewport?.()[0] ?? 0;
+      return nativeHost()?.viewport?.()[0] ?? 0;
     },
     get height() {
-      return host?.viewport?.()[1] ?? 0;
+      return nativeHost()?.viewport?.()[1] ?? 0;
     },
   });
   define("devicePixelRatio", 1);
@@ -593,6 +600,13 @@ export function installWindow(): void {
     ["pageYOffset", "y"],
   ] as const)
     getter(name, () => scrollPosition(axis));
+  for (const [name, index] of [
+    ["innerWidth", 0],
+    ["outerWidth", 0],
+    ["innerHeight", 1],
+    ["outerHeight", 1],
+  ] as const)
+    getter(name, () => nativeHost()?.viewport?.()[index] ?? 0);
   define("addEventListener", windowTarget.addEventListener.bind(windowTarget));
   define(
     "removeEventListener",

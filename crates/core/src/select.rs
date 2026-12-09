@@ -64,7 +64,57 @@ pub enum PseudoClass {
     Enabled,
     Checked,
     Placeholder,
+    AnyLink,
+    Defined,
+    ReadWrite,
+    ReadOnly,
+    Required,
+    Optional,
+    Valid,
+    Open,
+    Never(&'static str),
 }
+
+const NEVER_PSEUDO_CLASSES: &[&str] = &[
+    "visited",
+    "target",
+    "target-within",
+    "indeterminate",
+    "default",
+    "invalid",
+    "user-valid",
+    "user-invalid",
+    "in-range",
+    "out-of-range",
+    "autofill",
+    "-webkit-autofill",
+    "fullscreen",
+    "modal",
+    "popover-open",
+    "picture-in-picture",
+    "playing",
+    "paused",
+    "local-link",
+];
+
+const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
+    "backdrop",
+    "file-selector-button",
+    "selection",
+    "first-line",
+    "first-letter",
+    "cue",
+    "grammar-error",
+    "spelling-error",
+    "target-text",
+    "search-text",
+    "details-content",
+    "scroll-marker",
+    "scroll-marker-group",
+    "view-transition",
+];
+
+const FORM_CONTROLS: &[&str] = &["input", "select", "textarea"];
 
 impl ToCss for PseudoClass {
     fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
@@ -78,6 +128,15 @@ impl ToCss for PseudoClass {
             Self::Enabled => ":enabled",
             Self::Checked => ":checked",
             Self::Placeholder => ":placeholder-shown",
+            Self::AnyLink => ":any-link",
+            Self::Defined => ":defined",
+            Self::ReadWrite => ":read-write",
+            Self::ReadOnly => ":read-only",
+            Self::Required => ":required",
+            Self::Optional => ":optional",
+            Self::Valid => ":valid",
+            Self::Open => ":open",
+            Self::Never(name) => return write!(dest, ":{name}"),
         })
     }
 }
@@ -101,6 +160,7 @@ pub enum PseudoElement {
     After,
     Placeholder,
     Marker,
+    Unrendered(&'static str),
 }
 
 impl ToCss for PseudoElement {
@@ -110,6 +170,7 @@ impl ToCss for PseudoElement {
             Self::After => "::after",
             Self::Placeholder => "::placeholder",
             Self::Marker => "::marker",
+            Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
 }
@@ -146,6 +207,18 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         false
     }
 
+    fn parse_host(&self) -> bool {
+        true
+    }
+
+    fn parse_slotted(&self) -> bool {
+        true
+    }
+
+    fn parse_part(&self) -> bool {
+        true
+    }
+
     fn parse_non_ts_pseudo_class(
         &self,
         name: &str,
@@ -160,7 +233,18 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "enabled" => PseudoClass::Enabled,
             "checked" => PseudoClass::Checked,
             "placeholder-shown" => PseudoClass::Placeholder,
-            _ => {
+            "any-link" | "link" | "-webkit-any-link" => PseudoClass::AnyLink,
+            "defined" => PseudoClass::Defined,
+            "read-write" => PseudoClass::ReadWrite,
+            "read-only" => PseudoClass::ReadOnly,
+            "required" => PseudoClass::Required,
+            "optional" => PseudoClass::Optional,
+            "valid" => PseudoClass::Valid,
+            "open" => PseudoClass::Open,
+            other => {
+                if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
+                    return Ok(PseudoClass::Never(name));
+                }
                 return Err(ParseError::custom(
                     SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
                 ));
@@ -174,7 +258,16 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "after" => PseudoElement::After,
             "placeholder" => PseudoElement::Placeholder,
             "marker" => PseudoElement::Marker,
-            _ => {
+            other => {
+                if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
+                    .iter()
+                    .find(|name| **name == other)
+                {
+                    return Ok(PseudoElement::Unrendered(name));
+                }
+                if other.starts_with("-webkit-") {
+                    return Ok(PseudoElement::Unrendered("-webkit-"));
+                }
                 return Err(ParseError::custom(
                     SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
                 ));
@@ -213,6 +306,34 @@ impl<'a> El<'a> {
             }
             current = self.tree.node(next);
         }
+    }
+
+    fn is_read_write(&self) -> bool {
+        let data = self.data();
+        let is_editable = match &*data.tag {
+            "textarea" => true,
+            "input" => !matches!(
+                data.attr("type").map(str::to_ascii_lowercase).as_deref(),
+                Some(
+                    "checkbox"
+                        | "radio"
+                        | "button"
+                        | "submit"
+                        | "reset"
+                        | "image"
+                        | "file"
+                        | "hidden"
+                        | "range"
+                        | "color"
+                )
+            ),
+            _ => {
+                return data
+                    .attr("contenteditable")
+                    .is_some_and(|value| value != "false");
+            }
+        };
+        is_editable && data.attr("readonly").is_none() && data.attr("disabled").is_none()
     }
 
     fn has_focus_within(&self) -> bool {
@@ -311,6 +432,25 @@ impl selectors::Element for El<'_> {
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
             }
+            PseudoClass::AnyLink => {
+                matches!(&*data.tag, "a" | "area") && data.attr("href").is_some()
+            }
+            PseudoClass::Defined => true,
+            PseudoClass::ReadWrite => self.is_read_write(),
+            PseudoClass::ReadOnly => !self.is_read_write(),
+            PseudoClass::Required => {
+                FORM_CONTROLS.contains(&&*data.tag) && data.attr("required").is_some()
+            }
+            PseudoClass::Optional => {
+                FORM_CONTROLS.contains(&&*data.tag) && data.attr("required").is_none()
+            }
+            PseudoClass::Valid => {
+                FORM_CONTROLS.contains(&&*data.tag) || matches!(&*data.tag, "form" | "fieldset")
+            }
+            PseudoClass::Open => {
+                matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
+            }
+            PseudoClass::Never(_) => false,
         }
     }
 
