@@ -1,0 +1,67 @@
+import type { ConfigPluginContext, Plugin } from "vite";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { sveltekitNative } from "#kit/vite";
+import { lowerUnicodeSets, scoped } from "#vite";
+
+it("runs a scoped plugin's environment config hook only for its environment", async () => {
+  const seen: Array<string> = [];
+  const plugin: Plugin = {
+    name: "probe",
+    configEnvironment(name) {
+      seen.push(name);
+      return { define: { probe: "1" } };
+    },
+  };
+  const env = { command: "serve" as const, mode: "development" };
+  const context = {} as ConfigPluginContext;
+  const [web] = scoped([plugin], "web");
+  const [native] = scoped([plugin], "native");
+  const call = async (
+    target: Plugin | undefined,
+    name: string,
+  ): Promise<unknown> => {
+    const hook = target?.configEnvironment;
+    const handler = typeof hook === "function" ? hook : hook?.handler;
+    return handler?.call(context, name, {}, env);
+  };
+  expect(await call(web, "native")).toBeNull();
+  expect(await call(web, "client")).toEqual({ define: { probe: "1" } });
+  expect(await call(native, "client")).toBeNull();
+  expect(await call(native, "native")).toEqual({ define: { probe: "1" } });
+  expect(seen).toEqual(["client", "native"]);
+});
+
+it("rewrites v-flag regular expressions into u-flag ones with the same matches", () => {
+  const source = String.raw`export const nonLatin = /[\p{L}--\p{Script=Latin}]/v; export const plain = /a/g;`;
+  const out = lowerUnicodeSets(source) ?? "";
+  expect(out).not.toMatch(/\/v;/);
+  expect(out).toContain("/a/g;");
+  const literal = /\/(.+)\/(u);/.exec(out);
+  const lowered = new RegExp(literal?.[1] ?? "", literal?.[2]);
+  for (const sample of ["ж", "λ", "a", "ş", "1"])
+    expect(lowered.test(sample)).toBe(
+      /[\p{L}--\p{Script=Latin}]/v.test(sample),
+    );
+  expect(lowerUnicodeSets("const a = /x/g;")).toBeNull();
+});
+
+it("keeps the Kit entry rewrites out of the web client environment", async () => {
+  const cwd = process.cwd();
+  process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
+  try {
+    const plugins = await sveltekitNative();
+    const entry = plugins.find(
+      (plugin) => plugin.name === "sveltenative:kit-entry",
+    );
+    const applies = (name: string): unknown =>
+      entry?.applyToEnvironment?.({
+        name,
+        config: { mode: "development" },
+      } as Parameters<NonNullable<Plugin["applyToEnvironment"]>>[0]);
+    expect(applies("client")).toBe(false);
+    expect(applies("native")).toBe(true);
+  } finally {
+    process.chdir(cwd);
+  }
+});

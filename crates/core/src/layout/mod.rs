@@ -9,9 +9,10 @@ use taffy::style::{
     Position as TaffyPosition, Style,
 };
 use taffy::{
-    BlockContext, Cache, CacheTree, DetailedGridInfo, DetailedLayoutInfo, LayoutBlockContainer,
-    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
-    LayoutPartialTree, Point, Rect, RunMode, Size, TraversePartialTree, TraverseTree,
+    BlockContext, Cache, CacheTree, CalcHandle, DetailedGridInfo, DetailedLayoutInfo,
+    LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
+    LayoutInput, LayoutOutput, LayoutPartialTree, Point, Rect, RunMode, Size, TraversePartialTree,
+    TraverseTree,
 };
 
 use crate::style::{ComputedStyle, Display, Position, WhiteSpace};
@@ -151,18 +152,36 @@ fn floor64(value: f32) -> f32 {
     (value * 64.0).floor() / 64.0
 }
 
+fn is_mixed(len: Len) -> bool {
+    len.pct != 0.0 && len.px != 0.0
+}
+
+pub(crate) fn calc_handle(len: Len) -> CalcHandle {
+    let pct = u64::from(len.pct.to_bits()) << 32;
+    let px = u64::from(snap(len.px).to_bits() & !7);
+    CalcHandle::from_bits(pct | px)
+}
+
+pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
+    let bits = handle.to_bits();
+    let pct = f32::from_bits((bits >> 32) as u32);
+    let px = f32::from_bits(bits as u32);
+    px + pct / 100.0 * basis
+}
+
 fn lpa(value: Option<Len>) -> LengthPercentageAuto {
     match value {
         None => LengthPercentageAuto::auto(),
-        Some(len) if len.pct != 0.0 && len.px == 0.0 => {
-            LengthPercentageAuto::percent(len.pct / 100.0)
-        }
+        Some(len) if is_mixed(len) => LengthPercentageAuto::calc(calc_handle(len)),
+        Some(len) if len.pct != 0.0 => LengthPercentageAuto::percent(len.pct / 100.0),
         Some(len) => LengthPercentageAuto::length(snap(len.px)),
     }
 }
 
-fn lp(len: Len) -> LengthPercentage {
-    if len.pct != 0.0 && len.px == 0.0 {
+pub(crate) fn lp(len: Len) -> LengthPercentage {
+    if is_mixed(len) {
+        LengthPercentage::calc(calc_handle(len))
+    } else if len.pct != 0.0 {
         LengthPercentage::percent(len.pct / 100.0)
     } else {
         LengthPercentage::length(snap(len.px))
@@ -172,7 +191,8 @@ fn lp(len: Len) -> LengthPercentage {
 fn dimension(value: Option<Len>) -> Dimension {
     match value {
         None => Dimension::auto(),
-        Some(len) if len.pct != 0.0 && len.px == 0.0 => Dimension::percent(len.pct / 100.0),
+        Some(len) if is_mixed(len) => Dimension::calc(calc_handle(len)),
+        Some(len) if len.pct != 0.0 => Dimension::percent(len.pct / 100.0),
         Some(len) => Dimension::length(snap(len.px)),
     }
 }
@@ -880,22 +900,20 @@ impl<'a> Layout<'a> {
                 };
             }
         }
-        let mut output = taffy::compute_leaf_layout(
-            inputs,
-            &style,
-            |_, _| 0.0,
-            |known, available| match (content, element_style) {
-                (Content::Control(sizing), Some(element_style)) => {
-                    let size = self.intrinsic_control(sizing, element_style);
-                    Size {
-                        width: known.width.unwrap_or(size.width),
-                        height: known.height.unwrap_or(size.height),
+        let mut output =
+            taffy::compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
+                match (content, element_style) {
+                    (Content::Control(sizing), Some(element_style)) => {
+                        let size = self.intrinsic_control(sizing, element_style);
+                        Size {
+                            width: known.width.unwrap_or(size.width),
+                            height: known.height.unwrap_or(size.height),
+                        }
                     }
+                    (Content::Vector(ratio), _) => vector(ratio, known, available.width),
+                    _ => replaced(natural, known),
                 }
-                (Content::Vector(ratio), _) => vector(ratio, known, available.width),
-                _ => replaced(natural, known),
-            },
-        );
+            });
         output.scrollable_overflow_rect = taffy::ScrollableOverflow::ZERO;
         self.state.boxes[b].style = style;
         output
@@ -968,7 +986,7 @@ impl<'a> Layout<'a> {
                     taffy::compute_leaf_layout(
                         inputs,
                         &tree.state.boxes[b].style,
-                        |_, _| 0.0,
+                        resolve_calc,
                         |_, _| Size::ZERO,
                     )
                 }
@@ -1295,6 +1313,10 @@ impl LayoutPartialTree for Layout<'_> {
 
     fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
         self.compute(usize::from(node), inputs, None)
+    }
+
+    fn resolve_calc_value(&self, val: CalcHandle, basis: f32) -> f32 {
+        resolve_calc(val, basis)
     }
 }
 

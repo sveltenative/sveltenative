@@ -3,11 +3,12 @@ use std::rc::Rc;
 use cssparser::{ParseError, Parser, Token};
 use taffy::style::{
     GridAutoFlow, GridPlacement, GridTemplateArea, GridTemplateAreas, GridTemplateComponent,
-    GridTemplateRepetition, LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction,
-    RepetitionCount, Style, TrackSizingFunction,
+    GridTemplateRepetition, MaxTrackSizingFunction, MinTrackSizingFunction, RepetitionCount, Style,
+    TrackSizingFunction,
 };
 use taffy::{DetailedGridTracksInfo, Line};
 
+use crate::layout::lp;
 use crate::values::{self, Len, Units};
 
 type Fail = ParseError<()>;
@@ -792,14 +793,6 @@ pub fn used_tracks(info: &DetailedGridTracksInfo) -> String {
     parts.join(" ")
 }
 
-fn length_percentage(len: Len) -> LengthPercentage {
-    if len.pct != 0.0 && len.px == 0.0 {
-        LengthPercentage::percent(len.pct / 100.0)
-    } else {
-        LengthPercentage::length(snap(len.px))
-    }
-}
-
 fn min_sizing(breadth: Breadth) -> MinTrackSizingFunction {
     match breadth {
         Breadth::Length(len) if len.pct != 0.0 && len.px == 0.0 => {
@@ -835,7 +828,7 @@ fn sizing(track: Track) -> TrackSizingFunction {
             min: min_sizing(min),
             max: max_sizing(max),
         },
-        Track::FitContent(len) => taffy::style_helpers::fit_content(length_percentage(len)),
+        Track::FitContent(len) => taffy::style_helpers::fit_content(lp(len)),
     }
 }
 

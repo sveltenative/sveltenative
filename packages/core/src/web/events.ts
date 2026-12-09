@@ -60,7 +60,7 @@ export class Event {
   readonly timeStamp = performance.now();
   isTrusted = false;
   target: object | null = null;
-  currentTarget: object | null = null;
+  listenerOwner: object | null = null;
   eventPhase = NONE;
   defaultPrevented = false;
   isStopped = false;
@@ -78,6 +78,10 @@ export class Event {
     this.bubbles = init.bubbles ?? false;
     this.cancelable = init.cancelable ?? false;
     this.composed = init.composed ?? false;
+  }
+
+  get currentTarget(): object | null {
+    return this.listenerOwner;
   }
 
   get srcElement(): object | null {
@@ -181,7 +185,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
   const list = registry.get(target)?.get(event.type);
   if (list == null || list.length === 0) return;
   const owner = target.eventOwner();
-  event.currentTarget = owner;
+  event.listenerOwner = owner;
   for (const listener of list) {
     if (!isInPhase(listener, phase)) continue;
     if (listener.once)
@@ -197,7 +201,7 @@ function invokeHandler(target: EventTarget, event: Event): void {
   const owner = target.eventOwner();
   const handler: unknown = Reflect.get(owner, `on${event.type}`);
   if (typeof handler !== "function" || event.isImmediateStopped) return;
-  event.currentTarget = owner;
+  event.listenerOwner = owner;
   call(handler as (event: Event) => void, owner, event);
 }
 
@@ -314,7 +318,7 @@ export function dispatch(target: EventTarget, event: Event): void {
   }
   if (event.bubbles) bubble(path, event);
   event.eventPhase = NONE;
-  event.currentTarget = null;
+  event.listenerOwner = null;
   event.isDispatching = false;
   event.isStopped = false;
   event.isImmediateStopped = false;

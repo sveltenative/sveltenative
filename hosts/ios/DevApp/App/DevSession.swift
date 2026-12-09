@@ -59,6 +59,7 @@ final class DevSession: NSObject, URLSessionWebSocketDelegate {
     components?.path = "/__sveltenative"
     guard let url = components?.url else { return }
     let task = session.webSocketTask(with: url)
+    task.maximumMessageSize = 256 * 1024 * 1024
     socket = task
     task.resume()
     listen(task)

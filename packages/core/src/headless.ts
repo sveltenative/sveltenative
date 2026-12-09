@@ -287,6 +287,8 @@ export class Headless {
   }
 
   click(element: SNElement): void {
+    activate(element, "pointerdown");
+    activate(element, "pointerup");
     activate(element, "click");
     this.settle();
   }

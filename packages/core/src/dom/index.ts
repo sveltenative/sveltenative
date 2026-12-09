@@ -56,4 +56,22 @@ native.failed = (id) => {
   settle();
 };
 installWindow();
+
+type RejectionTracker = {
+  allRejections: boolean;
+  onUnhandled: (id: number, error: unknown) => void;
+  onHandled: (id: number) => void;
+};
+const hermes = Reflect.get(globalThis, "HermesInternal") as
+  | { enablePromiseRejectionTracker?: (tracker: RejectionTracker) => void }
+  | undefined;
+hermes?.enablePromiseRejectionTracker?.({
+  allRejections: true,
+  onUnhandled: (_, error) => {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  },
+  onHandled: () => {},
+});
 Object.assign(globalThis, { IntersectionObserver });
