@@ -29,10 +29,39 @@ export type Host = Backend & {
   key?: (id: number, key: string) => boolean;
   focused?: (id: number) => void;
   scrolled?: (id: number, x: number, y: number) => void;
+  loaded?: (id: number, width: number, height: number) => void;
+  failed?: (id: number) => void;
+  baseURL?: string;
+  viewport?: () => Array<number>;
+  resized?: () => void;
+  rect?: (id: number) => Array<number> | null;
+  request?: (
+    id: number,
+    method: string,
+    url: string,
+    headers: Array<[string, string]>,
+    body: ArrayBuffer | null,
+  ) => void;
+  cancelRequest?: (id: number) => void;
+  responded?: (
+    id: number,
+    status: number,
+    statusText: string,
+    url: string,
+    headers: Array<[string, string]>,
+  ) => void;
+  received?: (id: number, chunk: ArrayBuffer) => void;
+  completed?: (id: number, error: string | null) => void;
   layout?: () => Array<number>;
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
   screenshot?: () => string;
+  sweep?: (
+    target: number,
+    dy: number,
+    duration: number,
+    done: (result: Record<string, number>) => void,
+  ) => void;
   tap?: (x: number, y: number) => void;
   setEnv?: (env: HostEnv) => void;
   send?: (text: string) => void;

@@ -81,7 +81,6 @@ async function verifyDevice(
   out: string,
 ): Promise<Array<string>> {
   const problems: Array<string> = [];
-  const started = Date.now();
   const canResize = ["web", "headless"].includes(device.platform);
   for (const check of CHECKS) {
     if (!canResize && check.resizes === true) continue;
@@ -111,7 +110,7 @@ async function verifyDevice(
     device.name,
   )) as Array<Log>;
   for (const log of logs) {
-    if (log.level === "error" && log.time >= started)
+    if (log.level === "error")
       problems.push(
         `${device.name}: logged an error: ${log.text.split("\n", 1)[0] ?? ""}`,
       );

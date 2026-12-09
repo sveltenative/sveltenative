@@ -15,6 +15,7 @@ export const OPS = [
   "logs",
   "clock",
   "perf",
+  "frames",
   "prefer",
 ] as const;
 

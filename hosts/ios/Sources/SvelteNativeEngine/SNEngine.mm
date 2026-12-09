@@ -2,6 +2,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
+#import <mach/mach.h>
 #import <os/log.h>
 
 #include <SvelteNativeCore/sveltenative.h>
@@ -55,6 +56,38 @@ jsi::String jsString(jsi::Runtime &rt, NSString *text) {
   return jsi::String::createFromUtf8(rt, reinterpret_cast<const uint8_t *>(utf8), strlen(utf8));
 }
 
+jsi::ArrayBuffer arrayBuffer(jsi::Runtime &rt, const void *bytes, size_t length) {
+  jsi::Object object =
+      rt.global().getPropertyAsFunction(rt, "ArrayBuffer").callAsConstructor(rt, static_cast<double>(length)).asObject(rt);
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  if (length > 0) memcpy(buffer.data(rt), bytes, length);
+  return buffer;
+}
+
+jsi::Array pairs(jsi::Runtime &rt, NSArray<NSArray<NSString *> *> *items) {
+  jsi::Array out(rt, items.count);
+  for (NSUInteger i = 0; i < items.count; i++) {
+    jsi::Array pair(rt, 2);
+    pair.setValueAtIndex(rt, 0, jsString(rt, items[i][0]));
+    pair.setValueAtIndex(rt, 1, jsString(rt, items[i][1]));
+    out.setValueAtIndex(rt, i, pair);
+  }
+  return out;
+}
+
+jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *values) {
+  jsi::Object out(rt);
+  for (NSString *key in values) out.setProperty(rt, key.UTF8String, values[key].doubleValue);
+  return out;
+}
+
+double footprint() {
+  task_vm_info_data_t info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+  return static_cast<double>(info.phys_footprint);
+}
+
 template <typename... Args>
 jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
   jsi::Value found = rt.global().getPropertyAsObject(rt, "__sveltenative").getProperty(rt, name);
@@ -92,6 +125,9 @@ jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
   int _depth;
+  bool _batching;
+  bool _appliedInBatch;
+  double _viewport[2];
 }
 
 template <typename Body>
@@ -135,36 +171,45 @@ static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsVal
 
   if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size()))
     report(OS_LOG_TYPE_ERROR, "sn_core_apply rejected the op buffer");
-  [engine->_delegate engineDidApply];
+  if (engine->_batching) engine->_appliedInBatch = true;
+  else [engine->_delegate engineDidApply];
 }
 
 static jsi::Value layout(SNEngine *engine, jsi::Runtime &rt) {
-  size_t count = 0;
-  const SnNode *nodes = sn_core_render(engine->_core, &count);
-  auto offset = [engine](uint32_t id) {
-    auto found = engine->_scroll.find(id);
-    return found == engine->_scroll.end() ? std::pair<float, float>{0, 0} : found->second;
-  };
-  std::unordered_map<uint32_t, std::pair<float, float>> origins;
-  jsi::Array out(rt, count * 5);
+  NSData *data = [engine->_delegate engineLayout];
+  auto values = static_cast<const double *>(data.bytes);
+  size_t count = data.length / sizeof(double);
+  jsi::Array out(rt, count);
+  for (size_t i = 0; i < count; i++) out.setValueAtIndex(rt, i, values[i]);
+  return out;
+}
+
+static jsi::Value rect(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id) {
+  float values[4];
+  if (!sn_core_rect(engine->_core, static_cast<uint32_t>(id.asNumber()), values)) return jsi::Value::null();
+  jsi::Array out(rt, 4);
+  for (size_t i = 0; i < 4; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+  return out;
+}
+
+static NSArray<NSArray<NSString *> *> *headerList(jsi::Runtime &rt, const jsi::Value &value) {
+  NSMutableArray<NSArray<NSString *> *> *out = [NSMutableArray array];
+  if (!value.isObject()) return out;
+  jsi::Array items = value.getObject(rt).asArray(rt);
+  size_t count = items.size(rt);
   for (size_t i = 0; i < count; i++) {
-    const SnNode &node = nodes[i];
-    auto parent = origins.find(node.parent);
-    std::pair<float, float> base;
-    if (parent == origins.end()) {
-      auto viewport = offset(0);
-      base = {-viewport.first, -viewport.second};
-    } else {
-      auto shift = node.parent == 0 ? std::pair<float, float>{0, 0} : offset(node.parent);
-      base = {parent->second.first - shift.first, parent->second.second - shift.second};
-    }
-    float x = node.x + base.first;
-    float y = node.y + base.second;
-    origins[node.id] = {x, y};
-    const double values[] = {static_cast<double>(node.id), x, y, node.width, node.height};
-    for (size_t j = 0; j < 5; j++) out.setValueAtIndex(rt, i * 5 + j, values[j]);
+    jsi::Array pair = items.getValueAtIndex(rt, i).asObject(rt).asArray(rt);
+    [out addObject:@[ string(rt, pair.getValueAtIndex(rt, 0)), string(rt, pair.getValueAtIndex(rt, 1)) ]];
   }
   return out;
+}
+
+static NSData *_Nullable bodyData(jsi::Runtime &rt, const jsi::Value &value) {
+  if (!value.isObject()) return nil;
+  jsi::Object object = value.getObject(rt);
+  if (!object.isArrayBuffer(rt)) return nil;
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  return [NSData dataWithBytes:buffer.data(rt) length:buffer.size(rt)];
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -204,12 +249,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return out;
 }
 
-- (instancetype)initWithCore:(SnCore *)core name:(NSString *)name delegate:(id<SNEngineDelegate>)delegate {
+- (instancetype)initWithCore:(SnCore *)core
+                        name:(NSString *)name
+                     baseURL:(NSString *)baseURL
+                    delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
     _delegate = delegate;
     _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build());
-    [self installGlobals:name];
+    [self installGlobals:name baseURL:baseURL];
   }
   return self;
 }
@@ -221,7 +269,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _runtime.reset();
 }
 
-- (void)installGlobals:(NSString *)name {
+- (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL {
   jsi::Runtime &rt = *_runtime;
   jsi::Object global = rt.global();
   __weak SNEngine *weak = self;
@@ -241,6 +289,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Object host(rt);
   host.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "ios"));
   host.setProperty(rt, "name", jsString(rt, name));
+  host.setProperty(rt, "baseURL", jsString(rt, baseURL));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);
     return jsi::Value::undefined();
@@ -248,7 +297,48 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "layout", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return layout(engine, rt);
   });
-  method(host, "computed", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+  method(host, "rect", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return rect(engine, rt, args[0]);
+  });
+  method(host, "viewport", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, engine->_viewport[0]);
+    out.setValueAtIndex(rt, 1, engine->_viewport[1]);
+    return out;
+  });
+  method(host, "request", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    [engine->_delegate engineRequest:target(rt, args[0])
+                              method:string(rt, args[1])
+                                 url:string(rt, args[2])
+                             headers:headerList(rt, args[3])
+                                body:count >= 5 ? bodyData(rt, args[4]) : nil];
+    return jsi::Value::undefined();
+  });
+  method(host, "cancelRequest", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelRequest:target(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
+    values[@"memoryBytes"] = @(footprint());
+    return jsi::Value(object(rt, values));
+  });
+  method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    auto done = std::make_shared<jsi::Function>(args[3].asObject(rt).asFunction(rt));
+    __weak SNEngine *weak = engine;
+    [engine->_delegate engineSweep:target(rt, args[0])
+                                dy:args[1].asNumber()
+                          duration:args[2].asNumber()
+                        completion:^(NSDictionary<NSString *, NSNumber *> *result) {
+                          SNEngine *strong = weak;
+                          if (strong == nil) return;
+                          NSMutableDictionary<NSString *, NSNumber *> *values = [result mutableCopy];
+                          values[@"memoryBytes"] = @(footprint());
+                          enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
+                        }];
+    return jsi::Value::undefined();
+  });
+  method(host, "computed", 2,[](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return computed(engine, rt, args[0], args[1]);
   });
   method(host, "query", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -482,6 +572,55 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)receive:(NSString *)text {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+}
+
+- (void)setViewportWidth:(double)width height:(double)height {
+  _viewport[0] = width;
+  _viewport[1] = height;
+}
+
+- (void)resized {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+}
+
+- (void)images:(NSArray<NSNumber *> *)results {
+  _batching = true;
+  _appliedInBatch = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    for (NSUInteger i = 0; i + 2 < results.count; i += 3) {
+      double id = results[i].doubleValue;
+      double width = results[i + 1].doubleValue;
+      double height = results[i + 2].doubleValue;
+      if (width < 0) callHost(rt, "failed", id);
+      else callHost(rt, "loaded", id, width, height);
+    }
+  });
+  _batching = false;
+  if (_appliedInBatch) [_delegate engineDidApply];
+}
+
+- (void)responded:(uint32_t)request
+           status:(NSInteger)status
+       statusText:(NSString *)statusText
+              url:(NSString *)url
+          headers:(NSArray<NSArray<NSString *> *> *)headers {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "responded", static_cast<double>(request), static_cast<double>(status), jsString(rt, statusText),
+             jsString(rt, url), pairs(rt, headers));
+  });
+}
+
+- (void)received:(uint32_t)request data:(NSData *)data {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "received", static_cast<double>(request), arrayBuffer(rt, data.bytes, data.length));
+  });
+}
+
+- (void)completed:(uint32_t)request error:(NSString *)error {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "completed", static_cast<double>(request),
+             error == nil ? jsi::Value::null() : jsi::Value(jsString(rt, error)));
+  });
 }
 
 @end

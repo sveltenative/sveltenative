@@ -51,6 +51,7 @@ typedef struct {
 typedef struct {
   uint32_t id;
   uint32_t parent;
+  uint32_t index;
   SnStr tag;
   bool disabled;
   float x;
@@ -84,7 +85,16 @@ typedef struct {
   uint8_t scroll;
   float content_width;
   float content_height;
+  SnStr image;
+  float image_rect[4];
 } SnNode;
+
+typedef struct {
+  const SnNode *nodes;
+  size_t count;
+  const uint32_t *removed;
+  size_t removed_count;
+} SnChanges;
 
 typedef struct {
   const uint32_t *ptr;
@@ -108,7 +118,9 @@ bool sn_core_apply(SnCore *core,
 
 void sn_core_set_env(SnCore *core, SnEnv env);
 
-const SnNode *sn_core_render(SnCore *core, size_t *count);
+SnChanges sn_core_changes(SnCore *core);
+
+bool sn_core_rect(SnCore *core, uint32_t id, float *rect);
 
 uint32_t sn_core_hit_test(SnCore *core, float x, float y);
 

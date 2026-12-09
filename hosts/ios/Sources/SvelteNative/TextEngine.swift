@@ -53,7 +53,7 @@ final class TextEngine {
       NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
     ]
     if style.letterSpacing != 0 { attributes[.kern] = style.letterSpacing }
-    let string = NSAttributedString(string: text, attributes: attributes)
+    let string = NSAttributedString(string: textPresentation(text), attributes: attributes)
     let characters = string.string as NSString
     let typesetter = CTTypesetterCreateWithAttributedString(string)
     let limit = Double(style.wraps ? maxWidth.map { $0 + 0.01 } ?? 1e7 : 1e7)
@@ -76,6 +76,24 @@ final class TextEngine {
     }
     return TextLayout(
       lines: lines, lineHeight: lineHeight, baseline: baseline, width: (widest * 64).rounded(.up) / 64, font: font)
+  }
+
+  private func textPresentation(_ text: String) -> String {
+    guard text.unicodeScalars.contains(where: { $0.properties.isEmoji && !$0.properties.isEmojiPresentation && !$0.isASCII })
+    else { return text }
+    var scalars = String.UnicodeScalarView()
+    let source = Array(text.unicodeScalars)
+    for (index, scalar) in source.enumerated() {
+      scalars.append(scalar)
+      let next = index + 1 < source.count ? source[index + 1].value : 0
+      let previous = index > 0 ? source[index - 1].value : 0
+      if scalar.properties.isEmoji, previous != 0x200D, !scalar.properties.isEmojiPresentation, !scalar.isASCII,
+        next != 0xFE0E, next != 0xFE0F, next != 0x20E3, !(0x1F3FB...0x1F3FF).contains(next), next != 0x200D
+      {
+        scalars.append("\u{FE0E}")
+      }
+    }
+    return String(scalars)
   }
 
   private func extendToWordEnd(_ characters: NSString, start: Int, count: Int) -> Int {

@@ -674,3 +674,37 @@ pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
         Color::parse(input).map(convert).map_err(|_| fail())
     })
 }
+
+pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
+    let percent = |pct: f32| Len { px: 0.0, pct };
+    let component = |word: &str| -> Option<(Len, Option<bool>)> {
+        match word {
+            "left" => Some((percent(0.0), Some(true))),
+            "right" => Some((percent(100.0), Some(true))),
+            "top" => Some((percent(0.0), Some(false))),
+            "bottom" => Some((percent(100.0), Some(false))),
+            "center" => Some((percent(50.0), None)),
+            _ => length(word, units).map(|len| (len, None)),
+        }
+    };
+    match split_top_level(value, ' ').as_slice() {
+        [only] => {
+            let (len, horizontal) = component(only)?;
+            Some(if horizontal == Some(false) {
+                [percent(50.0), len]
+            } else {
+                [len, percent(50.0)]
+            })
+        }
+        [first, second] => {
+            let (a, a_axis) = component(first)?;
+            let (b, b_axis) = component(second)?;
+            match (a_axis, b_axis) {
+                (Some(false), Some(false)) | (Some(true), Some(true)) => None,
+                (Some(false), _) | (_, Some(true)) => Some([b, a]),
+                _ => Some([a, b]),
+            }
+        }
+        _ => None,
+    }
+}

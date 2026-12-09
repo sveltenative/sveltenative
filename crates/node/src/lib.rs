@@ -86,6 +86,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn attribute(&self, id: u32, name: String) -> Option<String> {
+        self.inner.attribute(id, &name).map(str::to_owned)
+    }
+
+    #[napi]
     pub fn layout(&mut self) -> Vec<f64> {
         let ids: Vec<u32> = self
             .inner
@@ -118,13 +123,19 @@ impl Core {
             .clone();
         let axes = self.inner.scroll_axes(&node);
         let (x, y) = self.inner.scroll_offset(id);
+        let env = self.inner.env();
+        let (width, height) = if id == sveltenative_core::tree::HTML {
+            (env.width, env.height)
+        } else {
+            (node.frame.width, node.frame.height)
+        };
         Some(
             [
                 f32::from(axes),
                 node.content[0],
                 node.content[1],
-                node.frame.width,
-                node.frame.height,
+                width,
+                height,
                 x,
                 y,
             ]

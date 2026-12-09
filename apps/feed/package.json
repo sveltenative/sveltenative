@@ -1,0 +1,19 @@
+{
+  "name": "feed",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "sveltenative dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "svelte": "^5.60.2"
+  },
+  "devDependencies": {
+    "@sveltenative/cli": "workspace:*"
+  },
+  "imports": {
+    "#api": "./api.ts"
+  }
+}

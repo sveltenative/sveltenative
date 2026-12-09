@@ -17,8 +17,11 @@
     "svelte": "^5.60.0"
   },
   "dependencies": {
+    "@ungap/structured-clone": "1.4.0",
+    "core-js": "3.51.0",
     "magic-string": "^0.30.21",
     "vite": "^8.4.1",
+    "whatwg-url-minimum": "0.2.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {

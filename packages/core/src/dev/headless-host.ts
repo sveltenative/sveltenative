@@ -3,13 +3,16 @@ import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { Host, HostEnv, HostStorage } from "#host";
+import { imageSize } from "#image-size";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
+  rect: (id: number) => Array<number> | null;
   setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
   computed: (id: number, property: string) => string | null;
   query: (scope: number, selector: string) => Array<number> | null;
+  attribute: (id: number, name: string) => string | null;
   layout: () => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   press: (id: number | null) => void;
@@ -61,6 +64,10 @@ function hermesGlobals(): Record<string, unknown> {
     setTimeout,
     clearTimeout,
     queueMicrotask,
+    atob,
+    btoa,
+    TextEncoder,
+    TextDecoder,
     performance: { now: () => performance.now() },
   };
 }
@@ -106,10 +113,77 @@ export class HeadlessHost {
         { once: true },
       );
     });
+    const requests = new Map<number, AbortController>();
+    const images = new Map<number, string>();
+    const sizeOf = async (src: string): Promise<[number, number] | null> => {
+      try {
+        const response = await fetch(new URL(src, this.url));
+        return response.ok
+          ? imageSize(new Uint8Array(await response.arrayBuffer()))
+          : null;
+      } catch {
+        return null;
+      }
+    };
+    const loadImages = (target: Host): void => {
+      const ids = core.query(0, "img[src]") ?? [];
+      for (const id of ids) {
+        const src = core.attribute(id, "src") ?? "";
+        if (images.get(id) === src) continue;
+        images.set(id, src);
+        void (async () => {
+          const size = await sizeOf(src);
+          if (images.get(id) !== src) return;
+          if (size == null) target.failed?.(id);
+          else target.loaded?.(id, size[0], size[1]);
+        })();
+      }
+    };
     const host: Host = {
       platform: "headless",
       name: this.name,
-      apply: (words, strings) => core.apply(words, strings),
+      baseURL: new URL("/", this.url).href,
+      viewport: () => [this.env.width, this.env.height],
+      apply: (words, strings) => {
+        core.apply(words, strings);
+        loadImages(host);
+      },
+      request: (id, method, url, headers, body) => {
+        const controller = new AbortController();
+        requests.set(id, controller);
+        void (async () => {
+          try {
+            const response = await fetch(url, {
+              method,
+              headers,
+              body,
+              signal: controller.signal,
+            });
+            host.responded?.(
+              id,
+              response.status,
+              response.statusText,
+              response.url,
+              [...response.headers.entries()],
+            );
+            const bytes = await response.arrayBuffer();
+            if (bytes.byteLength > 0) host.received?.(id, bytes);
+            host.completed?.(id, null);
+          } catch (error) {
+            if (!controller.signal.aborted)
+              host.completed?.(
+                id,
+                error instanceof Error ? error.message : String(error),
+              );
+          } finally {
+            requests.delete(id);
+          }
+        })();
+      },
+      cancelRequest: (id) => {
+        requests.get(id)?.abort();
+      },
+      rect: (id) => core.rect(id),
       layout: () => core.layout(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
@@ -137,8 +211,11 @@ export class HeadlessHost {
         host.scrolled?.(id, left, top);
       },
       setEnv: (env) => {
+        const { width, height } = this.env;
         this.env = { ...this.env, ...env };
         core.setViewport(this.env);
+        if (this.env.width !== width || this.env.height !== height)
+          host.resized?.();
       },
       send: (text) => socket.send(text),
       reload: () => {

@@ -7,11 +7,14 @@ import renderer, {
   connect,
   elementById,
   flush,
+  hostFailed,
   hostFocused,
   hostInput,
+  hostLoaded,
   hostScrolled,
   shouldInsertKey,
 } from "./renderer.ts";
+import { IntersectionObserver } from "./web/intersection.ts";
 
 function settle(): void {
   flushSync();
@@ -20,6 +23,7 @@ function settle(): void {
 
 export function start(component: Component): void {
   const native = host();
+  Object.assign(globalThis, { IntersectionObserver });
   connect(native);
   native.dispatch = (id, type) => {
     const target = elementById(id);
@@ -44,6 +48,14 @@ export function start(component: Component): void {
   };
   native.scrolled = (id, x, y) => {
     hostScrolled(id, x, y);
+    settle();
+  };
+  native.loaded = (id, width, height) => {
+    hostLoaded(id, width, height);
+    settle();
+  };
+  native.failed = (id) => {
+    hostFailed(id);
     settle();
   };
   mount(component, { target: body, renderer });

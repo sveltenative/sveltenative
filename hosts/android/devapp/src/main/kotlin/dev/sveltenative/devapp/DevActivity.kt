@@ -5,13 +5,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import dev.sveltenative.Clients
 import dev.sveltenative.SvelteNativeView
 import java.io.IOException
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -19,7 +19,7 @@ import okhttp3.WebSocketListener
 
 class DevActivity : Activity() {
   private val main = Handler(Looper.getMainLooper())
-  private val http = OkHttpClient()
+  private val http by lazy { Clients.http(this) }
   private lateinit var server: HttpUrl
   private var view: SvelteNativeView? = null
   private var socket: WebSocket? = null
@@ -60,7 +60,8 @@ class DevActivity : Activity() {
 
   private fun start(current: Int, source: String) {
     val previous = view
-    val next = SvelteNativeView(this, "${server.scheme}://${server.host}:${server.port}")
+    val origin = "${server.scheme}://${server.host}:${server.port}"
+    val next = SvelteNativeView(this, origin, "$origin/")
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
     previous?.destroy()

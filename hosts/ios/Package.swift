@@ -8,6 +8,9 @@ let package = Package(
   products: [
     .library(name: "SvelteNative", targets: ["SvelteNative"])
   ],
+  dependencies: [
+    .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
+  ],
   targets: [
     .binaryTarget(name: "SvelteNativeCore", path: "Frameworks/SvelteNativeCore.xcframework"),
     .binaryTarget(name: "hermesvm", path: "Frameworks/hermesvm.xcframework"),
@@ -19,7 +22,7 @@ let package = Package(
     ),
     .target(
       name: "SvelteNative",
-      dependencies: ["SvelteNativeEngine", "SvelteNativeCore"],
+      dependencies: ["SvelteNativeEngine", "SvelteNativeCore", .product(name: "Nuke", package: "Nuke")],
       linkerSettings: [.linkedLibrary("sqlite3")]
     ),
   ],

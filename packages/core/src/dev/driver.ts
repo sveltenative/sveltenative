@@ -254,6 +254,17 @@ function perf(): unknown {
   };
 }
 
+async function frames(args: Array<string>): Promise<unknown> {
+  const { sweep } = host();
+  if (sweep == null) throw new Error("this host cannot measure frames");
+  const [selector = "html", dy = "4000", milliseconds = "2000"] = args;
+  const element =
+    selector === "html" || selector === "body" ? html : find(selector);
+  return new Promise((resolve) => {
+    sweep(element.id, Number(dy), Number(milliseconds), resolve);
+  });
+}
+
 function type(args: Array<string>): unknown {
   const native = host();
   const [selector = "", ...words] = args;
@@ -332,6 +343,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "perf": {
       return perf();
+    }
+    case "frames": {
+      return frames(args);
     }
     case "prefer": {
       if (native.setEnv == null)

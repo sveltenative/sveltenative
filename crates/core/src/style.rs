@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use cssparser::ToCss;
 use cssparser::{ParseError, Parser, Token};
 use selectors::context::{
     MatchingContext, MatchingForInvalidation, MatchingMode, NeedsSelectorFlags, QuirksMode,
@@ -143,7 +144,7 @@ pub enum TextTransform {
     Capitalize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub display: Display,
     pub position: Position,
@@ -177,6 +178,8 @@ pub struct ComputedStyle {
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     pub aspect_ratio: Option<f32>,
+    pub object_fit: ObjectFit,
+    pub object_position: [Len; 2],
     pub z_index: Option<i32>,
     pub opacity: f32,
     pub background_color: ColorValue,
@@ -202,6 +205,25 @@ pub struct ComputedStyle {
     pub text_decoration_color: ColorValue,
     pub decoration: Decoration,
     pub vars: Rc<HashMap<String, String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectFit {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown,
+}
+
+impl ObjectFit {
+    pub const KEYWORDS: [(&str, Self); 5] = [
+        ("fill", Self::Fill),
+        ("contain", Self::Contain),
+        ("cover", Self::Cover),
+        ("none", Self::None),
+        ("scale-down", Self::ScaleDown),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -253,6 +275,8 @@ impl ComputedStyle {
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             aspect_ratio: None,
+            object_fit: ObjectFit::Fill,
+            object_position: [Len { px: 0.0, pct: 50.0 }; 2],
             z_index: None,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -818,6 +842,8 @@ impl ComputedStyle {
             "overflow-x" => self.overflow_x = from.overflow_x,
             "overflow-y" => self.overflow_y = from.overflow_y,
             "aspect-ratio" => self.aspect_ratio = from.aspect_ratio,
+            "object-fit" => self.object_fit = from.object_fit,
+            "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
@@ -1161,6 +1187,14 @@ impl ComputedStyle {
                 };
                 parsed.map(|v| self.line_height = v).is_some()
             }
+            "object-fit" => ObjectFit::KEYWORDS
+                .iter()
+                .find(|(keyword, _)| *keyword == value)
+                .map(|(_, fit)| self.object_fit = *fit)
+                .is_some(),
+            "object-position" => values::position(value, units)
+                .map(|position| self.object_position = position)
+                .is_some(),
             "text-align" => {
                 self.text_align = match value {
                     "start" => TextAlign::Start,
@@ -1312,6 +1346,15 @@ impl ComputedStyle {
             }
             .to_owned(),
             "visibility" => if self.visible { "visible" } else { "hidden" }.to_owned(),
+            "object-fit" => ObjectFit::KEYWORDS
+                .iter()
+                .find(|(_, fit)| *fit == self.object_fit)
+                .map(|(keyword, _)| (*keyword).to_owned())?,
+            "object-position" => format!(
+                "{} {}",
+                len(self.object_position[0]),
+                len(self.object_position[1])
+            ),
             "appearance" => if self.appearance { "auto" } else { "none" }.to_owned(),
             "accent-color" => self
                 .accent_color
@@ -1387,10 +1430,16 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     }
     let value = substitute_env(value, &env);
     let longhands = expand(name, &value);
+    let is_keyword = |v: &str| {
+        matches!(
+            v,
+            "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+        )
+    };
     !longhands.is_empty()
         && longhands
             .iter()
-            .all(|(longhand, v)| scratch.set(longhand, v, &initial, &units))
+            .all(|(longhand, v)| is_keyword(v) || scratch.set(longhand, v, &initial, &units))
 }
 
 fn substitute(value: &str, vars: &HashMap<String, String>, depth: u32) -> Option<String> {
@@ -1694,7 +1743,27 @@ impl Layers {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    #[default]
+    None,
+    Adjacent,
+    All,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Dependencies {
+    pub siblings: Reach,
+    pub following: Reach,
+    pub preceding: Reach,
+    pub sibling_descendants: bool,
+    pub relative: bool,
+    pub ancestor_states: bool,
+    pub focus_within: bool,
+}
+
 pub struct Styler {
+    dependencies: Dependencies,
     entries: Vec<Entry>,
     layers: Layers,
     registered: HashMap<String, Registration>,
@@ -1730,6 +1799,36 @@ fn compare(a: &Matched, b: &Matched) -> Ordering {
 }
 
 static INLINE_RANK: [u32; 1] = [u32::MAX];
+static HINT_RANK: [u32; 0] = [];
+
+const DIMENSION_HINTS: &[&str] = &["img", "video", "canvas", "iframe", "embed", "object"];
+
+fn dimension_value(value: &str) -> Option<String> {
+    let value = value.trim_start();
+    let digits = value
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(value.len());
+    let number: f32 = value[..digits].trim_end_matches('.').parse().ok()?;
+    if value[digits..].starts_with('%') {
+        Some(format!("{number}%"))
+    } else {
+        Some(format!("{number}px"))
+    }
+}
+
+fn hints_of(element: &crate::tree::Element) -> Vec<Declaration> {
+    if !DIMENSION_HINTS.contains(&element.tag.as_str()) {
+        return Vec::new();
+    }
+    let css: String = ["width", "height"]
+        .iter()
+        .filter_map(|name| {
+            let value = dimension_value(element.attr(name)?)?;
+            Some(format!("{name}: {value};"))
+        })
+        .collect();
+    css::parse_style_attribute(&css)
+}
 
 impl Default for Styler {
     fn default() -> Self {
@@ -1740,12 +1839,14 @@ impl Default for Styler {
 impl Styler {
     pub fn new() -> Self {
         let mut styler = Self {
+            dependencies: Dependencies::default(),
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::new(),
             active: Vec::new(),
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
+        styler.measure_dependencies();
         styler
     }
 
@@ -1771,13 +1872,92 @@ impl Styler {
     }
 
     pub fn add_sheet(&mut self, id: u32, css: &str) {
-        self.remove_sheet(id);
+        self.entries
+            .retain(|entry| entry.id != id || entry.origin == Origin::Agent);
         self.insert(id, css, Origin::Author);
+        self.measure_dependencies();
     }
 
     pub fn remove_sheet(&mut self, id: u32) {
         self.entries
             .retain(|entry| entry.id != id || entry.origin == Origin::Agent);
+        self.measure_dependencies();
+    }
+
+    fn measure_dependencies(&mut self) {
+        self.dependencies = Dependencies::default();
+        for entry in &self.entries {
+            for rule in &entry.sheet.rules {
+                for selector in &rule.selectors {
+                    let text = selector.to_css_string();
+                    let found = |markers: &[&str]| -> Option<bool> {
+                        let mut descendants = None;
+                        for marker in markers {
+                            for (at, _) in text.match_indices(marker) {
+                                let rest = text[at + marker.len()..].trim_start();
+                                let is_nested = rest.contains([' ', '>']);
+                                descendants = Some(descendants.unwrap_or(false) || is_nested);
+                            }
+                        }
+                        descendants
+                    };
+                    let dependencies = &mut self.dependencies;
+                    let mut reach = |field: fn(&mut Dependencies) -> &mut Reach,
+                                     markers: &[&str],
+                                     extent: Reach| {
+                        if let Some(nested) = found(markers) {
+                            let slot = field(dependencies);
+                            *slot = (*slot).max(extent);
+                            dependencies.sibling_descendants |= nested;
+                        }
+                    };
+                    reach(|d| &mut d.siblings, &[" + "], Reach::Adjacent);
+                    reach(|d| &mut d.siblings, &[" ~ "], Reach::All);
+                    reach(
+                        |d| &mut d.following,
+                        &[
+                            ":first-child",
+                            ":first-of-type",
+                            ":only-child",
+                            ":only-of-type",
+                        ],
+                        Reach::Adjacent,
+                    );
+                    reach(
+                        |d| &mut d.following,
+                        &[":nth-child(", ":nth-of-type("],
+                        Reach::All,
+                    );
+                    reach(
+                        |d| &mut d.preceding,
+                        &[
+                            ":last-child",
+                            ":last-of-type",
+                            ":only-child",
+                            ":only-of-type",
+                        ],
+                        Reach::Adjacent,
+                    );
+                    reach(
+                        |d| &mut d.preceding,
+                        &[":nth-last-child(", ":nth-last-of-type("],
+                        Reach::All,
+                    );
+                    self.dependencies.relative |= text.contains(":has(");
+                    self.dependencies.focus_within |= text.contains(":focus-within");
+                    self.dependencies.ancestor_states |=
+                        [":active", ":focus-within", ":hover"].iter().any(|state| {
+                            text.match_indices(state).any(|(at, _)| {
+                                text[at + state.len()..].contains([' ', '>', '+', '~'])
+                            })
+                        });
+                }
+            }
+        }
+    }
+
+    pub fn dependencies(&self) -> Dependencies {
+        self.dependencies
     }
 
     pub fn prepare(&mut self, env: &Env) {
@@ -1835,6 +2015,16 @@ impl Styler {
                     });
                 }
             }
+        }
+        let hints = tree.element(id).map(hints_of).unwrap_or_default();
+        for (d, declaration) in hints.iter().enumerate() {
+            matched.push(Matched {
+                declaration,
+                origin: Origin::Author,
+                rank: &HINT_RANK,
+                specificity: 0,
+                order: (0, 0, d),
+            });
         }
         let inline = tree
             .element(id)

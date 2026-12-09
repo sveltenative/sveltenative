@@ -222,3 +222,136 @@ fn query_matches_selectors_in_tree_order() {
     assert_eq!(core.query(list, "ul li"), Some(vec![first, second]));
     assert_eq!(core.query(BODY, "li["), None);
 }
+
+#[test]
+fn incremental_updates_match_a_full_update() {
+    let sheets = [
+        ".c + .c { border-top: 1px solid } li:first-child { height: 11px } li:last-child { height: 14px }",
+        ".a ~ .d { width: 50px } li:nth-child(2n) { height: 12px } div:nth-last-child(3n) { padding-top: 2px }",
+        ".b + .d .c { margin-right: 6px } li:first-child .c { width: 9px }",
+    ];
+    for seed in [0x2545_f491, 0x9e37_79b9, 0x85eb_ca6b] {
+        for sheet in sheets {
+            incremental_round_trip(seed, sheet);
+        }
+    }
+}
+
+fn incremental_round_trip(seed: u32, extra: &str) {
+    let css = "
+        :root { --gap: 4px; font-size: 16px }
+        .a { color: red; padding: var(--gap) }
+        .b { font-size: 2em; --gap: 9px }
+        .a .c { margin-left: 3px }
+        .b > .c { margin-top: 1em }
+        p:empty { height: 13px }
+        .x:active .c { opacity: 0.5 }
+        .x:focus-within { padding-left: 7px }
+        input:focus { outline: none; width: 20px }
+        .wide { font-size: 3rem }
+        .e .c { margin-bottom: 2px }
+        .hide { display: none }
+        .inl { display: inline }
+        .flex { display: flex; gap: 3px }
+        .abs { position: absolute; top: 5px }
+    ";
+    let classes = [
+        "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
+        "inl c", "",
+    ];
+    let tags = ["div", "li", "p", "span", "input"];
+    let mut seed = seed;
+    let mut random = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    let mut setup = Builder::new();
+    setup.sheet(&format!("{css}{extra}"));
+    let mut incremental = setup.core();
+    let mut batches = vec![(setup.words.clone(), setup.strings.clone(), None)];
+    incremental.apply(&setup.words, &setup.strings).unwrap();
+    let mut next = setup.next;
+    for round in 0..200 {
+        let live: Vec<u32> = (BODY..next)
+            .filter(|&id| incremental.tree().is_attached(id) && incremental.tag(id).is_some())
+            .collect();
+        let mut batch = Builder::new();
+        batch.next = next;
+        let mut removed = Vec::new();
+        for _ in 0..1 + random(4) {
+            let target = live[random(live.len())];
+            match random(10) {
+                0..=3 => {
+                    let class = classes[random(classes.len())];
+                    let tag = tags[random(tags.len())];
+                    let id = batch.element(target, tag, &[("class", class)]);
+                    let siblings: Vec<u32> = incremental
+                        .tree()
+                        .element_children(target)
+                        .filter(|sibling| !removed.contains(sibling))
+                        .collect();
+                    if !siblings.is_empty() {
+                        let anchor = siblings[random(siblings.len())];
+                        batch.words.extend([op::INSERT, target, id, anchor]);
+                    }
+                }
+                6 | 7 if target != BODY => {
+                    let (name, value) = (
+                        batch.string("class"),
+                        batch.string(classes[random(classes.len())]),
+                    );
+                    batch.words.extend([op::SET_ATTR, target, name, value]);
+                }
+                4 if target != BODY => {
+                    batch.words.extend([op::REMOVE, target]);
+                    removed.push(target);
+                }
+                5 => {
+                    batch.text(
+                        target,
+                        ["hi", "a longer run of words to wrap", " "][random(3)],
+                    );
+                }
+                _ if target != BODY => {
+                    batch
+                        .words
+                        .extend([op::SET_STATE, target, random(4) as u32]);
+                }
+                _ => {}
+            }
+        }
+        next = batch.next;
+        incremental.apply(&batch.words, &batch.strings).unwrap();
+        let press = (round % 7 == 0).then(|| live.get(random(live.len())).copied());
+        if let Some(target) = press {
+            incremental.press(target);
+        }
+        incremental.update();
+        batches.push((batch.words, batch.strings, press));
+        let mut full = setup.core();
+        for (words, strings, press) in &batches {
+            full.apply(words, strings).unwrap();
+            if let Some(target) = press {
+                full.press(*target);
+            }
+        }
+        full.update();
+        assert_eq!(
+            incremental.render_nodes(),
+            full.render_nodes(),
+            "round {round} layout"
+        );
+        for id in 0..next {
+            if !incremental.tree().is_attached(id) {
+                continue;
+            }
+            assert_eq!(
+                incremental.style(id),
+                full.style(id),
+                "round {round}, node {id}"
+            );
+        }
+    }
+}

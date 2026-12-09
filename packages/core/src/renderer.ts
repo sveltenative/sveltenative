@@ -19,11 +19,22 @@ const OP = {
   addSheet: 11,
   removeSheet: 12,
   destroy: 13,
+  setNaturalSize: 14,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
+export type DOMRectLike = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  top: number;
+  left: number;
+  right: number;
+  bottom: number;
+};
 export type SNParent = SNElement | SNFragment;
 export type SNChild = SNElement | SNText | SNComment;
 
@@ -91,7 +102,7 @@ const focus: { element: SNElement | null; isEdited: boolean } = {
 
 const BODY_ID = 1;
 
-function nativeHost(): Host | null {
+export function nativeHost(): Host | null {
   return connection.host;
 }
 
@@ -101,10 +112,42 @@ export class SNElement extends SNContainer {
   readonly attributes = new Map<string, string>();
   readonly listeners = new Map<string, Array<Listener>>();
   scrollPosition = { x: 0, y: 0 };
+  naturalWidth = 0;
+  naturalHeight = 0;
+  complete = true;
+  currentSrc = "";
 
   constructor(id: number, tag: string) {
     super(id);
     this.tag = tag;
+  }
+
+  get src(): string {
+    const src = this.attributes.get("src") ?? "";
+    return src === "" ? "" : resolveURL(src);
+  }
+
+  set src(next: string) {
+    writeAttribute(this, "src", next);
+  }
+
+  get isConnected(): boolean {
+    return isConnected(this);
+  }
+
+  getBoundingClientRect(): DOMRectLike {
+    const [x = 0, y = 0, width = 0, height = 0] =
+      nativeHost()?.rect?.(this.id) ?? [];
+    return {
+      x,
+      y,
+      width,
+      height,
+      top: y,
+      left: x,
+      right: x + width,
+      bottom: y + height,
+    };
   }
 
   get type(): string {
@@ -219,6 +262,8 @@ export class SNComment extends SNNode {
   }
 }
 
+const layoutListeners = new Set<() => void>();
+
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -325,7 +370,13 @@ class Bridge {
       milliseconds: performance.now() - start,
     };
     for (const listener of this.flushListeners) listener(flushed);
+    for (const listener of layoutListeners) listener();
   }
+}
+
+export function onLayout(listener: () => void): () => void {
+  layoutListeners.add(listener);
+  return () => layoutListeners.delete(listener);
 }
 
 const bridge = new Bridge();
@@ -423,6 +474,7 @@ function writeAttribute(
   }
   if (element.attributes.get(name) === text) return;
   element.attributes.set(name, text);
+  if (name === "src" && element.tag === "img") element.complete = text === "";
   bridge.emit(
     OP.setAttribute,
     element.id,
@@ -911,11 +963,44 @@ export function hostFocused(id: number): void {
   focusElement(id < 0 ? null : (bridge.element(id) ?? null), true);
 }
 
+function resolveURL(url: string): string {
+  const base = nativeHost()?.baseURL;
+  if (base == null) return url;
+  try {
+    return new URL(url, base).href;
+  } catch {
+    return url;
+  }
+}
+
+export function hostLoaded(id: number, width: number, height: number): void {
+  const element = bridge.element(id);
+  if (element == null) return;
+  element.naturalWidth = width;
+  element.naturalHeight = height;
+  element.complete = true;
+  element.currentSrc = element.src;
+  bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  fire(element, "load");
+}
+
+export function hostFailed(id: number): void {
+  const element = bridge.element(id);
+  if (element == null) return;
+  element.naturalWidth = 0;
+  element.naturalHeight = 0;
+  element.complete = true;
+  element.currentSrc = element.src;
+  bridge.emit(OP.setNaturalSize, id, 0, 0);
+  fire(element, "error");
+}
+
 export function hostScrolled(id: number, x: number, y: number): void {
   const element = id === 0 ? html : bridge.element(id);
   if (element == null) return;
   element.scrollPosition = { x, y };
   fire(element, "scroll");
+  for (const listener of layoutListeners) listener();
 }
 
 export function dispatch(target: SNElement, event: SNEvent): void {

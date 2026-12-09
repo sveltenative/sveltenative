@@ -25,6 +25,7 @@ pub struct Element {
     pub attrs: Vec<(String, String)>,
     pub style_attr: String,
     pub state: State,
+    pub natural: Option<(f32, f32)>,
 }
 
 impl Element {
@@ -36,6 +37,7 @@ impl Element {
             attrs: Vec::new(),
             style_attr: String::new(),
             state: State::default(),
+            natural: None,
         }
     }
 

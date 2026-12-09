@@ -3,7 +3,7 @@ import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Measured } from "#properties";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
@@ -31,6 +31,12 @@ const font = Buffer.from(ahem());
 await page.route("**/ahem.ttf", async (route) =>
   route.fulfill({ body: font, contentType: "font/ttf" }),
 );
+await page.addInitScript(() => {
+  Object.defineProperty(globalThis, "fetch", {
+    value: async () => new Promise<Response>(() => {}),
+  });
+});
+vi.stubGlobal("fetch", async () => new Promise<Response>(() => {}));
 
 afterAll(async () => {
   await browser.close();

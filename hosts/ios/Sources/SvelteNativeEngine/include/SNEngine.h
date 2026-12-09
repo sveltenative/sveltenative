@@ -8,6 +8,7 @@ NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
 - (void)engineDidApply;
+- (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
 - (void)engineTapAtX:(double)x y:(double)y NS_SWIFT_NAME(engineTap(x:y:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
@@ -21,6 +22,18 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineStorageLoad;
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value NS_SWIFT_NAME(engineStorageSet(_:value:));
 - (void)engineStorageClear;
+- (void)engineRequest:(uint32_t)request
+               method:(NSString *)method
+                  url:(NSString *)url
+              headers:(NSArray<NSArray<NSString *> *> *)headers
+                 body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
+- (void)engineCancelRequest:(uint32_t)request;
+- (NSDictionary<NSString *, NSNumber *> *)engineStats;
+- (void)engineSweep:(uint32_t)target
+                 dy:(double)dy
+           duration:(double)milliseconds
+         completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion
+    NS_SWIFT_NAME(engineSweep(_:dy:duration:completion:));
 
 @end
 
@@ -29,6 +42,7 @@ NS_SWIFT_UI_ACTOR
 
 - (instancetype)initWithCore:(struct SnCore *)core
                         name:(NSString *)name
+                     baseURL:(NSString *)baseURL
                     delegate:(id<SNEngineDelegate>)delegate NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -41,6 +55,17 @@ NS_SWIFT_UI_ACTOR
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));
 - (void)receive:(NSString *)text;
+- (void)setViewportWidth:(double)width height:(double)height NS_SWIFT_NAME(setViewport(width:height:));
+- (void)resized;
+- (void)images:(NSArray<NSNumber *> *)results;
+- (void)responded:(uint32_t)request
+           status:(NSInteger)status
+       statusText:(NSString *)statusText
+              url:(NSString *)url
+          headers:(NSArray<NSArray<NSString *> *> *)headers
+    NS_SWIFT_NAME(responded(_:status:statusText:url:headers:));
+- (void)received:(uint32_t)request data:(NSData *)data NS_SWIFT_NAME(received(_:data:));
+- (void)completed:(uint32_t)request error:(nullable NSString *)error NS_SWIFT_NAME(completed(_:error:));
 
 @end
 

@@ -7,6 +7,8 @@
 
 #include <sys/random.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <chrono>
@@ -17,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace jsi = facebook::jsi;
@@ -24,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 41;
+constexpr int STRIDE = 48;
 constexpr uint32_t NONE = UINT32_MAX;
 
 enum Flag : int32_t {
@@ -146,6 +149,53 @@ struct Timer {
   double interval;
 };
 
+struct Area {
+  float left;
+  float top;
+  float right;
+  float bottom;
+
+  bool meets(const Area& other) const {
+    return left <= other.right && other.left <= right && top <= other.bottom && other.top <= bottom;
+  }
+
+  Area shifted(float dx, float dy) const { return {left + dx, top + dy, right + dx, bottom + dy}; }
+
+  Area within(const Area& other) const {
+    return {std::fmax(left, other.left), std::fmax(top, other.top), std::fmin(right, other.right),
+            std::fmin(bottom, other.bottom)};
+  }
+};
+
+struct Node {
+  SnNode data{};
+  std::string tag;
+  std::string text;
+  std::string family;
+  std::string image;
+  std::vector<uint32_t> children;
+  Area bounds{};
+  bool dirty = true;
+  bool realized = false;
+  bool changed = true;
+  bool lazy = false;
+  bool requested = false;
+};
+
+std::string copy(SnStr value) {
+  return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
+}
+
+class Chunk : public jsi::MutableBuffer {
+ public:
+  explicit Chunk(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
+  size_t size() const override { return bytes_.size(); }
+  uint8_t* data() override { return bytes_.data(); }
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
 struct Host {
   JavaVM* vm;
   jobject owner;
@@ -155,6 +205,7 @@ struct Host {
   jmethodID schedule;
   jmethodID cancel;
   jmethodID screenshot;
+  jmethodID sweep;
   jmethodID tap;
   jmethodID prefer;
   jmethodID send;
@@ -168,18 +219,37 @@ struct Host {
   jmethodID storageLoad;
   jmethodID storageSet;
   jmethodID storageClear;
+  jmethodID request;
+  jmethodID cancelRequest;
   std::string name;
+  std::string baseURL;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
   std::map<int32_t, jsi::Function> frames;
   std::map<int32_t, jsi::Function> running;
+  std::optional<jsi::Function> swept;
   int32_t nextFrame = 1;
   bool frameRequested = false;
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
   int depth = 0;
+  float viewportWidth = 0;
+  float viewportHeight = 0;
+  bool hasEnv = false;
+  std::unordered_map<uint32_t, Node> model;
+  std::vector<uint32_t> roots;
+  uint32_t focusedId = NONE;
+  std::unordered_set<uint32_t> pinned;
+  std::unordered_set<uint32_t> reorder;
+  bool syncing = false;
+  bool again = false;
+  bool pending = false;
   std::vector<int32_t> frame;
+  std::vector<const Node*> emitted;
+  std::vector<int32_t> removed;
+  std::vector<int32_t> loads;
+  std::vector<int32_t> cancels;
 
   JNIEnv* env() const {
     JNIEnv* env = nullptr;
@@ -202,22 +272,239 @@ struct Host {
     if (!sn_core_apply(core, data, length, slices.data(), slices.size())) {
       __android_log_print(ANDROID_LOG_ERROR, TAG, "sn_core_apply rejected an op buffer");
     }
-    draw();
+    sync(true);
   }
 
-  void draw() {
-    size_t count = 0;
-    const SnNode* nodes = sn_core_render(core, &count);
+  Node* find(uint32_t id) {
+    auto found = model.find(id);
+    return found == model.end() ? nullptr : &found->second;
+  }
+
+  std::vector<uint32_t>* childrenOf(uint32_t parent) {
+    if (parent == NONE) return &roots;
+    Node* node = find(parent);
+    return node == nullptr ? nullptr : &node->children;
+  }
+
+  void markDirty(uint32_t id) {
+    while (id != NONE) {
+      Node* node = find(id);
+      if (node == nullptr || node->dirty) return;
+      node->dirty = true;
+      id = node->data.parent;
+    }
+  }
+
+  void detachChild(uint32_t parent, uint32_t id) {
+    auto* children = childrenOf(parent);
+    if (children == nullptr) return;
+    auto found = std::find(children->begin(), children->end(), id);
+    if (found != children->end()) children->erase(found);
+    markDirty(parent);
+  }
+
+  void unrealize(Node& node, bool top) {
+    node.realized = false;
+    if (top) removed.push_back(static_cast<int32_t>(node.data.id));
+    for (uint32_t child : node.children) {
+      Node* found = find(child);
+      if (found != nullptr && found->realized) unrealize(*found, false);
+    }
+  }
+
+  void forget(uint32_t id, const std::unordered_set<uint32_t>& gone) {
+    Node* node = find(id);
+    if (node == nullptr) return;
+    if (node->realized) removed.push_back(static_cast<int32_t>(id));
+    if (node->requested) cancels.push_back(static_cast<int32_t>(id));
+    if (focusedId == id) focusedId = NONE;
+    if (gone.count(node->data.parent) == 0) detachChild(node->data.parent, id);
+    model.erase(id);
+  }
+
+  void take(const SnNode& source, std::vector<uint32_t>& images) {
+    auto [entry, created] = model.try_emplace(source.id);
+    Node& node = entry->second;
+    uint32_t oldParent = node.data.parent;
+    uint32_t oldIndex = node.data.index;
+    std::string image = copy(source.image);
+    if (created || image != node.image) {
+      if (node.requested) cancels.push_back(static_cast<int32_t>(source.id));
+      node.requested = false;
+      node.image = std::move(image);
+      if (!node.image.empty()) images.push_back(source.id);
+    }
+    node.data = source;
+    node.data.tag = node.data.text = node.data.font.family = node.data.image = SnStr{nullptr, 0};
+    node.tag = copy(source.tag);
+    node.text = copy(source.text);
+    node.family = copy(source.font.family);
+    node.changed = true;
+    if (source.focused) {
+      focusedId = source.id;
+    } else if (focusedId == source.id) {
+      focusedId = NONE;
+    }
+    if (created || oldParent != source.parent) {
+      if (!created) {
+        detachChild(oldParent, source.id);
+        if (node.realized) unrealize(node, true);
+      }
+      if (auto* children = childrenOf(source.parent)) children->push_back(source.id);
+      reorder.insert(source.parent);
+    } else if (oldIndex != source.index) {
+      reorder.insert(source.parent);
+    }
+    node.dirty = false;
+    markDirty(source.id);
+  }
+
+  void pull() {
+    SnChanges changes = sn_core_changes(core);
+    std::unordered_set<uint32_t> gone(changes.removed, changes.removed + changes.removed_count);
+    for (uint32_t id : gone) forget(id, gone);
+    std::vector<uint32_t> images;
+    for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], images);
+    for (uint32_t parent : reorder) {
+      auto* children = childrenOf(parent);
+      if (children == nullptr) continue;
+      std::sort(children->begin(), children->end(),
+                [this](uint32_t a, uint32_t b) { return model[a].data.index < model[b].data.index; });
+    }
+    reorder.clear();
+    static const std::string loading = "loading";
+    for (uint32_t id : images) {
+      SnStr value = sn_core_attribute(core, id, {reinterpret_cast<const uint8_t*>(loading.data()), loading.size()});
+      Node& node = model[id];
+      node.lazy = value.len == 4 && std::equal(value.ptr, value.ptr + 4, "lazy",
+                                               [](uint8_t a, char b) { return std::tolower(a) == b; });
+      if (!node.lazy) ask(node);
+    }
+  }
+
+  void ask(Node& node) {
+    if (node.requested || node.image.empty()) return;
+    node.requested = true;
+    loads.push_back(static_cast<int32_t>(node.data.id));
+  }
+
+  const Area& bounds(Node& node) {
+    if (!node.dirty) return node.bounds;
+    Area area{0, 0, node.data.width, node.data.height};
+    if (!node.data.clips && (node.data.scroll == 0 || node.data.id == 0)) {
+      for (uint32_t id : node.children) {
+        Node& child = model[id];
+        const Area& inner = bounds(child);
+        area.left = std::fmin(area.left, child.data.x + inner.left);
+        area.top = std::fmin(area.top, child.data.y + inner.top);
+        area.right = std::fmax(area.right, child.data.x + inner.right);
+        area.bottom = std::fmax(area.bottom, child.data.y + inner.bottom);
+      }
+    }
+    node.bounds = area;
+    node.dirty = false;
+    return node.bounds;
+  }
+
+  static Area around(float x, float y, float width, float height, uint8_t axes, float overscan) {
+    float dx = axes & 1 ? width * overscan : 0;
+    float dy = axes & 2 ? height * overscan : 0;
+    return {x - dx, y - dy, x + width + dx, y + height + dy};
+  }
+
+  void visit(Node& node, float originX, float originY, const Area& enter, const Area& keep) {
+    if (!node.realized) {
+      node.realized = true;
+      emitted.push_back(&node);
+    } else if (node.changed) {
+      emitted.push_back(&node);
+    }
+    node.changed = false;
+    if (node.lazy) ask(node);
+    if (node.children.empty()) return;
+    float x = originX + node.data.x;
+    float y = originY + node.data.y;
+    Area nextEnter = enter;
+    Area nextKeep = keep;
+    if (node.data.scroll != 0 && node.data.id != 0) {
+      auto [scrollX, scrollY] = scrollOf(node.data.id);
+      float left = node.data.border_width[3];
+      float top = node.data.border_width[0];
+      float width = node.data.width - left - node.data.border_width[1];
+      float height = node.data.height - top - node.data.border_width[2];
+      float dx = scrollX - x - left;
+      float dy = scrollY - y - top;
+      nextEnter = enter.shifted(dx, dy).within(around(scrollX, scrollY, width, height, node.data.scroll, 1.0f));
+      nextKeep = keep.shifted(dx, dy).within(around(scrollX, scrollY, width, height, node.data.scroll, 1.5f));
+      x = -left;
+      y = -top;
+    }
+    for (uint32_t id : node.children) {
+      Node& child = model[id];
+      const Area& inner = bounds(child);
+      Area area = inner.shifted(x + child.data.x, y + child.data.y);
+      bool wanted = child.data.scroll != 0 || pinned.count(id) > 0 || area.meets(child.realized ? nextKeep : nextEnter);
+      if (wanted) {
+        visit(child, x, y, nextEnter, nextKeep);
+      } else if (child.realized) {
+        unrealize(child, true);
+      }
+    }
+  }
+
+  void cull() {
+    pinned.clear();
+    for (uint32_t id = focusedId; id != NONE;) {
+      Node* node = find(id);
+      if (node == nullptr) break;
+      pinned.insert(id);
+      id = node->data.parent;
+    }
+    auto [scrollX, scrollY] = scrollOf(0);
+    Node* html = find(0);
+    uint8_t axes = static_cast<uint8_t>((html == nullptr ? 0 : html->data.scroll) | 2);
+    Area enter = around(scrollX, scrollY, viewportWidth, viewportHeight, axes, 1.0f);
+    Area keep = around(scrollX, scrollY, viewportWidth, viewportHeight, axes, 1.5f);
+    for (uint32_t id : roots) visit(model[id], 0, 0, enter, keep);
+  }
+
+  void sync(bool changes) {
+    pending = pending || changes;
+    if (syncing) {
+      again = true;
+      return;
+    }
+    syncing = true;
+    do {
+      again = false;
+      if (pending) {
+        pending = false;
+        pull();
+      }
+      cull();
+      deliver();
+    } while (again || pending);
+    syncing = false;
+  }
+
+  void deliver() {
+    if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty()) return;
     JNIEnv* e = env();
+    size_t count = emitted.size();
     frame.assign(count * STRIDE, 0);
     jclass stringClass = e->FindClass("java/lang/String");
-    jobjectArray texts = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
-    jobjectArray families = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
-    jobjectArray tags = e->NewObjectArray(static_cast<jsize>(count), stringClass, nullptr);
+    jobjectArray strings = e->NewObjectArray(static_cast<jsize>(count * 4), stringClass, nullptr);
     std::string lastFamily;
     jstring family = nullptr;
+    auto put = [&](size_t slot, const std::string& value) {
+      if (value.empty()) return;
+      jstring text = javaString(e, reinterpret_cast<const uint8_t*>(value.data()), value.size());
+      e->SetObjectArrayElement(strings, static_cast<jsize>(slot), text);
+      e->DeleteLocalRef(text);
+    };
     for (size_t i = 0; i < count; ++i) {
-      const SnNode& node = nodes[i];
+      const Node& item = *emitted[i];
+      const SnNode& node = item.data;
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.font.wraps ? WRAPS : 0) | (node.checked ? CHECKED : 0) |
@@ -237,6 +524,7 @@ struct Host {
         out[13 + side] = argb(node.border_color[side]);
         out[17 + side] = bits(node.border_radius[side]);
         out[27 + side] = bits(node.padding[side]);
+        out[42 + side] = bits(node.image_rect[side]);
       }
       out[21] = argb(node.color);
       out[22] = bits(node.font.size);
@@ -254,32 +542,53 @@ struct Host {
       out[38] = node.decoration;
       out[39] = node.decoration_style;
       out[40] = argb(node.decoration_color);
-      if (node.tag.len > 0) {
-        jstring tag = javaString(e, node.tag.ptr, node.tag.len);
-        e->SetObjectArrayElement(tags, static_cast<jsize>(i), tag);
-        e->DeleteLocalRef(tag);
-      }
-      if (node.text.len == 0) continue;
-      jstring text = javaString(e, node.text.ptr, node.text.len);
-      e->SetObjectArrayElement(texts, static_cast<jsize>(i), text);
-      e->DeleteLocalRef(text);
-      std::string name(reinterpret_cast<const char*>(node.font.family.ptr), node.font.family.len);
-      if (family == nullptr || name != lastFamily) {
+      out[41] = static_cast<int32_t>(node.index);
+      auto scroll = scrollOf(node.id);
+      out[46] = bits(scroll.first);
+      out[47] = bits(scroll.second);
+      put(i * 4, item.text);
+      put(i * 4 + 2, item.tag);
+      put(i * 4 + 3, item.image);
+      if (item.text.empty()) continue;
+      if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
-        family = javaString(e, node.font.family.ptr, node.font.family.len);
-        lastFamily = name;
+        family = javaString(e, reinterpret_cast<const uint8_t*>(item.family.data()), item.family.size());
+        lastFamily = item.family;
       }
-      e->SetObjectArrayElement(families, static_cast<jsize>(i), family);
+      e->SetObjectArrayElement(strings, static_cast<jsize>(i * 4 + 1), family);
     }
     if (family != nullptr) e->DeleteLocalRef(family);
-    jintArray packed = e->NewIntArray(static_cast<jsize>(frame.size()));
-    e->SetIntArrayRegion(packed, 0, static_cast<jsize>(frame.size()), frame.data());
-    e->CallVoidMethod(owner, render, packed, static_cast<jint>(count), texts, families, tags);
-    e->DeleteLocalRef(packed);
-    e->DeleteLocalRef(texts);
-    e->DeleteLocalRef(families);
-    e->DeleteLocalRef(tags);
-    e->DeleteLocalRef(stringClass);
+    jobjectArray sources = e->NewObjectArray(static_cast<jsize>(loads.size()), stringClass, nullptr);
+    for (size_t i = 0; i < loads.size(); ++i) {
+      const Node* node = find(static_cast<uint32_t>(loads[i]));
+      if (node == nullptr) continue;
+      jstring text = javaString(e, reinterpret_cast<const uint8_t*>(node->image.data()), node->image.size());
+      e->SetObjectArrayElement(sources, static_cast<jsize>(i), text);
+      e->DeleteLocalRef(text);
+    }
+    auto ints = [e](const std::vector<int32_t>& values) {
+      jintArray out = e->NewIntArray(static_cast<jsize>(values.size()));
+      e->SetIntArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+      return out;
+    };
+    jintArray packed = ints(frame);
+    jintArray gone = ints(removed);
+    jintArray wanted = ints(loads);
+    jintArray dropped = ints(cancels);
+    emitted.clear();
+    removed.clear();
+    loads.clear();
+    cancels.clear();
+    e->CallVoidMethod(owner, render, packed, static_cast<jint>(count), strings, gone, wanted, sources, dropped);
+    if (e->ExceptionCheck()) {
+      e->ExceptionDescribe();
+      e->ExceptionClear();
+    }
+    for (jobject ref : {static_cast<jobject>(packed), static_cast<jobject>(gone), static_cast<jobject>(wanted),
+                        static_cast<jobject>(dropped), static_cast<jobject>(strings), static_cast<jobject>(sources),
+                        static_cast<jobject>(stringClass)}) {
+      e->DeleteLocalRef(ref);
+    }
   }
 
   template <typename Body>
@@ -316,23 +625,39 @@ struct Host {
   }
 
   jsi::Value layout(jsi::Runtime& rt) {
-    size_t count = 0;
-    const SnNode* nodes = sn_core_render(core, &count);
-    std::unordered_map<uint32_t, std::pair<float, float>> origins;
     auto viewport = scrollOf(0);
-    jsi::Array out(rt, count * 5);
-    for (size_t i = 0; i < count; ++i) {
-      const SnNode& node = nodes[i];
-      auto parent = origins.find(node.parent);
-      auto shift = node.parent == 0 || node.parent == NONE ? std::pair<float, float>{0, 0} : scrollOf(node.parent);
-      float x = node.x - shift.first + (parent == origins.end() ? 0 : parent->second.first);
-      float y = node.y - shift.second + (parent == origins.end() ? 0 : parent->second.second);
-      origins[node.id] = {x, y};
-      double values[5] = {static_cast<double>(node.id), x - viewport.first, y - viewport.second, node.width,
-                          node.height};
-      for (size_t k = 0; k < 5; ++k) out.setValueAtIndex(rt, i * 5 + k, values[k]);
-    }
+    jsi::Array out(rt, model.size() * 5);
+    size_t at = 0;
+    auto place = [&](auto& self, uint32_t id, float originX, float originY) -> void {
+      Node& node = model[id];
+      float x = originX + node.data.x;
+      float y = originY + node.data.y;
+      double values[5] = {static_cast<double>(id), x - viewport.first, y - viewport.second, node.data.width,
+                          node.data.height};
+      for (double value : values) out.setValueAtIndex(rt, at++, value);
+      auto shift = id == 0 ? std::pair<float, float>{0, 0} : scrollOf(id);
+      for (uint32_t child : node.children) self(self, child, x - shift.first, y - shift.second);
+    };
+    for (uint32_t id : roots) place(place, id, 0, 0);
     return out;
+  }
+
+  jsi::Value rect(jsi::Runtime& rt, uint32_t id) {
+    float values[4];
+    if (!sn_core_rect(core, id, values)) return jsi::Value::null();
+    jsi::Array out(rt, 4);
+    for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+    return out;
+  }
+
+  void setEnv(SnEnv next) {
+    bool resized = hasEnv && (next.width != viewportWidth || next.height != viewportHeight);
+    hasEnv = true;
+    viewportWidth = next.width;
+    viewportHeight = next.height;
+    sn_core_set_env(core, next);
+    sync(true);
+    if (resized) enter([&] { callBridge("resized"); });
   }
 
   std::pair<float, float> scrollOf(uint32_t id) const {
@@ -347,6 +672,7 @@ struct Host {
       scrolls[id] = {x, y};
     }
     sn_core_set_scroll(core, id, x, y);
+    sync(false);
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {
@@ -387,6 +713,54 @@ struct Host {
     return out;
   }
 
+  void startRequest(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
+    JNIEnv* e = env();
+    auto id = static_cast<jint>(args[0].asNumber());
+    jstring method = javaString(e, args[1].asString(rt).utf16(rt));
+    jstring url = javaString(e, args[2].asString(rt).utf16(rt));
+    jclass stringClass = e->FindClass("java/lang/String");
+    std::vector<std::u16string> pairs;
+    if (count > 3 && args[3].isObject()) {
+      jsi::Array list = args[3].asObject(rt).asArray(rt);
+      for (size_t i = 0, size = list.size(rt); i < size; ++i) {
+        jsi::Array pair = list.getValueAtIndex(rt, i).asObject(rt).asArray(rt);
+        pairs.push_back(pair.getValueAtIndex(rt, 0).toString(rt).utf16(rt));
+        pairs.push_back(pair.getValueAtIndex(rt, 1).toString(rt).utf16(rt));
+      }
+    }
+    jobjectArray headers = e->NewObjectArray(static_cast<jsize>(pairs.size()), stringClass, nullptr);
+    for (size_t i = 0; i < pairs.size(); ++i) {
+      jstring text = javaString(e, pairs[i]);
+      e->SetObjectArrayElement(headers, static_cast<jsize>(i), text);
+      e->DeleteLocalRef(text);
+    }
+    jbyteArray body = nullptr;
+    if (count > 4 && args[4].isObject()) {
+      jsi::Object object = args[4].asObject(rt);
+      const uint8_t* start = nullptr;
+      size_t length = 0;
+      if (object.isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+        start = buffer.data(rt);
+        length = buffer.size(rt);
+      } else if (object.hasProperty(rt, "buffer")) {
+        jsi::ArrayBuffer buffer = object.getProperty(rt, "buffer").asObject(rt).getArrayBuffer(rt);
+        start = buffer.data(rt) + static_cast<size_t>(object.getProperty(rt, "byteOffset").asNumber());
+        length = static_cast<size_t>(object.getProperty(rt, "byteLength").asNumber());
+      }
+      if (start != nullptr) {
+        body = e->NewByteArray(static_cast<jsize>(length));
+        e->SetByteArrayRegion(body, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(start));
+      }
+    }
+    e->CallVoidMethod(owner, request, id, method, url, headers, body);
+    for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers),
+                        static_cast<jobject>(body), static_cast<jobject>(stringClass)}) {
+      if (ref != nullptr) e->DeleteLocalRef(ref);
+    }
+    check(rt, e);
+  }
+
   void install() {
     jsi::Runtime& rt = *runtime;
     jsi::Object global = rt.global();
@@ -403,6 +777,26 @@ struct Host {
     bridge.setProperty(rt, "name", jsi::String::createFromUtf8(rt, name));
     bridge.setProperty(rt, "layout", function("layout", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       return layout(rt);
+    }));
+    bridge.setProperty(rt, "rect", function("rect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+      return rect(rt, static_cast<uint32_t>(args[0].asNumber()));
+    }));
+    bridge.setProperty(rt, "viewport", function("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      jsi::Array out(rt, 2);
+      out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
+      out.setValueAtIndex(rt, 1, static_cast<double>(viewportHeight));
+      return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "baseURL", jsi::String::createFromUtf8(rt, baseURL));
+    bridge.setProperty(rt, "request", function("request", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 3) throw jsi::JSError(rt, "request takes an id, a method, and a URL");
+      startRequest(rt, args, count);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "cancelRequest", function("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
+      return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
@@ -421,6 +815,15 @@ struct Host {
       e->ReleaseStringUTFChars(png, chars);
       e->DeleteLocalRef(png);
       return out;
+    }));
+    bridge.setProperty(rt, "sweep", function("sweep", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 4) throw jsi::JSError(rt, "sweep takes a target, a distance, a duration, and a callback");
+      swept = args[3].asObject(rt).asFunction(rt);
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, sweep, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
+                        static_cast<jdouble>(args[2].asNumber()));
+      check(rt, e);
+      return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "tap", function("tap", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::undefined();
@@ -646,12 +1049,65 @@ struct Host {
     return result;
   }
 
+  void finishSweep(const std::string& result) {
+    if (!swept) return;
+    jsi::Function done = std::move(*swept);
+    swept.reset();
+    enter([&] {
+      jsi::Function parse = runtime->global().getPropertyAsObject(*runtime, "JSON").getPropertyAsFunction(*runtime, "parse");
+      done.call(*runtime, parse.call(*runtime, jsi::String::createFromUtf8(*runtime, result)));
+    });
+  }
+
   void focused(int32_t id) {
     enter([&] { callBridge("focused", static_cast<double>(id)); });
   }
 
   void scrolled(uint32_t id, float x, float y) {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
+  }
+
+  void loaded(uint32_t id, int32_t width, int32_t height) {
+    enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
+  }
+
+  void failed(uint32_t id) {
+    enter([&] { callBridge("failed", static_cast<double>(id)); });
+  }
+
+  void responded(int32_t id, int32_t status, const std::u16string& statusText, const std::u16string& url,
+                 const std::vector<std::u16string>& headers) {
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      jsi::Array list(rt, headers.size() / 2);
+      for (size_t i = 0; i + 1 < headers.size(); i += 2) {
+        jsi::Array pair(rt, 2);
+        pair.setValueAtIndex(rt, 0, jsi::String::createFromUtf16(rt, headers[i].data(), headers[i].size()));
+        pair.setValueAtIndex(rt, 1, jsi::String::createFromUtf16(rt, headers[i + 1].data(), headers[i + 1].size()));
+        list.setValueAtIndex(rt, i / 2, pair);
+      }
+      callBridge("responded", static_cast<double>(id), static_cast<double>(status),
+                 jsi::String::createFromUtf16(rt, statusText.data(), statusText.size()),
+                 jsi::String::createFromUtf16(rt, url.data(), url.size()), list);
+    });
+  }
+
+  void received(int32_t id, std::vector<uint8_t> bytes) {
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      callBridge("received", static_cast<double>(id), jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(bytes))));
+    });
+  }
+
+  void completed(int32_t id, std::optional<std::u16string> error) {
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      if (error) {
+        callBridge("completed", static_cast<double>(id), jsi::String::createFromUtf16(rt, error->data(), error->size()));
+      } else {
+        callBridge("completed", static_cast<double>(id), jsi::Value::null());
+      }
+    });
   }
 
   void evaluate(std::shared_ptr<const jsi::Buffer> code, const std::string& url) {
@@ -683,20 +1139,26 @@ Host* from(jlong handle) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
-                                                                      jstring name) {
+                                                                      jstring name, jstring baseURL) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
   const char* chars = env->GetStringUTFChars(name, nullptr);
   host->name = chars;
   env->ReleaseStringUTFChars(name, chars);
+  chars = env->GetStringUTFChars(baseURL, nullptr);
+  host->baseURL = chars;
+  env->ReleaseStringUTFChars(baseURL, chars);
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFFZF[F)V");
-  host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V");
+  host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
+  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
+  host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
   host->screenshot = env->GetMethodID(type, "screenshot", "()Ljava/lang/String;");
+  host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
   host->tap = env->GetMethodID(type, "tap", "(FF)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IF)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
@@ -722,8 +1184,8 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetEnv(JNIEnv*, jo
                                                                       jfloat height, jfloat fontScale, jboolean dark,
                                                                       jboolean reducedMotion, jfloat top, jfloat right,
                                                                       jfloat bottom, jfloat left) {
-  sn_core_set_env(from(handle)->core, SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
-                                             static_cast<bool>(reducedMotion), {top, right, bottom, left}});
+  from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
+                             static_cast<bool>(reducedMotion), {top, right, bottom, left}});
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
@@ -781,11 +1243,18 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeKey(JNIEnv* en
   return from(handle)->key(static_cast<uint32_t>(id), name);
 }
 
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSwept(JNIEnv* env, jobject, jlong handle, jstring result) {
+  const char* chars = env->GetStringUTFChars(result, nullptr);
+  std::string text(chars);
+  env->ReleaseStringUTFChars(result, chars);
+  from(handle)->finishSweep(text);
+}
+
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFocused(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->focused(id);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                         jfloat y) {
   from(handle)->setScroll(static_cast<uint32_t>(id), x, y);
 }
@@ -799,8 +1268,45 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, job
   from(handle)->animate(nanos);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRender(JNIEnv*, jobject, jlong handle) {
-  from(handle)->draw();
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSync(JNIEnv*, jobject, jlong handle) {
+  from(handle)->sync(true);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
+                                                                     jint height) {
+  from(handle)->loaded(static_cast<uint32_t>(id), width, height);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
+  from(handle)->failed(static_cast<uint32_t>(id));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeResponded(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                        jint status, jstring statusText, jstring url,
+                                                                        jobjectArray headers) {
+  std::vector<std::u16string> pairs;
+  jsize size = env->GetArrayLength(headers);
+  pairs.reserve(static_cast<size_t>(size));
+  for (jsize i = 0; i < size; ++i) {
+    auto item = static_cast<jstring>(env->GetObjectArrayElement(headers, i));
+    pairs.push_back(nativeString(env, item));
+    env->DeleteLocalRef(item);
+  }
+  from(handle)->responded(id, status, nativeString(env, statusText), nativeString(env, url), pairs);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReceived(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                       jbyteArray chunk) {
+  std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(chunk)));
+  env->GetByteArrayRegion(chunk, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  from(handle)->received(id, std::move(bytes));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeCompleted(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                        jstring error) {
+  std::optional<std::u16string> message;
+  if (error != nullptr) message = nativeString(env, error);
+  from(handle)->completed(id, std::move(message));
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
@@ -829,6 +1335,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   host->timers.clear();
   host->frames.clear();
   host->running.clear();
+  host->swept.reset();
   host->runtime.reset();
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);

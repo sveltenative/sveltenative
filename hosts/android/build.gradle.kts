@@ -1,6 +1,7 @@
 plugins {
   id("com.android.library") version "9.5.3"
   id("com.android.application") version "9.5.3" apply false
+  id("org.jetbrains.kotlin.android") version "2.5.0" apply false
 }
 
 group = "dev.sveltenative"
@@ -58,6 +59,11 @@ android {
 dependencies {
   implementation("com.facebook.hermes:hermes-android:$hermesVersion")
   implementation("androidx.core:core:1.19.1")
+  api("com.squareup.okhttp3:okhttp:5.5.1")
+  implementation("com.squareup.okhttp3:okhttp-java-net-cookiejar:5.5.1")
+  implementation("androidx.exifinterface:exifinterface:1.4.2")
+  implementation("io.coil-kt.coil3:coil-core:3.6.3")
+  implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 }
 
 val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {

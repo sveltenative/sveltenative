@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -12,8 +13,8 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.text.TextPaint
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import coil3.request.Disposable
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -22,11 +23,14 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
-internal class NodeView(context: Context, val nodeId: Int, private val root: SvelteNativeView) : ViewGroup(context) {
+internal class NodeView(context: Context, nodeId: Int, private val root: SvelteNativeView) : NodeGroup(context) {
+  var nodeId = nodeId
+    private set
   var parentId = NONE
-  var generation = 0
-  var absoluteX = 0f
-  var absoluteY = 0f
+  var index = 0
+    private set
+  var absoluteX = Float.NaN
+  var absoluteY = Float.NaN
   var containerX = 0f
     private set
   var containerY = 0f
@@ -48,6 +52,8 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   var contentHeight = 0f
     private set
 
+  private var relativeX = 0f
+  private var relativeY = 0f
   private var boxWidth = 0f
   private var boxHeight = 0f
   var fillColor = 0
@@ -69,8 +75,16 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   private var decoration = 0
   private var decorationStyle = 0
   private var decorationColor = 0
+  private var restoreX = 0f
+  private var restoreY = 0f
+  private var image: String? = null
+  private val imageRect = FloatArray(4)
+  private var imageKey: String? = null
+  private var imageJob: Disposable? = null
+  private var bitmap: Bitmap? = null
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
   var scroll: ScrollBox? = null
     private set
@@ -84,7 +98,8 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
   val isDark get() = flags and DARK != 0
-  val container: ViewGroup get() = scroll?.content ?: this
+  val kind get() = kindOf(nodeId, control, scrollAxes, text, image)
+  val container: NodeGroup get() = scroll?.content ?: this
 
   init {
     setWillNotDraw(false)
@@ -92,21 +107,35 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     clipToPadding = false
   }
 
-  fun update(frame: IntArray, at: Int, text: String?, family: String?, tag: String?, parent: NodeView?) {
-    val density = root.density
+  fun bind(id: Int) {
+    nodeId = id
+    field?.nodeId = id
+    scroll?.nodeId = id
+  }
+
+  fun recycle() {
+    imageJob?.dispose()
+    imageJob = null
+    imageKey = null
+    image = null
+    bitmap = null
+    text = null
+    tag = null
+    absoluteX = Float.NaN
+    absoluteY = Float.NaN
+    field?.let { if (it.isFocused) it.clearFocus() }
+    scroll?.let {
+      it.restore(0, 0)
+      it.reportedX = Float.NaN
+    }
+  }
+
+  fun update(frame: IntArray, at: Int, text: String?, family: String?, tag: String?, image: String?, parent: NodeView?) {
     parentId = frame[at + 1]
+    relativeX = Float.fromBits(frame[at + 2])
+    relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
-    val originX = parent?.containerX ?: 0f
-    val originY = parent?.containerY ?: 0f
-    absoluteX = (parent?.absoluteX ?: 0f) + Float.fromBits(frame[at + 2])
-    absoluteY = (parent?.absoluteY ?: 0f) + Float.fromBits(frame[at + 3])
-    val parentLeft = px(originX)
-    val parentTop = px(originY)
-    frameLeft = px(absoluteX) - parentLeft
-    frameTop = px(absoluteY) - parentTop
-    frameRight = px(absoluteX + boxWidth) - parentLeft
-    frameBottom = px(absoluteY + boxHeight) - parentTop
     flags = frame[at + 6]
     alpha = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -115,6 +144,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       borderColor[side] = frame[at + 13 + side]
       radius[side] = Float.fromBits(frame[at + 17 + side])
       padding[side] = Float.fromBits(frame[at + 27 + side])
+      imageRect[side] = Float.fromBits(frame[at + 42 + side])
     }
     color = frame[at + 21]
     fontSize = Float.fromBits(frame[at + 22])
@@ -132,14 +162,40 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     decoration = frame[at + 38]
     decorationStyle = frame[at + 39]
     decorationColor = frame[at + 40]
+    index = frame[at + 41]
+    restoreX = Float.fromBits(frame[at + 46])
+    restoreY = Float.fromBits(frame[at + 47])
     this.text = text
     this.family = family ?: ""
     this.tag = tag
+    this.image = image
+    configureField()
+    place(parent)
+    updateImage()
+    invalidate()
+  }
+
+  fun place(parent: NodeView?) {
+    val x = (parent?.absoluteX ?: 0f) + relativeX
+    val y = (parent?.absoluteY ?: 0f) + relativeY
+    val originX = parent?.containerX ?: 0f
+    val originY = parent?.containerY ?: 0f
+    val oldX = containerX
+    val oldY = containerY
+    val moved = x != absoluteX || y != absoluteY
+    absoluteX = x
+    absoluteY = y
+    val parentLeft = px(originX)
+    val parentTop = px(originY)
+    frameLeft = px(absoluteX) - parentLeft
+    frameTop = px(absoluteY) - parentTop
+    frameRight = px(absoluteX + boxWidth) - parentLeft
+    frameBottom = px(absoluteY + boxHeight) - parentTop
     measureFrame()
     layoutFrame()
     updateScroll()
-    updateField()
-    invalidate()
+    placeField()
+    if (moved || oldX != containerX || oldY != containerY) for (child in container.nodes()) child.place(this)
   }
 
   private fun px(value: Float) = (value * root.density).roundToInt()
@@ -167,7 +223,8 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     }
     containerX = absoluteX + borderWidth[3]
     containerY = absoluteY + borderWidth[0]
-    val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it) }
+    val fresh = scroll == null
+    val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     val left = px(absoluteX)
     val top = px(absoluteY)
     scrollRect.set(
@@ -186,9 +243,14 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       if (scrollAxes and HORIZONTAL != 0) max(width, ceil(contentWidth * root.density).toInt()) else width,
       if (scrollAxes and VERTICAL != 0) max(height, ceil(contentHeight * root.density).toInt()) else height,
     )
+    if (fresh || box.reportedX.isNaN()) {
+      box.restore((restoreX * root.density).roundToInt(), (restoreY * root.density).roundToInt())
+      box.reportedX = restoreX
+      box.reportedY = restoreY
+    }
   }
 
-  private fun updateField() {
+  private fun configureField() {
     if (control != TEXT_FIELD && control != TEXT_AREA) {
       field?.let {
         removeView(it)
@@ -196,15 +258,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       }
       return
     }
-    val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it) }
-    val left = px(absoluteX)
-    val top = px(absoluteY)
-    fieldRect.set(
-      px(absoluteX + borderWidth[3] + padding[3]) - left,
-      px(absoluteY + borderWidth[0] + padding[0]) - top,
-      px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
-      px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
-    )
+    val input = field ?: TextField(context, nodeId, root).also { field = it; addView(it, 0) }
     val attribute = { name: String -> root.attribute(nodeId, name) }
     val paint = root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing)
     input.configure(
@@ -234,11 +288,48 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       attribute("placeholder"),
     )
     input.contentDescription = attribute("aria-label")
+  }
+
+  private fun placeField() {
+    val input = field ?: return
+    val left = px(absoluteX)
+    val top = px(absoluteY)
+    fieldRect.set(
+      px(absoluteX + borderWidth[3] + padding[3]) - left,
+      px(absoluteY + borderWidth[0] + padding[0]) - top,
+      px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
+      px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
+    )
     input.measure(
       MeasureSpec.makeMeasureSpec(fieldRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(fieldRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
     )
     input.layout(fieldRect.left, fieldRect.top, fieldRect.right, fieldRect.bottom)
+  }
+
+  private fun updateImage() {
+    val source = image
+    if (source == null) {
+      imageJob?.dispose()
+      imageJob = null
+      imageKey = null
+      bitmap = null
+      return
+    }
+    val width = (imageRect[2] * root.density).roundToInt()
+    val height = (imageRect[3] * root.density).roundToInt()
+    if (width <= 0 || height <= 0) return
+    val url = root.images.resolve(source)
+    val key = "$width $height $url"
+    if (key == imageKey) return
+    imageKey = key
+    imageJob?.dispose()
+    imageJob =
+      root.images.fetch(url, width, height) { loaded ->
+        if (imageKey != key) return@fetch
+        bitmap = loaded
+        invalidate()
+      }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -270,6 +361,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       native && field != null -> drawField(canvas, w, h)
       else -> drawBox(canvas, w, h)
     }
+    bitmap?.let { drawImage(canvas, it, w, h) }
     text?.let { drawText(canvas, it) }
   }
 
@@ -281,6 +373,18 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
       if (outer.all { it == 0f }) canvas.drawRect(0f, 0f, w, h, fill) else canvas.drawPath(roundRect(0f, 0f, w, h, outer), fill)
     }
     if (border.any { it > 0f }) drawBorder(canvas, w, h, border, outer)
+  }
+
+  private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
+    val density = root.density
+    val border = borders()
+    val inset = FloatArray(4) { border[it] + padding[it] * density }
+    canvas.save()
+    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+    val left = imageRect[0] * density
+    val top = imageRect[1] * density
+    canvas.drawBitmap(image, null, RectF(left, top, left + imageRect[2] * density, top + imageRect[3] * density), picture)
+    canvas.restore()
   }
 
   private fun drawField(canvas: Canvas, w: Float, h: Float) {
@@ -512,8 +616,7 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
     val out = StringBuilder()
     fun collect(view: NodeView) {
       view.text?.let(out::append)
-      val children = view.container
-      for (index in 0 until children.childCount) (children.getChildAt(index) as? NodeView)?.let(::collect)
+      for (child in view.container.nodes()) collect(child)
     }
     collect(this)
     return out.toString().trim()
@@ -521,7 +624,23 @@ internal class NodeView(context: Context, val nodeId: Int, private val root: Sve
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 41
+    const val STRIDE = 48
+    const val BOX = 0
+    const val TEXT = 1
+    const val FIELD = 2
+    const val TOGGLE = 3
+    const val SCROLL = 4
+    const val IMAGE = 5
+
+    fun kindOf(id: Int, control: Int, scroll: Int, text: String?, image: String?): Int =
+      when {
+        control == TEXT_FIELD || control == TEXT_AREA -> FIELD
+        control == CHECKBOX || control == RADIO -> TOGGLE
+        scroll != 0 && id != 0 -> SCROLL
+        image != null -> IMAGE
+        text != null -> TEXT
+        else -> BOX
+      }
     const val VISIBLE = 1
     const val CLIPS = 1 shl 1
     const val ITALIC = 1 shl 2

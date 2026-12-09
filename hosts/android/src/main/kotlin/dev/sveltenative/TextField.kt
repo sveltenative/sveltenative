@@ -21,7 +21,7 @@ import android.widget.EditText
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
-internal class TextField(context: Context, val nodeId: Int, private val root: SvelteNativeView) : EditText(context) {
+internal class TextField(context: Context, var nodeId: Int, private val root: SvelteNativeView) : EditText(context) {
   class Options(
     val multiline: Boolean,
     val type: String,

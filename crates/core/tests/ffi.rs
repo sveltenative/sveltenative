@@ -1,8 +1,8 @@
 use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
-    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_computed, sn_core_free,
-    sn_core_hit_test, sn_core_new, sn_core_press, sn_core_render, sn_core_set_env,
+    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_computed,
+    sn_core_free, sn_core_hit_test, sn_core_new, sn_core_press, sn_core_set_env,
 };
 use sveltenative_core::op;
 
@@ -85,8 +85,8 @@ fn host_drives_the_core_through_the_c_abi() {
             ffi_strings.len(),
         ));
 
-        let mut count = 0;
-        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let button = nodes
             .iter()
             .find(|node| node.id == 2)
@@ -112,11 +112,17 @@ fn host_drives_the_core_through_the_c_abi() {
         assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);
 
         sn_core_press(core, 3);
-        let mut count = 0;
-        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         let pressed = nodes.iter().find(|node| node.id == 2).expect("button");
         assert_eq!(pressed.background.g, 1.0);
         sn_core_press(core, u32::MAX);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].id, 2);
+        assert_eq!(changes.removed_count, 0);
+        assert_eq!(sn_core_changes(core).count, 0);
 
         let value = sn_core_computed(core, 2, str_of(strings[3]));
         let value = std::slice::from_raw_parts(value.ptr, value.len);
@@ -130,8 +136,8 @@ fn host_drives_the_core_through_the_c_abi() {
             ffi_strings.as_ptr(),
             ffi_strings.len(),
         ));
-        let mut count = 0;
-        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
         assert!(
             nodes
                 .iter()

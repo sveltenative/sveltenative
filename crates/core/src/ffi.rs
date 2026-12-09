@@ -2,7 +2,10 @@ use std::ffi::c_void;
 
 use crate::Core;
 use crate::layout::Control;
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, TextAlign, WhiteSpace};
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+
+use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign, WhiteSpace};
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
 use crate::values::ColorValue;
@@ -102,6 +105,7 @@ pub struct SnEnv {
 pub struct SnNode {
     pub id: u32,
     pub parent: u32,
+    pub index: u32,
     pub tag: SnStr,
     pub disabled: bool,
     pub x: f32,
@@ -135,6 +139,131 @@ pub struct SnNode {
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
+    pub image: SnStr,
+    pub image_rect: [f32; 4],
+}
+
+#[repr(C)]
+pub struct SnChanges {
+    pub nodes: *const SnNode,
+    pub count: usize,
+    pub removed: *const u32,
+    pub removed_count: usize,
+}
+
+fn fingerprint(node: &SnNode) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let floats = |hasher: &mut std::collections::hash_map::DefaultHasher, values: &[f32]| {
+        for value in values {
+            value.to_bits().hash(hasher);
+        }
+    };
+    let text = |hasher: &mut std::collections::hash_map::DefaultHasher, value: SnStr| {
+        if value.ptr.is_null() {
+            hasher.write_u8(0);
+        } else {
+            hasher.write(unsafe { std::slice::from_raw_parts(value.ptr, value.len) });
+            hasher.write_u8(0xff);
+        }
+    };
+    let color = |hasher: &mut std::collections::hash_map::DefaultHasher, value: SnColor| {
+        floats(hasher, &[value.r, value.g, value.b, value.a]);
+    };
+    (node.parent, node.index).hash(&mut hasher);
+    text(&mut hasher, node.tag);
+    text(&mut hasher, node.text);
+    text(&mut hasher, node.font.family);
+    text(&mut hasher, node.image);
+    floats(
+        &mut hasher,
+        &[
+            node.x,
+            node.y,
+            node.width,
+            node.height,
+            node.opacity,
+            node.font.size,
+            node.font.letter_spacing,
+            node.font.line_height,
+            node.content_width,
+            node.content_height,
+        ],
+    );
+    for values in [
+        node.border_width,
+        node.border_radius,
+        node.padding,
+        node.image_rect,
+    ] {
+        floats(&mut hasher, &values);
+    }
+    for value in [
+        node.background,
+        node.color,
+        node.accent,
+        node.placeholder_color,
+        node.caret_color,
+        node.decoration_color,
+    ]
+    .into_iter()
+    .chain(node.border_color)
+    {
+        color(&mut hasher, value);
+    }
+    hasher.write(&[
+        u8::from(node.disabled),
+        u8::from(node.visible),
+        u8::from(node.clips),
+        u8::from(node.font.italic),
+        u8::from(node.font.wraps),
+        node.text_align,
+        node.control,
+        u8::from(node.checked),
+        u8::from(node.focused),
+        u8::from(node.readonly),
+        u8::from(node.appearance),
+        u8::from(node.dark),
+        node.decoration,
+        node.decoration_style,
+        node.scroll,
+    ]);
+    node.font.weight.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn image_rect(
+    natural: Option<(f32, f32)>,
+    node: &crate::layout::RenderNode,
+    style: &ComputedStyle,
+) -> [f32; 4] {
+    let Some((natural_width, natural_height)) = natural else {
+        return [0.0; 4];
+    };
+    let left = style.border(3) + node.padding[3];
+    let top = style.border(0) + node.padding[0];
+    let width = (node.frame.width - left - style.border(1) - node.padding[1]).max(0.0);
+    let height = (node.frame.height - top - style.border(2) - node.padding[2]).max(0.0);
+    let contain = (width / natural_width).min(height / natural_height);
+    let (drawn_width, drawn_height) = match style.object_fit {
+        ObjectFit::Fill => (width, height),
+        ObjectFit::Contain => (natural_width * contain, natural_height * contain),
+        ObjectFit::Cover => {
+            let cover = (width / natural_width).max(height / natural_height);
+            (natural_width * cover, natural_height * cover)
+        }
+        ObjectFit::None => (natural_width, natural_height),
+        ObjectFit::ScaleDown => {
+            let scale = contain.min(1.0);
+            (natural_width * scale, natural_height * scale)
+        }
+    };
+    let [x, y] = style.object_position;
+    [
+        left + x.resolve(width - drawn_width),
+        top + y.resolve(height - drawn_height),
+        drawn_width,
+        drawn_height,
+    ]
 }
 
 struct Callback {
@@ -179,6 +308,8 @@ pub struct SnCore {
     nodes: Vec<SnNode>,
     value: String,
     ids: Vec<u32>,
+    removed: Vec<u32>,
+    seen: HashMap<u32, (u64, u32)>,
 }
 
 #[repr(C)]
@@ -224,9 +355,14 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
     let scroll = if is_text { 0 } else { core.scroll_axes(node) };
     let tag = if is_text { None } else { core.tag(node.id) };
     let disabled = tag.is_some() && core.is_disabled(node.id);
+    let natural = element.and_then(|element| element.natural);
+    let image = element
+        .filter(|element| element.tag == "img")
+        .and_then(|element| element.attr("src"));
     SnNode {
         id: node.id,
         parent: node.parent.unwrap_or(u32::MAX),
+        index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
         x: frame.x,
@@ -286,6 +422,12 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
+        image: image.map_or(SnStr::EMPTY, SnStr::of),
+        image_rect: if image.is_some() {
+            image_rect(natural, node, style)
+        } else {
+            [0.0; 4]
+        },
     }
 }
 
@@ -298,6 +440,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         nodes: Vec::new(),
         value: String::new(),
         ids: Vec::new(),
+        removed: Vec::new(),
+        seen: HashMap::new(),
     }))
 }
 
@@ -355,19 +499,93 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
 }
 
 /// # Safety
-/// `core` must be live and `count` writable. The result stays valid until the next call on `core`.
+/// `core` must be live. The result stays valid until the next call on `core`; copy any strings
+/// a node points to before then.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_render(core: *mut SnCore, count: *mut usize) -> *const SnNode {
-    let SnCore { core, nodes, .. } = unsafe { &mut *core };
-    core.update();
+pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
+    let SnCore {
+        core,
+        nodes,
+        removed,
+        seen,
+        ..
+    } = unsafe { &mut *core };
+    let changes = core.take_changes();
     nodes.clear();
-    for node in core.rendered() {
-        if let Some(style) = core.style(node.style_of) {
-            nodes.push(node_of(core, node, style));
+    removed.clear();
+    let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
+    if changes.layout {
+        let mut next = HashMap::with_capacity(seen.len());
+        let mut indices: HashMap<u32, u32> = HashMap::new();
+        for node in core.rendered() {
+            let Some(style) = core.style(node.style_of) else {
+                continue;
+            };
+            let mut converted = node_of(core, node, style);
+            let index = indices.entry(converted.parent).or_insert(0);
+            converted.index = *index;
+            *index += 1;
+            let print = fingerprint(&converted);
+            if seen.get(&converted.id).map(|(print, _)| *print) != Some(print)
+                || forced.contains(&converted.id)
+            {
+                nodes.push(converted);
+            }
+            next.insert(converted.id, (print, converted.index));
+        }
+        removed.extend(seen.keys().filter(|id| !next.contains_key(id)));
+        *seen = next;
+    } else {
+        let mut visited = HashSet::new();
+        let tree = core.tree();
+        let candidates =
+            changes
+                .styles
+                .iter()
+                .chain(&changes.attributes)
+                .flat_map(|&id| {
+                    std::iter::once(id).chain(tree.children(id).filter(|&child| {
+                        matches!(tree.node(child).kind, crate::tree::Kind::Text(_))
+                    }))
+                });
+        for id in candidates {
+            if !visited.insert(id) {
+                continue;
+            }
+            let (Some(node), Some(&(print, index))) = (core.render_node(id), seen.get(&id)) else {
+                continue;
+            };
+            let Some(style) = core.style(node.style_of) else {
+                continue;
+            };
+            let mut converted = node_of(core, node, style);
+            converted.index = index;
+            let next = fingerprint(&converted);
+            if next != print || forced.contains(&id) {
+                nodes.push(converted);
+                seen.insert(id, (next, index));
+            }
         }
     }
-    unsafe { *count = nodes.len() };
-    nodes.as_ptr()
+    SnChanges {
+        nodes: nodes.as_ptr(),
+        count: nodes.len(),
+        removed: removed.as_ptr(),
+        removed_count: removed.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live and `rect` must point to four writable floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32) -> bool {
+    let core = unsafe { &mut *core };
+    let Some(frame) = core.core.absolute_frame(id) else {
+        return false;
+    };
+    let out = unsafe { std::slice::from_raw_parts_mut(rect, 4) };
+    out.copy_from_slice(&[frame.x, frame.y, frame.width, frame.height]);
+    true
 }
 
 /// # Safety

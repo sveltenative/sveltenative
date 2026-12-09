@@ -1,0 +1,105 @@
+import Foundation
+import SvelteNativeEngine
+
+private let reasons: Dictionary<Int, String> = [
+  100: "Continue", 101: "Switching Protocols", 200: "OK", 201: "Created", 202: "Accepted",
+  203: "Non-Authoritative Information", 204: "No Content", 205: "Reset Content", 206: "Partial Content",
+  300: "Multiple Choices", 301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified",
+  307: "Temporary Redirect", 308: "Permanent Redirect", 400: "Bad Request", 401: "Unauthorized",
+  402: "Payment Required", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 406: "Not Acceptable",
+  408: "Request Timeout", 409: "Conflict", 410: "Gone", 411: "Length Required", 412: "Precondition Failed",
+  413: "Payload Too Large", 414: "URI Too Long", 415: "Unsupported Media Type", 416: "Range Not Satisfiable",
+  417: "Expectation Failed", 418: "I'm a teapot", 421: "Misdirected Request", 422: "Unprocessable Entity",
+  425: "Too Early", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests",
+  431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons", 500: "Internal Server Error",
+  501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout",
+  505: "HTTP Version Not Supported",
+]
+
+@MainActor
+final class Transport: NSObject, URLSessionDataDelegate {
+  weak var engine: SNEngine?
+  private var session: URLSession?
+  private var requests: Dictionary<Int, UInt32> = [:]
+  private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
+
+  func start(
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+  ) {
+    guard let target = URL(string: url) else {
+      engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
+      return
+    }
+    var request = URLRequest(url: target)
+    request.httpMethod = method
+    request.httpBody = body
+    for pair in headers where pair.count == 2 {
+      request.addValue(pair[1], forHTTPHeaderField: pair[0])
+    }
+    let session =
+      self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
+    self.session = session
+    let task = session.dataTask(with: request)
+    requests[task.taskIdentifier] = id
+    tasks[id] = task
+    task.resume()
+  }
+
+  func cancel(_ id: UInt32) {
+    guard let task = tasks.removeValue(forKey: id) else { return }
+    requests[task.taskIdentifier] = nil
+    task.cancel()
+  }
+
+  func cancelAll() {
+    for id in Array(tasks.keys) { cancel(id) }
+  }
+
+  func invalidate() {
+    cancelAll()
+    session?.invalidateAndCancel()
+    session = nil
+  }
+
+  private func responded(_ task: URLSessionDataTask, _ response: URLResponse) {
+    guard let id = requests[task.taskIdentifier] else { return }
+    let http = response as? HTTPURLResponse
+    let status = http?.statusCode ?? 200
+    var headers: Array<Array<String>> = []
+    for (name, value) in http?.allHeaderFields ?? [:] {
+      headers.append(["\(name)".lowercased(), "\(value)"])
+    }
+    if http == nil, let type = response.mimeType { headers.append(["content-type", type]) }
+    headers.sort { $0[0] < $1[0] }
+    engine?.responded(
+      id, status: status, statusText: reasons[status] ?? "", url: response.url?.absoluteString ?? "",
+      headers: headers)
+  }
+
+  private func received(_ task: URLSessionDataTask, _ data: Data) {
+    guard let id = requests[task.taskIdentifier] else { return }
+    engine?.received(id, data: data)
+  }
+
+  private func completed(_ task: URLSessionTask, _ error: (any Error)?) {
+    guard let id = requests.removeValue(forKey: task.taskIdentifier) else { return }
+    tasks[id] = nil
+    engine?.completed(id, error: error.map { "Failed to fetch: \($0.localizedDescription)" })
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    MainActor.assumeIsolated { responded(dataTask, response) }
+    completionHandler(.allow)
+  }
+
+  nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    MainActor.assumeIsolated { received(dataTask, data) }
+  }
+
+  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    MainActor.assumeIsolated { completed(task, error) }
+  }
+}

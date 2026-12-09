@@ -2,9 +2,21 @@ import CoreText
 import SvelteNativeCore
 import UIKit
 
+enum ViewKind {
+  case box, text, toggle, image, scroller, field, area
+
+  var isReusable: Bool {
+    switch self {
+    case .box, .text, .toggle, .image: true
+    case .scroller, .field, .area: false
+    }
+  }
+}
+
 struct Node {
   var id: UInt32
   var parent: UInt32
+  var index: Int
   var tag: String
   var disabled: Bool
   var frame: CGRect
@@ -31,10 +43,13 @@ struct Node {
   var decoration: TextDecoration
   var scroll: UInt8
   var contentSize: CGSize
+  var image: String
+  var imageRect: CGRect
 
   init(_ node: SnNode) {
     id = node.id
     parent = node.parent
+    index = Int(node.index)
     tag = String(node.tag)
     disabled = node.disabled
     frame = CGRect(x: CGFloat(node.x), y: CGFloat(node.y), width: CGFloat(node.width), height: CGFloat(node.height))
@@ -65,9 +80,21 @@ struct Node {
     decoration = TextDecoration(lines: node.decoration, style: node.decoration_style, color: node.decoration_color)
     scroll = node.scroll
     contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
+    image = String(node.image)
+    let rect = node.image_rect
+    imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
   }
 
   var isTextControl: Bool { control == 1 || control == 2 }
+
+  var kind: ViewKind {
+    if control == 1 { return .field }
+    if control == 2 { return .area }
+    if scroll != 0, id != 0 { return .scroller }
+    if control == 3 || control == 4 { return .toggle }
+    if !image.isEmpty { return .image }
+    return text.isEmpty ? .box : .text
+  }
 
   var contentInset: UIEdgeInsets {
     UIEdgeInsets(
@@ -142,9 +169,13 @@ final class NodeView: UIView {
 
   private var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var imageClip: CALayer?
+  private var imageLayer: CALayer?
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
-  private var inset = UIEdgeInsets.zero
+  private(set) var inset = UIEdgeInsets.zero
+  var kind = ViewKind.box
+  var imageKey: String?
 
   var contentView: UIView { scroller?.content ?? self }
 
@@ -164,6 +195,17 @@ final class NodeView: UIView {
 
   func childFrame(_ frame: CGRect) -> CGRect {
     scroller == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
+  }
+
+  func prepareForReuse() {
+    textLayer?.contents = nil
+    imageLayer?.contents = nil
+    imageKey = nil
+    accessibilityLabel = nil
+  }
+
+  func showImage(_ image: CGImage?) {
+    imageLayer?.contents = image
   }
 
   func update(
@@ -270,6 +312,41 @@ final class NodeView: UIView {
     } else if let control {
       control.removeFromSuperview()
       self.control = nil
+    }
+
+    if node.visible, !node.image.isEmpty {
+      let clip = imageClip ?? CALayer()
+      let drawn = imageLayer ?? CALayer()
+      if imageClip == nil {
+        clip.masksToBounds = true
+        drawn.contentsGravity = .resize
+        clip.addSublayer(drawn)
+        layer.insertSublayer(clip, at: 0)
+        imageClip = clip
+        imageLayer = drawn
+      }
+      let box = node.contentInset
+      let content = CGRect(origin: .zero, size: size).inset(by: box)
+      clip.frame = content
+      let inner = [
+        CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
+        CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
+        CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
+        CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
+      ]
+      if inner.allSatisfy({ $0 == .zero }) {
+        clip.mask = nil
+      } else {
+        let mask = clip.mask as? CAShapeLayer ?? CAShapeLayer()
+        mask.path = roundedPath(CGRect(origin: .zero, size: content.size), radii: inner)
+        clip.mask = mask
+      }
+      drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+    } else if let imageClip {
+      imageClip.removeFromSuperlayer()
+      self.imageClip = nil
+      imageLayer = nil
+      imageKey = nil
     }
 
     if node.visible, node.appearance, node.control == 3 || node.control == 4 {

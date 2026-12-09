@@ -5,11 +5,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-internal class NativeHost(private val view: SvelteNativeView) {
+internal class NativeHost(private val view: SvelteNativeView, baseURL: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(3)
-  private var handle = nativeCreate(measured, deviceName)
+  private var handle = nativeCreate(measured, deviceName, baseURL)
 
   fun setEnv(width: Float, height: Float, fontScale: Float, dark: Boolean, reducedMotion: Boolean, safeArea: FloatArray) =
     nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3])
@@ -20,7 +20,7 @@ internal class NativeHost(private val view: SvelteNativeView) {
 
   fun receive(text: String) = nativeReceive(handle, text)
 
-  fun draw() { if (handle != 0L) nativeRender(handle) }
+  fun sync() { if (handle != 0L) nativeSync(handle) }
 
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
@@ -36,11 +36,23 @@ internal class NativeHost(private val view: SvelteNativeView) {
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
 
-  fun setScroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeSetScroll(handle, id, x, y) }
+  fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
 
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
+
+  fun loaded(id: Int, width: Int, height: Int) { if (handle != 0L) nativeLoaded(handle, id, width, height) }
+
+  fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
+
+  fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
+    if (handle != 0L) nativeResponded(handle, id, status, statusText, url, headers)
+  }
+
+  fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
+
+  fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
   fun destroy() {
     for (runnable in timers.values) handler.removeCallbacks(runnable)
@@ -62,8 +74,20 @@ internal class NativeHost(private val view: SvelteNativeView) {
     out: FloatArray,
   ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, lineHeight, wraps, maxWidth, out)
 
-  fun render(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>, tags: Array<String?>) =
-    view.apply(frame, count, texts, families, tags)
+  fun render(
+    frame: IntArray,
+    count: Int,
+    strings: Array<String?>,
+    removed: IntArray,
+    loads: IntArray,
+    sources: Array<String?>,
+    cancels: IntArray,
+  ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
+
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
+    view.network.request(id, method, url, headers, body)
+
+  fun cancelRequest(id: Int) = view.network.cancel(id)
 
   fun scheduleTimer(id: Int, delay: Long) {
     val runnable = Runnable {
@@ -81,6 +105,9 @@ internal class NativeHost(private val view: SvelteNativeView) {
   fun screenshot(): String = view.screenshot()
 
   fun tap(x: Float, y: Float) = view.tap(x, y)
+
+  fun sweep(id: Int, dy: Float, duration: Double) =
+    view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
 
   fun prefer(dark: Int, fontScale: Float) =
     view.prefer(if (dark < 0) null else dark == 1, fontScale.takeUnless { it.isNaN() })
@@ -112,7 +139,7 @@ internal class NativeHost(private val view: SvelteNativeView) {
 
   fun storageClear() = view.storageClear()
 
-  private external fun nativeCreate(measured: FloatArray, name: String): Long
+  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String): Long
   private external fun nativeSetEnv(
     handle: Long,
     width: Float,
@@ -128,7 +155,7 @@ internal class NativeHost(private val view: SvelteNativeView) {
   private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
-  private external fun nativeRender(handle: Long)
+  private external fun nativeSync(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean
@@ -136,10 +163,23 @@ internal class NativeHost(private val view: SvelteNativeView) {
   private external fun nativeInput(handle: Long, id: Int, value: String): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
-  private external fun nativeSetScroll(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeSwept(handle: Long, result: String)
+  private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
+  private external fun nativeLoaded(handle: Long, id: Int, width: Int, height: Int)
+  private external fun nativeFailed(handle: Long, id: Int)
+  private external fun nativeResponded(
+    handle: Long,
+    id: Int,
+    status: Int,
+    statusText: String,
+    url: String,
+    headers: Array<String>,
+  )
+  private external fun nativeReceived(handle: Long, id: Int, chunk: ByteArray)
+  private external fun nativeCompleted(handle: Long, id: Int, error: String?)
   private external fun nativeDestroy(handle: Long)
 
   companion object {

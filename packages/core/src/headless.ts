@@ -1,7 +1,9 @@
 import type { Component } from "svelte";
+import { Buffer } from "node:buffer";
 import { createRequire } from "node:module";
 import { flushSync, mount, unmount } from "svelte";
 import type { Host, HostStorage } from "./host.ts";
+import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
   activeElement,
@@ -10,12 +12,15 @@ import renderer, {
   connect,
   emulateTyping,
   flush,
+  hostFailed,
   hostFocused,
+  hostLoaded,
   hostScrolled,
   html,
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
+import { IntersectionObserver } from "./web/intersection.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
 export type Viewport = {
@@ -27,7 +32,13 @@ export type Viewport = {
 };
 const PHONE: Viewport = { width: 390, height: 844 };
 
-export type Options = { viewport?: Viewport; storage?: Map<string, string> };
+type ImageSize = [number, number] | null;
+
+export type Options = {
+  viewport?: Viewport;
+  storage?: Map<string, string>;
+  images?: (src: string) => ImageSize;
+};
 export type Rect = { x: number; y: number; width: number; height: number };
 
 type NativeCore = {
@@ -65,6 +76,13 @@ function textOf(element: SNElement): string {
 
 const shared = new native.Core();
 
+function dataImage(src: string): ImageSize {
+  const match = /^data:[^,]*;base64,(.*)$/s.exec(src);
+  return match == null
+    ? null
+    : imageSize(Buffer.from(match[1] ?? "", "base64"));
+}
+
 export function memoryStorage(map: Map<string, string>): HostStorage {
   return {
     load: () => JSON.stringify(Object.fromEntries(map)),
@@ -80,10 +98,19 @@ export function memoryStorage(map: Map<string, string>): HostStorage {
 
 export class Headless {
   private readonly instance: Record<string, unknown>;
+  private readonly images: (src: string) => ImageSize;
+  private readonly loaded = new Map<SNElement, string>();
+  private viewport: Viewport;
   readonly core = shared;
 
-  constructor(component: Component, { viewport, storage }: Options = {}) {
-    this.core.setViewport(viewport ?? PHONE);
+  constructor(
+    component: Component,
+    { viewport, storage, images }: Options = {},
+  ) {
+    this.viewport = viewport ?? PHONE;
+    this.images = images ?? dataImage;
+    this.core.setViewport(this.viewport);
+    Object.assign(globalThis, { IntersectionObserver });
     for (const [name, backend] of [
       ["localStorage", memoryStorage(storage ?? new Map<string, string>())],
       ["sessionStorage", null],
@@ -95,12 +122,16 @@ export class Headless {
       });
     const host: Host = {
       apply: (words, strings) => this.core.apply(words, strings),
+      rect: (id) => this.core.rect(id),
+      computed: (id, property) => this.core.computed(id, property),
+      viewport: () => [this.viewport.width, this.viewport.height],
       scrollTo: (id, x, y) => {
         this.scrollTo(id, x, y);
       },
     };
     connect(host);
     clear();
+    this.scrollTo(html.id, 0, 0);
     this.instance = mount(component, { target: body, renderer });
     this.settle();
   }
@@ -114,9 +145,25 @@ export class Headless {
     hostScrolled(id, left, top);
   }
 
+  private loadImages(): boolean {
+    let hasLoaded = false;
+    for (const element of elements(body)) {
+      const src = element.tag === "img" ? element.attributes.get("src") : null;
+      if (src == null || this.loaded.get(element) === src) continue;
+      this.loaded.set(element, src);
+      const size = this.images(src);
+      if (size == null) hostFailed(element.id);
+      else hostLoaded(element.id, size[0], size[1]);
+      hasLoaded = true;
+    }
+    return hasLoaded;
+  }
+
   settle(): void {
-    flushSync();
-    flush();
+    do {
+      flushSync();
+      flush();
+    } while (this.loadImages());
   }
 
   find(isMatch: (element: SNElement) => boolean): SNElement {
@@ -205,6 +252,7 @@ export class Headless {
   }
 
   resize(viewport: Viewport): void {
+    this.viewport = viewport;
     this.core.setViewport(viewport);
   }
 

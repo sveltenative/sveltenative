@@ -11,24 +11,24 @@ private let measure: SnMeasure = { context, text, font, maxWidth in
   return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee, maxWidth: maxWidth)
 }
 
-private let none = UInt32.max
-
 @MainActor
 public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
+  let baseURL: URL?
 
   private let textEngine = TextEngine()
   private let storage: Storage
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
+  private let transport = Transport()
+  private var renderer: Renderer!
+  private var sweep: FrameProbe?
   private var core: OpaquePointer
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
-  private var views: Dictionary<UInt32, NodeView> = [:]
-  private var parents: Dictionary<UInt32, UInt32> = [:]
   private var reported: Dictionary<UInt32, CGPoint> = [:]
   private var env: SnEnv?
   private var fontScale: Float?
@@ -38,10 +38,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
 
-  public init(origin: String = Bundle.main.bundleIdentifier ?? "app") {
+  public init(origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil) {
     storage = Storage(origin: origin)
+    self.baseURL = baseURL
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
+    renderer = Renderer(owner: self, root: root, text: textEngine)
+    renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
     isMultipleTouchEnabled = false
     root.delegate = self
@@ -53,7 +56,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       release(target, at: point)
     }
     addGestureRecognizer(touches)
-    engine = SNEngine(core: core, name: name, delegate: self)
+    engine = makeEngine()
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
       (view: SvelteNativeView, _: UITraitCollection) in view.syncEnv()
     }
@@ -75,8 +78,15 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   isolated deinit {
+    transport.invalidate()
     engine = nil
     sn_core_free(core)
+  }
+
+  private func makeEngine() -> SNEngine {
+    let engine = SNEngine(core: core, name: name, baseURL: baseURL?.absoluteString ?? "", delegate: self)
+    transport.engine = engine
+    return engine
   }
 
   public func load(_ script: Data, sourceURL: String) {
@@ -86,13 +96,14 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
+    transport.cancelAll()
+    sweep?.stop()
+    sweep = nil
     engine = nil
     sn_core_free(core)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
-    engine = SNEngine(core: core, name: name, delegate: self)
-    for view in views.values { view.removeFromSuperview() }
-    views = [:]
-    parents = [:]
+    engine = makeEngine()
+    renderer.reset()
     reported = [:]
     env = nil
     pressed = nil
@@ -142,9 +153,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       reduced_motion: UIAccessibility.isReduceMotionEnabled,
       safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
+    let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     env = next
     sn_core_set_env(core, next)
-    if isEvaluated { render() }
+    engine?.setViewport(width: Double(next.width), height: Double(next.height))
+    guard isEvaluated else { return }
+    render()
+    if isResize { engine?.resized() }
   }
 
   private static func scale(of category: UIContentSizeCategory) -> Float {
@@ -152,7 +167,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     return Float(UIFontMetrics.default.scaledValue(for: 100, compatibleWith: traits) / 100)
   }
 
-  private func attribute(_ id: UInt32, _ name: String) -> String? {
+  func attribute(_ id: UInt32, _ name: String) -> String? {
     var name = name
     return name.withUTF8 { bytes in
       let value = sn_core_attribute(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count))
@@ -161,104 +176,18 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   private func render() {
-    var count = 0
-    guard let pointer = sn_core_render(core, &count) else { return }
-    let nodes = UnsafeBufferPointer(start: pointer, count: count).map(Node.init)
-    let scale = traitCollection.displayScale
-    let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
-    let tint = (
-      light: tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor,
-      dark: tintColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
-    )
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    var live = Set<UInt32>()
-    var nextIndex: Dictionary<UInt32, Int> = [:]
-    var origins: Dictionary<UInt32, CGPoint> = [:]
-    var buttonOf: Dictionary<UInt32, UInt32> = [:]
-    var formOf: Dictionary<UInt32, UInt32> = [:]
-    var labels: Dictionary<UInt32, Array<String>> = [:]
-    var html: Node?
-    var body: Node?
-
-    for node in nodes {
-      let view = views[node.id] ?? NodeView()
-      views[node.id] = view
-      parents[node.id] = node.parent
-      live.insert(node.id)
-
-      let parentView = node.parent == none ? nil : views[node.parent]
-      let parent = parentView?.contentView ?? root.content
-      let index = nextIndex[node.parent, default: 0]
-      nextIndex[node.parent] = index + 1
-      if view.superview !== parent || index >= parent.subviews.count || parent.subviews[index] !== view {
-        parent.insertSubview(view, at: index)
-      }
-
-      let parentOrigin = origins[node.parent] ?? .zero
-      let exact = node.frame.offsetBy(dx: parentOrigin.x, dy: parentOrigin.y)
-      let snapped = CGRect(
-        x: snap(exact.minX), y: snap(exact.minY),
-        width: snap(exact.maxX) - snap(exact.minX), height: snap(exact.maxY) - snap(exact.minY))
-      origins[node.id] = snapped.origin
-      let local = snapped.offsetBy(dx: -parentOrigin.x, dy: -parentOrigin.y)
-      let frame = parentView?.childFrame(local) ?? local
-
-      if node.tag == "form" {
-        formOf[node.id] = node.id
-      } else if let form = formOf[node.parent] {
-        formOf[node.id] = form
-      }
-      let field =
-        node.isTextControl
-        ? FieldConfig(
-          node, font: textEngine.font(for: node.textStyle) as UIFont, inForm: formOf[node.parent] != nil,
-          attribute: { self.attribute(node.id, $0) })
-        : nil
-      let value = node.isTextControl ? attribute(node.id, "value") ?? "" : nil
-      view.update(
-        node, frame: frame, scale: scale, tint: tint, text: textEngine, field: field, value: value, owner: self)
-      if node.id == 0 { html = node }
-      if node.id == 1 { body = node }
-
-      let isButton = node.tag == "button"
-      let button = isButton ? node.id : buttonOf[node.parent]
-      if let button { buttonOf[node.id] = button }
-      if !node.text.isEmpty, node.visible, let button {
-        labels[button, default: []].append(node.text.trimmingCharacters(in: .whitespacesAndNewlines))
-      }
-      let isToggle = node.control == 3 || node.control == 4
-      view.isAccessibilityElement =
-        node.visible && (isButton || isToggle || (button == nil && !node.text.isEmpty && !node.isTextControl))
-      view.accessibilityLabel =
-        isToggle ? attribute(node.id, "aria-label") : node.text.trimmingCharacters(in: .whitespacesAndNewlines)
-      var traits: UIAccessibilityTraits = isButton || isToggle ? .button : node.text.isEmpty ? .none : .staticText
-      if node.disabled, isButton || isToggle { traits.insert(.notEnabled) }
-      if isToggle, node.checked { traits.insert(.selected) }
-      view.accessibilityTraits = traits
-    }
-    for (button, parts) in labels {
-      views[button]?.accessibilityLabel = parts.joined(separator: " ")
-    }
-    for (id, view) in views where !live.contains(id) {
-      if let control = view.control, control.isFirstResponder {
-        programmatic { _ = control.resignFirstResponder() }
-      }
-      view.removeFromSuperview()
-      views[id] = nil
-      parents[id] = nil
-      reported[id] = nil
-    }
-    if let html {
-      root.update(content: html.contentSize, axes: html.scroll)
-      let canvas = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
+    let start = CACurrentMediaTime()
+    let changes = sn_core_changes(core)
+    let applied = CACurrentMediaTime()
+    let canvas = renderer.apply(changes)
+    renderer.timing = (applied - start, CACurrentMediaTime() - applied)
+    if canvas, let html = renderer.node(0) {
+      let body = renderer.node(1)
+      let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
       let dark = SnColor(r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1)
-      backgroundColor = UIColor(snColor: canvas ?? (html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)))
+      backgroundColor = UIColor(snColor: fill ?? (html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)))
     }
-    CATransaction.commit()
-
-    if let id = pendingFocus, let control = views[id]?.control {
+    if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
       programmatic { _ = control.becomeFirstResponder() }
     }
@@ -268,10 +197,12 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     guard isEvaluated, self.point(inside: point, with: event) else { return super.hitTest(point, with: event) }
     let target = sn_core_hit_test(core, Float(point.x), Float(point.y))
     var id = target
-    while id != none, let view = views[id] {
-      if id == target, let control = view.control, control.isUsable { return control }
-      if let scroller = view.scroller { return scroller }
-      id = parents[id] ?? none
+    while id != noNode {
+      if let view = renderer.view(id) {
+        if id == target, let control = view.control, control.isUsable { return control }
+        if let scroller = view.scroller { return scroller }
+      }
+      id = renderer.parent(of: id)
     }
     return root
   }
@@ -284,10 +215,14 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   private func release(_ target: UInt32, at point: CGPoint?) {
-    sn_core_press(core, none)
+    sn_core_press(core, noNode)
     render()
-    guard target != none, let point, sn_core_hit_test(core, Float(point.x), Float(point.y)) == target else { return }
+    guard target != noNode, let point, sn_core_hit_test(core, Float(point.x), Float(point.y)) == target else { return }
     _ = engine?.dispatch(target, type: "click")
+  }
+
+  func resign(_ control: any TextControl) {
+    programmatic { _ = control.resignFirstResponder() }
   }
 
   private func programmatic(_ body: () -> Void) {
@@ -298,7 +233,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   private func scroller(for id: UInt32) -> Scroller? {
-    id == 0 ? root : views[id]?.scroller
+    renderer.scroller(id)
   }
 
   private func updateInsets() {
@@ -357,12 +292,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   func textControlDidBeginEditing(_ control: any TextControl) {
     focusedControl = control
+    renderer.pin(control.nodeID)
     if !isProgrammatic { engine?.focused(Int32(control.nodeID)) }
     UIView.animate(withDuration: 0.25) { self.revealFocused() }
   }
 
   func textControlDidEndEditing(_ control: any TextControl) {
-    if focusedControl === control { focusedControl = nil }
+    if focusedControl === control {
+      focusedControl = nil
+      renderer.pin(nil)
+    }
     if !isProgrammatic { engine?.focused(-1) }
   }
 
@@ -370,6 +309,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     guard let scroller = scrollView as? Scroller else { return }
     let offset = scroller.contentOffset
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
+    renderer.scrolled(scroller)
     let position = reportable(scroller)
     guard reported[scroller.nodeID] != position else { return }
     reported[scroller.nodeID] = position
@@ -388,6 +328,39 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     render()
   }
 
+  public func engineLayout() -> Data {
+    renderer.layout(core)
+  }
+
+  public func engineRequest(
+    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+  ) {
+    transport.start(request, method: method, url: url, headers: headers, body: body)
+  }
+
+  public func engineCancelRequest(_ request: UInt32) {
+    transport.cancel(request)
+  }
+
+  public func engineStats() -> Dictionary<String, NSNumber> {
+    renderer.stats
+  }
+
+  public func engineSweep(
+    _ target: UInt32, dy: Double, duration: Double, completion: @escaping (Dictionary<String, NSNumber>) -> Void
+  ) {
+    guard let scroller = scroller(for: target) else {
+      completion([:])
+      return
+    }
+    sweep?.stop()
+    sweep = FrameProbe(scroller: scroller, dy: dy, duration: duration / 1000) { [weak self] result in
+      guard let self else { return }
+      sweep = nil
+      completion(result.merging(renderer.stats) { first, _ in first })
+    }
+  }
+
   public func engineScreenshot() -> String {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
@@ -402,7 +375,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let point = CGPoint(x: x, y: y)
     let target = press(at: point)
     release(target, at: point)
-    if let control = views[target]?.control, control.isUsable, !control.isFirstResponder {
+    if let control = renderer.view(target)?.control, control.isUsable, !control.isFirstResponder {
       _ = control.becomeFirstResponder()
     }
   }
@@ -434,7 +407,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineFocus(_ target: UInt32) {
-    guard let control = views[target]?.control else {
+    if renderer.view(target) == nil, renderer.node(target) != nil { renderer.reveal(target) }
+    guard let control = renderer.view(target)?.control else {
       pendingFocus = target
       return
     }
@@ -445,7 +419,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineBlur(_ target: UInt32) {
     if pendingFocus == target { pendingFocus = nil }
-    guard let control = views[target]?.control, control.isFirstResponder else { return }
+    guard let control = renderer.view(target)?.control, control.isFirstResponder else { return }
     programmatic { _ = control.resignFirstResponder() }
   }
 
@@ -467,7 +441,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   public func engineType(_ target: UInt32, text: String) {
-    guard let control = views[target]?.control, control.isUsable else { return }
+    guard let control = renderer.view(target)?.control, control.isUsable else { return }
     if !control.isFirstResponder { _ = control.becomeFirstResponder() }
     for (index, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
       if index > 0 { control.pressReturn() }

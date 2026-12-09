@@ -4,16 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import kotlin.math.max
 import kotlin.math.min
 
 @SuppressLint("ViewConstructor")
-internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll: (ScrollBox) -> Unit) :
+internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll: (ScrollBox) -> Unit) :
   ScrollView(context) {
-  inner class Content(context: Context) : ViewGroup(context) {
+  inner class Content(context: Context) : NodeGroup(context) {
     var contentWidth = 0
     var contentHeight = 0
 
@@ -23,11 +22,11 @@ internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
       setMeasuredDimension(contentWidth, contentHeight)
-      for (index in 0 until childCount) (getChildAt(index) as NodeView).measureFrame()
+      for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.measureFrame()
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-      for (index in 0 until childCount) (getChildAt(index) as NodeView).layoutFrame()
+      for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
     }
   }
 
@@ -35,6 +34,7 @@ internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll
   val content = Content(context)
   var reportedX = 0f
   var reportedY = 0f
+  private var silent = false
 
   init {
     isFillViewport = false
@@ -43,8 +43,8 @@ internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll
     horizontal.clipChildren = false
     horizontal.addView(content, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     addView(horizontal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-    setOnScrollChangeListener { _, _, _, _, _ -> onScroll(this) }
-    horizontal.setOnScrollChangeListener { _, _, _, _, _ -> onScroll(this) }
+    setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
+    horizontal.setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
   }
 
   val offsetX get() = horizontal.scrollX
@@ -66,6 +66,15 @@ internal class ScrollBox(context: Context, val nodeId: Int, private val onScroll
   fun scrollToOffset(x: Int, y: Int) {
     horizontal.scrollTo(x, 0)
     scrollTo(0, y)
+  }
+
+  fun restore(x: Int, y: Int) {
+    silent = true
+    try {
+      scrollToOffset(x, y)
+    } finally {
+      silent = false
+    }
   }
 
   fun scrollByOffset(dx: Int, dy: Int) {

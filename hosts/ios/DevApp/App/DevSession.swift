@@ -22,7 +22,9 @@ final class DevSession: NSObject, URLSessionWebSocketDelegate {
     origin.scheme = server.scheme
     origin.host = server.host
     origin.port = server.port
-    view = SvelteNativeView(origin: origin.string ?? server.absoluteString)
+    let name = origin.string ?? server.absoluteString
+    origin.path = "/"
+    view = SvelteNativeView(origin: name, baseURL: origin.url)
     super.init()
     session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     view.onSend = { [weak self] text in self?.send(text) }

@@ -17,6 +17,62 @@ const STYLES = [
   "opacity",
 ];
 
+async function sweepInPage([selector, dy, milliseconds]: readonly [
+  string,
+  number,
+  number,
+]): Promise<Record<string, number>> {
+  const element =
+    selector === "html" || selector === "body"
+      ? (document.scrollingElement ?? document.documentElement)
+      : document.querySelector(selector);
+  if (element == null) throw new Error(`no element matches ${selector}`);
+  const start = element.scrollTop;
+  const duration = Math.max(milliseconds, 100);
+  const deltas: Array<number> = [];
+  const work: Array<number> = [];
+  let began: number | null = null;
+  let previous: number | null = null;
+  await new Promise<void>((resolve) => {
+    const tick = (now: number): void => {
+      const entered = performance.now();
+      if (previous != null) deltas.push(now - previous);
+      previous = now;
+      began ??= now;
+      const progress = Math.min(1, (now - began) / duration);
+      element.scrollTop = start + dy * progress;
+      work.push(performance.now() - entered);
+      if (progress < 1) requestAnimationFrame(tick);
+      else resolve();
+    };
+    requestAnimationFrame(tick);
+  });
+  const sorted = deltas.toSorted((a, b) => a - b);
+  const interval = sorted[Math.floor(sorted.length / 2)] ?? 1000 / 60;
+  let long = 0;
+  let dropped = 0;
+  for (const delta of deltas) {
+    if (delta <= interval * 1.5) continue;
+    long += 1;
+    dropped += Math.round(delta / interval) - 1;
+  }
+  let total = 0;
+  for (const value of work) total += value;
+  return {
+    frames: deltas.length,
+    frameBudgetMilliseconds: interval,
+    longFrames: long,
+    droppedFrames: dropped,
+    longestFrameMilliseconds: sorted.at(-1) ?? 0,
+    p95FrameMilliseconds:
+      sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
+      0,
+    maxScrollWorkMilliseconds: Math.max(0, ...work),
+    meanScrollWorkMilliseconds: work.length === 0 ? 0 : total / work.length,
+    scrolled: element.scrollTop - start,
+  };
+}
+
 function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
   const normalize = (text: string | null): string =>
     (text ?? "").replaceAll(/\s+/g, " ").trim();
@@ -216,6 +272,14 @@ export class WebDevice {
       }
       case "clock": {
         return this.clock(page, args);
+      }
+      case "frames": {
+        const [selector = "html", dy = "4000", milliseconds = "2000"] = args;
+        return page.evaluate(sweepInPage, [
+          selector,
+          Number(dy),
+          Number(milliseconds),
+        ] as const);
       }
       case "perf": {
         const { metrics } = await cdp.send("Performance.getMetrics");

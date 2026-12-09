@@ -29,18 +29,25 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class SvelteNativeView @JvmOverloads constructor(context: Context, origin: String = context.packageName) :
-  ViewGroup(context) {
+class SvelteNativeView @JvmOverloads constructor(
+  context: Context,
+  origin: String = context.packageName,
+  baseURL: String = "file:///android_asset/",
+) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
   internal val typesetter = Typesetter(density)
-  private val host = NativeHost(this)
+  private val host = NativeHost(this, baseURL)
+  internal val network = Network(Clients.http(context)) { host }
+  internal val images = Images(context, baseURL) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
+  private val pools = HashMap<Int, ArrayDeque<NodeView>>()
+  private val unordered = LinkedHashSet<NodeGroup>()
+  private val touched = ArrayList<NodeView>()
   private val pendingScrolls = LinkedHashSet<ScrollBox>()
   private val viewport = createScroll(0)
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
-  private var generation = 0
   private var pressed = NodeView.NONE
   private var downX = 0f
   private var downY = 0f
@@ -63,6 +70,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
   var preferredFontScale: Float? = null
 
   private val frameCallback = Choreographer.FrameCallback(::frame)
+  private var probe: FrameProbe? = null
   private val focusListener =
     ViewTreeObserver.OnGlobalFocusChangeListener { old, new ->
       if (quiet || applying) return@OnGlobalFocusChangeListener
@@ -99,6 +107,9 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
 
   fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    probe?.stop()
+    network.cancelAll()
+    images.cancelAll()
     host.destroy()
     storage.flush()
   }
@@ -117,6 +128,20 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
     return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
   }
 
+  internal fun sweep(id: Int, dy: Float, duration: Double, completion: (String) -> Unit) {
+    probe?.stop()
+    val box = box(id)
+    if (box == null) {
+      completion("{}")
+      return
+    }
+    val interval = 1000.0 / (display?.refreshRate ?: 60f)
+    probe = FrameProbe(box, dy, density, duration, interval) { result ->
+      probe = null
+      completion(result)
+    }
+  }
+
   internal fun tap(x: Float, y: Float) {
     val time = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -131,7 +156,6 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
     preferredFontScale = fontScale ?: preferredFontScale
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
-    host.draw()
   }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
@@ -154,43 +178,82 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
     pendingScrolls.remove(box)
   }
 
-  internal fun apply(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>, tags: Array<String?>) {
+  internal fun apply(
+    frame: IntArray,
+    count: Int,
+    strings: Array<String?>,
+    removed: IntArray,
+    loads: IntArray,
+    sources: Array<String?>,
+    cancels: IntArray,
+  ) {
     applying = true
     try {
-      place(frame, count, texts, families, tags)
+      for (id in removed) views[id]?.let(::unrealize)
+      place(frame, count, strings)
     } finally {
       applying = false
     }
+    for (id in cancels) images.cancel(id)
+    for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
   }
 
-  private fun place(frame: IntArray, count: Int, texts: Array<String?>, families: Array<String?>, tags: Array<String?>) {
-    generation++
-    val cursors = HashMap<ViewGroup, Int>()
-    for (index in 0 until count) {
-      val at = index * NodeView.STRIDE
+  private fun place(frame: IntArray, count: Int, strings: Array<String?>) {
+    for (record in 0 until count) {
+      val at = record * NodeView.STRIDE
       val id = frame[at]
-      val view = views.getOrPut(id) { NodeView(context, id, this) }
-      val parentNode = views[frame[at + 1]]
-      val parent: ViewGroup = parentNode?.container ?: viewport.content
-      view.update(frame, at, texts[index], families[index], tags[index], parentNode)
-      view.generation = generation
-      val position = cursors[parent] ?: 0
-      cursors[parent] = position + 1
-      if (view.parent !== parent || parent.getChildAt(position) !== view) {
-        (view.parent as? ViewGroup)?.removeView(view)
-        parent.addView(view, position)
+      val parentId = frame[at + 1]
+      val parentView = views[parentId]
+      if (parentId != NodeView.NONE && parentView == null) continue
+      val text = strings[record * 4]
+      val image = strings[record * 4 + 3]
+      val view =
+        views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image), id).also {
+          views[id] = it
+          if (image != null) images.promote(id)
+        }
+      val index = view.index
+      view.update(frame, at, text, strings[record * 4 + 1], strings[record * 4 + 2], image, parentView)
+      val container = parentView?.container ?: viewport.content
+      if (view.parent !== container) {
+        (view.parent as? NodeGroup)?.detach(view)
+        container.insert(view)
+      } else if (index != view.index) {
+        unordered.add(container)
       }
+      touched.add(view)
     }
-    val stale = views.values.filter { it.generation != generation }
-    for (view in stale) {
-      (view.parent as? ViewGroup)?.removeView(view)
-      view.scroll?.let(::forgetScroll)
-      views.remove(view.nodeId)
+    for (container in unordered) container.reorder()
+    unordered.clear()
+    for (view in touched) {
+      updateAccessibility(view)
+      generateSequence(views[view.parentId]) { views[it.parentId] }.firstOrNull { it.isButton }?.let(::updateAccessibility)
     }
-    for (view in views.values) updateAccessibility(view)
+    touched.clear()
     placeViewport()
     updateBars()
+  }
+
+  private fun obtain(kind: Int, id: Int): NodeView =
+    pools[kind]?.removeLastOrNull()?.also { it.bind(id) } ?: NodeView(context, id, this)
+
+  private fun unrealize(view: NodeView) {
+    (view.parent as? NodeGroup)?.detach(view)
+    release(view)
+  }
+
+  private fun release(view: NodeView) {
+    val container = view.container
+    for (child in container.nodes()) {
+      container.removeViewInLayout(child)
+      release(child)
+    }
+    if (views[view.nodeId] === view) views.remove(view.nodeId)
+    view.scroll?.let(::forgetScroll)
+    val pool = pools.getOrPut(view.kind) { ArrayDeque() }
+    view.recycle()
+    if (pool.size < POOL_LIMIT) pool.addLast(view)
   }
 
   private fun placeViewport() {
@@ -252,7 +315,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
         pressed = if (isFlingStop) NodeView.NONE else host.hitTest(x, y)
         if (pressed != NodeView.NONE) {
           host.press(pressed)
-          host.draw()
+          host.sync()
         }
       }
       MotionEvent.ACTION_MOVE ->
@@ -282,7 +345,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
   private fun release() {
     pressed = NodeView.NONE
     host.press(NodeView.NONE)
-    host.draw()
+    host.sync()
   }
 
   private fun contains(ancestor: Int, id: Int): Boolean =
@@ -354,7 +417,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
   }
 
   private fun scrolled(box: ScrollBox) {
-    host.setScroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     pendingScrolls.add(box)
     postFrame()
@@ -363,7 +426,6 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
   private fun report(box: ScrollBox) {
     val x = box.offsetX / density
     val y = box.offsetY / density
-    host.setScroll(box.nodeId, x, y)
     if (x == box.reportedX && y == box.reportedY) return
     box.reportedX = x
     box.reportedY = y
@@ -397,10 +459,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
     val next = floatArrayOf(bars.top / density, bars.right / density, bars.bottom / density, bars.left / density)
     if (!next.contentEquals(safeArea)) {
       safeArea = next
-      if (viewportWidth >= 0) {
-        updateEnv(viewportWidth, viewportHeight)
-        host.draw()
-      }
+      if (viewportWidth >= 0) updateEnv(viewportWidth, viewportHeight)
     }
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime == keyboardInset) return
@@ -455,14 +514,12 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
     super.onSizeChanged(w, h, oldw, oldh)
     if (w == viewportWidth && h == viewportHeight) return
     updateEnv(w, h)
-    host.draw()
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     if (viewportWidth < 0) return
     updateEnv(viewportWidth, viewportHeight)
-    host.draw()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -503,6 +560,7 @@ class SvelteNativeView @JvmOverloads constructor(context: Context, origin: Strin
 
   private companion object {
     const val FLING_GRACE = 100L
+    const val POOL_LIMIT = 256
     const val DARK_CANVAS = 0xFF121212.toInt()
   }
 }
