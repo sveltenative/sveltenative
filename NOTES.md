@@ -23,7 +23,13 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because JS allocates node IDs, an op in the buffer never needs a return value.
 - The headless host is Node plus the core, through an N-API binding (`crates/node`), which lets tests compile and mount components in-process in milliseconds. A headless host on Hermes follows once the device hosts exist, to catch differences between engines.
 - Stylesheets ship as flattened CSS text in rung 1. The core parses them with `cssparser` and `selectors` after Lightning CSS compiles them at build time. The binary stylesheet format waits until parsing shows up in a startup measurement.
+- Rust build cost stays low by design: one debug build of the core with its dependencies takes 122 MB, the crate registry takes 58 MB, and a rebuild after editing the core takes about a second. The old repo's disk use came from 36 worktrees, each with its own build folder, which one trunk removes. Dependencies build optimized and without debug info, and our own crates keep line tables only. The Cranelift backend and Cargo's build-folder cleanup are nightly-only, so we stay on stable.
+- Because Taffy has no inline layout, the core wraps each run of inline-level content in an anonymous flex row that wraps and aligns items on their baselines. Its `justify-content` follows `text-align`. An inline element that holds only text becomes one measured text leaf.
+- Layout keeps fractional positions, as Chromium does, and leaves snapping them to pixels to each platform.
 
 ## Deferred bugs
 
-None yet.
+- A `calc()` that mixes a length and a percentage resolves to the length alone.
+- A text leaf's frame spans the full line width rather than its widest line.
+- Because inline elements with element children lay out as nested flex rows, a line cannot break inside them.
+- Every update restyles every element against every rule, with no rule index or invalidation.

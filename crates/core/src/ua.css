@@ -1,0 +1,201 @@
+html,
+address,
+blockquote,
+body,
+center,
+dialog,
+div,
+figure,
+figcaption,
+footer,
+form,
+header,
+hr,
+legend,
+listing,
+main,
+p,
+plaintext,
+pre,
+search,
+xmp,
+article,
+aside,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+hgroup,
+nav,
+section,
+dir,
+dd,
+dl,
+dt,
+menu,
+ol,
+ul,
+li,
+fieldset,
+details,
+summary {
+  display: block;
+}
+
+head,
+link,
+meta,
+script,
+style,
+title,
+template,
+area,
+base,
+basefont,
+datalist,
+noembed,
+noframes,
+param,
+rp,
+[hidden] {
+  display: none;
+}
+
+body {
+  margin: 8px;
+}
+
+p,
+blockquote,
+figure,
+dl {
+  margin-block: 1em;
+}
+
+blockquote,
+figure {
+  margin-inline: 40px;
+}
+
+h1 {
+  font-size: 2em;
+  margin-block: 0.67em;
+  font-weight: bold;
+}
+h2 {
+  font-size: 1.5em;
+  margin-block: 0.83em;
+  font-weight: bold;
+}
+h3 {
+  font-size: 1.17em;
+  margin-block: 1em;
+  font-weight: bold;
+}
+h4 {
+  margin-block: 1.33em;
+  font-weight: bold;
+}
+h5 {
+  font-size: 0.83em;
+  margin-block: 1.67em;
+  font-weight: bold;
+}
+h6 {
+  font-size: 0.67em;
+  margin-block: 2.33em;
+  font-weight: bold;
+}
+
+ul,
+menu,
+dir,
+ol {
+  margin-block: 1em;
+  padding-inline-start: 40px;
+}
+
+dd {
+  margin-inline-start: 40px;
+}
+
+pre,
+xmp,
+plaintext,
+listing,
+code,
+kbd,
+samp,
+tt {
+  font-family: monospace;
+}
+
+pre {
+  white-space: pre;
+  margin-block: 1em;
+}
+
+b,
+strong {
+  font-weight: bold;
+}
+i,
+cite,
+em,
+var,
+dfn,
+address {
+  font-style: italic;
+}
+small {
+  font-size: smaller;
+}
+big {
+  font-size: larger;
+}
+
+a[href] {
+  color: #0000ee;
+}
+
+hr {
+  margin-block: 0.5em;
+  margin-inline: auto;
+  border-style: inset;
+  border-width: 1px;
+  color: gray;
+}
+
+input,
+textarea,
+select,
+button {
+  margin: 0;
+  font-size: 13.3333px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  text-align: start;
+}
+
+button {
+  padding-block: 1px;
+  padding-inline: 6px;
+  border: 2px outset buttonborder;
+  background-color: buttonface;
+  color: buttontext;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+fieldset {
+  margin-inline: 2px;
+  padding-block: 0.35em 0.625em;
+  padding-inline: 0.75em;
+  border: 2px groove threedface;
+}

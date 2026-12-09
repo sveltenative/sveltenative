@@ -225,6 +225,22 @@ impl Tree {
             .filter(|&child| self.element(child).is_some())
     }
 
+    pub fn capacity(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn destroy(&mut self, id: NodeId) {
+        if self.get(id).is_none() {
+            return;
+        }
+        self.detach(id);
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            stack.extend(self.children(current));
+            self.nodes[current as usize] = None;
+        }
+    }
+
     pub fn is_attached(&self, id: NodeId) -> bool {
         let mut current = Some(id);
         while let Some(node) = current {

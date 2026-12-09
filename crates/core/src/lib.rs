@@ -1,2 +1,215 @@
+pub mod css;
+pub mod layout;
 pub mod select;
+pub mod style;
+pub mod text;
 pub mod tree;
+pub mod values;
+
+use layout::{Frame, Layout, RenderNode};
+use style::{ComputedStyle, Env, Styler};
+use text::TextMeasurer;
+use tree::{Element, HTML, Kind, NodeId, State, Tree};
+
+pub mod op {
+    pub const CREATE_ELEMENT: u32 = 1;
+    pub const CREATE_TEXT: u32 = 2;
+    pub const CREATE_COMMENT: u32 = 3;
+    pub const CREATE_FRAGMENT: u32 = 4;
+    pub const INSERT: u32 = 5;
+    pub const REMOVE: u32 = 6;
+    pub const SET_TEXT: u32 = 7;
+    pub const SET_ATTR: u32 = 8;
+    pub const REMOVE_ATTR: u32 = 9;
+    pub const SET_STATE: u32 = 10;
+    pub const ADD_SHEET: u32 = 11;
+    pub const REMOVE_SHEET: u32 = 12;
+    pub const DESTROY: u32 = 13;
+    pub const NONE: u32 = u32::MAX;
+}
+
+#[derive(Debug)]
+pub enum OpError {
+    Truncated(usize),
+    Unknown(u32, usize),
+    MissingString(u32),
+}
+
+pub struct Core {
+    tree: Tree,
+    styler: Styler,
+    env: Env,
+    styles: Vec<Option<ComputedStyle>>,
+    render: Vec<RenderNode>,
+    dirty: bool,
+    measurer: Box<dyn TextMeasurer>,
+}
+
+impl Core {
+    pub fn new(measurer: Box<dyn TextMeasurer>) -> Self {
+        Self {
+            tree: Tree::new(),
+            styler: Styler::new(),
+            env: Env::default(),
+            styles: Vec::new(),
+            render: Vec::new(),
+            dirty: true,
+            measurer,
+        }
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    pub fn set_env(&mut self, env: Env) {
+        self.env = env;
+        self.dirty = true;
+    }
+
+    pub fn env(&self) -> Env {
+        self.env
+    }
+
+    pub fn apply(&mut self, words: &[u32], strings: &[String]) -> Result<(), OpError> {
+        let text = |index: u32| {
+            strings
+                .get(index as usize)
+                .ok_or(OpError::MissingString(index))
+        };
+        let mut at = 0;
+        while at < words.len() {
+            let code = words[at];
+            let arity = match code {
+                op::CREATE_COMMENT
+                | op::CREATE_FRAGMENT
+                | op::REMOVE
+                | op::REMOVE_SHEET
+                | op::DESTROY => 1,
+                op::CREATE_ELEMENT
+                | op::CREATE_TEXT
+                | op::SET_TEXT
+                | op::REMOVE_ATTR
+                | op::SET_STATE
+                | op::ADD_SHEET => 2,
+                op::INSERT | op::SET_ATTR => 3,
+                _ => return Err(OpError::Unknown(code, at)),
+            };
+            let args = words
+                .get(at + 1..at + 1 + arity)
+                .ok_or(OpError::Truncated(at))?;
+            match code {
+                op::CREATE_ELEMENT => self
+                    .tree
+                    .create(args[0], Kind::Element(Element::new(text(args[1])?))),
+                op::CREATE_TEXT => self
+                    .tree
+                    .create(args[0], Kind::Text(text(args[1])?.clone())),
+                op::CREATE_COMMENT => self.tree.create(args[0], Kind::Comment),
+                op::CREATE_FRAGMENT => self.tree.create(args[0], Kind::Fragment),
+                op::INSERT => {
+                    let anchor = (args[2] != op::NONE).then_some(args[2]);
+                    self.tree.insert(args[0], args[1], anchor);
+                }
+                op::REMOVE => self.tree.detach(args[0]),
+                op::SET_TEXT => {
+                    if let Some(node) = self.tree.get_mut(args[0]) {
+                        node.kind = Kind::Text(text(args[1])?.clone());
+                    }
+                }
+                op::SET_ATTR => {
+                    let (name, value) = (text(args[1])?, text(args[2])?);
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.set_attr(name, value);
+                    }
+                }
+                op::REMOVE_ATTR => {
+                    let name = text(args[1])?;
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.remove_attr(name);
+                    }
+                }
+                op::SET_STATE => {
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.state = State(args[1] as u8);
+                    }
+                }
+                op::ADD_SHEET => self.styler.add_sheet(args[0], text(args[1])?),
+                op::REMOVE_SHEET => self.styler.remove_sheet(args[0]),
+                _ => self.tree.destroy(args[0]),
+            }
+            at += 1 + arity;
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn restyle(&mut self) {
+        self.styler.prepare(&self.env);
+        self.styles = vec![None; self.tree.capacity()];
+        let initial = ComputedStyle::initial(&self.env);
+        let html = self.styler.compute(
+            &self.tree,
+            HTML,
+            &initial,
+            &initial,
+            &self.env,
+            self.env.medium(),
+        );
+        let rem = html.font_size;
+        let mut stack: Vec<NodeId> = self.tree.element_children(HTML).collect();
+        self.styles[HTML as usize] = Some(html);
+        while let Some(id) = stack.pop() {
+            let parent = self.tree.node(id).parent.expect("attached");
+            let parent_style = self.styles[parent as usize].clone().expect("parent styled");
+            let style =
+                self.styler
+                    .compute(&self.tree, id, &parent_style, &initial, &self.env, rem);
+            self.styles[id as usize] = Some(style);
+            stack.extend(self.tree.element_children(id));
+        }
+    }
+
+    pub fn update(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.restyle();
+        self.render = Layout::new(&self.tree, &self.styles).run(
+            self.env.width,
+            self.env.height,
+            self.measurer.as_ref(),
+        );
+        self.dirty = false;
+    }
+
+    pub fn render_nodes(&mut self) -> &[RenderNode] {
+        self.update();
+        &self.render
+    }
+
+    pub fn computed(&mut self, id: NodeId) -> Option<&ComputedStyle> {
+        self.update();
+        self.styles.get(id as usize).and_then(Option::as_ref)
+    }
+
+    pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
+        self.update();
+        self.render
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| node.frame)
+    }
+
+    pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
+        self.update();
+        let mut frame = self.render.iter().find(|node| node.id == id)?.clone();
+        while let Some(parent) = frame.parent {
+            let parent_node = self.render.iter().find(|node| node.id == parent)?;
+            frame.frame.x += parent_node.frame.x;
+            frame.frame.y += parent_node.frame.y;
+            frame.parent = parent_node.parent;
+        }
+        Some(frame.frame)
+    }
+}
