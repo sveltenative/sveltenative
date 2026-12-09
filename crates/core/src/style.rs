@@ -62,6 +62,7 @@ pub enum Display {
     InlineFlex,
     Grid,
     InlineGrid,
+    WebkitBox,
 }
 
 impl Display {
@@ -83,6 +84,7 @@ impl Display {
             Self::InlineFlex => "inline-flex",
             Self::Grid => "grid",
             Self::InlineGrid => "inline-grid",
+            Self::WebkitBox => "-webkit-box",
         }
     }
 }
@@ -134,6 +136,83 @@ pub enum WhiteSpace {
     NoWrap,
     PreWrap,
     PreLine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnicodeBidi {
+    Normal,
+    Embed,
+    Isolate,
+    BidiOverride,
+    IsolateOverride,
+    Plaintext,
+}
+
+impl UnicodeBidi {
+    const KEYWORDS: [(&str, Self); 6] = [
+        ("normal", Self::Normal),
+        ("embed", Self::Embed),
+        ("isolate", Self::Isolate),
+        ("bidi-override", Self::BidiOverride),
+        ("isolate-override", Self::IsolateOverride),
+        ("plaintext", Self::Plaintext),
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VerticalAlign {
+    Baseline,
+    Sub,
+    Super,
+    TextTop,
+    TextBottom,
+    Middle,
+    Top,
+    Bottom,
+    Length(Len),
+}
+
+impl VerticalAlign {
+    const KEYWORDS: [(&str, Self); 8] = [
+        ("baseline", Self::Baseline),
+        ("sub", Self::Sub),
+        ("super", Self::Super),
+        ("text-top", Self::TextTop),
+        ("text-bottom", Self::TextBottom),
+        ("middle", Self::Middle),
+        ("top", Self::Top),
+        ("bottom", Self::Bottom),
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverflowWrap {
+    Normal,
+    BreakWord,
+    Anywhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordBreak {
+    Normal,
+    BreakAll,
+    KeepAll,
+    BreakWord,
+}
+
+pub mod numeric {
+    pub const LINING: u8 = 1;
+    pub const OLDSTYLE: u8 = 2;
+    pub const PROPORTIONAL: u8 = 4;
+    pub const TABULAR: u8 = 8;
+    pub const SLASHED_ZERO: u8 = 16;
+    pub const KEYWORDS: [(&str, u8); 5] = [
+        ("lining-nums", LINING),
+        ("oldstyle-nums", OLDSTYLE),
+        ("proportional-nums", PROPORTIONAL),
+        ("tabular-nums", TABULAR),
+        ("slashed-zero", SLASHED_ZERO),
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +273,18 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
     pub text_transform: TextTransform,
+    pub rtl: bool,
+    pub unicode_bidi: UnicodeBidi,
+    pub vertical_align: VerticalAlign,
+    pub text_indent: Len,
+    pub word_spacing: f32,
+    pub overflow_wrap: OverflowWrap,
+    pub word_break: WordBreak,
+    pub ellipsis: bool,
+    pub line_clamp: Option<u32>,
+    pub box_orient_vertical: bool,
+    pub numeric: u8,
+    pub font_features: Rc<str>,
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
@@ -291,6 +382,18 @@ impl ComputedStyle {
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
+            rtl: false,
+            unicode_bidi: UnicodeBidi::Normal,
+            vertical_align: VerticalAlign::Baseline,
+            text_indent: Len::ZERO,
+            word_spacing: 0.0,
+            overflow_wrap: OverflowWrap::Normal,
+            word_break: WordBreak::Normal,
+            ellipsis: false,
+            line_clamp: None,
+            box_orient_vertical: false,
+            numeric: 0,
+            font_features: Rc::from(""),
             appearance: false,
             accent_color: None,
             caret_color: None,
@@ -322,6 +425,13 @@ impl ComputedStyle {
             white_space: parent.white_space,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
+            rtl: parent.rtl,
+            text_indent: parent.text_indent,
+            word_spacing: parent.word_spacing,
+            overflow_wrap: parent.overflow_wrap,
+            word_break: parent.word_break,
+            numeric: parent.numeric,
+            font_features: parent.font_features.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
             decoration: parent.used_decoration(),
@@ -371,6 +481,13 @@ const INHERITED: &[&str] = &[
     "white-space",
     "letter-spacing",
     "text-transform",
+    "direction",
+    "text-indent",
+    "word-spacing",
+    "overflow-wrap",
+    "word-break",
+    "font-variant-numeric",
+    "font-feature-settings",
     "accent-color",
     "caret-color",
     "color-scheme",
@@ -858,6 +975,18 @@ impl ComputedStyle {
             "white-space" => self.white_space = from.white_space,
             "letter-spacing" => self.letter_spacing = from.letter_spacing,
             "text-transform" => self.text_transform = from.text_transform,
+            "direction" => self.rtl = from.rtl,
+            "unicode-bidi" => self.unicode_bidi = from.unicode_bidi,
+            "vertical-align" => self.vertical_align = from.vertical_align,
+            "text-indent" => self.text_indent = from.text_indent,
+            "word-spacing" => self.word_spacing = from.word_spacing,
+            "overflow-wrap" => self.overflow_wrap = from.overflow_wrap,
+            "word-break" => self.word_break = from.word_break,
+            "text-overflow" => self.ellipsis = from.ellipsis,
+            "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
+            "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
+            "font-variant-numeric" => self.numeric = from.numeric,
+            "font-feature-settings" => self.font_features = from.font_features.clone(),
             "appearance" => self.appearance = from.appearance,
             "accent-color" => self.accent_color = from.accent_color,
             "caret-color" => self.caret_color = from.caret_color,
@@ -944,6 +1073,7 @@ impl ComputedStyle {
                     ["inline-flex"] | ["inline", "flex"] => Display::InlineFlex,
                     ["grid"] | ["block", "grid"] => Display::Grid,
                     ["inline-grid"] | ["inline", "grid"] => Display::InlineGrid,
+                    ["-webkit-box"] => Display::WebkitBox,
                     _ => return false,
                 };
                 self.display = display;
@@ -1236,6 +1366,123 @@ impl ComputedStyle {
                     .is_some(),
             },
             "list-style-type" => value == "none",
+            "direction" => {
+                self.rtl = match value {
+                    "ltr" => false,
+                    "rtl" => true,
+                    _ => return false,
+                };
+                true
+            }
+            "unicode-bidi" => UnicodeBidi::KEYWORDS
+                .iter()
+                .find(|(keyword, _)| *keyword == value)
+                .map(|(_, bidi)| self.unicode_bidi = *bidi)
+                .is_some(),
+            "vertical-align" => VerticalAlign::KEYWORDS
+                .iter()
+                .find(|(keyword, _)| *keyword == value)
+                .map(|(_, align)| *align)
+                .or_else(|| {
+                    len(value).map(|l| {
+                        VerticalAlign::Length(Len {
+                            px: l.px,
+                            pct: l.pct,
+                        })
+                    })
+                })
+                .map(|align| self.vertical_align = align)
+                .is_some(),
+            "text-indent" => len(value).map(|l| self.text_indent = l).is_some(),
+            "word-spacing" => match value {
+                "normal" => {
+                    self.word_spacing = 0.0;
+                    true
+                }
+                _ => len(value)
+                    .filter(|l| l.pct == 0.0)
+                    .map(|l| self.word_spacing = l.px)
+                    .is_some(),
+            },
+            "overflow-wrap" | "word-wrap" => {
+                self.overflow_wrap = match value {
+                    "normal" => OverflowWrap::Normal,
+                    "break-word" => OverflowWrap::BreakWord,
+                    "anywhere" => OverflowWrap::Anywhere,
+                    _ => return false,
+                };
+                true
+            }
+            "word-break" => {
+                self.word_break = match value {
+                    "normal" => WordBreak::Normal,
+                    "break-all" => WordBreak::BreakAll,
+                    "keep-all" => WordBreak::KeepAll,
+                    "break-word" => WordBreak::BreakWord,
+                    _ => return false,
+                };
+                true
+            }
+            "text-overflow" => {
+                self.ellipsis = match value {
+                    "clip" => false,
+                    "ellipsis" => true,
+                    _ => return false,
+                };
+                true
+            }
+            "-webkit-line-clamp" => match value {
+                "none" => {
+                    self.line_clamp = None;
+                    true
+                }
+                _ => value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|lines| *lines > 0)
+                    .map(|lines| self.line_clamp = Some(lines))
+                    .is_some(),
+            },
+            "-webkit-box-orient" => {
+                self.box_orient_vertical = match value {
+                    "vertical" | "block-axis" => true,
+                    "horizontal" | "inline-axis" => false,
+                    _ => return false,
+                };
+                true
+            }
+            "font-variant-numeric" => {
+                let mut bits = 0;
+                for part in value.split_whitespace() {
+                    if part == "normal" {
+                        continue;
+                    }
+                    match numeric::KEYWORDS
+                        .iter()
+                        .find(|(keyword, _)| *keyword == part)
+                    {
+                        Some((_, bit)) => bits |= bit,
+                        None => return false,
+                    }
+                }
+                self.numeric = bits;
+                true
+            }
+            "font-feature-settings" => {
+                let valid = value == "normal"
+                    || values::split_top_level(value, ',').iter().all(|feature| {
+                        let feature = feature.trim();
+                        let tag = feature
+                            .strip_prefix('"')
+                            .and_then(|rest| rest.get(..5))
+                            .or_else(|| feature.strip_prefix('\'').and_then(|rest| rest.get(..5)));
+                        tag.is_some_and(|tag| tag.len() == 5 && tag.is_ascii())
+                    });
+                if valid {
+                    self.font_features = Rc::from(if value == "normal" { "" } else { value });
+                }
+                valid
+            }
             "color-scheme" => {
                 let mut scheme = 0;
                 for part in value.split_whitespace() {
@@ -1392,6 +1639,21 @@ impl ComputedStyle {
                 Decoration::STYLES[usize::from(self.text_decoration_style)].to_owned()
             }
             "text-decoration-color" => self.text_decoration_color.resolve(self.color).to_css(),
+            "direction" => if self.rtl { "rtl" } else { "ltr" }.to_owned(),
+            "unicode-bidi" => UnicodeBidi::KEYWORDS
+                .iter()
+                .find(|(_, bidi)| *bidi == self.unicode_bidi)
+                .map(|(keyword, _)| (*keyword).to_owned())?,
+            "vertical-align" => match self.vertical_align {
+                VerticalAlign::Length(l) => len(l),
+                align => VerticalAlign::KEYWORDS
+                    .iter()
+                    .find(|(_, candidate)| *candidate == align)
+                    .map(|(keyword, _)| (*keyword).to_owned())?,
+            },
+            "text-indent" => len(self.text_indent),
+            "word-spacing" => px(self.word_spacing),
+            "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
             _ => return None,
         })
     }

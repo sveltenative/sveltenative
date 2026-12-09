@@ -46,6 +46,7 @@ type NativeCore = {
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  fragments: (id: number) => Array<number>;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
 };
@@ -194,6 +195,23 @@ export class Headless {
     const [x = 0, y = 0, width = 0, height = 0] =
       this.core.rect(element.id) ?? [];
     return { x, y, width, height };
+  }
+
+  textRects(element: SNElement): Array<Rect> {
+    this.settle();
+    const out: Array<Rect> = [];
+    for (const child of element.children()) {
+      if (child instanceof SNElement || child.kind !== "text") continue;
+      const values = this.core.fragments(child.id);
+      for (let index = 0; index + 3 < values.length; index += 4) {
+        const [x = 0, y = 0, width = 0, height = 0] = values.slice(
+          index,
+          index + 4,
+        );
+        out.push({ x, y, width, height });
+      }
+    }
+    return out;
   }
 
   style(element: SNElement, property: string): string | null {

@@ -152,8 +152,87 @@ address {
 small {
   font-size: smaller;
 }
+sub {
+  vertical-align: sub;
+  font-size: smaller;
+}
+sup {
+  vertical-align: super;
+  font-size: smaller;
+}
 big {
   font-size: larger;
+}
+
+address,
+article,
+aside,
+blockquote,
+center,
+dir,
+div,
+dl,
+dd,
+dt,
+figure,
+figcaption,
+footer,
+form,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+header,
+hgroup,
+hr,
+legend,
+li,
+listing,
+main,
+menu,
+nav,
+ol,
+p,
+plaintext,
+pre,
+search,
+section,
+summary,
+table,
+tbody,
+td,
+th,
+thead,
+tr,
+ul,
+xmp,
+caption,
+colgroup,
+col,
+tfoot,
+bdi,
+output {
+  unicode-bidi: isolate;
+}
+
+bdo {
+  unicode-bidi: isolate-override;
+}
+
+[dir="ltr" i]:not(bdo),
+[dir="rtl" i]:not(bdo),
+[dir="auto" i]:not(bdo) {
+  unicode-bidi: isolate;
+}
+
+[dir="ltr" i] {
+  direction: ltr;
+}
+
+[dir="rtl" i] {
+  direction: rtl;
 }
 
 a[href] {

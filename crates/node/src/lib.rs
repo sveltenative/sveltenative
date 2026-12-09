@@ -70,7 +70,7 @@ impl Core {
                 y: f64::from(node.frame.y),
                 width: f64::from(node.frame.width),
                 height: f64::from(node.frame.height),
-                text: node.text.clone(),
+                text: node.text().map(str::to_owned),
             })
             .collect()
     }
@@ -96,6 +96,7 @@ impl Core {
             .inner
             .render_nodes()
             .iter()
+            .filter(|node| node.id == node.node)
             .map(|node| node.id)
             .collect();
         let mut out = Vec::with_capacity(ids.len() * 5);
@@ -152,6 +153,15 @@ impl Core {
     #[napi]
     pub fn press(&mut self, id: Option<u32>) {
         self.inner.press(id);
+    }
+
+    #[napi]
+    pub fn fragments(&mut self, id: u32) -> Vec<f64> {
+        self.inner
+            .absolute_fragments(id)
+            .iter()
+            .flat_map(|frame| [frame.x, frame.y, frame.width, frame.height].map(f64::from))
+            .collect()
     }
 
     #[napi]

@@ -1,0 +1,2200 @@
+use std::rc::Rc;
+
+use taffy::{
+    AvailableSpace, AxisStaticEdge, AxisStaticPosition, Baselines, LayoutInput, LayoutOutput,
+    OofCandidate, OofCandidates, OofPositioningArea, Point, RequestedAxis, RunMode,
+    ScrollableOverflow, Size, SizingMode,
+};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
+use unicode_linebreak::{BreakOpportunity, linebreaks};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, ceil64, floor64, snap};
+use crate::style::{
+    ComputedStyle, Display, OverflowWrap, Position, TextAlign, TextTransform, UnicodeBidi,
+    VerticalAlign, WhiteSpace, WordBreak,
+};
+use crate::tree::{Kind, NodeId};
+use crate::values::Len;
+
+const NONE: u16 = u16::MAX;
+const SPACE: u8 = 1;
+const COLLAPSIBLE: u8 = 2;
+const HANGS: u8 = 4;
+const WORD: u8 = 8;
+const EMERGENCY: u8 = 16;
+const ANYWHERE: u8 = 32;
+const SOFT: u8 = 1;
+const HARD: u8 = 2;
+const EPSILON: f32 = 1e-3;
+const NO_KEY: u64 = u64::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ItemKind {
+    Text,
+    Open,
+    Close,
+    Atomic,
+    Break,
+    Oof,
+    Control,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Item {
+    kind: ItemKind,
+    node: NodeId,
+    style_of: NodeId,
+    owner: u16,
+    aux: u32,
+    start: u32,
+    end: u32,
+}
+
+pub(super) struct InlineBox {
+    element: NodeId,
+    parent: u16,
+    font: u32,
+    ascent: f32,
+    descent: f32,
+    leading: f32,
+    line_height: f32,
+    x_height: f32,
+    font_size: f32,
+    rtl: bool,
+    margin: [Len; 2],
+    inner: [Len; 2],
+    padding: [Len; 4],
+    border: [f32; 4],
+    align: VerticalAlign,
+    opacity: f32,
+    shift: (Len, f32),
+}
+
+impl InlineBox {
+    fn edge(&self, side: usize, basis: f32) -> f32 {
+        snap(self.margin[side].resolve(basis)) + snap(self.inner[side].resolve(basis))
+    }
+
+    fn start_edge(&self, basis: f32) -> f32 {
+        self.edge(usize::from(self.rtl), basis)
+    }
+
+    fn end_edge(&self, basis: f32) -> f32 {
+        self.edge(usize::from(!self.rtl), basis)
+    }
+
+    fn above(&self) -> f32 {
+        self.ascent + self.leading
+    }
+
+    fn below(&self) -> f32 {
+        self.line_height - self.above()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    item: u32,
+    start: u32,
+    end: u32,
+    flags: u8,
+    level: u8,
+    brk: u8,
+}
+
+pub(super) struct Fragment {
+    pub node: NodeId,
+    pub style_of: NodeId,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub paint: Paint,
+    pub hidden: bool,
+    pub margin: [f32; 4],
+    pub padding: [f32; 4],
+}
+
+pub(super) struct Inline {
+    text: String,
+    items: Vec<Item>,
+    boxes: Vec<InlineBox>,
+    pieces: Vec<Piece>,
+    widths: Vec<f32>,
+    pub atomics: Vec<usize>,
+    pub oofs: Vec<usize>,
+    rtl: bool,
+    plaintext: bool,
+    pub memo: Option<(u32, f32, f32)>,
+    pub fragments: Vec<Fragment>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Atomic {
+    width: f32,
+    height: f32,
+    baseline: f32,
+    margin: [f32; 4],
+    size: Size<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Run {
+    committed: f32,
+    key: u64,
+    acc: f64,
+}
+
+impl Run {
+    fn new() -> Self {
+        Self {
+            committed: 0.0,
+            key: NO_KEY,
+            acc: 0.0,
+        }
+    }
+
+    fn text(&mut self, key: u64, width: f32) {
+        if key != self.key {
+            self.flush();
+            self.key = key;
+        }
+        self.acc += f64::from(width);
+    }
+
+    fn fixed(&mut self, width: f32) {
+        self.flush();
+        self.committed += width;
+    }
+
+    fn flush(&mut self) {
+        if self.key != NO_KEY {
+            self.committed += ceil64(self.acc);
+            self.key = NO_KEY;
+            self.acc = 0.0;
+        }
+    }
+
+    fn total(&self) -> f32 {
+        if self.key == NO_KEY {
+            self.committed
+        } else {
+            self.committed + ceil64(self.acc)
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Cut {
+    piece: u32,
+    byte: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LineSpan {
+    start: Cut,
+    end: Cut,
+    hard: bool,
+    width: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Unit {
+    item: u32,
+    start: u32,
+    end: u32,
+    level: u8,
+    width: f32,
+    acc: f64,
+    spaces: u32,
+    x: f32,
+}
+
+pub(super) struct Arranged {
+    pub height: f32,
+    pub first: Option<f32>,
+    pub last: Option<f32>,
+    pub right: f32,
+    pub oof: OofCandidates,
+}
+
+struct Builder {
+    text: String,
+    items: Vec<Item>,
+    boxes: Vec<InlineBox>,
+    atomics: Vec<usize>,
+    oofs: Vec<usize>,
+    pending: bool,
+    word_start: bool,
+}
+
+impl Builder {
+    fn push(
+        &mut self,
+        kind: ItemKind,
+        node: NodeId,
+        style_of: NodeId,
+        owner: u16,
+        aux: u32,
+        text: &str,
+    ) {
+        let start = self.text.len() as u32;
+        self.text.push_str(text);
+        self.items.push(Item {
+            kind,
+            node,
+            style_of,
+            owner,
+            aux,
+            start,
+            end: self.text.len() as u32,
+        });
+    }
+}
+
+fn wraps(style: &ComputedStyle) -> bool {
+    matches!(
+        style.white_space,
+        WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine
+    )
+}
+
+fn is_space(ch: char) -> bool {
+    ch == ' ' || ch == '\t'
+}
+
+fn transform(out: &mut String, ch: char, transform: TextTransform, word_start: &mut bool) {
+    match transform {
+        TextTransform::None => out.push(ch),
+        TextTransform::Uppercase => out.extend(ch.to_uppercase()),
+        TextTransform::Lowercase => out.extend(ch.to_lowercase()),
+        TextTransform::Capitalize => {
+            if *word_start && ch.is_alphanumeric() {
+                out.extend(ch.to_uppercase());
+            } else {
+                out.push(ch);
+            }
+        }
+    }
+    *word_start = ch.is_whitespace();
+}
+
+fn controls(style: &ComputedStyle, auto: bool) -> (&'static str, &'static str) {
+    let (isolate, embed, override_) = if style.rtl {
+        ("\u{2067}", "\u{202B}", "\u{202E}")
+    } else {
+        ("\u{2066}", "\u{202A}", "\u{202D}")
+    };
+    let isolate = if auto { "\u{2068}" } else { isolate };
+    match style.unicode_bidi {
+        UnicodeBidi::Normal => ("", ""),
+        UnicodeBidi::Embed => (embed, "\u{202C}"),
+        UnicodeBidi::Isolate => (isolate, "\u{2069}"),
+        UnicodeBidi::BidiOverride => (override_, "\u{202C}"),
+        UnicodeBidi::IsolateOverride => match (style.rtl, auto) {
+            (_, true) => ("\u{2068}", "\u{2069}"),
+            (true, false) => ("\u{2067}\u{202E}", "\u{202C}\u{2069}"),
+            (false, false) => ("\u{2066}\u{202D}", "\u{202C}\u{2069}"),
+        },
+        UnicodeBidi::Plaintext => ("\u{2068}", "\u{2069}"),
+    }
+}
+
+fn reorder(levels: &[u8]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..levels.len()).collect();
+    let Some(&max) = levels.iter().max() else {
+        return order;
+    };
+    let lowest_odd = levels.iter().copied().filter(|level| level % 2 == 1).min();
+    let Some(lowest_odd) = lowest_odd else {
+        return order;
+    };
+    let mut level = max;
+    while level >= lowest_odd {
+        let mut index = 0;
+        while index < order.len() {
+            if levels[order[index]] >= level {
+                let start = index;
+                while index < order.len() && levels[order[index]] >= level {
+                    index += 1;
+                }
+                order[start..index].reverse();
+            } else {
+                index += 1;
+            }
+        }
+        if level == 0 {
+            break;
+        }
+        level -= 1;
+    }
+    order
+}
+
+impl Inline {
+    fn piece_kind(&self, k: usize) -> ItemKind {
+        self.items[self.pieces[k].item as usize].kind
+    }
+
+    fn is_trailing(&self, k: usize) -> bool {
+        let piece = self.pieces[k];
+        if piece.flags & SPACE != 0 {
+            return piece.flags & HANGS != 0;
+        }
+        matches!(
+            self.piece_kind(k),
+            ItemKind::Close | ItemKind::Oof | ItemKind::Control | ItemKind::Open
+        )
+    }
+
+    fn is_atomic_tag(tag: &str) -> bool {
+        matches!(
+            tag,
+            "img" | "input" | "textarea" | "button" | "select" | "video" | "canvas" | "iframe"
+        )
+    }
+}
+
+impl Layout<'_> {
+    fn inline_box(
+        &mut self,
+        element: NodeId,
+        parent: Option<&InlineBox>,
+        parent_index: u16,
+    ) -> InlineBox {
+        let style = self.style(element).expect("styled");
+        let font = self.state.fonts.id(style, self.measurer);
+        let metrics = self.state.fonts.metrics(font);
+        let line_height = floor64(style.used_line_height(metrics.line_height));
+        let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
+        let side = |index: usize| {
+            (
+                style.margin[index].unwrap_or(Len::ZERO),
+                Len {
+                    px: style.padding[index].px + style.border(index),
+                    pct: style.padding[index].pct,
+                },
+            )
+        };
+        let (left_margin, left_inner) = side(3);
+        let (right_margin, right_inner) = side(1);
+        let relative = style.position == Position::Relative && parent.is_some();
+        let shift = if relative {
+            let x = match (style.inset[3], style.inset[1]) {
+                (Some(left), _) => left,
+                (None, Some(right)) => Len {
+                    px: -right.px,
+                    pct: -right.pct,
+                },
+                (None, None) => Len::ZERO,
+            };
+            let y = match (style.inset[0], style.inset[2]) {
+                (Some(top), _) => top.px,
+                (None, Some(bottom)) => -bottom.px,
+                (None, None) => 0.0,
+            };
+            (x, y)
+        } else {
+            (Len::ZERO, 0.0)
+        };
+        let (opacity, shift) = match parent {
+            Some(parent) => (
+                parent.opacity * style.opacity,
+                (
+                    Len {
+                        px: parent.shift.0.px + shift.0.px,
+                        pct: parent.shift.0.pct + shift.0.pct,
+                    },
+                    parent.shift.1 + shift.1,
+                ),
+            ),
+            None => (1.0, shift),
+        };
+        let is_root = parent.is_none();
+        InlineBox {
+            element,
+            parent: parent_index,
+            font,
+            ascent: metrics.ascent,
+            descent: metrics.descent,
+            leading,
+            line_height,
+            x_height: metrics.x_height,
+            font_size: style.font_size,
+            rtl: style.rtl,
+            margin: if is_root {
+                [Len::ZERO; 2]
+            } else {
+                [left_margin, right_margin]
+            },
+            inner: if is_root {
+                [Len::ZERO; 2]
+            } else {
+                [left_inner, right_inner]
+            },
+            padding: style.padding,
+            border: [
+                style.border(0),
+                style.border(1),
+                style.border(2),
+                style.border(3),
+            ],
+            align: if is_root {
+                VerticalAlign::Baseline
+            } else {
+                style.vertical_align
+            },
+            opacity,
+            shift,
+        }
+    }
+
+    pub(super) fn build_inline(
+        &mut self,
+        style_of: NodeId,
+        nodes: &[NodeId],
+        children: &mut Vec<usize>,
+    ) -> Box<Inline> {
+        let root_style = self.style(style_of).expect("styled");
+        let root = self.inline_box(style_of, None, NONE);
+        let mut builder = Builder {
+            text: String::new(),
+            items: Vec::new(),
+            boxes: vec![root],
+            atomics: Vec::new(),
+            oofs: Vec::new(),
+            pending: false,
+            word_start: true,
+        };
+        let auto = self.dir_auto(style_of);
+        let plaintext = root_style.unicode_bidi == UnicodeBidi::Plaintext || auto;
+        if matches!(
+            root_style.unicode_bidi,
+            UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
+        ) {
+            let control = if root_style.rtl {
+                "\u{202E}"
+            } else {
+                "\u{202D}"
+            };
+            builder.push(ItemKind::Control, style_of, style_of, 0, 0, control);
+        }
+        for &node in nodes {
+            self.inline_node(&mut builder, node, 0, children);
+        }
+        let base = (!plaintext).then(|| {
+            if root_style.rtl {
+                Level::rtl()
+            } else {
+                Level::ltr()
+            }
+        });
+        let mut inline = Inline {
+            text: builder.text,
+            items: builder.items,
+            boxes: builder.boxes,
+            pieces: Vec::new(),
+            widths: Vec::new(),
+            atomics: builder.atomics,
+            oofs: builder.oofs,
+            rtl: root_style.rtl,
+            plaintext,
+            memo: None,
+            fragments: Vec::new(),
+        };
+        self.segment(&mut inline, base);
+        Box::new(inline)
+    }
+
+    fn dir_auto(&self, element: NodeId) -> bool {
+        self.tree
+            .element(element)
+            .and_then(|element| element.attr("dir"))
+            .is_some_and(|dir| dir.eq_ignore_ascii_case("auto"))
+    }
+
+    fn inline_node(
+        &mut self,
+        builder: &mut Builder,
+        node: NodeId,
+        owner: u16,
+        children: &mut Vec<usize>,
+    ) {
+        match &self.tree.node(node).kind {
+            Kind::Text(raw) => {
+                let Some(parent) = self.tree.node(node).parent else {
+                    return;
+                };
+                let Some(style) = self.style(parent) else {
+                    return;
+                };
+                self.inline_text(builder, node, parent, owner, raw, style);
+            }
+            Kind::Element(element) => {
+                let Some(style) = self.style(node) else {
+                    return;
+                };
+                if style.display == Display::None {
+                    return;
+                }
+                let style_of = builder.boxes[usize::from(owner)].element;
+                if matches!(style.position, Position::Absolute | Position::Fixed) {
+                    let Some(child) = self.visit(node) else {
+                        return;
+                    };
+                    children.push(child);
+                    let aux = builder.oofs.len() as u32;
+                    builder.oofs.push(child);
+                    builder.push(ItemKind::Oof, node, style_of, owner, aux, "");
+                    return;
+                }
+                if element.tag == "br" {
+                    builder.push(ItemKind::Break, node, style_of, owner, 0, "\n");
+                    builder.pending = true;
+                    builder.word_start = true;
+                    return;
+                }
+                let atomic =
+                    Inline::is_atomic_tag(&element.tag) || Control::of(self.tree, node).is_some();
+                match style.display {
+                    Display::Contents => {
+                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        for child in nodes {
+                            self.inline_node(builder, child, owner, children);
+                        }
+                    }
+                    Display::Inline if !atomic => {
+                        let index = builder.boxes.len() as u16;
+                        let inline_box =
+                            self.inline_box(node, Some(&builder.boxes[usize::from(owner)]), owner);
+                        builder.boxes.push(inline_box);
+                        let (open, close) = controls(style, self.dir_auto(node));
+                        builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
+                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        for child in nodes {
+                            self.inline_node(builder, child, index, children);
+                        }
+                        builder.push(ItemKind::Close, node, node, index, u32::from(index), close);
+                    }
+                    _ => {
+                        let Some(child) = self.visit(node) else {
+                            return;
+                        };
+                        children.push(child);
+                        let aux = builder.atomics.len() as u32;
+                        builder.atomics.push(child);
+                        builder.push(ItemKind::Atomic, node, style_of, owner, aux, "\u{FFFC}");
+                        builder.pending = false;
+                        builder.word_start = true;
+                    }
+                }
+            }
+            Kind::Comment | Kind::Fragment => {}
+        }
+    }
+
+    fn inline_text(
+        &mut self,
+        builder: &mut Builder,
+        node: NodeId,
+        parent: NodeId,
+        owner: u16,
+        raw: &str,
+        style: &ComputedStyle,
+    ) {
+        let mode = style.white_space;
+        let collapses = matches!(
+            mode,
+            WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
+        );
+        let keeps_newlines = matches!(
+            mode,
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+        );
+        let font = self.state.fonts.id(style, self.measurer);
+        let mut buffer = String::new();
+        let flush = |builder: &mut Builder, buffer: &mut String| {
+            if !buffer.is_empty() {
+                builder.push(ItemKind::Text, node, parent, owner, font, buffer);
+                buffer.clear();
+            }
+        };
+        for ch in raw.chars() {
+            match ch {
+                '\r' => {}
+                '\n' if keeps_newlines => {
+                    if mode == WhiteSpace::PreLine && builder.pending && buffer.ends_with(' ') {
+                        buffer.pop();
+                    }
+                    flush(builder, &mut buffer);
+                    builder.push(ItemKind::Break, node, parent, owner, 0, "\n");
+                    builder.pending = collapses;
+                    builder.word_start = true;
+                }
+                ' ' | '\t' | '\n' | '\x0c' if collapses => {
+                    if !builder.pending {
+                        buffer.push(' ');
+                        builder.pending = true;
+                    }
+                    builder.word_start = true;
+                }
+                _ => {
+                    transform(
+                        &mut buffer,
+                        ch,
+                        style.text_transform,
+                        &mut builder.word_start,
+                    );
+                    builder.pending = false;
+                }
+            }
+        }
+        flush(builder, &mut buffer);
+    }
+
+    fn segment(&mut self, inline: &mut Inline, base: Option<Level>) {
+        let text = &inline.text;
+        let length = text.len();
+        let needs_bidi = base.is_none_or(|level| level.is_rtl())
+            || text.chars().any(|ch| {
+                matches!(
+                    bidi_class(ch),
+                    BidiClass::R
+                        | BidiClass::AL
+                        | BidiClass::AN
+                        | BidiClass::RLE
+                        | BidiClass::RLO
+                        | BidiClass::RLI
+                        | BidiClass::FSI
+                )
+            });
+        let mut levels: Vec<u8> = Vec::new();
+        if needs_bidi && length > 0 {
+            let info = BidiInfo::new(text, base);
+            levels = info.levels.iter().map(Level::number).collect();
+            if let Some(paragraph) = info.paragraphs.first()
+                && inline.plaintext
+            {
+                inline.rtl = paragraph.level.is_rtl();
+            }
+        }
+        let level_at = |byte: usize| levels.get(byte).copied().unwrap_or(0);
+        let mut item_at = vec![u32::MAX; length];
+        for (index, item) in inline.items.iter().enumerate() {
+            for slot in &mut item_at[item.start as usize..item.end as usize] {
+                *slot = index as u32;
+            }
+        }
+        let mut breaks: Vec<(usize, u8)> = Vec::new();
+        for (position, opportunity) in linebreaks(text) {
+            if position >= length {
+                continue;
+            }
+            let kind = match opportunity {
+                BreakOpportunity::Mandatory => HARD,
+                BreakOpportunity::Allowed => SOFT,
+            };
+            if kind == SOFT {
+                let before = item_at[text.floor_char_boundary(position - 1)];
+                let item = inline.items[before as usize];
+                let Some(style) = self.style(item.style_of) else {
+                    continue;
+                };
+                if !wraps(style) {
+                    continue;
+                }
+                if style.word_break == WordBreak::KeepAll {
+                    let previous = text[..position].chars().next_back();
+                    let next = text[position..].chars().next();
+                    if previous.is_some_and(char::is_alphanumeric)
+                        && next.is_some_and(char::is_alphanumeric)
+                    {
+                        continue;
+                    }
+                }
+            }
+            breaks.push((position, kind));
+        }
+        for item in &inline.items {
+            if item.kind != ItemKind::Text {
+                continue;
+            }
+            let Some(style) = self.style(item.style_of) else {
+                continue;
+            };
+            if style.word_break != WordBreak::BreakAll || !wraps(style) {
+                continue;
+            }
+            let slice = &text[item.start as usize..item.end as usize];
+            let mut previous: Option<&str> = None;
+            for (offset, grapheme) in slice.grapheme_indices(true) {
+                if let Some(previous) = previous
+                    && !previous.chars().all(is_space)
+                    && !grapheme.chars().all(is_space)
+                {
+                    breaks.push((item.start as usize + offset, SOFT));
+                }
+                previous = Some(grapheme);
+            }
+        }
+        breaks.sort_unstable();
+        breaks.dedup_by(|next, kept| {
+            if next.0 == kept.0 {
+                kept.1 = kept.1.max(next.1);
+                true
+            } else {
+                false
+            }
+        });
+        let mut pieces = Vec::new();
+        let mut cursor = 0;
+        for (index, item) in inline.items.iter().enumerate() {
+            let (start, end) = (item.start as usize, item.end as usize);
+            if item.kind != ItemKind::Text || start == end {
+                pieces.push(Piece {
+                    item: index as u32,
+                    start: item.start,
+                    end: item.end,
+                    flags: 0,
+                    level: if start < end { level_at(start) } else { 0 },
+                    brk: 0,
+                });
+                continue;
+            }
+            let style = self.style(item.style_of).expect("styled");
+            let collapsible = matches!(
+                style.white_space,
+                WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
+            );
+            let hangs = collapsible || style.white_space == WhiteSpace::PreWrap;
+            let anywhere = style.overflow_wrap == OverflowWrap::Anywhere
+                || style.word_break == WordBreak::BreakWord;
+            let emergency = anywhere || style.overflow_wrap == OverflowWrap::BreakWord;
+            let flags_of = |space: bool| {
+                if space {
+                    SPACE
+                        | if collapsible { COLLAPSIBLE } else { 0 }
+                        | if hangs { HANGS } else { 0 }
+                } else {
+                    WORD | if emergency { EMERGENCY } else { 0 }
+                        | if anywhere { ANYWHERE } else { 0 }
+                }
+            };
+            while cursor < breaks.len() && breaks[cursor].0 <= start {
+                cursor += 1;
+            }
+            let mut piece_start = start;
+            let mut chars = text[start..end].char_indices().peekable();
+            let first = chars.next().map_or(' ', |(_, ch)| ch);
+            let mut space = is_space(first);
+            let mut level = level_at(start);
+            for (offset, ch) in chars {
+                let position = start + offset;
+                let mut split = false;
+                while cursor < breaks.len() && breaks[cursor].0 < position {
+                    cursor += 1;
+                }
+                if cursor < breaks.len() && breaks[cursor].0 == position {
+                    split = true;
+                }
+                let next_space = is_space(ch);
+                let next_level = level_at(position);
+                if next_space != space || next_level != level {
+                    split = true;
+                }
+                if split {
+                    pieces.push(Piece {
+                        item: index as u32,
+                        start: piece_start as u32,
+                        end: position as u32,
+                        flags: flags_of(space),
+                        level,
+                        brk: 0,
+                    });
+                    piece_start = position;
+                }
+                space = next_space;
+                level = next_level;
+            }
+            pieces.push(Piece {
+                item: index as u32,
+                start: piece_start as u32,
+                end: end as u32,
+                flags: flags_of(space),
+                level,
+                brk: 0,
+            });
+        }
+        let mut target = 0;
+        for &(position, kind) in &breaks {
+            while target < pieces.len() {
+                let piece = pieces[target];
+                let item = inline.items[piece.item as usize];
+                if piece.start as usize >= position
+                    && (piece.end > piece.start || item.kind == ItemKind::Open)
+                {
+                    break;
+                }
+                target += 1;
+            }
+            if target > 0 && target <= pieces.len() {
+                let previous = &mut pieces[target - 1];
+                previous.brk = previous.brk.max(kind);
+            }
+        }
+        let count = pieces.len();
+        for index in 0..count {
+            if pieces[index].end > pieces[index].start {
+                continue;
+            }
+            let kind = inline.items[pieces[index].item as usize].kind;
+            let next = (index + 1..count).find(|&k| pieces[k].end > pieces[k].start);
+            let previous = (0..index).rev().find(|&k| pieces[k].end > pieces[k].start);
+            let base_level = u8::from(inline.rtl);
+            pieces[index].level = match (kind, next, previous) {
+                (ItemKind::Open, Some(next), _) => pieces[next].level,
+                (ItemKind::Open, None, Some(previous)) => pieces[previous].level,
+                (_, _, Some(previous)) => pieces[previous].level,
+                (_, Some(next), None) => pieces[next].level,
+                _ => base_level,
+            };
+        }
+        inline.widths = vec![f32::NAN; pieces.len()];
+        inline.pieces = pieces;
+    }
+}
+
+fn key(piece: Piece) -> u64 {
+    (u64::from(piece.item) << 8) | u64::from(piece.level)
+}
+
+fn spaces(text: &str) -> u32 {
+    text.chars()
+        .filter(|ch| matches!(ch, ' ' | '\u{a0}'))
+        .count() as u32
+}
+
+fn round64(value: f32) -> f32 {
+    (value * 64.0).round() / 64.0
+}
+
+fn shift(
+    align: VerticalAlign,
+    parent: &InlineBox,
+    above: f32,
+    below: f32,
+    line_height: f32,
+) -> f32 {
+    match align {
+        VerticalAlign::Baseline | VerticalAlign::Top | VerticalAlign::Bottom => 0.0,
+        VerticalAlign::Sub => floor64(parent.font_size / 5.0 + 1.0),
+        VerticalAlign::Super => -floor64(parent.font_size / 3.0 + 1.0),
+        VerticalAlign::TextTop => above - parent.ascent,
+        VerticalAlign::TextBottom => parent.descent - below,
+        VerticalAlign::Middle => snap((above - below) / 2.0) - round64(parent.x_height / 2.0),
+        VerticalAlign::Length(length) => -snap(length.resolve(line_height)),
+    }
+}
+
+struct Placed {
+    height: f32,
+    baseline: f32,
+    right: f32,
+    content: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Truncate {
+    No,
+    Overflow,
+    Always,
+}
+
+impl Layout<'_> {
+    fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
+        let item = inline.items[item as usize];
+        let style = self.style(item.style_of).expect("styled");
+        let slice = &inline.text[start as usize..end as usize];
+        let mut width = self
+            .state
+            .fonts
+            .width(item.aux, slice, style, self.measurer);
+        if style.word_spacing != 0.0 {
+            width += style.word_spacing * spaces(slice) as f32;
+        }
+        width
+    }
+
+    fn slice_width(
+        &mut self,
+        inline: &mut Inline,
+        k: usize,
+        from: u32,
+        to: u32,
+        atomics: &[Atomic],
+        basis: f32,
+    ) -> f32 {
+        let piece = inline.pieces[k];
+        let item = inline.items[piece.item as usize];
+        match item.kind {
+            ItemKind::Text if from == piece.start && to == piece.end => {
+                if inline.widths[k].is_nan() {
+                    inline.widths[k] = self.text_width(inline, piece.item, from, to);
+                }
+                inline.widths[k]
+            }
+            ItemKind::Text => self.text_width(inline, piece.item, from, to),
+            ItemKind::Atomic => atomics
+                .get(item.aux as usize)
+                .map_or(0.0, |atomic| atomic.width),
+            ItemKind::Open => inline.boxes[item.aux as usize].start_edge(basis),
+            ItemKind::Close => inline.boxes[item.aux as usize].end_edge(basis),
+            ItemKind::Break | ItemKind::Oof | ItemKind::Control => 0.0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emergency(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        basis: f32,
+        available: f32,
+        intrinsic: bool,
+        start: usize,
+        byte: u32,
+        last: usize,
+        mut run: Run,
+        mut lead: bool,
+    ) -> Option<(Cut, f32)> {
+        let mut content = false;
+        for k in start..=last {
+            let piece = inline.pieces[k];
+            let from = if k == start { byte } else { piece.start };
+            if lead && piece.flags & COLLAPSIBLE != 0 {
+                continue;
+            }
+            let kind = inline.items[piece.item as usize].kind;
+            let width = self.slice_width(inline, k, from, piece.end, atomics, basis);
+            if kind == ItemKind::Text && piece.flags & WORD != 0 {
+                let mut trial = run;
+                trial.text(key(piece), width);
+                if trial.total() > available + EPSILON {
+                    let allowed =
+                        piece.flags & ANYWHERE != 0 || (piece.flags & EMERGENCY != 0 && !intrinsic);
+                    if !allowed {
+                        return None;
+                    }
+                    let slice = &inline.text[from as usize..piece.end as usize];
+                    let bounds: Vec<u32> = slice
+                        .grapheme_indices(true)
+                        .skip(1)
+                        .map(|(offset, _)| from + offset as u32)
+                        .collect();
+                    let (mut low, mut high) = (0usize, bounds.len());
+                    while low < high {
+                        let middle = (low + high).div_ceil(2);
+                        let candidate =
+                            self.text_width(inline, piece.item, from, bounds[middle - 1]);
+                        let mut fit = run;
+                        fit.text(key(piece), candidate);
+                        if fit.total() <= available + EPSILON {
+                            low = middle;
+                        } else {
+                            high = middle - 1;
+                        }
+                    }
+                    let taken = if low == 0 && !content { 1 } else { low };
+                    if taken == 0 {
+                        return Some((
+                            Cut {
+                                piece: k as u32,
+                                byte: from,
+                            },
+                            run.total(),
+                        ));
+                    }
+                    let &end = bounds.get(taken - 1)?;
+                    let width = self.text_width(inline, piece.item, from, end);
+                    run.text(key(piece), width);
+                    return Some((
+                        Cut {
+                            piece: k as u32,
+                            byte: end,
+                        },
+                        run.total(),
+                    ));
+                }
+                run = trial;
+                content = true;
+                lead = false;
+                continue;
+            }
+            match kind {
+                ItemKind::Text => {
+                    run.text(key(piece), width);
+                    if piece.flags & HANGS == 0 {
+                        content = true;
+                        lead = false;
+                    }
+                }
+                ItemKind::Atomic | ItemKind::Break => {
+                    run.fixed(width);
+                    content = true;
+                    lead = false;
+                }
+                _ => run.fixed(width),
+            }
+        }
+        None
+    }
+
+    fn trim_open(&self, inline: &Inline, start: Cut, end: Cut) -> Cut {
+        let mut k = end.piece as usize;
+        let mut found = None;
+        while k > start.piece as usize + 1 {
+            let j = k - 1;
+            if !inline.is_trailing(j) {
+                break;
+            }
+            if inline.piece_kind(j) == ItemKind::Open {
+                found = Some(j);
+            }
+            k = j;
+        }
+        found.map_or(end, |j| Cut {
+            piece: j as u32,
+            byte: inline.pieces[j].start,
+        })
+    }
+
+    fn break_lines(
+        &mut self,
+        inline: &mut Inline,
+        atomics: &[Atomic],
+        available: f32,
+        indent: f32,
+        intrinsic: bool,
+        basis: f32,
+    ) -> Vec<LineSpan> {
+        let count = inline.pieces.len();
+        let mut lines = Vec::new();
+        let mut cut = Cut {
+            piece: 0,
+            byte: inline.pieces.first().map_or(0, |piece| piece.start),
+        };
+        while (cut.piece as usize) < count {
+            let mut run = Run::new();
+            if lines.is_empty() && indent != 0.0 {
+                run.fixed(indent);
+            }
+            let mut content = false;
+            let mut leading = true;
+            let mut index = cut.piece as usize;
+            let mut byte = cut.byte;
+            let mut width = run.total();
+            let (end, hard, line_width) = loop {
+                let segment_start = index;
+                let mut last = index;
+                while last + 1 < count && inline.pieces[last].brk == 0 {
+                    last += 1;
+                }
+                let mut next = run;
+                let mut hanging: Option<Run> = None;
+                let mut segment_content = false;
+                let mut lead = leading;
+                for k in segment_start..=last {
+                    let piece = inline.pieces[k];
+                    let from = if k == segment_start {
+                        byte
+                    } else {
+                        piece.start
+                    };
+                    if lead && piece.flags & COLLAPSIBLE != 0 {
+                        continue;
+                    }
+                    let kind = inline.items[piece.item as usize].kind;
+                    let piece_width = self.slice_width(inline, k, from, piece.end, atomics, basis);
+                    match kind {
+                        ItemKind::Text if piece.flags & SPACE != 0 => {
+                            if piece.flags & HANGS != 0 {
+                                if hanging.is_none() {
+                                    hanging = Some(next);
+                                }
+                            } else {
+                                hanging = None;
+                                segment_content = true;
+                                lead = false;
+                            }
+                            next.text(key(piece), piece_width);
+                        }
+                        ItemKind::Text => {
+                            hanging = None;
+                            next.text(key(piece), piece_width);
+                            segment_content = true;
+                            lead = false;
+                        }
+                        ItemKind::Atomic | ItemKind::Break => {
+                            hanging = None;
+                            next.fixed(piece_width);
+                            segment_content = true;
+                            lead = false;
+                        }
+                        _ => {
+                            next.fixed(piece_width);
+                            if let Some(hanging) = &mut hanging {
+                                hanging.fixed(piece_width);
+                            }
+                            if piece_width > 0.0 {
+                                segment_content = true;
+                            }
+                        }
+                    }
+                }
+                let segment_width = hanging.unwrap_or(next).total();
+                if segment_content && segment_width > available + EPSILON {
+                    if content {
+                        let end = Cut {
+                            piece: segment_start as u32,
+                            byte: inline.pieces[segment_start].start,
+                        };
+                        break (self.trim_open(inline, cut, end), false, width);
+                    }
+                    if let Some((split, split_width)) = self.emergency(
+                        inline,
+                        atomics,
+                        basis,
+                        available,
+                        intrinsic,
+                        segment_start,
+                        byte,
+                        last,
+                        run,
+                        leading,
+                    ) {
+                        break (split, false, split_width);
+                    }
+                }
+                run = next;
+                content |= segment_content;
+                leading = lead;
+                width = segment_width;
+                index = last + 1;
+                if inline.pieces[last].brk == HARD {
+                    let byte = inline.pieces.get(index).map_or(0, |piece| piece.start);
+                    break (
+                        Cut {
+                            piece: index as u32,
+                            byte,
+                        },
+                        true,
+                        width,
+                    );
+                }
+                if index >= count {
+                    break (
+                        Cut {
+                            piece: count as u32,
+                            byte: 0,
+                        },
+                        false,
+                        width,
+                    );
+                }
+                byte = inline.pieces[index].start;
+            };
+            lines.push(LineSpan {
+                start: cut,
+                end,
+                hard,
+                width: line_width,
+            });
+            cut = end;
+        }
+        lines
+    }
+
+    fn atomics(
+        &mut self,
+        inline: &Inline,
+        available: AvailableSpace,
+        basis: Option<f32>,
+        perform: bool,
+    ) -> Vec<Atomic> {
+        let mut out = Vec::with_capacity(inline.atomics.len());
+        for &child in &inline.atomics {
+            out.push(self.atomic(child, available, basis, perform));
+        }
+        out
+    }
+
+    fn atomic(
+        &mut self,
+        child: usize,
+        available: AvailableSpace,
+        basis: Option<f32>,
+        perform: bool,
+    ) -> Atomic {
+        let Some(element) = self.state.boxes[child].element else {
+            return Atomic::default();
+        };
+        let Some(style) = self.style(element) else {
+            return Atomic::default();
+        };
+        let width = basis.unwrap_or(0.0);
+        let margin: [f32; 4] =
+            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))));
+        let horizontal = margin[1] + margin[3];
+        let block = !style.display.is_inline_level();
+        let available_width = match available {
+            AvailableSpace::Definite(space) => {
+                AvailableSpace::Definite((space - horizontal).max(0.0))
+            }
+            other => other,
+        };
+        let known_width = match (block, available) {
+            (true, AvailableSpace::Definite(space)) => Some((space - horizontal).max(0.0)),
+            _ => None,
+        };
+        let output = self.compute(
+            child,
+            LayoutInput {
+                run_mode: if perform {
+                    RunMode::PerformLayout
+                } else {
+                    RunMode::ComputeSize
+                },
+                sizing_mode: SizingMode::InherentSize,
+                axis: if perform {
+                    RequestedAxis::Both
+                } else {
+                    RequestedAxis::Horizontal
+                },
+                known_dimensions: Size {
+                    width: known_width,
+                    height: None,
+                },
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
+                parent_size: Size {
+                    width: basis,
+                    height: None,
+                },
+                available_space: Size {
+                    width: available_width,
+                    height: AvailableSpace::MaxContent,
+                },
+                vertical_margins_are_collapsible: taffy::Line::FALSE,
+            },
+            None,
+        );
+        let size = output.size;
+        let bottom = margin[0] + size.height + margin[2];
+        let baseline = if perform {
+            self.atomic_baseline(child, element, style, &output, margin, width)
+        } else {
+            bottom
+        };
+        if perform {
+            let node = &mut self.state.boxes[child];
+            node.layout.size = size;
+            node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+        }
+        Atomic {
+            width: size.width + horizontal,
+            height: bottom,
+            baseline,
+            margin,
+            size,
+        }
+    }
+
+    fn atomic_baseline(
+        &mut self,
+        child: usize,
+        element: NodeId,
+        style: &ComputedStyle,
+        output: &LayoutOutput,
+        margin: [f32; 4],
+        basis: f32,
+    ) -> f32 {
+        let size = output.size;
+        let top = margin[0];
+        let bottom = top + size.height + margin[2];
+        match self.state.boxes[child].content {
+            Content::Image => bottom,
+            Content::Control(sizing) => match sizing.control {
+                Control::Checkbox | Control::Radio => top + size.height,
+                Control::TextField | Control::TextArea => {
+                    let font = self.state.fonts.id(style, self.measurer);
+                    let metrics = self.state.fonts.metrics(font);
+                    let line_height = floor64(style.used_line_height(metrics.line_height));
+                    let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
+                    let inner_top = style.border(0) + snap(style.padding[0].resolve(basis));
+                    let inner_bottom = style.border(2) + snap(style.padding[2].resolve(basis));
+                    let content = size.height - inner_top - inner_bottom;
+                    top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
+                }
+            },
+            _ => {
+                let flex_like = matches!(
+                    style.display,
+                    Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                ) || self
+                    .tree
+                    .element(element)
+                    .is_some_and(|element| element.tag == "button");
+                let clips = style.overflow_x != taffy::Overflow::Visible
+                    || style.overflow_y != taffy::Overflow::Visible;
+                let baseline = if flex_like {
+                    output.baselines.first
+                } else if clips {
+                    None
+                } else {
+                    output.baselines.last
+                };
+                baseline.map_or(bottom, |baseline| top + baseline)
+            }
+        }
+    }
+
+    fn intrinsic(&mut self, inline: &mut Inline, basis: Option<f32>) -> (f32, f32) {
+        let memo_key = basis.map_or(u32::MAX, f32::to_bits);
+        if let Some((key, min, max)) = inline.memo
+            && key == memo_key
+        {
+            return (min, max);
+        }
+        let root = inline.boxes[0].element;
+        let indent = self
+            .style(root)
+            .map_or(0.0, |style| snap(style.text_indent.px));
+        let minimum = self.atomics(inline, AvailableSpace::MinContent, None, false);
+        let min = self
+            .break_lines(inline, &minimum, 0.0, indent, true, 0.0)
+            .iter()
+            .fold(0.0f32, |widest, line| widest.max(line.width));
+        let maximum = self.atomics(inline, AvailableSpace::MaxContent, None, false);
+        let max = self
+            .break_lines(inline, &maximum, f32::INFINITY, indent, true, 0.0)
+            .iter()
+            .fold(0.0f32, |widest, line| widest.max(line.width))
+            .max(min);
+        inline.memo = Some((memo_key, min, max));
+        (min, max)
+    }
+}
+
+impl Layout<'_> {
+    pub(super) fn arrange(
+        &mut self,
+        inline: &mut Inline,
+        width: f32,
+        emit: bool,
+        origin: (f32, f32),
+    ) -> Arranged {
+        let root = inline.boxes[0].element;
+        let style = self.style(root).expect("styled");
+        let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
+        let indent = snap(style.text_indent.resolve(width));
+        let lines = self.break_lines(inline, &atomics, width, indent, false, width);
+        let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
+            .then_some(style.line_clamp)
+            .flatten()
+            .map(|lines| lines as usize);
+        let clips = style.overflow_x != taffy::Overflow::Visible;
+        if emit {
+            inline.fragments.clear();
+        }
+        let mut arranged = Arranged {
+            height: 0.0,
+            first: None,
+            last: None,
+            right: 0.0,
+            oof: OofCandidates::new(),
+        };
+        let count = lines.len();
+        let mut top = 0.0;
+        for (index, line) in lines.iter().enumerate() {
+            let hidden = clamp.is_some_and(|clamp| index >= clamp);
+            let truncate = if !emit || hidden {
+                Truncate::No
+            } else if clamp.is_some_and(|clamp| index + 1 == clamp && index + 1 < count) {
+                Truncate::Always
+            } else if style.ellipsis && clips {
+                Truncate::Overflow
+            } else {
+                Truncate::No
+            };
+            let placed = self.place_line(
+                inline,
+                line,
+                index,
+                index + 1 == count,
+                width,
+                indent,
+                &atomics,
+                top,
+                emit,
+                hidden,
+                truncate,
+                origin,
+                &mut arranged.oof,
+            );
+            if placed.content && !hidden {
+                if arranged.first.is_none() {
+                    arranged.first = Some(top + placed.baseline);
+                }
+                arranged.last = Some(top + placed.baseline);
+            }
+            arranged.right = arranged.right.max(placed.right);
+            top += placed.height;
+            if !hidden {
+                arranged.height = top;
+            }
+        }
+        arranged
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_line(
+        &mut self,
+        inline: &mut Inline,
+        line: &LineSpan,
+        index: usize,
+        last: bool,
+        width: f32,
+        indent: f32,
+        atomics: &[Atomic],
+        top: f32,
+        emit: bool,
+        hidden: bool,
+        truncate: Truncate,
+        origin: (f32, f32),
+        oof: &mut OofCandidates,
+    ) -> Placed {
+        let first = index == 0;
+        let count = inline.pieces.len();
+        let start = line.start.piece as usize;
+        let end_piece = line.end.piece as usize;
+        let stop = if end_piece < count && line.end.byte > inline.pieces[end_piece].start {
+            end_piece + 1
+        } else {
+            end_piece
+        };
+        let mut tail = stop;
+        while tail > start && inline.is_trailing(tail - 1) {
+            tail -= 1;
+        }
+        let mut units: Vec<Unit> = Vec::new();
+        let mut leading = true;
+        for k in start..stop {
+            let piece = inline.pieces[k];
+            let from = if k == start {
+                line.start.byte
+            } else {
+                piece.start
+            };
+            let to = if k == end_piece {
+                line.end.byte
+            } else {
+                piece.end
+            };
+            if from >= to && piece.end > piece.start {
+                continue;
+            }
+            let kind = inline.items[piece.item as usize].kind;
+            if piece.flags & SPACE != 0 {
+                if (leading && piece.flags & COLLAPSIBLE != 0)
+                    || (k >= tail && piece.flags & HANGS != 0)
+                {
+                    continue;
+                }
+                leading = false;
+            }
+            if matches!(kind, ItemKind::Atomic | ItemKind::Break) || piece.flags & WORD != 0 {
+                leading = false;
+            }
+            if kind == ItemKind::Text {
+                let width = self.slice_width(inline, k, from, to, atomics, width);
+                let count = spaces(&inline.text[from as usize..to as usize]);
+                if let Some(unit) = units.last_mut()
+                    && unit.item == piece.item
+                    && unit.level == piece.level
+                    && unit.end == from
+                {
+                    unit.acc += f64::from(width);
+                    unit.end = to;
+                    unit.spaces += count;
+                    continue;
+                }
+                units.push(Unit {
+                    item: piece.item,
+                    start: from,
+                    end: to,
+                    level: piece.level,
+                    width: 0.0,
+                    acc: f64::from(width),
+                    spaces: count,
+                    x: 0.0,
+                });
+            } else {
+                let item = inline.items[piece.item as usize];
+                let width = if kind == ItemKind::Atomic {
+                    atomics
+                        .get(item.aux as usize)
+                        .map_or(0.0, |atomic| atomic.width)
+                } else {
+                    0.0
+                };
+                units.push(Unit {
+                    item: piece.item,
+                    start: from,
+                    end: to,
+                    level: piece.level,
+                    width,
+                    acc: 0.0,
+                    spaces: 0,
+                    x: 0.0,
+                });
+            }
+        }
+        for unit in &mut units {
+            if inline.items[unit.item as usize].kind == ItemKind::Text {
+                unit.width = ceil64(unit.acc);
+            }
+        }
+        let boxes = inline.boxes.len();
+        let mut open_on = vec![false; boxes];
+        let mut close_on = vec![false; boxes];
+        let mut content = false;
+        for unit in &units {
+            let item = inline.items[unit.item as usize];
+            match item.kind {
+                ItemKind::Open => open_on[item.aux as usize] = true,
+                ItemKind::Close => close_on[item.aux as usize] = true,
+                ItemKind::Text => content |= unit.end > unit.start,
+                ItemKind::Atomic | ItemKind::Break => content = true,
+                ItemKind::Oof | ItemKind::Control => {}
+            }
+        }
+        let mut total: f32 = units.iter().map(|unit| unit.width).sum();
+        if first {
+            total += indent;
+        }
+        for b in 1..boxes {
+            let inline_box = &inline.boxes[b];
+            if open_on[b] {
+                let edge = inline_box.start_edge(width);
+                total += edge;
+                content |= edge > 0.0;
+            }
+            if close_on[b] {
+                let edge = inline_box.end_edge(width);
+                total += edge;
+                content |= edge > 0.0;
+            }
+        }
+        let root_style = self.style(inline.boxes[0].element).expect("styled");
+        let rtl = inline.rtl;
+        let mut expansion = 0.0;
+        if root_style.text_align == TextAlign::Justify && !last && !line.hard && total < width {
+            let opportunities: u32 = units
+                .iter()
+                .filter(|unit| inline.items[unit.item as usize].kind == ItemKind::Text)
+                .map(|unit| unit.spaces)
+                .sum();
+            if opportunities > 0 {
+                expansion = (width - total) / opportunities as f32;
+                for unit in &mut units {
+                    if inline.items[unit.item as usize].kind == ItemKind::Text && unit.spaces > 0 {
+                        unit.width =
+                            ceil64(unit.acc + f64::from(expansion) * f64::from(unit.spaces));
+                    }
+                }
+            }
+        }
+        let paragraph = u8::from(rtl);
+        let mut levels: Vec<u8> = units.iter().map(|unit| unit.level).collect();
+        for position in (0..units.len()).rev() {
+            let kind = inline.items[units[position].item as usize].kind;
+            if matches!(kind, ItemKind::Text | ItemKind::Atomic) {
+                break;
+            }
+            levels[position] = paragraph;
+        }
+        let order = if levels.iter().all(|&level| level == 0) {
+            (0..units.len()).collect()
+        } else {
+            reorder(&levels)
+        };
+        let mut left = vec![f32::INFINITY; boxes];
+        let mut right = vec![f32::NEG_INFINITY; boxes];
+        let mut left_cut = vec![true; boxes];
+        let mut right_cut = vec![true; boxes];
+        let mut present = vec![false; boxes];
+        present[0] = true;
+        let mut x = if first && !rtl { indent } else { 0.0 };
+        let mut stack: Vec<u16> = Vec::new();
+        let mut path: Vec<u16> = Vec::new();
+        let close =
+            |b: usize, x: &mut f32, right: &mut [f32], right_cut: &mut [bool], inline: &Inline| {
+                let inline_box = &inline.boxes[b];
+                let applies = if inline_box.rtl {
+                    open_on[b]
+                } else {
+                    close_on[b]
+                };
+                if applies && right_cut[b] {
+                    *x += snap(inline_box.inner[1].resolve(width));
+                    right[b] = right[b].max(*x);
+                    *x += snap(inline_box.margin[1].resolve(width));
+                    right_cut[b] = false;
+                } else {
+                    right[b] = right[b].max(*x);
+                }
+            };
+        for &position in &order {
+            let item = inline.items[units[position].item as usize];
+            path.clear();
+            let mut owner = item.owner;
+            while owner != 0 && owner != NONE {
+                path.push(owner);
+                owner = inline.boxes[usize::from(owner)].parent;
+            }
+            path.reverse();
+            let common = stack.iter().zip(&path).take_while(|(a, b)| a == b).count();
+            while stack.len() > common {
+                let b = usize::from(stack.pop().unwrap_or(0));
+                close(b, &mut x, &mut right, &mut right_cut, inline);
+            }
+            for &b in &path[common..] {
+                stack.push(b);
+                let b = usize::from(b);
+                present[b] = true;
+                let inline_box = &inline.boxes[b];
+                let applies = if inline_box.rtl {
+                    close_on[b]
+                } else {
+                    open_on[b]
+                };
+                if applies && left_cut[b] {
+                    x += snap(inline_box.margin[0].resolve(width));
+                    left[b] = left[b].min(x);
+                    x += snap(inline_box.inner[0].resolve(width));
+                    left_cut[b] = false;
+                } else {
+                    left[b] = left[b].min(x);
+                }
+            }
+            units[position].x = x;
+            x += units[position].width;
+        }
+        while let Some(b) = stack.pop() {
+            close(usize::from(b), &mut x, &mut right, &mut right_cut, inline);
+        }
+        let visual = x + if first && rtl { indent } else { 0.0 };
+        let free = width - visual;
+        let align_right = match root_style.text_align {
+            TextAlign::Left => Some(false),
+            TextAlign::Right => Some(true),
+            TextAlign::Center => None,
+            TextAlign::Start | TextAlign::Justify => Some(rtl),
+            TextAlign::End => Some(!rtl),
+        };
+        let mut offset = match align_right {
+            Some(false) => 0.0,
+            Some(true) => free,
+            None => snap(free / 2.0),
+        };
+        if free < 0.0 {
+            offset = if rtl { free } else { 0.0 };
+        }
+        let mut shifts = vec![0.0f32; boxes];
+        let mut groups = vec![0u16; boxes];
+        for b in 1..boxes {
+            if !present[b] {
+                continue;
+            }
+            let inline_box = &inline.boxes[b];
+            let parent = usize::from(inline_box.parent);
+            if matches!(inline_box.align, VerticalAlign::Top | VerticalAlign::Bottom) {
+                groups[b] = b as u16;
+                shifts[b] = 0.0;
+            } else {
+                groups[b] = groups[parent];
+                shifts[b] = shifts[parent]
+                    + shift(
+                        inline_box.align,
+                        &inline.boxes[parent],
+                        inline_box.above(),
+                        inline_box.below(),
+                        inline_box.line_height,
+                    );
+            }
+        }
+        let mut atomic_shift: Vec<(u16, f32)> = vec![(0, 0.0); units.len()];
+        for (position, unit) in units.iter().enumerate() {
+            let item = inline.items[unit.item as usize];
+            if item.kind != ItemKind::Atomic {
+                continue;
+            }
+            let Some(atomic) = atomics.get(item.aux as usize) else {
+                continue;
+            };
+            let owner = usize::from(item.owner);
+            let align = self
+                .style(item.node)
+                .map_or(VerticalAlign::Baseline, |style| style.vertical_align);
+            atomic_shift[position] = if matches!(align, VerticalAlign::Top | VerticalAlign::Bottom)
+            {
+                (u16::MAX - 1 - position as u16, 0.0)
+            } else {
+                (
+                    groups[owner],
+                    shifts[owner]
+                        + shift(
+                            align,
+                            &inline.boxes[owner],
+                            atomic.baseline,
+                            atomic.height - atomic.baseline,
+                            atomic.height,
+                        ),
+                )
+            };
+        }
+        let mut bounds: Vec<(f32, f32)> = vec![(f32::INFINITY, f32::NEG_INFINITY); boxes];
+        let mut atomic_bounds: Vec<(f32, f32)> = Vec::new();
+        let include = |bounds: &mut (f32, f32), low: f32, high: f32| {
+            bounds.0 = bounds.0.min(low);
+            bounds.1 = bounds.1.max(high);
+        };
+        if content {
+            for b in 0..boxes {
+                if present[b] {
+                    let inline_box = &inline.boxes[b];
+                    let group = usize::from(groups[b]);
+                    include(
+                        &mut bounds[group],
+                        shifts[b] - inline_box.above(),
+                        shifts[b] + inline_box.below(),
+                    );
+                }
+            }
+            for (position, unit) in units.iter().enumerate() {
+                let item = inline.items[unit.item as usize];
+                if item.kind != ItemKind::Atomic {
+                    continue;
+                }
+                let Some(atomic) = atomics.get(item.aux as usize) else {
+                    continue;
+                };
+                let (group, offset) = atomic_shift[position];
+                let low = offset - atomic.baseline;
+                let high = low + atomic.height;
+                if usize::from(group) < boxes {
+                    include(&mut bounds[usize::from(group)], low, high);
+                } else {
+                    atomic_bounds.push((low, high));
+                    let _ = position;
+                }
+            }
+        }
+        let (mut line_top, mut line_bottom) = if content { bounds[0] } else { (0.0, 0.0) };
+        if content {
+            for b in 1..boxes {
+                if groups[b] as usize == b && bounds[b].0.is_finite() {
+                    let height = bounds[b].1 - bounds[b].0;
+                    if inline.boxes[b].align == VerticalAlign::Top {
+                        line_bottom = line_bottom.max(line_top + height);
+                    } else {
+                        line_top = line_top.min(line_bottom - height);
+                    }
+                }
+            }
+            for (position, unit) in units.iter().enumerate() {
+                let item = inline.items[unit.item as usize];
+                if item.kind != ItemKind::Atomic || usize::from(atomic_shift[position].0) < boxes {
+                    continue;
+                }
+                let Some(atomic) = atomics.get(item.aux as usize) else {
+                    continue;
+                };
+                let top_aligned = self
+                    .style(item.node)
+                    .is_some_and(|style| style.vertical_align == VerticalAlign::Top);
+                if top_aligned {
+                    line_bottom = line_bottom.max(line_top + atomic.height);
+                } else {
+                    line_top = line_top.min(line_bottom - atomic.height);
+                }
+            }
+        }
+        let height = line_bottom - line_top;
+        let baseline = -line_top;
+        let group_base = |group: usize| -> f32 {
+            if group == 0 {
+                baseline
+            } else if inline.boxes[group].align == VerticalAlign::Top {
+                -bounds[group].0
+            } else {
+                height - bounds[group].1
+            }
+        };
+        let base_of = |b: usize| group_base(usize::from(groups[b])) + shifts[b];
+        let right_edge = offset + visual;
+        if emit {
+            let (ox, oy) = origin;
+            let mut kept: Vec<Option<(u32, f32)>> = units
+                .iter()
+                .map(|unit| Some((unit.end, unit.width)))
+                .collect();
+            let mut ellipsis = None;
+            if truncate != Truncate::No
+                && (truncate == Truncate::Always
+                    || right_edge > width + EPSILON
+                    || offset < -EPSILON)
+            {
+                let font = inline.boxes[0].font;
+                let measured = self
+                    .state
+                    .fonts
+                    .width(font, "\u{2026}", root_style, self.measurer);
+                let marker = ceil64(f64::from(measured));
+                let mut edge: Option<f32> = None;
+                let visual_order: Vec<usize> = if rtl {
+                    order.iter().rev().copied().collect()
+                } else {
+                    order.clone()
+                };
+                let limit = if rtl { marker } else { width - marker };
+                let mut overflowed = false;
+                for &position in &visual_order {
+                    let unit = units[position];
+                    let kind = inline.items[unit.item as usize].kind;
+                    if !matches!(kind, ItemKind::Text | ItemKind::Atomic) {
+                        continue;
+                    }
+                    let unit_left = offset + unit.x;
+                    let unit_right = unit_left + unit.width;
+                    let fits = if rtl {
+                        unit_left >= limit - EPSILON
+                    } else {
+                        unit_right <= limit + EPSILON
+                    };
+                    if fits && !overflowed {
+                        edge = Some(if rtl { unit_left } else { unit_right });
+                        continue;
+                    }
+                    if overflowed || kind == ItemKind::Atomic {
+                        kept[position] = None;
+                        overflowed = true;
+                        continue;
+                    }
+                    overflowed = true;
+                    let room = if rtl {
+                        unit_right - limit
+                    } else {
+                        limit - unit_left
+                    };
+                    let slice = &inline.text[unit.start as usize..unit.end as usize];
+                    let mut taken = None;
+                    for (offset_in, grapheme) in slice.grapheme_indices(true) {
+                        let end = unit.start + (offset_in + grapheme.len()) as u32;
+                        let candidate = ceil64(f64::from(
+                            self.text_width(inline, unit.item, unit.start, end),
+                        ));
+                        if candidate > room + EPSILON {
+                            break;
+                        }
+                        taken = Some((end, candidate));
+                    }
+                    match taken {
+                        Some((end, kept_width)) => {
+                            kept[position] = Some((end, kept_width));
+                            edge = Some(if rtl {
+                                unit_right - kept_width
+                            } else {
+                                unit_left + kept_width
+                            });
+                        }
+                        None => kept[position] = None,
+                    }
+                }
+                let at = edge.unwrap_or(if rtl { width } else { offset.max(0.0) });
+                ellipsis = Some((if rtl { at - marker } else { at }, marker));
+            }
+            let root_box = &inline.boxes[0];
+            for (position, unit) in units.iter().enumerate() {
+                let item = inline.items[unit.item as usize];
+                let owner = usize::from(item.owner);
+                let owner_box = &inline.boxes[owner];
+                let dx = snap(owner_box.shift.0.resolve(width));
+                let dy = owner_box.shift.1;
+                match item.kind {
+                    ItemKind::Text => {
+                        let Some((end, unit_width)) = kept[position] else {
+                            continue;
+                        };
+                        if end <= unit.start {
+                            continue;
+                        }
+                        let unit_rtl = unit.level % 2 == 1;
+                        let x = offset
+                            + unit.x
+                            + if unit_rtl {
+                                unit.width - unit_width
+                            } else {
+                                0.0
+                            };
+                        let style = self.style(item.style_of).expect("styled");
+                        inline.fragments.push(Fragment {
+                            node: item.node,
+                            style_of: item.style_of,
+                            x: ox + x + dx,
+                            y: oy + top + base_of(owner) - owner_box.ascent + dy,
+                            width: unit_width,
+                            height: owner_box.ascent + owner_box.descent,
+                            paint: Paint::Text {
+                                text: Rc::from(&inline.text[unit.start as usize..end as usize]),
+                                baseline: owner_box.ascent,
+                                rtl: unit_rtl,
+                                word_spacing: style.word_spacing + expansion,
+                                opacity: owner_box.opacity,
+                            },
+                            hidden,
+                            margin: [0.0; 4],
+                            padding: [0.0; 4],
+                        });
+                    }
+                    ItemKind::Atomic => {
+                        let Some(atomic) = atomics.get(item.aux as usize) else {
+                            continue;
+                        };
+                        let child = inline.atomics[item.aux as usize];
+                        let (group, offset_y) = atomic_shift[position];
+                        let group_baseline = if usize::from(group) < boxes {
+                            group_base(usize::from(group))
+                        } else if self
+                            .style(item.node)
+                            .is_some_and(|style| style.vertical_align == VerticalAlign::Top)
+                        {
+                            atomic.baseline
+                        } else {
+                            height - atomic.height + atomic.baseline
+                        };
+                        let relative = self.relative_offset(item.node, width);
+                        let x = ox + offset + unit.x + atomic.margin[3] + dx + relative.0;
+                        let y = oy + top + group_baseline + offset_y - atomic.baseline
+                            + atomic.margin[0]
+                            + dy
+                            + relative.1;
+                        self.place_child(child, x, y, atomic, width, position as u32);
+                    }
+                    ItemKind::Oof => {
+                        let child = inline.oofs[item.aux as usize];
+                        let x = ox + offset + unit.x;
+                        let y = oy + top;
+                        let position_style =
+                            self.style(item.node)
+                                .map_or(taffy::Position::Absolute, |style| match style.position {
+                                    Position::Fixed => taffy::Position::Fixed,
+                                    _ => taffy::Position::Absolute,
+                                });
+                        oof.push(OofCandidate {
+                            node: taffy::NodeId::from(child),
+                            order: item.aux,
+                            position: position_style,
+                            static_position: Point {
+                                x: AxisStaticPosition::from_edge(x, AxisStaticEdge::Start),
+                                y: AxisStaticPosition::from_edge(y, AxisStaticEdge::Start),
+                            },
+                        });
+                    }
+                    ItemKind::Open | ItemKind::Close | ItemKind::Break | ItemKind::Control => {}
+                }
+            }
+            for b in 1..boxes {
+                if !present[b] {
+                    continue;
+                }
+                let inline_box = &inline.boxes[b];
+                let resolve = |len: Len| snap(len.resolve(width));
+                let above = resolve(inline_box.padding[0]) + inline_box.border[0];
+                let below = resolve(inline_box.padding[2]) + inline_box.border[2];
+                let dx = snap(inline_box.shift.0.resolve(width));
+                let cut = (if left_cut[b] { CUT_LEFT } else { 0 })
+                    | (if right_cut[b] { CUT_RIGHT } else { 0 });
+                let left_x = if left[b].is_finite() { left[b] } else { 0.0 };
+                let right_x = if right[b].is_finite() {
+                    right[b]
+                } else {
+                    left_x
+                };
+                inline.fragments.push(Fragment {
+                    node: inline_box.element,
+                    style_of: inline_box.element,
+                    x: ox + offset + left_x + dx,
+                    y: oy + top + base_of(b) - inline_box.ascent - above + inline_box.shift.1,
+                    width: (right_x - left_x).max(0.0),
+                    height: inline_box.ascent + inline_box.descent + above + below,
+                    paint: Paint::Inline { cut },
+                    hidden,
+                    margin: [
+                        0.0,
+                        resolve(inline_box.margin[1]),
+                        0.0,
+                        resolve(inline_box.margin[0]),
+                    ],
+                    padding: inline_box.padding.map(resolve),
+                });
+            }
+            if let Some((x, marker)) = ellipsis {
+                inline.fragments.push(Fragment {
+                    node: root_box.element,
+                    style_of: root_box.element,
+                    x: ox + x,
+                    y: oy + top + baseline - root_box.ascent,
+                    width: marker,
+                    height: root_box.ascent + root_box.descent,
+                    paint: Paint::Text {
+                        text: Rc::from("\u{2026}"),
+                        baseline: root_box.ascent,
+                        rtl,
+                        word_spacing: 0.0,
+                        opacity: 1.0,
+                    },
+                    hidden,
+                    margin: [0.0; 4],
+                    padding: [0.0; 4],
+                });
+            }
+        }
+        Placed {
+            height,
+            baseline,
+            right: right_edge,
+            content,
+        }
+    }
+
+    pub(super) fn compute_inline(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
+        let Some(mut inline) = self.state.boxes[b].inline.take() else {
+            return LayoutOutput::HIDDEN;
+        };
+        let style = std::mem::take(&mut self.state.boxes[b].style);
+        let basis = inputs.parent_size.width.unwrap_or(0.0);
+        let (padding, border) = match self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+        {
+            Some(style) => super::edges(style, basis),
+            None => ([0.0; 4], [0.0; 4]),
+        };
+        let inset: [f32; 4] = std::array::from_fn(|side| padding[side] + border[side]);
+        let horizontal = inset[1] + inset[3];
+        let origin = (inset[3], inset[0]);
+        let perform = inputs.run_mode == RunMode::PerformLayout;
+        let mut performed: Option<(f32, Arranged)> = None;
+        let mut output = taffy::compute_leaf_layout(
+            inputs,
+            &style,
+            |_, _| 0.0,
+            |known, available| {
+                let width = match (known.width, available.width) {
+                    (Some(width), _) => (width - horizontal).max(0.0),
+                    (None, AvailableSpace::Definite(width))
+                        if perform && inputs.known_dimensions.width.is_some() =>
+                    {
+                        width
+                    }
+                    (None, AvailableSpace::Definite(width)) => {
+                        let (min, max) = self.intrinsic(&mut inline, inputs.parent_size.width);
+                        width.min(max).max(min)
+                    }
+                    (None, AvailableSpace::MinContent) => {
+                        self.intrinsic(&mut inline, inputs.parent_size.width).0
+                    }
+                    (None, AvailableSpace::MaxContent) => {
+                        self.intrinsic(&mut inline, inputs.parent_size.width).1
+                    }
+                };
+                if !perform && (inputs.axis == RequestedAxis::Horizontal || known.height.is_some())
+                {
+                    return Size { width, height: 0.0 };
+                }
+                let arranged = self.arrange(&mut inline, width, perform, origin);
+                let height = arranged.height;
+                if perform {
+                    performed = Some((width, arranged));
+                }
+                Size { width, height }
+            },
+        );
+        if perform {
+            let content_width = (output.size.width - horizontal).max(0.0);
+            let mut arranged = match performed {
+                Some((width, arranged)) if (width - content_width).abs() < EPSILON => arranged,
+                _ => self.arrange(&mut inline, content_width, true, origin),
+            };
+            let centers = self.state.boxes[b]
+                .element
+                .and_then(|element| self.tree.element(element))
+                .is_some_and(|element| element.tag == "button");
+            let free = output.size.height - inset[0] - inset[2] - arranged.height;
+            if centers && free > EPSILON {
+                let shift = snap(free / 2.0);
+                arranged = self.arrange(
+                    &mut inline,
+                    content_width,
+                    true,
+                    (origin.0, origin.1 + shift),
+                );
+                arranged.first = arranged.first.map(|y| y + shift);
+                arranged.last = arranged.last.map(|y| y + shift);
+            }
+            output.baselines = Baselines {
+                first: arranged.first.map(|y| y + inset[0]),
+                last: arranged.last.map(|y| y + inset[0]),
+            };
+            let scrolls =
+                style.overflow.x.is_scroll_container() || style.overflow.y.is_scroll_container();
+            output.scrollable_overflow_rect = ScrollableOverflow::new(
+                taffy::Rect {
+                    left: 0.0,
+                    right: padding[3] + arranged.right + if scrolls { padding[1] } else { 0.0 },
+                    top: 0.0,
+                    bottom: padding[0] + arranged.height + if scrolls { padding[2] } else { 0.0 },
+                },
+                Point { x: false, y: false },
+            );
+            output.oof_candidates = arranged.oof;
+            output.oof_positioning_area = Some(OofPositioningArea {
+                size: Size {
+                    width: output.size.width - border[1] - border[3],
+                    height: output.size.height - border[0] - border[2],
+                },
+                offset: Point {
+                    x: border[3],
+                    y: border[0],
+                },
+            });
+        }
+        self.state.boxes[b].style = style;
+        self.state.boxes[b].inline = Some(inline);
+        output
+    }
+}
+
+impl Atomic {
+    pub(super) fn size(&self) -> Size<f32> {
+        self.size
+    }
+
+    pub(super) fn margins(&self) -> [f32; 4] {
+        self.margin
+    }
+}

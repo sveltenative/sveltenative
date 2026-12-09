@@ -18,6 +18,12 @@ export const PROPERTIES = [
   "color-scheme",
   "accent-color",
   "caret-color",
+  "direction",
+  "unicode-bidi",
+  "vertical-align",
+  "text-indent",
+  "word-spacing",
+  "text-overflow",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,
@@ -30,6 +36,7 @@ export const PROPERTIES = [
 export type Measured = {
   tag: string;
   rect: [number, number, number, number];
+  text: Array<[number, number, number, number]>;
   styles: Record<string, string>;
 };
 

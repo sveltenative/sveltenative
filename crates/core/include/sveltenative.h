@@ -9,8 +9,10 @@ typedef struct SnCore SnCore;
 
 typedef struct {
   float width;
-  float height;
-  float baseline;
+  float ascent;
+  float descent;
+  float line_height;
+  float x_height;
 } SnMeasured;
 
 typedef struct {
@@ -25,10 +27,11 @@ typedef struct {
   bool italic;
   float letter_spacing;
   float line_height;
-  bool wraps;
+  uint8_t numeric;
+  SnStr features;
 } SnFont;
 
-typedef SnMeasured (*SnMeasure)(void *context, SnStr text, const SnFont *font, float max_width);
+typedef SnMeasured (*SnMeasure)(void *context, SnStr text, const SnFont *font);
 
 typedef struct {
   float width;
@@ -67,6 +70,9 @@ typedef struct {
   float border_radius[4];
   float padding[4];
   SnStr text;
+  float baseline;
+  bool rtl;
+  float word_spacing;
   SnColor color;
   SnFont font;
   uint8_t text_align;

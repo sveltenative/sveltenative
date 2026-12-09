@@ -1,11 +1,11 @@
 use std::ffi::c_void;
 
 use crate::Core;
-use crate::layout::Control;
+use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign, WhiteSpace};
+use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign};
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
 use crate::values::ColorValue;
@@ -69,23 +69,22 @@ pub struct SnFont {
     pub italic: bool,
     pub letter_spacing: f32,
     pub line_height: f32,
-    pub wraps: bool,
+    pub numeric: u8,
+    pub features: SnStr,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnMeasured {
     pub width: f32,
-    pub height: f32,
-    pub baseline: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_height: f32,
+    pub x_height: f32,
 }
 
-pub type SnMeasure = extern "C" fn(
-    context: *mut c_void,
-    text: SnStr,
-    font: *const SnFont,
-    max_width: f32,
-) -> SnMeasured;
+pub type SnMeasure =
+    extern "C" fn(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -121,6 +120,9 @@ pub struct SnNode {
     pub border_radius: [f32; 4],
     pub padding: [f32; 4],
     pub text: SnStr,
+    pub baseline: f32,
+    pub rtl: bool,
+    pub word_spacing: f32,
     pub color: SnColor,
     pub font: SnFont,
     pub text_align: u8,
@@ -173,6 +175,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     text(&mut hasher, node.tag);
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
+    text(&mut hasher, node.font.features);
     text(&mut hasher, node.image);
     floats(
         &mut hasher,
@@ -185,6 +188,8 @@ fn fingerprint(node: &SnNode) -> u64 {
             node.font.size,
             node.font.letter_spacing,
             node.font.line_height,
+            node.baseline,
+            node.word_spacing,
             node.content_width,
             node.content_height,
         ],
@@ -215,7 +220,8 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.visible),
         u8::from(node.clips),
         u8::from(node.font.italic),
-        u8::from(node.font.wraps),
+        node.font.numeric,
+        u8::from(node.rtl),
         node.text_align,
         node.control,
         u8::from(node.checked),
@@ -282,23 +288,21 @@ fn font_of(style: &ComputedStyle) -> SnFont {
             LineHeight::Normal => -1.0,
             _ => style.used_line_height(0.0),
         },
-        wraps: !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre),
+        numeric: style.numeric,
+        features: SnStr::of(&style.font_features),
     }
 }
 
 impl TextMeasurer for Callback {
-    fn measure(&self, text: &str, style: &ComputedStyle, max_width: Option<f32>) -> Measured {
+    fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let font = font_of(style);
-        let measured = (self.measure)(
-            self.context,
-            SnStr::of(text),
-            &font,
-            max_width.unwrap_or(-1.0),
-        );
+        let measured = (self.measure)(self.context, SnStr::of(text), &font);
         Measured {
             width: measured.width,
-            height: measured.height,
-            baseline: measured.baseline,
+            ascent: measured.ascent,
+            descent: measured.descent,
+            line_height: measured.line_height,
+            x_height: measured.x_height,
         }
     }
 }
@@ -322,9 +326,19 @@ pub struct SnIds {
 fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
     let frame = node.frame;
     let decoration = style.used_decoration();
-    let is_text = node.text.is_some() && node.id != node.style_of;
+    let is_text = matches!(node.paint, Paint::Text { .. });
+    let cut = match node.paint {
+        Paint::Inline { cut } => cut,
+        _ => 0,
+    };
+    let is_cut = |side: usize| match side {
+        1 => cut & CUT_RIGHT != 0,
+        3 => cut & CUT_LEFT != 0,
+        _ => false,
+    };
     let border = |side: usize| {
         if is_text
+            || is_cut(side)
             || matches!(
                 style.border_style[side],
                 BorderStyle::None | BorderStyle::Hidden
@@ -342,19 +356,34 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         a: 0.0,
     };
     let basis = frame.width.min(frame.height);
-    let control = if is_text { None } else { core.control(node.id) };
+    let is_box = node.paint == Paint::Box;
+    let control = if is_box {
+        core.control(node.node)
+    } else {
+        None
+    };
     let element = if is_text {
         None
     } else {
-        core.tree().element(node.id)
+        core.tree().element(node.node)
     };
     let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
     let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
     let checked = has("checked");
     let readonly = has("readonly");
-    let scroll = if is_text { 0 } else { core.scroll_axes(node) };
-    let tag = if is_text { None } else { core.tag(node.id) };
-    let disabled = tag.is_some() && core.is_disabled(node.id);
+    let scroll = if is_box { core.scroll_axes(node) } else { 0 };
+    let tag = if is_text { None } else { core.tag(node.node) };
+    let disabled = tag.is_some() && core.is_disabled(node.node);
+    let (text, baseline, rtl, word_spacing, text_opacity) = match &node.paint {
+        Paint::Text {
+            text,
+            baseline,
+            rtl,
+            word_spacing,
+            opacity,
+        } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
+        _ => (None, 0.0, false, 0.0, 1.0),
+    };
     let natural = element.and_then(|element| element.natural);
     let image = element
         .filter(|element| element.tag == "img")
@@ -369,9 +398,9 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         y: frame.y,
         width: frame.width,
         height: frame.height,
-        visible: style.visible,
-        clips: !is_text && style.overflow_x != taffy::style::Overflow::Visible,
-        opacity: if is_text { 1.0 } else { style.opacity },
+        visible: style.visible && !node.hidden,
+        clips: is_box && style.overflow_x != taffy::style::Overflow::Visible,
+        opacity: if is_text { text_opacity } else { style.opacity },
         background: if is_text {
             transparent
         } else {
@@ -384,10 +413,29 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         border_radius: if is_text {
             [0.0; 4]
         } else {
-            style.border_radius.map(|radius| radius.resolve(basis))
+            let radius = style.border_radius.map(|radius| radius.resolve(basis));
+            [
+                if is_cut(3) { 0.0 } else { radius[0] },
+                if is_cut(1) { 0.0 } else { radius[1] },
+                if is_cut(1) { 0.0 } else { radius[2] },
+                if is_cut(3) { 0.0 } else { radius[3] },
+            ]
         },
-        padding: if is_text { [0.0; 4] } else { node.padding },
-        text: node.text.as_deref().map_or(SnStr::EMPTY, SnStr::of),
+        padding: if is_text {
+            [0.0; 4]
+        } else {
+            std::array::from_fn(|side| {
+                if is_cut(side) {
+                    0.0
+                } else {
+                    node.padding[side]
+                }
+            })
+        },
+        text: text.map_or(SnStr::EMPTY, SnStr::of),
+        baseline,
+        rtl,
+        word_spacing,
         color: style.color.into(),
         font: font_of(style),
         text_align: match style.text_align {
@@ -552,18 +600,20 @@ pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
             if !visited.insert(id) {
                 continue;
             }
-            let (Some(node), Some(&(print, index))) = (core.render_node(id), seen.get(&id)) else {
-                continue;
-            };
-            let Some(style) = core.style(node.style_of) else {
-                continue;
-            };
-            let mut converted = node_of(core, node, style);
-            converted.index = index;
-            let next = fingerprint(&converted);
-            if next != print || forced.contains(&id) {
-                nodes.push(converted);
-                seen.insert(id, (next, index));
+            for node in core.fragments(id) {
+                let Some(&(print, index)) = seen.get(&node.id) else {
+                    continue;
+                };
+                let Some(style) = core.style(node.style_of) else {
+                    continue;
+                };
+                let mut converted = node_of(core, node, style);
+                converted.index = index;
+                let next = fingerprint(&converted);
+                if next != print || forced.contains(&id) {
+                    nodes.push(converted);
+                    seen.insert(node.id, (next, index));
+                }
             }
         }
     }

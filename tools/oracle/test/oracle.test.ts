@@ -55,7 +55,22 @@ async function chromiumMeasure(name: string): Promise<Array<Measured>> {
       const styles: Record<string, string> = {};
       for (const property of properties)
         styles[property] = computed.getPropertyValue(property);
-      out.push({ tag: element.localName, rect: [x, y, width, height], styles });
+      const text: Array<[number, number, number, number]> = [];
+      for (const child of element.childNodes) {
+        if (child.nodeType !== Node.TEXT_NODE) continue;
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        for (const rect of range.getClientRects()) {
+          if (rect.width > 0)
+            text.push([rect.x, rect.y, rect.width, rect.height]);
+        }
+      }
+      out.push({
+        tag: element.localName,
+        rect: [x, y, width, height],
+        text,
+        styles,
+      });
     }
     return out;
   }, PROPERTIES);
@@ -71,10 +86,21 @@ async function headlessMeasure(name: string): Promise<Array<Measured>> {
     const styles: Record<string, string> = {};
     for (const property of PROPERTIES)
       styles[property] = app.style(element, property) ?? "(unsupported)";
-    out.push({ tag: element.tag, rect: [x, y, width, height], styles });
+    const text: Array<[number, number, number, number]> = [];
+    for (const rect of app.textRects(element)) {
+      if (rect.width > 0) text.push([rect.x, rect.y, rect.width, rect.height]);
+    }
+    out.push({ tag: element.tag, rect: [x, y, width, height], text, styles });
   }
   await app.destroy();
   return out;
+}
+
+function isOff(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+  return a.some((value, axis) => {
+    const other = b[axis];
+    return other == null || Math.abs(value - other) > TOLERANCE;
+  });
 }
 
 function differences(
@@ -94,13 +120,17 @@ function differences(
       out.push(`${where}: core has <${got.tag}>`);
       break;
     }
-    const isOff = want.rect.some(
-      (value, axis) => Math.abs(value - (got.rect[axis] ?? NaN)) > TOLERANCE,
-    );
-    if (isOff)
+    if (isOff(want.rect, got.rect))
       out.push(
         `${where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
       );
+    const wantText = want.text.map((rect) => rect.join(", ")).join(" | ");
+    const gotText = got.text.map((rect) => rect.join(", ")).join(" | ");
+    const isTextOff =
+      want.text.length !== got.text.length ||
+      want.text.some((rect, index) => isOff(rect, got.text[index] ?? []));
+    if (isTextOff)
+      out.push(`${where} text: chromium ${wantText}; core ${gotText}`);
     for (const property of PROPERTIES) {
       if (want.styles[property] !== got.styles[property]) {
         out.push(

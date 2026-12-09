@@ -6,12 +6,7 @@ use sveltenative_core::ffi::{
 };
 use sveltenative_core::op;
 
-extern "C" fn measure(
-    context: *mut c_void,
-    text: SnStr,
-    font: *const SnFont,
-    _max_width: f32,
-) -> SnMeasured {
+extern "C" fn measure(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured {
     let calls = unsafe { &mut *context.cast::<u32>() };
     *calls += 1;
     let font = unsafe { &*font };
@@ -19,8 +14,10 @@ extern "C" fn measure(
     let chars = std::str::from_utf8(text).expect("utf-8").chars().count() as f32;
     SnMeasured {
         width: chars * font.size,
-        height: font.size,
-        baseline: font.size * 0.8,
+        ascent: font.size * 0.8,
+        descent: font.size * 0.2,
+        line_height: font.size,
+        x_height: font.size * 0.8,
     }
 }
 
@@ -106,7 +103,7 @@ fn host_drives_the_core_through_the_c_abi() {
         let text = std::slice::from_raw_parts(label.text.ptr, label.text.len);
         assert_eq!(text, b"Tap");
         assert_eq!(label.tag.len, 0);
-        assert!(label.font.wraps);
+        assert!(!label.rtl);
 
         assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 2);
         assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);

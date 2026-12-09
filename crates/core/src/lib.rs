@@ -466,11 +466,13 @@ impl Core {
         if !self.layout.needs_layout() {
             return;
         }
-        self.render = Layout::new(&self.tree, &self.styles, &mut self.layout).run(
-            self.env.width,
-            self.env.height,
+        self.render = Layout::new(
+            &self.tree,
+            &self.styles,
+            &mut self.layout,
             self.measurer.as_ref(),
-        );
+        )
+        .run(self.env.width, self.env.height);
         self.changes.layout = true;
         self.render_index.clear();
         for (index, node) in self.render.iter().enumerate() {
@@ -486,6 +488,29 @@ impl Core {
 
     pub fn render_node(&self, id: NodeId) -> Option<&RenderNode> {
         self.render.get(*self.render_index.get(&id)?)
+    }
+
+    pub fn fragments(&self, node: NodeId) -> &[RenderNode] {
+        let Some(&start) = self.render_index.get(&node) else {
+            return &[];
+        };
+        let end = self.render[start..]
+            .iter()
+            .position(|fragment| fragment.node != node)
+            .map_or(self.render.len(), |count| start + count);
+        &self.render[start..end]
+    }
+
+    fn union(&self, node: NodeId) -> Option<RenderNode> {
+        let fragments = self.fragments(node);
+        let first = fragments.first()?;
+        let mut union = first.clone();
+        for fragment in &fragments[1..] {
+            if fragment.paint.class() == first.paint.class() {
+                union.frame = union.frame.union(fragment.frame);
+            }
+        }
+        Some(union)
     }
 
     pub fn render_nodes(&mut self) -> &[RenderNode] {
@@ -510,7 +535,7 @@ impl Core {
         };
         if let Some((i, is_margin)) = used
             && style.display != style::Display::None
-            && let Some(node) = self.render.iter().find(|node| node.id == id)
+            && let Some(node) = self.render_node(id)
         {
             let value = if is_margin {
                 node.margin[i]
@@ -537,10 +562,7 @@ impl Core {
 
     pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
-        self.render
-            .iter()
-            .find(|node| node.id == id)
-            .map(|node| node.frame)
+        self.union(id).map(|node| node.frame)
     }
 
     pub fn tag(&self, id: NodeId) -> Option<&str> {
@@ -671,11 +693,12 @@ impl Core {
             };
             let (ax, ay) = (px + node.frame.x, py + node.frame.y);
             origins.insert(node.id, (ax, ay));
-            let visible = self
-                .styles
-                .get(node.style_of as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|style| style.visible);
+            let visible = !node.hidden
+                && self
+                    .styles
+                    .get(node.style_of as usize)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|style| style.visible);
             if visible
                 && x >= ax
                 && y >= ay
@@ -691,17 +714,34 @@ impl Core {
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
-        let mut frame = self.render[*self.render_index.get(&id)?].clone();
-        while let Some(parent) = frame.parent {
-            let parent_node = &self.render[*self.render_index.get(&parent)?];
-            let (sx, sy) = self.child_shift(parent);
-            frame.frame.x += parent_node.frame.x - sx;
-            frame.frame.y += parent_node.frame.y - sy;
-            frame.parent = parent_node.parent;
+        let frame = self.union(id)?;
+        self.to_absolute(frame.parent, frame.frame)
+    }
+
+    pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
+        self.update();
+        let fragments: Vec<(Option<NodeId>, Frame)> = self
+            .fragments(id)
+            .iter()
+            .map(|fragment| (fragment.parent, fragment.frame))
+            .collect();
+        fragments
+            .into_iter()
+            .filter_map(|(parent, frame)| self.to_absolute(parent, frame))
+            .collect()
+    }
+
+    fn to_absolute(&self, mut parent: Option<NodeId>, mut frame: Frame) -> Option<Frame> {
+        while let Some(id) = parent {
+            let parent_node = &self.render[*self.render_index.get(&id)?];
+            let (sx, sy) = self.child_shift(id);
+            frame.x += parent_node.frame.x - sx;
+            frame.y += parent_node.frame.y - sy;
+            parent = parent_node.parent;
         }
         let (vx, vy) = self.scroll_offset(HTML);
-        frame.frame.x -= vx;
-        frame.frame.y -= vy;
-        Some(frame.frame)
+        frame.x -= vx;
+        frame.y -= vy;
+        Some(frame)
     }
 }

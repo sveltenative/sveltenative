@@ -1,62 +1,87 @@
-use crate::style::{ComputedStyle, TextTransform, WhiteSpace};
+use std::collections::HashMap;
+use std::rc::Rc;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+use crate::style::ComputedStyle;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Measured {
     pub width: f32,
-    pub height: f32,
-    pub baseline: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_height: f32,
+    pub x_height: f32,
 }
 
 pub trait TextMeasurer {
-    fn measure(&self, text: &str, style: &ComputedStyle, max_width: Option<f32>) -> Measured;
+    fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
 }
 
-pub fn collapse(text: &str, style: &ComputedStyle) -> String {
-    let collapsed = match style.white_space {
-        WhiteSpace::Pre | WhiteSpace::PreWrap => text.to_owned(),
-        WhiteSpace::PreLine => text
-            .split('\n')
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        WhiteSpace::Normal | WhiteSpace::NoWrap => {
-            let mut out = String::with_capacity(text.len());
-            let mut space = false;
-            for ch in text.chars() {
-                if ch.is_whitespace() {
-                    space = true;
-                } else {
-                    if space {
-                        out.push(' ');
-                        space = false;
-                    }
-                    out.push(ch);
-                }
-            }
-            if space {
-                out.push(' ');
-            }
-            out
+#[derive(Hash, PartialEq, Eq)]
+struct FontKey {
+    family: Rc<str>,
+    size: u32,
+    weight: u16,
+    italic: bool,
+    letter_spacing: u32,
+    numeric: u8,
+    features: Rc<str>,
+}
+
+const WIDTH_CAPACITY: usize = 200_000;
+
+#[derive(Default)]
+pub struct Fonts {
+    ids: HashMap<FontKey, u32>,
+    metrics: Vec<Measured>,
+    widths: Vec<HashMap<Box<str>, f32>>,
+    entries: usize,
+}
+
+impl Fonts {
+    pub fn id(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> u32 {
+        let key = FontKey {
+            family: style.font_family.clone(),
+            size: style.font_size.to_bits(),
+            weight: style.font_weight,
+            italic: style.italic,
+            letter_spacing: style.letter_spacing.to_bits(),
+            numeric: style.numeric,
+            features: style.font_features.clone(),
+        };
+        if let Some(&id) = self.ids.get(&key) {
+            return id;
         }
-    };
-    match style.text_transform {
-        TextTransform::None => collapsed,
-        TextTransform::Uppercase => collapsed.to_uppercase(),
-        TextTransform::Lowercase => collapsed.to_lowercase(),
-        TextTransform::Capitalize => {
-            let mut out = String::with_capacity(collapsed.len());
-            let mut start = true;
-            for ch in collapsed.chars() {
-                if start && ch.is_alphanumeric() {
-                    out.extend(ch.to_uppercase());
-                    start = false;
-                } else {
-                    start = ch.is_whitespace();
-                    out.push(ch);
-                }
-            }
-            out
+        let id = self.metrics.len() as u32;
+        self.metrics.push(measurer.measure("", style));
+        self.widths.push(HashMap::new());
+        self.ids.insert(key, id);
+        id
+    }
+
+    pub fn metrics(&self, id: u32) -> Measured {
+        self.metrics[id as usize]
+    }
+
+    pub fn width(
+        &mut self,
+        id: u32,
+        text: &str,
+        style: &ComputedStyle,
+        measurer: &dyn TextMeasurer,
+    ) -> f32 {
+        if let Some(&width) = self.widths[id as usize].get(text) {
+            return width;
         }
+        if self.entries >= WIDTH_CAPACITY {
+            for widths in &mut self.widths {
+                widths.clear();
+            }
+            self.entries = 0;
+        }
+        let width = measurer.measure(text, style).width;
+        self.widths[id as usize].insert(text.into(), width);
+        self.entries += 1;
+        width
     }
 }
 
@@ -67,52 +92,22 @@ impl Ahem {
         (f64::from(size) * 100.0 + 1e-3).floor() / 100.0 + f64::from(letter_spacing)
     }
 
-    pub fn run_width(chars: usize, advance: f64) -> f32 {
-        ((chars as f64 * advance * 64.0 - 1e-3).ceil() / 64.0) as f32
-    }
-
     pub fn ascent_descent(size: f32) -> (f32, f32) {
         ((size * 0.8).round(), (size * 0.2).round())
     }
 }
 
 impl TextMeasurer for Ahem {
-    fn measure(&self, text: &str, style: &ComputedStyle, max_width: Option<f32>) -> Measured {
+    fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let size = style.font_size;
-        let advance = Self::advance(size, style.letter_spacing);
         let (ascent, descent) = Self::ascent_descent(size);
-        let line_height = style.used_line_height(ascent + descent);
-        let wraps = matches!(
-            style.white_space,
-            WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine
-        );
-        let mut widest = 0.0f32;
-        let mut lines = 0usize;
-        for paragraph in text.split('\n') {
-            let mut current = 0usize;
-            let mut first = true;
-            for word in paragraph.split(' ') {
-                let length = word.chars().count();
-                let candidate = if first { length } else { current + 1 + length };
-                if !first
-                    && wraps
-                    && max_width.is_some_and(|max| Self::run_width(candidate, advance) > max)
-                {
-                    widest = widest.max(Self::run_width(current, advance));
-                    lines += 1;
-                    current = length;
-                } else {
-                    current = candidate;
-                }
-                first = false;
-            }
-            widest = widest.max(Self::run_width(current, advance));
-            lines += 1;
-        }
+        let count = text.chars().count() as f64;
         Measured {
-            width: widest,
-            height: lines as f32 * line_height,
-            baseline: (line_height - ascent - descent) / 2.0 + ascent,
+            width: (count * Self::advance(size, style.letter_spacing)) as f32,
+            ascent,
+            descent,
+            line_height: ascent + descent,
+            x_height: size * 0.8,
         }
     }
 }

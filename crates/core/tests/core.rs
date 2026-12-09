@@ -97,7 +97,7 @@ fn text_wraps_at_container_width() {
     let div = b.element(BODY, "div", &[("style", "width: 100px")]);
     let text = b.text(div, "aaaa bbbb cc");
     let mut core = b.core();
-    assert_eq!(core.frame(text), frame(0.0, 0.0, 100.0, 48.0));
+    assert_eq!(core.frame(text), frame(0.0, 0.0, 64.0, 48.0));
 }
 
 #[test]
@@ -338,9 +338,19 @@ fn incremental_round_trip(seed: u32, extra: &str) {
             }
         }
         full.update();
+        let normalize = |nodes: &[sveltenative_core::layout::RenderNode]| {
+            nodes
+                .iter()
+                .map(|node| {
+                    let mut node = node.clone();
+                    node.id = node.id.min(sveltenative_core::layout::SYNTHETIC);
+                    node
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            incremental.render_nodes(),
-            full.render_nodes(),
+            normalize(incremental.render_nodes()),
+            normalize(full.render_nodes()),
             "round {round} layout"
         );
         for id in 0..next {

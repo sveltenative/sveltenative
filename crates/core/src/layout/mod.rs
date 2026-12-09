@@ -1,0 +1,1362 @@
+mod inline;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use taffy::prelude::length;
+use taffy::style::{
+    AvailableSpace, Dimension, Display as TaffyDisplay, LengthPercentage, LengthPercentageAuto,
+    Position as TaffyPosition, Style,
+};
+use taffy::{
+    BlockContext, Cache, CacheTree, DetailedGridInfo, DetailedLayoutInfo, LayoutBlockContainer,
+    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
+    LayoutPartialTree, Point, Rect, RunMode, Size, TraversePartialTree, TraverseTree,
+};
+
+use crate::style::{ComputedStyle, Display, Position, WhiteSpace};
+use crate::text::{Fonts, TextMeasurer};
+use crate::tree::{HTML, Kind, NodeId, Tree};
+use crate::values::Len;
+use inline::Inline;
+
+pub const CUT_LEFT: u8 = 1;
+pub const CUT_RIGHT: u8 = 2;
+pub const SYNTHETIC: NodeId = 0x8000_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Frame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Frame {
+    pub fn union(self, other: Self) -> Self {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Self {
+            x,
+            y,
+            width: (self.x + self.width).max(other.x + other.width) - x,
+            height: (self.y + self.height).max(other.y + other.height) - y,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Paint {
+    Box,
+    Inline {
+        cut: u8,
+    },
+    Text {
+        text: Rc<str>,
+        baseline: f32,
+        rtl: bool,
+        word_spacing: f32,
+        opacity: f32,
+    },
+}
+
+impl Paint {
+    pub fn class(&self) -> u8 {
+        match self {
+            Self::Box | Self::Inline { .. } => 0,
+            Self::Text { .. } => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderNode {
+    pub id: NodeId,
+    pub node: NodeId,
+    pub parent: Option<NodeId>,
+    pub frame: Frame,
+    pub style_of: NodeId,
+    pub margin: [f32; 4],
+    pub padding: [f32; 4],
+    pub content: [f32; 2],
+    pub paint: Paint,
+    pub hidden: bool,
+}
+
+impl RenderNode {
+    pub fn text(&self) -> Option<&str> {
+        match &self.paint {
+            Paint::Text { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    TextField,
+    TextArea,
+    Checkbox,
+    Radio,
+}
+
+impl Control {
+    pub fn of(tree: &Tree, id: NodeId) -> Option<Self> {
+        let element = tree.element(id)?;
+        match element.tag.as_str() {
+            "textarea" => Some(Self::TextArea),
+            "input" => match element
+                .attr("type")
+                .unwrap_or("text")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "checkbox" => Some(Self::Checkbox),
+                "radio" => Some(Self::Radio),
+                "hidden" | "button" | "submit" | "reset" | "image" | "file" | "color" | "range" => {
+                    None
+                }
+                _ => Some(Self::TextField),
+            },
+            _ => None,
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            Self::TextField => 1,
+            Self::TextArea => 2,
+            Self::Checkbox => 3,
+            Self::Radio => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Sizing {
+    control: Control,
+    columns: f32,
+    rows: f32,
+}
+
+pub(crate) fn snap(px: f32) -> f32 {
+    (px * 64.0).trunc() / 64.0
+}
+
+fn ceil64(value: f64) -> f32 {
+    ((value * 64.0 - 1e-3).ceil() / 64.0) as f32
+}
+
+fn floor64(value: f32) -> f32 {
+    (value * 64.0).floor() / 64.0
+}
+
+fn lpa(value: Option<Len>) -> LengthPercentageAuto {
+    match value {
+        None => LengthPercentageAuto::auto(),
+        Some(len) if len.pct != 0.0 && len.px == 0.0 => {
+            LengthPercentageAuto::percent(len.pct / 100.0)
+        }
+        Some(len) => LengthPercentageAuto::length(snap(len.px)),
+    }
+}
+
+fn lp(len: Len) -> LengthPercentage {
+    if len.pct != 0.0 && len.px == 0.0 {
+        LengthPercentage::percent(len.pct / 100.0)
+    } else {
+        LengthPercentage::length(snap(len.px))
+    }
+}
+
+fn dimension(value: Option<Len>) -> Dimension {
+    match value {
+        None => Dimension::auto(),
+        Some(len) if len.pct != 0.0 && len.px == 0.0 => Dimension::percent(len.pct / 100.0),
+        Some(len) => Dimension::length(snap(len.px)),
+    }
+}
+
+fn taffy_style(style: &ComputedStyle) -> Style {
+    let side = |values: [Option<Len>; 4]| Rect {
+        top: lpa(values[0]),
+        right: lpa(values[1]),
+        bottom: lpa(values[2]),
+        left: lpa(values[3]),
+    };
+    Style {
+        display: match style.display {
+            Display::None => TaffyDisplay::None,
+            Display::Flex | Display::InlineFlex => TaffyDisplay::Flex,
+            Display::Grid | Display::InlineGrid => TaffyDisplay::Grid,
+            Display::InlineBlock | Display::WebkitBox => TaffyDisplay::FlowRoot,
+            _ if style.overflow_x != taffy::Overflow::Visible
+                || style.overflow_y != taffy::Overflow::Visible =>
+            {
+                TaffyDisplay::FlowRoot
+            }
+            _ => TaffyDisplay::Block,
+        },
+        direction: if style.rtl {
+            taffy::Direction::Rtl
+        } else {
+            taffy::Direction::Ltr
+        },
+        position: match style.position {
+            Position::Static => TaffyPosition::Static,
+            Position::Relative => TaffyPosition::Relative,
+            Position::Absolute => TaffyPosition::Absolute,
+            Position::Fixed => TaffyPosition::Fixed,
+            Position::Sticky => TaffyPosition::Sticky,
+        },
+        inset: side(style.inset),
+        size: Size {
+            width: dimension(style.width),
+            height: dimension(style.height),
+        },
+        min_size: Size {
+            width: lpa(style.min_width),
+            height: lpa(style.min_height),
+        },
+        max_size: Size {
+            width: lpa(style.max_width),
+            height: lpa(style.max_height),
+        },
+        aspect_ratio: style.aspect_ratio.filter(|_| !has_definite_size(style)),
+        margin: side(style.margin),
+        padding: Rect {
+            top: lp(style.padding[0]),
+            right: lp(style.padding[1]),
+            bottom: lp(style.padding[2]),
+            left: lp(style.padding[3]),
+        },
+        border: Rect {
+            top: length(style.border(0)),
+            right: length(style.border(1)),
+            bottom: length(style.border(2)),
+            left: length(style.border(3)),
+        },
+        box_sizing: style.box_sizing,
+        overflow: Point {
+            x: style.overflow_x,
+            y: style.overflow_y,
+        },
+        scrollbar_width: 0.0,
+        flex_direction: style.flex_direction,
+        flex_wrap: style.flex_wrap,
+        flex_grow: style.flex_grow,
+        flex_shrink: style.flex_shrink,
+        flex_basis: dimension(style.flex_basis),
+        justify_content: style.justify_content,
+        align_items: style.align_items,
+        align_self: style.align_self,
+        align_content: style.align_content,
+        justify_items: style.justify_items,
+        justify_self: style.justify_self,
+        gap: Size {
+            width: lp(style.column_gap.unwrap_or(Len::ZERO)),
+            height: lp(style.row_gap.unwrap_or(Len::ZERO)),
+        },
+        ..Style::default()
+    }
+}
+
+fn has_definite_size(style: &ComputedStyle) -> bool {
+    style.width.is_some() && style.height.is_some_and(|height| height.pct == 0.0)
+}
+
+fn edges(style: &ComputedStyle, basis: f32) -> ([f32; 4], [f32; 4]) {
+    (
+        std::array::from_fn(|side| snap(style.padding[side].resolve(basis))),
+        std::array::from_fn(|side| style.border(side)),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Content {
+    Flow,
+    Inline,
+    Image,
+    Control(Sizing),
+}
+
+struct BoxNode {
+    element: Option<NodeId>,
+    style_of: NodeId,
+    style: Style,
+    children: Vec<usize>,
+    content: Content,
+    inline: Option<Box<Inline>>,
+    natural: Option<(f32, f32)>,
+    cache: Cache,
+    layout: taffy::Layout,
+    baseline: Option<f32>,
+    hoisted: Vec<usize>,
+    detailed: DetailedLayoutInfo,
+    claim: u32,
+}
+
+impl BoxNode {
+    fn new(element: Option<NodeId>, style_of: NodeId) -> Self {
+        Self {
+            element,
+            style_of,
+            style: Style::default(),
+            children: Vec::new(),
+            content: Content::Flow,
+            inline: None,
+            natural: None,
+            cache: Cache::new(),
+            layout: taffy::Layout::new(),
+            baseline: None,
+            hoisted: Vec::new(),
+            detailed: DetailedLayoutInfo::None,
+            claim: 0,
+        }
+    }
+}
+
+const DIRTY: u8 = 1;
+const DIRTY_DESCENDANTS: u8 = 2;
+const VACANT: u32 = u32::MAX;
+
+#[derive(Default)]
+pub struct LayoutState {
+    boxes: Vec<BoxNode>,
+    vacant: Vec<usize>,
+    of: Vec<u32>,
+    root: Option<usize>,
+    flags: Vec<u8>,
+    marked: Vec<NodeId>,
+    fonts: Fonts,
+    synthetic: HashMap<(NodeId, u32), NodeId>,
+    next_synthetic: u32,
+    pass: u32,
+}
+
+impl LayoutState {
+    pub fn needs_layout(&self) -> bool {
+        self.root.is_none() || !self.marked.is_empty()
+    }
+
+    fn box_of(&self, id: NodeId) -> Option<usize> {
+        self.of
+            .get(id as usize)
+            .copied()
+            .filter(|&index| index != VACANT)
+            .map(|index| index as usize)
+    }
+
+    pub fn invalidate(&mut self, tree: &Tree, id: NodeId) {
+        if self.root.is_none() {
+            return;
+        }
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if self.box_of(node).is_some() {
+                break;
+            }
+            current = tree.get(node).and_then(|node| node.parent);
+        }
+        let Some(root) = current else { return };
+        let mut bits = DIRTY;
+        let mut current = Some(root);
+        while let Some(node) = current {
+            let index = node as usize;
+            if self.flags.len() <= index {
+                self.flags.resize(tree.capacity().max(index + 1), 0);
+            }
+            if self.flags[index] == 0 {
+                self.marked.push(node);
+            }
+            self.flags[index] |= bits;
+            bits = DIRTY_DESCENDANTS;
+            current = tree.get(node).and_then(|node| node.parent);
+        }
+    }
+
+    fn flags(&self, id: NodeId) -> u8 {
+        self.flags.get(id as usize).copied().unwrap_or(0)
+    }
+
+    fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
+        let node = BoxNode::new(element, style_of);
+        match self.vacant.pop() {
+            Some(index) => {
+                self.boxes[index] = node;
+                index
+            }
+            None => {
+                self.boxes.push(node);
+                self.boxes.len() - 1
+            }
+        }
+    }
+
+    fn vacate(&mut self, index: usize) {
+        self.boxes[index] = BoxNode::new(None, HTML);
+        self.vacant.push(index);
+    }
+}
+
+pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
+    a.display != b.display
+        || a.position != b.position
+        || a.font_size != b.font_size
+        || a.font_weight != b.font_weight
+        || a.italic != b.italic
+        || a.font_family != b.font_family
+        || a.line_height != b.line_height
+        || a.letter_spacing != b.letter_spacing
+        || a.white_space != b.white_space
+        || a.text_transform != b.text_transform
+        || a.text_align != b.text_align
+        || a.appearance != b.appearance
+        || a.rtl != b.rtl
+        || a.unicode_bidi != b.unicode_bidi
+        || a.vertical_align != b.vertical_align
+        || a.text_indent != b.text_indent
+        || a.word_spacing != b.word_spacing
+        || a.overflow_wrap != b.overflow_wrap
+        || a.word_break != b.word_break
+        || a.ellipsis != b.ellipsis
+        || a.line_clamp != b.line_clamp
+        || a.box_orient_vertical != b.box_orient_vertical
+        || a.numeric != b.numeric
+        || a.font_features != b.font_features
+        || (a.display == Display::Inline && a.opacity != b.opacity)
+        || taffy_style(a) != taffy_style(b)
+}
+
+pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
+    a.display != b.display || a.position != b.position
+}
+
+pub struct Layout<'a> {
+    tree: &'a Tree,
+    styles: &'a [Option<ComputedStyle>],
+    state: &'a mut LayoutState,
+    measurer: &'a dyn TextMeasurer,
+    dropped: Vec<NodeId>,
+}
+
+fn is_out_of_flow(style: &ComputedStyle) -> bool {
+    matches!(style.position, Position::Absolute | Position::Fixed)
+}
+
+impl<'a> Layout<'a> {
+    pub fn new(
+        tree: &'a Tree,
+        styles: &'a [Option<ComputedStyle>],
+        state: &'a mut LayoutState,
+        measurer: &'a dyn TextMeasurer,
+    ) -> Self {
+        Self {
+            tree,
+            styles,
+            state,
+            measurer,
+            dropped: Vec::new(),
+        }
+    }
+
+    fn style(&self, id: NodeId) -> Option<&'a ComputedStyle> {
+        self.styles.get(id as usize).and_then(Option::as_ref)
+    }
+
+    fn clear(&mut self, b: usize) {
+        let node = &mut self.state.boxes[b];
+        node.cache.clear();
+        if let Some(inline) = &mut node.inline {
+            inline.memo = None;
+        }
+    }
+
+    fn visit(&mut self, id: NodeId) -> Option<usize> {
+        let flags = self.state.flags(id);
+        if flags & DIRTY == 0
+            && let Some(b) = self.state.box_of(id)
+        {
+            self.state.boxes[b].claim = self.state.pass;
+            if flags & DIRTY_DESCENDANTS != 0 {
+                self.refresh(b);
+                self.clear(b);
+            }
+            return Some(b);
+        }
+        let b = self.build(id)?;
+        self.state.boxes[b].claim = self.state.pass;
+        Some(b)
+    }
+
+    fn refresh(&mut self, b: usize) -> bool {
+        let mut changed = false;
+        for index in 0..self.state.boxes[b].children.len() {
+            let child = self.state.boxes[b].children[index];
+            match self.state.boxes[child].element {
+                Some(element) => {
+                    if self.state.flags(element) != 0 {
+                        self.visit(element);
+                        changed = true;
+                    }
+                }
+                None => {
+                    if self.refresh(child) {
+                        self.clear(child);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    fn release(&mut self, b: usize) {
+        for child in std::mem::take(&mut self.state.boxes[b].children) {
+            match self.state.boxes[child].element {
+                Some(element) => self.dropped.push(element),
+                None => {
+                    self.release(child);
+                    self.state.vacate(child);
+                }
+            }
+        }
+    }
+
+    fn free(&mut self, id: NodeId) {
+        let Some(b) = self.state.box_of(id) else {
+            return;
+        };
+        if self.state.boxes[b].claim == self.state.pass {
+            return;
+        }
+        self.release(b);
+        self.state.vacate(b);
+        self.state.of[id as usize] = VACANT;
+    }
+
+    fn sizing(&self, id: NodeId) -> Option<Sizing> {
+        let control = Control::of(self.tree, id)?;
+        let element = self.tree.element(id)?;
+        let number = |name: &str, fallback: f32| {
+            element
+                .attr(name)
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .filter(|value| *value > 0.0)
+                .unwrap_or(fallback)
+        };
+        let (columns, rows) = match control {
+            Control::TextField => (number("size", 20.0), 1.0),
+            Control::TextArea => (number("cols", 20.0), number("rows", 2.0)),
+            Control::Checkbox | Control::Radio => (0.0, 0.0),
+        };
+        Some(Sizing {
+            control,
+            columns,
+            rows,
+        })
+    }
+
+    fn build(&mut self, id: NodeId) -> Option<usize> {
+        let style = self.style(id)?;
+        if style.display == Display::None {
+            return None;
+        }
+        let b = match self.state.box_of(id) {
+            Some(b) => {
+                self.release(b);
+                b
+            }
+            None => {
+                let b = self.state.alloc(Some(id), id);
+                self.state.of[id as usize] = b as u32;
+                b
+            }
+        };
+        let element = self.tree.element(id);
+        let mut node_style = taffy_style(style);
+        let mut children = Vec::new();
+        let mut inline = None;
+        let mut natural = None;
+        let content = if let Some(sizing) = self.sizing(id) {
+            node_style.item_is_compressible_replaced = true;
+            Content::Control(sizing)
+        } else if let Some(element) = element.filter(|element| element.tag == "img") {
+            natural = Some(element.natural.unwrap_or((0.0, 0.0)));
+            node_style.item_is_replaced = true;
+            if style.aspect_ratio.is_none() && !has_definite_size(style) {
+                let attribute = |name: &str| {
+                    element
+                        .attr(name)
+                        .and_then(|value| value.trim().parse::<f32>().ok())
+                        .filter(|value| *value > 0.0)
+                };
+                node_style.aspect_ratio =
+                    match (element.natural, attribute("width"), attribute("height")) {
+                        (Some((width, height)), _, _) => Some(width / height),
+                        (None, Some(width), Some(height)) => Some(width / height),
+                        _ => None,
+                    };
+            }
+            Content::Image
+        } else {
+            inline = self.contents(id, style, &mut children);
+            if inline.is_some() {
+                Content::Inline
+            } else {
+                Content::Flow
+            }
+        };
+        let node = &mut self.state.boxes[b];
+        node.element = Some(id);
+        node.style_of = id;
+        node.style = node_style;
+        node.children = children;
+        node.content = content;
+        node.inline = inline;
+        node.natural = natural;
+        node.cache.clear();
+        node.hoisted.clear();
+        Some(b)
+    }
+
+    fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        for child in self.tree.children(id) {
+            match &self.tree.node(child).kind {
+                Kind::Text(_) => out.push(child),
+                Kind::Element(_) => match self.style(child).map(|style| style.display) {
+                    None | Some(Display::None) => {}
+                    Some(Display::Contents) => self.flatten(child, out),
+                    Some(_) => out.push(child),
+                },
+                Kind::Comment | Kind::Fragment => {}
+            }
+        }
+    }
+
+    fn is_inline_level(&self, node: NodeId) -> bool {
+        match &self.tree.node(node).kind {
+            Kind::Text(_) => true,
+            Kind::Element(element) => self.style(node).is_some_and(|style| {
+                !is_out_of_flow(style) && (style.display.is_inline_level() || element.tag == "br")
+            }),
+            Kind::Comment | Kind::Fragment => false,
+        }
+    }
+
+    fn collapsible_blank(&self, run: &[NodeId]) -> bool {
+        run.iter().all(|&node| match &self.tree.node(node).kind {
+            Kind::Text(text) => {
+                text.chars().all(char::is_whitespace)
+                    && self
+                        .tree
+                        .node(node)
+                        .parent
+                        .and_then(|parent| self.style(parent))
+                        .is_some_and(|style| {
+                            matches!(
+                                style.white_space,
+                                WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
+                            )
+                        })
+            }
+            _ => false,
+        })
+    }
+
+    fn anonymous(
+        &mut self,
+        style_of: NodeId,
+        run: &mut Vec<NodeId>,
+        children: &mut Vec<usize>,
+        flex_item: bool,
+    ) {
+        if run.is_empty() {
+            return;
+        }
+        let blank = if flex_item {
+            run.iter().all(|&node| match &self.tree.node(node).kind {
+                Kind::Text(text) => text.chars().all(char::is_whitespace),
+                _ => false,
+            })
+        } else {
+            self.collapsible_blank(run)
+        };
+        if blank {
+            run.clear();
+            return;
+        }
+        let mut owned = Vec::new();
+        let inline = self.build_inline(style_of, run, &mut owned);
+        run.clear();
+        let b = self.state.alloc(None, style_of);
+        let rtl = self.style(style_of).is_some_and(|style| style.rtl);
+        let node = &mut self.state.boxes[b];
+        node.style = Style {
+            display: TaffyDisplay::Block,
+            direction: if rtl {
+                taffy::Direction::Rtl
+            } else {
+                taffy::Direction::Ltr
+            },
+            ..Style::default()
+        };
+        node.children = owned;
+        node.content = Content::Inline;
+        node.inline = Some(inline);
+        children.push(b);
+    }
+
+    fn contents(
+        &mut self,
+        id: NodeId,
+        style: &ComputedStyle,
+        children: &mut Vec<usize>,
+    ) -> Option<Box<Inline>> {
+        let mut entries = Vec::new();
+        self.flatten(id, &mut entries);
+        if matches!(
+            style.display,
+            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+        ) {
+            let mut run = Vec::new();
+            for node in entries {
+                if matches!(self.tree.node(node).kind, Kind::Text(_)) {
+                    run.push(node);
+                    continue;
+                }
+                self.anonymous(id, &mut run, children, true);
+                if let Some(child) = self.visit(node) {
+                    children.push(child);
+                }
+            }
+            self.anonymous(id, &mut run, children, true);
+            return None;
+        }
+        if entries.is_empty() {
+            return None;
+        }
+        let mixed = entries.iter().any(|&node| {
+            !self.is_inline_level(node)
+                && self.style(node).is_some_and(|style| !is_out_of_flow(style))
+        });
+        if !mixed {
+            let nodes: Vec<NodeId> = self.tree.children(id).collect();
+            return Some(self.build_inline(id, &nodes, children));
+        }
+        let mut run = Vec::new();
+        for node in entries {
+            if self.is_inline_level(node) {
+                run.push(node);
+                continue;
+            }
+            self.anonymous(id, &mut run, children, false);
+            if let Some(child) = self.visit(node) {
+                children.push(child);
+            }
+        }
+        self.anonymous(id, &mut run, children, false);
+        None
+    }
+
+    fn relative_offset(&self, node: NodeId, basis: f32) -> (f32, f32) {
+        let Some(style) = self
+            .style(node)
+            .filter(|style| style.position == Position::Relative)
+        else {
+            return (0.0, 0.0);
+        };
+        let x = match (style.inset[3], style.inset[1]) {
+            (Some(left), _) => left.resolve(basis),
+            (None, Some(right)) => -right.resolve(basis),
+            (None, None) => 0.0,
+        };
+        let y = match (style.inset[0], style.inset[2]) {
+            (Some(top), _) => top.px,
+            (None, Some(bottom)) => -bottom.px,
+            (None, None) => 0.0,
+        };
+        (snap(x), snap(y))
+    }
+
+    fn place_child(
+        &mut self,
+        child: usize,
+        x: f32,
+        y: f32,
+        atomic: &inline::Atomic,
+        basis: f32,
+        order: u32,
+    ) {
+        let (padding, border) = self.state.boxes[child]
+            .element
+            .and_then(|element| self.style(element))
+            .map_or(([0.0; 4], [0.0; 4]), |style| edges(style, basis));
+        let rect = |values: [f32; 4]| Rect {
+            top: values[0],
+            right: values[1],
+            bottom: values[2],
+            left: values[3],
+        };
+        let node = &mut self.state.boxes[child];
+        node.layout = taffy::Layout {
+            order,
+            location: Point { x, y },
+            size: atomic.size(),
+            scrollable_overflow_rect: node.layout.scrollable_overflow_rect,
+            scrollbar_size: Size::ZERO,
+            border: rect(border),
+            padding: rect(padding),
+            margin: rect(atomic.margins()),
+        };
+    }
+
+    fn compute_replaced(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
+        let style = std::mem::take(&mut self.state.boxes[b].style);
+        let content = self.state.boxes[b].content;
+        let natural = self.state.boxes[b].natural.unwrap_or((0.0, 0.0));
+        let element_style = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element));
+        let mut inputs = inputs;
+        if content == Content::Image
+            && inputs.known_dimensions.width.is_none()
+            && inputs.known_dimensions.height.is_none()
+            && let Some(element_style) = element_style
+            && element_style.width.is_none()
+            && element_style.height.is_none()
+            && natural.0 > 0.0
+            && natural.1 > 0.0
+        {
+            let resolve = |value: Option<Len>, basis: Option<f32>| {
+                value.and_then(|len| {
+                    if len.pct == 0.0 {
+                        Some(len.px)
+                    } else {
+                        basis.map(|basis| len.resolve(basis))
+                    }
+                })
+            };
+            let parent = inputs.parent_size;
+            let min = (
+                resolve(element_style.min_width, parent.width).unwrap_or(0.0),
+                resolve(element_style.min_height, parent.height).unwrap_or(0.0),
+            );
+            let max = (
+                resolve(element_style.max_width, parent.width).map(|max| max.max(min.0)),
+                resolve(element_style.max_height, parent.height).map(|max| max.max(min.1)),
+            );
+            let (width, height) = constrain(natural, min, max);
+            if (width, height) != natural {
+                inputs.known_dimensions = Size {
+                    width: Some(width),
+                    height: Some(height),
+                };
+            }
+        }
+        let mut output = taffy::compute_leaf_layout(
+            inputs,
+            &style,
+            |_, _| 0.0,
+            |known, _| match (content, element_style) {
+                (Content::Control(sizing), Some(element_style)) => {
+                    let size = self.intrinsic_control(sizing, element_style);
+                    Size {
+                        width: known.width.unwrap_or(size.width),
+                        height: known.height.unwrap_or(size.height),
+                    }
+                }
+                _ => replaced(natural, known),
+            },
+        );
+        output.scrollable_overflow_rect = taffy::ScrollableOverflow::ZERO;
+        self.state.boxes[b].style = style;
+        output
+    }
+
+    fn intrinsic_control(&mut self, sizing: Sizing, style: &ComputedStyle) -> Size<f32> {
+        match sizing.control {
+            Control::Checkbox | Control::Radio => {
+                let side = if style.appearance { 13.0 } else { 0.0 };
+                let inner = |a: usize, b: usize| {
+                    (side
+                        - style.padding[a].px
+                        - style.padding[b].px
+                        - style.border(a)
+                        - style.border(b))
+                    .max(0.0)
+                };
+                Size {
+                    width: inner(1, 3),
+                    height: inner(0, 2),
+                }
+            }
+            Control::TextField | Control::TextArea => {
+                let font = self.state.fonts.id(style, self.measurer);
+                let metrics = self.state.fonts.metrics(font);
+                let zero = self.state.fonts.width(font, "0", style, self.measurer);
+                Size {
+                    width: (sizing.columns * ceil64(f64::from(zero)) - 1e-3).ceil(),
+                    height: sizing.rows * style.used_line_height(metrics.line_height),
+                }
+            }
+        }
+    }
+
+    fn last_baseline(&self, b: usize) -> Option<f32> {
+        let node = &self.state.boxes[b];
+        node.children.iter().rev().find_map(|&child| {
+            let child = &self.state.boxes[child];
+            if child.style.position == TaffyPosition::Absolute
+                || child.style.position == TaffyPosition::Fixed
+            {
+                return None;
+            }
+            child
+                .baseline
+                .map(|baseline| child.layout.location.y + baseline)
+        })
+    }
+
+    fn compute(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        let node = taffy::NodeId::from(b);
+        if inputs.run_mode == RunMode::PerformHiddenLayout {
+            return taffy::compute_hidden_layout(self, node);
+        }
+        let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+            let b = usize::from(node);
+            let content = tree.state.boxes[b].content;
+            let display = tree.state.boxes[b].style.display;
+            let mut output = match content {
+                Content::Inline => tree.compute_inline(b, inputs),
+                Content::Image | Content::Control(_) => tree.compute_replaced(b, inputs),
+                Content::Flow if tree.state.boxes[b].children.is_empty() => {
+                    taffy::compute_leaf_layout(
+                        inputs,
+                        &tree.state.boxes[b].style,
+                        |_, _| 0.0,
+                        |_, _| Size::ZERO,
+                    )
+                }
+                Content::Flow => match display {
+                    TaffyDisplay::Flex => taffy::compute_flexbox_layout(tree, node, inputs),
+                    TaffyDisplay::Grid => taffy::compute_grid_layout(tree, node, inputs),
+                    TaffyDisplay::FlowRoot => taffy::compute_block_layout(tree, node, inputs, None),
+                    _ => taffy::compute_block_layout(tree, node, inputs, block),
+                },
+            };
+            if inputs.run_mode == RunMode::PerformLayout {
+                if content == Content::Flow
+                    && matches!(display, TaffyDisplay::Block | TaffyDisplay::FlowRoot)
+                {
+                    output.baselines.last = tree.last_baseline(b);
+                }
+                taffy::compute_oof_layout(tree, node, &mut output);
+            }
+            output
+        });
+        if inputs.run_mode == RunMode::PerformLayout {
+            let node = &mut self.state.boxes[b];
+            node.baseline = match node.style.display {
+                TaffyDisplay::Flex | TaffyDisplay::Grid => {
+                    output.baselines.last.or(output.baselines.first)
+                }
+                _ => output.baselines.last,
+            };
+        }
+        output
+    }
+
+    pub fn run(mut self, width: f32, height: f32) -> Vec<RenderNode> {
+        self.state.pass = self.state.pass.wrapping_add(1).max(1);
+        let capacity = self.tree.capacity();
+        if self.state.of.len() < capacity {
+            self.state.of.resize(capacity, VACANT);
+        }
+        let html = self.visit(HTML);
+        while let Some(id) = self.dropped.pop() {
+            self.free(id);
+        }
+        for id in std::mem::take(&mut self.state.marked) {
+            if let Some(flags) = self.state.flags.get_mut(id as usize) {
+                *flags = 0;
+            }
+        }
+        let Some(html) = html else {
+            let fonts = std::mem::take(&mut self.state.fonts);
+            *self.state = LayoutState {
+                fonts,
+                ..LayoutState::default()
+            };
+            return Vec::new();
+        };
+        let root = match self.state.root {
+            Some(root) => root,
+            None => {
+                let root = self.state.alloc(None, HTML);
+                self.state.root = Some(root);
+                root
+            }
+        };
+        let node = &mut self.state.boxes[root];
+        node.style = Style {
+            display: TaffyDisplay::Block,
+            size: Size {
+                width: length(width),
+                height: length(height),
+            },
+            ..Style::default()
+        };
+        node.children = vec![html];
+        node.cache.clear();
+        taffy::compute_root_layout(
+            &mut self,
+            taffy::NodeId::from(root),
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(height),
+            },
+        );
+        self.emit(root, width, height)
+    }
+
+    fn emit(&mut self, root: usize, width: f32, height: f32) -> Vec<RenderNode> {
+        let viewport = self.state.boxes[root].layout;
+        let viewport_content = [
+            width + viewport.scroll_width(),
+            height + viewport.scroll_height(),
+        ];
+        let mut out = Vec::new();
+        let mut stack = vec![(root, 0.0f32, 0.0f32)];
+        while let Some((b, px, py)) = stack.pop() {
+            let node = &self.state.boxes[b];
+            let used = node.layout;
+            let (x, y) = (px + used.location.x, py + used.location.y);
+            if let Some(element) = node.element {
+                let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
+                let (w, h) = (used.size.width, used.size.height);
+                let content = if element == HTML {
+                    [viewport_content[0].max(w), viewport_content[1].max(h)]
+                } else {
+                    let client =
+                        |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
+                    [
+                        used.scroll_width()
+                            + client(
+                                w,
+                                used.border.left,
+                                used.border.right,
+                                used.scrollbar_size.width,
+                            ),
+                        used.scroll_height()
+                            + client(
+                                h,
+                                used.border.top,
+                                used.border.bottom,
+                                used.scrollbar_size.height,
+                            ),
+                    ]
+                };
+                out.push(RenderNode {
+                    id: element,
+                    node: element,
+                    parent: None,
+                    frame: Frame {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    },
+                    style_of: element,
+                    margin: sides(used.margin),
+                    padding: sides(used.padding),
+                    content,
+                    paint: Paint::Box,
+                    hidden: false,
+                });
+            }
+            if let Some(inline) = &node.inline {
+                for fragment in &inline.fragments {
+                    out.push(RenderNode {
+                        id: fragment.node,
+                        node: fragment.node,
+                        parent: None,
+                        frame: Frame {
+                            x: x + fragment.x,
+                            y: y + fragment.y,
+                            width: fragment.width,
+                            height: fragment.height,
+                        },
+                        style_of: fragment.style_of,
+                        margin: fragment.margin,
+                        padding: fragment.padding,
+                        content: [fragment.width, fragment.height],
+                        paint: fragment.paint.clone(),
+                        hidden: fragment.hidden,
+                    });
+                }
+            }
+            for &child in node.children.iter().rev() {
+                let position = self.state.boxes[child].style.position;
+                if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
+                    stack.push((child, x, y));
+                }
+            }
+            for &child in node.hoisted.iter().rev() {
+                stack.push((child, x, y));
+            }
+        }
+        let capacity = self.tree.capacity();
+        let mut origin: Vec<Option<(f32, f32)>> = vec![None; capacity];
+        for node in &out {
+            if node.paint == Paint::Box {
+                origin[node.node as usize] = Some((node.frame.x, node.frame.y));
+            }
+        }
+        for node in &mut out {
+            let mut current = self.tree.node(node.node).parent;
+            while let Some(parent) = current {
+                if let Some((x, y)) = origin[parent as usize] {
+                    node.parent = Some(parent);
+                    node.frame.x -= x;
+                    node.frame.y -= y;
+                    break;
+                }
+                current = self.tree.node(parent).parent;
+            }
+        }
+        let mut order = vec![u32::MAX; capacity];
+        let mut next = 0u32;
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            order[id as usize] = next;
+            next += 1;
+            let start = stack.len();
+            stack.extend(self.tree.children(id));
+            stack[start..].reverse();
+        }
+        out.sort_by_key(|node| order[node.node as usize]);
+        let previous = std::mem::take(&mut self.state.synthetic);
+        let mut index = 0;
+        while index < out.len() {
+            let node = out[index].node;
+            let mut ordinal = 1;
+            let mut next = index + 1;
+            while next < out.len() && out[next].node == node {
+                let id = match previous.get(&(node, ordinal)) {
+                    Some(&id) => id,
+                    None => {
+                        self.state.next_synthetic = (self.state.next_synthetic + 1) & !SYNTHETIC;
+                        SYNTHETIC | self.state.next_synthetic
+                    }
+                };
+                self.state.synthetic.insert((node, ordinal), id);
+                out[next].id = id;
+                ordinal += 1;
+                next += 1;
+            }
+            index = next;
+        }
+        out
+    }
+}
+
+fn replaced(natural: (f32, f32), known: Size<Option<f32>>) -> Size<f32> {
+    let (natural_width, natural_height) = natural;
+    let ratio =
+        (natural_width > 0.0 && natural_height > 0.0).then(|| natural_width / natural_height);
+    let (width, height) = match (known.width, known.height) {
+        (Some(width), Some(height)) => (width, height),
+        (Some(width), None) => (width, ratio.map_or(natural_height, |ratio| width / ratio)),
+        (None, Some(height)) => (ratio.map_or(natural_width, |ratio| height * ratio), height),
+        (None, None) => (natural_width, natural_height),
+    };
+    Size { width, height }
+}
+
+fn constrain(natural: (f32, f32), min: (f32, f32), max: (Option<f32>, Option<f32>)) -> (f32, f32) {
+    let (w, h) = natural;
+    let (min_w, min_h) = min;
+    let (max_w, max_h) = (
+        max.0.unwrap_or(f32::INFINITY),
+        max.1.unwrap_or(f32::INFINITY),
+    );
+    let (wide, narrow, tall, short) = (w > max_w, w < min_w, h > max_h, h < min_h);
+    match (wide, narrow, tall, short) {
+        (true, _, true, _) if max_w / w <= max_h / h => (max_w, min_h.max(max_w * h / w)),
+        (true, _, true, _) => (min_w.max(max_h * w / h), max_h),
+        (_, true, _, true) if min_w / w <= min_h / h => (max_w.min(min_h * w / h), min_h),
+        (_, true, _, true) => (min_w, max_h.min(min_w * h / w)),
+        (_, true, true, _) => (min_w, max_h),
+        (true, _, _, true) => (max_w, min_h),
+        (true, _, _, _) => (max_w, min_h.max(max_w * h / w)),
+        (_, true, _, _) => (min_w, max_h.min(min_w * h / w)),
+        (_, _, true, _) => (min_w.max(max_h * w / h), max_h),
+        (_, _, _, true) => (max_w.min(min_h * w / h), min_h),
+        _ => (w, h),
+    }
+}
+
+fn to_node(index: &usize) -> taffy::NodeId {
+    taffy::NodeId::from(*index)
+}
+
+impl TraversePartialTree for Layout<'_> {
+    type ChildIter<'b>
+        = std::iter::Map<std::slice::Iter<'b, usize>, fn(&usize) -> taffy::NodeId>
+    where
+        Self: 'b;
+
+    fn child_ids(&self, parent: taffy::NodeId) -> Self::ChildIter<'_> {
+        self.state.boxes[usize::from(parent)]
+            .children
+            .iter()
+            .map(to_node as fn(&usize) -> taffy::NodeId)
+    }
+
+    fn child_count(&self, parent: taffy::NodeId) -> usize {
+        self.state.boxes[usize::from(parent)].children.len()
+    }
+
+    fn get_child_id(&self, parent: taffy::NodeId, index: usize) -> taffy::NodeId {
+        taffy::NodeId::from(self.state.boxes[usize::from(parent)].children[index])
+    }
+}
+
+impl TraverseTree for Layout<'_> {}
+
+impl LayoutPartialTree for Layout<'_> {
+    type CoreContainerStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+    type CustomIdent = String;
+
+    fn get_core_container_style(&self, node: taffy::NodeId) -> Self::CoreContainerStyle<'_> {
+        &self.state.boxes[usize::from(node)].style
+    }
+
+    fn set_unrounded_layout(&mut self, node: taffy::NodeId, layout: &taffy::Layout) {
+        self.state.boxes[usize::from(node)].layout = *layout;
+    }
+
+    fn compute_child_layout(&mut self, node: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+        self.compute(usize::from(node), inputs, None)
+    }
+}
+
+impl CacheTree for Layout<'_> {
+    fn cache_get(&self, node: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        self.state.boxes[usize::from(node)].cache.get(input)
+    }
+
+    fn cache_store(&mut self, node: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+        self.state.boxes[usize::from(node)]
+            .cache
+            .store(input, output);
+    }
+
+    fn cache_clear(&mut self, node: taffy::NodeId) {
+        self.clear(usize::from(node));
+    }
+}
+
+impl LayoutContainingBlock for Layout<'_> {
+    type OofItemStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+
+    fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
+        &self.state.boxes[usize::from(node)].style
+    }
+
+    fn clear_hoisted_children(&mut self, node: taffy::NodeId) {
+        self.state.boxes[usize::from(node)].hoisted.clear();
+    }
+
+    fn add_hoisted_children(&mut self, node: taffy::NodeId, hoisted: &[taffy::NodeId]) {
+        self.state.boxes[usize::from(node)]
+            .hoisted
+            .extend(hoisted.iter().map(|&id| usize::from(id)));
+    }
+
+    fn get_detailed_layout_info(&self, node: taffy::NodeId) -> &DetailedLayoutInfo {
+        &self.state.boxes[usize::from(node)].detailed
+    }
+}
+
+impl LayoutBlockContainer for Layout<'_> {
+    type BlockContainerStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+    type BlockItemStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+
+    fn get_block_container_style(&self, node: taffy::NodeId) -> Self::BlockContainerStyle<'_> {
+        &self.state.boxes[usize::from(node)].style
+    }
+
+    fn get_block_child_style(&self, child: taffy::NodeId) -> Self::BlockItemStyle<'_> {
+        &self.state.boxes[usize::from(child)].style
+    }
+
+    fn compute_block_child_layout(
+        &mut self,
+        node: taffy::NodeId,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        self.compute(usize::from(node), inputs, block)
+    }
+}
+
+impl LayoutFlexboxContainer for Layout<'_> {
+    type FlexboxContainerStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+    type FlexboxItemStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+
+    fn get_flexbox_container_style(&self, node: taffy::NodeId) -> Self::FlexboxContainerStyle<'_> {
+        &self.state.boxes[usize::from(node)].style
+    }
+
+    fn get_flexbox_child_style(&self, child: taffy::NodeId) -> Self::FlexboxItemStyle<'_> {
+        &self.state.boxes[usize::from(child)].style
+    }
+}
+
+impl LayoutGridContainer for Layout<'_> {
+    type GridContainerStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+    type GridItemStyle<'b>
+        = &'b Style
+    where
+        Self: 'b;
+
+    fn get_grid_container_style(&self, node: taffy::NodeId) -> Self::GridContainerStyle<'_> {
+        &self.state.boxes[usize::from(node)].style
+    }
+
+    fn get_grid_child_style(&self, child: taffy::NodeId) -> Self::GridItemStyle<'_> {
+        &self.state.boxes[usize::from(child)].style
+    }
+
+    fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {
+        self.state.boxes[usize::from(node)].detailed = DetailedLayoutInfo::Grid(Box::new(info));
+    }
+}
