@@ -23,6 +23,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The Tier 3 seam is one call each way. JS calls `host.native(handle, name, method, json)`, and the host answers with `nativeEvent(handle, type, detail)`, whose string result lets JS answer synchronously. Hosts register factories by name (`sheet`, `dialog`, `alert`, `popover`, and `menu`). Dismiss requests and menu building run synchronously; `dismissed`, `select`, and `detent` reach the component as DOM events. Prior art checked: Expo Modules views and events, plus the synchronous JSI calls of React Native's new architecture.
 - `@sveltenative/ui` mirrors Bits UI part for part, so moving from `bits-ui` is an import change and shadcn-svelte wrappers keep working. The Vite plugin's `ui` option resolves `bits-ui` and `vaul-svelte` to it in the native environment only, when the app has `@sveltenative/ui` installed. Parts without a native version re-export Bits UI. It is on by default, because it changes nothing in the web build and nothing for apps without the package. Prior art checked: Zeego and the Bits UI source.
 - Sheets use UISheetPresentationController with custom detents from vaul snap points (a fit detent from the content height when there are none) and BottomSheetDialog. Dialogs use a sheet with a fit detent on iOS and a Material card on Android. Alerts use a centered card. Popovers, tooltips, and link previews use UIPopoverPresentationController with the `.none` adaptive style and PopupWindow. Menus whose items are plain data are fully native (UIMenu and PopupMenu). Context menus open from UIContextMenuInteraction and a long press. Prior art checked: Expo UI, @gorhom/bottom-sheet, react-native-ios-context-menu, NativeScript modals, and Flutter's `showModalBottomSheet`.
+- Select is built on the native menu. On iOS it is a UIMenu opened from a button, like SwiftUI's menu-style Picker, and on Android it is a PopupMenu. The menu uses radio items for a single value and checkbox items for several values. The trigger keeps the `combobox` role and `aria-expanded` that Bits UI uses. Hidden inputs carry the value for forms. Prior art checked: Zeego, Expo UI's Picker, SwiftUI's Picker styles, and Material's exposed dropdown menu.
+- Combobox stays in the DOM, because no native pattern fits both platforms. Neither Zeego nor Expo UI has a combobox. Android's exposed dropdown menu has no iOS counterpart (iOS search suggestions belong to navigation search bars). To make the DOM version work with the soft keyboard, `visualViewport` shrinks by the keyboard height and fires `resize`, which lets Floating UI flip the list above the keyboard. Typing on the soft keyboard fires `keydown` and `keyup` with key `Unidentified` and keyCode 229, as Chrome on Android does. A canceled `pointerdown` keeps focus where it is, as in Chromium, so that tapping a suggestion doesn't close the keyboard first. Prior art checked: Zeego, Expo UI, UISearchController suggestions, and Material's exposed dropdown menu.
+- The core sends each side's border style to the hosts. Dashed, dotted, and double borders (when 3px or wider) draw as in Chromium, and the other styles draw solid.
+- On Android, the driver's screenshot draws every other window of the app over the host's PixelCopy, including the dim behind modal windows, so that `verify` sees presented overlays.
 
 ### 2026-12-09: implementation calls for rung 3
 
@@ -86,16 +90,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
-- The Android driver screenshot captures only the host view, which leaves presented overlays out of it.
-- On Android, a non-modal sheet still blocks touches outside it.
-- Android menus don't show item shortcuts.
-- On Android, a dialog card taller than the screen is clipped.
+- Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
+- The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
+- On iOS, when the anchor moves through a native-driven transition or animation, an open popover doesn't follow it.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
-- An open popover doesn't follow its anchor when the anchor moves.
-- On Android, the sheet loses its accessibility dismiss action.
-- On iOS, context menus inside a surface are not supported.
-- On iOS, dashed borders draw solid.
-- Select and Combobox have no native versions yet.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
