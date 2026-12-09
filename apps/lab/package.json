@@ -1,0 +1,28 @@
+{
+  "name": "lab",
+  "type": "module",
+  "imports": {
+    "#utils": "./src/lib/utils.ts",
+    "#ui/*": "./src/lib/components/ui/*/index.ts",
+    "#lib/*": "./src/lib/*"
+  },
+  "private": true,
+  "scripts": {
+    "dev": "sveltenative dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@sveltenative/core": "workspace:*",
+    "@sveltenative/ui": "workspace:*",
+    "bits-ui": "2.24.0",
+    "clsx": "2.1.1",
+    "svelte": "^5.60.2",
+    "tailwind-merge": "3.7.3",
+    "vaul-svelte": "1.0.0-next.7"
+  },
+  "devDependencies": {
+    "@sveltenative/cli": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

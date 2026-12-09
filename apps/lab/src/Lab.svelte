@@ -1,0 +1,290 @@
+<script lang="ts">
+  import Button from "#lib/components/ui/button.svelte";
+  import * as AlertDialog from "#ui/alert-dialog";
+  import * as ContextMenu from "#ui/context-menu";
+  import * as Dialog from "#ui/dialog";
+  import * as Drawer from "#ui/drawer";
+  import * as DropdownMenu from "#ui/dropdown-menu";
+  import * as HoverCard from "#ui/hover-card";
+  import * as Popover from "#ui/popover";
+  import * as Tooltip from "#ui/tooltip";
+
+  let name = $state("Ada Lovelace");
+  let draft = $state("Ada Lovelace");
+  let dialog = $state(false);
+  let alert = $state(false);
+  let drawer = $state(false);
+  let snap = $state<number | string | null>(0.5);
+  let bold = $state(false);
+  let size = $state("medium");
+  let last = $state("Nothing yet");
+</script>
+
+<main
+  class="mx-auto flex max-w-lg flex-col gap-6 px-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+>
+  <header class="flex flex-col gap-1">
+    <h1 class="text-2xl font-semibold">Lab</h1>
+    <p class="status text-sm text-muted-foreground">Last action: {last}</p>
+  </header>
+
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Dialogs</h2>
+    <p class="text-sm text-muted-foreground">Name: {name}</p>
+    <div class="flex flex-wrap gap-2">
+      <Dialog.Root
+        bind:open={dialog}
+        onOpenChange={(open) => {
+          if (open) draft = name;
+        }}
+      >
+        <Dialog.Trigger>
+          {#snippet child({ props })}
+            <Button variant="outline" class="dialog-trigger" {...props}
+              >Edit profile</Button
+            >
+          {/snippet}
+        </Dialog.Trigger>
+        <Dialog.Content>
+          <Dialog.Header>
+            <Dialog.Title>Edit profile</Dialog.Title>
+            <Dialog.Description>Change your name, then save.</Dialog.Description
+            >
+          </Dialog.Header>
+          <label class="flex flex-col gap-2 text-sm font-medium">
+            Name
+            <input
+              class="name h-10 rounded-md border border-border bg-background px-3 text-base"
+              bind:value={draft}
+            />
+          </label>
+          <Dialog.Footer>
+            <Button
+              class="save"
+              onclick={() => {
+                name = draft;
+                last = "Saved profile";
+                dialog = false;
+              }}>Save</Button
+            >
+          </Dialog.Footer>
+        </Dialog.Content>
+      </Dialog.Root>
+
+      <AlertDialog.Root bind:open={alert}>
+        <AlertDialog.Trigger>
+          {#snippet child({ props })}
+            <Button variant="destructive" class="alert-trigger" {...props}
+              >Delete account</Button
+            >
+          {/snippet}
+        </AlertDialog.Trigger>
+        <AlertDialog.Content>
+          <AlertDialog.Header>
+            <AlertDialog.Title>Delete your account?</AlertDialog.Title>
+            <AlertDialog.Description
+              >This removes your profile and all of its data.</AlertDialog.Description
+            >
+          </AlertDialog.Header>
+          <AlertDialog.Footer>
+            <AlertDialog.Cancel class="cancel">Cancel</AlertDialog.Cancel>
+            <AlertDialog.Action
+              class="confirm"
+              onclick={() => {
+                last = "Deleted account";
+                alert = false;
+              }}>Delete</AlertDialog.Action
+            >
+          </AlertDialog.Footer>
+        </AlertDialog.Content>
+      </AlertDialog.Root>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Sheet</h2>
+    <Drawer.Root
+      bind:open={drawer}
+      snapPoints={[0.5, 1]}
+      bind:activeSnapPoint={snap}
+    >
+      <Drawer.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="drawer-trigger self-start" {...props}
+            >Filters</Button
+          >
+        {/snippet}
+      </Drawer.Trigger>
+      <Drawer.Content class="h-full max-h-[97%]">
+        <Drawer.Header>
+          <Drawer.Title>Filters</Drawer.Title>
+          <Drawer.Description>Pick what the feed shows.</Drawer.Description>
+        </Drawer.Header>
+        <label class="flex items-center gap-3 text-sm">
+          <input type="checkbox" class="size-4" checked />
+          Photos
+        </label>
+        <label class="flex items-center gap-3 text-sm">
+          <input type="checkbox" class="size-4" />
+          Videos
+        </label>
+        <Drawer.Footer>
+          <Drawer.Close>
+            {#snippet child({ props })}
+              <Button
+                class="apply"
+                {...props}
+                onclick={() => {
+                  last = "Applied filters";
+                }}>Apply</Button
+              >
+            {/snippet}
+          </Drawer.Close>
+        </Drawer.Footer>
+      </Drawer.Content>
+    </Drawer.Root>
+  </section>
+
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Menus</h2>
+    <p class="text-sm text-muted-foreground">
+      Bold: {bold ? "on" : "off"}, size: {size}
+    </p>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="menu-trigger self-start" {...props}
+            >Options</Button
+          >
+        {/snippet}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content class="w-56">
+        <DropdownMenu.Group>
+          <DropdownMenu.Label>Account</DropdownMenu.Label>
+          <DropdownMenu.Item
+            onSelect={() => {
+              last = "Opened profile";
+            }}
+            >Profile <DropdownMenu.Shortcut>⌘P</DropdownMenu.Shortcut
+            ></DropdownMenu.Item
+          >
+          <DropdownMenu.Item disabled>Billing</DropdownMenu.Item>
+        </DropdownMenu.Group>
+        <DropdownMenu.Separator />
+        <DropdownMenu.CheckboxItem bind:checked={bold}
+          >Bold</DropdownMenu.CheckboxItem
+        >
+        <DropdownMenu.Separator />
+        <DropdownMenu.RadioGroup bind:value={size}>
+          <DropdownMenu.RadioItem value="small">Small</DropdownMenu.RadioItem>
+          <DropdownMenu.RadioItem value="medium">Medium</DropdownMenu.RadioItem>
+          <DropdownMenu.RadioItem value="large">Large</DropdownMenu.RadioItem>
+        </DropdownMenu.RadioGroup>
+        <DropdownMenu.Separator />
+        <DropdownMenu.Sub>
+          <DropdownMenu.SubTrigger>Share</DropdownMenu.SubTrigger>
+          <DropdownMenu.SubContent>
+            <DropdownMenu.Item
+              onSelect={() => {
+                last = "Shared by email";
+              }}>Email</DropdownMenu.Item
+            >
+            <DropdownMenu.Item
+              onSelect={() => {
+                last = "Shared by message";
+              }}>Message</DropdownMenu.Item
+            >
+          </DropdownMenu.SubContent>
+        </DropdownMenu.Sub>
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item
+          variant="destructive"
+          onSelect={() => {
+            last = "Signed out";
+          }}>Sign out</DropdownMenu.Item
+        >
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
+
+    <ContextMenu.Root>
+      <ContextMenu.Trigger
+        class="area flex h-24 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground"
+        >Press and hold here</ContextMenu.Trigger
+      >
+      <ContextMenu.Content class="w-48">
+        <ContextMenu.Item
+          onSelect={() => {
+            last = "Copied";
+          }}>Copy</ContextMenu.Item
+        >
+        <ContextMenu.Item
+          onSelect={() => {
+            last = "Pasted";
+          }}>Paste</ContextMenu.Item
+        >
+        <ContextMenu.Separator />
+        <ContextMenu.Item
+          variant="destructive"
+          onSelect={() => {
+            last = "Removed";
+          }}>Remove</ContextMenu.Item
+        >
+      </ContextMenu.Content>
+    </ContextMenu.Root>
+  </section>
+
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Popovers</h2>
+    <div class="flex flex-wrap gap-2">
+      <Popover.Root>
+        <Popover.Trigger>
+          {#snippet child({ props })}
+            <Button variant="outline" class="popover-trigger" {...props}
+              >Details</Button
+            >
+          {/snippet}
+        </Popover.Trigger>
+        <Popover.Content class="popover flex flex-col gap-2">
+          <p class="font-medium">Storage</p>
+          <p class="text-sm text-muted-foreground">
+            You are using 2.4 GB of 15 GB.
+          </p>
+          <Popover.Close>
+            {#snippet child({ props })}
+              <Button variant="outline" class="popover-close" {...props}
+                >Done</Button
+              >
+            {/snippet}
+          </Popover.Close>
+        </Popover.Content>
+      </Popover.Root>
+
+      <Tooltip.Provider>
+        <Tooltip.Root>
+          <Tooltip.Trigger>
+            {#snippet child({ props })}
+              <Button variant="outline" class="tooltip-trigger" {...props}
+                >Autosave</Button
+              >
+            {/snippet}
+          </Tooltip.Trigger>
+          <Tooltip.Content>Changes save automatically</Tooltip.Content>
+        </Tooltip.Root>
+      </Tooltip.Provider>
+
+      <HoverCard.Root>
+        <HoverCard.Trigger
+          href="https://svelte.dev"
+          class="hover-trigger inline-flex h-10 items-center text-sm font-medium underline"
+          >@sveltejs</HoverCard.Trigger
+        >
+        <HoverCard.Content class="flex flex-col gap-1">
+          <p class="font-medium">Svelte</p>
+          <p class="text-sm text-muted-foreground">
+            Web development for the rest of us.
+          </p>
+        </HoverCard.Content>
+      </HoverCard.Root>
+    </div>
+  </section>
+</main>
