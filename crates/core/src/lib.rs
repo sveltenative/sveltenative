@@ -587,7 +587,7 @@ impl Core {
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.state = State(
-                            (element.state.0 & State::ACTIVE) | (args[1] as u8 & !State::ACTIVE),
+                            (element.state.0 & State::ACTIVE) | (args[1] as u16 & !State::ACTIVE),
                         );
                         self.focused.retain(|&id| id != args[0]);
                         if element.state.has(State::FOCUS) {

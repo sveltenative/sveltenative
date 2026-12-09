@@ -75,6 +75,8 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - there's no `Intl.DurationFormat`
 - `MutationObserver` never reports a mutation, `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
 - `FormData` built from a form leaves out file inputs, and request bodies don't stream
+- `reportValidity()` and a submit blocked by an invalid field focus the first invalid field and fire `invalid`, but no message bubble appears (show `validationMessage` in your own markup)
+- date and time inputs ignore `min`, `max`, and `step` when they validate
 - `sessionStorage` lives in memory, which means a full-page navigation clears it
 - there's no `WebSocket`, `EventSource`, `XMLHttpRequest`, Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
 - on Android, a scroll container with `pointer-events: none` still scrolls when you drag it

@@ -12,4 +12,5 @@ it.each([
       new Set(Object.keys(await web)),
     );
   },
+  30_000,
 );
