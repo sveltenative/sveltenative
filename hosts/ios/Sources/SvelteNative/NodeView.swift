@@ -238,6 +238,7 @@ final class NodeView: UIView {
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
   private(set) var inset = UIEdgeInsets.zero
+  private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
   private(set) var paintOrder = 0
   var kind = ViewKind.box
   var imageKey: String?
@@ -481,6 +482,13 @@ final class NodeView: UIView {
       self.control = nil
     }
 
+    let box = node.contentInset
+    contentRadii = [
+      CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
+      CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
+      CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
+      CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
+    ]
     if node.visible, !node.image.isEmpty {
       let clip = imageClip ?? CALayer()
       let drawn = imageLayer ?? CALayer()
@@ -492,22 +500,9 @@ final class NodeView: UIView {
         imageClip = clip
         imageLayer = drawn
       }
-      let box = node.contentInset
-      let content = CGRect(origin: .zero, size: size).inset(by: box)
+      let content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       clip.frame = content
-      let inner = [
-        CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
-        CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
-        CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
-        CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
-      ]
-      if inner.allSatisfy({ $0 == .zero }) {
-        clip.mask = nil
-      } else {
-        let mask = clip.mask as? CAShapeLayer ?? CAShapeLayer()
-        mask.path = roundedPath(CGRect(origin: .zero, size: content.size), radii: inner)
-        clip.mask = mask
-      }
+      Self.round(clip, radii: contentRadii)
       drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
     } else if let imageClip {
       imageClip.removeFromSuperlayer()
@@ -532,6 +527,16 @@ final class NodeView: UIView {
       toggle?.removeFromSuperlayer()
       toggle = nil
     }
+  }
+
+  static func round(_ layer: CALayer, radii: Array<CGSize>) {
+    guard radii.contains(where: { $0 != .zero }) else {
+      layer.mask = nil
+      return
+    }
+    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+    mask.path = roundedPath(CGRect(origin: .zero, size: layer.bounds.size), radii: radii)
+    layer.mask = mask
   }
 
   private static func fit(_ radii: Array<CGFloat>, in size: CGSize) -> Array<CGFloat> {
