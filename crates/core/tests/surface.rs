@@ -98,10 +98,14 @@ fn a_surface_leaves_the_main_flow_and_lays_out_at_its_own_width() {
     let card = ops.element(
         BODY,
         "div",
-        &[("class", "card"), ("data-sn-surface", "fit")],
+        &[("class", "card"), ("data-sveltenative-surface", "fit")],
     );
     let after = ops.element(BODY, "div", &[("class", "main")]);
-    let sheet = ops.element(BODY, "div", &[("class", "sheet"), ("data-sn-surface", "")]);
+    let sheet = ops.element(
+        BODY,
+        "div",
+        &[("class", "sheet"), ("data-sveltenative-surface", "")],
+    );
     ops.flush(&mut core);
     assert_eq!(core.frame(main), frame(0.0, 0.0, 400.0, 100.0));
     assert_eq!(core.frame(after), frame(0.0, 100.0, 400.0, 100.0));
@@ -125,12 +129,16 @@ fn fit_surfaces_shrink_to_their_content() {
     let mut core = core();
     let mut ops = Ops::new();
     ops.sheet("body { margin: 0; font: 10px/10px Ahem } .tip { padding: 4px }");
-    let tip = ops.element(BODY, "div", &[("class", "tip"), ("data-sn-surface", "fit")]);
+    let tip = ops.element(
+        BODY,
+        "div",
+        &[("class", "tip"), ("data-sveltenative-surface", "fit")],
+    );
     ops.text(tip, "hello");
     let fill = ops.element(
         BODY,
         "div",
-        &[("class", "tip"), ("data-sn-surface", "fill")],
+        &[("class", "tip"), ("data-sveltenative-surface", "fill")],
     );
     ops.text(fill, "hello");
     ops.flush(&mut core);
@@ -150,7 +158,7 @@ fn surface_content_ignores_its_own_placement() {
     let dialog = ops.element(
         BODY,
         "div",
-        &[("class", "dialog"), ("data-sn-surface", "fit")],
+        &[("class", "dialog"), ("data-sveltenative-surface", "fit")],
     );
     let close = ops.element(dialog, "span", &[("class", "close")]);
     ops.flush(&mut core);
@@ -164,7 +172,7 @@ fn hit_testing_stays_within_each_surface() {
     let mut ops = Ops::new();
     ops.sheet("body { margin: 0 } div { height: 100px } button { display: block; width: 50px; height: 50px }");
     let main = ops.element(BODY, "div", &[]);
-    let sheet = ops.element(BODY, "div", &[("data-sn-surface", "")]);
+    let sheet = ops.element(BODY, "div", &[("data-sveltenative-surface", "")]);
     let button = ops.element(sheet, "button", &[]);
     ops.flush(&mut core);
     assert_eq!(core.hit_test(10.0, 10.0), Some(main));
@@ -184,16 +192,16 @@ fn a_surface_rejoins_the_main_flow_when_it_stops_being_one() {
     let mut core = core();
     let mut ops = Ops::new();
     ops.sheet("body { margin: 0 } div { height: 100px }");
-    let first = ops.element(BODY, "div", &[("data-sn-surface", "")]);
+    let first = ops.element(BODY, "div", &[("data-sveltenative-surface", "")]);
     let second = ops.element(BODY, "div", &[]);
     ops.flush(&mut core);
     assert_eq!(core.frame(second), frame(0.0, 0.0, 400.0, 100.0));
-    ops.remove_attr(first, "data-sn-surface");
+    ops.remove_attr(first, "data-sveltenative-surface");
     ops.flush(&mut core);
     assert!(core.surface_roots().is_empty());
     assert_eq!(core.absolute_frame(first), frame(0.0, 0.0, 400.0, 100.0));
     assert_eq!(core.frame(second), frame(0.0, 100.0, 400.0, 100.0));
-    ops.attr(first, "data-sn-surface", "");
+    ops.attr(first, "data-sveltenative-surface", "");
     ops.flush(&mut core);
     assert_eq!(core.frame(second), frame(0.0, 0.0, 400.0, 100.0));
     assert_eq!(core.absolute_frame(first), frame(0.0, 0.0, 400.0, 100.0));
@@ -206,7 +214,7 @@ fn surface_changes_leave_the_main_layout_alone() {
     ops.sheet("body { margin: 0 }");
     let main = ops.element(BODY, "p", &[]);
     ops.text(main, "main");
-    let sheet = ops.element(BODY, "div", &[("data-sn-surface", "")]);
+    let sheet = ops.element(BODY, "div", &[("data-sveltenative-surface", "")]);
     let label = ops.element(sheet, "p", &[]);
     ops.text(label, "sheet");
     ops.flush(&mut core);
@@ -237,7 +245,11 @@ fn safe_area_insets_come_from_the_surface() {
     let mut ops = Ops::new();
     ops.sheet(".pad { padding-bottom: env(safe-area-inset-bottom) } body { margin: 0 }");
     let main = ops.element(BODY, "div", &[("class", "pad")]);
-    let sheet = ops.element(BODY, "div", &[("class", "pad"), ("data-sn-surface", "")]);
+    let sheet = ops.element(
+        BODY,
+        "div",
+        &[("class", "pad"), ("data-sveltenative-surface", "")],
+    );
     ops.flush(&mut core);
     assert_eq!(
         core.css_value(main, "padding-bottom").as_deref(),
@@ -265,7 +277,7 @@ fn safe_area_insets_come_from_the_surface() {
 fn destroying_a_surface_forgets_it() {
     let mut core = core();
     let mut ops = Ops::new();
-    let sheet = ops.element(BODY, "div", &[("data-sn-surface", "")]);
+    let sheet = ops.element(BODY, "div", &[("data-sveltenative-surface", "")]);
     ops.flush(&mut core);
     assert_eq!(core.surface_roots(), vec![sheet]);
     core.apply(&[op::DESTROY, sheet], &[]).expect("destroy");

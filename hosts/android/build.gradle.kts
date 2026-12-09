@@ -10,7 +10,7 @@ group = "dev.sveltenative"
 version = (JsonSlurper().parse(file("package.json")) as Map<*, *>)["version"] as String
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
-val abis = providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")
+val abis = providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
 val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
 

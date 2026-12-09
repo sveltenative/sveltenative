@@ -65,7 +65,7 @@
     {#key presentation.generation}
       {const attributes: Record<string, unknown> = $derived({
         ...props,
-        "data-sn-surface": kind === "alert" ? "fit" : "fill",
+        "data-sveltenative-surface": kind === "alert" ? "fit" : "fill",
         [presentation.key]: presentation.attach,
         [follow]: () => presentation.follow(open),
       })}

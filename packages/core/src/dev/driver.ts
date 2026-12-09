@@ -178,7 +178,7 @@ function labelOf(element: SNElement): string | null {
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (current.attributes.has("data-sn-surface")) return current;
+    if (current.attributes.has("data-sveltenative-surface")) return current;
     current = current.parent;
   }
   return null;

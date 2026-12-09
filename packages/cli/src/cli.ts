@@ -142,7 +142,7 @@ async function iosStamp(udid: string): Promise<string> {
   if (container === "") return "";
   return output("plutil", [
     "-extract",
-    "SNSourceStamp",
+    "sveltenativeSourceStamp",
     "raw",
     path.join(container, "Info.plist"),
   ]);

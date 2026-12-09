@@ -52,7 +52,7 @@ it("presents a dialog as a surface, moves focus in, and makes the page inert", a
   const content = byClass(target, "dialog");
   expect(surface?.name).toBe("dialog");
   expect(surface?.props.surface).toBe(content.nodeId);
-  expect(content.attributes.get("data-sn-surface")).toBe("fill");
+  expect(content.attributes.get("data-sveltenative-surface")).toBe("fill");
   expect(content.attributes.get("data-state")).toBe("open");
   expect(content.attributes.get("role")).toBe("dialog");
   expect(target.focused().attributes.get("class")).toBe("name");
@@ -91,9 +91,9 @@ it("closes on back as Escape and ignores outside taps on an alert dialog", () =>
   const target = open();
   target.click(byClass(target, "alert-trigger"));
   expect(target.surfaces()[0]?.name).toBe("alert");
-  expect(byClass(target, "alert").attributes.get("data-sn-surface")).toBe(
-    "fit",
-  );
+  expect(
+    byClass(target, "alert").attributes.get("data-sveltenative-surface"),
+  ).toBe("fit");
   expect(target.dismiss("outside")).toBe(false);
   expect(state(target)[1]).toBe("true");
   expect(target.dismiss("escape")).toBe(true);
@@ -225,9 +225,9 @@ it("anchors a popover to its trigger and closes from inside", () => {
     arrow: true,
   });
   expect(trigger.attributes.get("aria-expanded")).toBe("true");
-  expect(byClass(target, "popover").attributes.get("data-sn-surface")).toBe(
-    "fit",
-  );
+  expect(
+    byClass(target, "popover").attributes.get("data-sveltenative-surface"),
+  ).toBe("fit");
   const content = byClass(target, "popover");
   const done = byClass(target, "popover-close");
   const box = target.rect(done);

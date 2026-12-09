@@ -109,13 +109,13 @@ The build signs both with the debug key by default, which is fine for testing bu
 
 ```properties
 /// file: ~/.gradle/gradle.properties
-snKeystore=/Users/you/keys/upload.jks
-snKeystorePassword=*****
-snKeyAlias=upload
-snKeyPassword=*****
+sveltenativeKeystore=/Users/you/keys/upload.jks
+sveltenativeKeystorePassword=*****
+sveltenativeKeyAlias=upload
+sveltenativeKeyPassword=*****
 ```
 
-Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `snKeystore` as an absolute path.
+Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `sveltenativeKeystore` as an absolute path.
 
 ## The generated projects
 

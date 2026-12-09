@@ -133,9 +133,11 @@ function generate(shell: Shell, ios: Host, project: string): void {
               "UIInterfaceOrientationLandscapeLeft",
               "UIInterfaceOrientationLandscapeRight",
             ],
-            ...(shell.origin != null && { SNOrigin: shell.origin }),
-            ...(shell.stamp != null && { SNSourceStamp: shell.stamp }),
-            ...(shell.driver && { SNDriver: true }),
+            ...(shell.origin != null && { sveltenativeOrigin: shell.origin }),
+            ...(shell.stamp != null && {
+              sveltenativeSourceStamp: shell.stamp,
+            }),
+            ...(shell.driver && { sveltenativeDriver: true }),
             ...((isDev || shell.driver) && {
               NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
             }),
