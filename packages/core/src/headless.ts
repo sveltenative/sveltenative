@@ -9,7 +9,7 @@ import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { keyboardChanged } from "./dom/window.ts";
+import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { imageSize } from "./image-size.ts";
@@ -510,8 +510,12 @@ export class Headless {
   }
 
   resize(viewport: Viewport): void {
+    const { width, height } = this.viewport;
     this.viewport = viewport;
     this.core.setViewport(viewport);
+    if (viewport.width === width && viewport.height === height) return;
+    this.settle();
+    viewportResized();
   }
 
   async destroy(): Promise<void> {
