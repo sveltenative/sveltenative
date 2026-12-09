@@ -18,7 +18,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
     "format": "oxfmt --check && cargo fmt --check",
-    "format:fix": "oxfmt && cargo fmt"
+    "format:fix": "oxfmt && cargo fmt",
+    "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"
@@ -34,6 +35,7 @@
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@sveltenative/cli": "workspace:*",
     "@sveltenative/ui": "workspace:*",
     "@types/node": "^26.6.11",
     "@types/opentype.js": "^1.3.10",
@@ -44,6 +46,7 @@
     "eslint-plugin-svelte": "^3.24.1",
     "lightningcss": "^1.33.0",
     "lint-staged": "^17.7.0",
+    "mdn-data": "2.38.1",
     "opentype.js": "^2.0.0",
     "oxfmt": "^0.82.0",
     "playwright-core": "^1.65.2",
@@ -54,5 +57,9 @@
     "typescript": "6.0.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "imports": {
+    "#cli/*": "./packages/cli/src/*.ts",
+    "#core/*": "./packages/core/src/*.ts"
   }
 }

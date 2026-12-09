@@ -14,6 +14,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The `reader` driver op returns what the platform presents, which it reads back from the UIAccessibilityElements or AccessibilityNodeInfos. `verify` compares that with the core's tree for kind, name, checked, selected, and disabled.
 - Measured on feed: with the reader on, a refresh takes about 0.2 ms after a like on both platforms. During a 2 s scroll sweep, Android refreshes about 110 times, and those refreshes take 5 to 16 ms in total with no frames dropped. With the reader off, neither host refreshes at all.
 
+### 2026-12-09: Intl on Hermes
+
+- On the iOS simulator, Hermes V1 has `Intl.getCanonicalLocales`, `NumberFormat`, `DateTimeFormat`, and `Collator`. It has no `Locale`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, `Segmenter`, `DurationFormat`, or `supportedValuesOf`. Its `NumberFormat` ignores `notation` and `signDisplay`, formats `unit: "kilometer"` in miles, and has no `formatToParts` (its `DateTimeFormat` has no `formatRange`). Libraries hit these at startup: paraglide's runtime and chart utilities construct `Intl.Locale`, date libraries call `formatToParts`, and validation and schema libraries reach for `Segmenter` and `supportedValuesOf`.
+- The Vite plugin adds a generated module to the native entry, ahead of the DOM. For each API, FormatJS's own `should-polyfill` decides at startup whether Hermes needs it. A needed API gets a getter on `Intl`, and wrappers on `toLocaleString` and its siblings where FormatJS patches them. The first access installs the API's dependencies in FormatJS's documented order, then runs the API's `polyfill-force` (bundled into one script when the plugin starts) and its locale data. Locale data comes from the `intl.locales` option, or else from the paraglide project's `locales`, or else `en`. `DateTimeFormat` brings all time zone data and keeps the device's time zone. `intl: false` turns this off.
+- Minified, the size is 1.55 MB (423 KB gzipped) with one locale, and about 330 KB more for each extra locale. Loading every polyfill eagerly took 264 ms on the iOS simulator from source. The lazy module takes 71 to 81 ms to evaluate, most of it parsing. Bytecode will remove most of that parse cost. The first use of an API adds 10 ms for `PluralRules`, 21 ms for `NumberFormat`, about 180 ms for `DateTimeFormat` (15 ms of code, 50 ms of Turkish data, 10 to 30 ms of time zone data, and 90 ms for the first format in a zone), and 860 ms for `Intl.supportedValuesOf("timeZone")`.
+- We did not adopt FormatJS's native SDK (`@formatjs/react-native-hermes-intl`) for now. It costs about 30 MB per Android ABI with its 351 default locales, a smaller locale set means building it from source, and its guides cover React Native's autolinking but not embedding it into a plain Hermes runtime. It stays the candidate for an opt-in `intl: "native"` host option when an app needs full parity or Temporal.
+- Prior art checked: FormatJS's Hermes guides and the per-API polyfill docs (order, `should-polyfill`, per-locale data), and React Native and Expo apps, which load the same polyfills from their entry point.
+
 ### 2026-12-09: restart from first principles
 
 The previous code is archived under the tags `archive/2026-12-08-main` and `archive/2026-12-08-next`. The axioms and architecture in AGENTS.md come from a design review that compared the candidates below.
@@ -201,4 +209,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `scrollY` and `scrollTop` keep their old value after `scrollTo()` until the host reports the scroll, while Chromium updates them synchronously.
 - On a page whose content is taller than the viewport, `document.documentElement.scrollHeight` returns the viewport height, while Chromium returns the content height.
 - The DOM facade has no `document.scrollingElement`.
-- Hermes has no `Intl.Locale`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Intl.DisplayNames`, or `Intl.Segmenter`, so a library that constructs one of them throws on native. React Native apps load the @formatjs polyfills for these.
+- When a FormatJS polyfill replaces an `Intl` API on native, the default locale becomes the first locale that has data, while Chromium uses the device's language.
+- Native has no `Intl.DurationFormat`.
+- After Vite finds new dependencies mid-session and reloads, a native app reconnects and then stops after fetching `/_app/env.js`, until the dev server restarts.
+- In dev, the module runner asks the server for a module again at every import, so a native start that loads 8,700 modules sends about 40,000 fetch requests.
+- Native menus drop the icons inside menu items.
+- A native sheet with no snap points can open taller than its content, which leaves a blank band below it.
