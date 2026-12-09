@@ -39,6 +39,8 @@ After the passes, it reads the device's recent console output and counts every e
 
 If a device can't answer a check, it skips that check. The screen reader comparison only runs on simulators and emulators, because the web page and the headless host have no screen reader.
 
+The headless host skips the overflow check, because it measures text with fixed metrics (see [headless tests](headless-tests#text-metrics)) rather than a device's.
+
 ## Screenshots
 
 Each pass also saves a screenshot to `.sveltenative/verify`, named after the device and the pass (`iPhone 17-dark.png`, for example). The checks catch what can be measured, and the screenshots cover everything else (contrast in dark mode, a truncated label, or an icon that's the wrong color). We recommend looking through them before a release, which takes a minute.

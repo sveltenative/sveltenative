@@ -19,7 +19,7 @@ A browser tab that you open at the dev server's address shows the web version to
 
 ## iOS simulators
 
-`--ios` launches the dev app on the simulator that's booted. If more than one is booted, or you want one that isn't, name it with `--device` (by name or by UDID). The command boots it if it needs to:
+`--ios` launches the dev app on the simulator that's booted. If more than one is booted, or you want one that isn't, name it with `--device` (by name or by UDID). The command boots it if it needs to. If this is the first launch on a simulator, or the first launch after you update Svelte Native, the command builds the dev app and installs it:
 
 ```sh
 pnpm sveltenative dev --ios --device "iPhone 17"
@@ -37,12 +37,20 @@ pnpm sveltenative dev --android --device emulator-5556
 
 The command also runs `adb reverse` for the dev server's port, so that the emulator reaches the server at `localhost` like the simulator does. Svelte Native needs Android 9 (API level 28) or later.
 
+When more than one simulator or more than one emulator is running, you can launch on one of each from one dev server by passing `--device` once for each:
+
+```sh
+pnpm sveltenative dev --ios --android --device "iPhone 17" --device emulator-5556
+```
+
 > [!NOTE]
 > The dev app runs on simulators and emulators. To try the app on a phone, [build it for release](building-for-release).
 
 ## Web and headless
 
 The `web` and `headless` devices have no window. They're useful when you want to check a change without a simulator running. `sveltenative drive` and `sveltenative verify` work on them as they do on a phone, with the `web` device for Chromium and the `headless` device for the core. To run the core in a test without a dev server, see [headless tests](headless-tests).
+
+The `web` device runs Playwright's Chromium headless shell. The first time you connect it, the command downloads the shell into Playwright's cache, which takes about 200 MB on disk. Later runs reuse that copy.
 
 ## Seeing what's connected
 

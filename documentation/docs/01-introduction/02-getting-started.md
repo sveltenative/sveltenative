@@ -27,13 +27,15 @@ pnpm dev:ios
 pnpm dev:android
 ```
 
-Each command starts the dev server and opens your app in the Svelte Native _dev app_ on that device, which loads your code from the server. To run the app on both platforms from one server, use `pnpm sveltenative dev --ios --android`. When you save a component, every connected device updates and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
+Each command starts the dev server and opens your app in the Svelte Native _dev app_ on that device, which loads your code from the server. The first time you run a command, and again after you update Svelte Native, it builds the dev app from the native hosts that come with `@sveltenative/cli` and installs it, which takes about a minute. To run the app on both platforms from one server, use `pnpm sveltenative dev --ios --android`. When you save a component, every connected device updates and keeps its state where hot module replacement allows. [Devices and simulators](devices-and-simulators) covers how to pick a device and the other kinds of device.
 
 You'll need:
 
 - Node.js 26 or later
-- Xcode 26 with an iOS 26 simulator, for iOS (on a Mac)
-- the Android SDK with an emulator on Android 9 (API level 28) or later, for Android
+- for iOS (on a Mac), Xcode 26 or later with an iOS 26 or later simulator, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
+- for Android, the Android SDK with an emulator on Android 9 (API level 28) or later, and JDK 21. Because Gradle finds JDK 21 on its own, `JAVA_HOME` can point to another version
+
+You don't need Rust or the Android NDK, since the hosts come prebuilt.
 
 ## Options
 

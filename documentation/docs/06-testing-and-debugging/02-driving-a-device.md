@@ -63,6 +63,6 @@ pnpm sveltenative drive styles .card padding font-size --on web
 
 If the computed values match but the screenshots don't, the difference is in how a platform draws, rather than in your CSS. [Known differences](known-differences) may already list it.
 
-Driving works only through the dev server. A [release build](building-for-release) opens no dev socket and loads no driver, which is why you drive the dev build and ship the release build.
+Driving works through the dev server. A [release build](building-for-release) loads the driver only when you build it with `--driver`, which lets you test the release app before you ship a build without the driver.
 
 The [CLI reference](cli) lists the options for `dev`, `devices`, and `drive`.
