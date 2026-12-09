@@ -138,6 +138,9 @@ impl Tree {
         if self.nodes.len() <= index {
             self.nodes.resize(index + 1, None);
         }
+        if self.get(id).is_some() {
+            self.detach(id);
+        }
         self.nodes[index] = Some(Node::new(kind));
     }
 
@@ -200,6 +203,10 @@ impl Tree {
             Some(anchor) => self.node(anchor).prev,
             None => self.node(parent).last_child,
         };
+        assert!(
+            prev != Some(child) && anchor != Some(child),
+            "node {child} cannot be inserted next to itself"
+        );
         {
             let node = self.node_mut(child);
             node.parent = Some(parent);
