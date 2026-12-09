@@ -1,0 +1,108 @@
+use std::ffi::c_void;
+
+use sveltenative_core::ffi::{
+    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_computed, sn_core_free,
+    sn_core_hit_test, sn_core_new, sn_core_render, sn_core_set_env,
+};
+use sveltenative_core::op;
+
+extern "C" fn measure(
+    context: *mut c_void,
+    text: SnStr,
+    font: *const SnFont,
+    _max_width: f32,
+) -> SnMeasured {
+    let calls = unsafe { &mut *context.cast::<u32>() };
+    *calls += 1;
+    let font = unsafe { &*font };
+    let text = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
+    let chars = std::str::from_utf8(text).expect("utf-8").chars().count() as f32;
+    SnMeasured {
+        width: chars * font.size,
+        height: font.size,
+        baseline: font.size * 0.8,
+    }
+}
+
+fn str_of(text: &str) -> SnStr {
+    SnStr {
+        ptr: text.as_ptr(),
+        len: text.len(),
+    }
+}
+
+#[test]
+fn host_drives_the_core_through_the_c_abi() {
+    let strings = [
+        "button",
+        "Tap",
+        "button { background: rgb(255 0 0); border-radius: 4px; }",
+        "background-color",
+    ];
+    let words = [
+        op::ADD_SHEET,
+        1,
+        2,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::CREATE_TEXT,
+        3,
+        1,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+        op::INSERT,
+        1,
+        2,
+        op::NONE,
+    ];
+    let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 300.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+            },
+        );
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            ffi_strings.as_ptr(),
+            ffi_strings.len(),
+        ));
+
+        let mut count = 0;
+        let nodes = std::slice::from_raw_parts(sn_core_render(core, &raw mut count), count);
+        let button = nodes
+            .iter()
+            .find(|node| node.id == 2)
+            .expect("button rendered");
+        assert_eq!(button.background.r, 1.0);
+        assert_eq!(button.border_radius, [4.0; 4]);
+        assert_eq!(button.parent, 1);
+        assert!(calls > 0);
+
+        let label = nodes.iter().find(|node| node.text.len > 0).expect("label");
+        let text = std::slice::from_raw_parts(label.text.ptr, label.text.len);
+        assert_eq!(text, b"Tap");
+
+        assert_eq!(sn_core_hit_test(core, 8.0 + 4.0, 8.0 + 4.0), 2);
+        assert_eq!(sn_core_hit_test(core, 299.0, 599.0), 0);
+
+        let value = sn_core_computed(core, 2, str_of(strings[3]));
+        let value = std::slice::from_raw_parts(value.ptr, value.len);
+        assert_eq!(value, b"rgb(255, 0, 0)");
+        sn_core_free(core);
+    }
+}

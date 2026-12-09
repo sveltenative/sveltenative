@@ -1,4 +1,5 @@
 pub mod css;
+pub mod ffi;
 pub mod layout;
 pub mod select;
 pub mod style;
@@ -188,6 +189,14 @@ impl Core {
         &self.render
     }
 
+    pub fn rendered(&self) -> &[RenderNode] {
+        &self.render
+    }
+
+    pub fn style(&self, id: NodeId) -> Option<&ComputedStyle> {
+        self.styles.get(id as usize).and_then(Option::as_ref)
+    }
+
     pub fn computed(&mut self, id: NodeId) -> Option<&ComputedStyle> {
         self.update();
         self.styles.get(id as usize).and_then(Option::as_ref)
@@ -199,6 +208,35 @@ impl Core {
             .iter()
             .find(|node| node.id == id)
             .map(|node| node.frame)
+    }
+
+    pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
+        self.update();
+        let mut origins = std::collections::HashMap::new();
+        let mut hit = None;
+        for node in &self.render {
+            let (px, py) = node
+                .parent
+                .and_then(|parent| origins.get(&parent).copied())
+                .unwrap_or((0.0, 0.0));
+            let (ax, ay) = (px + node.frame.x, py + node.frame.y);
+            origins.insert(node.id, (ax, ay));
+            let visible = self
+                .styles
+                .get(node.style_of as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|style| style.visible);
+            if visible
+                && x >= ax
+                && y >= ay
+                && x < ax + node.frame.width
+                && y < ay + node.frame.height
+            {
+                hit = Some(node.style_of);
+            }
+        }
+        let in_viewport = x >= 0.0 && y >= 0.0 && x < self.env.width && y < self.env.height;
+        hit.or(in_viewport.then_some(HTML))
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
