@@ -13,7 +13,7 @@ export const OPTIONS = {
   web: { type: "boolean", default: false },
   ios: { type: "boolean", default: false },
   android: { type: "boolean", default: false },
-  device: { type: "string" },
+  device: { type: "string", multiple: true },
   on: { type: "string" },
   out: { type: "string" },
   port: { type: "string" },
@@ -44,7 +44,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   device: {
     value: "<name>",
     summary:
-      "Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running.",
+      "Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running. Repeat it to pick one of each.",
   },
   on: {
     value: "<device>",

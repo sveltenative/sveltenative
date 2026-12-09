@@ -14,10 +14,18 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
+import type { Simulator } from "./devices.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
 import { build, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
+import {
+  checkNames,
+  chooseEmulator,
+  chooseSimulator,
+  emulators,
+  simulators,
+} from "./devices.ts";
 import { host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { rebuildCommand, sourceStamp } from "./stamp.ts";
@@ -63,63 +71,6 @@ function server(port: string | undefined): { root: string; url: string } {
     url: string;
   };
   return { root, url };
-}
-
-function only<T>(
-  found: Array<T>,
-  kind: string,
-  describe: (item: T) => string,
-): T {
-  const [first] = found;
-  if (first != null && found.length === 1) return first;
-  throw new Error(
-    found.length === 0
-      ? `no ${kind} is running`
-      : `${found.length} ${kind}s are running (${found.map((item) => describe(item)).join(", ")}); pick one with --device`,
-  );
-}
-
-async function simulator(device: string | undefined): Promise<string> {
-  const { stdout } = await run("xcrun", ["simctl", "list", "devices", "-j"]);
-  const all = Object.values(
-    (
-      JSON.parse(stdout) as {
-        devices: Record<
-          string,
-          Array<{ name: string; udid: string; state: string }>
-        >;
-      }
-    ).devices,
-  ).flat();
-  if (device == null)
-    return only(
-      all.filter((item) => item.state === "Booted"),
-      "simulator",
-      (item) => item.name,
-    ).udid;
-  const match = only(
-    all.filter((item) => item.udid === device || item.name === device),
-    "simulator",
-    (item) => item.udid,
-  );
-  if (match.state !== "Booted")
-    await run("xcrun", ["simctl", "boot", match.udid]);
-  return match.udid;
-}
-
-async function emulator(device: string | undefined): Promise<string> {
-  const { stdout } = await run("adb", ["devices"]);
-  const serials = stdout
-    .split("\n")
-    .slice(1)
-    .map((line) => line.split("\t"))
-    .filter(([, state]) => state?.trim() === "device")
-    .map(([serial = ""]) => serial);
-  return only(
-    serials.filter((serial) => device == null || serial === device),
-    "emulator",
-    (serial) => serial,
-  );
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -196,19 +147,16 @@ async function androidStamp(serial: string): Promise<string> {
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
 }
 
-async function launchIos(url: string, device?: string): Promise<void> {
-  const udid = await simulator(device);
-  const name = await output("xcrun", [
-    "simctl",
-    "getenv",
-    udid,
-    "SIMULATOR_DEVICE_NAME",
-  ]);
-  await ensureDevApp(
-    "ios",
-    name === "" ? udid : name,
-    await iosStamp(udid),
-    async (app) => run("xcrun", ["simctl", "install", udid, app]),
+async function launchIos(
+  url: string,
+  all: Array<Simulator>,
+  devices: Array<string>,
+): Promise<void> {
+  const match = chooseSimulator(all, devices);
+  const udid = match.udid;
+  if (match.state !== "Booted") await run("xcrun", ["simctl", "boot", udid]);
+  await ensureDevApp("ios", match.name, await iosStamp(udid), async (app) =>
+    run("xcrun", ["simctl", "install", udid, app]),
   );
   await run("xcrun", [
     "simctl",
@@ -221,9 +169,13 @@ async function launchIos(url: string, device?: string): Promise<void> {
   ]);
 }
 
-async function launchAndroid(url: string, device?: string): Promise<void> {
+async function launchAndroid(
+  url: string,
+  serials: Array<string>,
+  devices: Array<string>,
+): Promise<void> {
   const { port } = new URL(url);
-  const serial = await emulator(device);
+  const serial = chooseEmulator(serials, devices);
   const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
   const [avd] = avds.split(/\r?\n/, 1);
   await ensureDevApp(
@@ -253,9 +205,12 @@ async function dev(options: {
   web: boolean;
   ios: boolean;
   android: boolean;
-  device: string | undefined;
+  device: Array<string>;
   port: string | undefined;
 }): Promise<void> {
+  const sims = options.ios ? await simulators() : [];
+  const serials = options.android ? await emulators() : [];
+  checkNames(options.device, sims, serials);
   const root = process.cwd();
   const server = await createServer({
     root,
@@ -265,20 +220,31 @@ async function dev(options: {
   await server.listen();
   server.printUrls();
   const url = server.resolvedUrls?.local[0];
-  if (url == null) throw new Error("the dev server has no local address");
-  mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
-  writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
+  if (url == null) {
+    await server.close();
+    throw new Error("the dev server has no local address");
+  }
   const headless = options.headless ? new HeadlessHost(url) : null;
   const web = options.web ? new WebDevice(url) : null;
-  await headless?.start();
-  await web?.start();
-  if (options.ios) await launchIos(url, options.device);
-  if (options.android) await launchAndroid(url, options.device);
-  const stop = async (): Promise<void> => {
+  const close = async (): Promise<void> => {
     rmSync(path.join(root, STATE), { force: true });
     headless?.close();
     await web?.close();
     await server.close();
+  };
+  try {
+    mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
+    writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
+    await headless?.start();
+    await web?.start();
+    if (options.ios) await launchIos(url, sims, options.device);
+    if (options.android) await launchAndroid(url, serials, options.device);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  const stop = async (): Promise<void> => {
+    await close();
     process.exit(0);
   };
   process.once("SIGINT", () => void stop());
@@ -331,7 +297,7 @@ async function main(): Promise<number> {
         web: values.web,
         ios: values.ios,
         android: values.android,
-        device: values.device,
+        device: values.device ?? [],
         port: values.port,
       });
       return 0;
