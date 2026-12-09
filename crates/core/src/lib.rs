@@ -81,6 +81,7 @@ pub struct Core {
     changes: Changes,
     render: Vec<RenderNode>,
     render_index: std::collections::HashMap<NodeId, usize>,
+    placements: std::cell::OnceCell<Vec<paint::Affine>>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: std::collections::HashMap<NodeId, (f32, f32)>,
@@ -108,6 +109,7 @@ impl Core {
             },
             render: Vec::new(),
             render_index: std::collections::HashMap::new(),
+            placements: std::cell::OnceCell::new(),
             dirty: true,
             measurer,
             scroll: std::collections::HashMap::new(),
@@ -555,6 +557,7 @@ impl Core {
         if !self.dirty {
             return;
         }
+        self.placements.take();
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
@@ -1006,22 +1009,34 @@ impl Core {
         }
     }
 
+    fn parent_index(&self, index: usize) -> Option<usize> {
+        self.render[index]
+            .parent
+            .and_then(|parent| self.render_index.get(&parent).copied())
+            .filter(|&parent| parent < index)
+    }
+
+    fn placements_of(&self, scrolled: bool) -> Vec<paint::Affine> {
+        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        for index in 0..self.render.len() {
+            let base = self
+                .parent_index(index)
+                .map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
+            placements.push(paint::compose(&base, &self.step(index, scrolled)));
+        }
+        placements
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
             return None;
         }
-        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        let placements = self.placements_of(true);
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.render.len()];
         let mut roots = Vec::new();
-        for (index, node) in self.render.iter().enumerate() {
-            let parent = node
-                .parent
-                .and_then(|parent| self.render_index.get(&parent).copied())
-                .filter(|&parent| parent < index);
-            let base = parent.map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
-            placements.push(paint::compose(&base, &self.step(index, true)));
-            match parent {
+        for index in 0..self.render.len() {
+            match self.parent_index(index) {
                 Some(parent) => children[parent].push(index),
                 None => roots.push(index),
             }
@@ -1099,9 +1114,20 @@ impl Core {
         let fragments = self.fragments(id);
         let class = fragments.first()?.paint.class();
         let start = self.render_index[&id];
+        let placements = self.placements.get_or_init(|| self.placements_of(false));
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, false))
+            .map(|index| {
+                let frame = &self.render[index].frame;
+                let [x, y, width, height] =
+                    paint::bounds(&placements[index], frame.width, frame.height);
+                Frame {
+                    x,
+                    y,
+                    width,
+                    height,
+                }
+            })
             .reduce(Frame::union)
     }
 
