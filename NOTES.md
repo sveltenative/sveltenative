@@ -198,6 +198,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
+- On iOS, saving a component while an `AlertDialog` from `@sveltenative/ui` is open crashes the dev app. `sn_core_changes` panics with "unknown node" in `Tree::node` (`crates/core/src/tree.rs`), which aborts the process because the FFI function can't unwind.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
