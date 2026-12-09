@@ -15,6 +15,7 @@
     "pack": "node scripts/heavy.ts node scripts/pack.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
+    "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
     "test": "node scripts/heavy.ts sh -c \"pnpm run build:node && vitest run\"",
     "lint": "eslint .",
