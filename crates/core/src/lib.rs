@@ -57,6 +57,12 @@ const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
 
+fn stale(code: u32, id: NodeId) {
+    if cfg!(debug_assertions) {
+        eprintln!("sveltenative: skipped op {code} on unknown node {id}");
+    }
+}
+
 #[derive(Default)]
 pub struct Changes {
     pub layout: bool,
@@ -470,6 +476,15 @@ impl Core {
                 .get(at + 1..at + 1 + arity)
                 .ok_or(OpError::Truncated(at))?;
             match code {
+                op::SET_TEXT
+                | op::SET_ATTR
+                | op::REMOVE_ATTR
+                | op::SET_STATE
+                | op::SET_NATURAL_SIZE
+                    if self.tree.get(args[0]).is_none() =>
+                {
+                    stale(code, args[0]);
+                }
                 op::CREATE_ELEMENT => self
                     .tree
                     .create(args[0], Kind::Element(Element::new(text(args[1])?))),
@@ -628,12 +643,17 @@ impl Core {
                         self.children_changed(parent);
                         self.a11y.mark(&self.tree, parent, false);
                     }
-                    if self.animation.has_any() {
-                        for id in self.subtree(args[0]) {
+                    let subtree = self.subtree(args[0]);
+                    let animated = self.animation.has_any();
+                    for &id in &subtree {
+                        if animated {
                             self.animation.forget(id);
                         }
+                        if let Some(style) = self.styles.get_mut(id) {
+                            *style = None;
+                        }
                     }
-                    self.layout.forget(self.subtree(args[0]));
+                    self.layout.forget(subtree);
                     self.tree.destroy(args[0]);
                     self.focused.retain(|&id| self.tree.get(id).is_some());
                     self.active.retain(|&id| self.tree.get(id).is_some());
@@ -1150,7 +1170,11 @@ impl Core {
 
     pub fn take_changes(&mut self) -> Changes {
         self.update();
-        std::mem::take(&mut self.changes)
+        let mut changes = std::mem::take(&mut self.changes);
+        let tree = &self.tree;
+        changes.styles.retain(|&id| tree.get(id).is_some());
+        changes.attributes.retain(|&id| tree.get(id).is_some());
+        changes
     }
 
     pub fn render_children(&self, parent: NodeId) -> Vec<NodeId> {
@@ -1506,7 +1530,7 @@ impl Core {
                 element.state = State(element.state.0 & !State::ACTIVE);
             }
         }
-        let target = id.filter(|&id| !self.is_disabled(id));
+        let target = id.filter(|&id| self.tree.get(id).is_some() && !self.is_disabled(id));
         let mut current = target;
         while let Some(node) = current {
             if let Some(element) = self.tree.element_mut(node) {

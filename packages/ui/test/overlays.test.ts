@@ -100,6 +100,17 @@ it("closes on back as Escape and ignores outside taps on an alert dialog", () =>
   expect(state(target)[1]).toBe("false");
 });
 
+it("tears down the page while an alert dialog holds it inert", async () => {
+  const target = render(Overlays);
+  target.click(byClass(target, "alert-trigger"));
+  const main = byClass(target, "main");
+  expect(main.attributes.has("inert")).toBe(true);
+  target.stats();
+  await target.destroy();
+  expect(main.attributes.has("inert")).toBe(false);
+  expect(target.stats().sent).toBeGreaterThan(0);
+});
+
 it("maps drawer snap points to detents and follows the selected detent", () => {
   const target = open();
   target.click(byClass(target, "drawer-trigger"));
