@@ -30,6 +30,8 @@ constexpr const char* TAG = "SvelteNative";
 constexpr int STRIDE = 69;
 constexpr int SLOTS = 5;
 constexpr uint32_t NONE = UINT32_MAX;
+constexpr uint32_t TICK_EVENTS = 2;
+constexpr uint32_t TICK_CHANGED = 4;
 
 enum Flag : int32_t {
   VISIBLE = 1,
@@ -393,6 +395,13 @@ struct Host {
       __android_log_print(ANDROID_LOG_ERROR, TAG, "sn_core_apply rejected an op buffer");
     }
     sync(true);
+    wake();
+  }
+
+  void wake() {
+    if (frameRequested || !sn_core_animating(core)) return;
+    frameRequested = true;
+    env()->CallVoidMethod(owner, requestFrame);
   }
 
   Node* find(uint32_t id) {
@@ -992,6 +1001,15 @@ struct Host {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "animations", function("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::null();
+      std::string text = args[0].asString(rt).utf8(rt);
+      SnStr value = sn_core_animations(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+      jsi::String out = jsi::String::createFromUtf8(rt, value.ptr, value.len);
+      sync(true);
+      wake();
+      return jsi::Value(rt, out);
+    }));
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
@@ -1038,9 +1056,11 @@ struct Host {
       jsi::Object options = args[0].asObject(rt);
       jsi::Value dark = options.getProperty(rt, "dark");
       jsi::Value fontScale = options.getProperty(rt, "fontScale");
+      jsi::Value reducedMotion = options.getProperty(rt, "reducedMotion");
       JNIEnv* e = env();
       e->CallVoidMethod(owner, prefer, static_cast<jint>(dark.isBool() ? dark.getBool() : -1),
-                        static_cast<jfloat>(fontScale.isNumber() ? fontScale.asNumber() : NAN));
+                        static_cast<jfloat>(fontScale.isNumber() ? fontScale.asNumber() : NAN),
+                        static_cast<jint>(reducedMotion.isBool() ? reducedMotion.getBool() : -1));
       check(rt, e);
       return jsi::Value::undefined();
     }));
@@ -1228,6 +1248,9 @@ struct Host {
     frameRequested = false;
     running.swap(frames);
     double timestamp = sinceOrigin(nanos);
+    uint32_t flags = sn_core_tick(core, timestamp);
+    if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    if (flags & TICK_CHANGED) sync(true);
     enter([&] {
       int32_t last = 0;
       for (;;) {
@@ -1239,6 +1262,7 @@ struct Host {
         attempt([&] { callback.call(*runtime, timestamp); });
       }
     });
+    wake();
   }
 
   template <typename... Args>
@@ -1417,7 +1441,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
   host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
   host->tap = env->GetMethodID(type, "tap", "(FF)V");
-  host->prefer = env->GetMethodID(type, "prefer", "(IF)V");
+  host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
   host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
