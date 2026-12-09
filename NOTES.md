@@ -142,6 +142,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - At the largest text size, an open dialog lays out wider than the screen on both platforms (48 to 464 of 411 on Android).
 - iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
 - Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
+- Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
 - On iOS, when the anchor moves through a native-driven transition or animation, an open popover doesn't follow it.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.

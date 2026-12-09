@@ -93,6 +93,7 @@ The [SvelteKit on native](sveltekit-on-native) guide covers the release model, w
 - at the largest text size, an open dialog lays out wider than the screen on both platforms
 - a native sheet with no snap points can open taller than its content, which leaves a blank band below it (give the drawer `snapPoints`, as the [dialogs and sheets](dialogs-and-sheets) guide shows)
 - on Android, a sheet's grabber and theme are fixed when it opens
+- native menus close after every selection, even when an item sets `closeOnSelect={false}` (checkbox and radio items still toggle)
 - native menus drop the icons inside menu items (see [menus](menus))
 
 ## Accessibility
