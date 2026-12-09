@@ -13,9 +13,11 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.PixelCopy
@@ -44,14 +46,17 @@ class SvelteNativeView @JvmOverloads constructor(
   origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
   url: String = baseURL,
+  private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  internal val images = Images(context, baseURL) { host }
-  internal val fonts = Fonts(context, Clients.http(context), images::resolve) { host }
+  private val appFiles = AppFiles(context.assets, baseURL, files)
+  private val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
+  internal val images = Images(context, baseURL, appFiles::uri) { host }
+  internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val overlays = Overlays(this)
-  internal val network = Network(Clients.http(context)) { host }
+  internal val network = Network(http) { host }
   private val storage = Storage.of(context, origin)
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
@@ -84,6 +89,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private var viewportHeight = -1
   private var canvasColor = Color.WHITE
   private var hidden = false
+  private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
   var url = url
     private set
@@ -137,9 +143,9 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  fun run(asset: String = "main.hbc") {
+  fun run() {
     prepare()
-    host.run(context.assets, asset)
+    host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
   }
 
   fun evaluate(source: String, url: String) {
@@ -314,6 +320,12 @@ class SvelteNativeView @JvmOverloads constructor(
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
     if (!overlays.isEmpty) overlays.rendered()
+    if (!drawn && views.size > 3) {
+      drawn = true
+      Choreographer.getInstance().postFrameCallback {
+        post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
+      }
+    }
   }
 
   private fun place(frame: IntArray, count: Int, strings: Array<String?>) {
@@ -742,6 +754,7 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   private companion object {
+    const val TAG = "SvelteNative"
     const val FLING_GRACE = 100L
     const val POOL_LIMIT = 256
     const val DARK_CANVAS = 0xFF121212.toInt()

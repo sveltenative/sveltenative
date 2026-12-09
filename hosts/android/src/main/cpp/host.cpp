@@ -66,6 +66,22 @@ class Random : public jsi::MutableBuffer {
   std::vector<uint8_t> bytes_;
 };
 
+class AssetBuffer : public jsi::Buffer {
+ public:
+  explicit AssetBuffer(AAsset* asset)
+      : asset_(asset), data_(static_cast<const uint8_t*>(AAsset_getBuffer(asset))), size_(AAsset_getLength(asset)) {}
+  ~AssetBuffer() override { AAsset_close(asset_); }
+  AssetBuffer(const AssetBuffer&) = delete;
+  AssetBuffer& operator=(const AssetBuffer&) = delete;
+  size_t size() const override { return size_; }
+  const uint8_t* data() const override { return data_; }
+
+ private:
+  AAsset* asset_;
+  const uint8_t* data_;
+  size_t size_;
+};
+
 class Bytes : public jsi::Buffer {
  public:
   explicit Bytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
@@ -1570,10 +1586,17 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, j
     __android_log_print(ANDROID_LOG_ERROR, TAG, "missing asset %s", url.c_str());
     return;
   }
-  auto* start = static_cast<const uint8_t*>(AAsset_getBuffer(asset));
-  std::vector<uint8_t> bytes(start, start + AAsset_getLength(asset));
-  AAsset_close(asset);
-  host->evaluate(std::make_shared<Bytes>(std::move(bytes)), url);
+  auto buffer = std::make_shared<AssetBuffer>(asset);
+  if (buffer->data() != nullptr && reinterpret_cast<uintptr_t>(buffer->data()) % alignof(uint64_t) == 0) {
+    host->evaluate(std::move(buffer), url);
+    return;
+  }
+  const uint8_t* start = buffer->data();
+  if (start == nullptr) {
+    __android_log_print(ANDROID_LOG_ERROR, TAG, "unreadable asset %s", url.c_str());
+    return;
+  }
+  host->evaluate(std::make_shared<Bytes>(std::vector<uint8_t>(start, start + buffer->size())), url);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeEvaluate(JNIEnv* env, jobject, jlong handle,

@@ -34,6 +34,7 @@ execFileSync(
   [
     ":devapp:assembleDebug",
     "--quiet",
+    "-PsnAbis=arm64-v8a",
     `-PsnSourceStamp=${sourceStamp("android") ?? ""}`,
   ],
   { cwd: project, stdio: "inherit" },
