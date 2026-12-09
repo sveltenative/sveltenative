@@ -55,7 +55,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The headless host is Node plus the core, through an N-API binding (`crates/node`), which lets tests compile and mount components in-process in milliseconds. A headless host on Hermes follows once the device hosts exist, to catch differences between engines.
 - Stylesheets ship as flattened CSS text in rung 1. The core parses them with `cssparser` and `selectors` after Lightning CSS compiles them at build time. The binary stylesheet format waits until parsing shows up in a startup measurement.
 - Rust build cost stays low by design: one debug build of the core with its dependencies takes 122 MB, the crate registry takes 58 MB, and a rebuild after editing the core takes about a second. The old repo's disk use came from 36 worktrees, each with its own build folder, which one trunk removes. Dependencies build optimized and without debug info, and our own crates keep line tables only. The Cranelift backend and Cargo's build-folder cleanup are nightly-only, so we stay on stable.
-- Because Taffy has no inline layout, the core wraps each run of inline-level content in an anonymous flex row that wraps and aligns items on their baselines. Its `justify-content` follows `text-align`. An inline element that holds only text becomes one measured text leaf.
+- The core implements Taffy's low-level layout traits on its own tree. Block, flex, and grid layout go to Taffy, and the core lays out each inline formatting context itself, with UAX #14 line breaking and UAX #9 bidi. It emits one fragment per text node per line, and hosts draw each fragment as a single unwrapped line.
 - Layout snaps every length to Chromium's LayoutUnit (1/64 px, truncated) before Taffy sees it, and keeps the fractional positions that result. Each platform rounds them to device pixels when it draws.
 - The Chromium oracle (`tools/oracle`) renders each fixture and the root component of each ladder app twice: once in the headless core, and once as plain DOM Svelte in headless Chromium through Playwright. It then compares every element's border box and a list of computed properties, within a tolerance of 1/64 px. Because it reuses Playwright's cached Chromium, the oracle downloads nothing and runs in `pnpm test` in about a second.
 - Both sides of the oracle measure text with Ahem. Instead of downloading one, the repo generates its own Ahem font with opentype.js. The headless measurer copies Chromium's rounding for that font: the glyph advance is the font size truncated to 1/100 px, a run's width is rounded up to 1/64 px, and the normal line height is the ascent and the descent, each rounded to whole pixels.
@@ -75,7 +75,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- Inline controls inside line boxes: a checkbox does not sit on the text baseline, an inline label fragment has the wrong height, and a collapsible space at the start of a wrapped line stays.
 - Because `outline` is not supported, no host draws a focus ring around a styled field.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
@@ -84,13 +83,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
 - A `calc()` that mixes a length and a percentage resolves to the length alone.
-- A text leaf's frame spans the full line width rather than its widest line.
-- Because inline elements with element children lay out as nested flex rows, a line cannot break inside them.
 - `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - Hit testing ignores `z-index` and `pointer-events`, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
-- The Android host draws right-to-left text and `text-align: justify` as left-aligned.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
 - `Response.body` is always `null`, because the JS `fetch` has no `ReadableStream`.

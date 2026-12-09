@@ -11,6 +11,9 @@
 <p class="narrow">
   A <span class="boxed">boxed run that wraps across lines</span> here.
 </p>
+<p class="narrow">
+  <label><input type="checkbox" /> Keep me signed in on this device</label>
+</p>
 <p>First line<br />second line<br /><br />after an empty line</p>
 <p class="narrow">
   An <span class="chip">inline block</span> and
