@@ -4,7 +4,7 @@ pub mod timing;
 pub mod transform;
 pub mod value;
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::motion::{self, Keyframes};
 use crate::style::{self, ComputedStyle, Display};

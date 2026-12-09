@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use crate::Core;
 use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
 use crate::paint;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::style::{
@@ -266,13 +266,13 @@ pub struct SnChanges {
 }
 
 fn fingerprint(node: &SnNode) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let floats = |hasher: &mut std::collections::hash_map::DefaultHasher, values: &[f32]| {
+    let mut hasher = rustc_hash::FxHasher::default();
+    let floats = |hasher: &mut rustc_hash::FxHasher, values: &[f32]| {
         for value in values {
             value.to_bits().hash(hasher);
         }
     };
-    let text = |hasher: &mut std::collections::hash_map::DefaultHasher, value: SnStr| {
+    let text = |hasher: &mut rustc_hash::FxHasher, value: SnStr| {
         if value.ptr.is_null() {
             hasher.write_u8(0);
         } else {
@@ -280,7 +280,7 @@ fn fingerprint(node: &SnNode) -> u64 {
             hasher.write_u8(0xff);
         }
     };
-    let color = |hasher: &mut std::collections::hash_map::DefaultHasher, value: SnColor| {
+    let color = |hasher: &mut rustc_hash::FxHasher, value: SnColor| {
         floats(hasher, &[value.r, value.g, value.b, value.a]);
     };
     (node.parent, node.index).hash(&mut hasher);
@@ -915,8 +915,8 @@ impl Frames {
         removed.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         if changes.layout || seen.is_empty() {
-            let mut next = HashMap::with_capacity(seen.len());
-            let mut indices: HashMap<u32, u32> = HashMap::new();
+            let mut next = HashMap::with_capacity_and_hasher(seen.len(), Default::default());
+            let mut indices: HashMap<u32, u32> = HashMap::default();
             for node in core.rendered() {
                 let Some(style) = core.style(node.style_of) else {
                     continue;
@@ -936,14 +936,14 @@ impl Frames {
             removed.extend(seen.keys().filter(|id| !next.contains_key(id)));
             *seen = next;
         } else {
-            let mut visited = HashSet::new();
+            let mut visited = HashSet::default();
             let tree = core.tree();
             for &id in &changes.removed {
                 if core.render_node(id).is_none() && seen.remove(&id).is_some() {
                     removed.push(id);
                 }
             }
-            let mut indices: HashMap<u32, u32> = HashMap::new();
+            let mut indices: HashMap<u32, u32> = HashMap::default();
             let mut parents = changes.reparented.clone();
             parents.sort_unstable();
             parents.dedup();
@@ -961,7 +961,7 @@ impl Frames {
                         matches!(tree.node(child).kind, crate::tree::Kind::Text(_))
                     }))
                 });
-            let mut sent = HashSet::new();
+            let mut sent = HashSet::default();
             let mut check = |node: &crate::layout::RenderNode, forced: bool| {
                 if !sent.insert(node.id) {
                     return;
@@ -1172,6 +1172,20 @@ pub unsafe extern "C" fn sn_core_query(core: *mut SnCore, scope: u32, selector: 
         len: core.ids.len(),
         valid,
     }
+}
+
+/// # Safety
+/// `core` must be live. Returns the computed background color of `id` whether or not it is
+/// rendered, transparent when `id` has no style.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_background_color(core: *mut SnCore, id: u32) -> SnColor {
+    let core = unsafe { &mut *core };
+    core.core
+        .computed(id)
+        .map_or(Rgba::TRANSPARENT, |style| {
+            style.background_color.resolve(style.color)
+        })
+        .into()
 }
 
 /// # Safety

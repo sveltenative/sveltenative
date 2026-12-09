@@ -1060,6 +1060,20 @@ struct Host {
       uint32_t id = sn_core_hit_test(core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
       return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
     }));
+    bridge.setProperty(rt, "stats", function("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      SnStats stats = sn_core_stats(core);
+      jsi::Object out(rt);
+      out.setProperty(rt, "restyled", static_cast<double>(stats.restyled));
+      out.setProperty(rt, "built", static_cast<double>(stats.built));
+      out.setProperty(rt, "laidOut", static_cast<double>(stats.laid_out));
+      out.setProperty(rt, "measured", static_cast<double>(stats.measured));
+      out.setProperty(rt, "reused", static_cast<double>(stats.reused));
+      out.setProperty(rt, "placed", static_cast<double>(stats.placed));
+      out.setProperty(rt, "full", static_cast<double>(stats.full));
+      out.setProperty(rt, "accessible", static_cast<double>(stats.accessible));
+      out.setProperty(rt, "sent", static_cast<double>(stats.sent));
+      return jsi::Value(rt, out);
+    }));
     bridge.setProperty(rt, "viewport", function("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
       out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
@@ -1835,6 +1849,10 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv*
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
+  return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,

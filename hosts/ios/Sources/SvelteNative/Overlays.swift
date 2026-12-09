@@ -162,6 +162,16 @@ private final class SurfaceController: UIViewController, UIAdaptivePresentationC
     overlay?.laidOut(view.bounds.width)
   }
 
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    overlay?.willAppear()
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    overlay?.willDisappear()
+  }
+
   @objc func dimTapped() {
     guard overlay?.request("outside") == true else { return }
     overlay?.dismiss()
@@ -253,6 +263,57 @@ private final class Presented: Overlay {
     super.update(next)
     guard let sheet = controller?.sheetPresentationController, phase == .presented else { return }
     sheet.animateChanges { applyDetents(sheet) }
+    shade(animated: true)
+  }
+
+  private var isShaded: Bool { name == "sheet" && props["modal"] as? Bool != false }
+
+  private var shadeColor: UIColor {
+    let color = node(props["overlay"]).flatMap { overlays.owner.computedBackground($0) } ?? .clear
+    guard !detents.isEmpty else { return color }
+    let selected = max(0, Int(number(props["selected"]) ?? 0))
+    return selected >= Int(number(props["fade"]) ?? 0) ? color : .clear
+  }
+
+  private func shade(animated: Bool) {
+    guard isShaded, let dim = controller?.dim, dim.superview != nil else { return }
+    let color = shadeColor
+    guard animated else {
+      dim.backgroundColor = color
+      return
+    }
+    UIView.animate(withDuration: 0.3) { dim.backgroundColor = color }
+  }
+
+  func willAppear() {
+    guard isShaded, let controller, let container = controller.presentationController?.containerView else { return }
+    let dim = controller.dim
+    dim.frame = container.bounds
+    dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    dim.backgroundColor = .clear
+    if dim.gestureRecognizers?.isEmpty ?? true {
+      dim.addGestureRecognizer(UITapGestureRecognizer(target: controller, action: #selector(SurfaceController.dimTapped)))
+    }
+    container.insertSubview(dim, at: 0)
+    let color = shadeColor
+    guard let coordinator = controller.transitionCoordinator else {
+      dim.backgroundColor = color
+      return
+    }
+    coordinator.animate { _ in dim.backgroundColor = color }
+  }
+
+  func willDisappear() {
+    guard isShaded, let controller, controller.dim.superview != nil else { return }
+    let dim = controller.dim
+    let color = dim.backgroundColor
+    guard let coordinator = controller.transitionCoordinator else {
+      dim.backgroundColor = .clear
+      return
+    }
+    coordinator.animate { _ in dim.backgroundColor = .clear } completion: { context in
+      if context.isCancelled { dim.backgroundColor = color }
+    }
   }
 
   override func rendered() {
@@ -298,18 +359,20 @@ private final class Presented: Overlay {
         }
       ]
     } else {
+      let bottom = overlays.owner.window?.safeAreaInsets.bottom ?? overlays.owner.safeAreaInsets.bottom
       sheet.detents = detents.enumerated().map { index, detent in
         let height = number(detent["height"]).map { CGFloat($0) }
         let fraction = number(detent["fraction"]).map { CGFloat($0) }
         return .custom(identifier: detentID(index)) { context in
-          min(height ?? (fraction ?? 1) * window, context.maximumDetentValue)
+          min(max(1, (height ?? (fraction ?? 1) * window) - bottom), context.maximumDetentValue)
         }
       }
     }
     let selected = Int(number(props["selected"]) ?? -1)
     sheet.selectedDetentIdentifier = selected >= 0 ? detentID(selected) : sheet.detents.first?.identifier
     sheet.prefersGrabberVisible = props["grabber"] as? Bool ?? false
-    sheet.largestUndimmedDetentIdentifier = props["modal"] as? Bool == false ? sheet.detents.last?.identifier : nil
+    sheet.largestUndimmedDetentIdentifier =
+      name == "sheet" || props["modal"] as? Bool == false ? sheet.detents.last?.identifier : nil
     sheet.prefersScrollingExpandsWhenScrolledToEdge = false
   }
 
@@ -408,6 +471,7 @@ private final class Presented: Overlay {
       let index = detents.indices.first(where: { detentID($0) == identifier })
     else { return }
     props["selected"] = index
+    shade(animated: true)
     _ = send("detent", ["index": index])
   }
 

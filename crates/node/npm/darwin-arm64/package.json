@@ -1,0 +1,20 @@
+{
+  "name": "@sveltenative/core-darwin-arm64",
+  "version": "0.0.0",
+  "license": "MIT",
+  "main": "sveltenative.node",
+  "files": [
+    "sveltenative.node"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "directory": "crates/node/npm/darwin-arm64"
+  }
+}

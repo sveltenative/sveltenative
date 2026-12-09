@@ -1,3 +1,4 @@
+import SvelteNative
 import UIKit
 
 @main
@@ -15,12 +16,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  private var session: DevSession?
+  private var session: HubSession?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
-    let server = UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:))
-    let dev = DevSession(server: server ?? URL(string: "http://localhost:5173")!)
+    let server =
+      UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:))
+      ?? URL(string: "http://localhost:5173")!
+    var origin = URLComponents()
+    origin.scheme = server.scheme
+    origin.host = server.host
+    origin.port = server.port
+    let name = origin.string ?? server.absoluteString
+    origin.path = "/"
+    let view = SvelteNativeView(origin: name, baseURL: origin.url, url: server)
+    let dev = HubSession(server: server, view: view) { session in
+      let (client, response) = try await session.data(from: server.appending(path: "__sveltenative/client.js"))
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+      return (client, "sveltenative-client.js")
+    }
     let controller = UIViewController()
     controller.view = dev.view
     let window = UIWindow(windowScene: scene)

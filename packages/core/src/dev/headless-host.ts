@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
+import { binding } from "#binding";
 import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
 import { imageSize } from "#image-size";
@@ -42,9 +42,10 @@ type NativeCore = {
   stats: () => CoreStats;
 };
 
-const native = createRequire(import.meta.url)(
-  "../../../../crates/node/sveltenative.node",
-) as { Core: new () => NativeCore; a11yRoles: () => Array<string> };
+const native = binding as {
+  Core: new () => NativeCore;
+  a11yRoles: () => Array<string>;
+};
 
 const FRAME = 1000 / 60;
 const EVENTS = 2;

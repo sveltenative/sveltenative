@@ -1,14 +1,14 @@
 import Foundation
 import OSLog
-import SvelteNative
 
-private let log = Logger(subsystem: "dev.sveltenative", category: "dev")
+private let log = Logger(subsystem: "dev.sveltenative", category: "hub")
 
 @MainActor
-final class DevSession: NSObject, URLSessionWebSocketDelegate {
-  let view: SvelteNativeView
+public final class HubSession: NSObject, URLSessionWebSocketDelegate {
+  public let view: SvelteNativeView
 
   private let server: URL
+  private let script: @MainActor (URLSession) async throws -> (Data, String)
   private var session: URLSession!
   private var socket: URLSessionWebSocketTask?
   private var isOpen = false
@@ -16,33 +16,30 @@ final class DevSession: NSObject, URLSessionWebSocketDelegate {
   private var generation = 0
   private var delay = Duration.milliseconds(250)
 
-  init(server: URL) {
+  public init(
+    server: URL, view: SvelteNativeView,
+    script: @escaping @MainActor (URLSession) async throws -> (Data, String)
+  ) {
     self.server = server
-    var origin = URLComponents()
-    origin.scheme = server.scheme
-    origin.host = server.host
-    origin.port = server.port
-    let name = origin.string ?? server.absoluteString
-    origin.path = "/"
-    view = SvelteNativeView(origin: name, baseURL: origin.url, url: server)
+    self.view = view
+    self.script = script
     super.init()
     session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     view.onSend = { [weak self] text in self?.send(text) }
     view.onReload = { [weak self] in self?.start() }
   }
 
-  func start() {
+  public func start() {
     generation += 1
     let current = generation
     Task {
       do {
-        let (client, response) = try await session.data(from: server.appending(path: "__sveltenative/client.js"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let (data, sourceURL) = try await script(session)
         guard current == generation else { return }
         delay = .milliseconds(250)
         connect()
         view.reset()
-        view.load(client, sourceURL: "sveltenative-client.js")
+        view.load(data, sourceURL: sourceURL)
       } catch {
         log.info("\(self.server, privacy: .public) is unreachable: \(error.localizedDescription, privacy: .public)")
         retry(current)
@@ -119,20 +116,20 @@ final class DevSession: NSObject, URLSessionWebSocketDelegate {
     for text in pending { send(text) }
   }
 
-  nonisolated func urlSession(
+  public nonisolated func urlSession(
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?
   ) {
     MainActor.assumeIsolated { opened(webSocketTask) }
   }
 
-  nonisolated func urlSession(
+  public nonisolated func urlSession(
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
   ) {
     MainActor.assumeIsolated { drop(webSocketTask) }
   }
 
-  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+  public nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     guard let webSocketTask = task as? URLSessionWebSocketTask else { return }
     MainActor.assumeIsolated { drop(webSocketTask) }
   }

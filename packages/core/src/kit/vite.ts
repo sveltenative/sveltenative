@@ -47,9 +47,10 @@ const VOID = new Set([
 ]);
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
-const DOM = fileURLToPath(new URL("../dom/index.ts", import.meta.url));
-const GLOBALS = fileURLToPath(new URL("../web/globals.ts", import.meta.url));
-const START = fileURLToPath(new URL("start.ts", import.meta.url));
+const EXT = path.extname(import.meta.filename);
+const DOM = fileURLToPath(new URL(`../dom/index${EXT}`, import.meta.url));
+const GLOBALS = fileURLToPath(new URL(`../web/globals${EXT}`, import.meta.url));
+const START = fileURLToPath(new URL(`start${EXT}`, import.meta.url));
 const GUARDS = new Set([
   "vite-plugin-sveltekit-guard",
   "vite-plugin-sveltekit-remote-guard",

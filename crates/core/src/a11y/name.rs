@@ -1,5 +1,5 @@
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
 
 use crate::Core;
 use crate::style::Display;
@@ -63,8 +63,8 @@ impl<'a> Names<'a> {
     pub fn index(&self) -> &Index {
         self.index.get_or_init(|| {
             let mut index = Index {
-                ids: HashMap::new(),
-                labels: HashMap::new(),
+                ids: HashMap::default(),
+                labels: HashMap::default(),
             };
             let mut stack = vec![crate::tree::HTML];
             while let Some(id) = stack.pop() {
@@ -184,7 +184,7 @@ impl<'a> Names<'a> {
 
     pub fn name(&self, id: NodeId, role: accesskit::Role) -> (String, NameSource) {
         let mut walk = Walk {
-            visited: HashSet::new(),
+            visited: HashSet::default(),
             budget: BUDGET,
         };
         let mode = Mode {
@@ -199,7 +199,7 @@ impl<'a> Names<'a> {
 
     pub fn content_text(&self, id: NodeId) -> String {
         let mut walk = Walk {
-            visited: HashSet::from([id]),
+            visited: HashSet::from_iter([id]),
             budget: BUDGET,
         };
         let mode = Mode {
@@ -212,7 +212,7 @@ impl<'a> Names<'a> {
 
     pub fn reference_text(&self, ids: &[NodeId]) -> String {
         let mut walk = Walk {
-            visited: HashSet::new(),
+            visited: HashSet::default(),
             budget: BUDGET,
         };
         let mut parts = Vec::new();

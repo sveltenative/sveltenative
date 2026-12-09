@@ -16,6 +16,9 @@ import { expect, it } from "vitest";
 import { bundleApp, compile, hermesc } from "@sveltenative/cli/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
+const counter = fileURLToPath(
+  new URL("../../../apps/counter", import.meta.url),
+);
 
 async function until(isReady: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -68,6 +71,18 @@ it("compiles the feed to bytecode and runs its release bundle from the bundled f
     host.close();
     server.close();
   }
+}, 60_000);
+
+async function hasHello(hasDriver: boolean): Promise<boolean> {
+  const app = await bundleApp(counter, hasDriver);
+  return /channel:\s*["'`]hello["'`]/.test(
+    readFileSync(path.join(app.bundle, "main.js"), "utf8"),
+  );
+}
+
+it("includes the driver in a release bundle only when asked", async () => {
+  expect(await hasHello(true)).toBe(true);
+  expect(await hasHello(false)).toBe(false);
 }, 60_000);
 
 it("compiles a fresh binding for each loop iteration", () => {

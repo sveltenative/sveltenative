@@ -108,6 +108,8 @@ it("maps drawer snap points to detents and follows the selected detent", () => {
   expect(sheet?.props.detents).toEqual([{ fraction: 0.5 }, { fraction: 1 }]);
   expect(sheet?.props.selected).toBe(0);
   expect(sheet?.props.grabber).toBe(true);
+  expect(sheet?.props.overlay).toBe(byClass(target, "drawer-overlay").nodeId);
+  expect(sheet?.props.fade).toBe(1);
   target.core.setSurface(byClass(target, "drawer").nodeId, 390, [0, 0, 34, 0]);
   expect(
     target.natives.call(

@@ -16,6 +16,7 @@
   let dialog = $state(false);
   let alert = $state(false);
   let drawer = $state(false);
+  let snap = $state<number | string | null>("148px");
   let bold = $state(false);
   let size = $state("medium");
   let last = $state("Nothing yet");
@@ -185,6 +186,21 @@
             {/snippet}
           </Drawer.Close>
         </Drawer.Footer>
+      </Drawer.Content>
+    </Drawer.Root>
+    <Drawer.Root snapPoints={["148px", "355px", 1]} bind:activeSnapPoint={snap}>
+      <Drawer.Trigger>
+        {#snippet child({ props })}
+          <Button variant="outline" class="snap-trigger self-start" {...props}
+            >Snap points</Button
+          >
+        {/snippet}
+      </Drawer.Trigger>
+      <Drawer.Content class="h-full">
+        <Drawer.Header>
+          <Drawer.Title>Snap points</Drawer.Title>
+          <Drawer.Description>At: {snap}</Drawer.Description>
+        </Drawer.Header>
       </Drawer.Content>
     </Drawer.Root>
     <Drawer.Root modal={false}>

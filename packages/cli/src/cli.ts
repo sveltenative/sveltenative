@@ -14,9 +14,12 @@ import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
 import { createServer } from "vite";
-import type { NativePlatform } from "./stamp.ts";
-import { build } from "./build.ts";
+import type { NativePlatform } from "./hosts.ts";
+import { buildAndroidDevApp } from "./android.ts";
+import { build, devShell } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
+import { host } from "./hosts.ts";
+import { buildIosDevApp } from "./ios.ts";
 import { rebuildCommand, sourceStamp } from "./stamp.ts";
 import { verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
@@ -143,15 +146,24 @@ async function output(command: string, args: Array<string>): Promise<string> {
   }
 }
 
-function checkStamp(
+async function ensureDevApp(
   platform: NativePlatform,
   device: string,
   installed: string,
-): void {
+  install: (app: string) => Promise<unknown>,
+): Promise<void> {
   const expected = sourceStamp(platform);
-  if (expected == null || installed === expected) return;
-  throw new Error(
-    `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core or host sources"}; rebuild it with \`${rebuildCommand(platform, device)}\``,
+  if (installed === expected) return;
+  if (host(platform).checkout != null)
+    throw new Error(
+      `the dev app on ${device} ${installed === "" ? "is missing or predates source stamps" : "was built from older core or host sources"}; rebuild it with \`${rebuildCommand(platform, device)}\``,
+    );
+  print(`Building the dev app for ${device}`);
+  const shell = devShell(process.cwd(), expected);
+  await install(
+    platform === "ios"
+      ? await buildIosDevApp(shell)
+      : buildAndroidDevApp(shell),
   );
 }
 
@@ -192,7 +204,12 @@ async function launchIos(url: string, device?: string): Promise<void> {
     udid,
     "SIMULATOR_DEVICE_NAME",
   ]);
-  checkStamp("ios", name === "" ? udid : name, await iosStamp(udid));
+  await ensureDevApp(
+    "ios",
+    name === "" ? udid : name,
+    await iosStamp(udid),
+    async (app) => run("xcrun", ["simctl", "install", udid, app]),
+  );
   await run("xcrun", [
     "simctl",
     "launch",
@@ -209,10 +226,11 @@ async function launchAndroid(url: string, device?: string): Promise<void> {
   const serial = await emulator(device);
   const avds = await output("adb", ["-s", serial, "emu", "avd", "name"]);
   const [avd] = avds.split(/\r?\n/, 1);
-  checkStamp(
+  await ensureDevApp(
     "android",
     avd == null || avd === "" ? serial : avd,
     await androidStamp(serial),
+    async (app) => run("adb", ["-s", serial, "install", "-r", app]),
   );
   await run("adb", ["-s", serial, "reverse", `tcp:${port}`, `tcp:${port}`]);
   await run("adb", [
@@ -335,6 +353,7 @@ async function main(): Promise<number> {
       const outputs = await build(rest[0], {
         simulator: values.simulator,
         team: values.team,
+        driver: values.driver,
       });
       for (const output of outputs) print(output);
       return 0;

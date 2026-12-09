@@ -12,8 +12,10 @@
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings && pnpm --filter kit run check",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
+    "pack": "node scripts/heavy.ts node scripts/pack.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
+    "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
     "test": "node scripts/heavy.ts sh -c \"pnpm run build:node && vitest run\"",
     "lint": "eslint .",
@@ -35,6 +37,7 @@
   },
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
+    "@sveltejs/package": "3.0.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@sveltenative/cli": "workspace:*",
     "@sveltenative/ui": "workspace:*",

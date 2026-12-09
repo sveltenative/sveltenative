@@ -1,0 +1,177 @@
+import "#web/globals";
+import { host } from "#host";
+import type { Log, Message, Platform } from "./protocol.ts";
+import type { Clock, DevState } from "./state.ts";
+import { setDevState } from "./state.ts";
+
+type Timer = { due: number; callback: () => void; handle?: unknown };
+
+const native = host();
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+const realNow = performance.now.bind(performance);
+
+export function send(message: Message): void {
+  native.send?.(JSON.stringify(message));
+}
+
+function format(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value instanceof Error) return value.stack ?? value.message;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+const logs: Array<Log> = [];
+
+export function record(level: string, values: Array<unknown>): void {
+  const log = {
+    level,
+    text: values.map((value) => format(value)).join(" "),
+    time: Date.now(),
+  };
+  logs.push(log);
+  if (logs.length > 500) logs.shift();
+  send({ channel: "log", log });
+}
+
+for (const level of ["log", "info", "warn", "error", "debug"]) {
+  const original = Reflect.get(console, level) as
+    | ((...values: Array<unknown>) => void)
+    | undefined;
+  Reflect.set(console, level, (...values: Array<unknown>) => {
+    original?.(...values);
+    record(level, values);
+  });
+}
+
+class VirtualClock implements Clock {
+  private pausedAt = 0;
+  private nextId = 0;
+  private readonly timers = new Map<number, Timer>();
+  isPaused = false;
+  offset = 0;
+
+  private arm(id: number): void {
+    const timer = this.timers.get(id);
+    if (timer == null) return;
+    timer.handle = realSetTimeout(
+      () => {
+        this.timers.delete(id);
+        timer.callback();
+      },
+      Math.max(0, timer.due - this.now()),
+    );
+  }
+
+  now(): number {
+    return this.isPaused ? this.pausedAt : realNow() + this.offset;
+  }
+
+  schedule(callback: () => void, delay: number): number {
+    const id = ++this.nextId;
+    this.timers.set(id, { due: this.now() + Math.max(0, delay), callback });
+    if (!this.isPaused) this.arm(id);
+    return id;
+  }
+
+  cancel(id: number): void {
+    const timer = this.timers.get(id);
+    if (timer == null) return;
+    realClearTimeout(timer.handle as number);
+    this.timers.delete(id);
+  }
+
+  pause(): void {
+    if (this.isPaused) return;
+    this.pausedAt = this.now();
+    this.isPaused = true;
+    for (const timer of this.timers.values())
+      realClearTimeout(timer.handle as number);
+  }
+
+  resume(): void {
+    if (!this.isPaused) return;
+    this.offset = this.pausedAt - realNow();
+    this.isPaused = false;
+    for (const id of this.timers.keys()) this.arm(id);
+  }
+
+  advance(milliseconds: number): void {
+    this.pause();
+    const target = this.pausedAt + milliseconds;
+    for (;;) {
+      let next: [number, Timer] | null = null;
+      for (const entry of this.timers) {
+        if (
+          entry[1].due <= target &&
+          (next == null || entry[1].due < next[1].due)
+        )
+          next = entry;
+      }
+      if (next == null) break;
+      this.pausedAt = next[1].due;
+      this.timers.delete(next[0]);
+      next[1].callback();
+    }
+    this.pausedAt = target;
+  }
+}
+
+const clock = new VirtualClock();
+const intervals = new Map<number, number>();
+export const state: DevState = { logs, clock };
+setDevState(state);
+performance.now = () => clock.now();
+Object.assign(globalThis, {
+  setTimeout: (callback: () => void, delay = 0) =>
+    clock.schedule(callback, delay),
+  clearTimeout: (id: number) => {
+    clock.cancel(id);
+  },
+  setInterval: (callback: () => void, delay = 0) => {
+    const id = clock.schedule(function tick() {
+      intervals.set(id, clock.schedule(tick, delay));
+      callback();
+    }, delay);
+    intervals.set(id, id);
+    return id;
+  },
+  clearInterval: (id: number) => {
+    clock.cancel(intervals.get(id) ?? id);
+    intervals.delete(id);
+  },
+});
+
+async function run(
+  message: Extract<Message, { channel: "drive" }>,
+): Promise<void> {
+  try {
+    if (state.drive == null) throw new Error("the app has not started");
+    const value = await state.drive(message.op, message.args);
+    send({ channel: "result", id: message.id, value });
+  } catch (error) {
+    send({
+      channel: "result",
+      id: message.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+export function listen(receive: (message: Message) => void): void {
+  native.receive = (text) => {
+    const message = JSON.parse(text) as Message;
+    if (message.channel === "drive") void run(message);
+    else receive(message);
+  };
+  const platform = (native.platform ?? "headless") as Platform;
+  send({
+    channel: "hello",
+    role: "device",
+    device: { platform, name: native.name ?? platform },
+  });
+}

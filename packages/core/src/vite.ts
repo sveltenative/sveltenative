@@ -29,7 +29,15 @@ import {
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 
 type Environment = "client" | "native";
-export type AppOptions = { name?: string; id?: string; origin?: string };
+export type AppOptions = {
+  name?: string;
+  id?: string;
+  origin?: string;
+  icon?: string;
+  splash?: { image?: string; background?: string };
+};
+export type NativeApi = { app: AppOptions };
+export const RELEASE_DRIVER = Symbol.for("sveltenative.driver");
 export type KitNative = {
   define: Record<string, string>;
   plugins: Array<Plugin>;
@@ -42,15 +50,17 @@ type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
 const TARGET = "es2017";
-const RENDERER = fileURLToPath(new URL("renderer.ts", import.meta.url));
-const DRIVER = fileURLToPath(new URL("dev/driver.ts", import.meta.url));
-const DEV_CLIENT = fileURLToPath(new URL("dev/client.ts", import.meta.url));
-const GLOBALS = fileURLToPath(new URL("web/globals.ts", import.meta.url));
-const DOM = fileURLToPath(new URL("dom/index.ts", import.meta.url));
+const EXT = path.extname(import.meta.filename);
+const RENDERER = fileURLToPath(new URL(`renderer${EXT}`, import.meta.url));
+const DRIVER = fileURLToPath(new URL(`dev/driver${EXT}`, import.meta.url));
+const DEV_CLIENT = fileURLToPath(new URL(`dev/client${EXT}`, import.meta.url));
+const REMOTE = fileURLToPath(new URL(`dev/remote${EXT}`, import.meta.url));
+const GLOBALS = fileURLToPath(new URL(`web/globals${EXT}`, import.meta.url));
+const DOM = fileURLToPath(new URL(`dom/index${EXT}`, import.meta.url));
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SVELTE_SHIM = fileURLToPath(new URL("kit/svelte.ts", import.meta.url));
+const SVELTE_SHIM = fileURLToPath(new URL(`kit/svelte${EXT}`, import.meta.url));
 const VITE_CLIENT = fileURLToPath(
-  new URL("kit/vite-client.ts", import.meta.url),
+  new URL(`kit/vite-client${EXT}`, import.meta.url),
 );
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
@@ -308,37 +318,55 @@ function lowerSyntax(): Plugin {
   };
 }
 
+function transformSvelte(
+  context: { warn: (message: string, position?: number) => void },
+  code: string,
+  file: string,
+): Pick<
+  NonNullable<ReturnType<typeof rewriteBindings>>,
+  "code" | "map"
+> | null {
+  const isDependency = file.includes("/node_modules/");
+  const warnings = isDependency ? [] : unsupportedCss(code, file);
+  for (const { declaration, start } of warnings)
+    context.warn(
+      UNSUPPORTED_CSS.replaceAll("{declaration}", () => declaration),
+      start,
+    );
+  const rewritten = rewriteBindings(code, file);
+  if (rewritten == null) return null;
+  if (!isDependency)
+    for (const feature of rewritten.dropped)
+      context.warn(NO_NATIVE_EFFECT.replaceAll("{feature}", () => feature));
+  return { code: rewritten.code, map: rewritten.map };
+}
+
+function imports(modules: Array<string>): string {
+  return modules
+    .map((module) => `import ${JSON.stringify(module)};\n`)
+    .join("");
+}
+
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
   let isBuild = false;
+  let hasDriver = false;
   return {
     name: "sveltenative:native-source",
     enforce: "pre",
     configResolved(config) {
       entryFile = path.join(config.root, entry);
       isBuild = config.command === "build";
+      hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
     },
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
-      if (file.endsWith(".svelte")) {
-        const warnings = file.includes("/node_modules/")
-          ? []
-          : unsupportedCss(code, file);
-        for (const { declaration, start } of warnings)
-          this.warn(
-            UNSUPPORTED_CSS.replaceAll("{declaration}", () => declaration),
-            start,
-          );
-        const rewritten = rewriteBindings(code, file);
-        if (rewritten == null) return null;
-        if (!file.includes("/node_modules/"))
-          for (const feature of rewritten.dropped)
-            this.warn(NO_NATIVE_EFFECT.replaceAll("{feature}", () => feature));
-        return { code: rewritten.code, map: rewritten.map };
-      }
+      if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
+      if (hasDriver && id === `\0${entry}`)
+        return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
         return {
-          code: `${isBuild ? `import ${JSON.stringify(GLOBALS)};\n` : ""}import ${JSON.stringify(INTL_MODULE)};\nimport ${JSON.stringify(DOM)};\n${code}`,
+          code: `${imports([...(isBuild ? [GLOBALS] : []), ...(hasDriver ? [REMOTE] : []), INTL_MODULE, DOM])}${code}`,
           map: null,
         };
       return null;
@@ -354,11 +382,15 @@ function nativeModules(): Plugin {
       if (
         id === "svelte" &&
         importer != null &&
-        importer !== SVELTE_SHIM &&
+        importer.split("?", 1)[0] !== SVELTE_SHIM &&
         !importer.includes("/node_modules/svelte/")
       )
-        return SVELTE_SHIM;
-      if (id === "@sveltenative/core/renderer") return RENDERER;
+        return this.resolve(SVELTE_SHIM, importer, {
+          ...options,
+          skipSelf: true,
+        });
+      if (id === "@sveltenative/core/renderer")
+        return this.resolve(RENDERER, importer, { ...options, skipSelf: true });
       if (
         (id === "svelte" || id.startsWith("svelte/")) &&
         importer?.startsWith(PACKAGE_ROOT) === true
@@ -557,7 +589,7 @@ async function nativeOptimizeDeps(
   };
 }
 
-function native(entry: string, kit: KitNative | null, app: AppOptions): Plugin {
+function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
     () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
@@ -568,7 +600,7 @@ function native(entry: string, kit: KitNative | null, app: AppOptions): Plugin {
   );
   return {
     name: "sveltenative:native",
-    api: { app },
+    api,
     async config(userConfig, env) {
       if (env.mode === "test") {
         const conditions = NATIVE_CONDITIONS.filter(
@@ -681,6 +713,7 @@ export function nativePlugins({
   app?: AppOptions;
 }): Array<Plugin> {
   let isServe = false;
+  const api: NativeApi = { app };
   const nativeSvelte = svelte({
     ...svelteOptions,
     compilerOptions: {
@@ -712,7 +745,7 @@ export function nativePlugins({
       NATIVE,
     ),
     ...(kit?.plugins ?? []),
-    native(entry, kit, app),
+    native(entry, kit, api),
   ];
 }
 

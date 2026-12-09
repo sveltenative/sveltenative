@@ -14,5 +14,3 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "sveltenative"
-
-include(":devapp")

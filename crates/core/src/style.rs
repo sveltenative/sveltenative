@@ -1,5 +1,5 @@
+use rustc_hash::FxHashMap as HashMap;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use cssparser::ToCss;
@@ -521,7 +521,7 @@ impl ComputedStyle {
             generated: Rc::new(Generated::default()),
             collapse: false,
             pointer_events: true,
-            vars: Rc::new(HashMap::new()),
+            vars: Rc::new(HashMap::default()),
         }
     }
 
@@ -2729,7 +2729,7 @@ impl Styler {
             dependencies: Dependencies::default(),
             entries: Vec::new(),
             layers: Layers::default(),
-            registered: HashMap::new(),
+            registered: HashMap::default(),
             active: Vec::new(),
             content_rules: Default::default(),
             font_generation: 0,
