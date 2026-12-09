@@ -17,6 +17,13 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: Tier 2 overlays
+
+- An element with `data-sn-surface` (`fit` or `fill`) is a separate layout root. It leaves the main flow and lays out at the width the host sets with `sn_core_set_surface`, with its own safe-area insets and a height that matches its content. Hit testing stays inside each surface. Because the native container draws the chrome, a UA rule drops position, inset, margin, max sizes, transforms, borders, radius, and shadow from a surface root. The host fills the container with the root's background color. Prior art checked: RN Modal and react-native-screens (a separate native root per modal) and Flutter's `Overlay`.
+- The Tier 3 seam is one call each way. JS calls `host.native(handle, name, method, json)`, and the host answers with `nativeEvent(handle, type, detail)`, whose string result lets JS answer synchronously. Hosts register factories by name (`sheet`, `dialog`, `alert`, `popover`, and `menu`). Dismiss requests and menu building run synchronously; `dismissed`, `select`, and `detent` reach the component as DOM events. Prior art checked: Expo Modules views and events, plus the synchronous JSI calls of React Native's new architecture.
+- `@sveltenative/ui` mirrors Bits UI part for part, so moving from `bits-ui` is an import change and shadcn-svelte wrappers keep working. The Vite plugin's `ui` option resolves `bits-ui` and `vaul-svelte` to it in the native environment only, when the app has `@sveltenative/ui` installed. Parts without a native version re-export Bits UI. It is on by default, because it changes nothing in the web build and nothing for apps without the package. Prior art checked: Zeego and the Bits UI source.
+- Sheets use UISheetPresentationController with custom detents from vaul snap points (a fit detent from the content height when there are none) and BottomSheetDialog. Dialogs use a sheet with a fit detent on iOS and a Material card on Android. Alerts use a centered card. Popovers, tooltips, and link previews use UIPopoverPresentationController with the `.none` adaptive style and PopupWindow. Menus whose items are plain data are fully native (UIMenu and PopupMenu). Context menus open from UIContextMenuInteraction and a long press. Prior art checked: Expo UI, @gorhom/bottom-sheet, react-native-ios-context-menu, NativeScript modals, and Flutter's `showModalBottomSheet`.
+
 ### 2026-12-09: implementation calls for rung 3
 
 - `sn_core_changes` replaces the full render. It returns the render nodes added or changed since the last call, in tree order with each node's index among its siblings, plus the IDs of removed nodes. The core compares every node's fingerprint only after layout has run. Otherwise it reports the restyled nodes and the nodes whose attributes changed. Because each host keeps its own model of the render tree, a flush costs the host time in proportion to what changed.
@@ -75,6 +82,17 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
+- The Android driver screenshot captures only the host view, which leaves presented overlays out of it.
+- On Android, a non-modal sheet still blocks touches outside it.
+- Android menus don't show item shortcuts.
+- On Android, a dialog card taller than the screen is clipped.
+- On Android, a sheet's grabber and theme are fixed when the sheet is created.
+- An open popover doesn't follow its anchor when the anchor moves.
+- On Android, the sheet loses its accessibility dismiss action.
+- On iOS, context menus inside a surface are not supported.
+- On iOS, dashed borders draw solid.
+- Select and Combobox have no native versions yet.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
