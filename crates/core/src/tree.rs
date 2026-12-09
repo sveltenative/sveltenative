@@ -26,12 +26,54 @@ pub struct Element {
     pub style_attr: String,
     pub state: State,
     pub natural: Option<(f32, f32)>,
+    pub svg: bool,
 }
+
+const SVG_MIXED_CASE: [&str; 32] = [
+    "animateMotion",
+    "animateTransform",
+    "clipPath",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feImage",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+    "foreignObject",
+    "linearGradient",
+    "radialGradient",
+    "textPath",
+];
 
 impl Element {
     pub fn new(tag: &str) -> Self {
+        let tag = if SVG_MIXED_CASE.contains(&tag) {
+            tag.to_owned()
+        } else {
+            tag.to_ascii_lowercase()
+        };
         Self {
-            tag: tag.to_ascii_lowercase(),
+            svg: tag == "svg",
+            tag,
             id: None,
             classes: Vec::new(),
             attrs: Vec::new(),
@@ -221,6 +263,42 @@ impl Tree {
             Some(anchor) => self.node_mut(anchor).prev = Some(child),
             None => self.node_mut(parent).last_child = Some(child),
         }
+        let inside = self
+            .element(parent)
+            .is_some_and(|element| element.svg && element.tag != "foreignObject");
+        self.adopt(child, inside);
+    }
+
+    fn adopt(&mut self, id: NodeId, inside: bool) {
+        let Some(element) = self.element_mut(id) else {
+            return;
+        };
+        let svg = inside || element.tag == "svg";
+        if element.svg == svg {
+            return;
+        }
+        element.svg = svg;
+        let inner = svg && element.tag != "foreignObject";
+        let children: Vec<NodeId> = self.children(id).collect();
+        for child in children {
+            self.adopt(child, inner);
+        }
+    }
+
+    pub fn svg_root(&self, id: NodeId) -> Option<NodeId> {
+        let mut root = None;
+        let mut current = Some(id);
+        while let Some(node) = current {
+            if !self.element(node).is_some_and(|element| element.svg) {
+                break;
+            }
+            root = Some(node);
+            current = self.node(node).parent;
+        }
+        root.filter(|&root| {
+            self.element(root)
+                .is_some_and(|element| element.tag == "svg")
+        })
     }
 
     pub fn children(&self, id: NodeId) -> Children<'_> {

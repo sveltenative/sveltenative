@@ -10,7 +10,7 @@ import android.os.Looper
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(3)
+  private val measured = FloatArray(5)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url)
 
@@ -24,6 +24,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun receive(text: String) = nativeReceive(handle, text)
 
   fun sync() { if (handle != 0L) nativeSync(handle) }
+
+  fun svg(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeSvg(handle, id)
 
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
@@ -75,11 +77,10 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     weight: Int,
     italic: Boolean,
     letterSpacing: Float,
-    lineHeight: Float,
-    wraps: Boolean,
-    maxWidth: Float,
+    numeric: Int,
+    features: String,
     out: FloatArray,
-  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, lineHeight, wraps, maxWidth, out)
+  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
 
   fun render(
     frame: IntArray,
@@ -174,6 +175,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
+  private external fun nativeSvg(handle: Long, id: Int): FloatArray
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String): Boolean

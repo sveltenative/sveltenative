@@ -362,6 +362,7 @@ final class Renderer {
     view.update(node, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value, owner: owner)
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
+    view.showSvg(node, scale: scale) { owner.svg(node.id) }
     if node.parent == noNode { root.update(content: node.contentSize, axes: node.scroll) }
   }
 

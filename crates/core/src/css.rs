@@ -5,6 +5,9 @@ use cssparser::{
 };
 use selectors::parser::{ParseRelative, Selector, SelectorList};
 
+use crate::container::{self, ContainerQuery};
+use crate::font::{self, FontFace};
+use crate::motion::{self, Keyframes};
 use crate::select::{Impl, SelectorParser};
 
 #[derive(Debug, Clone)]
@@ -20,10 +23,12 @@ pub struct Rule {
     pub declarations: Vec<Declaration>,
     pub layer: Option<Vec<String>>,
     pub media: Vec<String>,
+    pub containers: Vec<Vec<ContainerQuery>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Registration {
+    pub syntax: String,
     pub inherits: bool,
     pub initial: Option<String>,
 }
@@ -33,6 +38,8 @@ pub struct Sheet {
     pub rules: Vec<Rule>,
     pub layers: Vec<Vec<String>>,
     pub properties: Vec<(String, Registration)>,
+    pub font_faces: Vec<FontFace>,
+    pub keyframes: Vec<Keyframes>,
 }
 
 pub type Supports<'a> = &'a dyn Fn(&str, &str) -> bool;
@@ -112,9 +119,12 @@ pub fn parse_style_attribute(css: &str) -> Vec<Declaration> {
 
 enum Prelude {
     Media(String),
+    Container(Vec<ContainerQuery>),
     Supports(bool),
     Layer(Vec<Vec<String>>),
     Property(String),
+    FontFace,
+    Keyframes(String),
     Skip,
 }
 
@@ -123,6 +133,7 @@ struct SheetParser<'s> {
     supports: Supports<'s>,
     layer: Vec<String>,
     media: Vec<String>,
+    containers: Vec<Vec<ContainerQuery>>,
     anonymous: u32,
 }
 
@@ -227,6 +238,13 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 while input.next().is_ok() {}
                 Prelude::Media(input.slice_from(start).trim().to_owned())
             }
+            "container" => match input.try_parse(container::parse) {
+                Ok(queries) => Prelude::Container(queries),
+                Err(_) => {
+                    while input.next().is_ok() {}
+                    Prelude::Skip
+                }
+            },
             "supports" => {
                 Prelude::Supports(supports_condition(input, self.supports) && input.is_exhausted())
             }
@@ -239,6 +257,16 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 Prelude::Layer(names)
             }
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
+            "font-face" => Prelude::FontFace,
+            "keyframes" | "-webkit-keyframes" => {
+                let token = input.next()?.clone();
+                match token {
+                    Token::Ident(name) | Token::QuotedString(name) => {
+                        Prelude::Keyframes(name.to_string())
+                    }
+                    _ => return Err(ParseError::custom(())),
+                }
+            }
             _ => {
                 while input.next().is_ok() {}
                 Prelude::Skip
@@ -269,6 +297,11 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 self.nested(input);
                 self.media.pop();
             }
+            Prelude::Container(queries) => {
+                self.containers.push(queries);
+                self.nested(input);
+                self.containers.pop();
+            }
             Prelude::Supports(true) => self.nested(input),
             Prelude::Layer(names) => {
                 let saved = self.layer.clone();
@@ -286,17 +319,34 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             Prelude::Property(name) => {
                 let mut registration = Registration {
+                    syntax: "*".to_owned(),
                     inherits: true,
                     initial: None,
                 };
                 for declaration in parse_declarations(input) {
                     match declaration.name.as_str() {
+                        "syntax" => {
+                            registration.syntax = declaration
+                                .value
+                                .trim()
+                                .trim_matches(|c| c == '"' || c == '\'')
+                                .to_owned();
+                        }
                         "inherits" => registration.inherits = declaration.value.trim() == "true",
                         "initial-value" => registration.initial = Some(declaration.value),
                         _ => {}
                     }
                 }
                 self.sheet.properties.push((name, registration));
+            }
+            Prelude::FontFace => {
+                if let Some(face) = font::parse(&parse_declarations(input)) {
+                    self.sheet.font_faces.push(face);
+                }
+            }
+            Prelude::Keyframes(name) => {
+                let keyframes = motion::parse_keyframes(name, input);
+                self.sheet.keyframes.push(keyframes);
             }
             Prelude::Supports(false) | Prelude::Skip => {}
         }
@@ -328,6 +378,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
                 declarations,
                 layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
                 media: self.media.clone(),
+                containers: self.containers.clone(),
             });
         }
         Ok(())
@@ -342,6 +393,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         supports,
         layer: Vec::new(),
         media: Vec::new(),
+        containers: Vec::new(),
         anonymous: 0,
     };
     sheet_parser.nested(&mut parser);

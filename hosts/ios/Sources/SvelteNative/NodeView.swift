@@ -3,11 +3,11 @@ import SvelteNativeCore
 import UIKit
 
 enum ViewKind {
-  case box, text, toggle, image, scroller, field, area
+  case box, text, toggle, image, vector, scroller, field, area
 
   var isReusable: Bool {
     switch self {
-    case .box, .text, .toggle, .image: true
+    case .box, .text, .toggle, .image, .vector: true
     case .scroller, .field, .area: false
     }
   }
@@ -29,6 +29,9 @@ struct Node {
   var radii: Array<CGFloat>
   var padding: Array<CGFloat>
   var text: String
+  var baseline: CGFloat
+  var rtl: Bool
+  var wordSpacing: CGFloat
   var color: SnColor
   var textStyle: TextStyle
   var textAlign: UInt8
@@ -45,6 +48,7 @@ struct Node {
   var contentSize: CGSize
   var image: String
   var imageRect: CGRect
+  var svg: UInt64
 
   init(_ node: SnNode) {
     id = node.id
@@ -66,6 +70,9 @@ struct Node {
     let padding = node.padding
     self.padding = [padding.0, padding.1, padding.2, padding.3].map { CGFloat($0) }
     text = String(node.text)
+    baseline = CGFloat(node.baseline)
+    rtl = node.rtl
+    wordSpacing = CGFloat(node.word_spacing)
     color = node.color
     textStyle = TextStyle(node.font)
     textAlign = node.text_align
@@ -83,6 +90,7 @@ struct Node {
     image = String(node.image)
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
+    svg = node.svg
   }
 
   var isTextControl: Bool { control == 1 || control == 2 }
@@ -93,6 +101,7 @@ struct Node {
     if scroll != 0, id != 0 { return .scroller }
     if control == 3 || control == 4 { return .toggle }
     if !image.isEmpty { return .image }
+    if svg != 0 { return .vector }
     return text.isEmpty ? .box : .text
   }
 
@@ -176,6 +185,7 @@ final class NodeView: UIView {
   private(set) var inset = UIEdgeInsets.zero
   var kind = ViewKind.box
   var imageKey: String?
+  var vector: SvgLayer?
 
   var contentView: UIView { scroller?.content ?? self }
 
@@ -277,19 +287,16 @@ final class NodeView: UIView {
       textLayer?.removeFromSuperlayer()
       textLayer = nil
     } else {
-      var content = childFrame(CGRect(origin: .zero, size: size).inset(by: node.contentInset))
-      let exact = node.frame.width - node.contentInset.left - node.contentInset.right
-      let layout = engine.layout(node.text, style: node.textStyle, maxWidth: max(content.width, exact))
-      if node.tag == "button" {
-        content.origin.y += (content.height - layout.height) / 2
-      }
       let text = textLayer ?? TextLayer()
       text.contentsScale = scale
+      text.drawsAsynchronously = true
       if text.superlayer !== contentView.layer { contentView.layer.addSublayer(text) }
       textLayer = text
       text.show(
-        layout, color: node.color.cgColor, decoration: node.decoration, align: node.textAlign, in: content,
-        overhang: node.textStyle.size)
+        engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
+        font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
+        baseline: node.baseline, in: CGRect(origin: .zero, size: size), overhang: (node.textStyle.size / 2).rounded(.up),
+        rtl: node.rtl)
     }
 
     if node.visible, node.isTextControl, let field, let value {
@@ -452,55 +459,43 @@ struct TextDecoration: Equatable {
 }
 
 final class TextLayer: CALayer {
-  private var layout: TextLayout?
+  private var line: CTLine?
+  private var font: CTFont?
   private var color: CGColor?
   private var decoration: TextDecoration?
-  private var align: UInt8 = 0
+  private var baseline: CGFloat = 0
   private var contentWidth: CGFloat = 0
   private var overhang: CGFloat = 0
+  private var rtl = false
 
   func show(
-    _ layout: TextLayout, color: CGColor?, decoration: TextDecoration, align: UInt8, in content: CGRect,
-    overhang: CGFloat
+    _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
+    overhang: CGFloat, rtl: Bool
   ) {
-    self.layout = layout
+    self.line = line
+    self.rtl = rtl
+    self.font = font
     self.color = color
     self.decoration = decoration.lines == 0 ? nil : decoration
-    self.align = align
+    self.baseline = baseline
     self.contentWidth = content.width
     self.overhang = overhang
-    frame = content.insetBy(dx: -overhang, dy: -overhang)
+    frame = content.insetBy(dx: -overhang / 2, dy: -overhang)
     setNeedsDisplay()
   }
 
   override func draw(in context: CGContext) {
-    guard let layout, let color else { return }
+    guard let line, let font, let color else { return }
     context.textMatrix = .identity
     context.translateBy(x: 0, y: bounds.height)
     context.scaleBy(x: 1, y: -1)
     context.setFillColor(color)
-    for (index, entry) in layout.lines.enumerated() {
-      var line = entry.line
-      var width = entry.width
-      if align == 3, !entry.breaksParagraph, let justified = CTLineCreateJustifiedLine(line, 1, Double(contentWidth)) {
-        line = justified
-        width = contentWidth
-      }
-      let free = contentWidth - width
-      let offset: CGFloat =
-        switch align {
-        case 1: free / 2
-        case 2: free
-        default: 0
-        }
-      let baseline = overhang + CGFloat(index) * layout.lineHeight + layout.baseline
-      context.textPosition = CGPoint(x: overhang + offset, y: bounds.height - baseline)
-      CTLineDraw(line, context)
-      if let decoration, width > 0 {
-        decorate(
-          context, decoration, font: layout.font, from: overhang + offset, width: width,
-          baseline: bounds.height - baseline, fallback: color)
-      }
+    let y = bounds.height - overhang - baseline
+    let start = rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    context.textPosition = CGPoint(x: overhang / 2 + start, y: y)
+    CTLineDraw(line, context)
+    if let decoration, contentWidth > 0 {
+      decorate(context, decoration, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
     }
   }
 

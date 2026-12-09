@@ -186,6 +186,8 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
 
+  internal fun svg(id: Int): FloatArray = host.svg(id)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String): String? = host.input(id, value)
@@ -232,15 +234,24 @@ class SvelteNativeView @JvmOverloads constructor(
       val parentId = frame[at + 1]
       val parentView = views[parentId]
       if (parentId != NodeView.NONE && parentView == null) continue
-      val text = strings[record * 4]
-      val image = strings[record * 4 + 3]
+      val text = strings[record * NodeView.SLOTS]
+      val image = strings[record * NodeView.SLOTS + 3]
       val view =
-        views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image), id).also {
+        views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image, frame[at + 51] or frame[at + 52] != 0), id).also {
           views[id] = it
           if (image != null) images.promote(id)
         }
       val index = view.index
-      view.update(frame, at, text, strings[record * 4 + 1], strings[record * 4 + 2], image, parentView)
+      view.update(
+        frame,
+        at,
+        text,
+        strings[record * NodeView.SLOTS + 1],
+        strings[record * NodeView.SLOTS + 2],
+        image,
+        strings[record * NodeView.SLOTS + 4],
+        parentView,
+      )
       val container = parentView?.container ?: viewport.content
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)

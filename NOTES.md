@@ -55,7 +55,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The headless host is Node plus the core, through an N-API binding (`crates/node`), which lets tests compile and mount components in-process in milliseconds. A headless host on Hermes follows once the device hosts exist, to catch differences between engines.
 - Stylesheets ship as flattened CSS text in rung 1. The core parses them with `cssparser` and `selectors` after Lightning CSS compiles them at build time. The binary stylesheet format waits until parsing shows up in a startup measurement.
 - Rust build cost stays low by design: one debug build of the core with its dependencies takes 122 MB, the crate registry takes 58 MB, and a rebuild after editing the core takes about a second. The old repo's disk use came from 36 worktrees, each with its own build folder, which one trunk removes. Dependencies build optimized and without debug info, and our own crates keep line tables only. The Cranelift backend and Cargo's build-folder cleanup are nightly-only, so we stay on stable.
-- Because Taffy has no inline layout, the core wraps each run of inline-level content in an anonymous flex row that wraps and aligns items on their baselines. Its `justify-content` follows `text-align`. An inline element that holds only text becomes one measured text leaf.
+- The core implements Taffy's low-level layout traits on its own tree. Block, flex, and grid layout go to Taffy, and the core lays out each inline formatting context itself, with UAX #14 line breaking and UAX #9 bidi. It emits one fragment per text node per line, and hosts draw each fragment as a single unwrapped line.
 - Layout snaps every length to Chromium's LayoutUnit (1/64 px, truncated) before Taffy sees it, and keeps the fractional positions that result. Each platform rounds them to device pixels when it draws.
 - The Chromium oracle (`tools/oracle`) renders each fixture and the root component of each ladder app twice: once in the headless core, and once as plain DOM Svelte in headless Chromium through Playwright. It then compares every element's border box and a list of computed properties, within a tolerance of 1/64 px. Because it reuses Playwright's cached Chromium, the oracle downloads nothing and runs in `pnpm test` in about a second.
 - Both sides of the oracle measure text with Ahem. Instead of downloading one, the repo generates its own Ahem font with opentype.js. The headless measurer copies Chromium's rounding for that font: the glyph advance is the font size truncated to 1/100 px, a run's width is rounded up to 1/64 px, and the normal line height is the ascent and the descent, each rounded to whole pixels.
@@ -75,8 +75,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- Inline controls inside line boxes: a checkbox does not sit on the text baseline, an inline label fragment has the wrong height, and a collapsible space at the start of a wrapped line stays.
-- Because `outline` is not supported, no host draws a focus ring around a styled field.
+- No host draws `outline` yet, so a styled field gets no focus ring.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
@@ -84,13 +83,17 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
 - A `calc()` that mixes a length and a percentage resolves to the length alone.
-- A text leaf's frame spans the full line width rather than its widest line.
-- Because inline elements with element children lay out as nested flex rows, a line cannot break inside them.
 - `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
-- Hit testing ignores `z-index` and `pointer-events`, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
-- The Android host draws right-to-left text and `text-align: justify` as left-aligned.
+- `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
+- No host draws box shadows, background images, filters, or transforms yet.
+- Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
+- 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
+- A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
+- `container-type: size` and `inline-size` do not apply size containment to layout.
+- Container query units used only in `style` attributes do not mark the container dependency.
+- A gradient's interpolation hint becomes a single midpoint stop.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
 - No host draws an image's `alt` text when the image fails to load.
@@ -109,3 +112,11 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
+- Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
+- The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
+- The Android host ignores the focal point of a radial SVG gradient below API 31.
+- SVG children ignore `transform-box` and any percentage in `transform-origin`.
+- The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
+- The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
+- `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
+- If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.

@@ -97,7 +97,7 @@ fn text_wraps_at_container_width() {
     let div = b.element(BODY, "div", &[("style", "width: 100px")]);
     let text = b.text(div, "aaaa bbbb cc");
     let mut core = b.core();
-    assert_eq!(core.frame(text), frame(0.0, 0.0, 100.0, 48.0));
+    assert_eq!(core.frame(text), frame(0.0, 0.0, 64.0, 48.0));
 }
 
 #[test]
@@ -254,10 +254,17 @@ fn incremental_round_trip(seed: u32, extra: &str) {
         .inl { display: inline }
         .flex { display: flex; gap: 3px }
         .abs { position: absolute; top: 5px }
+        .rtl { direction: rtl }
+        .sup { vertical-align: super; font-size: 10px }
+        .ib { display: inline-block; padding: 2px }
+        .pw { white-space: pre-wrap }
+        .j { text-align: justify; width: 90px }
+        .clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; width: 50px }
+        .box { padding: 0 3px; border: 1px solid; margin: 0 2px }
     ";
     let classes = [
         "a", "b", "c", "d", "e", "x", "wide", "a c", "b x", "e c", "hide", "inl", "flex", "abs",
-        "inl c", "",
+        "inl c", "inl rtl", "inl sup", "ib", "pw", "j", "clip", "inl box", "",
     ];
     let tags = ["div", "li", "p", "span", "input"];
     let mut seed = seed;
@@ -311,7 +318,12 @@ fn incremental_round_trip(seed: u32, extra: &str) {
                 5 => {
                     batch.text(
                         target,
-                        ["hi", "a longer run of words to wrap", " "][random(3)],
+                        [
+                            "hi",
+                            "a longer run of words to wrap",
+                            " ",
+                            "\u{5e9}\u{5dc}\u{5d5}\u{5dd} world",
+                        ][random(4)],
                     );
                 }
                 _ if target != BODY => {
@@ -338,9 +350,19 @@ fn incremental_round_trip(seed: u32, extra: &str) {
             }
         }
         full.update();
+        let normalize = |nodes: &[sveltenative_core::layout::RenderNode]| {
+            nodes
+                .iter()
+                .map(|node| {
+                    let mut node = node.clone();
+                    node.id = node.id.min(sveltenative_core::layout::SYNTHETIC);
+                    node
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            incremental.render_nodes(),
-            full.render_nodes(),
+            normalize(incremental.render_nodes()),
+            normalize(full.render_nodes()),
             "round {round} layout"
         );
         for id in 0..next {
@@ -368,4 +390,283 @@ fn recreating_an_inserted_element_keeps_the_tree_acyclic() {
     let mut core = b.core();
     assert_eq!(core.absolute_frame(div), frame(8.0, 8.0, 384.0, 10.0));
     assert_eq!(core.query(0, "head").map(|ids| ids.len()), Some(1));
+}
+
+fn fragments(core: &mut Core, id: u32) -> Vec<(String, Frame)> {
+    let texts: Vec<String> = core
+        .fragments(id)
+        .iter()
+        .map(|fragment| fragment.text().unwrap_or_default().to_owned())
+        .collect();
+    texts.into_iter().zip(core.absolute_fragments(id)).collect()
+}
+
+#[test]
+fn nested_inline_elements_break_across_lines() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("style", "width: 100px")]);
+    b.text(div, "aaa ");
+    let span = b.element(div, "span", &[("style", "padding: 0 2px")]);
+    let inner = b.text(span, "bb ");
+    let bold = b.element(span, "b", &[]);
+    let words = b.text(bold, "cc dd ee ff");
+    let mut core = b.core();
+    core.update();
+    let lines: Vec<(String, f32)> = fragments(&mut core, words)
+        .into_iter()
+        .map(|(text, frame)| (text, frame.y))
+        .collect();
+    assert_eq!(
+        lines,
+        [("cc dd".to_owned(), 24.0), ("ee ff".to_owned(), 40.0)]
+    );
+    let inner = fragments(&mut core, inner);
+    assert_eq!(inner.len(), 1);
+    assert_eq!(
+        inner[0].1,
+        Frame {
+            x: 74.0,
+            y: 8.0,
+            width: 32.0,
+            height: 16.0
+        }
+    );
+    let boxes = core.absolute_fragments(span);
+    assert_eq!(boxes.len(), 3);
+    assert_eq!(boxes[0].x, 72.0);
+    assert_eq!(boxes[2].width, 82.0);
+    assert_eq!(
+        core.absolute_frame(span).map(|frame| frame.height),
+        Some(48.0)
+    );
+}
+
+#[test]
+fn spaces_collapse_across_elements() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[]);
+    let first = b.text(div, "a  ");
+    let span = b.element(div, "span", &[]);
+    let second = b.text(span, "  b  ");
+    let third = b.text(div, "  c");
+    let mut core = b.core();
+    core.update();
+    let positions: Vec<(String, f32, f32)> = [first, second, third]
+        .into_iter()
+        .flat_map(|id| fragments(&mut core, id))
+        .map(|(text, frame)| (text, frame.x, frame.width))
+        .collect();
+    assert_eq!(
+        positions,
+        [
+            ("a ".to_owned(), 8.0, 32.0),
+            ("b ".to_owned(), 40.0, 32.0),
+            ("c".to_owned(), 72.0, 16.0),
+        ]
+    );
+}
+
+#[test]
+fn overflow_wrap_anywhere_splits_words() {
+    let mut b = Builder::new();
+    let div = b.element(
+        BODY,
+        "div",
+        &[("style", "width: 50px; overflow-wrap: anywhere")],
+    );
+    let text = b.text(div, "abcdefgh");
+    let mut core = b.core();
+    core.update();
+    let lines: Vec<String> = fragments(&mut core, text)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(lines, ["abc", "def", "gh"]);
+}
+
+#[test]
+fn bidi_runs_reorder_visually() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("dir", "rtl")]);
+    let text = b.text(div, "\u{5d0}\u{5d1} abc \u{5d2}");
+    let mut core = b.core();
+    core.update();
+    let mut runs = fragments(&mut core, text);
+    runs.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let texts: Vec<&str> = runs.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, [" \u{5d2}", "abc", "\u{5d0}\u{5d1} "]);
+    assert_eq!(runs[2].1.x + runs[2].1.width, 392.0);
+    let rtl: Vec<bool> = core
+        .fragments(text)
+        .iter()
+        .map(|fragment| {
+            matches!(
+                fragment.paint,
+                sveltenative_core::layout::Paint::Text { rtl: true, .. }
+            )
+        })
+        .collect();
+    assert_eq!(rtl.iter().filter(|&&rtl| rtl).count(), 2);
+}
+
+#[test]
+fn forced_breaks_and_preserved_newlines() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[]);
+    b.text(div, "one");
+    b.element(div, "br", &[]);
+    b.element(div, "br", &[]);
+    b.text(div, "two");
+    let pre = b.element(BODY, "div", &[("style", "white-space: pre")]);
+    let lines = b.text(pre, "x  y\nz");
+    let mut core = b.core();
+    assert_eq!(
+        core.absolute_frame(div).map(|frame| frame.height),
+        Some(48.0)
+    );
+    let texts: Vec<String> = fragments(&mut core, lines)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(texts, ["x  y", "z"]);
+}
+
+#[test]
+fn svg_sizes_like_a_replaced_element() {
+    let mut b = Builder::new();
+    let div = b.element(BODY, "div", &[("style", "width: 100px")]);
+    let fill = b.element(div, "svg", &[("viewBox", "0 0 40 20")]);
+    let icon = b.element(
+        BODY,
+        "svg",
+        &[("width", "24"), ("height", "24"), ("class", "size-4")],
+    );
+    let blank = b.element(BODY, "svg", &[("style", "display: block")]);
+    b.sheet(".size-4 { width: 16px; height: 16px; }");
+    let mut core = b.core();
+    assert_eq!(core.absolute_frame(fill), frame(8.0, 8.0, 100.0, 50.0));
+    assert_eq!(
+        core.frame(icon).map(|f| (f.width, f.height)),
+        Some((16.0, 16.0))
+    );
+    assert_eq!(
+        core.frame(blank).map(|f| (f.width, f.height)),
+        Some((300.0, 150.0))
+    );
+}
+
+#[test]
+fn svg_presentation_attributes_sit_below_author_css() {
+    let mut b = Builder::new();
+    b.sheet(".thin { stroke-width: 1.5; } .muted { color: rgb(1, 2, 3); }");
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("stroke", "currentColor"),
+            ("stroke-width", "2"),
+            ("fill", "none"),
+            ("class", "muted"),
+        ],
+    );
+    let gradient = b.element(svg, "linearGradient", &[("id", "g")]);
+    let stop = b.element(gradient, "stop", &[("stop-color", "red")]);
+    let path = b.element(
+        svg,
+        "path",
+        &[("class", "thin"), ("transform", "rotate(90 12 12)")],
+    );
+    let mut core = b.core();
+    assert_eq!(core.tag(gradient), Some("linearGradient"));
+    let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name);
+    assert_eq!(
+        value(&mut core, path, "stroke-width").as_deref(),
+        Some("1.5px")
+    );
+    assert_eq!(
+        value(&mut core, path, "stroke").as_deref(),
+        Some("rgb(1, 2, 3)")
+    );
+    assert_eq!(value(&mut core, path, "fill").as_deref(), Some("none"));
+    assert_eq!(
+        value(&mut core, stop, "stop-color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+    assert_eq!(
+        value(&mut core, path, "transform-origin").as_deref(),
+        Some("0px 0px")
+    );
+    assert_eq!(
+        value(&mut core, path, "transform").as_deref(),
+        Some("matrix(0, 1, -1, 0, 24, 0)")
+    );
+    assert_eq!(core.frame(path), None);
+}
+
+#[test]
+fn svg_drawings_change_only_with_their_subtree() {
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("width", "24"),
+            ("height", "24"),
+            ("stroke", "currentColor"),
+        ],
+    );
+    let path = b.element(svg, "path", &[("d", "M0 0L24 24")]);
+    let text = b.element(BODY, "p", &[]);
+    b.text(text, "hello");
+    let mut core = b.core();
+    core.update();
+    let key = core.drawing_key(svg);
+    assert_ne!(key, 0);
+    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(2));
+
+    let mut more = Builder::new();
+    more.next = 100;
+    more.text(text, " world");
+    core.apply(&more.words, &more.strings).expect("ops apply");
+    core.update();
+    assert_eq!(core.drawing_key(svg), key);
+
+    let mut change = Builder::new();
+    let (name, value) = (change.string("d"), change.string("M0 0L12 12"));
+    change.words.extend([op::SET_ATTR, path, name, value]);
+    core.apply(&change.words, &change.strings)
+        .expect("ops apply");
+    core.update();
+    assert_ne!(core.drawing_key(svg), key);
+}
+
+#[test]
+fn inline_fragments_follow_transformed_ancestors() {
+    let mut b = Builder::new();
+    let div = b.element(
+        BODY,
+        "div",
+        &[("style", "width: 100px; transform: translate(10px, 20px)")],
+    );
+    b.text(div, "aaa ");
+    let span = b.element(div, "span", &[("style", "padding: 0 2px")]);
+    let words = b.text(span, "bb cc dd");
+    let mut core = b.core();
+    core.update();
+    let lines: Vec<(f32, f32)> = core
+        .absolute_fragments(words)
+        .into_iter()
+        .map(|frame| (frame.x, frame.y))
+        .collect();
+    assert_eq!(lines, [(84.0, 28.0), (18.0, 44.0)]);
+    let boxes: Vec<(f32, f32)> = core
+        .absolute_fragments(span)
+        .into_iter()
+        .map(|frame| (frame.x, frame.y))
+        .collect();
+    assert_eq!(boxes, [(82.0, 28.0), (18.0, 44.0)]);
+    assert_eq!(core.hit_test(90.0, 30.0), Some(span));
+    assert_eq!(core.hit_test(30.0, 50.0), Some(span));
+    assert_eq!(core.hit_test(20.0, 30.0), Some(div));
+    assert_eq!(core.hit_test(12.0, 30.0), Some(BODY));
 }

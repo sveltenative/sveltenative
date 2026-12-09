@@ -1,0 +1,586 @@
+use sveltenative_core::style::Env;
+use sveltenative_core::text::Ahem;
+use sveltenative_core::tree::BODY;
+use sveltenative_core::{Core, op};
+
+struct Builder {
+    words: Vec<u32>,
+    strings: Vec<String>,
+    next: u32,
+}
+
+impl Builder {
+    fn new() -> Self {
+        Self {
+            words: Vec::new(),
+            strings: Vec::new(),
+            next: 2,
+        }
+    }
+
+    fn string(&mut self, value: &str) -> u32 {
+        self.strings.push(value.to_owned());
+        (self.strings.len() - 1) as u32
+    }
+
+    fn element(&mut self, parent: u32, tag: &str, attrs: &[(&str, &str)]) -> u32 {
+        let id = self.next;
+        self.next += 1;
+        let tag = self.string(tag);
+        self.words.extend([op::CREATE_ELEMENT, id, tag]);
+        for (name, value) in attrs {
+            let (name, value) = (self.string(name), self.string(value));
+            self.words.extend([op::SET_ATTR, id, name, value]);
+        }
+        self.words.extend([op::INSERT, parent, id, op::NONE]);
+        id
+    }
+
+    fn text(&mut self, parent: u32, value: &str) -> u32 {
+        let id = self.next;
+        self.next += 1;
+        let text = self.string(value);
+        self.words
+            .extend([op::CREATE_TEXT, id, text, op::INSERT, parent, id, op::NONE]);
+        id
+    }
+
+    fn sheet(&mut self, css: &str) {
+        let css = self.string(css);
+        self.words.extend([op::ADD_SHEET, 1, css]);
+    }
+
+    fn core(&self) -> Core {
+        let mut core = Core::new(Box::new(Ahem));
+        core.set_env(Env {
+            width: 400.0,
+            height: 800.0,
+            ..Env::default()
+        });
+        core.apply(&self.words, &self.strings).expect("ops apply");
+        core
+    }
+}
+
+fn set_attr(core: &mut Core, id: u32, name: &str, value: &str) {
+    let strings = vec![name.to_owned(), value.to_owned()];
+    core.apply(&[op::SET_ATTR, id, 0, 1], &strings)
+        .expect("set attribute");
+}
+
+fn value(core: &mut Core, id: u32, name: &str) -> String {
+    core.css_value(id, name).unwrap_or_default()
+}
+
+#[test]
+fn container_queries_follow_the_container_size() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".c { container-type: inline-size; }
+         .named { container: card / inline-size; }
+         .item { color: red; width: 50cqw; }
+         @container (width >= 200px) { .item { color: blue; } }
+         @container (min-width: 10rem) and (not (min-width: 300px)) { .item { height: 7px; } }
+         @container card (100px <= width < 250px) { .item { margin-left: 3px; } }
+         @container other (width > 0) { .item { padding-left: 9px; } }
+         @layer x { @media (width > 1px) { @container (width < 120px) { .item { font-size: 20px; } } } }",
+    );
+    let wide = b.element(BODY, "div", &[("class", "c"), ("style", "width: 220px")]);
+    let wide_item = b.element(wide, "div", &[("class", "item")]);
+    let narrow = b.element(
+        BODY,
+        "div",
+        &[("class", "named"), ("style", "width: 100px")],
+    );
+    let narrow_item = b.element(narrow, "div", &[("class", "item")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, wide_item, "color"), "rgb(0, 0, 255)");
+    assert_eq!(core.frame(wide_item).map(|f| f.height), Some(7.0));
+    assert_eq!(value(&mut core, wide_item, "padding-left"), "0px");
+    assert_eq!(core.frame(wide_item).map(|f| f.width), Some(110.0));
+    assert_eq!(value(&mut core, narrow_item, "color"), "rgb(255, 0, 0)");
+    assert_eq!(value(&mut core, narrow_item, "margin-left"), "3px");
+    assert_eq!(value(&mut core, narrow_item, "font-size"), "20px");
+    assert_eq!(core.frame(narrow_item).map(|f| f.width), Some(50.0));
+
+    set_attr(&mut core, wide, "style", "width: 150px");
+    assert_eq!(value(&mut core, wide_item, "color"), "rgb(255, 0, 0)");
+    assert_eq!(core.frame(wide_item).map(|f| f.height), Some(0.0));
+    assert_eq!(core.frame(wide_item).map(|f| f.width), Some(75.0));
+    set_attr(
+        &mut core,
+        narrow,
+        "style",
+        "width: 240px; padding: 0 20px; box-sizing: border-box",
+    );
+    assert_eq!(value(&mut core, narrow_item, "color"), "rgb(0, 0, 255)");
+    assert_eq!(value(&mut core, narrow_item, "margin-left"), "3px");
+    assert_eq!(value(&mut core, narrow_item, "font-size"), "16px");
+}
+
+#[test]
+fn container_queries_pick_a_container_that_supports_the_axis() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".size { container-type: size; width: 300px; height: 100px; }
+         .inline { container-type: inline-size; width: 50px; }
+         @container (height > 50px) { .item { color: blue; } }
+         @container (orientation: landscape) { .item { margin-top: 2px; } }
+         @container (aspect-ratio > 2/1) { .item { margin-bottom: 4px; } }
+         @container (width < 60px) { .item { margin-right: 5px; } }",
+    );
+    let size = b.element(BODY, "div", &[("class", "size")]);
+    let inline = b.element(size, "div", &[("class", "inline")]);
+    let item = b.element(inline, "div", &[("class", "item")]);
+    b.text(item, "x");
+    let mut core = b.core();
+    assert_eq!(value(&mut core, item, "color"), "rgb(0, 0, 255)");
+    assert_eq!(value(&mut core, item, "margin-top"), "2px");
+    assert_eq!(value(&mut core, item, "margin-bottom"), "4px");
+    assert_eq!(value(&mut core, item, "margin-right"), "5px");
+    assert_eq!(value(&mut core, size, "container-type"), "size");
+    assert_eq!(value(&mut core, inline, "container-name"), "none");
+}
+
+#[test]
+fn grid_tracks_placement_and_computed_values() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".g { display: grid; width: 300px; grid-template-columns: [a] 100px [b] 1fr 2fr [c]; grid-auto-rows: 10px; }
+         .x { grid-column: b / span 2; grid-row: 2; }
+         .y { grid-area: 1 / 1 / 3 / 2; }
+         .t { grid-template: \"h h\" 20px [m] \"n .\" / 1fr 1fr; grid-row: span 3 / -1; grid-column: x 2 / auto; }",
+    );
+    let g = b.element(BODY, "div", &[("class", "g")]);
+    let x = b.element(g, "div", &[("class", "x")]);
+    let y = b.element(g, "div", &[("class", "y")]);
+    let t = b.element(BODY, "div", &[("class", "t")]);
+    let mut core = b.core();
+    assert_eq!(
+        core.frame(x).map(|f| (f.x, f.y, f.width, f.height)),
+        Some((100.0, 10.0, 200.0, 10.0))
+    );
+    assert_eq!(core.frame(y).map(|f| (f.x, f.height)), Some((0.0, 20.0)));
+    assert_eq!(
+        value(&mut core, g, "grid-template-columns"),
+        "[a] 100px [b] 66.6562px 133.344px [c]"
+    );
+    assert_eq!(value(&mut core, g, "grid-template-rows"), "10px 10px");
+    assert_eq!(value(&mut core, x, "grid-column-start"), "b");
+    assert_eq!(value(&mut core, x, "grid-column-end"), "span 2");
+    assert_eq!(value(&mut core, y, "grid-row-end"), "3");
+    assert_eq!(
+        value(&mut core, t, "grid-template-areas"),
+        "\"h h\" \"n .\""
+    );
+    assert_eq!(value(&mut core, t, "grid-template-rows"), "20px [m] auto");
+    assert_eq!(value(&mut core, t, "grid-template-columns"), "1fr 1fr");
+    assert_eq!(value(&mut core, t, "grid-row-start"), "span 3");
+    assert_eq!(value(&mut core, t, "grid-row-end"), "-1");
+    assert_eq!(value(&mut core, t, "grid-column-start"), "2 x");
+}
+
+extern "C" fn measure(
+    _context: *mut std::ffi::c_void,
+    _text: sveltenative_core::ffi::SnStr,
+    font: *const sveltenative_core::ffi::SnFont,
+) -> sveltenative_core::ffi::SnMeasured {
+    let size = unsafe { (*font).size };
+    sveltenative_core::ffi::SnMeasured {
+        width: size,
+        ascent: size * 0.8,
+        descent: size * 0.2,
+        line_height: size,
+        x_height: size * 0.5,
+    }
+}
+
+fn str_of(text: &str) -> sveltenative_core::ffi::SnStr {
+    sveltenative_core::ffi::SnStr {
+        ptr: text.as_ptr(),
+        len: text.len(),
+    }
+}
+
+fn string_of(text: sveltenative_core::ffi::SnStr) -> String {
+    if text.ptr.is_null() {
+        return String::new();
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(text.ptr, text.len) };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn font_faces_reach_the_host() {
+    use sveltenative_core::ffi::{sn_core_apply, sn_core_font_faces, sn_core_free, sn_core_new};
+    let css = "@font-face { font-family: \"Inter Var\"; src: local(Inter), url(/fonts/inter.woff2) format(\"woff2\"), url('inter.ttf') format(truetype); font-weight: 100 900; font-style: oblique 0deg 10deg; font-stretch: 75% 125%; unicode-range: U+0000-00FF, U+0131, U+4??; font-display: swap; }
+               @font-face { font-family: Mono; src: url(mono.ttf); }
+               @font-face { src: url(missing-family.ttf); }";
+    let strings = [str_of(css)];
+    let words = [op::ADD_SHEET, 1, 0];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            1
+        ));
+        let faces = sn_core_font_faces(core);
+        assert_eq!((faces.count, faces.generation), (2, 1));
+        let all = std::slice::from_raw_parts(faces.faces, faces.count);
+        let inter = all[0];
+        assert_eq!(string_of(inter.family), "Inter Var");
+        let sources = std::slice::from_raw_parts(inter.sources, inter.source_count);
+        let described: Vec<(String, String, bool)> = sources
+            .iter()
+            .map(|s| (string_of(s.url), string_of(s.format), s.local))
+            .collect();
+        assert_eq!(
+            described,
+            vec![
+                ("Inter".to_owned(), String::new(), true),
+                ("/fonts/inter.woff2".to_owned(), "woff2".to_owned(), false),
+                ("inter.ttf".to_owned(), "truetype".to_owned(), false),
+            ]
+        );
+        assert_eq!(inter.weight, [100.0, 900.0]);
+        assert_eq!((inter.style, inter.oblique), (2, [0.0, 10.0]));
+        assert_eq!(inter.stretch, [75.0, 125.0]);
+        assert_eq!(inter.display, 2);
+        let ranges = std::slice::from_raw_parts(inter.ranges, inter.range_count * 2);
+        assert_eq!(ranges, &[0, 0xFF, 0x131, 0x131, 0x400, 0x4FF]);
+        let mono = all[1];
+        assert_eq!(string_of(mono.family), "Mono");
+        assert_eq!(mono.weight, [400.0, 400.0]);
+        let ranges = std::slice::from_raw_parts(mono.ranges, mono.range_count * 2);
+        assert_eq!(ranges, &[0, 0x10FFFF]);
+        sn_core_free(core);
+    }
+}
+
+fn close(actual: f32, expected: f32) -> bool {
+    (actual - expected).abs() < 1e-3
+}
+
+#[test]
+fn transforms_move_rects_and_hit_testing_follows_paint_order() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .spin { width: 100px; height: 20px; transform: rotate(90deg); }
+         .parts { width: 100px; height: 20px; translate: 10px 50%; scale: 2; transform-origin: 0 0; }
+         .stack { position: relative; height: 50px; }
+         .stack > div { position: absolute; top: 0; left: 0; width: 50px; height: 50px; }
+         .top { z-index: 2; }
+         .bottom { z-index: 1; }
+         .ghost { z-index: 3; pointer-events: none; }
+         .hidden { z-index: 4; visibility: hidden; }",
+    );
+    let spin = b.element(BODY, "div", &[("class", "spin")]);
+    let parts = b.element(BODY, "div", &[("class", "parts")]);
+    let stack = b.element(BODY, "div", &[("class", "stack")]);
+    let top = b.element(stack, "div", &[("class", "top")]);
+    let bottom = b.element(stack, "div", &[("class", "bottom")]);
+    let ghost = b.element(stack, "div", &[("class", "ghost")]);
+    let hidden = b.element(stack, "div", &[("class", "hidden")]);
+    let mut core = b.core();
+    let rect = core.absolute_frame(spin).expect("spin rect");
+    assert!(close(rect.x, 40.0) && close(rect.y, -40.0));
+    assert!(close(rect.width, 20.0) && close(rect.height, 100.0));
+    let rect = core.absolute_frame(parts).expect("parts rect");
+    assert!(close(rect.x, 10.0) && close(rect.y, 30.0));
+    assert!(close(rect.width, 200.0) && close(rect.height, 40.0));
+    assert_eq!(
+        value(&mut core, spin, "transform"),
+        "matrix(0, 1, -1, 0, 0, 0)"
+    );
+    assert_eq!(value(&mut core, spin, "transform-origin"), "50px 10px");
+    assert_eq!(value(&mut core, parts, "translate"), "10px 50%");
+    assert_eq!(value(&mut core, parts, "scale"), "2");
+    assert_eq!(core.hit_test(45.0, 5.0), Some(spin));
+    assert_eq!(core.hit_test(150.0, 35.0), Some(parts));
+    assert_eq!(core.hit_test(150.0, 50.0), Some(stack));
+    assert_eq!(core.hit_test(10.0, 80.0), Some(top));
+    set_attr(&mut core, top, "style", "z-index: 0");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(bottom));
+    set_attr(&mut core, ghost, "style", "pointer-events: auto");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(ghost));
+    set_attr(&mut core, hidden, "style", "visibility: visible");
+    assert_eq!(core.hit_test(10.0, 80.0), Some(hidden));
+    assert_eq!(core.hit_test(500.0, 80.0), None);
+}
+
+#[test]
+fn paint_reaches_the_host() {
+    use sveltenative_core::ffi::{
+        SN_EFFECT_BACKGROUND_IMAGES, SN_EFFECT_FILTERS, SN_EFFECT_SHADOWS, sn_core_apply,
+        sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let css = "body { margin: 0; }
+               .card { width: 200px; height: 100px; padding: 10px; color: rgb(255, 0, 0);
+                 box-shadow: 0 1px 2px rgb(0 0 0 / 0.5), inset 0 0 0 1px currentcolor;
+                 background: linear-gradient(to right, red, 25%, blue 50%, green) 0 0 / 50% 100% no-repeat content-box, radial-gradient(circle closest-side at 20px 30px, red, blue) padding-box;
+                 filter: blur(2px) drop-shadow(0 0 3px currentcolor);
+                 outline: 2px dashed blue; outline-offset: 3px;
+                 transform: translateX(10px); position: relative; z-index: 3; overscroll-behavior: contain none; }";
+    let strings = [str_of(css), str_of("div"), str_of("class"), str_of("card")];
+    let card = 2;
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        card,
+        1,
+        op::SET_ATTR,
+        card,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        card,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let node = nodes
+            .iter()
+            .find(|node| node.id == card)
+            .expect("card node");
+        assert_eq!(
+            node.effects,
+            SN_EFFECT_SHADOWS | SN_EFFECT_BACKGROUND_IMAGES | SN_EFFECT_FILTERS
+        );
+        assert_ne!(node.effects_key, 0);
+        assert_eq!(node.transform, [1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
+        assert_eq!(node.paint_order, 4);
+        assert_eq!(
+            (node.outline_width, node.outline_style, node.outline_offset),
+            (2.0, 3, 3.0)
+        );
+        assert_eq!(node.overscroll, [1, 2]);
+        let paint = sn_core_paint(core, card);
+        let shadows = std::slice::from_raw_parts(paint.shadows, paint.shadow_count);
+        assert_eq!(shadows.len(), 2);
+        assert_eq!(
+            (shadows[0].y, shadows[0].blur, shadows[0].color.a),
+            (1.0, 2.0, 0.5)
+        );
+        assert!(shadows[1].inset && shadows[1].spread == 1.0 && shadows[1].color.r == 1.0);
+        let filters = std::slice::from_raw_parts(paint.filters, paint.filter_count);
+        assert_eq!((filters[0].kind, filters[0].amount), (0, 2.0));
+        assert_eq!((filters[1].kind, filters[1].shadow.blur), (9, 3.0));
+        let layers = std::slice::from_raw_parts(paint.layers, paint.layer_count);
+        assert_eq!(layers.len(), 2);
+        let linear = layers[0];
+        assert_eq!((linear.kind, linear.clip, linear.repeat), (2, 2, [3, 3]));
+        assert_eq!(linear.tile, [10.0, 10.0, 100.0, 100.0]);
+        assert_eq!((linear.start, linear.end), ([0.0, 50.0], [100.0, 50.0]));
+        let stops = std::slice::from_raw_parts(linear.stops, linear.stop_count);
+        let offsets: Vec<f32> = stops.iter().map(|stop| stop.offset).collect();
+        assert_eq!(offsets, vec![0.0, 0.25, 0.5, 1.0]);
+        assert_eq!((stops[1].color.r, stops[1].color.b), (0.5, 0.5));
+        let radial = layers[1];
+        assert_eq!((radial.kind, radial.clip), (3, 1));
+        assert_eq!(radial.tile, [0.0, 0.0, 220.0, 120.0]);
+        let extent = 10.0_f32.hypot(4.5);
+        assert_eq!(radial.center, [20.0, 30.0]);
+        assert!(close(radial.radius[0], 20.0 * extent) && close(radial.radius[1], 20.0 * extent));
+        let stops = std::slice::from_raw_parts(radial.stops, radial.stop_count);
+        assert!(close(stops[1].offset, 1.0 / extent) && stops[1].color.b == 1.0);
+        assert_eq!(filters[0].matrix, sveltenative_core::paint::IDENTITY_COLORS);
+        sn_core_free(core);
+    }
+}
+
+fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let style = format!("width: 100px; height: 50px; background: {css}");
+    let strings = [str_of(css), str_of("div"), str_of("style"), str_of(&style)];
+    let words = [
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::SET_ATTR,
+        2,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        sn_core_changes(core);
+        let paint = sn_core_paint(core, 2);
+        let layer = *paint.layers;
+        let stops = std::slice::from_raw_parts(layer.stops, layer.stop_count)
+            .iter()
+            .map(|stop| {
+                (
+                    stop.offset,
+                    [stop.color.r, stop.color.g, stop.color.b, stop.color.a],
+                )
+            })
+            .collect();
+        sn_core_free(core);
+        stops
+    }
+}
+
+#[test]
+fn gradient_stops_reach_the_host_unrepeated_and_in_srgb() {
+    let stops = layer_stops("repeating-linear-gradient(90deg, red 0 10px, blue 10px 20px)");
+    assert_eq!(stops.len(), 20);
+    assert_eq!(stops[2], (0.1, [0.0, 0.0, 1.0, 1.0]));
+    assert_eq!(stops[19], (1.0, [0.0, 0.0, 1.0, 1.0]));
+    let stops = layer_stops("linear-gradient(90deg, red -50%, blue 150%)");
+    assert_eq!(stops.len(), 2);
+    assert!(close(stops[0].1[0], 0.75) && close(stops[1].1[2], 0.75));
+    let stops = layer_stops("linear-gradient(in oklab, white, black)");
+    assert_eq!(stops.len(), 10);
+    let middle = stops[4].1[0];
+    assert!(middle > 0.4 && middle < 0.5, "{middle}");
+    let stops = layer_stops("linear-gradient(transparent, rgb(0 0 255))");
+    assert_eq!(stops.len(), 10);
+    assert!(
+        stops
+            .iter()
+            .all(|(_, color)| color[2] == 1.0 || color[3] == 0.0)
+    );
+    let stops = layer_stops("linear-gradient(in oklch longer hue, red, blue)");
+    assert!(stops[4].1[1] > 0.3, "{:?}", stops[4]);
+}
+
+static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+extern "C" fn generational(
+    _context: *mut std::ffi::c_void,
+    text: sveltenative_core::ffi::SnStr,
+    font: *const sveltenative_core::ffi::SnFont,
+) -> sveltenative_core::ffi::SnMeasured {
+    let size = unsafe { (*font).size };
+    let scale = GENERATION.load(std::sync::atomic::Ordering::Relaxed) as f32;
+    sveltenative_core::ffi::SnMeasured {
+        width: text.len as f32 * size * scale,
+        ascent: size * 0.8,
+        descent: size * 0.2,
+        line_height: size,
+        x_height: size * 0.5,
+    }
+}
+
+#[test]
+fn loaded_fonts_relayout_text() {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_decode_font, sn_core_free,
+        sn_core_invalidate_fonts, sn_core_new,
+    };
+    let css = "@font-face { font-family: Web; src: url(web.woff2); } span { font: 10px Web; }";
+    let strings = [str_of(css), str_of("span"), str_of("abc")];
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        2,
+        1,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+        op::CREATE_TEXT,
+        3,
+        2,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), generational);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let width = |core| {
+            let changes = sn_core_changes(core);
+            std::slice::from_raw_parts(changes.nodes, changes.count)
+                .iter()
+                .find(|node| node.id == 2)
+                .map(|node| node.width)
+        };
+        assert_eq!(width(core), Some(30.0));
+        assert_eq!(width(core), None);
+        GENERATION.store(2, std::sync::atomic::Ordering::Relaxed);
+        sn_core_invalidate_fonts(core);
+        assert_eq!(width(core), Some(60.0));
+        let plain = b"\0\x01\0\0rest";
+        let decoded = sn_core_decode_font(core, plain.as_ptr(), plain.len());
+        assert_eq!(std::slice::from_raw_parts(decoded.ptr, decoded.len), plain);
+        let broken = b"wOF2broken";
+        assert_eq!(
+            sn_core_decode_font(core, broken.as_ptr(), broken.len()).len,
+            0
+        );
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn transitions_animations_and_keyframes_are_stored() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@property --angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+         @keyframes pulse { from, 50% { opacity: 1; } to { opacity: 0.5; } }
+         .a { transition: opacity 200ms ease-in, transform .3s cubic-bezier(.4,0,.2,1) 50ms;
+              animation: 2s ease-in-out 0.5s 3 reverse both paused pulse, fade 1s; }",
+    );
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let mut core = b.core();
+    assert_eq!(
+        value(&mut core, a, "transition-property"),
+        "opacity, transform"
+    );
+    assert_eq!(value(&mut core, a, "transition-duration"), "0.2s, 0.3s");
+    assert_eq!(
+        value(&mut core, a, "transition-timing-function"),
+        "ease-in, cubic-bezier(0.4, 0, 0.2, 1)"
+    );
+    assert_eq!(value(&mut core, a, "transition-delay"), "0s, 0.05s");
+    assert_eq!(value(&mut core, a, "animation-name"), "pulse, fade");
+    assert_eq!(value(&mut core, a, "animation-iteration-count"), "3, 1");
+    assert_eq!(value(&mut core, a, "animation-fill-mode"), "both, none");
+    let pulse = core.keyframes("pulse").expect("keyframes");
+    let offsets: Vec<Vec<f32>> = pulse.frames.iter().map(|(at, _)| at.clone()).collect();
+    assert_eq!(offsets, vec![vec![0.0, 0.5], vec![1.0]]);
+    assert_eq!(pulse.frames[1].1[0].value.trim(), "0.5");
+    assert!(!sveltenative_core::style::supports_declaration(
+        "transition",
+        "opacity 1s"
+    ));
+}

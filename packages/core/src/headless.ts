@@ -41,15 +41,33 @@ export type Options = {
 };
 export type Rect = { x: number; y: number; width: number; height: number };
 
+export type SvgCommand = {
+  kind: "fill" | "stroke" | "push" | "pop";
+  node: number | null;
+  transform: Array<number>;
+  bounds: Array<number> | null;
+  verbs: Array<number>;
+  points: Array<number>;
+  paint: string | null;
+  width: number | null;
+  dashes: Array<number>;
+  opacity: number | null;
+  clips: number;
+};
+export type SvgDrawing = { key: string; commands: Array<SvgCommand> };
+
 type NativeCore = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
   setViewport: (viewport: Viewport) => void;
   computed: (id: number, property: string) => string | null;
   rect: (id: number) => Array<number> | null;
+  fragments: (id: number) => Array<number>;
+  hitTest: (x: number, y: number) => number | null;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
   query: (scope: number, selector: string) => Array<number> | null;
   mediaMatches: (query: string) => boolean;
+  svg: (id: number) => SvgDrawing | null;
 };
 
 const native = createRequire(import.meta.url)(
@@ -163,6 +181,19 @@ export class Headless {
     return hasLoaded;
   }
 
+  private fragments(id: number): Array<Rect> {
+    const values = this.core.fragments(id);
+    const out: Array<Rect> = [];
+    for (let index = 0; index + 3 < values.length; index += 4) {
+      const [x = 0, y = 0, width = 0, height = 0] = values.slice(
+        index,
+        index + 4,
+      );
+      out.push({ x, y, width, height });
+    }
+    return out;
+  }
+
   settle(): void {
     do {
       flushSync();
@@ -198,6 +229,21 @@ export class Headless {
     const [x = 0, y = 0, width = 0, height = 0] =
       this.core.rect(element.nodeId) ?? [];
     return { x, y, width, height };
+  }
+
+  rects(element: SNElement): Array<Rect> {
+    this.settle();
+    return this.fragments(element.nodeId);
+  }
+
+  textRects(element: SNElement): Array<Rect> {
+    this.settle();
+    const out: Array<Rect> = [];
+    for (const child of element.childNodes) {
+      if (child instanceof SNElement || child.kind !== "text") continue;
+      out.push(...this.fragments(child.nodeId));
+    }
+    return out;
   }
 
   style(element: SNElement, property: string): string | null {

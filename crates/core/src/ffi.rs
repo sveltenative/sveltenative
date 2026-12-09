@@ -1,11 +1,12 @@
 use std::ffi::c_void;
 
 use crate::Core;
-use crate::layout::Control;
+use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
+use crate::paint;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign, WhiteSpace};
+use crate::style::{BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, TextAlign};
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
 use crate::values::ColorValue;
@@ -69,23 +70,22 @@ pub struct SnFont {
     pub italic: bool,
     pub letter_spacing: f32,
     pub line_height: f32,
-    pub wraps: bool,
+    pub numeric: u8,
+    pub features: SnStr,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnMeasured {
     pub width: f32,
-    pub height: f32,
-    pub baseline: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_height: f32,
+    pub x_height: f32,
 }
 
-pub type SnMeasure = extern "C" fn(
-    context: *mut c_void,
-    text: SnStr,
-    font: *const SnFont,
-    max_width: f32,
-) -> SnMeasured;
+pub type SnMeasure =
+    extern "C" fn(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -121,6 +121,9 @@ pub struct SnNode {
     pub border_radius: [f32; 4],
     pub padding: [f32; 4],
     pub text: SnStr,
+    pub baseline: f32,
+    pub rtl: bool,
+    pub word_spacing: f32,
     pub color: SnColor,
     pub font: SnFont,
     pub text_align: u8,
@@ -141,6 +144,108 @@ pub struct SnNode {
     pub content_height: f32,
     pub image: SnStr,
     pub image_rect: [f32; 4],
+    pub transform: [f32; 6],
+    pub paint_order: i32,
+    pub pointer_events: bool,
+    pub outline_width: f32,
+    pub outline_style: u8,
+    pub outline_color: SnColor,
+    pub outline_offset: f32,
+    pub overscroll: [u8; 2],
+    pub effects: u8,
+    pub effects_key: u64,
+    pub svg: u64,
+}
+
+pub const SN_EFFECT_SHADOWS: u8 = 1;
+pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
+pub const SN_EFFECT_FILTERS: u8 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnShadow {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub spread: f32,
+    pub color: SnColor,
+    pub inset: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFilter {
+    pub kind: u8,
+    pub amount: f32,
+    pub shadow: SnShadow,
+    pub matrix: [f32; 20],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnStop {
+    pub color: SnColor,
+    pub offset: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnLayer {
+    pub kind: u8,
+    pub url: SnStr,
+    pub origin: [f32; 4],
+    pub position: [f32; 4],
+    pub size_mode: u8,
+    pub tile: [f32; 4],
+    pub repeat: [u8; 2],
+    pub clip: u8,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub center: [f32; 2],
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub stops: *const SnStop,
+    pub stop_count: usize,
+}
+
+#[repr(C)]
+pub struct SnPaint {
+    pub shadows: *const SnShadow,
+    pub shadow_count: usize,
+    pub layers: *const SnLayer,
+    pub layer_count: usize,
+    pub filters: *const SnFilter,
+    pub filter_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFontSource {
+    pub url: SnStr,
+    pub format: SnStr,
+    pub local: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnFontFace {
+    pub family: SnStr,
+    pub sources: *const SnFontSource,
+    pub source_count: usize,
+    pub weight: [f32; 2],
+    pub style: u8,
+    pub oblique: [f32; 2],
+    pub stretch: [f32; 2],
+    pub ranges: *const u32,
+    pub range_count: usize,
+    pub display: u8,
+}
+
+#[repr(C)]
+pub struct SnFontFaces {
+    pub faces: *const SnFontFace,
+    pub count: usize,
+    pub generation: u32,
 }
 
 #[repr(C)]
@@ -173,6 +278,7 @@ fn fingerprint(node: &SnNode) -> u64 {
     text(&mut hasher, node.tag);
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
+    text(&mut hasher, node.font.features);
     text(&mut hasher, node.image);
     floats(
         &mut hasher,
@@ -185,6 +291,8 @@ fn fingerprint(node: &SnNode) -> u64 {
             node.font.size,
             node.font.letter_spacing,
             node.font.line_height,
+            node.baseline,
+            node.word_spacing,
             node.content_width,
             node.content_height,
         ],
@@ -197,6 +305,9 @@ fn fingerprint(node: &SnNode) -> u64 {
     ] {
         floats(&mut hasher, &values);
     }
+    floats(&mut hasher, &node.transform);
+    floats(&mut hasher, &[node.outline_width, node.outline_offset]);
+    (node.paint_order, node.effects_key, node.svg).hash(&mut hasher);
     for value in [
         node.background,
         node.color,
@@ -204,6 +315,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.placeholder_color,
         node.caret_color,
         node.decoration_color,
+        node.outline_color,
     ]
     .into_iter()
     .chain(node.border_color)
@@ -215,7 +327,8 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.visible),
         u8::from(node.clips),
         u8::from(node.font.italic),
-        u8::from(node.font.wraps),
+        node.font.numeric,
+        u8::from(node.rtl),
         node.text_align,
         node.control,
         u8::from(node.checked),
@@ -226,6 +339,11 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.decoration,
         node.decoration_style,
         node.scroll,
+        u8::from(node.pointer_events),
+        node.outline_style,
+        node.overscroll[0],
+        node.overscroll[1],
+        node.effects,
     ]);
     node.font.weight.hash(&mut hasher);
     hasher.finish()
@@ -282,34 +400,105 @@ fn font_of(style: &ComputedStyle) -> SnFont {
             LineHeight::Normal => -1.0,
             _ => style.used_line_height(0.0),
         },
-        wraps: !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre),
+        numeric: style.numeric,
+        features: SnStr::of(&style.font_features),
     }
 }
 
 impl TextMeasurer for Callback {
-    fn measure(&self, text: &str, style: &ComputedStyle, max_width: Option<f32>) -> Measured {
+    fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let font = font_of(style);
-        let measured = (self.measure)(
-            self.context,
-            SnStr::of(text),
-            &font,
-            max_width.unwrap_or(-1.0),
-        );
+        let measured = (self.measure)(self.context, SnStr::of(text), &font);
         Measured {
             width: measured.width,
-            height: measured.height,
-            baseline: measured.baseline,
+            ascent: measured.ascent,
+            descent: measured.descent,
+            line_height: measured.line_height,
+            x_height: measured.x_height,
         }
     }
 }
 
+pub const SN_SVG_FILL: u8 = 0;
+pub const SN_SVG_STROKE: u8 = 1;
+pub const SN_SVG_PUSH: u8 = 2;
+pub const SN_SVG_POP: u8 = 3;
+
+pub const SN_SVG_PAINT_NONE: u8 = 0;
+pub const SN_SVG_PAINT_COLOR: u8 = 1;
+pub const SN_SVG_PAINT_LINEAR: u8 = 2;
+pub const SN_SVG_PAINT_RADIAL: u8 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgPath {
+    pub verbs: *const u8,
+    pub verb_count: usize,
+    pub points: *const f32,
+    pub point_count: usize,
+    pub transform: [f32; 6],
+    pub rule: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgPaint {
+    pub kind: u8,
+    pub color: SnColor,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub radius: f32,
+    pub start_radius: f32,
+    pub transform: [f32; 6],
+    pub spread: u8,
+    pub stops: *const SnStop,
+    pub stop_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnSvgCommand {
+    pub kind: u8,
+    pub node: u32,
+    pub path: SnSvgPath,
+    pub paint: SnSvgPaint,
+    pub width: f32,
+    pub cap: u8,
+    pub join: u8,
+    pub miter: f32,
+    pub dashes: *const f32,
+    pub dash_count: usize,
+    pub dash_offset: f32,
+    pub opacity: f32,
+    pub clips: *const SnSvgPath,
+    pub clip_count: usize,
+}
+
+#[repr(C)]
+pub struct SnSvg {
+    pub commands: *const SnSvgCommand,
+    pub count: usize,
+    pub key: u64,
+}
+
 pub struct SnCore {
     core: Core,
+    svg_commands: Vec<SnSvgCommand>,
+    svg_clips: Vec<SnSvgPath>,
+    svg_stops: Vec<SnStop>,
     nodes: Vec<SnNode>,
     value: String,
     ids: Vec<u32>,
     removed: Vec<u32>,
     seen: HashMap<u32, (u64, u32)>,
+    faces: Vec<SnFontFace>,
+    font_sources: Vec<SnFontSource>,
+    font_ranges: Vec<u32>,
+    shadows: Vec<SnShadow>,
+    layers: Vec<SnLayer>,
+    stops: Vec<SnStop>,
+    filters: Vec<SnFilter>,
+    font_data: Vec<u8>,
 }
 
 #[repr(C)]
@@ -322,9 +511,19 @@ pub struct SnIds {
 fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle) -> SnNode {
     let frame = node.frame;
     let decoration = style.used_decoration();
-    let is_text = node.text.is_some() && node.id != node.style_of;
+    let is_text = matches!(node.paint, Paint::Text { .. });
+    let cut = match node.paint {
+        Paint::Inline { cut } => cut,
+        _ => 0,
+    };
+    let is_cut = |side: usize| match side {
+        1 => cut & CUT_RIGHT != 0,
+        3 => cut & CUT_LEFT != 0,
+        _ => false,
+    };
     let border = |side: usize| {
         if is_text
+            || is_cut(side)
             || matches!(
                 style.border_style[side],
                 BorderStyle::None | BorderStyle::Hidden
@@ -342,23 +541,39 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         a: 0.0,
     };
     let basis = frame.width.min(frame.height);
-    let control = if is_text { None } else { core.control(node.id) };
+    let is_box = node.paint == Paint::Box;
+    let control = if is_box {
+        core.control(node.node)
+    } else {
+        None
+    };
     let element = if is_text {
         None
     } else {
-        core.tree().element(node.id)
+        core.tree().element(node.node)
     };
     let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
     let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
     let checked = has("checked");
     let readonly = has("readonly");
-    let scroll = if is_text { 0 } else { core.scroll_axes(node) };
-    let tag = if is_text { None } else { core.tag(node.id) };
-    let disabled = tag.is_some() && core.is_disabled(node.id);
+    let scroll = if is_box { core.scroll_axes(node) } else { 0 };
+    let tag = if is_text { None } else { core.tag(node.node) };
+    let disabled = tag.is_some() && core.is_disabled(node.node);
+    let (text, baseline, rtl, word_spacing, text_opacity) = match &node.paint {
+        Paint::Text {
+            text,
+            baseline,
+            rtl,
+            word_spacing,
+            opacity,
+        } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
+        _ => (None, 0.0, false, 0.0, 1.0),
+    };
     let natural = element.and_then(|element| element.natural);
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));
+    let (effects, effects_key) = if is_text { (0, 0) } else { effects_of(style) };
     SnNode {
         id: node.id,
         parent: node.parent.unwrap_or(u32::MAX),
@@ -369,9 +584,9 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         y: frame.y,
         width: frame.width,
         height: frame.height,
-        visible: style.visible,
-        clips: !is_text && style.overflow_x != taffy::style::Overflow::Visible,
-        opacity: if is_text { 1.0 } else { style.opacity },
+        visible: style.visible && !node.hidden,
+        clips: is_box && style.overflow_x != taffy::style::Overflow::Visible,
+        opacity: if is_text { text_opacity } else { style.opacity },
         background: if is_text {
             transparent
         } else {
@@ -384,10 +599,29 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         border_radius: if is_text {
             [0.0; 4]
         } else {
-            style.border_radius.map(|radius| radius.resolve(basis))
+            let radius = style.border_radius.map(|radius| radius.resolve(basis));
+            [
+                if is_cut(3) { 0.0 } else { radius[0] },
+                if is_cut(1) { 0.0 } else { radius[1] },
+                if is_cut(1) { 0.0 } else { radius[2] },
+                if is_cut(3) { 0.0 } else { radius[3] },
+            ]
         },
-        padding: if is_text { [0.0; 4] } else { node.padding },
-        text: node.text.as_deref().map_or(SnStr::EMPTY, SnStr::of),
+        padding: if is_text {
+            [0.0; 4]
+        } else {
+            std::array::from_fn(|side| {
+                if is_cut(side) {
+                    0.0
+                } else {
+                    node.padding[side]
+                }
+            })
+        },
+        text: text.map_or(SnStr::EMPTY, SnStr::of),
+        baseline,
+        rtl,
+        word_spacing,
         color: style.color.into(),
         font: font_of(style),
         text_align: match style.text_align {
@@ -428,6 +662,72 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         } else {
             [0.0; 4]
         },
+        transform: core.local_transform(node).unwrap_or(paint::IDENTITY_AFFINE),
+        paint_order: core.paint_order(node),
+        pointer_events: style.pointer_events,
+        outline_width: if is_text || style.paint.outline_style == 0 {
+            0.0
+        } else {
+            style.paint.outline_width
+        },
+        outline_style: if is_text {
+            0
+        } else {
+            style.paint.outline_style
+        },
+        outline_color: style.paint.outline_color.resolve(style.color).into(),
+        outline_offset: style.paint.outline_offset,
+        overscroll: style.paint.overscroll,
+        effects,
+        effects_key,
+        svg: if is_text {
+            0
+        } else {
+            core.drawing_key(node.id)
+        },
+    }
+}
+
+fn effects_of(style: &ComputedStyle) -> (u8, u64) {
+    let paint = &style.paint;
+    let effects = [
+        (!paint.shadows.is_empty(), SN_EFFECT_SHADOWS),
+        (paint.has_background_image(), SN_EFFECT_BACKGROUND_IMAGES),
+        (!paint.filters.is_empty(), SN_EFFECT_FILTERS),
+    ]
+    .into_iter()
+    .filter(|(present, _)| *present)
+    .fold(0, |bits, (_, bit)| bits | bit);
+    if effects == 0 {
+        return (0, 0);
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!(
+        "{:?}",
+        (
+            &paint.shadows,
+            &paint.images,
+            &paint.sizes,
+            &paint.positions,
+            &paint.repeats,
+            &paint.clips,
+            &paint.origins,
+            &paint.filters,
+            style.color,
+        )
+    )
+    .hash(&mut hasher);
+    (effects, hasher.finish())
+}
+
+fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
+    SnShadow {
+        x: shadow.x,
+        y: shadow.y,
+        blur: shadow.blur,
+        spread: shadow.spread,
+        color: shadow.color.resolve(current).into(),
+        inset: shadow.inset,
     }
 }
 
@@ -437,11 +737,22 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
 pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -> *mut SnCore {
     Box::into_raw(Box::new(SnCore {
         core: Core::new(Box::new(Callback { context, measure })),
+        svg_commands: Vec::new(),
+        svg_clips: Vec::new(),
+        svg_stops: Vec::new(),
         nodes: Vec::new(),
         value: String::new(),
         ids: Vec::new(),
         removed: Vec::new(),
         seen: HashMap::new(),
+        faces: Vec::new(),
+        font_sources: Vec::new(),
+        font_ranges: Vec::new(),
+        shadows: Vec::new(),
+        layers: Vec::new(),
+        stops: Vec::new(),
+        filters: Vec::new(),
+        font_data: Vec::new(),
     }))
 }
 
@@ -552,18 +863,20 @@ pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
             if !visited.insert(id) {
                 continue;
             }
-            let (Some(node), Some(&(print, index))) = (core.render_node(id), seen.get(&id)) else {
-                continue;
-            };
-            let Some(style) = core.style(node.style_of) else {
-                continue;
-            };
-            let mut converted = node_of(core, node, style);
-            converted.index = index;
-            let next = fingerprint(&converted);
-            if next != print || forced.contains(&id) {
-                nodes.push(converted);
-                seen.insert(id, (next, index));
+            for node in core.fragments(id) {
+                let Some(&(print, index)) = seen.get(&node.id) else {
+                    continue;
+                };
+                let Some(style) = core.style(node.style_of) else {
+                    continue;
+                };
+                let mut converted = node_of(core, node, style);
+                converted.index = index;
+                let next = fingerprint(&converted);
+                if next != print || forced.contains(&id) {
+                    nodes.push(converted);
+                    seen.insert(node.id, (next, index));
+                }
             }
         }
     }
@@ -662,4 +975,449 @@ pub unsafe extern "C" fn sn_core_media_matches(core: *mut SnCore, query: SnStr) 
     let core = unsafe { &mut *core };
     let query = unsafe { query.to_string() };
     core.core.media_matches(&query)
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Each face's
+/// `ranges` holds `range_count` pairs of inclusive code point bounds; URLs are as written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_font_faces(core: *mut SnCore) -> SnFontFaces {
+    let SnCore {
+        core,
+        faces,
+        font_sources,
+        font_ranges,
+        ..
+    } = unsafe { &mut *core };
+    faces.clear();
+    font_sources.clear();
+    font_ranges.clear();
+    for face in core.font_faces() {
+        font_sources.extend(face.sources.iter().map(|source| SnFontSource {
+            url: SnStr::of(&source.url),
+            format: SnStr::of(&source.format),
+            local: source.local,
+        }));
+        font_ranges.extend(face.ranges.iter().flatten());
+    }
+    let (mut source_at, mut range_at) = (0, 0);
+    for face in core.font_faces() {
+        faces.push(SnFontFace {
+            family: SnStr::of(&face.family),
+            sources: font_sources[source_at..].as_ptr(),
+            source_count: face.sources.len(),
+            weight: face.weight,
+            style: face.style,
+            oblique: face.oblique,
+            stretch: face.stretch,
+            ranges: font_ranges[range_at..].as_ptr(),
+            range_count: face.ranges.len(),
+            display: face.display,
+        });
+        source_at += face.sources.len();
+        range_at += face.ranges.len() * 2;
+    }
+    SnFontFaces {
+        faces: faces.as_ptr(),
+        count: faces.len(),
+        generation: core.font_generation(),
+    }
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
+    let core = unsafe { &mut *core };
+    core.core.invalidate_fonts();
+}
+
+/// # Safety
+/// `core` must be live and `data` must point to `len` readable bytes. The result stays valid
+/// until the next call on `core`. WOFF and WOFF2 data come back as an OpenType font; other data
+/// comes back unchanged; data that fails to decode comes back empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_decode_font(
+    core: *mut SnCore,
+    data: *const u8,
+    len: usize,
+) -> SnStr {
+    let core = unsafe { &mut *core };
+    let bytes = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    core.font_data = match bytes.get(..4) {
+        Some(b"wOFF") => wuff::decompress_woff1(bytes).unwrap_or_default(),
+        Some(b"wOF2") => wuff::decompress_woff2(bytes).unwrap_or_default(),
+        _ => bytes.to_vec(),
+    };
+    SnStr {
+        ptr: core.font_data.as_ptr(),
+        len: core.font_data.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Layers are
+/// listed topmost first; rects are relative to the node's border box.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
+    let SnCore {
+        core,
+        shadows,
+        layers,
+        stops,
+        filters,
+        ..
+    } = unsafe { &mut *core };
+    shadows.clear();
+    layers.clear();
+    stops.clear();
+    filters.clear();
+    let empty = SnPaint {
+        shadows: shadows.as_ptr(),
+        shadow_count: 0,
+        layers: layers.as_ptr(),
+        layer_count: 0,
+        filters: filters.as_ptr(),
+        filter_count: 0,
+    };
+    let Some(frame) = core.frame(id) else {
+        return empty;
+    };
+    let Some(node) = core.render_node(id) else {
+        return empty;
+    };
+    let padding = node.padding;
+    let Some(style) = core.style(id) else {
+        return empty;
+    };
+    let current = style.color;
+    let paint = &style.paint;
+    shadows.extend(
+        paint
+            .shadows
+            .iter()
+            .map(|shadow| shadow_of(shadow, current)),
+    );
+    filters.extend(paint.filters.iter().map(|filter| SnFilter {
+        kind: filter.kind,
+        amount: filter.amount,
+        shadow: filter.shadow.map_or(
+            SnShadow {
+                x: 0.0,
+                y: 0.0,
+                blur: 0.0,
+                spread: 0.0,
+                color: Rgba::TRANSPARENT.into(),
+                inset: false,
+            },
+            |shadow| shadow_of(&shadow, current),
+        ),
+        matrix: paint::filter_matrix(filter).unwrap_or(paint::IDENTITY_COLORS),
+    }));
+    let border = [0, 1, 2, 3].map(|side| style.border(side));
+    let boxes = [
+        [0.0, 0.0, frame.width, frame.height],
+        [
+            border[3],
+            border[0],
+            frame.width - border[1] - border[3],
+            frame.height - border[0] - border[2],
+        ],
+        [
+            border[3] + padding[3],
+            border[0] + padding[0],
+            frame.width - border[1] - border[3] - padding[1] - padding[3],
+            frame.height - border[0] - border[2] - padding[0] - padding[2],
+        ],
+    ];
+    let cycle = |count: usize, at: usize| at % count.max(1);
+    let mut ranges = Vec::new();
+    for (at, image) in paint.images.iter().enumerate() {
+        let origin = boxes[usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2))];
+        let [x, y] = paint.positions[cycle(paint.positions.len(), at)];
+        let size = paint.sizes[cycle(paint.sizes.len(), at)];
+        let is_gradient = matches!(image, paint::Image::Gradient(_));
+        let (size_mode, explicit) = match size {
+            paint::Size::Cover => (1, [None, None]),
+            paint::Size::Contain => (2, [None, None]),
+            paint::Size::Explicit(w, h) => (0, [w, h]),
+        };
+        let tile_size = [0, 1].map(|axis| match explicit[axis] {
+            Some(len) => len.resolve(origin[2 + axis]),
+            None if is_gradient => origin[2 + axis],
+            None => -1.0,
+        });
+        let tile_size = if is_gradient && size_mode != 0 {
+            [origin[2], origin[3]]
+        } else {
+            tile_size
+        };
+        let tile = [
+            origin[0] + x.resolve(origin[2] - tile_size[0]),
+            origin[1] + y.resolve(origin[3] - tile_size[1]),
+            tile_size[0],
+            tile_size[1],
+        ];
+        let start = stops.len();
+        let mut layer = SnLayer {
+            kind: 0,
+            url: SnStr::EMPTY,
+            origin,
+            position: [x.px, x.pct, y.px, y.pct],
+            size_mode,
+            tile,
+            repeat: paint.repeats[cycle(paint.repeats.len(), at)],
+            clip: paint.clips[cycle(paint.clips.len(), at)],
+            start: [0.0; 2],
+            end: [0.0; 2],
+            center: [0.0; 2],
+            radius: [0.0; 2],
+            angle: 0.0,
+            stops: std::ptr::null(),
+            stop_count: 0,
+        };
+        match image {
+            paint::Image::None => {}
+            paint::Image::Url(url) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(url);
+            }
+            paint::Image::Gradient(gradient) => {
+                let geometry = paint::geometry(gradient, tile[2], tile[3]);
+                layer.kind = match gradient.shape {
+                    paint::Shape::Linear(_) => 2,
+                    paint::Shape::Radial { .. } => 3,
+                    paint::Shape::Conic { .. } => 4,
+                };
+                let resolved = paint::resolve_stops(gradient, geometry.length, current);
+                let mut radius = geometry.radius;
+                let extent = if layer.kind == 3 {
+                    let [cx, cy] = geometry.center;
+                    let [rx, ry] = radius;
+                    if rx > 0.0 && ry > 0.0 {
+                        [
+                            (0.0, 0.0),
+                            (tile[2], 0.0),
+                            (0.0, tile[3]),
+                            (tile[2], tile[3]),
+                        ]
+                        .into_iter()
+                        .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
+                        .fold(0.0, f32::max)
+                        .max(1e-3)
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let spread = if layer.kind == 3 && (radius[0] <= 0.0 || radius[1] <= 0.0) {
+                    let last = resolved
+                        .last()
+                        .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
+                    radius = [1.0, 1.0];
+                    vec![(last, 0.0), (last, 1.0)]
+                } else {
+                    paint::spread_stops(gradient, resolved, extent)
+                };
+                layer.start = geometry.start;
+                layer.end = geometry.end;
+                layer.center = geometry.center;
+                layer.radius = radius.map(|r| r * extent);
+                layer.angle = geometry.angle;
+                stops.extend(spread.into_iter().map(|(color, offset)| SnStop {
+                    color: color.into(),
+                    offset: offset / extent,
+                }));
+            }
+        }
+        ranges.push((start, stops.len() - start));
+        layers.push(layer);
+    }
+    for (layer, (start, count)) in layers.iter_mut().zip(ranges) {
+        layer.stops = stops[start..].as_ptr();
+        layer.stop_count = count;
+    }
+    SnPaint {
+        shadows: shadows.as_ptr(),
+        shadow_count: shadows.len(),
+        layers: layers.as_ptr(),
+        layer_count: layers.len(),
+        filters: filters.as_ptr(),
+        filter_count: filters.len(),
+    }
+}
+
+fn svg_path(list: &crate::vector::DisplayList, shape: &crate::vector::Shape) -> SnSvgPath {
+    let verbs = list.verbs(shape);
+    let points = list.points(shape);
+    SnSvgPath {
+        verbs: verbs.as_ptr(),
+        verb_count: verbs.len(),
+        points: points.as_ptr(),
+        point_count: points.len() / 2,
+        transform: shape.transform,
+        rule: shape.rule,
+    }
+}
+
+fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPaint {
+    use crate::vector::{Paint, span};
+    let mut out = SnSvgPaint {
+        kind: SN_SVG_PAINT_NONE,
+        color: Rgba::TRANSPARENT.into(),
+        start: [0.0; 2],
+        end: [0.0; 2],
+        radius: 0.0,
+        start_radius: 0.0,
+        transform: paint::IDENTITY_AFFINE,
+        spread: 0,
+        stops: stops.as_ptr(),
+        stop_count: 0,
+    };
+    match paint {
+        None => {}
+        Some(Paint::Color(color)) => {
+            out.kind = SN_SVG_PAINT_COLOR;
+            out.color = (*color).into();
+        }
+        Some(Paint::Linear {
+            start,
+            end,
+            transform,
+            spread,
+            stops: range,
+        }) => {
+            out.kind = SN_SVG_PAINT_LINEAR;
+            out.start = *start;
+            out.end = *end;
+            out.transform = *transform;
+            out.spread = *spread;
+            out.stops = stops[span(*range)].as_ptr();
+            out.stop_count = range.1;
+        }
+        Some(Paint::Radial {
+            focal,
+            center,
+            radius,
+            focal_radius,
+            transform,
+            spread,
+            stops: range,
+        }) => {
+            out.kind = SN_SVG_PAINT_RADIAL;
+            out.start = *focal;
+            out.end = *center;
+            out.radius = *radius;
+            out.start_radius = *focal_radius;
+            out.transform = *transform;
+            out.spread = *spread;
+            out.stops = stops[span(*range)].as_ptr();
+            out.stop_count = range.1;
+        }
+    }
+    out
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Commands are in
+/// paint order; every path transform maps path coordinates into the node's border box. `key`
+/// matches the node's `svg` field, and is 0 when the node draws no SVG.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
+    use crate::vector::{Command, span};
+    let SnCore {
+        core,
+        svg_commands,
+        svg_clips,
+        svg_stops,
+        ..
+    } = unsafe { &mut *core };
+    svg_commands.clear();
+    svg_clips.clear();
+    svg_stops.clear();
+    core.update();
+    let key = core.drawing_key(id);
+    let Some(list) = core.drawing(id) else {
+        return SnSvg {
+            commands: svg_commands.as_ptr(),
+            count: 0,
+            key: 0,
+        };
+    };
+    svg_stops.extend(list.stops.iter().map(|(color, offset)| SnStop {
+        color: (*color).into(),
+        offset: *offset,
+    }));
+    svg_clips.extend(list.clips.iter().map(|shape| svg_path(list, shape)));
+    let empty_path = SnSvgPath {
+        verbs: list.verbs.as_ptr(),
+        verb_count: 0,
+        points: list.points.as_ptr(),
+        point_count: 0,
+        transform: paint::IDENTITY_AFFINE,
+        rule: 0,
+    };
+    for command in &list.commands {
+        let mut out = SnSvgCommand {
+            kind: SN_SVG_POP,
+            node: u32::MAX,
+            path: empty_path,
+            paint: svg_paint(None, svg_stops),
+            width: 0.0,
+            cap: 0,
+            join: 0,
+            miter: 4.0,
+            dashes: list.dashes.as_ptr(),
+            dash_count: 0,
+            dash_offset: 0.0,
+            opacity: 1.0,
+            clips: svg_clips.as_ptr(),
+            clip_count: 0,
+        };
+        match command {
+            Command::Fill { node, shape, paint } => {
+                out.kind = SN_SVG_FILL;
+                out.node = *node;
+                out.path = svg_path(list, shape);
+                out.paint = svg_paint(Some(paint), svg_stops);
+            }
+            Command::Stroke {
+                node,
+                shape,
+                paint,
+                stroke,
+            } => {
+                let dashes = &list.dashes[span(stroke.dashes)];
+                out.kind = SN_SVG_STROKE;
+                out.node = *node;
+                out.path = svg_path(list, shape);
+                out.paint = svg_paint(Some(paint), svg_stops);
+                out.width = stroke.width;
+                out.cap = stroke.cap;
+                out.join = stroke.join;
+                out.miter = stroke.miter;
+                out.dashes = dashes.as_ptr();
+                out.dash_count = dashes.len();
+                out.dash_offset = stroke.offset;
+            }
+            Command::Push { opacity, clips } => {
+                out.kind = SN_SVG_PUSH;
+                out.opacity = *opacity;
+                out.clips = svg_clips[span(*clips)].as_ptr();
+                out.clip_count = clips.1;
+            }
+            Command::Pop => {}
+        }
+        svg_commands.push(out);
+    }
+    SnSvg {
+        commands: svg_commands.as_ptr(),
+        count: svg_commands.len(),
+        key,
+    }
 }

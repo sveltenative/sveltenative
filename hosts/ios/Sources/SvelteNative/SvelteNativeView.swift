@@ -6,9 +6,9 @@ import UIKit.UIGestureRecognizerSubclass
 
 private let log = Logger(subsystem: "dev.sveltenative", category: "host")
 
-private let measure: SnMeasure = { context, text, font, maxWidth in
-  guard let context, let font else { return SnMeasured(width: 0, height: 0, baseline: 0) }
-  return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee, maxWidth: maxWidth)
+private let measure: SnMeasure = { context, text, font in
+  guard let context, let font else { return SnMeasured() }
+  return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
 @MainActor
@@ -182,6 +182,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       let value = sn_core_attribute(core, id, SnStr(ptr: bytes.baseAddress, len: bytes.count))
       return value.ptr == nil ? nil : String(value)
     }
+  }
+
+  func svg(_ id: UInt32) -> SvgDrawing {
+    SvgDrawing(sn_core_svg(core, id))
   }
 
   private func render() {
@@ -395,6 +399,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineScreenshot() -> String {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
+    format.preferredRange = .standard
     let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
       if window == nil || !drawHierarchy(in: bounds, afterScreenUpdates: true) {
         layer.render(in: context.cgContext)

@@ -27,7 +27,8 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 48;
+constexpr int STRIDE = 54;
+constexpr int SLOTS = 5;
 constexpr uint32_t NONE = UINT32_MAX;
 
 enum Flag : int32_t {
@@ -35,7 +36,7 @@ enum Flag : int32_t {
   CLIPS = 1 << 1,
   ITALIC = 1 << 2,
   DISABLED = 1 << 3,
-  WRAPS = 1 << 4,
+  RTL = 1 << 4,
   CHECKED = 1 << 5,
   FOCUSED = 1 << 6,
   READONLY = 1 << 7,
@@ -172,6 +173,7 @@ struct Node {
   std::string tag;
   std::string text;
   std::string family;
+  std::string features;
   std::string image;
   std::vector<uint32_t> children;
   Area bounds{};
@@ -181,6 +183,55 @@ struct Node {
   bool lazy = false;
   bool requested = false;
 };
+
+void encodePath(std::vector<float>& out, const SnSvgPath& path) {
+  out.insert(out.end(), path.transform, path.transform + 6);
+  out.push_back(path.rule);
+  out.push_back(static_cast<float>(path.verb_count));
+  for (size_t i = 0; i < path.verb_count; ++i) out.push_back(path.verbs[i]);
+  out.push_back(static_cast<float>(path.point_count));
+  out.insert(out.end(), path.points, path.points + path.point_count * 2);
+}
+
+void encodeColor(std::vector<float>& out, SnColor color) {
+  out.insert(out.end(), {color.r, color.g, color.b, color.a});
+}
+
+void encodePaint(std::vector<float>& out, const SnSvgPaint& paint) {
+  out.push_back(paint.kind);
+  if (paint.kind == 1) encodeColor(out, paint.color);
+  if (paint.kind < 2) return;
+  out.insert(out.end(), {paint.start[0], paint.start[1], paint.end[0], paint.end[1], paint.radius, paint.start_radius});
+  out.insert(out.end(), paint.transform, paint.transform + 6);
+  out.push_back(paint.spread);
+  out.push_back(static_cast<float>(paint.stop_count));
+  for (size_t i = 0; i < paint.stop_count; ++i) {
+    encodeColor(out, paint.stops[i].color);
+    out.push_back(paint.stops[i].offset);
+  }
+}
+
+std::vector<float> encodeSvg(const SnSvg& svg) {
+  std::vector<float> out{static_cast<float>(svg.count)};
+  for (size_t i = 0; i < svg.count; ++i) {
+    const SnSvgCommand& command = svg.commands[i];
+    out.push_back(command.kind);
+    if (command.kind == 2) {
+      out.push_back(command.opacity);
+      out.push_back(static_cast<float>(command.clip_count));
+      for (size_t clip = 0; clip < command.clip_count; ++clip) encodePath(out, command.clips[clip]);
+    }
+    if (command.kind > 1) continue;
+    encodePath(out, command.path);
+    encodePaint(out, command.paint);
+    if (command.kind == 0) continue;
+    out.insert(out.end(), {command.width, static_cast<float>(command.cap), static_cast<float>(command.join), command.miter});
+    out.push_back(static_cast<float>(command.dash_count));
+    out.insert(out.end(), command.dashes, command.dashes + command.dash_count);
+    out.push_back(command.dash_offset);
+  }
+  return out;
+}
 
 std::string copy(SnStr value) {
   return value.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(value.ptr), value.len);
@@ -339,10 +390,12 @@ struct Host {
       if (!node.image.empty()) images.push_back(source.id);
     }
     node.data = source;
-    node.data.tag = node.data.text = node.data.font.family = node.data.image = SnStr{nullptr, 0};
+    node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
+        SnStr{nullptr, 0};
     node.tag = copy(source.tag);
     node.text = copy(source.text);
     node.family = copy(source.font.family);
+    node.features = copy(source.font.features);
     node.changed = true;
     if (source.focused) {
       focusedId = source.id;
@@ -497,7 +550,7 @@ struct Host {
     size_t count = emitted.size();
     frame.assign(count * STRIDE, 0);
     jclass stringClass = e->FindClass("java/lang/String");
-    jobjectArray strings = e->NewObjectArray(static_cast<jsize>(count * 4), stringClass, nullptr);
+    jobjectArray strings = e->NewObjectArray(static_cast<jsize>(count * SLOTS), stringClass, nullptr);
     std::string lastFamily;
     jstring family = nullptr;
     auto put = [&](size_t slot, const std::string& value) {
@@ -511,7 +564,7 @@ struct Host {
       const SnNode& node = item.data;
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
-                      (node.disabled ? DISABLED : 0) | (node.font.wraps ? WRAPS : 0) | (node.checked ? CHECKED : 0) |
+                      (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
                       (node.focused ? FOCUSED : 0) | (node.readonly ? READONLY : 0) |
                       (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0);
       out[0] = static_cast<int32_t>(node.id);
@@ -550,16 +603,22 @@ struct Host {
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
-      put(i * 4, item.text);
-      put(i * 4 + 2, item.tag);
-      put(i * 4 + 3, item.image);
+      out[48] = bits(node.baseline);
+      out[49] = bits(node.word_spacing);
+      out[50] = node.font.numeric;
+      out[51] = static_cast<int32_t>(node.svg & 0xffffffffu);
+      out[52] = static_cast<int32_t>(node.svg >> 32);
+      put(i * SLOTS, item.text);
+      put(i * SLOTS + 2, item.tag);
+      put(i * SLOTS + 3, item.image);
+      put(i * SLOTS + 4, item.features);
       if (item.text.empty()) continue;
       if (family == nullptr || item.family != lastFamily) {
         if (family != nullptr) e->DeleteLocalRef(family);
         family = javaString(e, reinterpret_cast<const uint8_t*>(item.family.data()), item.family.size());
         lastFamily = item.family;
       }
-      e->SetObjectArrayElement(strings, static_cast<jsize>(i * 4 + 1), family);
+      e->SetObjectArrayElement(strings, static_cast<jsize>(i * SLOTS + 1), family);
     }
     if (family != nullptr) e->DeleteLocalRef(family);
     jobjectArray sources = e->NewObjectArray(static_cast<jsize>(loads.size()), stringClass, nullptr);
@@ -1168,19 +1227,21 @@ struct Host {
   }
 };
 
-SnMeasured measureText(void* context, SnStr text, const SnFont* font, float maxWidth) {
+SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
   jstring content = javaString(e, text.ptr, text.len);
   jstring family = javaString(e, font->family.ptr, font->family.len);
+  jstring features = javaString(e, font->features.ptr, font->features.len);
   e->CallVoidMethod(host->owner, host->measure, content, family, font->size, static_cast<jint>(font->weight),
-                    static_cast<jboolean>(font->italic), font->letter_spacing, font->line_height,
-                    static_cast<jboolean>(font->wraps), maxWidth, host->measured);
+                    static_cast<jboolean>(font->italic), font->letter_spacing, static_cast<jint>(font->numeric),
+                    features, host->measured);
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
-  float out[3] = {0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 3, out);
-  return {out[0], out[1], out[2]};
+  e->DeleteLocalRef(features);
+  float out[5] = {0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 5, out);
+  return {out[0], out[1], out[2], out[3], out[4]};
 }
 
 Host* from(jlong handle) {
@@ -1207,7 +1268,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->owner = env->NewGlobalRef(owner);
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
-  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFFZF[F)V");
+  host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
@@ -1375,6 +1436,13 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeCompleted(JNIEnv* 
   std::optional<std::u16string> message;
   if (error != nullptr) message = nativeString(env, error);
   from(handle)->completed(id, std::move(message));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
+  std::vector<float> values = encodeSvg(sn_core_svg(from(handle)->core, static_cast<uint32_t>(id)));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,

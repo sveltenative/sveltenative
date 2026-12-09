@@ -267,7 +267,7 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
-        true
+        !self.data().svg
     }
 
     fn has_local_name(&self, local_name: &str) -> bool {

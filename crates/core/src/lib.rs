@@ -1,11 +1,18 @@
+pub mod container;
 pub mod css;
 pub mod ffi;
+pub mod font;
+pub mod grid;
 pub mod layout;
+pub mod motion;
+pub mod paint;
 pub mod select;
 pub mod style;
+pub mod svg;
 pub mod text;
 pub mod tree;
 pub mod values;
+pub mod vector;
 
 use layout::{Frame, Layout, LayoutState, RenderNode};
 use style::{ComputedStyle, Env, Reach, Styler};
@@ -31,6 +38,7 @@ pub mod op {
     pub const NONE: u32 = u32::MAX;
 }
 
+const CONTAINER_PASSES: usize = 4;
 const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
@@ -51,6 +59,14 @@ pub enum OpError {
     Hierarchy(usize),
 }
 
+struct Drawing {
+    key: u64,
+    offset: [f32; 2],
+    size: [f32; 2],
+    markup: vector::Markup,
+    list: Option<vector::DisplayList>,
+}
+
 pub struct Core {
     tree: Tree,
     styler: Styler,
@@ -67,6 +83,9 @@ pub struct Core {
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: std::collections::HashMap<NodeId, (f32, f32)>,
+    containers: std::collections::HashMap<NodeId, [f32; 2]>,
+    drawings: std::collections::HashMap<NodeId, Drawing>,
+    redraw: std::collections::HashSet<NodeId>,
 }
 
 impl Core {
@@ -90,6 +109,15 @@ impl Core {
             dirty: true,
             measurer,
             scroll: std::collections::HashMap::new(),
+            containers: std::collections::HashMap::new(),
+            drawings: std::collections::HashMap::new(),
+            redraw: std::collections::HashSet::new(),
+        }
+    }
+
+    fn vector_changed(&mut self, id: NodeId) {
+        if let Some(root) = self.tree.get(id).and_then(|_| self.tree.svg_root(id)) {
+            self.redraw.insert(root);
         }
     }
 
@@ -101,6 +129,11 @@ impl Core {
         self.env = env;
         self.full_restyle = true;
         self.layout.invalidate(&self.tree, HTML);
+        self.dirty = true;
+    }
+
+    pub fn invalidate_fonts(&mut self) {
+        self.layout = LayoutState::default();
         self.dirty = true;
     }
 
@@ -125,6 +158,17 @@ impl Core {
 
     fn children_changed(&mut self, parent: NodeId) {
         self.invalidate(parent, RESTYLE_SELF);
+        self.content_changed(parent);
+    }
+
+    fn content_changed(&mut self, parent: NodeId) {
+        let mut current = Some(parent);
+        while let Some(id) = current {
+            if auto_direction(&self.tree, id).is_some() {
+                self.invalidate(id, RESTYLE_SUBTREE);
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
     }
 
     fn focus_moved(&mut self, moved: &[NodeId]) {
@@ -250,6 +294,8 @@ impl Core {
                     {
                         return Err(OpError::Hierarchy(at));
                     }
+                    self.vector_changed(args[0]);
+                    self.vector_changed(args[1]);
                     let moved: Vec<NodeId> = match self.tree.node(args[1]).kind {
                         Kind::Fragment => self.tree.children(args[1]).collect(),
                         _ => vec![args[1]],
@@ -273,6 +319,7 @@ impl Core {
                     return Err(OpError::MissingNode(args[0], at));
                 }
                 op::REMOVE => {
+                    self.vector_changed(args[0]);
                     let parent = self.tree.node(args[0]).parent;
                     if let Some(parent) = parent {
                         self.layout.invalidate(&self.tree, parent);
@@ -289,7 +336,9 @@ impl Core {
                         node.kind = Kind::Text(text(args[1])?.clone());
                     }
                     if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
+                        self.vector_changed(parent);
                         self.invalidate(parent, RESTYLE_SELF);
+                        self.content_changed(parent);
                         self.layout.invalidate(&self.tree, parent);
                     }
                 }
@@ -340,6 +389,7 @@ impl Core {
                         return Err(OpError::MissingNode(args[0], at));
                     }
                     if let Some(parent) = self.tree.node(args[0]).parent {
+                        self.vector_changed(parent);
                         self.layout.invalidate(&self.tree, parent);
                         self.position_changed(args[0]);
                         self.focus_moved(&[args[0]]);
@@ -363,11 +413,10 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId) {
         self.element_changed(id);
         self.changes.attributes.push(id);
-        if self
-            .tree
-            .element(id)
-            .is_some_and(|element| matches!(element.tag.as_str(), "img" | "input" | "textarea"))
-        {
+        self.vector_changed(id);
+        if self.tree.element(id).is_some_and(|element| {
+            matches!(element.tag.as_str(), "img" | "input" | "textarea" | "svg")
+        }) {
             self.layout.invalidate(&self.tree, id);
         }
     }
@@ -403,30 +452,48 @@ impl Core {
         let mut rem = self.styles[HTML as usize]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
+        let viewport = [self.env.width, self.env.height];
         let mut stack = vec![(HTML, full)];
         while let Some((id, forced)) = stack.pop() {
             let flags = std::mem::take(&mut self.restyle[id as usize]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             if force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none() {
-                let style = match self.tree.node(id).parent.filter(|_| id != HTML) {
-                    Some(parent) => {
-                        let parent_style =
-                            self.styles[parent as usize].clone().expect("parent styled");
-                        self.styler
-                            .compute(&self.tree, id, &parent_style, &initial, &self.env, rem)
-                    }
-                    None => self.styler.compute(
-                        &self.tree,
-                        id,
-                        &initial,
-                        &initial,
-                        &self.env,
-                        self.env.medium(),
-                    ),
+                let parent = self.tree.node(id).parent.filter(|_| id != HTML);
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem: if parent.is_some() {
+                        rem
+                    } else {
+                        self.env.medium()
+                    },
+                    viewport,
                 };
+                let mut style = match parent {
+                    Some(parent) => {
+                        let parent_style = self.styles[parent as usize]
+                            .as_ref()
+                            .expect("parent styled");
+                        self.styler
+                            .compute(&lookup, id, parent_style, &initial, &self.env)
+                    }
+                    None => self
+                        .styler
+                        .compute(&lookup, id, &initial, &initial, &self.env),
+                };
+                if let Some(rtl) = auto_direction(&self.tree, id) {
+                    style.rtl = rtl;
+                }
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
+                }
+                if self.styles[id as usize].as_ref() != Some(&style)
+                    && self.tree.element(id).is_some_and(|element| element.svg)
+                    && let Some(root) = self.tree.svg_root(id)
+                {
+                    self.redraw.insert(root);
                 }
                 if let Some(previous) = &self.styles[id as usize] {
                     if *previous != style {
@@ -461,22 +528,146 @@ impl Core {
         if !self.dirty {
             return;
         }
-        self.restyle();
-        self.dirty = false;
-        if !self.layout.needs_layout() {
-            return;
+        for _ in 0..CONTAINER_PASSES {
+            self.restyle();
+            if self.layout.needs_layout() {
+                self.render = Layout::new(
+                    &self.tree,
+                    &self.styles,
+                    &mut self.layout,
+                    self.measurer.as_ref(),
+                )
+                .run(self.env.width, self.env.height);
+                self.changes.layout = true;
+                self.render_index.clear();
+                for (index, node) in self.render.iter().enumerate() {
+                    self.render_index.entry(node.id).or_insert(index);
+                }
+            }
+            if !self.sync_containers() {
+                break;
+            }
         }
-        self.render = Layout::new(&self.tree, &self.styles, &mut self.layout).run(
-            self.env.width,
-            self.env.height,
-            self.measurer.as_ref(),
-        );
-        self.changes.layout = true;
-        self.render_index.clear();
-        for (index, node) in self.render.iter().enumerate() {
-            self.render_index.entry(node.id).or_insert(index);
-        }
+        self.sync_drawings();
         self.dirty = false;
+    }
+
+    fn sync_drawings(&mut self) {
+        let forced = std::mem::take(&mut self.redraw);
+        let mut roots: Vec<NodeId> = forced.iter().copied().collect();
+        if self.changes.layout {
+            self.drawings
+                .retain(|id, _| self.render_index.contains_key(id));
+            roots.extend(
+                self.render
+                    .iter()
+                    .filter(|node| node.id == node.style_of && node.paint == layout::Paint::Box)
+                    .map(|node| node.id)
+                    .filter(|&id| {
+                        self.tree
+                            .element(id)
+                            .is_some_and(|element| element.svg && element.tag == "svg")
+                    }),
+            );
+        }
+        roots.sort_unstable();
+        roots.dedup();
+        for id in roots {
+            let (Some(node), Some(style)) = (self.render_node(id), self.style(id)) else {
+                continue;
+            };
+            if !self
+                .tree
+                .element(id)
+                .is_some_and(|element| element.svg && element.tag == "svg")
+            {
+                continue;
+            }
+            let left = style.border(3) + node.padding[3];
+            let top = style.border(0) + node.padding[0];
+            let size = [
+                (node.frame.width - left - style.border(1) - node.padding[1]).max(0.0),
+                (node.frame.height - top - style.border(2) - node.padding[2]).max(0.0),
+            ];
+            let offset = [left, top];
+            let previous = self.drawings.get(&id);
+            if !forced.contains(&id)
+                && previous.is_some_and(|drawing| drawing.size == size && drawing.offset == offset)
+            {
+                continue;
+            }
+            let markup = vector::markup(&self.tree, &self.styles, id, size);
+            if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
+            {
+                continue;
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&markup.text, &mut hasher);
+            std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
+            let key = std::hash::Hasher::finish(&hasher).max(1);
+            self.drawings.insert(
+                id,
+                Drawing {
+                    key,
+                    offset,
+                    size,
+                    markup,
+                    list: None,
+                },
+            );
+            self.changes.styles.push(id);
+        }
+    }
+
+    pub fn drawing_key(&self, id: NodeId) -> u64 {
+        self.drawings.get(&id).map_or(0, |drawing| drawing.key)
+    }
+
+    pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
+        self.update();
+        let drawing = self.drawings.get_mut(&id)?;
+        if drawing.list.is_none() {
+            drawing.list = Some(vector::build(&drawing.markup, drawing.offset));
+        }
+        drawing.list.as_ref()
+    }
+
+    fn sync_containers(&mut self) -> bool {
+        let mut sizes = std::collections::HashMap::new();
+        for node in &self.render {
+            let Some(style) = self.style(node.id).filter(|style| {
+                node.id == node.style_of && style.container_type != container::NORMAL
+            }) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            sizes.insert(
+                node.id,
+                [
+                    inner(node.frame.width, 1, 3),
+                    inner(node.frame.height, 0, 2),
+                ],
+            );
+        }
+        if sizes == self.containers {
+            return false;
+        }
+        let changed: Vec<NodeId> = sizes
+            .iter()
+            .filter(|(id, size)| self.containers.get(id) != Some(size))
+            .map(|(id, _)| *id)
+            .collect();
+        self.containers = sizes;
+        if !self.styler.dependencies().containers {
+            return false;
+        }
+        for id in &changed {
+            self.invalidate(*id, RESTYLE_SUBTREE);
+        }
+        !changed.is_empty()
     }
 
     pub fn take_changes(&mut self) -> Changes {
@@ -486,6 +677,29 @@ impl Core {
 
     pub fn render_node(&self, id: NodeId) -> Option<&RenderNode> {
         self.render.get(*self.render_index.get(&id)?)
+    }
+
+    pub fn fragments(&self, node: NodeId) -> &[RenderNode] {
+        let Some(&start) = self.render_index.get(&node) else {
+            return &[];
+        };
+        let end = self.render[start..]
+            .iter()
+            .position(|fragment| fragment.node != node)
+            .map_or(self.render.len(), |count| start + count);
+        &self.render[start..end]
+    }
+
+    fn union(&self, node: NodeId) -> Option<RenderNode> {
+        let fragments = self.fragments(node);
+        let first = fragments.first()?;
+        let mut union = first.clone();
+        for fragment in &fragments[1..] {
+            if fragment.paint.class() == first.paint.class() {
+                union.frame = union.frame.union(fragment.frame);
+            }
+        }
+        Some(union)
     }
 
     pub fn render_nodes(&mut self) -> &[RenderNode] {
@@ -503,6 +717,21 @@ impl Core {
             "left" => Some(3),
             _ => None,
         };
+        if let Some(columns) = match name {
+            "grid-template-columns" => Some(true),
+            "grid-template-rows" => Some(false),
+            _ => None,
+        } && matches!(
+            style.display,
+            style::Display::Grid | style::Display::InlineGrid
+        ) && let Some(taffy::DetailedLayoutInfo::Grid(info)) = self.layout.detailed(id)
+        {
+            return Some(grid::used_tracks(if columns {
+                &info.columns
+            } else {
+                &info.rows
+            }));
+        }
         let used = match (side("margin-"), side("padding-")) {
             (Some(i), _) if style.margin[i].is_none_or(|len| len.pct != 0.0) => Some((i, true)),
             (_, Some(i)) if style.padding[i].pct != 0.0 => Some((i, false)),
@@ -510,7 +739,7 @@ impl Core {
         };
         if let Some((i, is_margin)) = used
             && style.display != style::Display::None
-            && let Some(node) = self.render.iter().find(|node| node.id == id)
+            && let Some(node) = self.render_node(id)
         {
             let value = if is_margin {
                 node.margin[i]
@@ -518,6 +747,28 @@ impl Core {
                 node.padding[i]
             };
             return Some(format!("{}px", values::serialize_number(value)));
+        }
+        if matches!(name, "transform" | "transform-origin")
+            && let Some(node) = self.render_node(id)
+        {
+            let atomic = style.display != style::Display::Inline
+                || self.control(id).is_some()
+                || matches!(self.tag(id), Some("img" | "button" | "select" | "svg"));
+            let snap = |value: f32| (value * 64.0).trunc() / 64.0;
+            let frame = node.frame;
+            let size = if atomic {
+                [
+                    snap(frame.x + frame.width) - snap(frame.x),
+                    snap(frame.y + frame.height) - snap(frame.y),
+                ]
+            } else {
+                [0.0, 0.0]
+            };
+            return Some(if name == "transform" {
+                paint::transform_css(&style.paint, size)
+            } else {
+                paint::origin_css(&style.paint, size)
+            });
         }
         style.css_value(name)
     }
@@ -537,10 +788,7 @@ impl Core {
 
     pub fn frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
-        self.render
-            .iter()
-            .find(|node| node.id == id)
-            .map(|node| node.frame)
+        self.union(id).map(|node| node.frame)
     }
 
     pub fn tag(&self, id: NodeId) -> Option<&str> {
@@ -646,6 +894,18 @@ impl Core {
         layout::Control::of(&self.tree, id)
     }
 
+    pub fn font_faces(&self) -> impl Iterator<Item = &font::FontFace> {
+        self.styler.font_faces()
+    }
+
+    pub fn font_generation(&self) -> u32 {
+        self.styler.font_generation()
+    }
+
+    pub fn keyframes(&self, name: &str) -> Option<&motion::Keyframes> {
+        self.styler.keyframes(name)
+    }
+
     pub fn query(&self, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
         self.tree.get(scope)?;
         select::query(&self.tree, scope, selector)
@@ -655,57 +915,230 @@ impl Core {
         self.tree.element(id)?.attr(name)
     }
 
+    pub fn local_transform(&self, node: &RenderNode) -> Option<paint::Affine> {
+        if node.id != node.style_of || node.paint != layout::Paint::Box {
+            return None;
+        }
+        let style = self.style(node.id)?;
+        if !style.paint.has_transform() || style.display == style::Display::Inline {
+            return None;
+        }
+        let size = [node.frame.width, node.frame.height];
+        Some(paint::affine(&paint::full_matrix(&style.paint, size)))
+    }
+
+    pub fn paint_order(&self, node: &RenderNode) -> i32 {
+        let Some(style) = (node.node == node.style_of)
+            .then(|| self.style(node.style_of))
+            .flatten()
+        else {
+            return 0;
+        };
+        let positioned = style.position != style::Position::Static;
+        let item = node
+            .parent
+            .and_then(|parent| self.style(parent))
+            .is_some_and(|parent| {
+                matches!(
+                    parent.display,
+                    style::Display::Flex
+                        | style::Display::InlineFlex
+                        | style::Display::Grid
+                        | style::Display::InlineGrid
+                )
+            });
+        match style.z_index.filter(|_| positioned || item) {
+            Some(z) if z < 0 => z,
+            Some(z) if z > 0 => z.saturating_add(1),
+            z if positioned
+                || z.is_some()
+                || style.opacity < 1.0
+                || style.paint.has_transform()
+                || !style.paint.filters.is_empty()
+                || style.paint.isolate =>
+            {
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    fn step(&self, index: usize) -> paint::Affine {
+        let node = &self.render[index];
+        let (sx, sy) = match node.parent {
+            Some(parent) => self.child_shift(parent),
+            None => self.scroll_offset(HTML),
+        };
+        let offset = [1.0, 0.0, 0.0, 1.0, node.frame.x - sx, node.frame.y - sy];
+        match self.local_transform(node) {
+            Some(local) => paint::compose(&offset, &local),
+            None => offset,
+        }
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        let mut origins = std::collections::HashMap::new();
-        let mut hit = None;
-        let viewport = self.scroll_offset(HTML);
-        for node in &self.render {
-            let (px, py) = match node.parent {
-                Some(parent) => {
-                    let (ox, oy) = origins.get(&parent).copied().unwrap_or((0.0, 0.0));
-                    let (sx, sy) = self.child_shift(parent);
-                    (ox - sx, oy - sy)
-                }
-                None => (-viewport.0, -viewport.1),
-            };
-            let (ax, ay) = (px + node.frame.x, py + node.frame.y);
-            origins.insert(node.id, (ax, ay));
-            let visible = self
-                .styles
-                .get(node.style_of as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|style| style.visible);
-            if visible
-                && x >= ax
-                && y >= ay
-                && x < ax + node.frame.width
-                && y < ay + node.frame.height
-            {
-                hit = Some(node.style_of);
+        if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
+            return None;
+        }
+        let mut placements: Vec<paint::Affine> = Vec::with_capacity(self.render.len());
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.render.len()];
+        let mut roots = Vec::new();
+        for (index, node) in self.render.iter().enumerate() {
+            let parent = node
+                .parent
+                .and_then(|parent| self.render_index.get(&parent).copied())
+                .filter(|&parent| parent < index);
+            let base = parent.map_or(paint::IDENTITY_AFFINE, |parent| placements[parent]);
+            placements.push(paint::compose(&base, &self.step(index)));
+            match parent {
+                Some(parent) => children[parent].push(index),
+                None => roots.push(index),
             }
         }
-        let in_viewport = x >= 0.0 && y >= 0.0 && x < self.env.width && y < self.env.height;
-        hit.or(in_viewport.then_some(HTML))
+        roots
+            .iter()
+            .rev()
+            .find_map(|&root| self.hit_node(root, x, y, &placements, &children))
+            .or(Some(HTML))
+    }
+
+    fn hit_node(
+        &self,
+        index: usize,
+        x: f32,
+        y: f32,
+        placements: &[paint::Affine],
+        children: &[Vec<usize>],
+    ) -> Option<NodeId> {
+        let node = &self.render[index];
+        let style = self.style(node.style_of);
+        let (lx, ly) = paint::invert(&placements[index])
+            .map_or((f32::NAN, f32::NAN), |inverse| paint::apply(&inverse, x, y));
+        let (width, height) = (node.frame.width, node.frame.height);
+        let inside = lx >= 0.0 && ly >= 0.0 && lx < width && ly < height;
+        let clipped = node.id == node.style_of
+            && node.id != HTML
+            && node.id != tree::BODY
+            && style.is_some_and(|style| {
+                style.overflow_x != Overflow::Visible
+                    && !(lx >= style.border(3)
+                        && ly >= style.border(0)
+                        && lx < width - style.border(1)
+                        && ly < height - style.border(2))
+            });
+        let mut ordered: Vec<(i32, usize)> = if clipped {
+            Vec::new()
+        } else {
+            children[index]
+                .iter()
+                .map(|&child| (self.paint_order(&self.render[child]), child))
+                .collect()
+        };
+        ordered.sort_by_key(|&(order, _)| order);
+        let (below, above): (Vec<_>, Vec<_>) = ordered.iter().partition(|(order, _)| *order < 0);
+        let search = |list: &[(i32, usize)]| {
+            list.iter()
+                .rev()
+                .find_map(|&(_, child)| self.hit_node(child, x, y, placements, children))
+        };
+        if let Some(hit) = search(&above) {
+            return Some(hit);
+        }
+        if inside
+            && !node.hidden
+            && style.is_some_and(|style| style.visible && style.pointer_events)
+        {
+            return Some(node.style_of);
+        }
+        search(&below)
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
-        let mut frame = self.render[*self.render_index.get(&id)?].clone();
-        while let Some(parent) = frame.parent {
-            let parent_node = &self.render[*self.render_index.get(&parent)?];
-            let (sx, sy) = self.child_shift(parent);
-            frame.frame.x += parent_node.frame.x - sx;
-            frame.frame.y += parent_node.frame.y - sy;
-            frame.parent = parent_node.parent;
+        let fragments = self.fragments(id);
+        let class = fragments.first()?.paint.class();
+        let start = self.render_index[&id];
+        (start..start + fragments.len())
+            .filter(|&index| self.render[index].paint.class() == class)
+            .filter_map(|index| self.absolute(index))
+            .reduce(Frame::union)
+    }
+
+    pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
+        self.update();
+        let fragments = self.fragments(id);
+        let Some(class) = fragments.first().map(|fragment| fragment.paint.class()) else {
+            return Vec::new();
+        };
+        let start = self.render_index[&id];
+        (start..start + fragments.len())
+            .filter(|&index| self.render[index].paint.class() == class)
+            .filter_map(|index| self.absolute(index))
+            .collect()
+    }
+
+    fn absolute(&self, mut index: usize) -> Option<Frame> {
+        let node = &self.render[index];
+        let (width, height) = (node.frame.width, node.frame.height);
+        let mut matrix = self.step(index);
+        while let Some(parent) = self.render[index].parent {
+            index = *self.render_index.get(&parent)?;
+            matrix = paint::compose(&self.step(index), &matrix);
         }
-        let (vx, vy) = self.scroll_offset(HTML);
-        frame.frame.x -= vx;
-        frame.frame.y -= vy;
-        Some(frame.frame)
+        let [x, y, width, height] = paint::bounds(&matrix, width, height);
+        Some(Frame {
+            x,
+            y,
+            width,
+            height,
+        })
     }
 
     pub fn media_matches(&self, query: &str) -> bool {
         style::media_matches(query, &self.env)
     }
+}
+
+pub fn auto_direction(tree: &Tree, id: NodeId) -> Option<bool> {
+    let element = tree.element(id)?;
+    let auto = match element.attr("dir").map(str::to_ascii_lowercase).as_deref() {
+        Some("auto") => true,
+        Some("ltr" | "rtl") => false,
+        _ => element.tag == "bdi",
+    };
+    auto.then(|| first_strong(tree, id).unwrap_or(false))
+}
+
+fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(text) => {
+                for ch in text.chars() {
+                    match unicode_bidi::bidi_class(ch) {
+                        unicode_bidi::BidiClass::L => return Some(false),
+                        unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => {
+                            return Some(true);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Kind::Element(element) => {
+                let skipped = matches!(
+                    element.tag.as_str(),
+                    "bdi" | "script" | "style" | "textarea"
+                ) || element.attr("dir").is_some_and(|dir| {
+                    ["ltr", "rtl", "auto"]
+                        .iter()
+                        .any(|valid| dir.eq_ignore_ascii_case(valid))
+                });
+                if !skipped && let Some(rtl) = first_strong(tree, child) {
+                    return Some(rtl);
+                }
+            }
+            Kind::Comment | Kind::Fragment => {}
+        }
+    }
+    None
 }
