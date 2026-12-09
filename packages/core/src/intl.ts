@@ -1,4 +1,4 @@
-export type IntlPolyfill = {
+type IntlPolyfill = {
   name: string;
   isNeeded: boolean;
   after: Array<string>;

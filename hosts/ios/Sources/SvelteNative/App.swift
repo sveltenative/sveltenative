@@ -39,11 +39,11 @@ public final class SvelteNativeViewController: UIViewController {
   public init(bundle: Bundle = .main) {
     files = bundle.bundleURL.appending(path: "app")
     origin =
-      (bundle.object(forInfoDictionaryKey: "SNOrigin") as? String).flatMap(URL.init(string:))
+      (bundle.object(forInfoDictionaryKey: "sveltenativeOrigin") as? String).flatMap(URL.init(string:))
       ?? URL(string: "https://localhost")!
     server =
-      bundle.object(forInfoDictionaryKey: "SNDriver") as? Bool == true
-      ? UserDefaults.standard.string(forKey: "SNServer").flatMap(URL.init(string:)) : nil
+      bundle.object(forInfoDictionaryKey: "sveltenativeDriver") as? Bool == true
+      ? UserDefaults.standard.string(forKey: "sveltenativeServer").flatMap(URL.init(string:)) : nil
     super.init(nibName: nil, bundle: nil)
   }
 

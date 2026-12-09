@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import type { AXNode } from "@sveltenative/core/a11y";
-import type { SNElement } from "@sveltenative/core/renderer";
-import { walk } from "@sveltenative/core/a11y";
+import type { AXNode } from "#a11y";
+import type { SNElement } from "#renderer";
+import { walk } from "#a11y";
 import { render } from "@sveltenative/core/headless";
 import A11y from "./fixtures/A11y.svelte";
 

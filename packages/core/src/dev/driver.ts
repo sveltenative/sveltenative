@@ -1,4 +1,5 @@
 import { flushSync } from "svelte";
+import type { Rect } from "#a11y";
 import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
@@ -18,7 +19,6 @@ import {
 import type { Op } from "./protocol.ts";
 import { devState } from "./state.ts";
 
-type Rect = { x: number; y: number; width: number; height: number };
 type TreeNode = {
   tag: string;
   id?: string;
@@ -178,7 +178,7 @@ function labelOf(element: SNElement): string | null {
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (current.attributes.has("data-sn-surface")) return current;
+    if (current.attributes.has("data-sveltenative-surface")) return current;
     current = current.parent;
   }
   return null;

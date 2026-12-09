@@ -1,5 +1,6 @@
 export const HUB_PATH = "/__sveltenative";
 export const CLIENT_PATH = "/__sveltenative/client.js";
+export const RELEASE_DRIVER = Symbol.for("sveltenative.driver");
 
 export type Platform = "ios" | "android" | "web" | "headless";
 

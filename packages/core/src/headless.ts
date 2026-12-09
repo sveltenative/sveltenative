@@ -2,7 +2,7 @@ import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { flushSync, mount, unmount } from "svelte";
 import { binding } from "#binding";
-import type { AXAction, AXNode, AXUpdate } from "./a11y.ts";
+import type { AXAction, AXNode, AXUpdate, Rect } from "./a11y.ts";
 import type { HeadlessNative, ModuleStub } from "./headless-natives.ts";
 import type { CoreStats, Host, HostStorage } from "./host.ts";
 import type { Point } from "./renderer.ts";
@@ -56,7 +56,6 @@ export type Options = {
   images?: (src: string) => ImageSize;
   modules?: Record<string, ModuleStub>;
 };
-export type Rect = { x: number; y: number; width: number; height: number };
 
 export type SvgCommand = {
   kind: "fill" | "stroke" | "push" | "pop";
@@ -527,9 +526,12 @@ export function render(component: Component, options?: Options): Headless {
   return new Headless(component, options);
 }
 
+export { walk } from "./a11y.ts";
+export type { AXNode, Rect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
 export type {
   HeadlessCall,
   HeadlessView,
   ModuleStub,
 } from "./headless-natives.ts";
+export type { SNElement as HeadlessElement } from "./renderer.ts";

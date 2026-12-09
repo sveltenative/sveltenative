@@ -72,8 +72,8 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
       private: true,
       scripts: {
         dev: "sveltenative dev",
-        "dev:ios": "sveltenative dev --ios",
-        "dev:android": "sveltenative dev --android",
+        "dev:ios": "sveltenative dev ios",
+        "dev:android": "sveltenative dev android",
         build: "vite build",
         "build:ios": "sveltenative build ios",
         "build:android": "sveltenative build android",
@@ -88,7 +88,11 @@ function packageJson(name: string, { kit, tailwind, ui }: Options): string {
 }
 
 function viteConfig(name: string, { kit, tailwind }: Options): string {
-  const app = `{ name: ${JSON.stringify(name)}, id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}${kit ? `, origin: "https://example.com"` : ""} }`;
+  const app = [
+    `name: ${JSON.stringify(name)}`,
+    `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`,
+    ...(kit ? ['origin: "https://example.com"'] : []),
+  ];
   const imports = [
     ...(kit ? ['import adapter from "@sveltejs/adapter-node";'] : []),
     'import { sveltenative } from "@sveltenative/core/vite";',
@@ -96,9 +100,10 @@ function viteConfig(name: string, { kit, tailwind }: Options): string {
     'import { defineConfig } from "vite";',
   ];
   const plugin = kit
-    ? `sveltenative({ kit: { adapter: adapter() }, app: ${app} })`
-    : `sveltenative({ app: ${app} })`;
-  return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [${tailwind ? "tailwindcss(), " : ""}${plugin}],\n});\n`;
+    ? `sveltenative({\n      kit: { adapter: adapter() },\n      app: {\n${app.map((line) => `        ${line},\n`).join("")}      },\n    })`
+    : `...sveltenative({ app: { ${app.join(", ")} } })`;
+  const plugins = [...(tailwind ? ["tailwindcss()"] : []), plugin];
+  return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
 }
 
 const TSCONFIG = {

@@ -15,12 +15,11 @@ A build runs a Vite production build of the native bundle, compiles it to Hermes
 
 ## What you need
 
-- Node
-- Rust, installed with `rustup`, because every build compiles the Rust core for the platform (the build adds the Rust targets it needs)
-- for iOS, a Mac with Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- for Android, the Android SDK with NDK 29.0.14206865, and JDK 21 for Gradle
+- Node.js 26 or later
+- for iOS, a Mac with Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- for Android, the Android SDK and JDK 21 (you can point `JAVA_HOME` to another version, since Gradle finds JDK 21 on its own)
 
-The Hermes compiler comes with `@sveltenative/cli`, and the Android host brings its own Gradle wrapper, which means neither needs an install of its own. The first iOS build also downloads the Hermes framework.
+The Hermes compiler comes with `@sveltenative/cli`. Because the iOS and Android hosts come prebuilt in `@sveltenative/ios` and `@sveltenative/android`, a build needs neither Rust nor the Android NDK. The Android host brings its own Gradle wrapper. The first Android build downloads Hermes and the AndroidX libraries from Maven Central.
 
 ## The `app` option
 
@@ -41,6 +40,8 @@ export default defineConfig({
 - `name` is the name under the app's icon. It defaults to the `name` in `package.json`, and with everything except letters and digits stripped out, it also names the files the build writes (`Todos.app`, for example)
 - `id` is the bundle identifier on iOS and the application ID on Android. It defaults to `com.example.` followed by the name in lowercase
 - `origin` is the app's page origin, which defaults to `https://localhost` (explained in the next section)
+- `icon` is the path to a square PNG for the app icon (1024 by 1024 pixels), which defaults to the Svelte Native logo on white
+- `splash` sets the launch screen, with `image` (a PNG, which defaults to the icon) centered on `background` (a `#rrggbb` color, which defaults to white)
 
 The `version` in `package.json` becomes the app's version (`CFBundleShortVersionString` on iOS and `versionName` on Android). The build number is the major version times 1,000,000, plus the minor version times 1,000, plus the patch version. For example, `1.2.3` becomes build `1002003`. Because a prerelease tag doesn't change the build number, each build you upload to a store needs a new version.
 
@@ -109,13 +110,34 @@ The build signs both with the debug key by default, which is fine for testing bu
 
 ```properties
 /// file: ~/.gradle/gradle.properties
-snKeystore=/Users/you/keys/upload.jks
-snKeystorePassword=*****
-snKeyAlias=upload
-snKeyPassword=*****
+sveltenativeKeystore=/Users/you/keys/upload.jks
+sveltenativeKeystorePassword=*****
+sveltenativeKeyAlias=upload
+sveltenativeKeyPassword=*****
 ```
 
-Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `snKeystore` as an absolute path.
+Put them in `~/.gradle/gradle.properties`, since every build rewrites the generated project's own `gradle.properties`. Give `sveltenativeKeystore` as an absolute path.
+
+## Testing a release build
+
+A release build doesn't load the driver, so `sveltenative drive` and `sveltenative verify` can't reach it. To test the release app itself, build it with `--driver`, start `sveltenative dev`, and launch the app with the dev server's address. On the iOS simulator, pass the address as a launch argument:
+
+```sh
+pnpm sveltenative build ios --simulator --driver
+xcrun simctl install booted dist/ios/simulator/Todos.app
+xcrun simctl launch booted com.example.todos -sveltenativeServer http://localhost:5173/
+```
+
+On an Android emulator, forward the port first, then pass the address as an intent extra:
+
+```sh
+pnpm sveltenative build android --driver
+adb install dist/android/Todos.apk
+adb reverse tcp:5173 tcp:5173
+adb shell am start -n com.example.todos/dev.sveltenative.SvelteNativeActivity --es sveltenativeServer http://localhost:5173/
+```
+
+The app then shows up in `sveltenative devices`. Don't ship a `--driver` build, since it also allows local networking on iOS and cleartext traffic on Android.
 
 ## The generated projects
 
@@ -125,9 +147,7 @@ Every build generates the native projects in `.sveltenative/ios` (an XcodeGen sp
 
 Release builds are new, with a few parts missing:
 
-- release apps have no icon or launch screen yet
 - there's no way yet to add your own settings to the generated projects (an `Info.plist` key, a permission, or an entitlement, for example)
 - the `.ipa` export with `--team` hasn't been tested
 - because R8 may strip a class that the Android host needs (the crash only shows up at runtime), try the release `.apk` on an emulator or device before you ship it
-- because a release app loads no driver, `sveltenative drive` and `sveltenative verify` work only with the dev apps
 - a full-page navigation in a SvelteKit release app hasn't been tested on a device

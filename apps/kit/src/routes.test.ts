@@ -1,6 +1,6 @@
-import type { Op } from "@sveltenative/core/dev";
+import type { Op } from "@sveltenative/core/internal/dev";
 import type { ViteDevServer } from "vite";
-import { Controller, HeadlessHost } from "@sveltenative/core/dev";
+import { Controller, HeadlessHost } from "@sveltenative/core/internal/dev";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";

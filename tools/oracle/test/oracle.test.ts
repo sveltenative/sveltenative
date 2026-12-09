@@ -1,6 +1,6 @@
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
-import { document as nativeDocument } from "@sveltenative/core/renderer";
+import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { fixtures } from "#fixtures";
@@ -19,7 +19,7 @@ import {
 import { seekDifferences } from "#seek";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
-const oracle = await startOracle();
+const oracle = await startOracle("oracle");
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 

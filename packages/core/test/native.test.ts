@@ -1,13 +1,12 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "@sveltenative/core/renderer";
-import { walk } from "@sveltenative/core/a11y";
-import { render } from "@sveltenative/core/headless";
+import type { HeadlessElement } from "@sveltenative/core/headless";
+import { render, walk } from "@sveltenative/core/headless";
 import Native from "./fixtures/native/Native.svelte";
 import { Clock } from "./fixtures/native/native.ts";
 
 type App = ReturnType<typeof render>;
 
-function byClass(app: App, name: string): SNElement {
+function byClass(app: App, name: string): HeadlessElement {
   return app.find((element) =>
     (element.attributes.get("class") ?? "").split(" ").includes(name),
   );

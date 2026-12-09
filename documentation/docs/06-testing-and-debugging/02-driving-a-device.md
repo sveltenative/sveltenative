@@ -5,15 +5,15 @@ title: Driving a device
 During development, every device runs your app from the same Vite dev server. The `sveltenative` command can drive any of them (tap, type, scroll, take a screenshot, or read the layout). Start the server with the devices you want:
 
 ```sh
-pnpm sveltenative dev --ios --android --web
+pnpm sveltenative dev ios android web
 ```
 
-Each flag connects one _device_:
+Each platform you name connects one _device_:
 
-- `--ios` launches the dev app on the booted iOS simulator
-- `--android` launches the dev app on the running Android emulator
-- `--web` opens the web build in a headless Chromium page
-- `--headless` runs the app in Node with the Rust core, as [headless tests](headless-tests) do
+- `ios` launches the dev app on the booted iOS simulator
+- `android` launches the dev app on the running Android emulator
+- `web` opens the web build in a headless Chromium page
+- `headless` runs the app in Node with the Rust core, as [headless tests](headless-tests) do
 
 The dev app loads your code from the server, so you don't rebuild anything native while you work. To pick a simulator or emulator, see [Devices and simulators](devices-and-simulators). When you save a file, Svelte's hot module replacement updates every connected device at once.
 
@@ -38,7 +38,7 @@ pnpm sveltenative drive tree main --on ios
 pnpm sveltenative drive screenshot --on ios --out add.png
 ```
 
-`--on` takes a device's name or a platform (`ios`, `android`, `web`, or `headless`). If you connect only one device, you can leave it out. A selector is a CSS selector, matched by the core's own selector engine, or `text=` followed by an element's exact text.
+`--on` takes a platform (`ios`, `android`, `web`, or `headless`) or one device: a simulator by name or UDID, or an emulator by its AVD name or serial. If you have only one device connected, you can leave it out. A selector is either a CSS selector (matched by the core's own selector engine) or `text=` followed by an element's exact text.
 
 The operations run inside the app. Because every device answers the same ones, the same script drives the web build, the iOS app, and the Android app. A tap goes through the host's own touch handling (hit testing, the pressed state, and then the events), just as a finger would. [Driver operations](driver) lists every one, but these are the ones you'll use most:
 
@@ -63,6 +63,6 @@ pnpm sveltenative drive styles .card padding font-size --on web
 
 If the computed values match but the screenshots don't, the difference is in how a platform draws, rather than in your CSS. [Known differences](known-differences) may already list it.
 
-Driving works only through the dev server. A [release build](building-for-release) opens no dev socket and loads no driver, which is why you drive the dev build and ship the release build.
+Driving works through the dev server. A [release build](building-for-release) loads the driver only when you build it with `--driver`, which lets you test the release app before you ship a build without the driver.
 
 The [CLI reference](cli) lists the options for `dev`, `devices`, and `drive`.

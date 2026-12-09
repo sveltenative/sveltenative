@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
 import { templateOf } from "#kit/vite";
-import { lowerUnicodeSets, scoped, sveltenative } from "#vite";
+import { lowerUnicodeSets, scoped } from "#plugins";
+import { sveltenative } from "#vite";
 
 it.each([
   [
@@ -92,11 +93,11 @@ it("rewrites v-flag regular expressions into u-flag ones with the same matches",
 
 it("rejects Svelte options and an entry beside kit", () => {
   for (const options of [{ svelte: {} }, { entry: "/src/index.ts" }])
-    expect(async () =>
-      sveltenative({ kit: {}, ...options } as Parameters<
+    expect(() => {
+      void sveltenative({ kit: {}, ...options } as Parameters<
         typeof sveltenative
-      >[0]),
-    ).toThrow(
+      >[0]);
+    }).toThrow(
       "in a SvelteKit app, pass `preprocess` and `compilerOptions` inside `kit`",
     );
 });

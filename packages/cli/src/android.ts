@@ -5,7 +5,7 @@ import type { Host } from "./hosts.ts";
 import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
 
 const ABIS =
-  'providers.gradleProperty("snAbis").getOrElse("arm64-v8a,x86_64").split(",")';
+  'providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
 function gradle(android: Host, project: string, tasks: Array<string>): void {
   const gradlew = path.join(android.directory, "gradlew");
@@ -73,8 +73,8 @@ function appBuild(shell: Shell, android: Host): string {
     .join("");
   const release = isDev
     ? ""
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("snKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("snKeyAlias").orNull\n        keyPassword = providers.gradleProperty("snKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n  }\n`;
-  return `plugins {\n  id("com.android.application")${linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose")' : ""}\n}\n\nval keystore = providers.gradleProperty("snKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    noCompress += "hbc"\n  }\n`;
+  return `plugins {\n  id("com.android.application")${linked.android.compose ? '\n  id("org.jetbrains.kotlin.plugin.compose")' : ""}\n}\n\nval keystore = providers.gradleProperty("sveltenativeKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
 function manifest(shell: Shell): string {
@@ -171,7 +171,7 @@ export function buildAndroidDevApp(
   generate(shell, android, project);
   gradle(android, project, [
     ":app:assembleDebug",
-    ...(abis.length > 0 ? [`-PsnAbis=${abis.join(",")}`] : []),
+    ...(abis.length > 0 ? [`-PsveltenativeAbis=${abis.join(",")}`] : []),
   ]);
   return path.join(
     project,

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "@sveltenative/core/renderer";
+import type { SNElement } from "#renderer";
 import { rewriteBindings } from "#bind";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";

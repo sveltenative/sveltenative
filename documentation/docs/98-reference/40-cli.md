@@ -5,26 +5,22 @@ title: Command line interface
 Run the `sveltenative` command from your app's directory. `sveltenative dev` starts the Vite dev server and connects the devices you ask for. The other commands talk to that server, so they work while it's running:
 
 ```sh
-pnpm sveltenative dev --ios
+pnpm sveltenative dev ios
 ```
 
 <!-- generated: cli -->
 
 ## sveltenative dev
 
-Starts the Vite dev server for the app in the current directory and connects the devices you ask for.
+Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.
 
 ```sh
-sveltenative dev
+sveltenative dev [platforms...]
 ```
 
 Options:
 
-- `--headless`: Connects the headless host, which runs the app in Node with the Rust core.
-- `--web`: Connects a headless Chromium page.
-- `--ios`: Launches the dev app on an iOS simulator.
-- `--android`: Launches the dev app on an Android emulator.
-- `--device <name>`: Picks the simulator (by name or UDID) or emulator (by serial) to launch, when more than one is running.
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
 ## sveltenative devices
@@ -49,7 +45,7 @@ sveltenative drive <op> [args...]
 
 Options:
 
-- `--on <device>`: Targets only the device with this name, or the devices on this platform (`ios`, `android`, `web`, or `headless`).
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--out <file>`: Writes the screenshot to this file, which defaults to `screenshot.png`.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
@@ -65,7 +61,7 @@ Options:
 
 - `--simulator`: Builds for the iOS simulator instead of a device.
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
-- `--driver`: Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-SNServer <url>` on iOS or `--es server <url>` on Android.
+- `--driver`: Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-sveltenativeServer <url>` on iOS or `--es sveltenativeServer <url>` on Android.
 
 ## sveltenative create
 
@@ -91,7 +87,7 @@ sveltenative verify
 
 Options:
 
-- `--on <device>`: Targets only the device with this name, or the devices on this platform (`ios`, `android`, `web`, or `headless`).
+- `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
 
 <!-- end generated -->
