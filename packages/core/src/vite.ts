@@ -667,6 +667,7 @@ function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
               sourcemap: true,
               rolldownOptions: {
                 input: entry.replace(/^\//, ""),
+                checks: { toleratedTransform: false },
                 output: {
                   format: "iife",
                   entryFileNames: "main.js",
