@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: constraint validation
+
+- The DOM facade implements the constraint validation API on controls and forms: `validity`, `validationMessage`, `willValidate`, `setCustomValidity()`, `checkValidity()`, and `reportValidity()`, with Chromium's English messages. A submit through a button, Enter, or `requestSubmit()` validates the form first, unless the form has `novalidate` or the submitter has `formnovalidate`. `submit()` skips validation, as browsers do.
+- JS works out each control's validity and sends it to the core as element state (valid, invalid, user validity, in range, and out of range) when the op buffer flushes. The core matches `:valid`, `:invalid`, `:user-valid`, `:user-invalid`, `:in-range`, and `:out-of-range` from that state, the same way it matches `:focus`. The core matches `:required` and `:optional` from attributes. The DOM probes compare the API, the messages, and the pseudo-classes with Chromium.
+- `reportValidity()` and a blocked submit fire `invalid` at each invalid control, then focus the first control whose event wasn't canceled and scroll it into view. Neither host shows a message bubble yet. Mobile Safari and WKWebView show WebKit's message in a native popover, and Chrome for Android shows its own bubble under the field. Because of that, a host should show the message in the platform's popover (UIPopoverPresentationController and PopupWindow), anchored to the field.
+- Prior art checked: WebKit's interactive form validation (its ValidationBubble is a native popover), Chrome for Android, Capacitor (its web view shows the engine's own bubble), and React Native (no constraint validation).
+
 ### 2026-12-09: documentation on mdsvex
 
 - The site at sveltenative.dev compiles every page under `documentation/docs` with mdsvex 1.x, so each page is a Svelte component. Before Vite runs, the site copies this folder into its source tree, either at a pinned commit or from a local checkout through `DOCS_SOURCE`. A page with only a title is left out until it has a body.
@@ -155,8 +162,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - At the largest text size, an open dialog lays out wider than the screen on both platforms (48 to 464 of 411 on Android).
 - iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
 - Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
+- Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
-- On iOS, when the anchor moves through a native-driven transition or animation, an open popover doesn't follow it.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
 - Text decorations still propagate into inline-blocks and out-of-flow descendants.
 - A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
@@ -192,8 +199,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
-- A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
+- In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
+- Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
+- Constraint validation ignores `min`, `max`, and `step` on date and time inputs.
 - On native, `FormData` leaves out file inputs.
 - On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
 - Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.

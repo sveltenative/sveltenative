@@ -71,6 +71,11 @@ pub enum PseudoClass {
     Required,
     Optional,
     Valid,
+    Invalid,
+    UserValid,
+    UserInvalid,
+    InRange,
+    OutOfRange,
     Open,
     Never(&'static str),
 }
@@ -81,11 +86,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "target-within",
     "indeterminate",
     "default",
-    "invalid",
-    "user-valid",
-    "user-invalid",
-    "in-range",
-    "out-of-range",
     "autofill",
     "-webkit-autofill",
     "fullscreen",
@@ -114,8 +114,6 @@ const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
     "view-transition",
 ];
 
-const FORM_CONTROLS: &[&str] = &["input", "select", "textarea"];
-
 impl ToCss for PseudoClass {
     fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
         dest.write_str(match self {
@@ -135,6 +133,11 @@ impl ToCss for PseudoClass {
             Self::Required => ":required",
             Self::Optional => ":optional",
             Self::Valid => ":valid",
+            Self::Invalid => ":invalid",
+            Self::UserValid => ":user-valid",
+            Self::UserInvalid => ":user-invalid",
+            Self::InRange => ":in-range",
+            Self::OutOfRange => ":out-of-range",
             Self::Open => ":open",
             Self::Never(name) => return write!(dest, ":{name}"),
         })
@@ -259,6 +262,11 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "required" => PseudoClass::Required,
             "optional" => PseudoClass::Optional,
             "valid" => PseudoClass::Valid,
+            "invalid" => PseudoClass::Invalid,
+            "user-valid" => PseudoClass::UserValid,
+            "user-invalid" => PseudoClass::UserInvalid,
+            "in-range" => PseudoClass::InRange,
+            "out-of-range" => PseudoClass::OutOfRange,
             "open" => PseudoClass::Open,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
@@ -324,6 +332,18 @@ impl<'a> El<'a> {
                 return Some(Self::new(self.tree, next));
             }
             current = self.tree.node(next);
+        }
+    }
+
+    fn is_required_control(&self) -> bool {
+        let data = self.data();
+        match &*data.tag {
+            "select" | "textarea" => true,
+            "input" => !matches!(
+                data.attr("type").map(str::to_ascii_lowercase).as_deref(),
+                Some("hidden" | "range" | "color" | "submit" | "image" | "reset" | "button")
+            ),
+            _ => false,
         }
     }
 
@@ -457,15 +477,22 @@ impl selectors::Element for El<'_> {
             PseudoClass::Defined => true,
             PseudoClass::ReadWrite => self.is_read_write(),
             PseudoClass::ReadOnly => !self.is_read_write(),
-            PseudoClass::Required => {
-                FORM_CONTROLS.contains(&&*data.tag) && data.attr("required").is_some()
-            }
+            PseudoClass::Required => self.is_required_control() && data.attr("required").is_some(),
             PseudoClass::Optional => {
-                FORM_CONTROLS.contains(&&*data.tag) && data.attr("required").is_none()
+                data.tag == "button"
+                    || data.tag == "input" && !self.is_required_control()
+                    || self.is_required_control() && data.attr("required").is_none()
             }
-            PseudoClass::Valid => {
-                FORM_CONTROLS.contains(&&*data.tag) || matches!(&*data.tag, "form" | "fieldset")
+            PseudoClass::Valid => data.state.has(State::VALID),
+            PseudoClass::Invalid => data.state.has(State::INVALID),
+            PseudoClass::UserValid => {
+                data.state.has(State::VALID) && data.state.has(State::USER_VALIDITY)
             }
+            PseudoClass::UserInvalid => {
+                data.state.has(State::INVALID) && data.state.has(State::USER_VALIDITY)
+            }
+            PseudoClass::InRange => data.state.has(State::IN_RANGE),
+            PseudoClass::OutOfRange => data.state.has(State::OUT_OF_RANGE),
             PseudoClass::Open => {
                 matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
             }

@@ -91,15 +91,13 @@ function viteConfig(name: string, { kit, tailwind }: Options): string {
   const app = `{ name: ${JSON.stringify(name)}, id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}${kit ? `, origin: "https://example.com"` : ""} }`;
   const imports = [
     ...(kit ? ['import adapter from "@sveltejs/adapter-node";'] : []),
-    kit
-      ? 'import { sveltekitNative } from "@sveltenative/core/kit";'
-      : 'import { sveltenative } from "@sveltenative/core/vite";',
+    'import { sveltenative } from "@sveltenative/core/vite";',
     ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";'] : []),
     'import { defineConfig } from "vite";',
   ];
   const plugin = kit
-    ? `sveltekitNative({ adapter: adapter() }, { app: ${app} })`
-    : `...sveltenative({ app: ${app} })`;
+    ? `sveltenative({ kit: { adapter: adapter() }, app: ${app} })`
+    : `sveltenative({ app: ${app} })`;
   return `${imports.join("\n")}\n\nexport default defineConfig({\n  plugins: [${tailwind ? "tailwindcss(), " : ""}${plugin}],\n});\n`;
 }
 

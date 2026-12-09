@@ -91,15 +91,20 @@ impl<T: Clone> std::ops::IndexMut<NodeId> for NodeVec<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct State(pub u8);
+pub struct State(pub u16);
 
 impl State {
-    pub const HOVER: u8 = 1;
-    pub const ACTIVE: u8 = 2;
-    pub const FOCUS: u8 = 4;
-    pub const FOCUS_VISIBLE: u8 = 8;
+    pub const HOVER: u16 = 1;
+    pub const ACTIVE: u16 = 2;
+    pub const FOCUS: u16 = 4;
+    pub const FOCUS_VISIBLE: u16 = 8;
+    pub const VALID: u16 = 16;
+    pub const INVALID: u16 = 32;
+    pub const USER_VALIDITY: u16 = 64;
+    pub const IN_RANGE: u16 = 128;
+    pub const OUT_OF_RANGE: u16 = 256;
 
-    pub fn has(self, flag: u8) -> bool {
+    pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0
     }
 }
