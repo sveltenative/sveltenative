@@ -138,7 +138,8 @@ fn taffy_style(style: &ComputedStyle) -> Style {
             Display::Grid | Display::InlineGrid => TaffyDisplay::Grid,
             Display::InlineBlock => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
-                || style.overflow_y != taffy::Overflow::Visible =>
+                || style.overflow_y != taffy::Overflow::Visible
+                || style.container_type != crate::container::NORMAL =>
             {
                 TaffyDisplay::FlowRoot
             }

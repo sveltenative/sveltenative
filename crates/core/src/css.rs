@@ -5,6 +5,7 @@ use cssparser::{
 };
 use selectors::parser::{ParseRelative, Selector, SelectorList};
 
+use crate::container::{self, ContainerQuery};
 use crate::select::{Impl, SelectorParser};
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,7 @@ pub struct Rule {
     pub declarations: Vec<Declaration>,
     pub layer: Option<Vec<String>>,
     pub media: Vec<String>,
+    pub containers: Vec<Vec<ContainerQuery>>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +114,7 @@ pub fn parse_style_attribute(css: &str) -> Vec<Declaration> {
 
 enum Prelude {
     Media(String),
+    Container(Vec<ContainerQuery>),
     Supports(bool),
     Layer(Vec<Vec<String>>),
     Property(String),
@@ -123,6 +126,7 @@ struct SheetParser<'s> {
     supports: Supports<'s>,
     layer: Vec<String>,
     media: Vec<String>,
+    containers: Vec<Vec<ContainerQuery>>,
     anonymous: u32,
 }
 
@@ -227,6 +231,13 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 while input.next().is_ok() {}
                 Prelude::Media(input.slice_from(start).trim().to_owned())
             }
+            "container" => match input.try_parse(container::parse) {
+                Ok(queries) => Prelude::Container(queries),
+                Err(_) => {
+                    while input.next().is_ok() {}
+                    Prelude::Skip
+                }
+            },
             "supports" => {
                 Prelude::Supports(supports_condition(input, self.supports) && input.is_exhausted())
             }
@@ -268,6 +279,11 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 self.media.push(query);
                 self.nested(input);
                 self.media.pop();
+            }
+            Prelude::Container(queries) => {
+                self.containers.push(queries);
+                self.nested(input);
+                self.containers.pop();
             }
             Prelude::Supports(true) => self.nested(input),
             Prelude::Layer(names) => {
@@ -328,6 +344,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
                 declarations,
                 layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
                 media: self.media.clone(),
+                containers: self.containers.clone(),
             });
         }
         Ok(())
@@ -342,6 +359,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         supports,
         layer: Vec::new(),
         media: Vec::new(),
+        containers: Vec::new(),
         anonymous: 0,
     };
     sheet_parser.nested(&mut parser);

@@ -13,9 +13,10 @@ use taffy::style::{
     AlignContent, AlignItems, BoxSizing, FlexDirection, FlexWrap, JustifyContent, Overflow,
 };
 
+use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Registration, Rule, Sheet};
 use crate::select::El;
-use crate::tree::{NodeId, Tree};
+use crate::tree::NodeId;
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy)]
@@ -204,6 +205,8 @@ pub struct ComputedStyle {
     pub text_decoration_style: u8,
     pub text_decoration_color: ColorValue,
     pub decoration: Decoration,
+    pub container_type: u8,
+    pub container_name: Rc<str>,
     pub vars: Rc<HashMap<String, String>>,
 }
 
@@ -305,6 +308,8 @@ impl ComputedStyle {
                 style: 0,
                 color: Rgba::TRANSPARENT,
             },
+            container_type: container::NORMAL,
+            container_name: Rc::from(""),
             vars: Rc::new(HashMap::new()),
         }
     }
@@ -437,6 +442,17 @@ fn logical(name: &str) -> Option<String> {
     )
 }
 
+fn is_ident(value: &str) -> bool {
+    Parser::new(value)
+        .parse_entirely(|input| {
+            input
+                .expect_ident()
+                .map(|_| ())
+                .map_err(Into::<ParseError<()>>::into)
+        })
+        .is_ok()
+}
+
 fn is_color(value: &str) -> bool {
     values::color(value, Rgba::BLACK, false).is_some()
 }
@@ -543,6 +559,17 @@ fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "size" => pair("width", "height"),
+        "container" => {
+            let (name, kind) = match value.split_once('/') {
+                _ if keyword => (value, value),
+                Some((name, kind)) => (name.trim(), kind.trim()),
+                None => (value, "normal"),
+            };
+            vec![
+                ("container-name".to_owned(), name.to_owned()),
+                ("container-type".to_owned(), kind.to_owned()),
+            ]
+        }
         "place-items" => pair("align-items", "justify-items"),
         "place-content" => pair("align-content", "justify-content"),
         "place-self" => pair("align-self", "justify-self"),
@@ -686,6 +713,8 @@ const NO_UNITS: Units = Units {
     rem: 16.0,
     vw: 0.0,
     vh: 0.0,
+    cqw: 0.0,
+    cqh: 0.0,
 };
 
 fn border_style(value: &str) -> Option<BorderStyle> {
@@ -868,6 +897,8 @@ impl ComputedStyle {
             "text-decoration-line" => self.text_decoration_line = from.text_decoration_line,
             "text-decoration-style" => self.text_decoration_style = from.text_decoration_style,
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
+            "container-type" => self.container_type = from.container_type,
+            "container-name" => self.container_name = from.container_name.clone(),
             _ => {}
         }
     }
@@ -1273,6 +1304,41 @@ impl ComputedStyle {
             "text-decoration-color" => values::color(value, self.color, self.dark)
                 .map(|color| self.text_decoration_color = color)
                 .is_some(),
+            "container-type" => {
+                self.container_type = match value {
+                    "normal" => container::NORMAL,
+                    "inline-size" => container::INLINE_SIZE,
+                    "size" => container::SIZE,
+                    _ => return false,
+                };
+                true
+            }
+            "container-name" => {
+                let names: Vec<&str> = value.split_whitespace().collect();
+                if value == "none" {
+                    self.container_name = Rc::from("");
+                    return true;
+                }
+                let valid = !names.is_empty()
+                    && names.iter().all(|name| {
+                        is_ident(name)
+                            && !matches!(
+                                name.to_ascii_lowercase().as_str(),
+                                "none"
+                                    | "and"
+                                    | "not"
+                                    | "or"
+                                    | "initial"
+                                    | "inherit"
+                                    | "unset"
+                                    | "default"
+                            )
+                    });
+                if valid {
+                    self.container_name = Rc::from(names.join(" "));
+                }
+                valid
+            }
             "text-transform" => {
                 self.text_transform = match value {
                     "none" => TextTransform::None,
@@ -1392,6 +1458,19 @@ impl ComputedStyle {
                 Decoration::STYLES[usize::from(self.text_decoration_style)].to_owned()
             }
             "text-decoration-color" => self.text_decoration_color.resolve(self.color).to_css(),
+            "container-type" => match self.container_type {
+                container::INLINE_SIZE => "inline-size",
+                container::SIZE => "size",
+                _ => "normal",
+            }
+            .to_owned(),
+            "container-name" => {
+                if self.container_name.is_empty() {
+                    "none".to_owned()
+                } else {
+                    self.container_name.to_string()
+                }
+            }
             _ => return None,
         })
     }
@@ -1411,6 +1490,15 @@ const NO_EFFECT: &[&str] = &[
     "text-size-adjust",
 ];
 
+fn uses_query_units(value: &str) -> bool {
+    value.match_indices("cq").any(|(at, _)| {
+        value[..at].ends_with(|c: char| c.is_ascii_digit() || c == '.')
+            && ["w", "h", "i", "b", "min", "max"]
+                .iter()
+                .any(|unit| value[at + 2..].starts_with(unit))
+    })
+}
+
 pub fn supports_declaration(name: &str, value: &str) -> bool {
     if NO_EFFECT.contains(&name) {
         return true;
@@ -1418,13 +1506,7 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
     let env = Env::default();
     let initial = ComputedStyle::initial(&env);
     let mut scratch = initial.clone();
-    let units = Units {
-        medium: 16.0,
-        em: 16.0,
-        rem: 16.0,
-        vw: 390.0,
-        vh: 844.0,
-    };
+    let units = Units::viewport([390.0, 844.0], 16.0);
     if name.starts_with("--") {
         return true;
     }
@@ -1546,13 +1628,7 @@ fn substitute_env(value: &str, env: &Env) -> String {
 fn media_length(token: &Token, env: &Env) -> Option<f32> {
     match token {
         Token::Dimension { value, unit, .. } => {
-            let units = Units {
-                medium: env.medium(),
-                em: env.medium(),
-                rem: env.medium(),
-                vw: env.width,
-                vh: env.height,
-            };
+            let units = Units::viewport([env.width, env.height], env.medium());
             values::length(&format!("{value}{unit}"), &units).map(|l| l.px)
         }
         Token::Number { value, .. } if *value == 0.0 => Some(0.0),
@@ -1760,6 +1836,7 @@ pub struct Dependencies {
     pub relative: bool,
     pub ancestor_states: bool,
     pub focus_within: bool,
+    pub containers: bool,
 }
 
 pub struct Styler {
@@ -1888,6 +1965,11 @@ impl Styler {
         self.dependencies = Dependencies::default();
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
+                self.dependencies.containers |= !rule.containers.is_empty()
+                    || rule
+                        .declarations
+                        .iter()
+                        .any(|declaration| uses_query_units(&declaration.value));
                 for selector in &rule.selectors {
                     let text = selector.to_css_string();
                     let found = |markers: &[&str]| -> Option<bool> {
@@ -1977,13 +2059,14 @@ impl Styler {
 
     pub fn compute(
         &self,
-        tree: &Tree,
+        lookup: &Lookup,
         id: NodeId,
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
-        rem: f32,
     ) -> ComputedStyle {
+        let tree = lookup.tree;
+        let rem = lookup.rem;
         let element = El::new(tree, id);
         let mut caches = SelectorCaches::default();
         let mut context = MatchingContext::new(
@@ -2003,7 +2086,12 @@ impl Styler {
                     best = best.max(Some(selector.specificity()));
                 }
             }
-            if let Some(specificity) = best {
+            if let Some(specificity) = best
+                && rule
+                    .containers
+                    .iter()
+                    .all(|queries| lookup.matches(id, queries))
+            {
                 let entry = &self.entries[e];
                 for (d, declaration) in rule.declarations.iter().enumerate() {
                     matched.push(Matched {
@@ -2121,12 +2209,19 @@ impl Styler {
                 && (name.starts_with("background")
                     || (name.starts_with("border") && !name.contains("radius")))
         });
+        let [cqw, cqh] = if self.dependencies.containers {
+            lookup.query_units(id)
+        } else {
+            [env.width, env.height]
+        };
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
             rem,
             vw: env.width,
             vh: env.height,
+            cqw,
+            cqh,
         };
         let apply = |style: &mut ComputedStyle, name: &str, value: &str, units: &Units| match value
         {

@@ -18,6 +18,8 @@ export const PROPERTIES = [
   "color-scheme",
   "accent-color",
   "caret-color",
+  "container-type",
+  "container-name",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     `margin-${side}`,
     `padding-${side}`,

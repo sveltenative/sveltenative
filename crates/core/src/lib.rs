@@ -1,3 +1,4 @@
+pub mod container;
 pub mod css;
 pub mod ffi;
 pub mod layout;
@@ -31,6 +32,7 @@ pub mod op {
     pub const NONE: u32 = u32::MAX;
 }
 
+const CONTAINER_PASSES: usize = 4;
 const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
@@ -67,6 +69,7 @@ pub struct Core {
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: std::collections::HashMap<NodeId, (f32, f32)>,
+    containers: std::collections::HashMap<NodeId, [f32; 2]>,
 }
 
 impl Core {
@@ -90,6 +93,7 @@ impl Core {
             dirty: true,
             measurer,
             scroll: std::collections::HashMap::new(),
+            containers: std::collections::HashMap::new(),
         }
     }
 
@@ -403,26 +407,35 @@ impl Core {
         let mut rem = self.styles[HTML as usize]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
+        let viewport = [self.env.width, self.env.height];
         let mut stack = vec![(HTML, full)];
         while let Some((id, forced)) = stack.pop() {
             let flags = std::mem::take(&mut self.restyle[id as usize]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
             if force_children || flags & RESTYLE_SELF != 0 || self.styles[id as usize].is_none() {
-                let style = match self.tree.node(id).parent.filter(|_| id != HTML) {
+                let parent = self.tree.node(id).parent.filter(|_| id != HTML);
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem: if parent.is_some() {
+                        rem
+                    } else {
+                        self.env.medium()
+                    },
+                    viewport,
+                };
+                let style = match parent {
                     Some(parent) => {
-                        let parent_style =
-                            self.styles[parent as usize].clone().expect("parent styled");
+                        let parent_style = self.styles[parent as usize]
+                            .as_ref()
+                            .expect("parent styled");
                         self.styler
-                            .compute(&self.tree, id, &parent_style, &initial, &self.env, rem)
+                            .compute(&lookup, id, parent_style, &initial, &self.env)
                     }
-                    None => self.styler.compute(
-                        &self.tree,
-                        id,
-                        &initial,
-                        &initial,
-                        &self.env,
-                        self.env.medium(),
-                    ),
+                    None => self
+                        .styler
+                        .compute(&lookup, id, &initial, &initial, &self.env),
                 };
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
@@ -461,22 +474,63 @@ impl Core {
         if !self.dirty {
             return;
         }
-        self.restyle();
-        self.dirty = false;
-        if !self.layout.needs_layout() {
-            return;
+        for _ in 0..CONTAINER_PASSES {
+            self.restyle();
+            if self.layout.needs_layout() {
+                self.render = Layout::new(&self.tree, &self.styles, &mut self.layout).run(
+                    self.env.width,
+                    self.env.height,
+                    self.measurer.as_ref(),
+                );
+                self.changes.layout = true;
+                self.render_index.clear();
+                for (index, node) in self.render.iter().enumerate() {
+                    self.render_index.entry(node.id).or_insert(index);
+                }
+            }
+            if !self.sync_containers() {
+                break;
+            }
         }
-        self.render = Layout::new(&self.tree, &self.styles, &mut self.layout).run(
-            self.env.width,
-            self.env.height,
-            self.measurer.as_ref(),
-        );
-        self.changes.layout = true;
-        self.render_index.clear();
-        for (index, node) in self.render.iter().enumerate() {
-            self.render_index.entry(node.id).or_insert(index);
-        }
         self.dirty = false;
+    }
+
+    fn sync_containers(&mut self) -> bool {
+        let mut sizes = std::collections::HashMap::new();
+        for node in &self.render {
+            let Some(style) = self.style(node.id).filter(|style| {
+                node.id == node.style_of && style.container_type != container::NORMAL
+            }) else {
+                continue;
+            };
+            let inner = |size: f32, a: usize, b: usize| {
+                (size - style.border(a) - style.border(b) - node.padding[a] - node.padding[b])
+                    .max(0.0)
+            };
+            sizes.insert(
+                node.id,
+                [
+                    inner(node.frame.width, 1, 3),
+                    inner(node.frame.height, 0, 2),
+                ],
+            );
+        }
+        if sizes == self.containers {
+            return false;
+        }
+        let changed: Vec<NodeId> = sizes
+            .iter()
+            .filter(|(id, size)| self.containers.get(id) != Some(size))
+            .map(|(id, _)| *id)
+            .collect();
+        self.containers = sizes;
+        if !self.styler.dependencies().containers {
+            return false;
+        }
+        for id in &changed {
+            self.invalidate(*id, RESTYLE_SUBTREE);
+        }
+        !changed.is_empty()
     }
 
     pub fn take_changes(&mut self) -> Changes {

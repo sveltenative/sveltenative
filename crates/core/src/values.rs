@@ -27,6 +27,22 @@ pub struct Units {
     pub rem: f32,
     pub vw: f32,
     pub vh: f32,
+    pub cqw: f32,
+    pub cqh: f32,
+}
+
+impl Units {
+    pub fn viewport(viewport: [f32; 2], font_size: f32) -> Self {
+        Self {
+            medium: font_size,
+            em: font_size,
+            rem: font_size,
+            vw: viewport[0],
+            vh: viewport[1],
+            cqw: viewport[0],
+            cqh: viewport[1],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +68,10 @@ fn unit_to_px(value: f32, unit: &str, units: &Units) -> Option<f32> {
         "vh" | "svh" | "lvh" | "dvh" => value * units.vh / 100.0,
         "vmin" => value * units.vw.min(units.vh) / 100.0,
         "vmax" => value * units.vw.max(units.vh) / 100.0,
+        "cqw" | "cqi" => value * units.cqw / 100.0,
+        "cqh" | "cqb" => value * units.cqh / 100.0,
+        "cqmin" => value * units.cqw.min(units.cqh) / 100.0,
+        "cqmax" => value * units.cqw.max(units.cqh) / 100.0,
         "pt" => value * 4.0 / 3.0,
         "pc" => value * 16.0,
         "in" => value * 96.0,
