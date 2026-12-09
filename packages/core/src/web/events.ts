@@ -39,32 +39,70 @@ export type EventInit = {
   composed?: boolean;
 };
 
+const NONE = 0;
+const CAPTURING_PHASE = 1;
+const AT_TARGET = 2;
+const BUBBLING_PHASE = 3;
+
 export class Event {
+  static readonly NONE = NONE;
+  static readonly CAPTURING_PHASE = CAPTURING_PHASE;
+  static readonly AT_TARGET = AT_TARGET;
+  static readonly BUBBLING_PHASE = BUBBLING_PHASE;
+  readonly NONE = NONE;
+  readonly CAPTURING_PHASE = CAPTURING_PHASE;
+  readonly AT_TARGET = AT_TARGET;
+  readonly BUBBLING_PHASE = BUBBLING_PHASE;
   readonly type: string;
   readonly bubbles: boolean;
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly timeStamp = performance.now();
-  readonly isTrusted = false;
-  target: EventTarget | null = null;
-  currentTarget: EventTarget | null = null;
+  isTrusted = false;
+  target: object | null = null;
+  currentTarget: object | null = null;
+  eventPhase = NONE;
   defaultPrevented = false;
   isStopped = false;
   isImmediateStopped = false;
+  isDispatching = false;
+  isInPassiveListener = false;
+  path: Array<object> = [];
 
   constructor(type: string, init: EventInit = {}) {
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to construct 'Event': 1 argument required, but only 0 present.",
+      );
     this.type = type;
     this.bubbles = init.bubbles ?? false;
     this.cancelable = init.cancelable ?? false;
     this.composed = init.composed ?? false;
   }
 
-  get srcElement(): EventTarget | null {
+  get srcElement(): object | null {
     return this.target;
   }
 
+  get cancelBubble(): boolean {
+    return this.isStopped;
+  }
+
+  set cancelBubble(value: boolean) {
+    if (value) this.isStopped = true;
+  }
+
+  get returnValue(): boolean {
+    return !this.defaultPrevented;
+  }
+
+  set returnValue(value: boolean) {
+    if (!value) this.preventDefault();
+  }
+
   preventDefault(): void {
-    if (this.cancelable) this.defaultPrevented = true;
+    if (this.cancelable && !this.isInPassiveListener)
+      this.defaultPrevented = true;
   }
 
   stopPropagation(): void {
@@ -76,8 +114,8 @@ export class Event {
     this.isImmediateStopped = true;
   }
 
-  composedPath(): Array<EventTarget> {
-    return this.currentTarget == null ? [] : [this.currentTarget];
+  composedPath(): Array<object> {
+    return this.isDispatching ? [...this.path] : [];
   }
 }
 
@@ -88,15 +126,93 @@ type ListenerOptions = {
   once?: boolean;
   signal?: AbortSignal;
   capture?: boolean;
+  passive?: boolean;
 };
-type Listener = { callback: Callback; once: boolean; capture: boolean };
+type Listener = {
+  callback: Callback;
+  once: boolean;
+  capture: boolean;
+  passive: boolean;
+  isRemoved: boolean;
+};
+
+const registry = new WeakMap<object, Map<string, Array<Listener>>>();
+
+function listenersOf(target: object): Map<string, Array<Listener>> {
+  let map = registry.get(target);
+  if (map == null) {
+    map = new Map();
+    registry.set(target, map);
+  }
+  return map;
+}
+
+export function hasListeners(target: object, type: string): boolean {
+  return (registry.get(target)?.get(type)?.length ?? 0) > 0;
+}
+
+function report(error: unknown): void {
+  const handler: unknown = Reflect.get(globalThis, "reportError");
+  if (typeof handler === "function") {
+    Reflect.apply(handler, globalThis, [error]);
+    return;
+  }
+  queueMicrotask(() => {
+    throw error;
+  });
+}
+
+function call(callback: Callback, owner: object, event: Event): void {
+  try {
+    if (typeof callback === "function") callback.call(owner, event);
+    else callback.handleEvent(event);
+  } catch (error) {
+    report(error);
+  }
+}
+
+function isInPhase(listener: Listener, phase: number): boolean {
+  if (listener.isRemoved) return false;
+  if (phase === CAPTURING_PHASE) return listener.capture;
+  return phase !== BUBBLING_PHASE || !listener.capture;
+}
+
+function invoke(target: EventTarget, event: Event, phase: number): void {
+  const list = registry.get(target)?.get(event.type);
+  if (list == null || list.length === 0) return;
+  const owner = target.eventOwner();
+  event.currentTarget = owner;
+  for (const listener of list) {
+    if (!isInPhase(listener, phase)) continue;
+    if (listener.once)
+      target.removeEventListener(event.type, listener.callback, listener);
+    event.isInPassiveListener = listener.passive;
+    call(listener.callback, owner, event);
+    event.isInPassiveListener = false;
+    if (event.isImmediateStopped) return;
+  }
+}
+
+function invokeHandler(target: EventTarget, event: Event): void {
+  const owner = target.eventOwner();
+  const handler: unknown = Reflect.get(owner, `on${event.type}`);
+  if (typeof handler !== "function" || event.isImmediateStopped) return;
+  event.currentTarget = owner;
+  call(handler as (event: Event) => void, owner, event);
+}
 
 export class EventTarget {
-  private readonly listeners = new Map<string, Array<Listener>>();
+  eventParent(_event: Event): EventTarget | null {
+    return null;
+  }
+
+  eventOwner(): object {
+    return this;
+  }
 
   addEventListener(
     type: string,
-    callback: Callback | null,
+    callback: Callback | null | undefined,
     options: ListenerOptions | boolean = {},
   ): void {
     if (callback == null) return;
@@ -104,9 +220,11 @@ export class EventTarget {
       once = false,
       signal,
       capture = false,
+      passive = false,
     } = typeof options === "boolean" ? { capture: options } : options;
     if (signal?.aborted === true) return;
-    const list = this.listeners.get(type) ?? [];
+    const listeners = listenersOf(this);
+    const list = listeners.get(type) ?? [];
     if (
       list.some(
         (listener) =>
@@ -114,8 +232,8 @@ export class EventTarget {
       )
     )
       return;
-    list.push({ callback, once, capture });
-    this.listeners.set(type, list);
+    list.push({ callback, once, capture, passive, isRemoved: false });
+    listeners.set(type, list);
     signal?.addEventListener("abort", () => {
       this.removeEventListener(type, callback, { capture });
     });
@@ -123,53 +241,344 @@ export class EventTarget {
 
   removeEventListener(
     type: string,
-    callback: Callback | null,
+    callback: Callback | null | undefined,
     options: boolean | { capture?: boolean } = {},
   ): void {
     const isCapture =
       typeof options === "boolean" ? options : (options.capture ?? false);
-    const list = this.listeners.get(type);
-    if (list == null) return;
-    const index = list.findIndex(
+    const listeners = registry.get(this);
+    const list = listeners?.get(type);
+    if (listeners == null || list == null) return;
+    const removed = list.find(
       (listener) =>
         listener.callback === callback && listener.capture === isCapture,
     );
-    if (index !== -1) list.splice(index, 1);
+    if (removed == null) return;
+    removed.isRemoved = true;
+    listeners.set(
+      type,
+      list.filter((listener) => listener !== removed),
+    );
   }
 
   dispatchEvent(event: Event): boolean {
-    event.target = this;
-    event.currentTarget = this;
-    const handler: unknown = Reflect.get(this, `on${event.type}`);
-    const list = [...(this.listeners.get(event.type) ?? [])];
-    for (const listener of list) {
-      if (listener.once)
-        this.removeEventListener(event.type, listener.callback, listener);
-      try {
-        if (typeof listener.callback === "function")
-          listener.callback.call(this, event);
-        else listener.callback.handleEvent(event);
-      } catch (error) {
-        reportError(error);
-      }
-      if (event.isImmediateStopped) break;
-    }
-    if (typeof handler === "function" && !event.isImmediateStopped) {
-      try {
-        (handler as (event: Event) => void).call(this, event);
-      } catch (error) {
-        reportError(error);
-      }
-    }
-    event.currentTarget = null;
+    if (!(event instanceof Event))
+      throw new TypeError(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+      );
+    if (event.isDispatching)
+      throw new DOMException(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.",
+        "InvalidStateError",
+      );
+    event.isTrusted = false;
+    dispatch(this, event);
     return !event.defaultPrevented;
   }
 }
 
-function reportError(error: unknown): void {
-  queueMicrotask(() => {
-    throw error;
-  });
+function eventPath(target: EventTarget, event: Event): Array<EventTarget> {
+  const path: Array<EventTarget> = [];
+  let current: EventTarget | null = target;
+  while (current != null) {
+    path.push(current);
+    current = current.eventParent(event);
+  }
+  return path;
+}
+
+function bubble(path: Array<EventTarget>, event: Event): void {
+  for (const item of path.slice(1)) {
+    if (event.isStopped) return;
+    event.eventPhase = BUBBLING_PHASE;
+    invoke(item, event, BUBBLING_PHASE);
+    invokeHandler(item, event);
+  }
+}
+
+export function dispatch(target: EventTarget, event: Event): void {
+  const path = eventPath(target, event);
+  event.target = target.eventOwner();
+  event.path = path.map((item) => item.eventOwner());
+  event.isDispatching = true;
+  for (const item of path.slice(1).toReversed()) {
+    if (event.isStopped) break;
+    event.eventPhase = CAPTURING_PHASE;
+    invoke(item, event, CAPTURING_PHASE);
+  }
+  if (!event.isStopped) {
+    event.eventPhase = AT_TARGET;
+    invoke(target, event, CAPTURING_PHASE);
+    if (!event.isImmediateStopped) invoke(target, event, BUBBLING_PHASE);
+    invokeHandler(target, event);
+  }
+  if (event.bubbles) bubble(path, event);
+  event.eventPhase = NONE;
+  event.currentTarget = null;
+  event.isDispatching = false;
+  event.isStopped = false;
+  event.isImmediateStopped = false;
+}
+
+type UIEventInit = EventInit & { detail?: number; view?: unknown };
+
+export class UIEvent extends Event {
+  readonly detail: number;
+  readonly view: unknown;
+
+  constructor(type: string, init: UIEventInit = {}) {
+    super(type, init);
+    this.detail = init.detail ?? 0;
+    this.view = init.view ?? null;
+  }
+}
+
+export class CustomEvent<T = unknown> extends Event {
+  readonly detail: T | null;
+
+  constructor(type: string, init: EventInit & { detail?: T } = {}) {
+    super(type, init);
+    this.detail = init.detail ?? null;
+  }
+}
+
+type ModifierInit = {
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+};
+
+export type MouseEventInit = UIEventInit &
+  ModifierInit & {
+    button?: number;
+    buttons?: number;
+    clientX?: number;
+    clientY?: number;
+    screenX?: number;
+    screenY?: number;
+    relatedTarget?: EventTarget | null;
+  };
+
+export class MouseEvent extends UIEvent {
+  readonly button: number;
+  readonly buttons: number;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+  readonly relatedTarget: EventTarget | null;
+
+  constructor(type: string, init: MouseEventInit = {}) {
+    super(type, init);
+    this.button = init.button ?? 0;
+    this.buttons = init.buttons ?? 0;
+    this.clientX = init.clientX ?? 0;
+    this.clientY = init.clientY ?? 0;
+    this.screenX = init.screenX ?? 0;
+    this.screenY = init.screenY ?? 0;
+    this.ctrlKey = init.ctrlKey ?? false;
+    this.shiftKey = init.shiftKey ?? false;
+    this.altKey = init.altKey ?? false;
+    this.metaKey = init.metaKey ?? false;
+    this.relatedTarget = init.relatedTarget ?? null;
+  }
+
+  get x(): number {
+    return this.clientX;
+  }
+
+  get y(): number {
+    return this.clientY;
+  }
+
+  get pageX(): number {
+    return this.clientX;
+  }
+
+  get pageY(): number {
+    return this.clientY;
+  }
+
+  getModifierState(key: string): boolean {
+    switch (key) {
+      case "Control": {
+        return this.ctrlKey;
+      }
+      case "Shift": {
+        return this.shiftKey;
+      }
+      case "Alt": {
+        return this.altKey;
+      }
+      case "Meta": {
+        return this.metaKey;
+      }
+      default: {
+        return false;
+      }
+    }
+  }
+}
+
+export type PointerEventInit = MouseEventInit & {
+  pointerId?: number;
+  pointerType?: string;
+  isPrimary?: boolean;
+  width?: number;
+  height?: number;
+  pressure?: number;
+};
+
+export class PointerEvent extends MouseEvent {
+  readonly pointerId: number;
+  readonly pointerType: string;
+  readonly isPrimary: boolean;
+  readonly width: number;
+  readonly height: number;
+  readonly pressure: number;
+
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 0;
+    this.pointerType = init.pointerType ?? "";
+    this.isPrimary = init.isPrimary ?? false;
+    this.width = init.width ?? 1;
+    this.height = init.height ?? 1;
+    this.pressure = init.pressure ?? 0;
+  }
+}
+
+export type KeyboardEventInit = UIEventInit &
+  ModifierInit & {
+    key?: string;
+    code?: string;
+    repeat?: boolean;
+    isComposing?: boolean;
+    location?: number;
+  };
+
+export class KeyboardEvent extends UIEvent {
+  readonly key: string;
+  readonly code: string;
+  readonly repeat: boolean;
+  readonly isComposing: boolean;
+  readonly location: number;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+
+  constructor(type: string, init: KeyboardEventInit = {}) {
+    super(type, init);
+    this.key = init.key ?? "";
+    this.code = init.code ?? "";
+    this.repeat = init.repeat ?? false;
+    this.isComposing = init.isComposing ?? false;
+    this.location = init.location ?? 0;
+    this.ctrlKey = init.ctrlKey ?? false;
+    this.shiftKey = init.shiftKey ?? false;
+    this.altKey = init.altKey ?? false;
+    this.metaKey = init.metaKey ?? false;
+  }
+
+  getModifierState(key: string): boolean {
+    return MouseEvent.prototype.getModifierState.call(this, key);
+  }
+}
+
+export class FocusEvent extends UIEvent {
+  readonly relatedTarget: EventTarget | null;
+
+  constructor(
+    type: string,
+    init: UIEventInit & { relatedTarget?: EventTarget | null } = {},
+  ) {
+    super(type, init);
+    this.relatedTarget = init.relatedTarget ?? null;
+  }
+}
+
+export type InputEventInit = UIEventInit & {
+  data?: string | null;
+  inputType?: string;
+  isComposing?: boolean;
+};
+
+export class InputEvent extends UIEvent {
+  readonly data: string | null;
+  readonly inputType: string;
+  readonly isComposing: boolean;
+
+  constructor(type: string, init: InputEventInit = {}) {
+    super(type, init);
+    this.data = init.data ?? null;
+    this.inputType = init.inputType ?? "";
+    this.isComposing = init.isComposing ?? false;
+  }
+}
+
+export class SubmitEvent extends Event {
+  readonly submitter: EventTarget | null;
+
+  constructor(
+    type: string,
+    init: EventInit & { submitter?: EventTarget | null } = {},
+  ) {
+    super(type, init);
+    this.submitter = init.submitter ?? null;
+  }
+}
+
+export class PopStateEvent extends Event {
+  readonly state: unknown;
+  readonly hasUAVisualTransition = false;
+
+  constructor(type: string, init: EventInit & { state?: unknown } = {}) {
+    super(type, init);
+    this.state = init.state ?? null;
+  }
+}
+
+export class HashChangeEvent extends Event {
+  readonly oldURL: string;
+  readonly newURL: string;
+
+  constructor(
+    type: string,
+    init: EventInit & { oldURL?: string; newURL?: string } = {},
+  ) {
+    super(type, init);
+    this.oldURL = init.oldURL ?? "";
+    this.newURL = init.newURL ?? "";
+  }
+}
+
+export class PageTransitionEvent extends Event {
+  readonly persisted: boolean;
+
+  constructor(type: string, init: EventInit & { persisted?: boolean } = {}) {
+    super(type, init);
+    this.persisted = init.persisted ?? false;
+  }
+}
+
+export class ErrorEvent extends Event {
+  readonly message: string;
+  readonly error: unknown;
+
+  constructor(
+    type: string,
+    init: EventInit & { message?: string; error?: unknown } = {},
+  ) {
+    super(type, init);
+    this.message = init.message ?? "";
+    this.error = init.error;
+  }
 }
 
 export class AbortSignal extends EventTarget {

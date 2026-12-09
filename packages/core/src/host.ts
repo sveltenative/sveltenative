@@ -61,6 +61,7 @@ export type Host = Backend & {
   layout?: () => Array<number>;
   computed?: (id: number, property: string) => string | null;
   query?: (scope: number, selector: string) => Array<number> | null;
+  mediaMatches?: (query: string) => boolean;
   screenshot?: () => string;
   sweep?: (
     target: number,

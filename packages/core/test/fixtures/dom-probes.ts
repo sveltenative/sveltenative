@@ -1,0 +1,355 @@
+export const probes: Record<string, () => unknown> = {
+  events() {
+    const log: Array<string> = [];
+    const outer = document.createElement("div");
+    const inner = document.createElement("span");
+    outer.append(inner);
+    document.body.append(outer);
+    const name = (target: EventTarget | null): string =>
+      target === globalThis
+        ? "window"
+        : target === document
+          ? "document"
+          : target instanceof Element
+            ? target.localName
+            : String(target);
+    for (const [target, label] of [
+      [globalThis, "window"],
+      [document, "document"],
+      [outer, "div"],
+      [inner, "span"],
+    ] as const) {
+      target.addEventListener(
+        "ping",
+        (event) => {
+          log.push(`${label}:capture:${event.eventPhase}`);
+        },
+        { capture: true },
+      );
+      target.addEventListener("ping", (event) => {
+        log.push(
+          `${label}:bubble:${event.eventPhase}:${name(event.currentTarget)}`,
+        );
+      });
+    }
+    const once = (): void => {
+      log.push("once");
+    };
+    inner.addEventListener("ping", once, { once: true });
+    inner.addEventListener("ping", once, { once: true });
+    inner.addEventListener("ping", {
+      handleEvent(event: Event) {
+        log.push(`handle:${name(event.target)}`);
+      },
+    });
+    const ping = new Event("ping", { bubbles: true, cancelable: true });
+    const isNotCanceled = inner.dispatchEvent(ping);
+    log.push(
+      `result:${isNotCanceled}:${ping.eventPhase}:${String(ping.currentTarget)}`,
+    );
+    log.push(`path:${ping.composedPath().length}`);
+    inner.dispatchEvent(new Event("ping", { bubbles: true }));
+    const stopper = (event: Event): void => {
+      event.stopPropagation();
+      log.push("stopped");
+    };
+    outer.addEventListener("halt", stopper);
+    document.addEventListener("halt", () => log.push("leaked"));
+    inner.dispatchEvent(new Event("halt", { bubbles: true }));
+    const passive = new Event("tap", { cancelable: true });
+    inner.addEventListener(
+      "tap",
+      (event) => {
+        event.preventDefault();
+      },
+      { passive: true },
+    );
+    log.push(
+      `passive:${inner.dispatchEvent(passive)}:${passive.defaultPrevented}`,
+    );
+    const canceled = new Event("tap2", { cancelable: true });
+    inner.addEventListener("tap2", (event) => {
+      event.preventDefault();
+    });
+    log.push(`canceled:${inner.dispatchEvent(canceled)}`);
+    let count = 0;
+    const controller = new AbortController();
+    inner.addEventListener("tick", () => count++, {
+      signal: controller.signal,
+    });
+    inner.dispatchEvent(new Event("tick"));
+    controller.abort();
+    inner.dispatchEvent(new Event("tick"));
+    log.push(`signal:${count}`);
+    const later = (): void => {
+      log.push("later");
+    };
+    inner.addEventListener("swap", () => {
+      inner.removeEventListener("swap", later);
+      log.push("first");
+    });
+    inner.addEventListener("swap", later);
+    inner.dispatchEvent(new Event("swap"));
+    const custom = new CustomEvent("custom", { detail: { value: 1 } });
+    inner.addEventListener("custom", (event) => {
+      log.push(`detail:${JSON.stringify((event as CustomEvent).detail)}`);
+    });
+    inner.dispatchEvent(custom);
+    log.push(`trusted:${custom.isTrusted}`);
+    outer.remove();
+    return log;
+  },
+
+  tree() {
+    const out: Array<unknown> = [];
+    const list = document.createElement("ul");
+    const [a, b, c] = ["a", "b", "c"].map((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }) as [HTMLLIElement, HTMLLIElement, HTMLLIElement];
+    list.append(a, c);
+    c.before(b);
+    document.body.append(list);
+    const texts = (): string =>
+      [...list.childNodes].map((node) => node.textContent).join("");
+    out.push(
+      texts(),
+      list.childElementCount,
+      list.firstChild === a,
+      list.lastElementChild === c,
+    );
+    list.append(a);
+    out.push(
+      texts(),
+      b.previousSibling,
+      a.nextSibling,
+      c.nextElementSibling === a,
+    );
+    const d = document.createElement("li");
+    d.textContent = "d";
+    b.replaceWith(d);
+    out.push(texts(), b.parentNode);
+    c.before("x", document.createElement("hr"));
+    a.after("y");
+    out.push(texts(), list.childNodes.length, list.children.length);
+    d.replaceWith(b);
+    out.push(texts());
+    list.prepend(d);
+    out.push(
+      texts(),
+      list.contains(d),
+      list.contains(list),
+      document.contains(list),
+    );
+    out.push(
+      a.compareDocumentPosition(b),
+      b.compareDocumentPosition(a),
+      list.compareDocumentPosition(a),
+      a.compareDocumentPosition(list),
+    );
+    out.push(list.textContent);
+    list.textContent = "plain";
+    out.push(
+      list.childNodes.length,
+      list.firstChild?.nodeType,
+      list.firstChild?.nodeName,
+    );
+    out.push(
+      document.documentElement.parentNode === document,
+      document.documentElement.parentElement,
+      document.body.parentElement === document.documentElement,
+      list.nodeName,
+      list.tagName,
+      list.nodeType,
+      list.isConnected,
+      list.ownerDocument === document,
+    );
+    const fragment = document.createDocumentFragment();
+    fragment.append(document.createElement("i"), document.createElement("b"));
+    list.append(fragment);
+    out.push(list.childNodes.length, fragment.childNodes.length);
+    list.replaceChildren();
+    out.push(list.childNodes.length);
+    list.remove();
+    out.push(list.isConnected, list.parentNode);
+    let error = "";
+    try {
+      list.append(list);
+    } catch (error_) {
+      error = (error_ as DOMException).name;
+    }
+    out.push(error);
+    return out;
+  },
+
+  attributes() {
+    const out: Array<unknown> = [];
+    const element = document.createElement("div");
+    document.body.append(element);
+    element.dataset.value = "1";
+    out.push(
+      element.getAttribute("data-value"),
+      Object.hasOwn(element.dataset, "value"),
+    );
+    out.push(element.toggleAttribute("hidden"), element.hasAttribute("hidden"));
+    out.push(
+      element.toggleAttribute("hidden", true),
+      element.toggleAttribute("hidden"),
+    );
+    element.className = "a b";
+    element.classList.add("c", "a");
+    element.classList.remove("b");
+    out.push(
+      element.className,
+      element.classList.contains("c"),
+      element.classList.length,
+    );
+    out.push(
+      element.classList.toggle("d"),
+      element.classList.toggle("d"),
+      element.classList.replace("c", "e"),
+    );
+    out.push(element.getAttribute("class"), [...element.classList].join(","));
+    element.dataset.fooBar = "baz";
+    out.push(
+      element.getAttribute("data-foo-bar"),
+      element.dataset.value,
+      Object.keys(element.dataset).sort().join(","),
+    );
+    element.id = "probe";
+    out.push(
+      element.getAttribute("id"),
+      document.querySelector("#probe") === element,
+    );
+    element.style.setProperty("margin-top", "4px");
+    element.style.color = "red";
+    out.push(
+      element.style.getPropertyValue("margin-top"),
+      element.style.marginTop,
+      element.getAttribute("style"),
+    );
+    element.style.removeProperty("color");
+    out.push(element.style.cssText);
+    delete element.dataset.value;
+    out.push(element.getAttributeNames().join(","));
+    const child = document.createElement("p");
+    child.className = "x";
+    element.append(child);
+    out.push(
+      child.closest("div") === element,
+      child.closest(".nothing"),
+      child.matches("div > p.x"),
+      element.querySelector(".x") === child,
+      element.querySelectorAll("p").length,
+      element.querySelectorAll(":scope P").length,
+      document.querySelector("#probe .x") === child,
+    );
+    element.remove();
+    return out;
+  },
+
+  async navigation() {
+    const out: Array<unknown> = [];
+    const tick = async (): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    history.replaceState({ step: 0 }, "", "/start");
+    const length = history.length;
+    out.push(location.pathname, history.state);
+    history.pushState({ step: 1 }, "", "next?q=1");
+    out.push(
+      location.pathname,
+      location.search,
+      location.href.endsWith("/next?q=1"),
+      history.length - length,
+      history.state,
+    );
+    const events: Array<string> = [];
+    globalThis.addEventListener("popstate", (event) => {
+      events.push(
+        `popstate:${JSON.stringify(event.state)}:${location.pathname}`,
+      );
+    });
+    globalThis.addEventListener("hashchange", (event) => {
+      events.push(`hashchange:${new URL(event.newURL).hash}`);
+    });
+    location.hash = "part";
+    out.push(location.hash, events.length);
+    await tick();
+    out.push(history.length - length, events.join(" "));
+    history.back();
+    out.push(location.hash);
+    await tick();
+    out.push(location.hash, events.join(" "));
+    history.back();
+    await tick();
+    out.push(location.pathname, events.join(" "));
+    history.forward();
+    await tick();
+    out.push(location.pathname, location.search);
+    let error = "";
+    try {
+      history.pushState(null, "", "https://elsewhere.test/");
+    } catch (error_) {
+      error = (error_ as DOMException).name;
+    }
+    out.push(error);
+    return out;
+  },
+
+  forms() {
+    const form = document.createElement("form");
+    const add = (
+      tag: string,
+      attributes: Record<string, string>,
+    ): HTMLElement => {
+      const element = document.createElement(tag);
+      for (const [name, value] of Object.entries(attributes))
+        element.setAttribute(name, value);
+      form.append(element);
+      return element;
+    };
+    add("input", { name: "title", value: "milk" });
+    add("input", { name: "done", type: "checkbox", checked: "" });
+    add("input", { name: "skip", type: "checkbox" });
+    add("input", { name: "size", type: "radio", value: "s" });
+    add("input", { name: "size", type: "radio", value: "m", checked: "" });
+    add("input", { name: "off", value: "x", disabled: "" });
+    add("input", { value: "nameless" });
+    const select = add("select", { name: "tags", multiple: "" });
+    for (const [value, isSelected] of [
+      ["a", true],
+      ["b", false],
+      ["c", true],
+    ] as const) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value.toUpperCase();
+      if (isSelected) option.setAttribute("selected", "");
+      select.append(option);
+    }
+    const area = add("textarea", { name: "notes" }) as HTMLTextAreaElement;
+    area.value = "one\r\ntwo";
+    const submit = add("button", {
+      name: "go",
+      value: "1",
+    }) as HTMLButtonElement;
+    add("button", { name: "other", value: "2" });
+    document.body.append(form);
+    const plain = new URLSearchParams(
+      new FormData(form) as unknown as Record<string, string>,
+    ).toString();
+    const withSubmitter = [...new FormData(form, submit).keys()].join(",");
+    const out = [
+      plain,
+      withSubmitter,
+      form.elements.length,
+      (select as HTMLSelectElement).selectedOptions.length,
+      (select as HTMLSelectElement).value,
+    ];
+    form.remove();
+    return out;
+  },
+};

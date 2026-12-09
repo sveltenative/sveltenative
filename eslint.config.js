@@ -109,8 +109,25 @@ export default antfu(
     files: ["**/vite.ts", "apps/*/api.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
-  { files: ["scripts/**"], rules: { "node/no-process-env": "off" } },
+  {
+    files: ["scripts/**", "apps/*/test/**"],
+    rules: { "node/no-process-env": "off" },
+  },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
+  {
+    files: ["packages/core/test/fixtures/dom-probes.ts"],
+    rules: {
+      "slop/no-chained-type-assertions": "off",
+      "unicorn/consistent-function-scoping": "off",
+      "unicorn/dom-node-dataset": "off",
+      "unicorn/no-array-sort": "off",
+      "unicorn/no-prevent-default-in-passive-listener": "off",
+      "unicorn/no-return-array-push": "off",
+      "unicorn/no-unnecessary-global-this": "off",
+      "unicorn/prefer-single-call": "off",
+      "unicorn/require-array-sort-compare": "off",
+    },
+  },
   {
     files: ["packages/cli/src/web.ts"],
     rules: { "unicorn/consistent-function-scoping": "off" },

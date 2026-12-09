@@ -1,0 +1,59 @@
+import { flushSync } from "svelte";
+import { host } from "#host";
+import {
+  activate,
+  connect,
+  elementById,
+  flush,
+  hostFailed,
+  hostFocused,
+  hostInput,
+  hostLoaded,
+  hostScrolled,
+  shouldInsertKey,
+} from "#renderer";
+import { IntersectionObserver } from "#web/intersection";
+import { installWindow } from "./window.ts";
+
+export function settle(): void {
+  flushSync();
+  flush();
+}
+
+const native = host();
+connect(native);
+native.dispatch = (id, type) => {
+  const target = elementById(id);
+  if (target == null) return false;
+  const event = activate(target, type);
+  settle();
+  return event != null && !event.defaultPrevented;
+};
+native.input = (id, value) => {
+  hostInput(id, value);
+  settle();
+  return elementById(id)?.value ?? value;
+};
+native.key = (id, key) => {
+  const isDefault = shouldInsertKey(id, key);
+  settle();
+  return isDefault;
+};
+native.focused = (id) => {
+  hostFocused(id);
+  settle();
+};
+native.scrolled = (id, x, y) => {
+  hostScrolled(id, x, y);
+  settle();
+};
+native.loaded = (id, width, height) => {
+  hostLoaded(id, width, height);
+  settle();
+};
+native.failed = (id) => {
+  hostFailed(id);
+  settle();
+};
+installWindow();
+Object.assign(globalThis, { IntersectionObserver });

@@ -74,7 +74,7 @@ function rects(): Map<number, Rect> {
 }
 
 function* elements(root: SNParent): Generator<SNElement> {
-  for (const child of root.children()) {
+  for (const child of root.nodes()) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* elements(child);
@@ -83,7 +83,7 @@ function* elements(root: SNParent): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.children()) {
+  for (const child of element.nodes()) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }
@@ -92,7 +92,7 @@ function textOf(element: SNElement): string {
 
 function ownText(element: SNElement): string {
   let out = "";
-  for (const child of element.children()) {
+  for (const child of element.nodes()) {
     if (child.kind === "text") out += child.data;
   }
   return out.replaceAll(/\s+/g, " ").trim();
@@ -110,7 +110,7 @@ function find(selector: string): SNElement {
   }
   const query = host().query;
   if (query == null) throw new Error("this host cannot match selectors");
-  const ids = query(html.id, selector);
+  const ids = query(html.nodeId, selector);
   if (ids == null) throw new Error(`${selector} is not a valid selector`);
   const element = ids.length > 0 ? elementById(ids[0] ?? -1) : undefined;
   if (element == null) throw new Error(`no element matches ${selector}`);
@@ -118,7 +118,7 @@ function find(selector: string): SNElement {
 }
 
 function rectOf(element: SNElement): Rect {
-  const rect = rects().get(element.id);
+  const rect = rects().get(element.nodeId);
   if (rect == null) throw new Error(`<${element.tag}> is not rendered`);
   return rect;
 }
@@ -132,7 +132,7 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
     ? labelOf(element)
     : (element.attributes.get("aria-label") ?? null);
   const text = ownText(element);
-  const rect = layout.get(element.id);
+  const rect = layout.get(element.nodeId);
   if (id != null) node.id = id;
   if (className != null) node.class = className;
   if (label != null) node.label = label;
@@ -143,7 +143,7 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
     if (activeElement() === element) node.focused = true;
   }
   if (rect != null) node.rect = rect;
-  const children = [...element.children()]
+  const children = [...element.nodes()]
     .filter((child) => child instanceof SNElement)
     .map((child) => tree(child, layout));
   if (children.length > 0) node.children = children;
@@ -261,7 +261,7 @@ async function frames(args: Array<string>): Promise<unknown> {
   const element =
     selector === "html" || selector === "body" ? html : find(selector);
   return new Promise((resolve) => {
-    sweep(element.id, Number(dy), Number(milliseconds), resolve);
+    sweep(element.nodeId, Number(dy), Number(milliseconds), resolve);
   });
 }
 
@@ -273,7 +273,7 @@ function type(args: Array<string>): unknown {
     throw new Error(`<${element.tag}> does not take text`);
   const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
   if (native.type == null) emulateTyping(element, text, settle);
-  else native.type(element.id, text);
+  else native.type(element.nodeId, text);
   settle();
   return { value: element.value };
 }
@@ -285,7 +285,7 @@ function scroll(args: Array<string>): unknown {
     selector === "html" || selector === "body" ? html : find(selector);
   const { x, y } = element.scrollPosition;
   if (native.scrollBy == null) element.scrollTo(x + Number(dx), y + Number(dy));
-  else native.scrollBy(element.id, Number(dx), Number(dy));
+  else native.scrollBy(element.nodeId, Number(dx), Number(dy));
   settle();
   return element.scrollPosition;
 }
@@ -308,7 +308,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return Object.fromEntries(
         (properties.length > 0 ? properties : STYLES).map((property) => [
           property,
-          computed(element.id, property),
+          computed(element.nodeId, property),
         ]),
       );
     }

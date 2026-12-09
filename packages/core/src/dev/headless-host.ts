@@ -12,6 +12,7 @@ type NativeCore = {
   setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
   computed: (id: number, property: string) => string | null;
   query: (scope: number, selector: string) => Array<number> | null;
+  mediaMatches: (query: string) => boolean;
   attribute: (id: number, name: string) => string | null;
   layout: () => Array<number>;
   hitTest: (x: number, y: number) => number | null;
@@ -194,6 +195,7 @@ export class HeadlessHost {
       layout: () => core.layout(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
+      mediaMatches: (query) => core.mediaMatches(query),
       tap: (x, y) => {
         const id = core.hitTest(x, y);
         if (id == null) return;

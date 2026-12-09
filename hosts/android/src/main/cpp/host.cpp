@@ -810,6 +810,11 @@ struct Host {
       if (count < 2) return jsi::Value::null();
       return query(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
+    bridge.setProperty(rt, "mediaMatches", function("mediaMatches", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(false);
+      std::string text = args[0].asString(rt).utf8(rt);
+      return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}));
+    }));
     bridge.setProperty(rt, "screenshot", function("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto png = static_cast<jstring>(e->CallObjectMethod(owner, screenshot));
