@@ -44,7 +44,7 @@ function buildNumber(version: string): number {
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
-function hermesc(): string {
+export function hermesc(): string {
   const bin = HERMESC[process.platform];
   if (bin == null)
     throw new Error(`hermesc has no build for ${process.platform}`);
@@ -56,7 +56,7 @@ function hermesc(): string {
   );
 }
 
-function compile(bundle: string): void {
+export function compile(bundle: string): void {
   const source = path.join(bundle, "main.js");
   const output = path.join(bundle, "main.hbc");
   run(
@@ -64,6 +64,7 @@ function compile(bundle: string): void {
     [
       "-O",
       "-w",
+      "-Xes6-block-scoping",
       "-emit-binary",
       "-output-source-map",
       `-out=${output}`,

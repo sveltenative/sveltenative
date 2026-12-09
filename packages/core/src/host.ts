@@ -31,6 +31,7 @@ export type Host = Backend & {
   name?: string;
   reload?: (url?: string) => void;
   url?: string;
+  languages?: Array<string>;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;

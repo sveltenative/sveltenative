@@ -127,6 +127,7 @@ export class HeadlessHost {
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
   private ticker: ReturnType<typeof setInterval> | null = null;
+  private generation = 0;
 
   latency = 0;
 
@@ -181,7 +182,18 @@ export class HeadlessHost {
     return source;
   }
 
+  private async restart(): Promise<void> {
+    this.close();
+    const generation = this.generation;
+    try {
+      await this.start();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
+  }
+
   async start(): Promise<void> {
+    const generation = this.generation;
     const core = new native.Core();
     core.setViewport(this.env);
     const source =
@@ -189,6 +201,10 @@ export class HeadlessHost {
         ? await this.connect()
         : readFileSync(this.script, "utf8");
     const socket = this.socket;
+    if (generation !== this.generation) {
+      socket?.close();
+      return;
+    }
     const requests = new Map<number, AbortController>();
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
@@ -353,8 +369,7 @@ export class HeadlessHost {
       send: (text) => socket?.send(text),
       reload: (url) => {
         this.page = url ?? this.page;
-        this.close();
-        void this.start();
+        void this.restart();
       },
     };
     natives.connect(host);
@@ -389,6 +404,7 @@ export class HeadlessHost {
   }
 
   close(): void {
+    this.generation++;
     if (this.ticker != null) clearInterval(this.ticker);
     this.ticker = null;
     this.socket?.close();
