@@ -19,7 +19,7 @@ import {
 import { seekDifferences } from "#seek";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
-const oracle = await startOracle();
+const oracle = await startOracle("oracle");
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
