@@ -91,7 +91,7 @@ fn a_surface_leaves_the_main_flow_and_lays_out_at_its_own_width() {
     let mut core = core();
     let mut ops = Ops::new();
     ops.sheet(
-        "body { margin: 0 } .main { height: 100px } .card { width: 100%; max-width: 250px; height: 60px } \
+        "body { margin: 0 } .main { height: 100px } .card { width: 250px; max-width: 100px; height: 60px } \
          .sheet { height: 120px }",
     );
     let main = ops.element(BODY, "div", &[("class", "main")]);

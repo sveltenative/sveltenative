@@ -378,4 +378,9 @@ svg:not(:root) {
   rotate: none !important;
   transform: none !important;
   animation-name: none !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-style: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
