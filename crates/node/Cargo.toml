@@ -1,0 +1,12 @@
+[package]
+name = "sveltenative-node"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sveltenative-core = { path = "../core" }

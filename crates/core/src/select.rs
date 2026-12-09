@@ -1,0 +1,375 @@
+use std::borrow::Borrow;
+use std::fmt;
+
+use cssparser::{ParseError, ToCss};
+use precomputed_hash::PrecomputedHash;
+use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
+use selectors::bloom::BloomFilter;
+use selectors::context::MatchingContext;
+use selectors::matching::ElementSelectorFlags;
+use selectors::parser::SelectorParseErrorKind;
+use selectors::{OpaqueElement, SelectorImpl};
+
+use crate::tree::{Element as Data, HTML, NodeId, State, Tree};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash, PartialOrd, Ord)]
+pub struct Name(pub String);
+
+impl From<&str> for Name {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl AsRef<str> for Name {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl ToCss for Name {
+    fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        dest.write_str(&self.0)
+    }
+}
+
+impl PrecomputedHash for Name {
+    fn precomputed_hash(&self) -> u32 {
+        let mut hash: u32 = 0x811c_9dc5;
+        for byte in self.0.bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        hash
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PseudoClass {
+    Hover,
+    Active,
+    Focus,
+    FocusVisible,
+    FocusWithin,
+    Disabled,
+    Enabled,
+    Checked,
+    Placeholder,
+}
+
+impl ToCss for PseudoClass {
+    fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        dest.write_str(match self {
+            Self::Hover => ":hover",
+            Self::Active => ":active",
+            Self::Focus => ":focus",
+            Self::FocusVisible => ":focus-visible",
+            Self::FocusWithin => ":focus-within",
+            Self::Disabled => ":disabled",
+            Self::Enabled => ":enabled",
+            Self::Checked => ":checked",
+            Self::Placeholder => ":placeholder-shown",
+        })
+    }
+}
+
+impl selectors::parser::NonTSPseudoClass for PseudoClass {
+    fn is_active_or_hover(&self) -> bool {
+        matches!(self, Self::Hover | Self::Active)
+    }
+
+    fn is_user_action_state(&self) -> bool {
+        matches!(
+            self,
+            Self::Hover | Self::Active | Self::Focus | Self::FocusVisible | Self::FocusWithin
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PseudoElement {
+    Before,
+    After,
+    Placeholder,
+    Marker,
+}
+
+impl ToCss for PseudoElement {
+    fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        dest.write_str(match self {
+            Self::Before => "::before",
+            Self::After => "::after",
+            Self::Placeholder => "::placeholder",
+            Self::Marker => "::marker",
+        })
+    }
+}
+
+impl selectors::parser::PseudoElement for PseudoElement {}
+
+#[derive(Debug, Clone)]
+pub struct Impl;
+
+impl SelectorImpl for Impl {
+    type ExtraMatchingData<'a> = ();
+    type AttrValue = Name;
+    type Identifier = Name;
+    type LocalName = Name;
+    type NamespaceUrl = Name;
+    type NamespacePrefix = Name;
+    type BorrowedNamespaceUrl = str;
+    type BorrowedLocalName = str;
+    type NonTSPseudoClass = PseudoClass;
+    type PseudoElement = PseudoElement;
+}
+
+pub struct SelectorParser;
+
+impl<'i> selectors::parser::Parser<'i> for SelectorParser {
+    type Impl = Impl;
+    type Error = SelectorParseErrorKind;
+
+    fn parse_is_and_where(&self) -> bool {
+        true
+    }
+
+    fn parse_has(&self) -> bool {
+        false
+    }
+
+    fn parse_non_ts_pseudo_class(
+        &self,
+        name: &str,
+    ) -> Result<PseudoClass, ParseError<Self::Error>> {
+        Ok(match &*name.to_ascii_lowercase() {
+            "hover" => PseudoClass::Hover,
+            "active" => PseudoClass::Active,
+            "focus" => PseudoClass::Focus,
+            "focus-visible" => PseudoClass::FocusVisible,
+            "focus-within" => PseudoClass::FocusWithin,
+            "disabled" => PseudoClass::Disabled,
+            "enabled" => PseudoClass::Enabled,
+            "checked" => PseudoClass::Checked,
+            "placeholder-shown" => PseudoClass::Placeholder,
+            _ => {
+                return Err(ParseError::custom(
+                    SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ));
+            }
+        })
+    }
+
+    fn parse_pseudo_element(&self, name: &str) -> Result<PseudoElement, ParseError<Self::Error>> {
+        Ok(match &*name.to_ascii_lowercase() {
+            "before" => PseudoElement::Before,
+            "after" => PseudoElement::After,
+            "placeholder" => PseudoElement::Placeholder,
+            "marker" => PseudoElement::Marker,
+            _ => {
+                return Err(ParseError::custom(
+                    SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ));
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct El<'a> {
+    pub tree: &'a Tree,
+    pub id: NodeId,
+}
+
+impl fmt::Debug for El<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "El({})", self.id)
+    }
+}
+
+impl<'a> El<'a> {
+    pub fn new(tree: &'a Tree, id: NodeId) -> Self {
+        Self { tree, id }
+    }
+
+    fn data(&self) -> &'a Data {
+        self.tree.element(self.id).expect("not an element")
+    }
+
+    fn sibling(&self, forward: bool) -> Option<Self> {
+        let mut current = self.tree.node(self.id);
+        loop {
+            let next = if forward { current.next } else { current.prev }?;
+            if self.tree.element(next).is_some() {
+                return Some(Self::new(self.tree, next));
+            }
+            current = self.tree.node(next);
+        }
+    }
+
+    fn has_focus_within(&self) -> bool {
+        if self.data().state.has(State::FOCUS) {
+            return true;
+        }
+        self.tree
+            .element_children(self.id)
+            .any(|child| Self::new(self.tree, child).has_focus_within())
+    }
+}
+
+impl selectors::Element for El<'_> {
+    type Impl = Impl;
+
+    fn opaque(&self) -> OpaqueElement {
+        OpaqueElement::new(self.tree.node(self.id))
+    }
+
+    fn parent_element(&self) -> Option<Self> {
+        let parent = self.tree.node(self.id).parent?;
+        self.tree
+            .element(parent)
+            .map(|_| Self::new(self.tree, parent))
+    }
+
+    fn parent_node_is_shadow_root(&self) -> bool {
+        false
+    }
+
+    fn containing_shadow_host(&self) -> Option<Self> {
+        None
+    }
+
+    fn is_pseudo_element(&self) -> bool {
+        false
+    }
+
+    fn prev_sibling_element(&self) -> Option<Self> {
+        self.sibling(false)
+    }
+
+    fn next_sibling_element(&self) -> Option<Self> {
+        self.sibling(true)
+    }
+
+    fn first_element_child(&self) -> Option<Self> {
+        self.tree
+            .element_children(self.id)
+            .next()
+            .map(|child| Self::new(self.tree, child))
+    }
+
+    fn is_html_element_in_html_document(&self) -> bool {
+        true
+    }
+
+    fn has_local_name(&self, local_name: &str) -> bool {
+        self.data().tag == local_name
+    }
+
+    fn has_namespace(&self, _ns: &str) -> bool {
+        true
+    }
+
+    fn is_same_type(&self, other: &Self) -> bool {
+        self.data().tag == other.data().tag
+    }
+
+    fn attr_matches(
+        &self,
+        _ns: &NamespaceConstraint<&Name>,
+        local_name: &Name,
+        operation: &AttrSelectorOperation<&Name>,
+    ) -> bool {
+        self.data()
+            .attr(&local_name.0)
+            .is_some_and(|value| operation.eval_str(value))
+    }
+
+    fn match_non_ts_pseudo_class(
+        &self,
+        pc: &PseudoClass,
+        _context: &mut MatchingContext<Impl>,
+    ) -> bool {
+        let data = self.data();
+        match pc {
+            PseudoClass::Hover => data.state.has(State::HOVER),
+            PseudoClass::Active => data.state.has(State::ACTIVE),
+            PseudoClass::Focus | PseudoClass::FocusVisible => data.state.has(State::FOCUS),
+            PseudoClass::FocusWithin => self.has_focus_within(),
+            PseudoClass::Disabled => data.attr("disabled").is_some(),
+            PseudoClass::Enabled => data.attr("disabled").is_none(),
+            PseudoClass::Checked => data.attr("checked").is_some(),
+            PseudoClass::Placeholder => {
+                data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
+            }
+        }
+    }
+
+    fn match_pseudo_element(
+        &self,
+        _pe: &PseudoElement,
+        _context: &mut MatchingContext<Impl>,
+    ) -> bool {
+        false
+    }
+
+    fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
+
+    fn is_link(&self) -> bool {
+        let data = self.data();
+        data.tag == "a" && data.attr("href").is_some()
+    }
+
+    fn is_html_slot_element(&self) -> bool {
+        false
+    }
+
+    fn has_id(&self, id: &Name, case_sensitivity: CaseSensitivity) -> bool {
+        self.data()
+            .id
+            .as_deref()
+            .is_some_and(|own| case_sensitivity.eq(own.as_bytes(), id.0.as_bytes()))
+    }
+
+    fn has_class(&self, name: &Name, case_sensitivity: CaseSensitivity) -> bool {
+        self.data()
+            .classes
+            .iter()
+            .any(|class| case_sensitivity.eq(class.as_bytes(), name.0.as_bytes()))
+    }
+
+    fn has_custom_state(&self, _name: &Name) -> bool {
+        false
+    }
+
+    fn imported_part(&self, _name: &Name) -> Option<Name> {
+        None
+    }
+
+    fn is_part(&self, _name: &Name) -> bool {
+        false
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tree
+            .children(self.id)
+            .all(|child| match &self.tree.node(child).kind {
+                crate::tree::Kind::Text(text) => text.is_empty(),
+                crate::tree::Kind::Element(_) => false,
+                _ => true,
+            })
+    }
+
+    fn is_root(&self) -> bool {
+        self.id == HTML
+    }
+
+    fn add_element_unique_hashes(&self, _filter: &mut BloomFilter) -> bool {
+        false
+    }
+}

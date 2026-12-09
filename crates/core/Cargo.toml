@@ -1,0 +1,15 @@
+[package]
+name = "sveltenative-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+cssparser = "0.38.0"
+cssparser-color = "0.6"
+precomputed-hash = "0.1"
+selectors = "0.43"
+taffy = "0.16"

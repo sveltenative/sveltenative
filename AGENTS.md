@@ -1,0 +1,53 @@
+# Svelte Native
+
+Svelte components (HTML elements, CSS, and TypeScript) compiled into native iOS and Android apps and into the web, from one codebase. This file is the contract for anyone, human or agent, working in this repo. Decisions and deferred bugs live in [NOTES.md](NOTES.md).
+
+## Axioms
+
+1. **HTML and CSS are the vocabulary.** Templates use standard HTML elements, styled with `class`, `style`, and `<style>`. Tailwind is just CSS. No style props, no native-named elements.
+2. **The browser is the spec for primitives.** Within the declared supported subset, Chromium's behavior is correct and native differences are bugs. Form controls behave as in mobile Safari and Chrome, and Chromium's user-agent stylesheet applies. Anything outside the subset is a compile-time warning, never a silent difference.
+3. **Three tiers of UI.** Tier 1: HTML primitives. Tier 2: `@sveltenative/ui`, native components per platform (UIKit/SwiftUI, Views/Compose) that wrap Bits UI on the web. Tier 3: any native view or API.
+4. **Synchronous where it matters.** Text input, list cells, gestures, cancelable events, and the first frame never wait on an asynchronous round trip.
+5. **iOS, Android, and web from the first slice.** Nothing lands that works on only one platform.
+6. **Integrate first.** Adopt permissively licensed, maintained projects; build only the Svelte-specific parts.
+7. **Priorities when they conflict:** behave like the web, then performance (match or beat the native twin), then breadth.
+
+## Architecture
+
+- **Seam:** Svelte's experimental custom renderer (`experimental.customRenderer`). Its gaps (`bind:` on elements, transitions, `svelte:window`, CSS injection, `{@html}`) are fixed upstream; until a fix ships, a preprocessor shim in our Vite plugin covers it, and the shim is deleted the day the fix lands.
+- **Engine and threads:** Hermes V1 on every platform, app code as bytecode. JavaScript runs on the UI thread, as in a browser; heavy work goes to Web Workers.
+- **Core (`crates/core`):** Rust behind a C ABI. It owns the element tree, CSS matching and cascade, computed styles, layout (Taffy), and native-driven transitions and animations.
+- **Views:** UIKit and Android Views draw the primitives; SwiftUI and Compose host the rich Tier 2 controls. Text uses each platform's own text engine; the headless host uses Ahem-style test metrics.
+- **Bridge:** the renderer keeps a light JS mirror of the tree (Svelte's traversal reads it) and writes mutations into a binary op buffer that flushes into the core synchronously at the end of every Svelte update. Reads that need an answer are direct calls.
+- **Units:** `px` is a point (iOS) or dp (Android); `rem` follows the system text size; viewport units and `env(safe-area-inset-*)` work as on the web.
+- **Minimum OS:** iOS 26, Android 9 (API 28).
+
+## Layout
+
+| Path            | What                                                                |
+| --------------- | ------------------------------------------------------------------- |
+| `crates/core`   | The Rust core: tree, CSS, cascade, layout                           |
+| `crates/node`   | Node binding of the core, used by the headless host and the oracle  |
+| `packages/core` | `@sveltenative/core`: renderer, Vite plugin, compiler passes, types |
+| `packages/ui`   | `@sveltenative/ui`: Tier 2 components                               |
+| `packages/cli`  | The `sveltenative` CLI: dev, drive, oracle, verify                  |
+| `hosts/ios`     | Swift package: the iOS host                                         |
+| `hosts/android` | Gradle library: the Android host                                    |
+| `apps/*`        | The ladder apps                                                     |
+| `tools/oracle`  | The Chromium differential oracle                                    |
+
+## The ladder
+
+Work is ordered by a ladder of real apps, each running on iOS, Android, the web, and the headless host: (1) a counter, (2) a todo app with persistence, (3) a feed with a long list and images, (4) the proof app. A rung gets a side-by-side comparison against a hand-written native twin only when it raises a performance question. Each rung ends with a stop for the owner's review.
+
+## Working here
+
+- **Trunk:** `main`, direct commits with conventional subjects (`feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, `build:`). No branches, PRs, queues, or bots for our own work.
+- **On commit:** a hook runs `eslint --fix` (the owner's `@antfu/eslint-config` setup) and the formatters on staged files only.
+- **Fast suite (`pnpm fast`, under 30 s):** `svelte-check`, `cargo clippy`, the Rust tests, the JS tests, and the oracle fixtures. Run it before committing anything non-trivial.
+- **Rung checkpoints only:** `pnpm lint` over the whole repo, `knip`, and a size report.
+- **No:** coverage thresholds, budgets, landing scripts, scheduled suites, or bisect bots. A benchmark runs only to decide an architecture question.
+- **Bugs outside the current rung** get one line in NOTES.md, not a fix.
+- **Commands written into the repo** (scripts, docs) use pnpm.
+- **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`; never touch simulator `BB65CACA-741F-47F2-AA9C-F809ABB1FCE8`.
+- **Public text** never mentions the proof app by name or any private project.

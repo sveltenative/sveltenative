@@ -1,0 +1,21 @@
+minimumReleaseAgeExclude:
+  - pnpm
+  - svelte
+  - svelte-check
+  - eslint-plugin-svelte
+  - "@sveltejs/*"
+  - svelte-eslint-parser
+  - svelte2tsx
+  - oxfmt
+  - "@oxfmt/*"
+
+engineStrict: true
+
+packages:
+  - packages/*
+  - apps/*
+  - tools/*
+
+allowBuilds:
+  esbuild: true
+  simple-git-hooks: true

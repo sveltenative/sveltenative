@@ -1,0 +1,9 @@
+node_modules/
+target/
+dist/
+.oracle/
+.DS_Store
+*.log
+*.node
+.claude/settings.local.json
+.claude/worktrees/
