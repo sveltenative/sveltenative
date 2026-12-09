@@ -638,7 +638,12 @@ fn node_of(core: &Core, node: &crate::layout::RenderNode, style: &ComputedStyle)
         checked,
         focused,
         readonly,
-        appearance: control.is_some() && style.appearance && !style.author_box,
+        appearance: style.appearance
+            && match control {
+                Some(Control::Checkbox | Control::Radio) => true,
+                Some(_) => !style.author_box,
+                None => false,
+            },
         accent: style
             .accent_color
             .map_or(transparent, |color| color.resolve(style.color).into()),
