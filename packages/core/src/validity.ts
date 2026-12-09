@@ -39,7 +39,7 @@ const LENGTH_TYPES = new Set([
 const DATE_TYPES = new Set(["date", "month", "week", "time", "datetime-local"]);
 const MAX_SAFE_STEP = 2 ** 53;
 
-export function parseNumber(text: string | undefined): number | null {
+function parseNumber(text: string | undefined): number | null {
   if (text == null || !FLOAT.test(text)) return null;
   const value = Number(text);
   return Number.isFinite(value) ? value : null;

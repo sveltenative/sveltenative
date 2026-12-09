@@ -312,7 +312,7 @@ function wrapperOf(id: number): SNAnimation | undefined {
   return found;
 }
 
-export class AnimationTimeline {
+class AnimationTimeline {
   get currentTime(): number | null {
     const result = call({ op: "time" }) as { now: number };
     return result.now;
@@ -323,17 +323,17 @@ export class AnimationTimeline {
   }
 }
 
-export class DocumentTimeline extends AnimationTimeline {}
+class DocumentTimeline extends AnimationTimeline {}
 
 const documentTimeline = new DocumentTimeline();
 
-export class AnimationEffect {
+class AnimationEffect {
   getTiming(): Timing {
     return { ...DEFAULT_TIMING };
   }
 }
 
-export class KeyframeEffect extends AnimationEffect {
+class KeyframeEffect extends AnimationEffect {
   private element: SNElement | null;
   private frames: Array<WireFrame>;
   private timing: Partial<Record<string, unknown>>;
@@ -455,7 +455,7 @@ export class KeyframeEffect extends AnimationEffect {
 
 type CompositeOperation = "replace" | "add" | "accumulate";
 
-export class AnimationPlaybackEvent extends Event {
+class AnimationPlaybackEvent extends Event {
   readonly currentTime: number | null;
   readonly timelineTime: number | null;
 
@@ -469,7 +469,7 @@ export class AnimationPlaybackEvent extends Event {
   }
 }
 
-export class AnimationEvent extends Event {
+class AnimationEvent extends Event {
   readonly animationName: string;
   readonly elapsedTime: number;
   readonly pseudoElement: string;
@@ -491,7 +491,7 @@ export class AnimationEvent extends Event {
   }
 }
 
-export class TransitionEvent extends Event {
+class TransitionEvent extends Event {
   readonly propertyName: string;
   readonly elapsedTime: number;
   readonly pseudoElement: string;
@@ -513,7 +513,7 @@ export class TransitionEvent extends Event {
   }
 }
 
-export class SNAnimation extends EventTarget {
+class SNAnimation extends EventTarget {
   private currentEffect: AnimationEffect | null;
   private finishedDeferred = new Deferred<SNAnimation>();
   private readyDeferred = new Deferred<SNAnimation>();
@@ -698,7 +698,7 @@ export class SNAnimation extends EventTarget {
   }
 }
 
-export class CSSAnimation extends SNAnimation {
+class CSSAnimation extends SNAnimation {
   readonly animationName: string;
 
   constructor(effect: AnimationEffect | null, name: string) {
@@ -707,7 +707,7 @@ export class CSSAnimation extends SNAnimation {
   }
 }
 
-export class CSSTransition extends SNAnimation {
+class CSSTransition extends SNAnimation {
   readonly transitionProperty: string;
 
   constructor(effect: AnimationEffect | null, property: string) {
