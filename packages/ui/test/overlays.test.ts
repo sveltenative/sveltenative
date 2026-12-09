@@ -1,6 +1,7 @@
 import "./setup.ts";
 import type { SNElement } from "@sveltenative/core/renderer";
 import { render } from "@sveltenative/core/headless";
+import { nativeViews } from "@sveltenative/core/native";
 import { afterEach, expect, it } from "vitest";
 import Overlays from "./fixtures/Overlays.svelte";
 
@@ -25,6 +26,12 @@ function byClass(target: App, name: string): SNElement {
 
 function state(target: App): Array<string> {
   return target.text(byClass(target, "state")).trim().split(/\s+/);
+}
+
+function menuHandles(): Array<number> {
+  return nativeViews()
+    .filter((view) => view.name === "menu")
+    .map((view) => view.handle);
 }
 
 async function frame(target: App): Promise<void> {
@@ -183,6 +190,17 @@ it("opens a context menu from the platform's long press", () => {
   );
   target.settle();
   expect(target.text(byClass(target, "log"))).toBe("copy");
+});
+
+it("keeps each menu's native view while it opens and closes", () => {
+  const target = open();
+  const before = menuHandles();
+  expect(before).toHaveLength(2);
+  target.openMenu(byClass(target, "area"));
+  target.click(byClass(target, "menu-trigger"));
+  expect(menuHandles()).toEqual(before);
+  target.dismiss("escape");
+  expect(menuHandles()).toEqual(before);
 });
 
 it("anchors a popover to its trigger and closes from inside", () => {

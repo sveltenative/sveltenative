@@ -38,6 +38,15 @@
     timer = null;
   }
 
+  function attach(node: HTMLElement): () => void {
+    anchored.trigger = node;
+    ref = node;
+    return () => {
+      if (anchored.trigger === node) anchored.trigger = null;
+      ref = null;
+    };
+  }
+
   const attributes: Record<string, unknown> = $derived({
     ...rest,
     "data-state": anchored.open
@@ -58,14 +67,7 @@
       disabled,
       "aria-describedby": anchored.open ? anchored.contentId : undefined,
     }),
-    [register]: (node: HTMLElement) => {
-      anchored.trigger = node;
-      ref = node;
-      return () => {
-        if (anchored.trigger === node) anchored.trigger = null;
-        ref = null;
-      };
-    },
+    [register]: attach,
     onclick: (event: MouseEvent) => {
       onclick?.(event);
       if (didLongPress) {

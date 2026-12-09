@@ -89,7 +89,7 @@
       </DropdownMenu.Group>
       <DropdownMenu.Separator />
       <DropdownMenu.CheckboxItem bind:checked={bold}
-        >Bold</DropdownMenu.CheckboxItem
+        ><span aria-hidden="true">✓</span>Bold</DropdownMenu.CheckboxItem
       >
       <DropdownMenu.RadioGroup bind:value={size}>
         <DropdownMenu.RadioItem value="small">Small</DropdownMenu.RadioItem>

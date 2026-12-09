@@ -40,6 +40,7 @@ function collapse(text: string): string {
 function collect(element: HTMLElement, text: Text): void {
   for (const node of element.childNodes) {
     if (!(node instanceof HTMLElement)) text.title += node.textContent ?? "";
+    else if (node.getAttribute("aria-hidden") === "true") continue;
     else if (isShortcut(node)) text.shortcut += node.textContent;
     else collect(node, text);
   }

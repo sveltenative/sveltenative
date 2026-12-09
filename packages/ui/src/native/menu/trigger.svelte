@@ -50,6 +50,44 @@
     });
   });
 
+  function attach(node: HTMLElement): () => void {
+    menu.trigger = node;
+    ref = node;
+    const created = new NativeView(
+      "menu",
+      { anchor: nodeId(node), mode: menu.kind, open: false },
+      (type, detail) => {
+        switch (type) {
+          case "menu-request": {
+            show();
+            menu.open = true;
+            return menu.build();
+          }
+          case "select": {
+            menu.select(String(detail.id ?? ""));
+            return null;
+          }
+          case "dismissed": {
+            if (isShown) hide();
+            menu.open = false;
+            return null;
+          }
+          default: {
+            return null;
+          }
+        }
+      },
+    );
+    view = created;
+    return () => {
+      created.destroy();
+      if (view === created) view = null;
+      isShown = false;
+      if (menu.trigger === node) menu.trigger = null;
+      ref = null;
+    };
+  }
+
   const attributes: Record<string, unknown> = $derived({
     ...rest,
     "data-state": menu.open ? "open" : "closed",
@@ -61,43 +99,7 @@
       "aria-haspopup": "menu",
       "aria-expanded": menu.open,
     }),
-    [register]: (node: HTMLElement) => {
-      menu.trigger = node;
-      ref = node;
-      const created = new NativeView(
-        "menu",
-        { anchor: nodeId(node), mode: menu.kind, open: false },
-        (type, detail) => {
-          switch (type) {
-            case "menu-request": {
-              show();
-              menu.open = true;
-              return menu.build();
-            }
-            case "select": {
-              menu.select(String(detail.id ?? ""));
-              return null;
-            }
-            case "dismissed": {
-              if (isShown) hide();
-              menu.open = false;
-              return null;
-            }
-            default: {
-              return null;
-            }
-          }
-        },
-      );
-      view = created;
-      return () => {
-        created.destroy();
-        if (view === created) view = null;
-        isShown = false;
-        if (menu.trigger === node) menu.trigger = null;
-        ref = null;
-      };
-    },
+    [register]: attach,
     onclick: (event: MouseEvent) => {
       onclick?.(event);
       if (menu.kind === "dropdown" && !event.defaultPrevented)
