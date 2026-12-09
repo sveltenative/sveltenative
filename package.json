@@ -12,6 +12,8 @@
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core",
     "build:node": "node scripts/build-node.ts",
+    "dev-app:ios": "node scripts/build-dev-ios.ts",
+    "dev-app:android": "node scripts/build-dev-android.ts",
     "test": "pnpm run build:node && vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",

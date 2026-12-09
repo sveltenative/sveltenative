@@ -1,0 +1,289 @@
+import type { Log, Message, Op } from "@sveltenative/core/dev";
+import type { Browser, CDPSession, Page } from "playwright-core";
+import { HUB_PATH } from "@sveltenative/core/dev";
+import { chromium } from "playwright-core";
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+const STYLES = [
+  "display",
+  "position",
+  "color",
+  "background-color",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "line-height",
+  "opacity",
+];
+
+function inPage([op, args]: readonly [string, Array<string>]): unknown {
+  const normalize = (text: string | null): string =>
+    (text ?? "").replaceAll(/\s+/g, " ").trim();
+  const find = (selector: string): Element => {
+    let found: Element | null = null;
+    if (selector.startsWith("text=")) {
+      const text = selector.slice("text=".length);
+      for (const element of document.body.querySelectorAll("*")) {
+        if (normalize(element.textContent) === text) found = element;
+      }
+    } else {
+      found = document.querySelector(selector);
+    }
+    if (found != null) return found;
+    throw new Error(`no element matches ${selector}`);
+  };
+  const rect = (element: Element): Rect => {
+    const box = element.getBoundingClientRect();
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+  };
+  const ownText = (element: Element): string => {
+    let out = "";
+    for (const child of element.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) out += child.textContent ?? "";
+    }
+    return normalize(out);
+  };
+  const tree = (element: Element): Record<string, unknown> => {
+    const node: Record<string, unknown> = {
+      tag: element.tagName.toLowerCase(),
+    };
+    if (element.id !== "") node.id = element.id;
+    const className = element.getAttribute("class");
+    if (className != null) node.class = className;
+    const label = element.getAttribute("aria-label");
+    if (label != null) node.label = label;
+    const text = ownText(element);
+    if (text !== "") node.text = text;
+    node.rect = rect(element);
+    const children = [...element.children]
+      .filter((child) => !["SCRIPT", "STYLE"].includes(child.tagName))
+      .map((child) => tree(child));
+    if (children.length > 0) node.children = children;
+    return node;
+  };
+  const [first = "body", ...rest] = args;
+  switch (op) {
+    case "tree": {
+      return tree(
+        args.length > 0 ? find(args.join(" ")) : document.documentElement,
+      );
+    }
+    case "layout": {
+      return rect(find(args.join(" ")));
+    }
+    case "styles": {
+      const style = getComputedStyle(find(first));
+      return Object.fromEntries(
+        rest.map((property) => [property, style.getPropertyValue(property)]),
+      );
+    }
+    case "point": {
+      const box = rect(find(args.join(" ")));
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }
+    default: {
+      throw new Error(`unknown page op ${op}`);
+    }
+  }
+}
+
+type Started = { page: Page; cdp: CDPSession };
+
+export class WebDevice {
+  private readonly url: string;
+  private readonly logs: Array<Log> = [];
+  private browser: Browser | null = null;
+  private started: Started | null = null;
+  private socket: WebSocket | null = null;
+  private isPaused = false;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  private async answer(id: number, op: Op, args: Array<string>): Promise<void> {
+    try {
+      const value = await this.drive(op, args);
+      this.post({ channel: "result", id, value });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      this.post({ channel: "result", id, error: text.split("\n", 1)[0] ?? "" });
+    }
+  }
+
+  private async drive(op: Op, args: Array<string>): Promise<unknown> {
+    if (this.started == null) throw new Error("the browser has not started");
+    const { page, cdp } = this.started;
+    switch (op) {
+      case "tree":
+      case "layout": {
+        return page.evaluate(inPage, [op, args] as const);
+      }
+      case "styles": {
+        const [selector = "body", ...properties] = args;
+        const values: Array<string> = [
+          selector,
+          ...(properties.length > 0 ? properties : STYLES),
+        ];
+        return page.evaluate(inPage, [op, values] as const);
+      }
+      case "screenshot": {
+        const png = await page.screenshot();
+        return { png: png.toString("base64") };
+      }
+      case "tap": {
+        const coordinates = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(
+          args.join(" "),
+        );
+        const point =
+          coordinates == null
+            ? ((await page.evaluate(inPage, ["point", args] as const)) as {
+                x: number;
+                y: number;
+              })
+            : { x: Number(coordinates[1]), y: Number(coordinates[2]) };
+        await page.touchscreen.tap(point.x, point.y);
+        return point;
+      }
+      case "type": {
+        throw new Error("type lands with text inputs");
+      }
+      case "scroll": {
+        throw new Error("scroll lands with scroll views");
+      }
+      case "eval": {
+        return page.evaluate(args.join(" "));
+      }
+      case "logs": {
+        return this.logs.slice(-Number(args[0] ?? 50));
+      }
+      case "clock": {
+        return this.clock(page, args);
+      }
+      case "perf": {
+        const { metrics } = await cdp.send("Performance.getMetrics");
+        return Object.fromEntries(
+          metrics.map((metric) => [metric.name, metric.value]),
+        );
+      }
+      case "prefer": {
+        await this.prefer(this.started, args);
+        return args;
+      }
+    }
+  }
+
+  private async clock(page: Page, args: Array<string>): Promise<unknown> {
+    const [action, amount] = args;
+    switch (action) {
+      case "pause": {
+        const now = await page.evaluate(() => Date.now());
+        await page.clock.pauseAt(now);
+        this.isPaused = true;
+
+        break;
+      }
+      case "resume": {
+        await page.clock.resume();
+        this.isPaused = false;
+
+        break;
+      }
+      case "advance": {
+        await page.clock.runFor(Number(amount ?? 0));
+
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+    const now = await page.evaluate(() => performance.now());
+    return { now, isPaused: this.isPaused };
+  }
+
+  private async prefer(
+    { page, cdp }: Started,
+    args: Array<string>,
+  ): Promise<void> {
+    const viewport = page.viewportSize() ?? { width: 390, height: 844 };
+    for (const arg of args) {
+      const [key, value = ""] = arg.split("=", 2);
+      switch (key) {
+        case "dark": {
+          const isDark = value !== "false" && value !== "0";
+          await page.emulateMedia({ colorScheme: isDark ? "dark" : "light" });
+
+          break;
+        }
+        case "width": {
+          viewport.width = Number(value);
+
+          break;
+        }
+        case "height": {
+          viewport.height = Number(value);
+
+          break;
+        }
+        case "fontScale": {
+          const standard = Math.round(16 * Number(value));
+          await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+
+          break;
+        }
+        default: {
+          throw new Error(`unknown preference ${arg}`);
+        }
+      }
+    }
+    await page.setViewportSize(viewport);
+  }
+
+  private post(message: Message): void {
+    this.socket?.send(JSON.stringify(message));
+  }
+
+  async start(): Promise<void> {
+    this.browser = await chromium.launch();
+    const context = await this.browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
+    this.started = { page, cdp };
+    page.on("console", (message) => {
+      const level = message.type() === "warning" ? "warn" : message.type();
+      this.logs.push({ level, text: message.text(), time: Date.now() });
+    });
+    page.on("pageerror", (error) => {
+      this.logs.push({ level: "error", text: error.message, time: Date.now() });
+    });
+    await page.clock.install();
+    await page.goto(this.url);
+    const socket = new WebSocket(
+      new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
+    );
+    this.socket = socket;
+    socket.addEventListener("message", (event: MessageEvent<string>) => {
+      const message = JSON.parse(event.data) as Message;
+      if (message.channel === "drive")
+        void this.answer(message.id, message.op, message.args);
+    });
+    socket.addEventListener("open", () => {
+      this.post({
+        channel: "hello",
+        role: "device",
+        device: { name: "chromium", platform: "web" },
+      });
+    });
+  }
+
+  async close(): Promise<void> {
+    this.socket?.close();
+    await this.browser?.close();
+  }
+}

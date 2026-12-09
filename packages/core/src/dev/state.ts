@@ -1,0 +1,27 @@
+import type { Log, Op } from "./protocol.ts";
+
+export type Clock = {
+  readonly isPaused: boolean;
+  now: () => number;
+  pause: () => void;
+  resume: () => void;
+  advance: (milliseconds: number) => void;
+};
+
+export type DevState = {
+  logs: Array<Log>;
+  clock: Clock;
+  drive?: (op: Op, args: Array<string>) => Promise<unknown>;
+};
+
+type DevGlobal = typeof globalThis & { __sveltenative_dev?: DevState };
+
+export function devState(): DevState {
+  const state = (globalThis as DevGlobal).__sveltenative_dev;
+  if (state == null) throw new Error("the dev client is not running");
+  return state;
+}
+
+export function setDevState(state: DevState): void {
+  Object.assign(globalThis, { __sveltenative_dev: state });
+}

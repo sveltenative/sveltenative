@@ -77,6 +77,33 @@ impl Core {
     }
 
     #[napi]
+    pub fn layout(&mut self) -> Vec<f64> {
+        let ids: Vec<u32> = self
+            .inner
+            .render_nodes()
+            .iter()
+            .map(|node| node.id)
+            .collect();
+        let mut out = Vec::with_capacity(ids.len() * 5);
+        for id in ids {
+            if let Some(frame) = self.inner.absolute_frame(id) {
+                out.extend([id as f32, frame.x, frame.y, frame.width, frame.height].map(f64::from));
+            }
+        }
+        out
+    }
+
+    #[napi]
+    pub fn hit_test(&mut self, x: f64, y: f64) -> Option<u32> {
+        self.inner.hit_test(x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn press(&mut self, id: Option<u32>) {
+        self.inner.press(id);
+    }
+
+    #[napi]
     pub fn rect(&mut self, id: u32) -> Option<Vec<f64>> {
         let frame = self.inner.absolute_frame(id)?;
         Some(

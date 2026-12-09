@@ -1,0 +1,128 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import type { Op } from "@sveltenative/core/dev";
+import { Controller, HeadlessHost } from "@sveltenative/core/dev";
+import { sveltenative } from "@sveltenative/core/vite";
+
+type Tree = {
+  tag: string;
+  text?: string;
+  class?: string;
+  children?: Array<Tree>;
+};
+
+const root = fileURLToPath(new URL("fixtures/dev", import.meta.url));
+const app = `${root}/App.svelte`;
+const source = readFileSync(app, "utf8");
+
+function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
+  if (isMatch(tree)) return tree;
+  const children = tree.children ?? [];
+  for (const child of children) {
+    const found = find(child, isMatch);
+    if (found != null) return found;
+  }
+  return null;
+}
+
+async function until(isReady: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      if (await isReady()) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("timed out");
+}
+
+const server = await createServer({
+  root,
+  configFile: false,
+  mode: "development",
+  logLevel: "error",
+  plugins: [sveltenative({ entry: "/main.ts" })],
+  server: { port: 0 },
+});
+await server.listen();
+const url = server.resolvedUrls?.local[0] ?? "";
+const controller = await Controller.connect(url);
+const device = new HeadlessHost(url);
+const second = new HeadlessHost(url, { name: "second" });
+
+async function drive(
+  op: Op,
+  args: Array<string> = [],
+  target = "headless",
+): Promise<unknown> {
+  return controller.drive(op, args, target);
+}
+
+async function text(
+  selector: string,
+  target = "headless",
+): Promise<string | undefined> {
+  const tree = (await drive("tree", [selector], target)) as Tree;
+  return tree.text;
+}
+
+beforeAll(async () => {
+  await device.start();
+  await until(async () => (await text(".count")) === "0");
+  await second.start();
+  await until(async () => (await text(".count", "second")) === "0");
+}, 30_000);
+
+afterAll(async () => {
+  writeFileSync(app, source);
+  device.close();
+  second.close();
+  controller.close();
+  await server.close();
+});
+
+it("drives the app over the hub", async () => {
+  expect(await controller.devices()).toEqual([
+    { name: "headless", platform: "headless" },
+    { name: "second", platform: "headless" },
+  ]);
+  const tree = (await drive("tree")) as Tree;
+  expect(find(tree, (node) => node.tag === "h1")?.text).toBe("Counter");
+
+  await drive("tap", ["text=+"]);
+  await drive("tap", ["text=+"]);
+  expect(await text(".count")).toBe("2");
+  expect(await drive("styles", ["h1", "font-size"])).toEqual({
+    "font-size": "20px",
+  });
+  const rect = (await drive("layout", [".count"])) as { x: number };
+  expect(rect.x).toBeTypeOf("number");
+  expect(await drive("eval", ["1 + 1"])).toBe(2);
+  await expect(drive("screenshot")).rejects.toThrow("cannot take screenshots");
+});
+
+it("runs timers on the seekable clock", async () => {
+  await drive("clock", ["pause"]);
+  await drive("eval", ["setTimeout(() => console.log('fired'), 1000), 0"]);
+  await drive("clock", ["advance", "999"]);
+  const before = (await drive("logs")) as Array<{ text: string }>;
+  expect(before.some((log) => log.text === "fired")).toBe(false);
+  await drive("clock", ["advance", "1"]);
+  const after = (await drive("logs")) as Array<{ text: string }>;
+  expect(after.some((log) => log.text === "fired")).toBe(true);
+  await drive("clock", ["resume"]);
+});
+
+it("hot-swaps an edited component on every device", async () => {
+  second.latency = 200;
+  writeFileSync(app, source.replace("<h1>Counter</h1>", "<h1>Tally</h1>"));
+  await until(async () => (await text("h1")) === "Tally");
+  await until(async () => (await text("h1", "second")) === "Tally");
+  expect(await text(".count")).toBe("0");
+  expect(await drive("styles", ["h1", "font-size"], "second")).toEqual({
+    "font-size": "20px",
+  });
+  const perf = (await drive("perf")) as { flushes: number };
+  expect(perf.flushes).toBeGreaterThan(0);
+});

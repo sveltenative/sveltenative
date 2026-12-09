@@ -22,6 +22,7 @@ const OP = {
 
 const NONE = 0xff_ff_ff_ff;
 
+export type Flushed = { words: number; strings: number; milliseconds: number };
 export type SNParent = SNElement | SNFragment;
 export type SNChild = SNElement | SNText | SNComment;
 
@@ -103,7 +104,7 @@ class Bridge {
   private readonly detached = new Set<SNChild>();
   private readonly sheets = new Map<string, number>();
   private readonly elements = new Map<number, SNElement>();
-  readonly flushListeners = new Set<() => void>();
+  readonly flushListeners = new Set<(flushed: Flushed) => void>();
 
   private forget(node: SNChild): void {
     node.isDestroyed = true;
@@ -189,8 +190,14 @@ class Bridge {
     const { strings } = this;
     this.words = [];
     this.strings = [];
+    const start = performance.now();
     this.backend.apply(words, strings);
-    for (const listener of this.flushListeners) listener();
+    const flushed = {
+      words: words.length,
+      strings: strings.length,
+      milliseconds: performance.now() - start,
+    };
+    for (const listener of this.flushListeners) listener(flushed);
   }
 }
 
@@ -208,7 +215,7 @@ export function flush(): void {
   bridge.flush();
 }
 
-export function onFlush(listener: () => void): () => void {
+export function onFlush(listener: (flushed: Flushed) => void): () => void {
   bridge.flushListeners.add(listener);
   return () => bridge.flushListeners.delete(listener);
 }

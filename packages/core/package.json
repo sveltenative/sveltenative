@@ -10,9 +10,20 @@
     },
     "./renderer": "./src/renderer.ts",
     "./vite": "./src/vite.ts",
-    "./headless": "./src/headless.ts"
+    "./headless": "./src/headless.ts",
+    "./dev": "./src/dev/index.ts"
   },
   "peerDependencies": {
     "svelte": "^5.60.0"
+  },
+  "dependencies": {
+    "vite": "^8.4.1",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  },
+  "imports": {
+    "#*": "./src/*.ts"
   }
 }

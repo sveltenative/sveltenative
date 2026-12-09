@@ -7,3 +7,5 @@ dist/
 *.node
 .claude/settings.local.json
 .claude/worktrees/
+.sveltenative/
+build/

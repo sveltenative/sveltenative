@@ -3,7 +3,16 @@ import antfu from "@antfu/eslint-config";
 export default antfu(
   {
     type: "lib",
-    ignores: ["**/*.md", "**/*.html", "**/dist/**", "target/**", ".oracle/**"],
+    ignores: [
+      "**/*.md",
+      "**/*.html",
+      "**/*.css",
+      "**/*.xml",
+      "**/dist/**",
+      "**/.cxx/**",
+      "target/**",
+      ".oracle/**",
+    ],
     stylistic: false,
     markdown: false,
     antislop: true,
@@ -66,6 +75,7 @@ export default antfu(
         "unicorn/no-thenable": "off",
         "unicorn/number-literal-case": "off",
         "unicorn/prevent-abbreviations": "off",
+        "unicorn/prefer-iterator-to-array": "off",
         "unicorn/prefer-ternary": "off",
         "unicorn/single-line-block-comment-style": "off",
       },
@@ -100,4 +110,9 @@ export default antfu(
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   { files: ["scripts/**"], rules: { "node/no-process-env": "off" } },
+  { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
+  {
+    files: ["packages/cli/src/web.ts"],
+    rules: { "unicorn/consistent-function-scoping": "off" },
+  },
 );
