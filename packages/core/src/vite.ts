@@ -3,11 +3,13 @@ import type { Logger, Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
 import path from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   build,
   DevEnvironment,
   parseSync,
+  searchForWorkspaceRoot,
   transformWithOxc,
   Visitor,
 } from "vite";
@@ -311,7 +313,7 @@ function native(entry: string, kit: KitNative | null): Plugin {
   );
   return {
     name: "sveltenative:native",
-    config(_, env) {
+    config(user, env) {
       if (env.mode === "test") {
         const conditions = NATIVE_CONDITIONS.filter(
           (condition) => condition !== "browser",
@@ -322,7 +324,14 @@ function native(entry: string, kit: KitNative | null): Plugin {
         };
       }
       return {
-        server: { fs: { allow: [PACKAGE_ROOT] } },
+        server: {
+          fs: {
+            allow: [
+              searchForWorkspaceRoot(path.resolve(user.root ?? process.cwd())),
+              PACKAGE_ROOT,
+            ],
+          },
+        },
         builder: {
           async buildApp(builder) {
             const names = kit == null ? ["client", NATIVE] : [];
