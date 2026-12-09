@@ -3,7 +3,7 @@
   import { NativeView } from "@sveltenative/core/native";
   import { untrack } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";
-  import { nodeId } from "#shared.ts";
+  import { nodeId } from "#shared";
   import { getMenu } from "./state.svelte.ts";
 
   let {

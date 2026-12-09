@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";
-  import type { Behavior } from "#shared.ts";
-  import { Presentation } from "#presentation.svelte.ts";
-  import { nodeId, shouldDismiss } from "#shared.ts";
+  import type { Behavior } from "#shared";
+  import { Presentation } from "#presentation";
+  import { nodeId, shouldDismiss } from "#shared";
   import { getAnchored } from "./state.svelte.ts";
 
   const FLOATING = new Set([

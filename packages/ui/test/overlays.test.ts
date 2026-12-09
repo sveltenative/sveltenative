@@ -24,7 +24,7 @@ function byClass(target: App, name: string): SNElement {
 }
 
 function state(target: App): Array<string> {
-  return target.text(byClass(target, "state")).split(" ");
+  return target.text(byClass(target, "state")).trim().split(/\s+/);
 }
 
 async function frame(target: App): Promise<void> {

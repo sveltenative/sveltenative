@@ -27,6 +27,8 @@
     "vaul-svelte": "1.0.0-next.7"
   },
   "imports": {
+    "#shared": "./src/native/shared.ts",
+    "#presentation": "./src/native/presentation.svelte.ts",
     "#*": "./src/native/*"
   }
 }
