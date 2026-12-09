@@ -584,3 +584,37 @@ fn transitions_animations_and_keyframes_are_stored() {
         "opacity 1s"
     ));
 }
+
+#[test]
+fn selector_lists_keep_rules_with_pseudos_chromium_accepts() {
+    let mut b = Builder::new();
+    b.sheet(
+        "*, ::after, ::before, ::backdrop, ::file-selector-button { margin: 0; }
+         :root, :host { --spacing: 4px; }
+         ::-webkit-inner-spin-button, .box { height: 9px; }
+         :-moz-focusring, .box { color: red; }
+         .box { width: calc(var(--spacing) * 10); }
+         a:any-link { color: blue; }
+         input:read-write { margin-right: 5px; }
+         input:read-only { margin-right: 6px; }
+         input:required:valid { margin-left: 3px; }
+         details:open, :visited, :target { color: green; }",
+    );
+    let box_ = b.element(BODY, "div", &[("class", "box")]);
+    let link = b.element(BODY, "a", &[("href", "/next")]);
+    let field = b.element(BODY, "input", &[("required", "")]);
+    let locked = b.element(BODY, "input", &[("readonly", "")]);
+    let details = b.element(BODY, "details", &[("open", "")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, BODY, "margin-top"), "0px");
+    assert_eq!(
+        core.frame(box_).map(|f| (f.width, f.height)),
+        Some((40.0, 9.0))
+    );
+    assert_eq!(value(&mut core, box_, "color"), "rgb(0, 0, 0)");
+    assert_eq!(value(&mut core, link, "color"), "rgb(0, 0, 255)");
+    assert_eq!(value(&mut core, field, "margin-left"), "3px");
+    assert_eq!(value(&mut core, field, "margin-right"), "5px");
+    assert_eq!(value(&mut core, locked, "margin-right"), "6px");
+    assert_eq!(value(&mut core, details, "color"), "rgb(0, 128, 0)");
+}
