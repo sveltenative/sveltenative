@@ -22,6 +22,9 @@ export const OPS = [
   "dismiss",
   "select",
   "longpress",
+  "goto",
+  "back",
+  "url",
 ] as const;
 
 export type Op = (typeof OPS)[number];

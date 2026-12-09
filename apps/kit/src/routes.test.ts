@@ -1,0 +1,238 @@
+import type { Op } from "@sveltenative/core/dev";
+import type { ViteDevServer } from "vite";
+import { Controller, HeadlessHost } from "@sveltenative/core/dev";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+type Tree = { tag: string; text?: string; children?: Array<Tree> };
+type Location = { url: string };
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const PORTS = [5884, 5885, 5886];
+const requests: Array<string> = [];
+
+function textOf(tree: Tree): string {
+  return [
+    tree.text ?? "",
+    ...(tree.children ?? []).map((child) => textOf(child)),
+  ]
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+async function serve(): Promise<ViteDevServer> {
+  for (const port of PORTS) {
+    const server = await createServer({
+      root,
+      mode: "development",
+      logLevel: "silent",
+      server: { port, strictPort: true },
+      plugins: [
+        {
+          name: "requests",
+          configureServer(dev) {
+            dev.middlewares.use((request, _response, next) => {
+              requests.push(request.url ?? "");
+              next();
+            });
+          },
+        },
+      ],
+    });
+    try {
+      await server.listen();
+      return server;
+    } catch {
+      await server.close();
+    }
+  }
+  throw new Error(`ports ${PORTS.join(", ")} are all taken`);
+}
+
+const cwd = process.cwd();
+process.chdir(root);
+const server = await serve();
+const url = server.resolvedUrls?.local[0] ?? "";
+const controller = await Controller.connect(url);
+const device = new HeadlessHost(url);
+
+async function drive(op: Op, args: Array<string> = []): Promise<unknown> {
+  return controller.drive(op, args, "headless");
+}
+
+async function text(selector: string): Promise<string> {
+  return textOf((await drive("tree", [selector])) as Tree);
+}
+
+async function until(isReady: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 250; attempt++) {
+    try {
+      if (await isReady()) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("timed out");
+}
+
+async function shows(selector: string, expected: string): Promise<void> {
+  await until(async () => (await text(selector)) === expected);
+}
+
+async function path(): Promise<string> {
+  const { pathname, search } = new URL(((await drive("url")) as Location).url);
+  return pathname + search;
+}
+
+async function goto(target: string): Promise<void> {
+  await drive("goto", [target]);
+  await until(async () => (await path()) === target);
+}
+
+function count(fragment: string): number {
+  return requests.filter((request) => request.includes(fragment)).length;
+}
+
+async function touchSlowLink(type: string): Promise<void> {
+  await drive("eval", [
+    `(() => { const element = document.querySelector("a[href='/slow']"); const box = element.getBoundingClientRect(); return __sveltenative.dispatch(element.nodeId, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
+  ]);
+}
+
+beforeAll(async () => {
+  await device.start();
+  await shows("main h1", "Items");
+}, 30_000);
+
+afterAll(async () => {
+  device.close();
+  controller.close();
+  await server.close();
+  process.chdir(cwd);
+});
+
+describe("the kit app on the headless host", () => {
+  it("matches params and falls back to the root error page", async () => {
+    await goto("/items/7");
+    expect(await text("main")).toBe("Item 7 number 7 7");
+    expect(await text(".route")).toBe("/items/[id=integer]");
+    await drive("goto", ["/items/abc"]);
+    await shows("main h1", "Error 404");
+    expect(await text(".code")).toBe("client");
+    expect(await path()).toBe("/items/abc");
+  }, 15_000);
+
+  it("streams promises from server loads", async () => {
+    await goto("/stream");
+    expect(await text("main")).toBe("Ready Waiting");
+    await shows(".later", "Streamed");
+  });
+
+  it("renders nested error pages with the handleError results", async () => {
+    await goto("/nested/teapot");
+    expect(await text("main")).toBe("Nested error 418 I am a teapot client");
+    await goto("/nested/crash");
+    expect(await text("main")).toBe(
+      "Nested error 500 The server load failed server",
+    );
+    expect(await text(".status")).toBe("500");
+    await goto("/nested/client-crash");
+    expect(await text("main")).toBe(
+      "Nested error 500 The universal load failed client",
+    );
+  });
+
+  it("runs enhanced form actions", async () => {
+    await goto("/form");
+    await drive("type", ["input[name=name]", "Ada"]);
+    await drive("tap", [".add"]);
+    await shows(".names", "Ada");
+    expect(await text(".added")).toBe("Ada");
+    await drive("tap", [".add"]);
+    await shows(".missing", "A name is required");
+    await goto("/form/clear");
+    await drive("tap", [".clear"]);
+    await until(async () => (await path()) === "/form?cleared");
+    await shows(".names", "");
+  });
+
+  it("reruns loads on invalidate and navigates with goto", async () => {
+    await goto("/reload");
+    const loads = Number(await text(".loads"));
+    const fetched = Number(await text(".count"));
+    await drive("tap", [".url"]);
+    await shows(".count", String(fetched + 1));
+    expect(await text(".loads")).toBe(String(loads));
+    await drive("tap", [".dependency"]);
+    await shows(".loads", String(loads + 1));
+    await drive("tap", [".all"]);
+    await shows(".loads", String(loads + 2));
+    await shows(".count", String(fetched + 3));
+    await drive("tap", [".goto"]);
+    await until(async () => (await path()) === "/about");
+  });
+
+  it("reports navigating while a load is pending", async () => {
+    await goto("/preload");
+    await drive("tap", ["text=Slow"]);
+    await shows(".navigating", "/slow");
+    await shows(".route", "/slow");
+    expect(await text(".navigating")).toBe("");
+    expect(await text(".journal")).toMatch(/navigating \/slow link \/slow$/);
+  });
+
+  it("restores snapshots on back navigation", async () => {
+    await goto("/snapshot");
+    await drive("type", ["input", "Hello"]);
+    await goto("/about");
+    await drive("back");
+    await shows(".note", "Hello");
+  });
+
+  it("cancels navigation from beforeNavigate", async () => {
+    await goto("/guard");
+    await drive("tap", ["input"]);
+    await drive("tap", ["text=About"]);
+    await shows(".journal li:last-child", "canceled /about");
+    expect(await path()).toBe("/guard");
+    await drive("tap", ["input"]);
+    await drive("tap", ["text=About"]);
+    await until(async () => (await path()) === "/about");
+  });
+
+  it("restores scroll positions on back and forward", async () => {
+    await goto("/long");
+    await drive("scroll", ["html", "0", "600"]);
+    await goto("/about");
+    expect(await drive("eval", ["scrollY"])).toBe(0);
+    await drive("back");
+    await until(async () => (await drive("eval", ["scrollY"])) === 600);
+    await drive("eval", ["history.forward()"]);
+    await until(async () => (await path()) === "/about");
+    await until(async () => (await drive("eval", ["scrollY"])) === 0);
+    await drive("back");
+    await until(async () => (await drive("eval", ["scrollY"])) === 600);
+  });
+
+  it("preloads link data on touchstart", async () => {
+    await goto("/preload");
+    const before = count("/slow/__data.json");
+    await touchSlowLink("pointerdown");
+    await until(async () => count("/slow/__data.json") === before + 1);
+    await touchSlowLink("pointerup");
+    await touchSlowLink("click");
+    await shows(".route", "/slow");
+    expect(count("/slow/__data.json")).toBe(before + 1);
+  });
+
+  it("preloads with preloadData and preloadCode", async () => {
+    await goto("/preload");
+    const before = count("/stream/__data.json");
+    await drive("tap", [".data"]);
+    await shows(".result", "data 200");
+    expect(count("/stream/__data.json")).toBe(before + 1);
+    await drive("tap", [".code"]);
+    await shows(".result", "code");
+  });
+});

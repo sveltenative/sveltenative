@@ -108,6 +108,7 @@ function hermesGlobals(
 
 export class HeadlessHost {
   private readonly url: string;
+  private page: string | null = null;
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
@@ -202,6 +203,7 @@ export class HeadlessHost {
       platform: "headless",
       name: this.name,
       baseURL: new URL("/", this.url).href,
+      ...(this.page != null && { url: this.page }),
       viewport: () => [this.env.width, this.env.height],
       apply: (words, strings) => {
         core.apply(words, strings);
@@ -312,7 +314,8 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket.send(text),
-      reload: () => {
+      reload: (url) => {
+        this.page = url ?? this.page;
         this.close();
         void this.start();
       },
