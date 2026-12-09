@@ -6,6 +6,7 @@ export type Platform = "ios" | "android" | "web" | "headless";
 export const OPS = [
   "tree",
   "a11y",
+  "reader",
   "layout",
   "styles",
   "screenshot",

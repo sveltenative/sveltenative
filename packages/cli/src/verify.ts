@@ -1,5 +1,6 @@
-import type { AXNode } from "@sveltenative/core/a11y";
+import type { AXNode, ReaderTree } from "@sveltenative/core/a11y";
 import type { Controller, Device, Log } from "@sveltenative/core/dev";
+import { readerMismatches } from "@sveltenative/core/a11y";
 import { Buffer } from "node:buffer";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -97,6 +98,17 @@ async function accessibility(
   }
 }
 
+async function reader(
+  controller: Controller,
+  device: Device,
+): Promise<ReaderTree | null> {
+  try {
+    return (await controller.drive("reader", [], device.name)) as ReaderTree;
+  } catch {
+    return null;
+  }
+}
+
 async function screenshot(
   controller: Controller,
   name: string,
@@ -109,6 +121,18 @@ async function screenshot(
   } catch {
     return null;
   }
+}
+
+async function inspect(
+  controller: Controller,
+  device: Device,
+): Promise<Array<string>> {
+  const tree = (await controller.drive("tree", [], device.name)) as Tree;
+  const a11y = await accessibility(controller, device);
+  if (a11y == null) return overflows(tree);
+  const platform = await reader(controller, device);
+  const mismatches = platform == null ? [] : readerMismatches(a11y, platform);
+  return [...unnamed(a11y), ...overflows(tree), ...mismatches];
 }
 
 async function verifyDevice(
@@ -125,9 +149,8 @@ async function verifyDevice(
       [...RESET, ...(canResize ? PHONE : []), ...check.prefs],
       device.name,
     );
-    const tree = (await controller.drive("tree", [], device.name)) as Tree;
-    const a11y = await accessibility(controller, device);
-    for (const problem of [...unnamed(a11y), ...overflows(tree)])
+    const found = await inspect(controller, device);
+    for (const problem of found)
       problems.push(`${device.name} ${check.name}: ${problem}`);
     const png = await screenshot(controller, device.name);
     if (png == null) continue;
