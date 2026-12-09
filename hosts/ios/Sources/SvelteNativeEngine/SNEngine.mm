@@ -257,7 +257,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if ((self = [super init])) {
     _core = core;
     _delegate = delegate;
-    _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build());
+    _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
     [self installGlobals:name baseURL:baseURL url:url];
   }
   return self;

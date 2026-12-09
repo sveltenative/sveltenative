@@ -1229,7 +1229,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->runtime = facebook::hermes::makeHermesRuntime(
-      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build());
+      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
   host->install();
   return reinterpret_cast<jlong>(host);
 }
