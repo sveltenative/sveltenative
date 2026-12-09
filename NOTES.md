@@ -17,6 +17,22 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No compile-time thread placement. Because JavaScript runs on the UI thread, it updates a view in the same frame as the gesture that changed it.
 - Linting. The owner's `@antfu/eslint-config` setup runs with `--fix` on staged files at commit, which took about 3 to 4 s cold for a few files. It runs over the whole repo only at rung checkpoints, which took about 190 s in the old repo. When a rule needs more than a couple of per-file exceptions, we change or drop the rule.
 
+### 2026-12-09: implementation calls for rung 3
+
+- `sn_core_changes` replaces the full render. It returns the render nodes added or changed since the last call, in tree order with each node's index among its siblings, plus the IDs of removed nodes. The core compares every node's fingerprint only after layout has run. Otherwise it reports the restyled nodes and the nodes whose attributes changed. Because each host keeps its own model of the render tree, a flush costs the host time in proportion to what changed.
+- Restyling is incremental: each op marks the element, its subtree, or its descendants for restyle. From the selectors in the stylesheets, the core works out how far a change reaches among siblings (the adjacent sibling, or every following or preceding sibling), the way Blink's sibling invalidation sets do. `:has()` falls back to a full restyle. A child is recomputed only when its parent's computed style changed, except for a change to the root font size, which recomputes everything. A randomized test replays op sequences and checks that the styles and layout match a full update.
+- Each element keeps its Taffy node between updates. Only dirty subtrees are rebuilt, together with their anonymous line boxes and text leaves. Because Taffy's `new_with_children` does not detach a child from its old parent and `mark_dirty` stops at the first empty cache, the core attaches children with `set_children` and marks ancestors dirty itself. In a release build with 1,000 posts, liking a post takes 56 µs, a flush with no changes takes 42 ns, appending 20 posts takes 7.5 ms, and a text change that needs layout takes 7.7 ms.
+- For long lists, a host synchronously creates platform views in the native scroll callback, only for nodes inside the visible rect of their nearest scroll container plus one viewport length on each side. Views are reused by kind from pools (Android keeps at most 256 of each kind). Prior art checked: UICollectionView and RecyclerView.
+- The core lays out images. From the natural size that the host reports for an image, the core computes `object-fit` and `object-position` into the rect the host draws. Before the image loads, the `width` and `height` attributes, which act as presentational hints, give the aspect ratio. In Taffy, images and form controls are replaced elements whose content never counts as scrollable overflow. Every line box gets a strut from its block's font, as in Chromium.
+- Hosts load images with Nuke 14.0.0 on iOS and Coil 3.6.3 on Android, which shares the app's OkHttp client. Both decode off the main thread, downsample to the view size, and keep a disk cache. Prior art checked: Expo Image (SDWebImage and Glide) and React Native core (its own loader and Fresco).
+- `fetch`, `Headers`, `Request`, `Response`, and `AbortController` run in JS over a small host transport. JS calls `request` and `cancelRequest`, which the host answers with `responded`, `received`, and `completed`. The hosts use URLSession and OkHttp 5.5.1 with their default cookie stores and HTTP caches. `URL` comes from whatwg-url-minimum and `structuredClone` from `@ungap/structured-clone`, as in Expo. Prior art checked: React Native's `fetch` (whatwg-fetch over XHR) and `expo/fetch`.
+- `IntersectionObserver` runs in JS. It checks its targets after every flush and every scroll report, using the core's rects (viewport coordinates with scroll applied), clipped by ancestors that hide overflow. It supports `root`, `rootMargin` in px and percent, and `threshold` lists.
+- Since Hermes V1 lacks `Array.prototype.toSorted`, `Array.fromAsync`, and the typed array `toSorted`, `toReversed`, and `with`, the globals load those core-js modules.
+- On iOS, CoreText draws characters such as ↩ with Apple Color Emoji, while WebKit draws them as text. The iOS text engine adds U+FE0E after an emoji whose default presentation is text, unless a selector, a skin tone, or a zero-width joiner already follows it, or a joiner comes before it.
+- The `frames` driver op scrolls a container over a distance and duration on the display link (CADisplayLink, Choreographer, or `requestAnimationFrame`), and reports long and dropped frames. Scrolling the feed 5,000 px in 3 s dropped no frames on the iOS simulator or in Chromium. Since the Android emulator draws with SwiftShader, its numbers mostly measure CPU rasterization. The emulator dropped one frame when freshly booted and 20 to 30 when busy, all reported as slow draw commands, while our scroll work stayed under 4 ms a frame.
+- Because the oracle stubs `fetch` on both sides, app pages render their loading state. The headless harness takes an `images` option that gives each `src` a natural size, loads images as it settles, and resets the root scroll for each render.
+- `sveltenative verify` reports every error logged since the app started, so a crash at startup fails the check.
+
 ### 2026-12-09: implementation calls for rung 2
 
 - Svelte's custom renderer does not support `bind:` on elements yet, so a pre-transform in the native Vite environment rewrites `bind:value`, `bind:checked`, and `bind:group` into an attribute and an event handler. The pre-transform parses each component with `svelte/compiler` and edits the source with magic-string. It handles function bindings, turns the values of number and range inputs into numbers, and runs the component's own `oninput` or `onchange` handler after the write. We delete it when Svelte gives custom renderers a binding hook. Prior art checked: NativeScript's svelte-native, which also rewrites bindings in a preprocessor.
@@ -70,7 +86,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A `calc()` that mixes a length and a percentage resolves to the length alone.
 - A text leaf's frame spans the full line width rather than its widest line.
 - Because inline elements with element children lay out as nested flex rows, a line cannot break inside them.
-- Every update restyles every element against every rule, with no rule index or invalidation.
 - `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
@@ -78,3 +93,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The Android host draws right-to-left text and `text-align: justify` as left-aligned.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves, and clips overflow to the border box instead of the padding box.
+- `Response.body` is always `null`, because the JS `fetch` has no `ReadableStream`.
+- No host draws an image's `alt` text when the image fails to load.
+- Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
+- Android keeps cookies in memory only, so they are lost when the app restarts.
+- When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
+- The core does not cache text measurements, so every relayout measures each text leaf again.
+- `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
