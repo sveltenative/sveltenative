@@ -1,3 +1,5 @@
+import type { DefaultTreeAdapterMap } from "parse5";
+import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
@@ -804,16 +806,59 @@ export class SNElement extends SNContainer {
   }
 
   set innerHTML(value: string) {
-    if (value !== "")
-      throw new DOMException(
-        "Setting innerHTML to markup is not supported; use a Svelte template.",
-        "NotSupportedError",
-      );
-    this.textContent = "";
+    this.replaceChildren();
+    insertNode(this, parseHTML(this, value), null);
+  }
+
+  getHTML(): string {
+    return childrenHTML(this);
   }
 
   get outerHTML(): string {
     return serialize(this);
+  }
+
+  set outerHTML(value: string) {
+    const { parent, next } = this;
+    if (parent == null)
+      throw new DOMException(
+        "This element has no parent.",
+        "NoModificationAllowedError",
+      );
+    const fragment = parseHTML(
+      parent instanceof SNElement ? parent : null,
+      value,
+    );
+    removeNode(this);
+    insertNode(parent, fragment, next);
+  }
+
+  insertAdjacentHTML(position: string, value: string): void {
+    const where = position.toLowerCase();
+    if (where === "afterbegin" || where === "beforeend") {
+      insertNode(
+        this,
+        parseHTML(this, value),
+        where === "afterbegin" ? this.first : null,
+      );
+      return;
+    }
+    if (where !== "beforebegin" && where !== "afterend")
+      throw new DOMException(
+        `"${position}" is not a valid position.`,
+        "SyntaxError",
+      );
+    const { parent } = this;
+    if (parent == null)
+      throw new DOMException(
+        "This element has no parent.",
+        "NoModificationAllowedError",
+      );
+    insertNode(
+      parent,
+      parseHTML(parent instanceof SNElement ? parent : null, value),
+      where === "beforebegin" ? this : this.next,
+    );
   }
 
   getAttribute(name: string): string | null {
@@ -1650,6 +1695,41 @@ function createComment(data: string): SNComment {
   const comment = new SNComment(bridge.id(), data);
   bridge.emit(OP.createComment, comment.nodeId);
   return comment;
+}
+
+export function parseHTML(
+  context: SNElement | null,
+  markup: string,
+  fallback = "body",
+): SNFragment {
+  const namespace =
+    context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
+  const parsed = parseFragment(
+    defaultTreeAdapter.createElement(context?.tag ?? fallback, namespace, []),
+    markup,
+    {},
+  );
+  const fragment = createFragment();
+  for (const node of parsed.childNodes) {
+    const built = fromParsed(node);
+    if (built != null) insertNode(fragment, built, null);
+  }
+  return fragment;
+}
+
+function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
+  if (defaultTreeAdapter.isTextNode(node)) return createText(node.value);
+  if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
+  if (!defaultTreeAdapter.isElementNode(node)) return null;
+  const element = createElement(node.tagName);
+  for (const { name, value, prefix } of node.attrs)
+    element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
+  if (node.tagName === "template") return element;
+  for (const child of node.childNodes) {
+    const built = fromParsed(child);
+    if (built != null) insertNode(element, built, null);
+  }
+  return element;
 }
 
 function createFragment(): SNFragment {

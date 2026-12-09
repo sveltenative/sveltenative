@@ -225,6 +225,25 @@ function unwrapHead(
   }
 }
 
+function isInside(heads: Array<AST.SvelteHead>, tag: AST.HtmlTag): boolean {
+  return heads.some((head) => head.start < tag.start && tag.end < head.end);
+}
+
+function rewriteHtml(
+  source: string,
+  tag: AST.HtmlTag,
+  out: MagicString,
+  imports: Array<string>,
+): void {
+  out.overwrite(
+    tag.start,
+    tag.end,
+    `<SN__Html html={${sourceOf(source, tag.expression)}} />`,
+  );
+  const line = 'import { Html as SN__Html } from "@sveltenative/core/html";';
+  if (!imports.includes(line)) imports.unshift(line);
+}
+
 export function rewriteSpecial(
   source: string,
   root: AST.Root,
@@ -232,6 +251,8 @@ export function rewriteSpecial(
 ): SpecialRewrite {
   const dropped: Array<string> = [];
   const calls: Array<string> = [];
+  const imports: Array<string> = [];
+  const heads: Array<AST.SvelteHead> = [];
   let isChanged = false;
   for (const node of nodes(root.fragment)) {
     if (isSpecial(node)) {
@@ -251,8 +272,16 @@ export function rewriteSpecial(
     }
     switch (node.type) {
       case "SvelteHead": {
+        heads.push(node as AST.SvelteHead);
         unwrapHead(source, node as AST.SvelteHead, out, dropped);
         isChanged = true;
+        break;
+      }
+      case "HtmlTag": {
+        if (!isInside(heads, node as AST.HtmlTag)) {
+          rewriteHtml(source, node as AST.HtmlTag, out, imports);
+          isChanged = true;
+        }
         break;
       }
       case "TransitionDirective":
@@ -271,12 +300,14 @@ export function rewriteSpecial(
       default:
     }
   }
-  if (calls.length === 0) return { isChanged, dropped };
-  const setup = [
-    'import { on as __sn_on } from "svelte/events";',
-    'import { onMount as __sn_onMount } from "svelte";',
-    `__sn_onMount(() => { const offs = [${calls.join(", ")}]; return () => { for (const off of offs) off(); }; });`,
-  ].join("\n");
+  if (calls.length > 0)
+    imports.push(
+      'import { on as __sn_on } from "svelte/events";',
+      'import { onMount as __sn_onMount } from "svelte";',
+      `__sn_onMount(() => { const offs = [${calls.join(", ")}]; return () => { for (const off of offs) off(); }; });`,
+    );
+  if (imports.length === 0) return { isChanged, dropped };
+  const setup = imports.join("\n");
   if (root.instance == null) out.prepend(`<script>\n${setup}\n</script>\n`);
   else out.appendLeft(located(root.instance.content).end, `\n${setup}\n`);
   return { isChanged, dropped };

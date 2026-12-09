@@ -9,6 +9,7 @@
       "default": "./src/start-web.ts"
     },
     "./renderer": "./src/renderer.ts",
+    "./html": "./src/html.ts",
     "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
     "./dev": "./src/dev/index.ts",
@@ -21,6 +22,7 @@
     "@ungap/structured-clone": "1.4.0",
     "core-js": "3.51.0",
     "magic-string": "^0.30.21",
+    "parse5": "8.1.1",
     "regexpu-core": "^6.5.5",
     "vite": "^8.4.1",
     "vitefu": "^1.1.4",

@@ -36,6 +36,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ### 2026-12-09: implementation calls for rung 2
 
 - Svelte's custom renderer does not support `bind:` on elements yet, so a pre-transform in the native Vite environment rewrites `bind:value`, `bind:checked`, and `bind:group` into an attribute and an event handler. The pre-transform parses each component with `svelte/compiler` and edits the source with magic-string. It handles function bindings, turns the values of number and range inputs into numbers, and runs the component's own `oninput` or `onchange` handler after the write. We delete it when Svelte gives custom renderers a binding hook. Prior art checked: NativeScript's svelte-native, which also rewrites bindings in a preprocessor.
+- Native `{@html}`, `innerHTML`, `outerHTML`, and `insertAdjacentHTML` parse markup with parse5, which follows the HTML spec's fragment parsing algorithm. The native pre-transform rewrites `{@html expr}` into a small block that inserts the parsed nodes before Svelte's anchor and removes them when the markup changes, because Svelte's custom renderer rejects `{@html}`. We delete the block once Svelte supports `{@html}` in custom renderers. Prior art checked: parse5 (MIT, used by jsdom), htmlparser2 (faster, but it does not build the spec's tree), and html5ever in the Rust core (spec-compliant, but the JS mirror would need the parsed tree sent back across the bridge).
 - A form control keeps its state in attributes (`value` and `checked`). JS owns the behavior a browser gives controls: checkbox and radio toggling (which a click handler can undo with `preventDefault`), label activation, submit and reset buttons, implicit submission (under the HTML rule, Enter submits a form that has no submit button only when the form has a single text field), focus and blur events, and `change` (which fires only after the user edits a field).
 - A native tap fires `pointerdown`, `touchstart`, `pointerup`, `touchend`, then the compatibility mouse events and `click`, with real coordinates, in the order mobile Chromium uses. A drag fires `pointermove` and `touchmove`. When a scroll view takes over the gesture, the target gets `pointercancel` and `touchcancel`. Canceling `pointerdown` skips the mouse events; canceling `touchstart` or `touchend` also skips `click`.
 - `localStorage` and `sessionStorage` are synchronous in-memory maps. `localStorage` loads once from the host's SQLite store at launch and writes each change through to it, with a quota of 5,000,000 characters. Prior art checked: expo-sqlite's `localStorage`.
@@ -114,7 +115,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - A native SvelteKit app's first frame waits on the network, because the first route's server data arrives over `__data.json` before anything renders.
 - `MutationObserver` is a stub that never reports a mutation.
-- Setting `innerHTML` to anything but the empty string throws.
 - Element nodes have no `cloneNode`, and `FormData` leaves out file inputs.
 - A POST form submitted without `use:enhance` loses the action's result, because the facade posts with `fetch` and then reloads at the response URL.
 - Outside a dev session, a full-page navigation calls `host.reload`, which no production host handles yet.
@@ -141,5 +141,4 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` is a stub that cannot be iterated: `ready` resolves at once, and `status` is always `loaded` even while web fonts are still loading.
-- `{@html}` outside `<svelte:head>` fails at runtime on native, because Svelte's custom renderer does not support it.
 - Native text fields ignore `::placeholder` rules and always draw the placeholder in `#757575` (Chromium's default).
