@@ -670,3 +670,33 @@ fn inline_fragments_follow_transformed_ancestors() {
     assert_eq!(core.hit_test(20.0, 30.0), Some(div));
     assert_eq!(core.hit_test(12.0, 30.0), Some(BODY));
 }
+
+#[test]
+fn mixed_percentage_and_length_sizes() {
+    let mut b = Builder::new();
+    let outer = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 200px; display: grid; justify-items: center",
+        )],
+    );
+    let wide = b.element(
+        outer,
+        "div",
+        &[("style", "width: calc(100% + 16px); height: 10px")],
+    );
+    let block = b.element(BODY, "div", &[("style", "width: 200px")]);
+    let shifted = b.element(
+        block,
+        "div",
+        &[(
+            "style",
+            "width: 20px; height: 10px; margin-left: calc(50% - 8px)",
+        )],
+    );
+    let mut core = b.core();
+    assert_eq!(core.frame(wide), frame(-8.0, 0.0, 216.0, 10.0));
+    assert_eq!(core.frame(shifted), frame(92.0, 0.0, 20.0, 10.0));
+}

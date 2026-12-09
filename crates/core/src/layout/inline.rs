@@ -2153,11 +2153,8 @@ impl Layout<'_> {
         let origin = (inset[3], inset[0]);
         let perform = inputs.run_mode == RunMode::PerformLayout;
         let mut performed: Option<(f32, Arranged)> = None;
-        let mut output = taffy::compute_leaf_layout(
-            inputs,
-            &style,
-            |_, _| 0.0,
-            |known, available| {
+        let mut output =
+            taffy::compute_leaf_layout(inputs, &style, super::resolve_calc, |known, available| {
                 let width = match (known.width, available.width) {
                     (Some(width), _) => (width - horizontal).max(0.0),
                     (None, AvailableSpace::Definite(width))
@@ -2186,8 +2183,7 @@ impl Layout<'_> {
                     performed = Some((width, arranged));
                 }
                 Size { width, height }
-            },
-        );
+            });
         if perform {
             let content_width = (output.size.width - horizontal).max(0.0);
             let mut arranged = match performed {
