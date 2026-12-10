@@ -17,17 +17,17 @@ use crate::vector::{self, DisplayList};
 
 pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Pixmap> {
     core.update();
-    let ids: Vec<NodeId> = core.rendered().iter().map(|node| node.id).collect();
+    let nodes = ffi::host_nodes(core);
     let mut drawings = HashMap::default();
-    for id in ids {
-        let key = core.drawing_key(id);
-        if key != 0
-            && let Some(list) = core.drawing(id)
-        {
-            drawings.insert(id, (list.clone(), key));
+    for node in nodes.iter().filter(|node| node.svg != 0) {
+        let key = core.svg_key(node.id);
+        if let Some((list, commands, origin)) = core.run_drawing(node.id) {
+            drawings.insert(node.id, (list.clone(), commands, origin, key));
+        } else if let Some(list) = core.drawing(node.id) {
+            let commands = list.commands.clone();
+            drawings.insert(node.id, (list.clone(), commands, [0.0, 0.0], key));
         }
     }
-    let nodes = ffi::host_nodes(core);
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -81,7 +81,7 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 
 struct Painter<'a> {
     size: IntSize,
-    drawings: HashMap<NodeId, (DisplayList, u64)>,
+    drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -95,13 +95,13 @@ impl Painter<'_> {
         let matrix = placed.pre_concat(affine(node.transform));
         self.push(node.opacity, None);
         if node.visible
-            && let Some((list, key)) = self.drawings.remove(&node.id)
+            && let Some((list, commands, origin, key)) = self.drawings.remove(&node.id)
         {
             let clip = node
                 .clips
                 .then(|| self.mask(&rect(content_box(node), matrix)));
             self.push(1.0, clip.flatten());
-            self.svg(&list, key, matrix);
+            self.svg(&list, &commands, origin, key, matrix);
             self.pop();
         }
         let clip =
@@ -114,9 +114,24 @@ impl Painter<'_> {
         self.pop();
     }
 
-    fn svg(&mut self, list: &DisplayList, key: u64, matrix: Transform) {
+    fn svg(
+        &mut self,
+        list: &DisplayList,
+        source: &[vector::Command],
+        origin: [f32; 2],
+        key: u64,
+        matrix: Transform,
+    ) {
         let (mut commands, mut clips, mut stops) = (Vec::new(), Vec::new(), Vec::new());
-        let svg = ffi::export_svg(Some(list), key, &mut commands, &mut clips, &mut stops);
+        let svg = ffi::export_svg(
+            Some(list),
+            source,
+            origin,
+            key,
+            &mut commands,
+            &mut clips,
+            &mut stops,
+        );
         for command in unsafe { slice(svg.commands, svg.count) } {
             match command.kind {
                 SN_SVG_FILL | SN_SVG_STROKE => self.shape(command, matrix),
