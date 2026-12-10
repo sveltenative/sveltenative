@@ -7,14 +7,20 @@ import { structuredClone } from "#web/clone";
 import {
   AbortController,
   AbortSignal,
+  CloseEvent,
+  ConstructedDOMException,
   CustomEvent,
+  ErrorEvent,
   Event,
   EventTarget,
+  MessageEvent,
+  ProgressEvent,
 } from "#web/events";
 import { Headers, Request, Response } from "#web/fetch";
-import { FormData } from "#web/form-data";
+import { Blob, File, FormData } from "#web/form-data";
 import { IntersectionObserver } from "#web/intersection";
 import { BroadcastChannel, MessagePort } from "#web/messaging";
+import { TextDecoderStream, TextEncoderStream } from "#web/streams";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
 import { render } from "@sveltenative/core/headless";
@@ -144,21 +150,74 @@ it("puts exactly Chromium's members on each prototype", async () => {
   }
 });
 
-function ownProperties(): Record<string, Array<string>> {
+function ownProperties(
+  scope: typeof globalThis = globalThis,
+): Record<string, Array<string>> {
   const make = (name: string, ...args: Array<unknown>): object =>
     Reflect.construct(
-      Reflect.get(globalThis, name) as new (...rest: Array<unknown>) => object,
+      Reflect.get(scope, name) as new (...rest: Array<unknown>) => object,
       args,
     );
+  const svgNamespace = "http://www.w3.org/2000/svg";
   const element = document.createElement("div");
   element.setAttribute("class", "a b");
   element.setAttribute("id", "x");
   element.append("text", document.createElement("span"));
   const host = document.createElement("div");
+  const svg = document.createElementNS(svgNamespace, "svg");
+  const rect = document.createElementNS(svgNamespace, "rect");
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d") ?? {};
+  const offscreen = make("OffscreenCanvas", 1, 1) as OffscreenCanvas;
+  const controller = make("AbortController") as AbortController;
+  const channel = make("MessageChannel") as MessageChannel;
+  const xhr = make("XMLHttpRequest") as XMLHttpRequest;
+  const sheet = make("CSSStyleSheet") as CSSStyleSheet;
+  sheet.insertRule(".a { color: red }");
+  sheet.insertRule("@media (width > 1px) { .a { color: red } }", 1);
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  const form = document.createElement("form");
+  form.append(document.createElement("input"));
+  const animation = element.animate([], 10);
+  const observed = document.createElement("div");
+  const records = make("MutationObserver", () => {}) as MutationObserver;
+  records.observe(observed, { attributes: true });
+  observed.setAttribute("x", "1");
+  const video = document.createElement("video");
+  customElements.define("own-properties", class extends HTMLElement {});
+  const internals = document.createElement("own-properties").attachInternals();
+  const events = Object.fromEntries(
+    [
+      "Event",
+      "CustomEvent",
+      "UIEvent",
+      "MouseEvent",
+      "PointerEvent",
+      "KeyboardEvent",
+      "FocusEvent",
+      "InputEvent",
+      "SubmitEvent",
+      "ToggleEvent",
+      "PopStateEvent",
+      "HashChangeEvent",
+      "PageTransitionEvent",
+      "ErrorEvent",
+      "MessageEvent",
+      "CloseEvent",
+      "ProgressEvent",
+      "AnimationEvent",
+      "TransitionEvent",
+      "AnimationPlaybackEvent",
+      "ClipboardEvent",
+      "FontFaceSetLoadEvent",
+      "MediaQueryListEvent",
+    ].map((name) => [name, make(name, "x")]),
+  );
   const instances: Record<string, object> = {
     element,
     input: document.createElement("input"),
-    svg: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    svg,
     text: document.createTextNode("x"),
     comment: document.createComment("x"),
     fragment: document.createDocumentFragment(),
@@ -171,26 +230,118 @@ function ownProperties(): Record<string, Array<string>> {
     childNodes: element.childNodes,
     children: element.children,
     rect: element.getBoundingClientRect(),
+    rectList: element.getClientRects(),
     validity: document.createElement("input").validity,
-    abort: make("AbortController"),
+    range: document.createRange(),
+    staticRange: make("StaticRange", {
+      startContainer: element,
+      startOffset: 0,
+      endContainer: element,
+      endOffset: 0,
+    }),
+    selection: getSelection() ?? {},
+    formDataEvent: make("FormDataEvent", "x", { formData: make("FormData") }),
+    observer: records,
+    mutationRecord: records.takeRecords()[0] ?? {},
+    resizeObserver: make("ResizeObserver", () => {}),
+    intersectionObserver: make("IntersectionObserver", () => {}),
+    treeWalker: document.createTreeWalker(element),
+    iterator: document.createNodeIterator(element),
+    abort: controller,
+    signal: controller.signal,
     implementation: document.implementation,
     doctype: document.doctype ?? {},
-    form: document.createElement("form"),
+    form,
+    formElements: form.elements,
     select: document.createElement("select"),
     options: document.createElement("select").options,
+    files: fileInput.files ?? {},
+    styleSheets: document.styleSheets,
+    sheet,
+    cssRules: sheet.cssRules,
+    styleRule: sheet.cssRules[0] ?? {},
+    mediaRule: sheet.cssRules[1] ?? {},
+    media: sheet.media,
+    animation,
+    effect: animation.effect ?? {},
+    timeline: document.timeline,
     xpath: document.evaluate("/", document, null, 0, null),
+    xpathExpression: document.createExpression("/"),
+    xpathEvaluator: make("XPathEvaluator"),
+    exception: make("DOMException"),
+    headers: make("Headers"),
+    request: make("Request", "http://app.test/"),
+    response: make("Response"),
+    formData: make("FormData"),
+    blob: make("Blob"),
+    file: make("File", [], "f"),
+    xhr,
+    xhrUpload: xhr.upload,
+    webSocket: make("WebSocket", "ws://app.test/"),
+    broadcastChannel: make("BroadcastChannel", "x"),
+    messageChannel: channel,
+    messagePort: channel.port1,
+    matrix: make("DOMMatrix"),
+    matrixReadOnly: make("DOMMatrixReadOnly"),
+    point: make("DOMPoint"),
+    pointReadOnly: make("DOMPointReadOnly"),
+    domRect: make("DOMRect"),
+    domRectReadOnly: make("DOMRectReadOnly"),
+    context,
+    path: make("Path2D"),
+    imageData: make("ImageData", 1, 1),
+    gradient: (context as CanvasRenderingContext2D).createLinearGradient(
+      0,
+      0,
+      1,
+      1,
+    ),
+    pattern:
+      (context as CanvasRenderingContext2D).createPattern(canvas, "repeat") ??
+      {},
+    textMetrics: (context as CanvasRenderingContext2D).measureText("x"),
+    offscreen,
+    offscreenContext: offscreen.getContext("2d") ?? {},
+    dataTransfer: make("DataTransfer"),
+    localStorage,
+    sessionStorage,
+    history,
+    location,
+    navigator,
+    screen,
+    visualViewport: visualViewport ?? {},
+    mediaQueryList: matchMedia("(width > 1px)"),
+    userActivation: navigator.userActivation,
+    timeRanges: video.buffered,
+    fonts: document.fonts,
+    customElements,
+    internals,
+    states: internals.states,
+    svgLength: svg.createSVGLength(),
+    svgAngle: svg.createSVGAngle(),
+    svgMatrix: svg.createSVGMatrix(),
+    svgPoint: svg.createSVGPoint(),
+    svgRect: svg.createSVGRect(),
+    svgNumber: svg.createSVGNumber(),
+    svgTransform: svg.createSVGTransform(),
+    animatedLength: rect.x,
+    animatedLengthValue: rect.x.baseVal,
+    viewBox: svg.viewBox,
+    preserveAspectRatio: svg.preserveAspectRatio,
+    unitValue: make("CSSUnitValue", 1, "px"),
+    keywordValue: make("CSSKeywordValue", "auto"),
+    styleMap: element.attributeStyleMap,
+    computedStyleMap: element.computedStyleMap(),
+    textEncoderStream: make("TextEncoderStream"),
+    textDecoderStream: make("TextDecoderStream"),
   };
   return Object.fromEntries(
-    Object.entries(instances).map(([name, instance]) => [
+    Object.entries(Object.assign(instances, events)).map(([name, instance]) => [
       name,
       Object.getOwnPropertyNames(instance),
     ]),
   );
 }
-
-it("keeps instance state off the instance, as Chromium does", async () => {
-  expect(ownProperties()).toEqual(await page.evaluate(ownProperties));
-});
 
 const web: typeof globalThis = Object.assign(
   Object.create(globalThis) as typeof globalThis,
@@ -211,6 +362,24 @@ const web: typeof globalThis = Object.assign(
     structuredClone,
   },
 );
+
+it("keeps instance state off the instance, as Chromium does", async () => {
+  expect(
+    ownProperties(
+      Object.assign(Object.create(web) as typeof globalThis, {
+        Blob,
+        CloseEvent,
+        DOMException: ConstructedDOMException,
+        ErrorEvent,
+        File,
+        MessageEvent,
+        ProgressEvent,
+        TextDecoderStream,
+        TextEncoderStream,
+      }),
+    ),
+  ).toEqual(await page.evaluate(`(${ownProperties.toString()})()`));
+});
 
 describe("web API errors match Chromium", () => {
   for (const [name, probe] of Object.entries(errorProbes)) {
