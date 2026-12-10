@@ -1,5 +1,14 @@
+import type { EventInit } from "./events.ts";
 import { callHost, hasHostChannel } from "./channel.ts";
-import { DOMException } from "./events.ts";
+import {
+  DOMException,
+  domString,
+  Event,
+  family,
+  missingArguments,
+  nullableString,
+  reinitialized,
+} from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 
 export type StorageBackend = {
@@ -167,6 +176,93 @@ for (
   prototype = Reflect.getPrototypeOf(prototype)
 )
   for (const name of Reflect.ownKeys(prototype)) builtIns.add(name);
+
+type StorageEventInit = EventInit & {
+  key?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
+  url?: string;
+  storageArea?: Storage | null;
+};
+
+type StorageEventData = {
+  storageKey: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  url: string;
+  storageArea: Storage | null;
+};
+
+const storageEvents = family<StorageEventData>("storageArea");
+
+function storageArea(value: unknown, failure: string): Storage | null {
+  if (value == null) return null;
+  if (value instanceof Storage) return value;
+  throw new TypeError(failure);
+}
+
+export class StorageEvent extends Event {
+  constructor(type: string, init: StorageEventInit = {}) {
+    if (arguments.length === 0) throw missingArguments("StorageEvent", 1, 0);
+    const area = storageArea(
+      init.storageArea,
+      "Failed to construct 'StorageEvent': Failed to read the 'storageArea' property from 'StorageEventInit': Failed to convert value to 'Storage'.",
+    );
+    super(type, init);
+    storageEvents.init(this, {
+      storageKey: nullableString(init.key),
+      oldValue: nullableString(init.oldValue),
+      newValue: nullableString(init.newValue),
+      url: domString(init.url),
+      storageArea: area,
+    });
+  }
+
+  get key(): string | null {
+    return storageEvents.of(this).storageKey;
+  }
+
+  get oldValue(): string | null {
+    return storageEvents.of(this).oldValue;
+  }
+
+  get newValue(): string | null {
+    return storageEvents.of(this).newValue;
+  }
+
+  get url(): string {
+    return storageEvents.of(this).url;
+  }
+
+  get storageArea(): Storage | null {
+    return storageEvents.of(this).storageArea;
+  }
+
+  initStorageEvent(...args: Array<unknown>): void {
+    const slot = reinitialized(
+      this,
+      (event) => {
+        const found = storageEvents.of(event);
+        storageArea(
+          args[7],
+          "Failed to execute 'initStorageEvent' on 'StorageEvent': parameter 8 is not of type 'Storage'.",
+        );
+        return found;
+      },
+      "StorageEvent",
+      "initStorageEvent",
+      args,
+    );
+    if (slot == null) return;
+    slot.storageKey = nullableString(args[3]);
+    slot.oldValue = nullableString(args[4]);
+    slot.newValue = nullableString(args[5]);
+    slot.url = domString(args[6]);
+    slot.storageArea = (args[7] ?? null) as Storage | null;
+  }
+}
+
+idl(StorageEvent);
 
 export function createStorage(backend: StorageBackend | null): Storage {
   return new Storage(STORAGE, backend);

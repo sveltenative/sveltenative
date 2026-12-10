@@ -102,6 +102,7 @@ import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
 import { ClipboardEvent, pastedData, pastedEntries } from "./web/clipboard.ts";
 import {
   consumeActivation,
+  createSnapEvent,
   dispatch,
   DOMException,
   Event,
@@ -118,7 +119,6 @@ import {
   resetActivation,
   scroll,
   setShadows,
-  SnapEvent,
   SubmitEvent,
   ToggleEvent,
   Touch,
@@ -5223,7 +5223,7 @@ function queueSnap(
   const element = (id: number | null): SNElement | null =>
     id == null ? null : (bridge.element(id) ?? null);
   const target = scrollTarget(scroller);
-  const event = new SnapEvent(type, {
+  const event = createSnapEvent(type, {
     bubbles: target !== scroller,
     snapTargetBlock: element(landing.block),
     snapTargetInline: element(landing.inline),
@@ -7601,6 +7601,7 @@ type FireInit = EventInit & {
   submitter?: SNElement | null;
   formData?: object;
   pointerId?: number;
+  pointerType?: string;
   buttons?: number;
   button?: number;
   clientX?: number;
@@ -8077,11 +8078,14 @@ function click(
   if (isDisabledFormControl(target)) return null;
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
-  const event = new MouseEvent("click", {
+  const event = new PointerEvent("click", {
     bubbles: true,
     cancelable: true,
     composed: true,
-    detail: 1,
+    view: globalThis,
+    detail: isTrusted ? 1 : 0,
+    pointerId: -1,
+    pointerType: "",
     ...at,
   });
   trust(event, isTrusted);
@@ -8158,6 +8162,15 @@ export function suppressClick(): void {
 function centerOf(target: SNElement): Point {
   const rect = target.getBoundingClientRect();
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+function rounded(at: FireInit): FireInit {
+  return {
+    clientX: Math.round(at.clientX ?? 0),
+    clientY: Math.round(at.clientY ?? 0),
+    screenX: Math.round(at.screenX ?? 0),
+    screenY: Math.round(at.screenY ?? 0),
+  };
 }
 
 function coordinates(point: Point): FireInit {
@@ -8310,7 +8323,7 @@ export function activate(
     return press(target, type, point ?? centerOf(pointer.target ?? target));
   if (type !== "click")
     return fire(target, type, { bubbles: true, cancelable: true });
-  const at = point == null ? pointer.at : coordinates(point);
+  const at = rounded(point == null ? pointer.at : coordinates(point));
   const { isMouseSuppressed, isClickSuppressed } = pointer;
   pointer.isMouseSuppressed = false;
   pointer.isClickSuppressed = false;
@@ -8329,7 +8342,7 @@ export function activate(
   }
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
-  return click(target, true, at);
+  return click(target, true, { ...at, pointerId: 1, pointerType: "touch" });
 }
 
 function clickFocusTarget(target: SNElement): SNElement | null {
@@ -8667,7 +8680,7 @@ function accessibilityClick(target: SNElement): void {
   });
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
-  click(target, true, at);
+  click(target, true, { ...at, pointerId: 1, pointerType: "touch" });
 }
 
 function setControlValue(element: SNElement, value: string): void {
