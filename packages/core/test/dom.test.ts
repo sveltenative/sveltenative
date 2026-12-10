@@ -55,6 +55,47 @@ describe("the DOM facade matches Chromium", () => {
   }
 });
 
+function prototypeMembers(): Record<string, Array<string>> {
+  const found: Record<string, Array<string>> = {};
+  const svg = "http://www.w3.org/2000/svg";
+  const nodes: Array<Node> = [
+    document.createTextNode(""),
+    document.createComment(""),
+    document.createDocumentFragment(),
+    document.createElementNS("http://www.w3.org/1998/Math/MathML", "mi"),
+    ..."a area audio base body button canvas data datalist details dialog div fieldset form h1 head hr html iframe img input label legend li link map meta meter ol optgroup option output p param picture pre progress q script select slot source span style table tbody td template textarea time title tr track ul video x-foo"
+      .split(" ")
+      .map((tag) => document.createElement(tag)),
+    ..."a circle defs ellipse feBlend feImage filter foreignObject g image line linearGradient marker mask mpath path pattern polygon radialGradient rect script stop style svg symbol text textPath tspan use"
+      .split(" ")
+      .map((tag) => document.createElementNS(svg, tag)),
+  ];
+  for (const node of nodes)
+    for (
+      let prototype: unknown = Object.getPrototypeOf(node);
+      typeof prototype === "object" &&
+      prototype != null &&
+      prototype !== Object.prototype;
+      prototype = Object.getPrototypeOf(prototype)
+    ) {
+      const { name } = (prototype as { constructor: { name: string } })
+        .constructor;
+      found[name] ??= Object.getOwnPropertyNames(prototype);
+    }
+  return found;
+}
+
+it("puts every member on the prototype that Chromium puts it on", async () => {
+  const expected = await page.evaluate(prototypeMembers);
+  const ours = prototypeMembers();
+  expect(new Set(Object.keys(ours))).toEqual(new Set(Object.keys(expected)));
+  for (const [name, members] of Object.entries(ours))
+    expect({
+      name,
+      extra: members.filter((member) => !expected[name]?.includes(member)),
+    }).toEqual({ name, extra: [] });
+});
+
 const web: typeof globalThis = Object.assign(
   Object.create(globalThis) as typeof globalThis,
   {

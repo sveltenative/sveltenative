@@ -44,7 +44,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
 
   func start(
-    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
   ) {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
@@ -55,12 +55,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
       DispatchQueue.main.async { [weak self] in self?.serve(id, file: file, url: url, method: method) }
       return
     }
-    var request = URLRequest(url: target)
-    request.httpMethod = method
+    var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
-    for pair in headers where pair.count == 2 {
-      request.addValue(pair[1], forHTTPHeaderField: pair[0])
-    }
     let session =
       self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
     self.session = session
@@ -70,7 +66,9 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.resume()
   }
 
-  func startStream(_ id: UInt32, method: String, url: String, headers: Array<Array<String>>) -> OutputStream? {
+  func startStream(
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, credentials: Bool
+  ) -> OutputStream? {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return nil
@@ -79,12 +77,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
     var output: OutputStream?
     Stream.getBoundStreams(withBufferSize: 65536, inputStream: &input, outputStream: &output)
     guard let input, let output else { return nil }
-    var request = URLRequest(url: target)
-    request.httpMethod = method
+    var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBodyStream = input
-    for pair in headers where pair.count == 2 {
-      request.addValue(pair[1], forHTTPHeaderField: pair[0])
-    }
     let session =
       self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
     self.session = session
@@ -93,6 +87,18 @@ final class Transport: NSObject, URLSessionDataDelegate {
     tasks[id] = task
     task.resume()
     return output
+  }
+
+  private nonisolated static func request(
+    _ target: URL, method: String, headers: Array<Array<String>>, credentials: Bool
+  ) -> URLRequest {
+    var request = URLRequest(url: target)
+    request.httpMethod = method
+    request.httpShouldHandleCookies = credentials
+    for pair in headers where pair.count == 2 {
+      request.addValue(pair[1], forHTTPHeaderField: pair[0])
+    }
+    return request
   }
 
   static func cookie(for url: String) -> String {
@@ -118,7 +124,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
   }
 
   nonisolated static func requestSync(
-    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, file: URL?
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool,
+    file: URL?
   ) -> Array<Any> {
     func reply(_ fields: Dictionary<String, Any>, _ data: Data = Data()) -> Array<Any> {
       let json = (try? JSONSerialization.data(withJSONObject: fields)).flatMap { String(data: $0, encoding: .utf8) }
@@ -133,12 +140,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
         method == "GET" ? data : Data())
     }
     guard let target = URL(string: url) else { return reply(["error": "\(url) is not a valid URL"]) }
-    var request = URLRequest(url: target)
-    request.httpMethod = method
+    var request = request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
-    for pair in headers where pair.count == 2 {
-      request.addValue(pair[1], forHTTPHeaderField: pair[0])
-    }
     let result = SyncResult()
     let done = DispatchSemaphore(value: 0)
     let task = syncSession.dataTask(with: request) { data, response, error in

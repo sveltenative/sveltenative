@@ -51,7 +51,9 @@ import renderer, {
   hostScrolled,
   hostScrollEnded,
   html,
+  isTextControl,
   nativeHost,
+  nodesOf,
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
@@ -130,7 +132,7 @@ export type HeadlessOptions = {
 };
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     if (child.shadow != null) yield* elements(child.shadow);
@@ -140,7 +142,7 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }
@@ -242,7 +244,7 @@ class Headless {
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
       web: (op, id, json, data) => web.call(op, id, json, data),
-      request: (id, method, url, headers, body) => {
+      request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
         void transfer(
@@ -251,7 +253,16 @@ class Headless {
           url,
           { method, headers, body },
           controller.signal,
+          hasCredentials ? web.cookies : null,
         ).finally(() => this.requests.delete(id));
+      },
+      cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      setCookie: (url, line) => {
+        web.cookies.setCookieSync(line, url, {
+          http: false,
+          loose: true,
+          ignoreError: true,
+        });
       },
       cancelRequest: (id) => {
         this.requests.get(id)?.abort();
@@ -687,7 +698,7 @@ class Headless {
     );
     this.settle();
     const text = items.find((item) => item.type === "text/plain")?.text;
-    if (isDefault && text != null && target.isTextControl) {
+    if (isDefault && text != null && isTextControl(target)) {
       const { selectionStart, selectionEnd, value } =
         element as HTMLInputElement;
       const start = selectionStart ?? value.length;

@@ -1,7 +1,7 @@
-import { EventTarget, withEventHandlers } from "#web/events";
+import { EVENT_OWNER, EventTarget, withEventHandlers } from "#web/events";
 
 class WindowTarget extends EventTarget {
-  override eventOwner(): object {
+  override [EVENT_OWNER](): object {
     return globalThis;
   }
 }

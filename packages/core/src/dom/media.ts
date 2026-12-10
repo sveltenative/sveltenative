@@ -1,6 +1,7 @@
 import { CustomView } from "#native-bridge";
 import {
   document,
+  interfaces,
   nativeHost,
   onFlush,
   setNaturalSize,
@@ -612,11 +613,11 @@ class Media {
   }
 
   get currentSrc(): string {
-    return this.element.currentSrc;
+    return this.element.sourceURL;
   }
 
   set currentSrc(src: string) {
-    this.element.currentSrc = src;
+    this.element.sourceURL = src;
   }
 
   get currentTime(): number {
@@ -873,20 +874,11 @@ function defineMedia(
         return get != null && isMedia(this) ? get(mediaOf(this)) : undefined;
       },
       set(this: SNElement, value: unknown) {
-        if (set != null && isMedia(this)) {
-          set(mediaOf(this), value);
-          return;
-        }
-        Object.defineProperty(this, name, {
-          value,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        });
+        if (set != null && isMedia(this)) set(mediaOf(this), value);
       },
     };
   }
-  Object.defineProperties(SNElement.prototype, descriptors);
+  interfaces.define(descriptors);
 }
 
 function reflectBoolean(name: string): {
@@ -925,16 +917,16 @@ function finite(value: unknown, method: string): number {
   return number;
 }
 
-function constants(): Record<string, { get: () => number }> {
-  const out: Record<string, { get: () => number }> = {};
-  for (const [name, value] of Object.entries(CONSTANTS))
-    out[name] = { get: () => value };
-  return out;
+function defineConstants(): void {
+  const type = interfaces.named("HTMLMediaElement");
+  for (const target of [type, type.prototype])
+    for (const [name, value] of Object.entries(CONSTANTS))
+      Object.defineProperty(target, name, { value, enumerable: true });
 }
 
 function defineProperties(): void {
+  defineConstants();
   defineMedia({
-    ...constants(),
     networkState: { get: (media) => media.networkState },
     readyState: { get: (media) => media.readyState },
     error: { get: (media) => media.error },
@@ -1002,10 +994,6 @@ function defineProperties(): void {
     load: { value: (media) => media.load() },
     play: { value: async (media) => media.play() },
     pause: { value: (media) => media.pause() },
-    fastSeek: {
-      value: (media, time: number) =>
-        media.seek(finite(time, "fastSeek"), true),
-    },
     canPlayType: { value: (_media, type: string) => playability(type) },
     requestVideoFrameCallback: {
       value: (media, callback: (now: number, metadata: object) => void) =>
@@ -1049,10 +1037,7 @@ export function Audio(src?: string): SNElement {
   return element;
 }
 
-Object.defineProperty(Audio, Symbol.hasInstance, {
-  value: (value: unknown) =>
-    value instanceof SNElement && value.tag === "audio",
-});
+Audio.prototype = interfaces.named("HTMLAudioElement").prototype;
 
 export function installMedia(): void {
   if (installed.isDone) return;

@@ -38,6 +38,7 @@ async (a, b) => {
     "access-control-allow-credentials": "true",
   };
   const extra = { "x-hidden": "1", "content-language": "en", "set-cookie": "k=v" };
+  await fetch(`${a}/clear`, { credentials: "include" });
   await fetch(`${a}/reset`);
 
   await run("same", `${a}/x?${query(extra, { n: "same" })}`);
@@ -114,6 +115,22 @@ async (a, b) => {
       return `${error.name}: ${error.message}`;
     }
   });
+  const setting = (name, headers = {}) =>
+    query({ ...headers, "set-cookie": `${name}=1; Path=/` }, { n: name });
+  await run("cookieSame", `${a}/x?${setting("s1")}`);
+  await run("cookieOmitSet", `${a}/x?${setting("o1")}`, { credentials: "omit" });
+  await run("cookieOmitSend", `${a}/x?n=omitSend`, { credentials: "omit" });
+  await run("cookieCrossDefault", `${b}/x?${setting("c1", star)}`);
+  await run("cookieCrossInclude", `${b}/x?${setting("c2", mine)}`, { credentials: "include" });
+  await run("cookieCrossSend", `${b}/x?${query(star, { n: "crossSend" })}`);
+  await run("cookieCrossIncludeSend", `${b}/x?${query(mine, { n: "crossIncludeSend" })}`, { credentials: "include" });
+  await run("cookiePreflight", `${b}/x?${query(mine, { n: "credPut", pre: JSON.stringify({ ...mine, "access-control-allow-methods": "PUT" }) })}`, { method: "PUT", credentials: "include" });
+  await run("cookieRedirectSame", to(`${a}/x?n=afterSameRedirect`, { "set-cookie": "r1=1; Path=/" }));
+  await run("cookieRedirectCross", to(`${b}/x?${query(star, { n: "afterCrossRedirect" })}`));
+  await run("cookieNoCors", `${b}/x?n=noCorsCookie`, { mode: "no-cors" });
+  await run("cookieNoCorsInclude", `${b}/x?n=noCorsInclude`, { mode: "no-cors", credentials: "include" });
+  await run("cookieHttpOnly", `${a}/x?${query({ "set-cookie": "h1=1; Path=/; HttpOnly" }, { n: "httpOnly" })}`);
+  await run("cookieAfterHttpOnly", `${a}/x?n=afterHttpOnly`);
   const log = (await (await fetch(`${a}/log`)).json());
   out.log = log.map((entry) =>
     entry.map((part) => part.replace(a, "A").replace(b, "B")),

@@ -87,6 +87,7 @@ export type Host = Backend & {
     url: string,
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
+    hasCredentials: boolean,
   ) => void;
   cancelRequest?: (id: number) => void;
   requestSync?: (
@@ -95,6 +96,7 @@ export type Host = Backend & {
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
     timeout: number,
+    hasCredentials: boolean,
   ) => [string, ArrayBuffer];
   web?: (
     op: string,

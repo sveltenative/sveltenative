@@ -226,7 +226,7 @@ export class HeadlessHost {
           host.fontsChanged?.();
         });
       },
-      request: (id, method, url, headers, body) => {
+      request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         requests.set(id, controller);
         void transfer(
@@ -235,7 +235,16 @@ export class HeadlessHost {
           url,
           { method, headers, body },
           controller.signal,
+          hasCredentials ? web.cookies : null,
         ).finally(() => requests.delete(id));
+      },
+      cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      setCookie: (url, line) => {
+        web.cookies.setCookieSync(line, url, {
+          http: false,
+          loose: true,
+          ignoreError: true,
+        });
       },
       web: (op, id, json, data) => web.call(op, id, json, data),
       cancelRequest: (id) => {

@@ -424,13 +424,14 @@ export class Worker extends EventTarget {
     const [op, local, ...rest] = request;
     switch (op) {
       case "request": {
-        const [method, url, headers, body] = rest;
+        const [method, url, headers, body, hasCredentials] = rest;
         native.request?.(
           this.#proxy(Number(local)),
           String(method),
           String(url),
           headers as Array<[string, string]>,
           (body as ArrayBuffer | null) ?? null,
+          hasCredentials === true,
         );
         break;
       }

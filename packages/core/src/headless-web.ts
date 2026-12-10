@@ -1,3 +1,4 @@
+import { CookieJar } from "tough-cookie";
 import type { Host } from "./host.ts";
 import type { ClipboardEntry } from "./web/clipboard.ts";
 import type { Entry } from "./web/data-store.ts";
@@ -37,13 +38,21 @@ export async function transfer(
   url: string,
   init: RequestInit,
   signal: AbortSignal,
+  jar: CookieJar | null,
 ): Promise<void> {
   try {
+    const headers = new Headers(init.headers);
+    const cookie = jar?.getCookieStringSync(url) ?? "";
+    if (cookie !== "") headers.set("cookie", cookie);
     const response = await nodeFetch(url, {
       ...init,
+      headers,
       redirect: "manual",
       signal,
     });
+    if (jar != null)
+      for (const line of response.headers.getSetCookie())
+        jar.setCookieSync(line, url, { loose: true, ignoreError: true });
     host.responded?.(id, response.status, response.statusText, response.url, [
       ...response.headers.entries(),
     ]);
@@ -65,6 +74,7 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   readonly data: HeadlessData;
+  readonly cookies = new CookieJar();
   readonly selections = new Map<
     number,
     { start: number; end: number; direction: string }
@@ -312,6 +322,7 @@ export class HeadlessWeb {
         duplex: "half",
       } as RequestInit,
       abort.signal,
+      detail.credentials === false ? null : this.cookies,
     );
   }
 

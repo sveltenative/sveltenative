@@ -40,6 +40,18 @@ function serve(request: IncomingMessage, response: ServerResponse): void {
     response.end();
     return;
   }
+  if (url.pathname === "/clear") {
+    const names = (request.headers.cookie ?? "")
+      .split(";")
+      .map((pair) => pair.split("=", 1)[0]?.trim() ?? "")
+      .filter((name) => name !== "");
+    response.writeHead(200, {
+      ...open,
+      "set-cookie": names.map((name) => `${name}=; Max-Age=0; Path=/`),
+    });
+    response.end();
+    return;
+  }
   if (url.pathname === "/log") {
     response.writeHead(200, { ...open, "content-type": "application/json" });
     response.end(JSON.stringify(log));
@@ -52,6 +64,10 @@ function serve(request: IncomingMessage, response: ServerResponse): void {
     request.headers.origin ?? "-",
     request.headers["access-control-request-method"] ?? "-",
     request.headers["access-control-request-headers"] ?? "-",
+    (request.headers.cookie ?? "-")
+      .split("; ")
+      .toSorted((left, right) => left.localeCompare(right))
+      .join("; "),
   ]);
   request.resume();
   if (url.pathname === "/loop") {
@@ -113,7 +129,7 @@ it("types, filters, and checks responses across origins as Chromium does", async
   const host: Host = {
     apply: () => {},
     baseURL: `${a}/page`,
-    request: (id, method, url, headers, body) => {
+    request: (id, method, url, headers, body, hasCredentials) => {
       const controller = new AbortController();
       requests.set(id, controller);
       void transfer(
@@ -122,6 +138,7 @@ it("types, filters, and checks responses across origins as Chromium does", async
         url,
         { method, headers, body },
         controller.signal,
+        hasCredentials ? web.cookies : null,
       );
     },
     cancelRequest: (id) => {

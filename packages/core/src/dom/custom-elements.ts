@@ -5,6 +5,7 @@ import {
   createBareElement,
   formOwner,
   html,
+  interfaces,
   isConnectedNode,
   isCustomName,
   isDisabledControl,
@@ -18,7 +19,7 @@ import {
   SNElement,
 } from "#renderer";
 import { DOMException } from "#web/events";
-import { bindConstruct, constructElement } from "./html-element.ts";
+import { bindConstruct } from "./html-element.ts";
 
 type Callback = (...args: Array<unknown>) => unknown;
 
@@ -270,14 +271,25 @@ function constructNew(definition: Definition, prototype: object): SNElement {
   return element;
 }
 
-export type ElementInterface = { new (): SNElement; prototype: SNElement };
+function listedMember(name: string): () => unknown {
+  return Reflect.get(
+    interfaces.named("HTMLInputElement").prototype,
+    name,
+  ) as () => unknown;
+}
 
-function construct(target: unknown): SNElement {
+function listedValue(name: string, element: SNElement): unknown {
+  return Reflect.get(
+    interfaces.named("HTMLInputElement").prototype,
+    name,
+    element,
+  ) as unknown;
+}
+
+function construct(target: unknown, name: string): SNElement {
   const definition = byConstructor.get(target as object);
   if (definition == null || typeof target !== "function")
-    throw new TypeError(
-      "Failed to construct 'HTMLElement': Illegal constructor",
-    );
+    throw new TypeError(`Failed to construct '${name}': Illegal constructor`);
   const prototype: unknown = Reflect.get(target, "prototype");
   const shape =
     typeof prototype === "object" && prototype != null
@@ -295,40 +307,6 @@ function construct(target: unknown): SNElement {
 }
 
 bindConstruct(construct);
-
-export function elementInterface(
-  isMatch: (element: SNElement) => boolean,
-  existing?: unknown,
-): ElementInterface {
-  const type = (existing ??
-    function (): object {
-      return constructElement(new.target, "HTMLElement");
-    }) as ElementInterface;
-  const prototype: unknown = Reflect.get(type, "prototype");
-  if (existing != null && typeof prototype === "object" && prototype != null)
-    Object.setPrototypeOf(prototype, SNElement.prototype);
-  else
-    type.prototype = Object.create(SNElement.prototype, {
-      constructor: { value: type, writable: true, configurable: true },
-    }) as SNElement;
-  Object.defineProperty(type, Symbol.hasInstance, {
-    configurable: true,
-    value(this: unknown, value: unknown): boolean {
-      if (this !== type)
-        return (
-          typeof this === "function" &&
-          typeof value === "object" &&
-          value != null &&
-          Object.prototype.isPrototypeOf.call(
-            Reflect.get(this, "prototype"),
-            value,
-          )
-        );
-      return value instanceof SNElement && isMatch(value);
-    },
-  });
-  return type;
-}
 
 function names(value: unknown): Set<string> {
   if (value == null) return new Set();
@@ -658,32 +636,19 @@ export class ElementInternals {
   }
 
   get labels(): unknown {
-    return Reflect.get(
-      SNElement.prototype,
-      "labels",
-      this.associated("labels"),
-    );
+    return listedValue("labels", this.associated("labels"));
   }
 
   get willValidate(): unknown {
-    return Reflect.get(
-      SNElement.prototype,
-      "willValidate",
-      this.associated("willValidate"),
-    );
+    return listedValue("willValidate", this.associated("willValidate"));
   }
 
   get validity(): unknown {
-    return Reflect.get(
-      SNElement.prototype,
-      "validity",
-      this.associated("validity"),
-    );
+    return listedValue("validity", this.associated("validity"));
   }
 
   get validationMessage(): unknown {
-    return Reflect.get(
-      SNElement.prototype,
+    return listedValue(
       "validationMessage",
       this.associated("validationMessage"),
     );
@@ -719,11 +684,19 @@ export class ElementInternals {
   }
 
   checkValidity(): boolean {
-    return this.associated("checkValidity").checkValidity();
+    return Reflect.apply(
+      listedMember("checkValidity"),
+      this.associated("checkValidity"),
+      [],
+    ) as boolean;
   }
 
   reportValidity(): boolean {
-    return this.associated("reportValidity").reportValidity();
+    return Reflect.apply(
+      listedMember("reportValidity"),
+      this.associated("reportValidity"),
+      [],
+    ) as boolean;
   }
 
   ariaChanged(name: string, value: unknown): void {
@@ -760,34 +733,36 @@ function attachError(message: string): DOMException {
   );
 }
 
-Object.defineProperty(SNElement.prototype, "attachInternals", {
-  configurable: true,
-  writable: true,
-  value(this: SNElement): ElementInternals {
-    if (this.customName != null)
-      throw attachError(
-        "Unable to attach ElementInternals to a customized built-in element.",
-      );
-    const definition = definitions.get(this);
-    if (definition == null)
-      throw attachError(
-        "Unable to attach ElementInternals to non-custom elements.",
-      );
-    if (definition.disabled.has("internals"))
-      throw attachError(
-        "ElementInternals is disabled by disabledFeature static field.",
-      );
-    if (attached.has(this))
-      throw attachError(
-        "ElementInternals for the specified element was already attached.",
-      );
-    const state = states.get(this);
-    if (state !== "precustomized" && state !== "custom")
-      throw attachError(
-        "The attachInternals() function cannot be called prior to the execution of the custom element constructor.",
-      );
-    attached.add(this);
-    return new ElementInternals(this);
+interfaces.define({
+  attachInternals: {
+    configurable: true,
+    writable: true,
+    value(this: SNElement): ElementInternals {
+      if (this.customName != null)
+        throw attachError(
+          "Unable to attach ElementInternals to a customized built-in element.",
+        );
+      const definition = definitions.get(this);
+      if (definition == null)
+        throw attachError(
+          "Unable to attach ElementInternals to non-custom elements.",
+        );
+      if (definition.disabled.has("internals"))
+        throw attachError(
+          "ElementInternals is disabled by disabledFeature static field.",
+        );
+      if (attached.has(this))
+        throw attachError(
+          "ElementInternals for the specified element was already attached.",
+        );
+      const state = states.get(this);
+      if (state !== "precustomized" && state !== "custom")
+        throw attachError(
+          "The attachInternals() function cannot be called prior to the execution of the custom element constructor.",
+        );
+      attached.add(this);
+      return new ElementInternals(this);
+    },
   },
 });
 

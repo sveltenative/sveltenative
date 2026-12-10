@@ -280,7 +280,7 @@ impl Writer<'_> {
         let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
             return;
         };
-        if SKIPPED.contains(&element.tag.as_str()) {
+        if !element.svg || SKIPPED.contains(&element.tag.as_str()) {
             return;
         }
         let is_image = element.tag == "image";

@@ -338,7 +338,13 @@ internal class WebBridge(
     }
     val pipe = Pipe(PIPE_BYTES)
     uploads[id] = Upload(pipe.sink.buffer())
-    network.start(id, detail.optString("method", "POST"), detail.optString("url"), headers.toTypedArray()) { type ->
+    network.start(
+      id,
+      detail.optString("method", "POST"),
+      detail.optString("url"),
+      headers.toTypedArray(),
+      detail.optBoolean("credentials", true),
+    ) { type ->
       object : RequestBody() {
         override fun contentType(): MediaType? = type
 

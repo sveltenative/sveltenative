@@ -13,7 +13,7 @@ use selectors::matching::{ElementSelectorFlags, matches_selector_list};
 use selectors::parser::{ParseRelative, SelectorList, SelectorParseErrorKind};
 use selectors::{OpaqueElement, SelectorImpl};
 
-use crate::tree::{Element as Data, HTML, NodeId, State, Tree};
+use crate::tree::{Element as Data, HTML, Namespace, NodeId, State, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Hash, PartialOrd, Ord)]
 pub struct Name(pub String);
@@ -282,9 +282,6 @@ impl SelectorImpl for Impl {
     type NonTSPseudoClass = PseudoClass;
     type PseudoElement = PseudoElement;
 }
-
-pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
-pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 #[derive(Debug, Clone, Default)]
 pub struct SelectorParser {
@@ -634,20 +631,17 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
-        !self.data().svg
+        self.data().namespace == Namespace::Html
     }
 
     fn has_local_name(&self, local_name: &str) -> bool {
         let tag = &self.data().tag;
-        tag == local_name || self.data().svg && tag.eq_ignore_ascii_case(local_name)
+        tag == local_name
+            || self.data().namespace != Namespace::Html && tag.eq_ignore_ascii_case(local_name)
     }
 
     fn has_namespace(&self, ns: &str) -> bool {
-        ns == if self.data().svg {
-            SVG_NAMESPACE
-        } else {
-            HTML_NAMESPACE
-        }
+        ns == self.tree.namespace_uri(self.data().namespace)
     }
 
     fn is_same_type(&self, other: &Self) -> bool {

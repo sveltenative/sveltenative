@@ -3596,7 +3596,12 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
-    if nested {
+    let in_foreign_object = tree
+        .node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.tag == "foreignObject");
+    if element.tag != "svg" || nested && !in_foreign_object {
         css.push_str("transform-origin: 0 0;");
     }
     let mut hints = css::parse_style_attribute(&css);

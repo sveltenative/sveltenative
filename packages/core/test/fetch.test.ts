@@ -3,7 +3,7 @@ import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import { AbortController } from "#web/events";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
-import { Blob, File, FormData } from "#web/form-data";
+import { Blob, File, FORM_ENTRIES, FormData } from "#web/form-data";
 import { TextDecoderStream } from "#web/streams";
 
 type Sent = {
@@ -643,7 +643,7 @@ it("follows the platform's FormData semantics", async () => {
   ];
   const submitter = {};
   const fromForm = new FormData(
-    { collectFormEntries: (by: unknown) => (by === submitter ? entries : []) },
+    { [FORM_ENTRIES]: (by: unknown) => (by === submitter ? entries : []) },
     submitter,
   );
   expect([...fromForm.keys()]).toEqual(["q", "f"]);
