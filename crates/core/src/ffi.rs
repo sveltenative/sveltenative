@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::style::{
-    BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
+    BorderStyle, ComputedStyle, Display, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
 };
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
@@ -173,6 +173,17 @@ pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
 pub const SN_EFFECT_BACKDROP: u8 = 8;
+pub const SN_EFFECT_TABLE: u8 = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnEdge {
+    pub kind: u8,
+    pub rect: [f32; 4],
+    pub width: f32,
+    pub intervals: [f32; 2],
+    pub color: SnColor,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -233,6 +244,11 @@ pub struct SnPaint {
     pub filter_count: usize,
     pub backdrop: *const SnFilter,
     pub backdrop_count: usize,
+    pub area: [f32; 4],
+    pub edges: *const SnEdge,
+    pub edge_count: usize,
+    pub holes: *const [f32; 4],
+    pub hole_count: usize,
 }
 
 #[repr(C)]
@@ -544,6 +560,7 @@ pub struct SnCore {
     layers: Vec<SnLayer>,
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
+    edges: Vec<SnEdge>,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
 }
@@ -586,10 +603,20 @@ fn node_of(
     } else {
         None
     };
+    let track = matches!(
+        style.display,
+        Display::TableRow
+            | Display::TableRowGroup
+            | Display::TableHeaderGroup
+            | Display::TableFooterGroup
+            | Display::TableColumn
+            | Display::TableColumnGroup
+    );
     let border = |side: usize| {
         if let Some((widths, _)) = used {
             widths[side]
         } else if is_text
+            || track
             || is_cut(side)
             || matches!(
                 style.border_style[side],
@@ -643,10 +670,17 @@ fn node_of(
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));
-    let (effects, effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    let (mut effects, mut effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    if is_box && let Some(table) = core.table_paint(node.node) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        effects_key.hash(&mut hasher);
+        format!("{table:?}").hash(&mut hasher);
+        effects |= SN_EFFECT_TABLE;
+        effects_key = hasher.finish();
+    }
     let border_colors: [(Rgba, Rgba); 4] = std::array::from_fn(|side| {
         let base = match used {
-            Some((_, colors)) => colors[side],
+            Some(_) => Rgba::TRANSPARENT,
             None => style.border_color[side].resolve(style.color),
         };
         let toward = |inset: bool| {
@@ -898,6 +932,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         layers: Vec::new(),
         stops: Vec::new(),
         filters: Vec::new(),
+        edges: Vec::new(),
         font_data: Vec::new(),
         bytes: Vec::new(),
     }))
@@ -1568,12 +1603,14 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         layers,
         stops,
         filters,
+        edges,
         ..
     } = unsafe { &mut *core };
     shadows.clear();
     layers.clear();
     stops.clear();
     filters.clear();
+    edges.clear();
     let empty = SnPaint {
         shadows: shadows.as_ptr(),
         shadow_count: 0,
@@ -1583,9 +1620,33 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         filter_count: 0,
         backdrop: filters.as_ptr(),
         backdrop_count: 0,
+        area: [0.0; 4],
+        edges: edges.as_ptr(),
+        edge_count: 0,
+        holes: std::ptr::null(),
+        hole_count: 0,
     };
-    let Some(frame) = core.frame(id) else {
+    let Some(mut frame) = core.frame(id) else {
         return empty;
+    };
+    let mut area = [0.0, 0.0, frame.width, frame.height];
+    let (holes, hole_count) = match core.table_paint(id) {
+        Some(table) => {
+            if let Some(grid) = table.area {
+                area = grid;
+                frame.width = grid[2];
+                frame.height = grid[3];
+            }
+            edges.extend(table.edges.iter().map(|edge| SnEdge {
+                kind: edge.kind,
+                rect: edge.rect,
+                width: edge.width,
+                intervals: edge.intervals,
+                color: edge.color.into(),
+            }));
+            (table.holes.as_ptr(), table.holes.len())
+        }
+        None => (std::ptr::null(), 0),
     };
     let Some(node) = core.render_node(id) else {
         return empty;
@@ -1742,6 +1803,11 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         filter_count,
         backdrop: filters[filter_count..].as_ptr(),
         backdrop_count: filters.len() - filter_count,
+        area,
+        edges: edges.as_ptr(),
+        edge_count: edges.len(),
+        holes,
+        hole_count,
     }
 }
 

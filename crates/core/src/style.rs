@@ -367,6 +367,7 @@ pub struct ComputedStyle {
     pub border_spacing: [f32; 2],
     pub table_fixed: bool,
     pub caption_bottom: bool,
+    pub empty_cells_hide: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
@@ -503,6 +504,7 @@ impl ComputedStyle {
             border_spacing: [0.0; 2],
             table_fixed: false,
             caption_bottom: false,
+            empty_cells_hide: false,
             visible: true,
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
@@ -572,6 +574,7 @@ impl ComputedStyle {
             border_spacing: parent.border_spacing,
             table_fixed: false,
             caption_bottom: parent.caption_bottom,
+            empty_cells_hide: parent.empty_cells_hide,
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
@@ -649,6 +652,7 @@ const INHERITED: &[&str] = &[
     "border-collapse",
     "border-spacing",
     "caption-side",
+    "empty-cells",
     "visibility",
     "pointer-events",
     "white-space",
@@ -1535,6 +1539,7 @@ impl ComputedStyle {
             "border-spacing" => self.border_spacing = from.border_spacing,
             "table-layout" => self.table_fixed = from.table_fixed,
             "caption-side" => self.caption_bottom = from.caption_bottom,
+            "empty-cells" => self.empty_cells_hide = from.empty_cells_hide,
             "visibility" => {
                 self.visible = from.visible;
                 self.collapse = from.collapse;
@@ -2053,6 +2058,13 @@ impl ComputedStyle {
                 }
                 _ => false,
             },
+            "empty-cells" => match value {
+                "show" | "hide" => {
+                    self.empty_cells_hide = value == "hide";
+                    true
+                }
+                _ => false,
+            },
             "border-spacing" => {
                 let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
                     .into_iter()
@@ -2452,6 +2464,12 @@ impl ComputedStyle {
             }
             "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
             "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
+            "empty-cells" => if self.empty_cells_hide {
+                "hide"
+            } else {
+                "show"
+            }
+            .to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),

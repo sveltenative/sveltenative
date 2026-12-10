@@ -293,6 +293,18 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   }
   encodeFilters(out, paint.filters, paint.filter_count);
   encodeFilters(out, paint.backdrop, paint.backdrop_count);
+  out.insert(out.end(), paint.area, paint.area + 4);
+  out.push_back(static_cast<float>(paint.edge_count));
+  for (size_t i = 0; i < paint.edge_count; ++i) {
+    const SnEdge& edge = paint.edges[i];
+    out.push_back(edge.kind);
+    out.insert(out.end(), edge.rect, edge.rect + 4);
+    out.push_back(edge.width);
+    out.insert(out.end(), edge.intervals, edge.intervals + 2);
+    encodeColor(out, edge.color);
+  }
+  out.push_back(static_cast<float>(paint.hole_count));
+  for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
   return out;
 }
 

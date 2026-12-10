@@ -123,6 +123,7 @@ export const PROPERTIES = [
   "border-spacing",
   "table-layout",
   "caption-side",
+  "empty-cells",
   "width",
   "height",
   "min-width",

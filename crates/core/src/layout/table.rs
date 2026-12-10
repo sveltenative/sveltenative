@@ -2,11 +2,11 @@ use std::ops::Range;
 
 use taffy::style::AvailableSpace;
 use taffy::{
-    Baselines, LayoutInput, LayoutOutput, Line, Point, Rect, RequestedAxis, RunMode, Size,
-    SizingMode,
+    Baselines, LayoutContainingBlock, LayoutInput, LayoutOutput, Line, Point, Rect, RequestedAxis,
+    RunMode, Size, SizingMode,
 };
 
-use super::{Layout, Part};
+use super::{EdgePaint, Layout, Part, TablePaint};
 use taffy::style::BoxSizing;
 
 use crate::style::{BorderStyle, ComputedStyle, Display, VerticalAlign};
@@ -87,6 +87,7 @@ struct Column {
     constrained: bool,
     fixed_table: bool,
     mergeable: bool,
+    collapsed: bool,
 }
 
 impl Column {
@@ -433,22 +434,36 @@ fn distribute_fixed(target: f32, columns: &[Column]) -> Vec<f32> {
 struct Location {
     offset: f32,
     size: f32,
+    collapsed: bool,
 }
 
-fn locations(columns: &[Column], sizes: &[f32], spacing: f32) -> Vec<Location> {
+fn column_locations(
+    columns: &[Column],
+    sizes: &[f32],
+    spacing: f32,
+    shrink_collapsed: bool,
+) -> Vec<Location> {
     let mut offset = spacing;
     let mut first = true;
     let mut out = Vec::with_capacity(columns.len());
     for (column, &size) in columns.iter().zip(sizes) {
-        if column.mergeable && size == 0.0 {
-            out.push(Location { offset, size: 0.0 });
+        if column.mergeable && size == 0.0 || shrink_collapsed && column.collapsed {
+            out.push(Location {
+                offset,
+                size: 0.0,
+                collapsed: true,
+            });
             continue;
         }
         if !first {
             offset += spacing;
         }
         first = false;
-        out.push(Location { offset, size });
+        out.push(Location {
+            offset,
+            size,
+            collapsed: false,
+        });
         offset += size;
     }
     out
@@ -470,6 +485,7 @@ struct Row {
     percent: Option<f32>,
     constrained: bool,
     spans: bool,
+    collapsed: bool,
 }
 
 struct Section {
@@ -498,6 +514,7 @@ struct Edge {
     color: Rgba,
     filled: bool,
     blocked: bool,
+    order: u32,
 }
 
 const EMPTY_EDGE: Edge = Edge {
@@ -506,6 +523,7 @@ const EMPTY_EDGE: Edge = Edge {
     color: Rgba::TRANSPARENT,
     filled: false,
     blocked: false,
+    order: 0,
 };
 
 fn rank(style: BorderStyle) -> u8 {
@@ -534,6 +552,7 @@ fn collapsed(style: BorderStyle) -> BorderStyle {
 struct Edges {
     edges: Vec<Edge>,
     per_row: usize,
+    order: u32,
 }
 
 impl Edges {
@@ -542,6 +561,7 @@ impl Edges {
         Self {
             edges: vec![EMPTY_EDGE; (rows + 1) * per_row],
             per_row,
+            order: 0,
         }
     }
 
@@ -551,6 +571,7 @@ impl Edges {
             return;
         }
         let width = style.border_width[side];
+        let order = self.order;
         let edge = &mut self.edges[index];
         let wins = if edge.blocked {
             false
@@ -571,11 +592,13 @@ impl Edges {
                 color: style.border_color[side].resolve(style.color),
                 filled: true,
                 blocked: false,
+                order,
             };
         }
     }
 
     fn rect(&mut self, area: [usize; 4], style: &ComputedStyle, rtl: bool, cell: bool) {
+        self.order += 1;
         let [row, column, rowspan, colspan] = area;
         let (start, end) = if rtl { (1, 3) } else { (3, 1) };
         for c in column..column + colspan {
@@ -631,6 +654,241 @@ impl Edges {
             [top.1, right.1, bottom.1, left.1],
         )
     }
+}
+
+#[derive(Clone, Copy)]
+struct Joint {
+    inline: f32,
+    block: f32,
+    inline_compare: i8,
+    block_compare: i8,
+    winner: i8,
+}
+
+fn compare_for_paint(lhs: Option<&Edge>, rhs: Option<&Edge>) -> i8 {
+    match (lhs, rhs) {
+        (None, None) => 0,
+        (None, Some(_)) => -1,
+        (Some(_), None) => 1,
+        (Some(lhs), Some(rhs)) => {
+            if lhs.width != rhs.width {
+                if lhs.width > rhs.width { 1 } else { -1 }
+            } else if lhs.style == rhs.style {
+                match lhs.order.cmp(&rhs.order) {
+                    std::cmp::Ordering::Less => 1,
+                    std::cmp::Ordering::Greater => -1,
+                    std::cmp::Ordering::Equal => 0,
+                }
+            } else if rank(lhs.style) > rank(rhs.style) {
+                1
+            } else {
+                -1
+            }
+        }
+    }
+}
+
+fn half(width: f32) -> f32 {
+    unraw(raw(width) / 2)
+}
+
+impl Edges {
+    fn painted(&self, index: i64) -> Option<&Edge> {
+        let edge = self.edges.get(usize::try_from(index).ok()?)?;
+        (edge.filled
+            && edge.width > 0.0
+            && !matches!(edge.style, BorderStyle::None | BorderStyle::Hidden))
+        .then_some(edge)
+    }
+
+    fn joint(&self, before: i64, after: i64, over: i64, under: i64) -> Joint {
+        let (before, after) = (self.painted(before), self.painted(after));
+        let (over, under) = (self.painted(over), self.painted(under));
+        let inline_compare = compare_for_paint(before, after);
+        let inline_winner = if inline_compare == 1 { before } else { after };
+        let block_compare = compare_for_paint(over, under);
+        let block_winner = if block_compare == 1 { over } else { under };
+        Joint {
+            inline: block_winner.map_or(0.0, |edge| edge.width),
+            block: inline_winner.map_or(0.0, |edge| edge.width),
+            inline_compare,
+            block_compare,
+            winner: compare_for_paint(inline_winner, block_winner),
+        }
+    }
+
+    fn paints(&self, xs: &[f32], ys: &[f32], table_width: f32, rtl: bool) -> Vec<EdgePaint> {
+        let per = self.per_row as i64;
+        let columns = xs.len().saturating_sub(1);
+        let rows = ys.len().saturating_sub(1);
+        let mut out = Vec::new();
+        for index in 0..self.edges.len() {
+            let at = index as i64;
+            let Some(edge) = self.painted(at) else {
+                continue;
+            };
+            let row = index / self.per_row;
+            let column = index % self.per_row / 2;
+            let inline = index % self.per_row % 2 == 1;
+            let [mut x, mut y, mut w, mut h];
+            if inline {
+                if column >= columns || row > rows {
+                    continue;
+                }
+                let start = self.joint(at - 2, at, at - (per + 1), at - 1);
+                let end = self.joint(at, at + 2, at - (per - 1), at + 1);
+                x = xs[column];
+                w = xs[column + 1] - xs[column];
+                y = ys[row] - half(edge.width);
+                h = edge.width;
+                if start.winner != -1 && start.inline_compare != 1 {
+                    x -= half(start.inline);
+                    w += half(start.inline);
+                } else {
+                    x += half(start.inline);
+                    w -= half(start.inline);
+                }
+                if end.winner != -1 && end.inline_compare != -1 {
+                    w += half(end.inline);
+                } else {
+                    w -= half(end.inline);
+                }
+            } else {
+                if row >= rows || column > columns {
+                    continue;
+                }
+                let start = self.joint(at - 1, at + 1, at - per, at);
+                let end = self.joint(at + per - 1, at + per + 1, at, at + per);
+                x = xs[column] - half(edge.width);
+                w = edge.width;
+                y = ys[row];
+                h = ys[row + 1] - ys[row];
+                if start.winner != 1 && start.block_compare != 1 {
+                    y -= half(start.block);
+                    h += half(start.block);
+                } else {
+                    y += half(start.block);
+                    h -= half(start.block);
+                }
+                if end.winner != 1 && end.block_compare != -1 {
+                    h += half(end.block);
+                } else {
+                    h -= half(end.block);
+                }
+            }
+            if rtl {
+                x = table_width - x - w;
+            }
+            let (x0, x1, y0, y1) = (x.round(), (x + w).round(), y.round(), (y + h).round());
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            side_paints(&mut out, [x0, y0, x1, y1], inline, edge);
+        }
+        out
+    }
+}
+
+fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: bool, edge: &Edge) {
+    let fill = |out: &mut Vec<EdgePaint>, a0: f32, a1: f32, color: Rgba| {
+        if a1 > a0 {
+            out.push(EdgePaint {
+                kind: 0,
+                rect: if inline {
+                    [x0, a0, x1 - x0, a1 - a0]
+                } else {
+                    [a0, y0, a1 - a0, y1 - y0]
+                },
+                width: 0.0,
+                intervals: [0.0; 2],
+                color,
+            });
+        }
+    };
+    let (a0, a1) = if inline { (y0, y1) } else { (x0, x1) };
+    let thickness = a1 - a0;
+    let color = edge.color;
+    match collapsed(edge.style) {
+        BorderStyle::Double if thickness >= 3.0 => {
+            let third = ((thickness + 1.0) / 3.0).floor();
+            fill(out, a0, a0 + third, color);
+            fill(out, a1 - third, a1, color);
+        }
+        style @ (BorderStyle::Groove | BorderStyle::Ridge) => {
+            let [dark, light] = crate::paint::bevel(color);
+            let (first, second) = if style == BorderStyle::Groove {
+                (dark, light)
+            } else {
+                (light, dark)
+            };
+            let middle = ((a0 + a1 + 1.0) / 2.0).floor();
+            fill(out, a0, middle, first);
+            fill(out, middle, a1, second);
+        }
+        style @ (BorderStyle::Dotted | BorderStyle::Dashed) => {
+            let (b0, b1) = if inline { (x0, x1) } else { (y0, y1) };
+            let dotted = style == BorderStyle::Dotted;
+            match crate::paint::border_dash(dotted, thickness, b1 - b0, false) {
+                Some(dash) => {
+                    let middle = a0 + thickness / 2.0;
+                    let inset = if dash.round { thickness / 2.0 } else { 0.0 };
+                    out.push(EdgePaint {
+                        kind: if dash.round { 2 } else { 1 },
+                        rect: if inline {
+                            [b0 + inset, middle, b1 - inset, middle]
+                        } else {
+                            [middle, b0 + inset, middle, b1 - inset]
+                        },
+                        width: thickness,
+                        intervals: dash.intervals,
+                        color,
+                    });
+                }
+                None => fill(out, a0, a1, color),
+            }
+        }
+        _ => fill(out, a0, a1, color),
+    }
+}
+
+fn bounds(paint: &EdgePaint) -> [f32; 4] {
+    if paint.kind == 0 {
+        return paint.rect;
+    }
+    let [x0, y0, x1, y1] = paint.rect;
+    let reach = paint.width / 2.0;
+    [
+        x0.min(x1) - reach,
+        y0.min(y1) - reach,
+        (x1 - x0).abs() + 2.0 * reach,
+        (y1 - y0).abs() + 2.0 * reach,
+    ]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn moved(paint: &EdgePaint, dx: f32, dy: f32) -> EdgePaint {
+    let [a, b, c, d] = paint.rect;
+    EdgePaint {
+        rect: if paint.kind == 0 {
+            [a - dx, b - dy, c, d]
+        } else {
+            [a - dx, b - dy, c - dx, d - dy]
+        },
+        ..*paint
+    }
+}
+
+struct TableLines<'a> {
+    edges: Option<&'a Edges>,
+    locations: &'a [Location],
+    rows: &'a [f32],
+    start: f32,
+    width: f32,
+    rtl: bool,
+    area: Option<[f32; 4]>,
 }
 
 fn span_attribute(value: Option<&str>, min: i64, max: i64, fallback: usize) -> usize {
@@ -759,6 +1017,7 @@ impl<'a> Layout<'a> {
         for (section, body) in order {
             let first_row = grid.rows.len();
             let row_boxes = self.state.boxes[section].children.clone();
+            let section_collapsed = self.part_style(section).is_some_and(|style| style.collapse);
             let count = row_boxes.len();
             let mut spanning: Vec<(usize, usize, usize)> = Vec::new();
             for (index, &row) in row_boxes.iter().enumerate() {
@@ -797,6 +1056,8 @@ impl<'a> Layout<'a> {
                     percent: None,
                     constrained: false,
                     spans: false,
+                    collapsed: section_collapsed
+                        || self.part_style(row).is_some_and(|style| style.collapse),
                 });
             }
             grid.sections.push(Section {
@@ -841,6 +1102,7 @@ impl<'a> Layout<'a> {
                 mergeable: !fixed_layout
                     && inline.unwrap_or(0.0) == 0.0
                     && pct.unwrap_or(0.0) == 0.0,
+                collapsed: style.is_some_and(|style| style.collapse),
             }
         };
         let span_of = |b: usize| {
@@ -1031,7 +1293,12 @@ impl<'a> Layout<'a> {
         for &(_, start, span) in &colspans {
             if start < columns.len() {
                 let end = (start + span).min(columns.len());
-                columns[start..end][0].mergeable = false;
+                let range = &mut columns[start..end];
+                let at = range
+                    .iter()
+                    .position(|column| !column.collapsed)
+                    .unwrap_or(0);
+                range[at].mergeable = false;
             }
         }
         for (column, cell) in columns.iter_mut().zip(&cells) {
@@ -1090,17 +1357,49 @@ impl<'a> Layout<'a> {
             None,
         );
         let height = lu(output.size.height);
-        let node = &self.state.boxes[cell];
-        let filled = !node.children.is_empty()
-            || node
-                .inline
-                .as_ref()
-                .is_some_and(|inline| !inline.fragments.is_empty());
+        let filled = self.has_flow_content(cell);
         let baseline = filled.then(|| {
             let bp = self.border_padding(cell, basis);
             self.first_baseline(cell).unwrap_or(height - bp[2])
         });
         Measured { height, baseline }
+    }
+
+    fn has_flow_content(&self, b: usize) -> bool {
+        let node = &self.state.boxes[b];
+        node.children.iter().any(|&child| {
+            !matches!(
+                self.state.boxes[child].style.position,
+                taffy::style::Position::Absolute | taffy::style::Position::Fixed
+            )
+        }) || node
+            .inline
+            .as_ref()
+            .is_some_and(|inline| !inline.fragments.is_empty())
+    }
+
+    fn content_extent(&self, b: usize) -> Option<f32> {
+        let node = &self.state.boxes[b];
+        if node.content != super::Content::Flow {
+            return None;
+        }
+        let bottom = node
+            .children
+            .iter()
+            .map(|&child| &self.state.boxes[child])
+            .filter(|child| {
+                !matches!(
+                    child.style.position,
+                    taffy::style::Position::Absolute | taffy::style::Position::Fixed
+                )
+            })
+            .map(|child| {
+                child.layout.location.y + child.layout.size.height + child.layout.margin.bottom
+            })
+            .fold(None, |most: Option<f32>, value| {
+                Some(most.map_or(value, |most| most.max(value)))
+            })?;
+        Some(bottom)
     }
 
     fn distribute_rows(
@@ -1337,7 +1636,7 @@ impl<'a> Layout<'a> {
         count: usize,
         table: Option<NodeId>,
         rtl: bool,
-    ) -> [f32; 4] {
+    ) -> ([f32; 4], Edges) {
         let rows = grid.rows.len();
         let mut edges = Edges::new(rows, count);
         let clamp = |cell: &Cell| {
@@ -1392,7 +1691,7 @@ impl<'a> Layout<'a> {
         if let Some(table) = table {
             self.state.borders.insert(table, (widths, colors));
         }
-        widths
+        (widths, edges)
     }
 
     fn set_used_border(&mut self, b: usize, widths: [f32; 4], colors: [Rgba; 4]) {
@@ -1429,6 +1728,110 @@ impl<'a> Layout<'a> {
         if let Some(table) = table {
             self.state.borders.remove(&table);
         }
+    }
+
+    fn paint_table(&mut self, grid: &Grid, table: Option<NodeId>, lines: TableLines<'_>) {
+        for cell in &grid.cells {
+            if let Some(element) = self.state.boxes[cell.b].element {
+                self.state.tables.remove(&element);
+            }
+        }
+        let Some(table) = table else {
+            return;
+        };
+        self.state.tables.remove(&table);
+        let mut paint = TablePaint {
+            area: lines.area,
+            ..TablePaint::default()
+        };
+        if let Some(edges) = lines.edges
+            && let Some(last) = lines.locations.last()
+        {
+            let columns = edges.per_row / 2 - 1;
+            let xs: Vec<f32> = (0..=columns)
+                .map(|column| {
+                    lines.start
+                        + lines
+                            .locations
+                            .get(column)
+                            .map_or(last.offset + last.size, |location| location.offset)
+                })
+                .collect();
+            let ys = lines.rows;
+            let paints = edges.paints(&xs, ys, lines.width, lines.rtl);
+            for cell in &grid.cells {
+                let Some(element) = self.state.boxes[cell.b].element else {
+                    continue;
+                };
+                let end = (cell.column + cell.colspan).min(columns);
+                let bottom = (cell.row + cell.rowspan).min(ys.len().saturating_sub(1));
+                if cell.column >= end || cell.row >= bottom {
+                    continue;
+                }
+                let mut rect = [
+                    xs[cell.column],
+                    ys[cell.row],
+                    xs[end] - xs[cell.column],
+                    ys[bottom] - ys[cell.row],
+                ];
+                if lines.rtl {
+                    rect[0] = lines.width - rect[0] - rect[2];
+                }
+                paint.holes.push(rect);
+                let own: Vec<EdgePaint> = paints
+                    .iter()
+                    .filter(|edge| overlaps(bounds(edge), rect))
+                    .map(|edge| moved(edge, rect[0], rect[1]))
+                    .collect();
+                if !own.is_empty() {
+                    self.state.tables.insert(
+                        element,
+                        TablePaint {
+                            edges: own,
+                            ..TablePaint::default()
+                        },
+                    );
+                }
+            }
+            paint.edges = paints;
+        }
+        if paint.area.is_some() || !paint.edges.is_empty() {
+            self.state.tables.insert(table, paint);
+        }
+    }
+
+    fn part_offset(&self, b: usize, basis: f32) -> (f32, f32) {
+        self.state.boxes[b]
+            .element
+            .map_or((0.0, 0.0), |element| self.relative_offset(element, basis))
+    }
+
+    fn claim(
+        &mut self,
+        b: usize,
+        candidates: &mut taffy::OofCandidates,
+        size: Size<f32>,
+        direction: taffy::Direction,
+    ) {
+        let node = taffy::NodeId::from(b);
+        self.clear_hoisted_children(node);
+        let claims = taffy::CoreStyle::is_containing_block(&self.state.boxes[b].style);
+        if candidates.is_empty() || !claims.absolute && !claims.fixed {
+            return;
+        }
+        let result = taffy::compute_oof_layout_for_area(
+            self,
+            node,
+            candidates.as_slice(),
+            taffy::OofPositioningArea {
+                size,
+                offset: Point::ZERO,
+            },
+            direction,
+            claims,
+        );
+        self.add_hoisted_children(node, &result.hoisted);
+        *candidates = result.unclaimed;
     }
 
     fn move_content(&mut self, b: usize, shift: f32) {
@@ -1470,6 +1873,7 @@ impl<'a> Layout<'a> {
         let fixed_layout = style.is_some_and(|style| style.table_fixed && style.width.is_some());
         let parent_width = inputs.parent_size.width;
         let grid = self.grid(b);
+        let mut collapsed_edges = None;
         let (border, padding) = if collapse {
             let cells = grid
                 .cells
@@ -1481,10 +1885,9 @@ impl<'a> Layout<'a> {
             while elements.last().is_some_and(|column| column.mergeable) {
                 elements.pop();
             }
-            (
-                self.collapse(&grid, cells.max(elements.len()), element, rtl),
-                [0.0; 4],
-            )
+            let (widths, edges) = self.collapse(&grid, cells.max(elements.len()), element, rtl);
+            collapsed_edges = Some(edges);
+            (widths, [0.0; 4])
         } else {
             self.restore_borders(&grid, element);
             let border = style.map_or([0.0; 4], |style| {
@@ -1597,9 +2000,20 @@ impl<'a> Layout<'a> {
         } else {
             distribute_auto(assignable, &columns, true)
         };
-        let locations = locations(&columns, &sizes, spacing_x);
-        let width = match locations.last() {
-            Some(last) => last.offset + last.size + bp_inline + spacing_x,
+        let locations = column_locations(&columns, &sizes, spacing_x, false);
+        let shrinks = columns.iter().any(|column| column.collapsed);
+        let placed_locations = if shrinks {
+            column_locations(&columns, &sizes, spacing_x, true)
+        } else {
+            locations.clone()
+        };
+        let grid_width = |locations: &[Location]| {
+            locations
+                .last()
+                .map(|last| last.offset + last.size + bp_inline + spacing_x)
+        };
+        let width = match grid_width(&locations) {
+            Some(width) => width,
             None if stretched.is_some()
                 || style
                     .is_some_and(|style| style.width.is_some() || style.min_width.is_some()) =>
@@ -1611,13 +2025,23 @@ impl<'a> Layout<'a> {
             None => assignable + bp_inline,
         }
         .max(caption_min);
+        let sized = stretched.is_some() || style.is_some_and(|style| style.width.is_some());
+        let pre_collapse_width = width;
+        let width = match grid_width(&placed_locations) {
+            Some(collapsed) if shrinks && !sized => collapsed.max(caption_min),
+            _ => width,
+        };
         if inputs.run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
             return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
         }
-        let grid_inline = width - bp_inline;
-        let span_width = |cell: &Cell| {
+        let grid_inline = pre_collapse_width - bp_inline;
+        let span = |cell: &Cell| {
             let start = cell.column.min(count.saturating_sub(1));
             let end = (cell.column + cell.colspan - 1).min(count.saturating_sub(1));
+            (start, end)
+        };
+        let span_width = |locations: &[Location], cell: &Cell| {
+            let (start, end) = span(cell);
             match (locations.get(start), locations.get(end)) {
                 (Some(first), Some(last)) => last.offset + last.size - first.offset,
                 _ => 0.0,
@@ -1641,7 +2065,8 @@ impl<'a> Layout<'a> {
                 for cell_index in grid.rows[row_index].cells.clone() {
                     let cell = &grid.cells[cell_index];
                     let (cell_box, rowspan) = (cell.b, cell.rowspan);
-                    let measure = self.measure_cell(cell_box, span_width(cell), grid_inline);
+                    let measure =
+                        self.measure_cell(cell_box, span_width(&locations, cell), grid_inline);
                     let cell_style = self.part_style(cell_box);
                     let spec = cell_style.and_then(|style| style.height);
                     let bp = self.border_padding(cell_box, grid_inline);
@@ -1790,11 +2215,25 @@ impl<'a> Layout<'a> {
                 self.distribute_sections(&mut grid, spacing_y, distributable);
             }
         }
+        let row_count = grid.rows.len();
+        for row in &mut grid.rows {
+            if !row.collapsed {
+                continue;
+            }
+            if minimal != 0.0 {
+                minimal -= row.height;
+                if row_count > 1 {
+                    minimal -= spacing_y;
+                }
+            }
+            row.height = 0.0;
+        }
         for section in &mut grid.sections {
             let rows = &grid.rows[section.rows.clone()];
             if !rows.is_empty() {
+                let shown = rows.iter().filter(|row| !row.collapsed).count();
                 section.height = rows.iter().map(|row| row.height).sum::<f32>()
-                    + spacing_y * (rows.len() - 1) as f32;
+                    + spacing_y * shown.saturating_sub(1) as f32;
             }
         }
         let perform = inputs.run_mode == RunMode::PerformLayout;
@@ -1888,13 +2327,21 @@ impl<'a> Layout<'a> {
         place_captions(self, &mut y, true);
         let height = y;
         if perform {
+            let restricted = style.is_some_and(|style| style.height.is_some());
+            let direction = if rtl {
+                taffy::Direction::Rtl
+            } else {
+                taffy::Direction::Ltr
+            };
+            let mut row_lines = Vec::with_capacity(grid.rows.len() + 1);
             for (index, section) in grid.sections.iter().enumerate() {
                 let section_y = section_offsets[index];
                 let section_x = bp[3] + spacing_x;
+                let (section_dx, section_dy) = self.part_offset(section.b, width);
                 self.state.boxes[section.b].layout = layout_of(
                     Point {
-                        x: section_x,
-                        y: section_y,
+                        x: section_x + section_dx,
+                        y: section_y + section_dy,
                     },
                     Size {
                         width: section_width,
@@ -1904,68 +2351,105 @@ impl<'a> Layout<'a> {
                     [0.0; 4],
                 );
                 let mut row_y = 0.0;
-                let mut row_offsets = Vec::with_capacity(section.rows.len());
-                for (position, row_index) in section.rows.clone().enumerate() {
-                    if position > 0 {
+                let mut leading = true;
+                for row_index in section.rows.clone() {
+                    let row = &grid.rows[row_index];
+                    if !leading && !row.collapsed {
                         row_y += spacing_y;
                     }
-                    row_offsets.push(row_y);
-                    let row = &grid.rows[row_index];
-                    self.state.boxes[row.b].layout = layout_of(
-                        Point { x: 0.0, y: row_y },
+                    leading &= row.collapsed;
+                    row_lines.push(section_y + row_y);
+                    let (row_b, row_height) = (row.b, row.height);
+                    let (row_dx, row_dy) = self.part_offset(row_b, section_width);
+                    self.state.boxes[row_b].layout = layout_of(
+                        Point {
+                            x: row_dx,
+                            y: row_y + row_dy,
+                        },
                         Size {
                             width: section_width,
-                            height: row.height,
+                            height: row_height,
                         },
                         [0.0; 4],
                         [0.0; 4],
                     );
-                    row_y += row.height;
+                    row_y += row_height;
                 }
+                let mut section_candidates = taffy::OofCandidates::new();
                 for row_index in section.rows.clone() {
-                    let row_y = row_offsets[row_index - section.rows.start];
+                    let mut row_candidates = taffy::OofCandidates::new();
                     for cell_index in grid.rows[row_index].cells.clone() {
                         let cell = &grid.cells[cell_index];
-                        let cell_width = span_width(cell);
+                        let cell_width = span_width(&placed_locations, cell);
                         let mut cell_height = 0.0;
-                        for (offset, spanned) in (row_index..row_index + cell.rowspan).enumerate() {
-                            if offset > 0 {
-                                cell_height += spacing_y;
+                        if !grid.rows[row_index].collapsed {
+                            for (offset, spanned) in
+                                (row_index..row_index + cell.rowspan).enumerate()
+                            {
+                                if grid.rows[spanned].collapsed {
+                                    continue;
+                                }
+                                if offset > 0 {
+                                    cell_height += spacing_y;
+                                }
+                                cell_height += grid.rows[spanned].height;
                             }
-                            cell_height += grid.rows[spanned].height;
                         }
-                        let start = cell.column.min(count.saturating_sub(1));
-                        let mut x = locations.get(start).map_or(0.0, |location| location.offset)
+                        let (start, end) = span(cell);
+                        let mut x = placed_locations
+                            .get(start)
+                            .map_or(0.0, |location| location.offset)
                             - spacing_x;
                         if rtl {
                             x = section_width - x - cell_width;
                         }
+                        let hidden = placed_locations.get(start..=end).is_some_and(|spanned| {
+                            spanned.iter().all(|location| location.collapsed)
+                        });
                         let cell_box = cell.b;
-                        self.state.boxes[cell_box].cache.clear();
-                        let mut output = self.compute(
-                            cell_box,
-                            input(
-                                RunMode::PerformLayout,
-                                Size {
-                                    width: Some(cell_width),
-                                    height: Some(cell_height),
-                                },
-                                Size {
-                                    width: Some(grid_inline),
-                                    height: None,
-                                },
-                                Size {
-                                    width: AvailableSpace::Definite(cell_width),
-                                    height: AvailableSpace::Definite(cell_height),
-                                },
-                            ),
-                            None,
-                        );
                         let measure = measured
                             .iter()
                             .find(|(index, _)| *index == cell_index)
                             .map(|(_, measure)| (measure.height, measure.baseline));
                         let (intrinsic, baseline) = measure.unwrap_or((cell_height, None));
+                        let cell_style = self.part_style(cell_box);
+                        let definite = cell_style
+                            .is_some_and(|style| fixed(style.height).is_some())
+                            || cell_height > intrinsic && restricted;
+                        self.state.boxes[cell_box].cache.clear();
+                        let mut output = self.compute(
+                            cell_box,
+                            LayoutInput {
+                                known_dimensions_are_definite: Size {
+                                    width: true,
+                                    height: definite,
+                                },
+                                ..input(
+                                    RunMode::PerformLayout,
+                                    Size {
+                                        width: Some(cell_width),
+                                        height: Some(cell_height),
+                                    },
+                                    Size {
+                                        width: Some(grid_inline),
+                                        height: None,
+                                    },
+                                    Size {
+                                        width: AvailableSpace::Definite(cell_width),
+                                        height: AvailableSpace::Definite(cell_height),
+                                    },
+                                )
+                            },
+                            None,
+                        );
+                        let (cell_border, cell_padding) = self.edges_of(cell_box, grid_inline);
+                        let intrinsic = if definite {
+                            self.content_extent(cell_box).map_or(intrinsic, |bottom| {
+                                lu(bottom + cell_border[2] + cell_padding[2])
+                            })
+                        } else {
+                            intrinsic
+                        };
                         let free = cell_height - intrinsic;
                         let shift = match align(self.part_style(cell_box)) {
                             Align::Start => 0.0,
@@ -1975,9 +2459,12 @@ impl<'a> Layout<'a> {
                                 .map_or(0.0, |baseline| grid.rows[row_index].baseline - baseline),
                         };
                         self.move_content(cell_box, shift);
-                        let (cell_border, cell_padding) = self.edges_of(cell_box, grid_inline);
+                        let (cell_dx, cell_dy) = self.part_offset(cell_box, section_width);
                         let mut placed = layout_of(
-                            Point { x, y: 0.0 },
+                            Point {
+                                x: x + cell_dx,
+                                y: cell_dy,
+                            },
                             Size {
                                 width: cell_width,
                                 height: cell_height,
@@ -1988,15 +2475,54 @@ impl<'a> Layout<'a> {
                         placed.scrollable_overflow_rect = output.scrollable_overflow_rect;
                         placed.order = cell_index as u32;
                         self.state.boxes[cell_box].layout = placed;
+                        self.state.boxes[cell_box].hidden = hidden
+                            || !collapse
+                                && cell_style.is_some_and(|style| style.empty_cells_hide)
+                                && !self.has_flow_content(cell_box);
                         let mut bubbled = output.oof_candidates.take();
                         bubbled.translate(Point {
-                            x: section_x + x,
-                            y: section_y + row_y + shift,
+                            x: x + cell_dx,
+                            y: cell_dy + shift,
                         });
-                        candidates.append(&mut bubbled);
+                        row_candidates.append(&mut bubbled);
                     }
+                    let row_b = grid.rows[row_index].b;
+                    let row_layout = self.state.boxes[row_b].layout;
+                    self.claim(row_b, &mut row_candidates, row_layout.size, direction);
+                    row_candidates.translate(row_layout.location);
+                    section_candidates.append(&mut row_candidates);
                 }
+                let section_layout = self.state.boxes[section.b].layout;
+                self.claim(
+                    section.b,
+                    &mut section_candidates,
+                    section_layout.size,
+                    direction,
+                );
+                section_candidates.translate(section_layout.location);
+                candidates.append(&mut section_candidates);
             }
+            if let Some(last) = grid.rows.last() {
+                row_lines.push(row_lines.last().copied().unwrap_or(0.0) + last.height);
+            }
+            self.paint_table(
+                &grid,
+                element,
+                TableLines {
+                    edges: collapsed_edges.as_ref(),
+                    locations: &placed_locations,
+                    rows: &row_lines,
+                    start: if rtl { bp[1] } else { bp[3] },
+                    width,
+                    rtl,
+                    area: (!grid.captions.is_empty()).then_some([
+                        0.0,
+                        grid_start,
+                        width,
+                        grid_height,
+                    ]),
+                },
+            );
             let top = section_offsets
                 .first()
                 .copied()
@@ -2011,7 +2537,8 @@ impl<'a> Layout<'a> {
                 let last = (start + span)
                     .saturating_sub(1)
                     .min(count.saturating_sub(1));
-                let (offset, size) = match (locations.get(start), locations.get(last)) {
+                let (offset, size) = match (placed_locations.get(start), placed_locations.get(last))
+                {
                     (Some(first), Some(last)) => {
                         (first.offset, last.offset + last.size - first.offset)
                     }

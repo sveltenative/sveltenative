@@ -26,6 +26,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Android needs no change because text draws into the view's display list in `onDraw` instead of a per-view bitmap. Views are already pooled by kind.
 - Prior art checked: UILabel and CATextLayer (both draw into a backing store per layer), Texture's asynchronous text rendering into images, `drawsAsynchronously` (which still allocates the backing store), and Android's RenderNode display lists.
 
+### 2026-12-10: table painting
+
+- The core computes collapsed borders the way Chromium's `TablePainter::PaintCollapsedBorders` does: every grid edge is drawn once, at its full winning width, centered on its grid line, and the joints come from Chromium's `ComputeEdgeJoints` and `CompareForPaint` (width, then style, then box order). Each edge becomes fill rects (solid, the two stripes of `double`, the two halves of `groove` and `ridge`, with `inset` and `outset` drawn as `ridge` and `groove`) or a dashed or dotted line with its dash intervals, all snapped to whole points. The collapsed table and its cells keep their used border widths but send transparent border colors.
+- `sn_core_paint` carries the edges, under the new `SN_EFFECT_TABLE` bit. A cell draws the edges that touch its rect, clipped to itself, after its own background, so borders paint over cell and row backgrounds and under the content, as in Chromium. The table draws all edges with its element cells' rects clipped out.
+- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders.
+- Prior art checked: Chromium's `table_painters.cc` (`PaintCollapsedBorders`, `ComputeEdgeJoints`), `BoxBorderPainter::DrawBoxSide`, `TableBorders` box order, and `TableGridRect` painting; WebKit's `RenderTableCell::paintCollapsedBorders`, which instead paints per cell side with half widths and different joints.
+
 ### 2026-12-10: driver actionability
 
 - `tap` and `type` scroll their target into view first, as Playwright's actionability checks do. If the center of the target is outside one of its scroll containers or the viewport, the driver calls `scrollIntoView({ block: "center", inline: "center" })` and hit-tests the center. If the target still can't be reached, or another element covers it, the action fails with an error that names the covering element. `Element.scrollIntoView` now scrolls every scroll container around the element with the web's `block` and `inline` alignment. The web device does the same through the browser's own `scrollIntoView` and `elementFromPoint`.
@@ -398,16 +405,14 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The core ignores images in `content` and `@counter-style` rules.
 - An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.
 - When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
-- Hosts paint a table's background and border over its captions too, while Chromium paints them only around the grid.
-- Hosts draw collapsed table borders as two half-width borders in the winning edge's color, so double, dotted, and dashed collapsed borders look different from Chromium.
-- Hosts paint borders on table rows and row groups in the separated border model, where Chromium paints none.
 - `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
 - An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
 - A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
 - A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
-- Tables ignore `visibility: collapse` on rows and columns, `empty-cells` and `position: relative` on cells and rows, and percentage heights inside cells.
-- An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
+- Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.
+- A cell that spans only collapsed columns hides its own background, border, and text, but its descendant elements still draw.
+- A `display: table-row` element that isn't a `<tr>` gets a generic role, while Chromium exposes it as `LayoutTableRow`, and its cells as `LayoutTableCell`, when its nearest exposed ancestor is a layout table.
 - `text-align: -webkit-center` on captions centers their text but not their block children.
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.

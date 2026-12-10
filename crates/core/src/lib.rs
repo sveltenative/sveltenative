@@ -2387,6 +2387,10 @@ impl Core {
         self.layout.used_border(id)
     }
 
+    pub fn table_paint(&self, id: NodeId) -> Option<&layout::TablePaint> {
+        self.layout.table_paint(id)
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
@@ -2513,8 +2517,30 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .reduce(Frame::union)
+    }
+
+    fn client(&self, id: NodeId, index: usize) -> Option<Frame> {
+        let frame = self.absolute(index, true)?;
+        let column = self
+            .styles
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|style| {
+                matches!(
+                    style.display,
+                    style::Display::TableColumn | style::Display::TableColumnGroup
+                )
+            });
+        Some(if column && frame.width == 0.0 {
+            Frame {
+                height: 0.0,
+                ..frame
+            }
+        } else {
+            frame
+        })
     }
 
     pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 2]> {
@@ -2761,7 +2787,7 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .collect()
     }
 

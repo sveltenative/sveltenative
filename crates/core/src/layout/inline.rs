@@ -2267,7 +2267,7 @@ impl Layout<'_> {
                     (None, AvailableSpace::Definite(width))
                         if perform && inputs.known_dimensions.width.is_some() =>
                     {
-                        width
+                        width.max(0.0)
                     }
                     (None, AvailableSpace::Definite(width)) => {
                         let (min, max) = self.intrinsic(&mut inline, inputs.parent_size.width);
