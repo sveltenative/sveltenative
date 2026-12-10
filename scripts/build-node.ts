@@ -3,22 +3,23 @@ import { copyFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+const DARWIN = "libsveltenative_node.dylib";
+const LINUX = "libsveltenative_node.so";
 const TARGETS: Record<
   string,
-  { triple: string; library: string; isZig?: boolean }
+  { triple: string; library: string; libc?: "gnu" }
 > = {
-  "darwin-arm64": {
-    triple: "aarch64-apple-darwin",
-    library: "libsveltenative_node.dylib",
-  },
-  "darwin-x64": {
-    triple: "x86_64-apple-darwin",
-    library: "libsveltenative_node.dylib",
-  },
+  "darwin-arm64": { triple: "aarch64-apple-darwin", library: DARWIN },
+  "darwin-x64": { triple: "x86_64-apple-darwin", library: DARWIN },
   "linux-x64-gnu": {
     triple: "x86_64-unknown-linux-gnu",
-    library: "libsveltenative_node.so",
-    isZig: true,
+    library: LINUX,
+    libc: "gnu",
+  },
+  "linux-arm64-gnu": {
+    triple: "aarch64-unknown-linux-gnu",
+    library: LINUX,
+    libc: "gnu",
   },
 };
 
@@ -65,12 +66,12 @@ for (const name of requested) {
   if (target == null) throw new Error(`no binding target named ${name}`);
   run("rustup", ["target", "add", target.triple]);
   run("cargo", [
-    target.isZig === true ? "zigbuild" : "build",
+    target.libc == null ? "build" : "zigbuild",
     "-p",
     "sveltenative-node",
     "--release",
     "--target",
-    target.isZig === true ? `${target.triple}.2.28` : target.triple,
+    target.libc === "gnu" ? `${target.triple}.2.28` : target.triple,
   ]);
   install(
     name,

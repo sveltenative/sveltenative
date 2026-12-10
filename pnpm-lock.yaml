@@ -386,6 +386,8 @@ importers:
 
   crates/node/npm/darwin-x64: {}
 
+  crates/node/npm/linux-arm64-gnu: {}
+
   crates/node/npm/linux-x64-gnu: {}
 
   hosts/android: {}
@@ -547,6 +549,9 @@ importers:
       '@sveltenative/core-darwin-x64':
         specifier: workspace:*
         version: link:../../crates/node/npm/darwin-x64
+      '@sveltenative/core-linux-arm64-gnu':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-gnu
       '@sveltenative/core-linux-x64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-gnu

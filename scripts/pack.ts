@@ -22,7 +22,12 @@ const root = path.resolve(import.meta.dirname, "..");
 const out = path.resolve(
   process.argv[2] ?? path.join(root, "dist", "packages"),
 );
-const BINDINGS = ["darwin-arm64", "darwin-x64", "linux-x64-gnu"];
+const BINDINGS = [
+  "darwin-arm64",
+  "darwin-x64",
+  "linux-arm64-gnu",
+  "linux-x64-gnu",
+];
 const SOURCES = ["core", "ui", "cli", "create"].map((name) =>
   path.join(root, "packages", name),
 );
