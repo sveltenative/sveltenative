@@ -159,6 +159,8 @@ pub struct Core {
     font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
+    pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    pins_stale: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
@@ -205,6 +207,8 @@ impl Core {
             font_due: None,
             dirty: true,
             timelines_moved: false,
+            pins: rustc_hash::FxHashMap::default(),
+            pins_stale: true,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
@@ -1406,15 +1410,165 @@ impl Core {
                     self.changes.reparented.extend_from_slice(&laid.reparented);
                 }
                 self.merge(laid, &specs);
+                self.pins_stale = true;
             }
             let containers = self.sync_containers();
             if !self.sync_timelines() && !containers {
                 break;
             }
         }
+        self.sync_pins();
         self.sync_drawings();
         self.tree.recycle();
         self.dirty = false;
+    }
+
+    fn sync_pins(&mut self) {
+        if std::mem::take(&mut self.pins_stale) {
+            let mut pins = rustc_hash::FxHashMap::default();
+            for node in &self.render[..self.main_len] {
+                if node.id == node.style_of
+                    && self.style(node.id).is_some_and(|style| {
+                        matches!(
+                            style.position,
+                            style::Position::Fixed | style::Position::Sticky
+                        )
+                    })
+                {
+                    pins.insert(
+                        node.id,
+                        self.pins.get(&node.id).copied().unwrap_or_default(),
+                    );
+                }
+            }
+            self.pins = pins;
+        }
+        let mut moved = false;
+        let ids: Vec<NodeId> = self.pins.keys().copied().collect();
+        for id in ids {
+            let pin = self
+                .render_index
+                .get(&id)
+                .map_or([0.0, 0.0], |&index| self.pin(index, false));
+            if self.pins.insert(id, pin) != Some(pin) {
+                self.changes.touched.push(id);
+                moved = true;
+            }
+        }
+        self.timelines_moved |= moved;
+    }
+
+    pub(crate) fn pin(&self, index: usize, painted: bool) -> [f32; 2] {
+        let Some(node) = self.render[..self.main_len].get(index) else {
+            return [0.0, 0.0];
+        };
+        if node.id != node.style_of {
+            return [0.0, 0.0];
+        }
+        match self.style(node.id).map(|style| style.position) {
+            Some(style::Position::Fixed) => self.fixed_pin(node, painted),
+            Some(style::Position::Sticky) => self.sticky_pin(node),
+            _ => [0.0, 0.0],
+        }
+    }
+
+    fn fixed_pin(&self, node: &RenderNode, painted: bool) -> [f32; 2] {
+        let mut total = [0.0, 0.0];
+        let mut anchored = !painted;
+        let mut current = node.parent;
+        while let Some(id) = current {
+            let Some(ancestor) = self.render_node(id) else {
+                break;
+            };
+            if self.style(id).is_some_and(|style| {
+                layout::holds_fixed(style)
+                    || container::used_contain(style, false)
+                        & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                        != 0
+            }) {
+                return [0.0, 0.0];
+            }
+            anchored |= self.layer(ancestor).stacking;
+            if anchored {
+                let (x, y) = self.scroll_offset(id);
+                total = [total[0] + x, total[1] + y];
+            }
+            current = ancestor.parent;
+        }
+        total
+    }
+
+    fn sticky_pin(&self, node: &RenderNode) -> [f32; 2] {
+        let Some(style) = self.style(node.id) else {
+            return [0.0, 0.0];
+        };
+        let scroller = self.scroll_container(node.id);
+        let (Some(origin), Some(scroller_node)) =
+            (self.layout_origin(node.id), self.render_node(scroller))
+        else {
+            return [0.0, 0.0];
+        };
+        let size = self.client_size(scroller_node);
+        let (sx, sy) = self.scroll_offset(scroller);
+        let port = if scroller == HTML {
+            [sx, sy]
+        } else {
+            let Some([x, y, _, _]) = self.padding_box(scroller) else {
+                return [0.0, 0.0];
+            };
+            [x + sx, y + sy]
+        };
+        let Some(parent) = self.tree.node(node.id).parent else {
+            return [0.0, 0.0];
+        };
+        let (Some(block), Some(parent_node)) = (self.padding_box(parent), self.render_node(parent))
+        else {
+            return [0.0, 0.0];
+        };
+        let extent = if parent == scroller {
+            [
+                block[2].max(parent_node.content[0]),
+                block[3].max(parent_node.content[1]),
+            ]
+        } else {
+            [block[2], block[3]]
+        };
+        let padding = parent_node.padding;
+        let mut out = [0.0, 0.0];
+        for axis in 0..2 {
+            let (start_side, end_side) = if axis == 1 { (0, 2) } else { (3, 1) };
+            let length = if axis == 1 {
+                node.frame.height
+            } else {
+                node.frame.width
+            };
+            let position = origin[axis];
+            let block_start = block[axis] + padding[start_side];
+            let block_end = block[axis] + extent[axis] - padding[end_side];
+            let port_start = port[axis] + scroller_node.padding[start_side];
+            let port_end = port[axis] + size[axis] - scroller_node.padding[end_side];
+            let mut delta = 0.0f32;
+            if let Some(inset) = style.inset[start_side] {
+                let limit = port_start + inset.resolve(size[axis]);
+                if position < limit {
+                    delta = (limit - position)
+                        .min(block_end - (position + length))
+                        .max(0.0);
+                }
+            }
+            if delta == 0.0
+                && let Some(inset) = style.inset[end_side]
+            {
+                let limit = port_end - inset.resolve(size[axis]);
+                if position + length > limit {
+                    delta = (limit - (position + length))
+                        .max(block_start - position)
+                        .min(0.0);
+                }
+            }
+            out[axis] = delta;
+        }
+        out
     }
 
     fn merge(&mut self, laid: layout::Laid, specs: &[SurfaceSpec]) {
@@ -2152,7 +2306,8 @@ impl Core {
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        let moves = self.animation.has_timelines() && self.scroll_offset(id) != (x, y);
+        let moves = (self.animation.has_timelines() || !self.pins.is_empty())
+            && self.scroll_offset(id) != (x, y);
         if moves {
             self.dirty = true;
         }
@@ -2611,7 +2766,12 @@ impl Core {
     fn step(&self, index: usize, scrolled: bool) -> paint::Projective {
         let node = &self.render[index];
         let (sx, sy) = self.shift_of(node.parent, node.id, scrolled);
-        self.local(index, [node.frame.x - sx, node.frame.y - sy])
+        let [px, py] = if scrolled {
+            self.pin(index, false)
+        } else {
+            [0.0, 0.0]
+        };
+        self.local(index, [node.frame.x - sx + px, node.frame.y - sy + py])
     }
 
     fn parent_index(&self, index: usize) -> Option<usize> {
@@ -2689,9 +2849,10 @@ impl Core {
                 true,
             );
             let [ox, oy] = tree.step(index);
+            let [px, py] = self.pin(index, true);
             let step = match tree.local(index) {
                 Some(local) => *local,
-                None => self.local(index, [ox - sx, oy - sy]),
+                None => self.local(index, [ox - sx + px, oy - sy + py]),
             };
             placements[index - range.start] = match reference {
                 Some(parent) => paint::project(&placements[parent - range.start], &step),

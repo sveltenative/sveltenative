@@ -46,6 +46,8 @@ const RTL_SCROLL_FIXTURES = new Map([
   ["RtlRoot", "rtl"],
 ]);
 
+const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
+
 const oracle = await startOracle("oracle");
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
@@ -542,7 +544,8 @@ describe("chromium oracle", () => {
       name.startsWith("a11y:") ||
       SEEK_FIXTURES.includes(name) ||
       SCROLL_FIXTURES.includes(name) ||
-      RTL_SCROLL_FIXTURES.has(name)
+      RTL_SCROLL_FIXTURES.has(name) ||
+      POSITIONED_SCROLL_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {
@@ -676,7 +679,8 @@ type ScrollStep =
   | { top: number }
   | { by: number }
   | { to: number }
-  | { into: true };
+  | { into: true }
+  | { reveal: true };
 
 type Scrolled = {
   scrollers: Array<Array<number>>;
@@ -694,10 +698,15 @@ type Scrollable = {
 function scrollStep(
   scrollers: Array<Scrollable>,
   targets: Array<{ scrollIntoView: () => void }>,
+  hidden: Array<{ removeAttribute: (name: string) => void }>,
   step: ScrollStep,
 ): void {
   if ("into" in step) {
     for (const target of targets) target.scrollIntoView();
+    return;
+  }
+  if ("reveal" in step) {
+    for (const element of hidden) element.removeAttribute("hidden");
     return;
   }
   for (const scroller of scrollers) {
@@ -708,17 +717,16 @@ function scrollStep(
   }
 }
 
-async function chromiumRtlScroll(
+async function chromiumScrolled(
   name: string,
+  dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
   await oracle.open(name);
-  await page.evaluate(
-    `document.documentElement.dir = ${JSON.stringify(RTL_SCROLL_FIXTURES.get(name))}`,
-  );
+  await page.evaluate(`document.documentElement.dir = ${JSON.stringify(dir)}`);
   for (const step of steps)
     await page.evaluate(
-      `(${scrollStep.toString()})([document.documentElement, ...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], ${JSON.stringify(step)})`,
+      `(${scrollStep.toString()})([document.documentElement, ...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], [...document.querySelectorAll("[data-reveal]")], ${JSON.stringify(step)})`,
     );
   return page.evaluate(async () => {
     await new Promise((resolve) =>
@@ -744,15 +752,16 @@ async function chromiumRtlScroll(
   });
 }
 
-async function headlessRtlScroll(
+async function headlessScrolled(
   name: string,
+  dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const html = dom(nativeDocument.documentElement);
-  html.setAttribute("dir", RTL_SCROLL_FIXTURES.get(name) ?? "ltr");
+  html.setAttribute("dir", dir);
   app.settle();
   const all = [...app.elements()];
   const scrollers = [
@@ -763,6 +772,7 @@ async function headlessRtlScroll(
     scrollStep(
       scrollers,
       all.filter((element) => Object.hasOwn(element.dataset, "target")),
+      all.filter((element) => Object.hasOwn(element.dataset, "reveal")),
       step,
     );
     app.settle();
@@ -823,10 +833,36 @@ describe("rtl scrolling", () => {
   for (const fixture of RTL_SCROLL_FIXTURES.keys()) {
     for (const [name, steps] of RTL_SCROLL_CASES) {
       it(`${fixture} ${name}`, async () => {
+        const dir = RTL_SCROLL_FIXTURES.get(fixture) ?? "ltr";
         expect(
           scrolledDifferences(
-            await chromiumRtlScroll(fixture, steps),
-            await headlessRtlScroll(fixture, steps),
+            await chromiumScrolled(fixture, dir, steps),
+            await headlessScrolled(fixture, dir, steps),
+          ),
+        ).toEqual([]);
+      });
+    }
+  }
+});
+
+const POSITIONED_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
+  ["at rest", []],
+  ["scrollTop 30", [{ top: 30 }]],
+  ["scrollTop 150", [{ top: 150 }]],
+  ["scrollTop 500", [{ top: 500 }]],
+  ["scrollTop 10_000", [{ top: 10_000 }]],
+  ["scrollLeft 100", [{ top: 200 }, { left: 100 }]],
+  ["revealed after scrolling", [{ top: 400 }, { reveal: true }]],
+];
+
+describe("fixed and sticky scrolling", () => {
+  for (const fixture of POSITIONED_SCROLL_FIXTURES) {
+    for (const [name, steps] of POSITIONED_SCROLL_CASES) {
+      it(`${fixture} ${name}`, async () => {
+        expect(
+          scrolledDifferences(
+            await chromiumScrolled(fixture, "ltr", steps),
+            await headlessScrolled(fixture, "ltr", steps),
           ),
         ).toEqual([]);
       });
