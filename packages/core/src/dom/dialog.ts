@@ -5,6 +5,7 @@ import {
   composedParentElement,
   dialogFocusTarget,
   elementInScope,
+  ElementSet,
   focusTo,
   isComposedInclusiveAncestor,
   isConnectedNode,
@@ -17,15 +18,15 @@ import { dispatch, DOMException, Event, ToggleEvent } from "#web/events";
 type ToggleState = "open" | "closed";
 type PopoverState = "auto" | "manual" | "hint";
 
-const layer: Array<SNElement> = [];
+const layer = new ElementSet();
 const modals = new WeakSet<SNElement>();
 const popovers = new WeakSet<SNElement>();
-const watchers: Array<SNElement> = [];
+const watchers = new ElementSet();
 const previous = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
 const invokers = new WeakMap<SNElement, SNElement | null>();
 const toggles = new Map<
-  SNElement,
+  number,
   { oldState: ToggleState; newState: ToggleState }
 >();
 const POPOVER_VALUES = new Set<string>(["auto", "manual", "hint"]);
@@ -47,7 +48,7 @@ function popoverOf(element: SNElement): PopoverState | null {
 
 function publish(): void {
   setTopLayer(
-    layer.map((element) => ({
+    [...layer].map((element) => ({
       element,
       isModal: modals.has(element),
       isPopover: popovers.has(element),
@@ -76,39 +77,32 @@ function queueToggle(
   oldState: ToggleState,
   newState: ToggleState,
 ): void {
-  const pending = toggles.get(element);
+  const pending = toggles.get(element.nodeId);
   if (pending != null) {
     pending.newState = newState;
     return;
   }
-  toggles.set(element, { oldState, newState });
+  toggles.set(element.nodeId, { oldState, newState });
   setTimeout(() => {
-    const state = toggles.get(element);
-    toggles.delete(element);
+    const state = toggles.get(element.nodeId);
+    toggles.delete(element.nodeId);
     if (state == null) return;
     dispatch(element, trusted(new ToggleEvent("toggle", state)));
   }, 0);
 }
 
 function addWatcher(element: SNElement): void {
-  removeWatcher(element);
-  watchers.push(element);
-}
-
-function removeWatcher(element: SNElement): void {
-  const index = watchers.indexOf(element);
-  if (index !== -1) watchers.splice(index, 1);
+  watchers.delete(element);
+  watchers.add(element);
 }
 
 function addToLayer(element: SNElement): void {
-  const index = layer.indexOf(element);
-  if (index !== -1) layer.splice(index, 1);
-  layer.push(element);
+  layer.delete(element);
+  layer.add(element);
 }
 
-function removeFromLayer(element: SNElement): void {
-  const index = layer.indexOf(element);
-  if (index !== -1) layer.splice(index, 1);
+function rankOf(element: SNElement | null): number {
+  return element == null ? -1 : [...layer].indexOf(element);
 }
 
 function restoreFocus(element: SNElement): void {
@@ -138,11 +132,7 @@ function isDialog(element: SNElement): boolean {
 
 function blocker(): SNElement | null {
   pruneDisconnected();
-  for (let index = layer.length - 1; index >= 0; index--) {
-    const element = layer[index];
-    if (element != null && modals.has(element)) return element;
-  }
-  return null;
+  return [...layer].findLast((element) => modals.has(element)) ?? null;
 }
 
 function isBlocked(element: SNElement): boolean {
@@ -216,8 +206,8 @@ function close(dialog: SNElement, result: string | null): void {
   queueToggle(dialog, "open", "closed");
   dialog.removeAttribute("open");
   const wasModal = modals.delete(dialog);
-  if (wasModal) removeFromLayer(dialog);
-  removeWatcher(dialog);
+  if (wasModal) layer.delete(dialog);
+  watchers.delete(dialog);
   if (result != null) returnValues.set(dialog, result);
   if (wasModal) publish();
   restoreFocus(dialog);
@@ -284,13 +274,12 @@ function popoverAncestor(
   }
   let found: SNElement | null = null;
   for (const candidate of candidates)
-    if (found == null || layer.indexOf(candidate) > layer.indexOf(found))
-      found = candidate;
+    if (found == null || rankOf(candidate) > rankOf(found)) found = candidate;
   return found;
 }
 
 function autoPopovers(): Array<SNElement> {
-  return layer.filter(
+  return [...layer].filter(
     (element) => popovers.has(element) && popoverOf(element) !== "manual",
   );
 }
@@ -343,8 +332,8 @@ function hidePopover(
   if (!popovers.has(element)) return;
   popovers.delete(element);
   invokers.delete(element);
-  removeFromLayer(element);
-  removeWatcher(element);
+  layer.delete(element);
+  watchers.delete(element);
   publish();
   if (isEventFired) queueToggle(element, "open", "closed");
   const focused = activeElement();
@@ -418,7 +407,7 @@ function didInvoke(button: SNElement): boolean {
 
 function didRequestClose(): boolean {
   pruneDisconnected();
-  const element = watchers.at(-1);
+  const element = [...watchers].at(-1);
   if (element == null) return false;
   if (popovers.has(element)) {
     hidePopover(element, true, true);
@@ -471,14 +460,14 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
     for (const open of autoPopovers())
       if (
         isComposedInclusiveAncestor(invokers.get(open) ?? null, target) &&
-        (found == null || layer.indexOf(open) > layer.indexOf(found))
+        (found == null || rankOf(open) > rankOf(found))
       )
         found = open;
   return found;
 }
 
 function lightDismissDialogs(dialog: SNElement | null): void {
-  const top = layer.at(-1) ?? watchers.at(-1);
+  const top = [...layer].at(-1) ?? [...watchers].at(-1);
   if (
     top != null &&
     top !== dialog &&
@@ -495,8 +484,8 @@ function pruneDisconnected(): void {
     if (isConnectedNode(element)) continue;
     if (popovers.has(element)) hidePopover(element, false, false);
     if (modals.delete(element)) isChanged = true;
-    removeFromLayer(element);
-    removeWatcher(element);
+    layer.delete(element);
+    watchers.delete(element);
   }
   if (isChanged) publish();
 }
