@@ -13,6 +13,8 @@ typedef struct {
   float descent;
   float line_height;
   float x_height;
+  float avg_char_width;
+  float max_char_width;
 } SnMeasured;
 
 typedef struct {

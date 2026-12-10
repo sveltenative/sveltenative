@@ -21,6 +21,8 @@ extern "C" fn measure(context: *mut c_void, text: SnStr, font: *const SnFont) ->
         descent: font.size * 0.2,
         line_height: font.size,
         x_height: font.size * 0.8,
+        avg_char_width: font.size,
+        max_char_width: font.size * 0.8,
     }
 }
 

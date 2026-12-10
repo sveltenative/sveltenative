@@ -60,10 +60,20 @@ final class TextEngine {
     let descent = CTFontGetDescent(resolved).rounded()
     let string = String(text)
     let width = string.isEmpty ? 0 : CTLineGetTypographicBounds(line(string, style: style), nil, nil, nil)
+    let xHeight = CTFontGetXHeight(resolved)
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
       line_height: Float(ascent + descent + CTFontGetLeading(resolved).rounded()),
-      x_height: Float(CTFontGetXHeight(resolved)))
+      x_height: Float(xHeight),
+      avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
+      max_char_width: Float(ascent))
+  }
+
+  private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {
+    var character = UniChar(0x78)
+    var glyph = CGGlyph(0)
+    guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1), glyph != 0 else { return fallback }
+    return CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
   }
 
   func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {

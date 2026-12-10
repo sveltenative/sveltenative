@@ -192,6 +192,8 @@ extern "C" fn measure(
         descent: size * 0.2,
         line_height: size,
         x_height: size * 0.5,
+        avg_char_width: size,
+        max_char_width: size * 0.8,
     }
 }
 
@@ -525,6 +527,8 @@ extern "C" fn generational(
         descent: size * 0.2,
         line_height: size,
         x_height: size * 0.5,
+        avg_char_width: size,
+        max_char_width: size * 0.8,
     }
 }
 
@@ -1601,4 +1605,52 @@ fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
         let color = node.background;
         assert_eq!((color.r, color.g, color.b), (1.0, 0.0, 0.0));
     });
+}
+
+struct Proportional;
+
+impl sveltenative_core::text::TextMeasurer for Proportional {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let size = style.font_size;
+        sveltenative_core::text::Measured {
+            width: text.chars().count() as f32 * size * 0.6,
+            ascent: size * 0.8,
+            descent: size * 0.2,
+            line_height: size,
+            x_height: size * 0.5,
+            avg_char_width: size * 0.5,
+            max_char_width: size * 0.9,
+        }
+    }
+}
+
+#[test]
+fn text_controls_size_from_the_average_character_width() {
+    let mut b = Builder::new();
+    b.sheet("input, textarea { font: 10px Sans; overflow: hidden } .odd { font-size: 9px } .listed { font-family: Helvetica, Sans }");
+    let input = b.element(BODY, "input", &[]);
+    let short = b.element(BODY, "input", &[("size", "4")]);
+    let listed = b.element(BODY, "input", &[("class", "listed")]);
+    let odd_input = b.element(BODY, "input", &[("size", "4"), ("class", "odd")]);
+    let area = b.element(BODY, "textarea", &[("cols", "10")]);
+    let odd = b.element(BODY, "textarea", &[("cols", "10"), ("class", "odd")]);
+    let listed_area = b.element(BODY, "textarea", &[("cols", "10"), ("class", "listed")]);
+    let mut core = Core::new(Box::new(Proportional));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    assert_eq!(value(&mut core, input, "width"), "104px");
+    assert_eq!(value(&mut core, short, "width"), "24px");
+    assert_eq!(value(&mut core, listed, "width"), "120px");
+    assert_eq!(value(&mut core, odd_input, "width"), "24px");
+    assert_eq!(value(&mut core, area, "width"), "50px");
+    assert_eq!(value(&mut core, odd, "width"), "50px");
+    assert_eq!(value(&mut core, listed_area, "width"), "60px");
 }

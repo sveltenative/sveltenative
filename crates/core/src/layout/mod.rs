@@ -143,6 +143,43 @@ struct Sizing {
 
 const OVERLAY_SCROLLBAR: f32 = 4.0;
 
+const INVALID_AVERAGE_WIDTH: [&str; 34] = [
+    "American Typewriter",
+    "Arial Hebrew",
+    "Chalkboard",
+    "Cochin",
+    "Corsiva Hebrew",
+    "Courier",
+    "Euphemia UCAS",
+    "Geneva",
+    "Gill Sans",
+    "Hei",
+    "Helvetica",
+    "Hoefler Text",
+    "InaiMathi",
+    "Kai",
+    "Lucida Grande",
+    "Marker Felt",
+    "Monaco",
+    "Mshtakan",
+    "New Peninim MT",
+    "Osaka",
+    "Raanana",
+    "STHeiti",
+    "Symbol",
+    "Times",
+    "Apple Braille",
+    "Apple LiGothic",
+    "Apple LiSung",
+    "Apple Symbols",
+    "AppleGothic",
+    "AppleMyungjo",
+    "#GungSeo",
+    "#HeadLineA",
+    "#PCMyungjo",
+    "#PilGi",
+];
+
 pub(crate) fn snap(px: f32) -> f32 {
     (px * 64.0).trunc() / 64.0
 }
@@ -1746,8 +1783,35 @@ impl<'a> Layout<'a> {
             Control::TextField | Control::TextArea => {
                 let font = self.state.fonts.id(style, self.measurer);
                 let metrics = self.state.fonts.metrics(font);
-                let zero = self.state.fonts.width(font, "0", style, self.measurer);
+                let zero = ceil64(f64::from(self.state.fonts.width(
+                    font,
+                    "0",
+                    style,
+                    self.measurer,
+                )));
                 let is_area = sizing.control == Control::TextArea;
+                let family = style
+                    .font_family
+                    .split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches(['"', '\'']);
+                let average = metrics.avg_char_width;
+                let (average, extra) = if average > 0.0
+                    && average <= zero * 1.7
+                    && !INVALID_AVERAGE_WIDTH.contains(&family)
+                {
+                    let average = average.max(average.round());
+                    let extra = if is_area {
+                        0.0
+                    } else {
+                        (metrics.max_char_width - average).max(0.0)
+                    };
+                    (average, extra)
+                } else {
+                    (zero, 0.0)
+                };
                 let gutter = |overflow: taffy::Overflow, auto: bool| {
                     if is_area && overflow == taffy::Overflow::Scroll && auto {
                         OVERLAY_SCROLLBAR
@@ -1755,10 +1819,17 @@ impl<'a> Layout<'a> {
                         0.0
                     }
                 };
+                let line = style.used_line_height(metrics.line_height);
+                let whole = line.trunc();
+                let normal = !is_area
+                    && (style.font_size >= whole
+                        || style
+                            .height
+                            .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: (sizing.columns * ceil64(f64::from(zero)) - 1e-3).ceil()
+                    width: (sizing.columns * average + extra - 1e-3).ceil()
                         + gutter(style.overflow_y, true),
-                    height: sizing.rows * style.used_line_height(metrics.line_height)
+                    height: sizing.rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }
             }

@@ -81,6 +81,8 @@ pub struct SnMeasured {
     pub descent: f32,
     pub line_height: f32,
     pub x_height: f32,
+    pub avg_char_width: f32,
+    pub max_char_width: f32,
 }
 
 pub type SnMeasure =
@@ -449,6 +451,8 @@ impl TextMeasurer for Callback {
             descent: measured.descent,
             line_height: measured.line_height,
             x_height: measured.x_height,
+            avg_char_width: measured.avg_char_width,
+            max_char_width: measured.max_char_width,
         }
     }
 }
