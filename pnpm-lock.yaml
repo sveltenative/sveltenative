@@ -390,6 +390,8 @@ importers:
 
   crates/node/npm/linux-x64-gnu: {}
 
+  crates/node/npm/linux-x64-musl: {}
+
   hosts/android: {}
 
   hosts/ios: {}
@@ -555,6 +557,9 @@ importers:
       '@sveltenative/core-linux-x64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-gnu
+      '@sveltenative/core-linux-x64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-x64-musl
     publishDirectory: dist
 
   packages/create:

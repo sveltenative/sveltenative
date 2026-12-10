@@ -27,6 +27,7 @@ const BINDINGS = [
   "darwin-x64",
   "linux-arm64-gnu",
   "linux-x64-gnu",
+  "linux-x64-musl",
 ];
 const SOURCES = ["core", "ui", "cli", "create"].map((name) =>
   path.join(root, "packages", name),
