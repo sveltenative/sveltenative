@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -317,6 +318,26 @@ function unicodeSets(): Plugin {
       if (!SCRIPT.test(id)) return null;
       const out = lowerUnicodeSets(code);
       return out == null ? null : { code: out, map: null };
+    },
+  };
+}
+
+const WEB_VIEW_TARGET = "chrome66";
+const WEB_VIEW_QUERY = "?web-view";
+
+function webViewScripts(): Plugin {
+  return {
+    name: "sveltenative:web-view-scripts",
+    enforce: "pre",
+    async load(id) {
+      if (!id.endsWith(WEB_VIEW_QUERY)) return null;
+      const file = id.slice(0, -WEB_VIEW_QUERY.length);
+      const { code } = await transformWithOxc(
+        await readFile(file, "utf8"),
+        file,
+        { target: WEB_VIEW_TARGET, lang: "js" },
+      );
+      return `export default ${JSON.stringify(code)};`;
     },
   };
 }
@@ -827,6 +848,7 @@ export function nativePlugins({
         isServe = env.command === "serve" && env.mode !== "test";
       },
     },
+    webViewScripts(),
     ...web,
     ...scoped(
       [
