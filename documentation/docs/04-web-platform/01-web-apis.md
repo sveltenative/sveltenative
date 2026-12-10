@@ -150,7 +150,7 @@ const db = await openDB("notes", 1, {
 await db.add("notes", { text: "Buy milk", created: new Date() });
 ```
 
-The engine is [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB), which runs in JavaScript and keeps each database in memory. The first `open()` of a database after the app starts loads all of it from a SQLite store in the host. The host reads that store on a background thread. Then the facade copies the records into memory in slices of a few milliseconds each, so that loading a large database doesn't drop frames. When a transaction commits, the host writes its changes to the store in one batch. Because `complete` fires only after they're saved, a committed transaction survives the app being killed. Values are copied with `structuredClone`, which handles `Date`, `Map`, `Set`, typed arrays, `Blob`, and `File`. Because an open database lives in memory, IndexedDB on native suits data that fits comfortably in RAM.
+The engine is [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB), which runs in JavaScript. When a transaction commits, the host writes its changes to the store in one batch. Because `complete` fires only after they're saved, a committed transaction survives the app being killed. Values are copied with `structuredClone`, which handles `Date`, `Map`, `Set`, typed arrays, `Blob`, and `File`.
 
 The Cache API has `caches` and the whole `Cache` interface (`match()`, `matchAll()`, `add()`, `addAll()`, `put()`, `delete()`, and `keys()`), with `Vary` matching and the `ignoreSearch`, `ignoreMethod`, and `ignoreVary` options. A cached response's body stays in the host store until `match()` reads it, so a large cache doesn't take up memory. Without a service worker, nothing puts a cache in front of `fetch` for you.
 
@@ -180,7 +180,7 @@ Without `locales`, the plugin reads them from a Paraglide project's `project.inl
 
 This isn't free. With one locale, the polyfills add 1.55 MB minified (423 KB gzipped), plus about 330 KB for each extra locale. The first use of each API costs time too: about 10 ms for `PluralRules`, 21 ms for `NumberFormat`, and around 180 ms for `DateTimeFormat`, measured on the iOS simulator.
 
-`navigator.language` and `navigator.languages` follow the device's preferred languages, as in a browser. When a polyfill stands in, its default locale is the first of those languages that you bundled, or `en` otherwise. The plugin always bundles `en`, because some libraries ask for `en-US` by name.
+`navigator.language` and `navigator.languages` follow the device's preferred languages, as in a browser. If you bundled that language, a polyfill that stands in for an `Intl` API uses `navigator.language` as its default locale, the same locale a native `Intl` reports. If you didn't, the polyfill formats in `en-US`. The plugin always bundles `en`, because some libraries ask for `en-US` by name.
 
 ## `document.fonts`
 

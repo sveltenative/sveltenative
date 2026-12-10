@@ -29,26 +29,24 @@ Object.defineProperty(Intl, HOST_DEFAULT_LOCALE, {
   configurable: true,
 });
 
-export function preferredLocale(
-  requested: ReadonlyArray<string>,
+export function defaultLocale(
+  language: string | undefined,
   available: ReadonlyArray<string>,
 ): string {
   const bundled = new Set(available.map((locale) => locale.toLowerCase()));
-  for (const tag of requested) {
-    let candidate = tag.toLowerCase();
-    while (candidate !== "") {
-      if (bundled.has(candidate)) return tag;
-      candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-")));
-    }
+  let candidate = language?.toLowerCase() ?? "";
+  while (candidate !== "") {
+    if (bundled.has(candidate)) return language ?? candidate;
+    candidate = candidate.slice(0, Math.max(0, candidate.lastIndexOf("-")));
   }
-  return bundled.has("en") ? "en" : (available[0] ?? "en");
+  return "en-US";
 }
 
-function requestedLocales(): ReadonlyArray<string> {
+function deviceLanguage(): string | undefined {
   const navigator = Reflect.get(globalThis, "navigator") as
-    | { languages?: ReadonlyArray<string> }
+    | { language?: string }
     | undefined;
-  return navigator?.languages ?? [];
+  return navigator?.language;
 }
 
 export function installIntl(
@@ -82,7 +80,7 @@ export function installIntl(
     Reflect.set(
       Intl,
       HOST_DEFAULT_LOCALE,
-      preferredLocale(requestedLocales(), locales),
+      defaultLocale(deviceLanguage(), locales),
     );
     for (const run of polyfill.run) run();
   };
