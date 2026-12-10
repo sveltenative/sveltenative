@@ -509,7 +509,9 @@ class Headless {
         : this.core.hitTestSurface(own(surface).nodeId, x, y);
     for (const element of elements(html)) {
       if (element.nodeId !== id) continue;
-      this.tap(dom(element));
+      for (const type of ["pointerdown", "pointerup", "click"])
+        activate(element, type, { x, y });
+      this.settle();
       return dom(element);
     }
     return null;

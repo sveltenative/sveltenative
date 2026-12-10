@@ -3,6 +3,7 @@ import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Dialogs from "./fixtures/Dialogs.svelte";
+import TopLayer from "./fixtures/TopLayer.svelte";
 
 const viewport = { width: 390, height: 844 };
 
@@ -81,6 +82,32 @@ describe("dialogs and popovers", () => {
     app.tap(byClass("menu-button"));
     expect(app.press(byClass("menu-button"), "Escape")).toBe(false);
     expect(menu.matches(":popover-open")).toBe(false);
+    await app.destroy();
+  });
+
+  it("paints a modal dialog and its backdrop in the top layer", async () => {
+    const app = render(TopLayer, { viewport });
+    installWindow();
+    const byClass = (name: string): HTMLElement =>
+      app.find((element) => element.classList.contains(name));
+    const dialog = byClass("modal") as HTMLDialogElement;
+    app.scroll(byClass("scroller"), 0, 150);
+    dialog.showModal();
+    app.settle();
+    const rect = app.rect(dialog);
+    expect(rect.x).toBeCloseTo((viewport.width - 206) / 2, 0);
+    expect(rect.y).toBeCloseTo((viewport.height - 106) / 2, 0);
+    expect(app.tapAt(rect.x + 10, rect.y + 10)).toBe(byClass("inside"));
+    expect(dialog.open).toBe(true);
+    expect(app.tapAt(5, 5)).toBe(dialog);
+    expect(dialog.open).toBe(false);
+    expect(app.text(byClass("outside-taps"))).toBe("0");
+    expect(app.tapAt(5, 5)).not.toBe(dialog);
+    dialog.showModal();
+    dialog.style.margin = "0";
+    app.settle();
+    expect(app.rect(dialog)).toEqual({ x: 0, y: 0, width: 206, height: 106 });
+    expect(app.tapAt(10, 10)).toBe(byClass("inside"));
     await app.destroy();
   });
 });

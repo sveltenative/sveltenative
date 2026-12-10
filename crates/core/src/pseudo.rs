@@ -208,6 +208,9 @@ impl Core {
         initial: &ComputedStyle,
     ) -> Option<ComputedStyle> {
         let style = self.styles[id].as_ref()?;
+        if pseudo == Pseudo::Backdrop {
+            return self.backdrop_style(id, style, rem, initial);
+        }
         let is_marker = pseudo == Pseudo::Marker;
         if (is_marker && !style.generated.list_item)
             || matches!(style.display, Display::None | Display::Contents)
@@ -258,6 +261,39 @@ impl Core {
         shown.then_some(marker)
     }
 
+    fn backdrop_style(
+        &self,
+        id: NodeId,
+        style: &ComputedStyle,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
+        let element = self.tree.element(id)?;
+        if matches!(style.display, Display::None | Display::Contents)
+            || !element
+                .state
+                .has(crate::tree::State::MODAL | crate::tree::State::POPOVER_OPEN)
+        {
+            return None;
+        }
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            viewport: [self.env.width, self.env.height],
+        };
+        let resolved = self.styler.compute_pseudo(
+            &lookup,
+            id,
+            PseudoElement::Backdrop,
+            style,
+            initial,
+            &self.env,
+        )?;
+        (resolved.display != Display::None).then_some(resolved)
+    }
+
     fn input_pseudo(
         &self,
         id: NodeId,
@@ -293,7 +329,8 @@ impl Core {
                 ComputedStyle::inheriting(style, initial),
                 element.file_status(),
             )),
-            (LabeledInput::File, Pseudo::Marker) | (_, Pseudo::Marker | Pseudo::After) => None,
+            (LabeledInput::File, Pseudo::Marker)
+            | (_, Pseudo::Marker | Pseudo::After | Pseudo::Backdrop) => None,
             (_, Pseudo::Before) => Some(labeled(
                 ComputedStyle::inheriting(style, initial),
                 element.button_label(),
@@ -365,6 +402,7 @@ impl Core {
                 None => self.tree.node(id).first_child,
             },
             Pseudo::After => None,
+            Pseudo::Backdrop => self.tree.node(id).first_child,
         };
         self.tree.insert_flat(id, node, anchor);
         self.layout.restructure();

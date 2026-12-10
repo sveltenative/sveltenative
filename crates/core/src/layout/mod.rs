@@ -588,6 +588,7 @@ pub struct LayoutState {
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
     tables: HashMap<NodeId, TablePaint>,
     pub surfaces: HashSet<NodeId>,
+    pub top_layer: Vec<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
     performed: Vec<usize>,
     hoisted: Vec<usize>,
@@ -661,11 +662,21 @@ impl LayoutState {
             .map(|index| index as usize)
     }
 
+    pub fn is_lifted(&self, tree: &Tree, id: NodeId) -> bool {
+        !self.top_layer.is_empty()
+            && (self.top_layer.contains(&id)
+                || is_pseudo(id)
+                    && tree
+                        .element(id)
+                        .is_some_and(|element| element.tag == Pseudo::Backdrop.tag()))
+    }
+
     pub fn invalidate(&mut self, tree: &Tree, id: NodeId) {
         if self.root.is_none() {
             return;
         }
-        let mut current = Some(id);
+        let lifted = self.box_of(id).is_none() && self.is_lifted(tree, id);
+        let mut current = Some(if lifted { HTML } else { id });
         while let Some(node) = current {
             if self.box_of(node).is_some() || self.surfaces.contains(&node) {
                 break;
@@ -1315,10 +1326,24 @@ impl<'a> Layout<'a> {
                         .is_some_and(|element| element.tag == "summary")
                 })
             });
-        self.tree.children(id).filter(move |&child| {
-            Some(child) != outside
-                && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
-        })
+        let lifted = if id == HTML {
+            self.state
+                .top_layer
+                .iter()
+                .flat_map(|&open| [self.tree.pseudo(open, Pseudo::Backdrop), Some(open)])
+                .flatten()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.tree
+            .children(id)
+            .filter(move |&child| {
+                Some(child) != outside
+                    && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
+                    && !self.state.is_lifted(self.tree, child)
+            })
+            .chain(lifted)
     }
 
     fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -2487,7 +2512,7 @@ impl<'a> Layout<'a> {
             let parent = if node == top {
                 None
             } else {
-                let mut current = self.tree.node(node).parent;
+                let mut current = self.paint_parent(node, top);
                 loop {
                     let Some(parent) = current else {
                         break None;
@@ -2790,6 +2815,14 @@ impl<'a> Layout<'a> {
         [width + reach, height + viewport.scroll_height(), origin]
     }
 
+    fn paint_parent(&self, node: NodeId, top: NodeId) -> Option<NodeId> {
+        if top == HTML && self.state.is_lifted(self.tree, node) {
+            Some(HTML)
+        } else {
+            self.tree.node(node).parent
+        }
+    }
+
     fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
         let viewport_content = self.viewport_content(root, [width, height]);
         let mut out = Vec::new();
@@ -2858,7 +2891,7 @@ impl<'a> Layout<'a> {
             if node.node == top {
                 continue;
             }
-            let mut current = self.tree.node(node.node).parent;
+            let mut current = self.paint_parent(node.node, top);
             while let Some(parent) = current {
                 if let Some((x, y)) = origin[parent] {
                     node.parent = Some(parent);

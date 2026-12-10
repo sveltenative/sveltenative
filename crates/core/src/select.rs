@@ -144,7 +144,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "backdrop",
     "selection",
     "first-line",
     "first-letter",
@@ -224,6 +223,7 @@ pub enum PseudoElement {
     Placeholder,
     Marker,
     FileSelectorButton,
+    Backdrop,
     Unrendered(&'static str),
 }
 
@@ -235,6 +235,7 @@ impl ToCss for PseudoElement {
             Self::Placeholder => "::placeholder",
             Self::Marker => "::marker",
             Self::FileSelectorButton => "::file-selector-button",
+            Self::Backdrop => "::backdrop",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
@@ -248,6 +249,7 @@ impl PseudoElement {
             crate::tree::Pseudo::Marker => Self::Marker,
             crate::tree::Pseudo::Before => Self::Before,
             crate::tree::Pseudo::After => Self::After,
+            crate::tree::Pseudo::Backdrop => Self::Backdrop,
         }
     }
 
@@ -256,6 +258,7 @@ impl PseudoElement {
             Self::Marker => Some(crate::tree::Pseudo::Marker),
             Self::Before => Some(crate::tree::Pseudo::Before),
             Self::After => Some(crate::tree::Pseudo::After),
+            Self::Backdrop => Some(crate::tree::Pseudo::Backdrop),
             _ => None,
         }
     }
@@ -402,6 +405,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "after" => PseudoElement::After,
             "placeholder" => PseudoElement::Placeholder,
             "marker" => PseudoElement::Marker,
+            "backdrop" => PseudoElement::Backdrop,
             "file-selector-button" | "-webkit-file-upload-button" => {
                 PseudoElement::FileSelectorButton
             }

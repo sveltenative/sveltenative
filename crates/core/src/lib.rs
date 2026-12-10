@@ -142,7 +142,6 @@ pub struct Core {
     full_restyle: bool,
     touched: Vec<NodeId>,
     slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
-    top_layer: Vec<NodeId>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -186,7 +185,6 @@ impl Core {
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
             slots: rustc_hash::FxHashMap::default(),
-            top_layer: Vec::new(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -871,10 +869,25 @@ impl Core {
                     self.state_changed(args[0]);
                 }
                 op::SET_TOP_LAYER => {
-                    self.top_layer = text(args[0])?
+                    let top_layer: Vec<NodeId> = text(args[0])?
                         .split_ascii_whitespace()
                         .filter_map(|id| id.parse().ok())
                         .collect();
+                    if top_layer != self.layout.top_layer {
+                        let moved: Vec<NodeId> = self
+                            .layout
+                            .top_layer
+                            .iter()
+                            .chain(&top_layer)
+                            .filter_map(|&id| self.tree.get(id).and_then(|node| node.parent))
+                            .chain([tree::HTML])
+                            .collect();
+                        self.layout.top_layer = top_layer;
+                        for id in moved {
+                            self.layout.invalidate(&self.tree, id);
+                        }
+                        self.a11y.mark(&self.tree, tree::HTML, true);
+                    }
                 }
                 op::SET_DEFAULT_ARIA => {
                     let defaults: Vec<(String, String)> = text(args[1])?
@@ -2218,8 +2231,10 @@ impl Core {
             }
             _ => {
                 let fixed = style.position == Position::Fixed;
+                let lifted = self.layout.is_lifted(&self.tree, id);
                 let block = self
                     .ancestors(id)
+                    .filter(|_| !lifted)
                     .find(|&ancestor| {
                         self.style(ancestor).is_some_and(|style| {
                             container::used_contain(style, false)
@@ -3077,17 +3092,36 @@ impl Core {
         !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
     }
 
-    fn is_blocked(&self, id: NodeId) -> bool {
-        let Some(start) = self.top_layer.iter().rposition(|&open| {
+    pub fn top_layer_len(&self) -> usize {
+        self.layout.top_layer.len()
+    }
+
+    pub fn top_layer_rank(&self, id: NodeId) -> Option<usize> {
+        self.layout.top_layer.iter().position(|&open| open == id)
+    }
+
+    fn top_modal(&self) -> Option<NodeId> {
+        self.layout.top_layer.iter().rev().copied().find(|&open| {
             self.tree
                 .element(open)
                 .is_some_and(|element| element.state.has(tree::State::MODAL))
-        }) else {
+        })
+    }
+
+    pub fn is_blocked(&self, id: NodeId) -> bool {
+        let Some(modal) = self.top_modal() else {
             return false;
         };
-        let above = &self.top_layer[start..];
-        !std::iter::successors(Some(id), |&current| self.tree.composed_parent(current))
-            .any(|current| above.contains(&current))
+        let start = self.tree.originating(id);
+        !std::iter::successors(Some(start), |&current| self.tree.composed_parent(current))
+            .any(|current| current == modal)
+    }
+
+    pub fn holds_modal(&self, id: NodeId) -> bool {
+        self.top_modal().is_some_and(|modal| {
+            std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
+                .any(|current| current == id)
+        })
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
