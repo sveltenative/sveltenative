@@ -44,6 +44,7 @@ const host: Host = {
   platform: "headless",
   canvas: canvasRun,
 };
+const state = { isClosed: false };
 const report = (error: unknown): void => {
   host.uncaught?.(error);
 };
@@ -55,7 +56,7 @@ const workers = new HeadlessWorkers({
 });
 const context = vm.createContext({
   __sveltenative: host,
-  ...hermesGlobals(report),
+  ...hermesGlobals(report, () => state.isClosed),
 });
 
 Object.assign(host, workers.host(), {
@@ -73,6 +74,7 @@ Object.assign(host, workers.host(), {
     return true;
   },
   close: () => {
+    state.isClosed = true;
     setImmediate(() => {
       clearInterval(keepAlive);
       workers.close();
