@@ -41,6 +41,7 @@ pub struct Svg {
     pub y: Len,
     pub d: Option<Rc<str>>,
     pub clip_path: Option<Rc<str>>,
+    pub clip_shape: Option<Rc<crate::shape::ClipShape>>,
     pub clip_rule: u8,
     pub mask: Option<Rc<str>>,
     pub text_anchor: u8,
@@ -76,6 +77,7 @@ impl Default for Svg {
             y: Len::ZERO,
             d: None,
             clip_path: None,
+            clip_shape: None,
             clip_rule: 0,
             mask: None,
             text_anchor: 0,
@@ -482,7 +484,19 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "rx" => auto_length(value, units).map(|v| svg.rx = v).is_some(),
         "ry" => auto_length(value, units).map(|v| svg.ry = v).is_some(),
         "d" => path_value(value).map(|v| svg.d = v).is_some(),
-        "clip-path" => reference(value).map(|v| svg.clip_path = v).is_some(),
+        "clip-path" => {
+            if let Some(url) = reference(value) {
+                svg.clip_path = url;
+                svg.clip_shape = None;
+                true
+            } else if let Some(shape) = crate::shape::parse(value, units) {
+                svg.clip_path = None;
+                svg.clip_shape = Some(Rc::new(shape));
+                true
+            } else {
+                false
+            }
+        }
         "mask" => reference(value).map(|v| svg.mask = v).is_some(),
         "clip-rule" => keyword(&FILL_RULES, value)
             .map(|v| svg.clip_rule = v)
@@ -543,7 +557,10 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "x" => svg.x = from.x,
         "y" => svg.y = from.y,
         "d" => svg.d.clone_from(&from.d),
-        "clip-path" => svg.clip_path.clone_from(&from.clip_path),
+        "clip-path" => {
+            svg.clip_path.clone_from(&from.clip_path);
+            svg.clip_shape.clone_from(&from.clip_shape);
+        }
         "mask" => svg.mask.clone_from(&from.mask),
         "clip-rule" => svg.clip_rule = from.clip_rule,
         "text-anchor" => svg.text_anchor = from.text_anchor,
@@ -613,10 +630,11 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
             .d
             .as_ref()
             .map_or_else(|| "none".to_owned(), |data| format!("path(\"{data}\")")),
-        "clip-path" => svg
-            .clip_path
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
+        "clip-path" => match (&svg.clip_path, &svg.clip_shape) {
+            (Some(url), _) => format!("url(\"{url}\")"),
+            (None, Some(shape)) => shape.css(),
+            (None, None) => "none".to_owned(),
+        },
         "mask" => svg
             .mask
             .as_ref()

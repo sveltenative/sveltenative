@@ -2034,6 +2034,40 @@ fn outer_svgs_clip_foreign_objects_at_their_content_box() {
 }
 
 #[test]
+fn css_clip_paths_clip_html_hits() {
+    let mut b = Builder::new();
+    let round = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 50px; height: 50px; clip-path: circle(20px at 25px 25px)",
+        )],
+    );
+    let child = b.element(round, "div", &[("style", "height: 50px; background: red")]);
+    let mut core = b.core();
+    core.update();
+    let (list, levels) = core.svg_clip(round).expect("clip");
+    assert_eq!(levels.len(), 1);
+    assert!(list.within(levels, 25.0, 25.0));
+    assert!(!list.within(levels, 2.0, 2.0));
+    let origin = core.absolute_frame(round).expect("round");
+    assert_eq!(core.hit_test(origin.x + 25.0, origin.y + 25.0), Some(child));
+    assert_ne!(core.hit_test(origin.x + 2.0, origin.y + 2.0), Some(child));
+    assert_ne!(core.hit_test(origin.x + 2.0, origin.y + 2.0), Some(round));
+    let painted = sveltenative_core::reference::paint(
+        &mut core,
+        round,
+        [origin.x, origin.y, 50.0, 50.0],
+        1.0,
+    )
+    .expect("painted");
+    let alpha = |x: u32, y: u32| painted.pixmap.pixel(x, y).expect("pixel").alpha();
+    assert_eq!(alpha(25, 25), 255);
+    assert_eq!(alpha(2, 2), 0);
+}
+
+#[test]
 fn masked_groups_carry_their_mask_coverage() {
     use sveltenative_core::{Member, Role};
     let mut b = Builder::new();

@@ -23,6 +23,7 @@ mod pseudo;
 pub mod reference;
 pub mod select;
 mod selection;
+pub mod shape;
 pub mod snap;
 pub mod stack;
 pub mod style;
@@ -136,6 +137,12 @@ pub enum OpError {
     MissingString(u32),
     MissingNode(u32, usize),
     Hierarchy(usize),
+}
+
+struct HtmlClip {
+    markup: String,
+    clip: vector::Clip,
+    key: u64,
 }
 
 struct Drawing {
@@ -385,6 +392,7 @@ pub struct Core {
     base_url: Option<url::Url>,
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
+    html_clips: rustc_hash::FxHashMap<NodeId, HtmlClip>,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
     split: bool,
@@ -439,6 +447,7 @@ impl Core {
             base_url: None,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
+            html_clips: rustc_hash::FxHashMap::default(),
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
             split: false,
@@ -1811,6 +1820,7 @@ impl Core {
         }
         self.sync_pins();
         self.sync_drawings();
+        self.sync_clips();
         if !self.split || std::mem::take(&mut self.restructure) {
             self.resplit();
         }
@@ -2353,11 +2363,159 @@ impl Core {
     }
 
     pub fn svg_clip(&self, id: NodeId) -> Option<(&vector::DisplayList, &[(usize, usize)])> {
+        if let Some(html) = self.html_clips.get(&id) {
+            return Some((&html.clip.list, &html.clip.levels));
+        }
         let member = self.members.get(&id)?;
         let Role::Group { clips, .. } = &member.role else {
             return None;
         };
         Some((self.drawn(member.svg)?, clips))
+    }
+
+    pub(crate) fn html_clip_key(&self, id: NodeId) -> u64 {
+        self.html_clips.get(&id).map_or(0, |clip| clip.key)
+    }
+
+    fn sync_clips(&mut self) {
+        if !self.changes.layout && self.changes.styles.is_empty() {
+            return;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        for index in 0..self.main_len {
+            let node = &self.render[index];
+            if node.id != node.style_of || node.paint != layout::Paint::Box {
+                continue;
+            }
+            let Some(style) = self.style(node.id) else {
+                continue;
+            };
+            let svg = &style.svg;
+            if svg.clip_path.is_none() && svg.clip_shape.is_none() {
+                continue;
+            }
+            if self
+                .tree
+                .element(node.id)
+                .is_some_and(|element| element.svg && element.tag != "svg")
+            {
+                continue;
+            }
+            let (width, height) = (node.frame.width, node.frame.height);
+            let source = match (&svg.clip_path, &svg.clip_shape) {
+                (Some(url), _) => {
+                    let id = url.strip_prefix('#').unwrap_or(url);
+                    let Some(owner) = self.svg_owner(id) else {
+                        continue;
+                    };
+                    vector::ClipSource::Url { owner, id }
+                }
+                (None, Some(clip)) => {
+                    let (area, radii) = self.reference_box(node, style, clip.reference);
+                    vector::ClipSource::Shape(clip.shape.as_ref().map_or_else(
+                        || format!("<path d=\"{}\"/>", shape::rounded(area, radii)),
+                        |shape| shape.element(area),
+                    ))
+                }
+                (None, None) => continue,
+            };
+            let id = node.id;
+            let (markup, built) = vector::clip(
+                &self.tree,
+                &self.styles,
+                self.measurer.as_ref(),
+                &source,
+                [width, height],
+                self.env.scale,
+            );
+            seen.insert(id);
+            if self
+                .html_clips
+                .get(&id)
+                .is_some_and(|clip| clip.markup == markup)
+            {
+                continue;
+            }
+            match built {
+                Some(clip) => {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&markup, &mut hasher);
+                    let key = std::hash::Hasher::finish(&hasher).max(1);
+                    self.html_clips.insert(id, HtmlClip { markup, clip, key });
+                }
+                None => {
+                    self.html_clips.remove(&id);
+                }
+            }
+            self.changes.styles.push(id);
+        }
+        let stale: Vec<NodeId> = self
+            .html_clips
+            .keys()
+            .copied()
+            .filter(|id| !seen.contains(id))
+            .collect();
+        for id in stale {
+            self.html_clips.remove(&id);
+            if self.tree.get(id).is_some() {
+                self.changes.styles.push(id);
+            }
+        }
+    }
+
+    fn svg_owner(&self, id: &str) -> Option<NodeId> {
+        let mut stack = vec![tree::HTML];
+        while let Some(node) = stack.pop() {
+            if let Some(element) = self.tree.element(node)
+                && element.svg
+                && element.tag == "clipPath"
+                && element.id.as_deref() == Some(id)
+            {
+                return self.tree.svg_root(node);
+            }
+            stack.extend(self.tree.element_children(node));
+        }
+        None
+    }
+
+    fn reference_box(
+        &self,
+        node: &RenderNode,
+        style: &ComputedStyle,
+        reference: u8,
+    ) -> ([f32; 4], [[f32; 2]; 4]) {
+        let (width, height) = (node.frame.width, node.frame.height);
+        let radii = ffi::corner_radii(style, width, height, |_| false);
+        let corners: [[f32; 2]; 4] = std::array::from_fn(|at| [radii[at * 2], radii[at * 2 + 1]]);
+        let border: [f32; 4] = std::array::from_fn(|side| style.border(side));
+        let edges: [f32; 4] = match shape::BOXES[usize::from(reference)] {
+            "padding-box" => border,
+            "content-box" | "fill-box" => {
+                std::array::from_fn(|side| border[side] + node.padding[side])
+            }
+            "margin-box" => node.margin.map(|margin| -margin),
+            _ => [0.0; 4],
+        };
+        let [top, right, bottom, left] = edges;
+        let sides = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        let corners = std::array::from_fn(|at| {
+            let [rx, ry] = corners[at];
+            let [dx, dy] = sides[at];
+            if rx <= 0.0 || ry <= 0.0 {
+                [0.0, 0.0]
+            } else {
+                [(rx - dx).max(0.0), (ry - dy).max(0.0)]
+            }
+        });
+        (
+            [
+                left,
+                top,
+                (width - left - right).max(0.0),
+                (height - top - bottom).max(0.0),
+            ],
+            corners,
+        )
     }
 
     pub fn svg_mask(&self, id: NodeId) -> Option<&vector::MaskImage> {
@@ -3886,6 +4044,12 @@ impl Core {
         let style = self.style(node.style_of);
         let (lx, ly) =
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
+        if node.id == node.style_of
+            && let Some(html) = self.html_clips.get(&node.id)
+            && !html.clip.list.within(&html.clip.levels, lx, ly)
+        {
+            return None;
+        }
         let (width, height) = (node.frame.width, node.frame.height);
         let inside = lx >= 0.0
             && ly >= 0.0

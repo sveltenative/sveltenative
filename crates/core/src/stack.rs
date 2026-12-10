@@ -169,6 +169,9 @@ pub fn creates_stacking(name: &str) -> bool {
             | "mix-blend-mode"
             | "perspective"
             | "isolation"
+            | "clip-path"
+            | "mask"
+            | "mask-image"
             | "transform-style"
     )
 }
@@ -296,6 +299,9 @@ impl Core {
             || !paint.backdrop.is_empty()
             || paint.blend != 0
             || paint.isolate
+            || style.svg.clip_path.is_some()
+            || style.svg.clip_shape.is_some()
+            || style.svg.mask.is_some()
             || paint.perspective.is_some()
             || preserves
             || container::used_contain(style, false)

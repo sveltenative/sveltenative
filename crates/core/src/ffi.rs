@@ -863,7 +863,7 @@ fn node_of(
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
-        clip: 0,
+        clip: core.html_clip_key(node.id),
         mask: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
