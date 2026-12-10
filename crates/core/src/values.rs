@@ -848,6 +848,43 @@ pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
                 _ => Some([a, b]),
             }
         }
+        parts if parts.len() <= 4 => {
+            let mut groups: Vec<(&str, Option<Len>)> = Vec::new();
+            for word in parts {
+                if matches!(*word, "left" | "right" | "top" | "bottom" | "center") {
+                    groups.push((word, None));
+                } else {
+                    let last = groups.last_mut()?;
+                    if last.1.is_some() || last.0 == "center" {
+                        return None;
+                    }
+                    last.1 = Some(length(word, units)?);
+                }
+            }
+            let edge = |(word, offset): (&str, Option<Len>)| -> (Len, Option<bool>) {
+                let offset = offset.unwrap_or(percent(0.0));
+                let far = Len {
+                    px: -offset.px,
+                    pct: 100.0 - offset.pct,
+                };
+                match word {
+                    "left" => (offset, Some(true)),
+                    "right" => (far, Some(true)),
+                    "top" => (offset, Some(false)),
+                    "bottom" => (far, Some(false)),
+                    _ => (percent(50.0), None),
+                }
+            };
+            let [first, second] = groups[..] else {
+                return None;
+            };
+            let ((a, a_axis), (b, b_axis)) = (edge(first), edge(second));
+            match (a_axis, b_axis) {
+                (Some(false), Some(false)) | (Some(true), Some(true)) => None,
+                (Some(false), _) | (_, Some(true)) => Some([b, a]),
+                _ => Some([a, b]),
+            }
+        }
         _ => None,
     }
 }

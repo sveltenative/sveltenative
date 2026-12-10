@@ -2915,9 +2915,46 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
         )
     };
     !longhands.is_empty()
-        && longhands
-            .iter()
-            .all(|(longhand, v)| is_keyword(v) || scratch.set(longhand, v, &initial, &units))
+        && longhands.iter().all(|(longhand, v)| {
+            is_keyword(v) || (in_range(longhand, v) && scratch.set(longhand, v, &initial, &units))
+        })
+}
+
+fn is_non_negative(name: &str) -> bool {
+    name.starts_with("padding")
+        || name.ends_with("-radius")
+        || (name.ends_with("width") && !name.starts_with("border-image"))
+        || name.ends_with("height")
+        || name.ends_with("-size") && name != "font-size-adjust"
+        || matches!(
+            name,
+            "line-height"
+                | "flex-grow"
+                | "flex-shrink"
+                | "flex-basis"
+                | "row-gap"
+                | "column-gap"
+                | "perspective"
+                | "column-count"
+                | "r"
+                | "rx"
+                | "ry"
+                | "tab-size"
+        )
+}
+
+fn in_range(name: &str, value: &str) -> bool {
+    if name == "font-weight"
+        && let Ok(weight) = value.trim().parse::<f32>()
+    {
+        return (1.0..=1000.0).contains(&weight);
+    }
+    !is_non_negative(name)
+        || values::split_top_level(value, ' ').iter().all(|part| {
+            let mut chars = part.trim().chars();
+            !(chars.next() == Some('-')
+                && chars.next().is_some_and(|c| c.is_ascii_digit() || c == '.'))
+        })
 }
 
 pub(crate) fn substitute(

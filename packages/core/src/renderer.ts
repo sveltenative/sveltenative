@@ -5066,9 +5066,20 @@ function requestFrame(): void {
 const fixup = { isPending: false, isPosted: false };
 
 function canKeepFocus(element: SNElement): boolean {
+  if (!isFocusable(element) || !isRendered(element)) return false;
+  for (
+    let current: SNElement = element, parent = current.parentElement;
+    parent != null;
+    current = parent, parent = parent.parentElement
+  )
+    if (
+      slots(parent).tag === "details" &&
+      !slots(parent).attributes.has("open") &&
+      detailsOf(current) !== parent
+    )
+      return false;
   return (
-    isFocusable(element) &&
-    isRendered(element) &&
+    computedOf(element, "display") !== "contents" &&
     computedOf(element, "visibility") === "visible"
   );
 }
@@ -7720,7 +7731,7 @@ function focusElement(
   isKeyboard = false,
   isForced = false,
 ): void {
-  if (next != null && !isForced && !isFocusable(next)) return;
+  if (next != null && !isForced && !canKeepFocus(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
   const host = nativeHost();

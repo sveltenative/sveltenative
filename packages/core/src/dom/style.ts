@@ -1,5 +1,11 @@
+import { nativeHost } from "#renderer";
 import { DOMException } from "#web/events";
-import { dashed, isPropertyName, PROPERTY_NAMES } from "./css-properties.ts";
+import {
+  dashed,
+  isPropertyName,
+  PROPERTY_NAMES,
+  resolve,
+} from "./css-properties.ts";
 
 type Declaration = { name: string; value: string; isImportant: boolean };
 type Owner = {
@@ -195,13 +201,123 @@ export function parseDeclarations(text: string): Array<Declaration> {
   return declarations;
 }
 
-function serialize(declarations: Array<Declaration>): string {
-  return declarations
+type Entry = [
+  name: string,
+  value: string,
+  isImportant: boolean,
+  source?: string,
+];
+type Block = { text: string; items: Array<Entry> };
+
+const blocks = new Map<string, Block>();
+
+const DESCRIPTOR_RULES = new Set([
+  "CSSFontFaceRule",
+  "CSSPropertyRule",
+  "CSSCounterStyleRule",
+  "CSSFontPaletteValuesRule",
+  "CSSFontFeatureValuesRule",
+]);
+
+function serialize(items: Array<Entry>): string {
+  return items
     .map(
-      ({ name, value, isImportant }) =>
+      ([name, value, isImportant]) =>
         `${name}: ${value}${isImportant ? " !important" : ""};`,
     )
     .join(" ");
+}
+
+function isRaw(style: CSSStyleDeclaration): boolean {
+  const rule = stateOf(style).parentRule;
+  return (
+    nativeHost()?.animations == null ||
+    (rule != null && DESCRIPTOR_RULES.has(rule.constructor.name))
+  );
+}
+
+function nameOf(style: CSSStyleDeclaration, name: string): string | null {
+  const key = normalizeName(name);
+  return isRaw(style) ? key : (resolve(key)?.name ?? null);
+}
+
+function ask(
+  style: CSSStyleDeclaration,
+  request: Record<string, unknown>,
+): Record<string, unknown> {
+  const host = nativeHost();
+  if (isRaw(style) || host?.animations == null) return fallback(request);
+  return JSON.parse(
+    host.animations(JSON.stringify({ op: "cssom", ...request })),
+  ) as Record<string, unknown>;
+}
+
+function fallback(request: Record<string, unknown>): Record<string, unknown> {
+  const items =
+    (request.items as Array<Entry> | undefined)?.slice() ??
+    parseDeclarations(String(request.text ?? "")).map(
+      ({ name, value, isImportant }): Entry => [name, value, isImportant],
+    );
+  const name = String(request.name ?? "");
+  const index = items.findIndex(([key]) => key === name);
+  const found = items[index];
+  if (request.action === "value")
+    return { value: found?.[1] ?? "", important: found?.[2] === true };
+  if (found != null && request.action === "remove") items.splice(index, 1);
+  if (request.action === "set") {
+    const entry: Entry = [
+      name,
+      String(request.value).trim(),
+      request.important === true,
+    ];
+    if (found == null) items.push(entry);
+    else items[index] = entry;
+  }
+  return { text: serialize(items), items, value: found?.[1] ?? "" };
+}
+
+function blockOf(
+  style: CSSStyleDeclaration,
+  answer: Record<string, unknown>,
+): Block {
+  const all = answer.items as Array<Entry>;
+  const items = isRaw(style)
+    ? all
+    : all.filter(([name]) => resolve(name) != null);
+  return {
+    text: items.length === all.length ? String(answer.text) : serialize(items),
+    items,
+  };
+}
+
+function parsed(style: CSSStyleDeclaration, source: string): Block {
+  if (isRaw(style))
+    return blockOf(style, ask(style, { action: "parse", text: source }));
+  const found = blocks.get(source);
+  if (found != null) return found;
+  if (blocks.size > 1024) blocks.clear();
+  const block = blockOf(style, ask(style, { action: "parse", text: source }));
+  blocks.set(source, block);
+  return block;
+}
+
+export function sourceValue(style: CSSStyleDeclaration, name: string): string {
+  const found = blockFor(style).items.find(([key]) => key === name);
+  return found?.[3] ?? style.getPropertyValue(name);
+}
+
+export function setTyped(
+  style: CSSStyleDeclaration,
+  name: string,
+  value: string,
+): void {
+  change(style, {
+    action: "set",
+    name: nameOf(style, name),
+    value,
+    important: false,
+    verbatim: true,
+  });
 }
 
 const computedStyles = new WeakSet<object>();
@@ -301,15 +417,33 @@ function stateOf(style: CSSStyleDeclaration): StyleState {
   return state;
 }
 
-function declarationsOf(style: CSSStyleDeclaration): Array<Declaration> {
-  return parseDeclarations(stateOf(style).source?.read() ?? "");
+function blockFor(style: CSSStyleDeclaration): Block {
+  return parsed(style, stateOf(style).source?.read() ?? "");
 }
 
-function write(
+function lookup(
   style: CSSStyleDeclaration,
-  declarations: Array<Declaration>,
-): void {
-  stateOf(style).source?.write(serialize(declarations));
+  key: string,
+): Record<string, unknown> {
+  const { items } = blockFor(style);
+  const found = items.find(([name]) => name === key);
+  if (found != null) return { value: found[1], important: found[2] };
+  if (isRaw(style) || resolve(key)?.shorthand !== true) return { value: "" };
+  return ask(style, { action: "value", items, name: key });
+}
+
+function change(
+  style: CSSStyleDeclaration,
+  request: Record<string, unknown>,
+): Record<string, unknown> {
+  const current = blockFor(style);
+  const answer = ask(style, { ...request, items: current.items });
+  const block = blockOf(style, answer);
+  if (block.text !== current.text) {
+    if (!isRaw(style)) blocks.set(block.text, block);
+    stateOf(style).source?.write(block.text);
+  }
+  return answer;
 }
 
 export function setParentRule(
@@ -347,9 +481,7 @@ export class CSSStyleDeclaration {
   }
 
   get cssText(): string {
-    return stateOf(this).computed == null
-      ? serialize(declarationsOf(this))
-      : "";
+    return stateOf(this).computed == null ? blockFor(this).text : "";
   }
 
   set cssText(text: string) {
@@ -358,12 +490,12 @@ export class CSSStyleDeclaration {
         "Failed to set the 'cssText' property on 'CSSStyleDeclaration': ",
         null,
       );
-    write(this, parseDeclarations(text));
+    stateOf(this).source?.write(parsed(this, text).text);
   }
 
   get length(): number {
     return stateOf(this).computed == null
-      ? declarationsOf(this).length
+      ? blockFor(this).items.length
       : COMPUTED_PROPERTIES.length;
   }
 
@@ -382,7 +514,7 @@ export class CSSStyleDeclaration {
 
   item(index: number): string {
     if (stateOf(this).computed != null) return COMPUTED_PROPERTIES[index] ?? "";
-    return declarationsOf(this)[index]?.name ?? "";
+    return blockFor(this).items[index]?.[0] ?? "";
   }
 
   *[Symbol.iterator](): Iterator<string> {
@@ -394,13 +526,11 @@ export class CSSStyleDeclaration {
     const key = normalizeName(name);
     const { computed } = stateOf(this);
     if (computed != null) return computed(key) ?? "";
-    return declarationsOf(this).find((item) => item.name === key)?.value ?? "";
+    return String(lookup(this, key).value);
   }
 
   getPropertyPriority(name: string): string {
-    const key = normalizeName(name);
-    return declarationsOf(this).find((item) => item.name === key)
-      ?.isImportant === true
+    return lookup(this, normalizeName(name)).important === true
       ? "important"
       : "";
   }
@@ -408,38 +538,28 @@ export class CSSStyleDeclaration {
   setProperty(name: string, value: string | null, priority = ""): void {
     if (stateOf(this).computed != null)
       throw readOnly(executing("setProperty"), name);
-    const key = normalizeName(name);
-    const text = value == null ? "" : value.trim();
-    if (text === "") {
+    const key = nameOf(this, name);
+    if (key == null) return;
+    const text = value ?? "";
+    if (text.trim() === "") {
       this.removeProperty(key);
       return;
     }
     if (priority !== "" && priority.toLowerCase() !== "important") return;
-    const declarations = declarationsOf(this);
-    const existing = declarations.find((item) => item.name === key);
-    if (existing == null)
-      declarations.push({
-        name: key,
-        value: text,
-        isImportant: priority !== "",
-      });
-    else {
-      existing.value = text;
-      existing.isImportant = priority !== "";
-    }
-    write(this, declarations);
+    change(this, {
+      action: "set",
+      name: key,
+      value: text,
+      important: priority !== "",
+    });
   }
 
   removeProperty(name: string): string {
     if (stateOf(this).computed != null)
       throw readOnly(executing("removeProperty"), name);
-    const key = normalizeName(name);
-    const declarations = declarationsOf(this);
-    const index = declarations.findIndex((item) => item.name === key);
-    if (index === -1) return "";
-    const [removed] = declarations.splice(index, 1);
-    write(this, declarations);
-    return removed?.value ?? "";
+    const key = nameOf(this, name);
+    if (key == null) return "";
+    return String(change(this, { action: "remove", name: key }).value);
   }
 
   toString(): string {
