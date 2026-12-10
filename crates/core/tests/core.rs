@@ -2585,3 +2585,35 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
     }
     unsafe { sveltenative_core::ffi::sn_core_free(host) };
 }
+
+#[test]
+fn svg_references_follow_the_first_id_in_the_document() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "20"), ("height", "20")]);
+    let gradient = b.element(svg, "linearGradient", &[("id", "paint")]);
+    b.element(gradient, "stop", &[("stop-color", "rgb(0 255 0)")]);
+    b.element(
+        svg,
+        "rect",
+        &[("width", "20"), ("height", "20"), ("fill", "url(#paint)")],
+    );
+    let earlier = b.element(BODY, "svg", &[("width", "0"), ("height", "0")]);
+    let gradient = b.element(earlier, "linearGradient", &[("id", "paint")]);
+    b.element(gradient, "stop", &[("stop-color", "rgb(255 0 0)")]);
+    let mut core = b.core();
+    let color = |core: &mut sveltenative_core::Core| {
+        core.update();
+        let origin = core.absolute_frame(svg).expect("frame");
+        let painted =
+            sveltenative_core::reference::paint(core, svg, [origin.x, origin.y, 20.0, 20.0], 1.0)
+                .expect("painted");
+        let pixel = painted.pixmap.pixel(10, 10).expect("pixel");
+        (pixel.red(), pixel.green())
+    };
+    assert_eq!(color(&mut core), (0, 255));
+    core.apply(&[op::INSERT, BODY, earlier, svg], &[])
+        .expect("moved");
+    assert_eq!(color(&mut core), (255, 0));
+    core.apply(&[op::REMOVE, earlier], &[]).expect("removed");
+    assert_eq!(color(&mut core), (0, 255));
+}

@@ -372,20 +372,6 @@ impl Polyline {
     }
 }
 
-fn find(tree: &Tree, root: NodeId, name: &str) -> Option<NodeId> {
-    for child in tree.children(root) {
-        if let Some(element) = tree.element(child) {
-            if element.id.as_deref() == Some(name) {
-                return Some(child);
-            }
-            if let Some(found) = find(tree, child, name) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
 struct TextLength {
     start: usize,
     end: usize,
@@ -594,7 +580,6 @@ fn turned(item: &Placed) -> (Option<[f32; 6]>, Option<[f32; 6]>) {
 pub fn layout(
     tree: &Tree,
     styles: &NodeVec<Option<ComputedStyle>>,
-    root: NodeId,
     id: NodeId,
     viewport: [f32; 2],
     measurer: &dyn TextMeasurer,
@@ -984,7 +969,8 @@ pub fn layout(
             .attr("href")
             .or_else(|| node.attr("xlink:href"))
             .map(|href| href.trim().trim_start_matches('#'))
-            .and_then(|name| find(tree, root, name))
+            .and_then(|name| crate::vector::first_by_id(tree, path, name))
+            .filter(|&target| tree.element(target).is_some_and(|element| element.svg))
             .and_then(|target| style_of(target)?.svg.d.clone());
         let line = data.map(|data| Polyline::new(&data));
         let members = placed
