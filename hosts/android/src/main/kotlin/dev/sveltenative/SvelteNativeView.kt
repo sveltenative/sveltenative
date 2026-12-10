@@ -343,6 +343,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal val isDark get() = views[0]?.isDark == true
+  internal val isCanvasDark get() = Color.luminance(canvasColor) <= 0.5f
 
   internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
 
@@ -452,6 +453,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
+        if (view.blend != 0) parentView?.refreshLayer()
       } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }

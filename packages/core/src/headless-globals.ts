@@ -13,7 +13,7 @@ export function hermesGlobals(
         report(error);
       }
     };
-  const timer =
+  const task =
     (callback: (...args: Array<unknown>) => void, args: Array<unknown>) =>
     (): void => {
       if (!isStopped()) guarded(callback, args)();
@@ -30,13 +30,13 @@ export function hermesGlobals(
       callback: (...args: Array<unknown>) => void,
       delay?: number,
       ...args: Array<unknown>
-    ) => setTimeout(timer(callback, args), delay),
+    ) => setTimeout(task(callback, args), delay),
     clearTimeout,
     setInterval: (
       callback: (...args: Array<unknown>) => void,
       delay?: number,
       ...args: Array<unknown>
-    ) => setInterval(timer(callback, args), delay),
+    ) => setInterval(task(callback, args), delay),
     clearInterval,
     queueMicrotask: (callback: () => void) => {
       queueMicrotask(guarded(callback, []));

@@ -2,6 +2,8 @@
 <resources>
   <style name="SvelteNative.Sheet" parent="Theme.Material3.Light.BottomSheetDialog">
     <item name="enableEdgeToEdge">true</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="bottomSheetStyle">@style/SvelteNative.Sheet.Modal</item>
@@ -9,6 +11,8 @@
 
   <style name="SvelteNative.Sheet.Dark" parent="Theme.Material3.Dark.BottomSheetDialog">
     <item name="enableEdgeToEdge">true</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="bottomSheetStyle">@style/SvelteNative.Sheet.Modal</item>
