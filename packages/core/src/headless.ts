@@ -36,8 +36,8 @@ import renderer, {
   body,
   clear,
   connect,
+  didHostKey,
   didPerformAction,
-  didTabFocus,
   elementById,
   emulateTyping,
   flush,
@@ -550,8 +550,14 @@ class Headless {
   }
 
   tab(isBackward = false): boolean {
+    return this.hardwareKey("Tab", { shiftKey: isBackward });
+  }
+
+  hardwareKey(key: string, { shiftKey = false } = {}): boolean {
     this.settle();
-    const isDone = didTabFocus(isBackward);
+    const isDone = didHostKey(key, true, shiftKey);
+    this.settle();
+    didHostKey(key, false, shiftKey);
     this.settle();
     return isDone;
   }

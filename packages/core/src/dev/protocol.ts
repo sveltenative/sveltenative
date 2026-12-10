@@ -47,6 +47,11 @@ export const OPERATIONS = {
     summary:
       "Types text into the matched input or textarea, where `\\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
   },
+  key: {
+    args: "<Enter | Space | Tab> [shift]",
+    summary:
+      "Presses a key on a hardware keyboard, with Shift if you add `shift`. The key goes to the focused element through the host's own key handling.",
+  },
   scroll: {
     args: "[selector] [dx] [dy]",
     summary:

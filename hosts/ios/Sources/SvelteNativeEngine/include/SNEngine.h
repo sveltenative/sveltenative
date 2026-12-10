@@ -12,6 +12,7 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineScreenshot;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
+- (void)enginePress:(NSString *)key shift:(BOOL)shift NS_SWIFT_NAME(enginePress(_:shift:));
 - (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
                 surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
 - (NSString *)engineNative:(double)handle
@@ -78,7 +79,8 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
-- (BOOL)tab:(BOOL)backward;
+- (BOOL)hardwareKey:(NSString *)key down:(BOOL)down shift:(BOOL)shift repeat:(BOOL)repeat
+    NS_SWIFT_NAME(hardwareKey(_:down:shift:repeat:));
 - (void)focused:(int32_t)target;
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;
