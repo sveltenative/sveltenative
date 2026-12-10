@@ -345,7 +345,7 @@ function checkOrigin(href: string, prefix: string): void {
   const url = new URL(href);
   if (location == null || url.protocol === "data:") return;
   const here = new URL(location.href);
-  if (url.protocol === "file:" && here.protocol === "file:") return;
+  if (here.origin === "null" && url.protocol === "file:") return;
   if (
     url.origin === here.origin &&
     (here.origin !== "null" || url.protocol === "blob:")
