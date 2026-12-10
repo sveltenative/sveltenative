@@ -65,6 +65,8 @@ export const PROPERTIES = [
   "d",
   "clip-path",
   "clip-rule",
+  "text-anchor",
+  "dominant-baseline",
   "transform-origin",
   "perspective",
   "perspective-origin",
@@ -200,9 +202,14 @@ export const PROPERTIES = [
   ]),
 ];
 
+const SVG_TEXT = ["white-space", "text-wrap-mode"];
+
 export const SKIPPED: Record<string, ReadonlyArray<string>> = {
   img: ["overflow-x", "overflow-y", "overflow", "aspect-ratio"],
   input: RADII,
+  text: [...SVG_TEXT, "display", "perspective-origin"],
+  tspan: SVG_TEXT,
+  textPath: SVG_TEXT,
 };
 
 export const SHAPES = [
@@ -213,6 +220,8 @@ export const SHAPES = [
   "line",
   "polyline",
   "polygon",
+  "text",
+  "tspan",
 ];
 
 export type Geometry = {
@@ -248,6 +257,7 @@ export const PSEUDO_PROPERTIES = [
 
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
+export const TEXT_GEOMETRY_TOLERANCE = 0.5;
 export const COLOR_TOLERANCE = 5e-4;
 
 const COLOR_FUNCTION = /\b(?:color|lab|lch|oklab|oklch)\([^)]*\)/g;

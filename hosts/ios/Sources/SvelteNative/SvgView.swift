@@ -67,6 +67,8 @@ enum SvgCommand {
   case pop
   case image(CGImage?, CGRect)
   case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool)
+  case text(
+    String, TextStyle, CGPoint, CGAffineTransform, fill: CGColor?, stroke: CGColor?, width: CGFloat)
 }
 
 struct SvgDrawing {
@@ -154,6 +156,14 @@ struct SvgDrawing {
         width: CGFloat(command.width), cap: [.butt, .round, .square][Int(min(command.cap, 2))],
         join: [.miter, .round, .bevel][Int(min(command.join, 2))], miter: CGFloat(command.miter), dashes: dashes,
         phase: CGFloat(command.dash_offset))
+    case 6:
+      let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
+      let stroke = command.stroke_color.a > 0 ? command.stroke_color.cgColor : nil
+      return .text(
+        String(decoding: bytes, as: UTF8.self), TextStyle(command.font),
+        CGPoint(x: CGFloat(command.rect.0), y: CGFloat(command.rect.1)), affine(command.path.transform),
+        fill: command.paint.kind == 1 ? command.paint.color.cgColor : nil, stroke: stroke,
+        width: CGFloat(command.width))
     case 5:
       let rect = CGRect(
         x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
@@ -209,6 +219,7 @@ final class SvgLayer: CALayer {
   var pictures: Dictionary<String, CGImage> = [:] {
     didSet { setNeedsDisplay() }
   }
+  weak var text: TextEngine?
   var origin = CGPoint.zero
 
   override init() {
@@ -228,12 +239,12 @@ final class SvgLayer: CALayer {
   override func draw(in context: CGContext) {
     guard let drawing else { return }
     context.translateBy(x: -origin.x, y: -origin.y)
-    drawing.draw(in: context, pictures: pictures)
+    drawing.draw(in: context, pictures: pictures, text: text)
   }
 }
 
 extension SvgDrawing {
-  func draw(in context: CGContext, pictures: Dictionary<String, CGImage> = [:]) {
+  func draw(in context: CGContext, pictures: Dictionary<String, CGImage> = [:], text: TextEngine? = nil) {
     var layers: Array<Bool> = []
     for command in commands {
       switch command {
@@ -281,6 +292,26 @@ extension SvgDrawing {
         guard let image else { continue }
         context.saveGState()
         Self.drawImage(image, in: rect, context)
+        context.restoreGState()
+      case .text(let string, let style, let origin, let transform, let fill, let stroke, let width):
+        guard let text else { continue }
+        let line = text.line(string, style: style)
+        context.saveGState()
+        context.concatenate(transform)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        if let fill {
+          context.textPosition = origin
+          context.setFillColor(fill)
+          context.setTextDrawingMode(.fill)
+          CTLineDraw(line, context)
+        }
+        if let stroke, width > 0 {
+          context.textPosition = origin
+          context.setStrokeColor(stroke)
+          context.setLineWidth(width)
+          context.setTextDrawingMode(.stroke)
+          CTLineDraw(line, context)
+        }
         context.restoreGState()
       case .picture(let href, let rect, let transform, let align, let slice):
         guard let image = pictures[href], image.width > 0, image.height > 0 else { continue }
@@ -356,7 +387,9 @@ extension SvgDrawing {
 }
 
 extension NodeView {
-  func showSvg(_ node: Node, scale: CGFloat, load: () -> SvgDrawing, picture: (String) -> CGImage?) {
+  func showSvg(
+    _ node: Node, scale: CGFloat, text: TextEngine, load: () -> SvgDrawing, picture: (String) -> CGImage?
+  ) {
     guard node.visible, node.svg != 0 else {
       vector?.removeFromSuperlayer()
       vector = nil
@@ -373,6 +406,7 @@ extension NodeView {
     drawn.frame = content
     Self.round(drawn, radii: node.clips ? contentRadii : [])
     drawn.origin = content.origin
+    drawn.text = text
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
     var found: Dictionary<String, CGImage> = [:]
     for href in drawn.drawing?.hrefs ?? [] {

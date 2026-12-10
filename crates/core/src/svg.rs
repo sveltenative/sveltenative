@@ -43,6 +43,8 @@ pub struct Svg {
     pub clip_path: Option<Rc<str>>,
     pub clip_rule: u8,
     pub mask: Option<Rc<str>>,
+    pub text_anchor: u8,
+    pub baseline: u8,
 }
 
 impl Default for Svg {
@@ -74,6 +76,8 @@ impl Default for Svg {
             clip_path: None,
             clip_rule: 0,
             mask: None,
+            text_anchor: 0,
+            baseline: 0,
         }
     }
 }
@@ -93,6 +97,8 @@ impl Svg {
             dasharray: parent.dasharray.clone(),
             dashoffset: parent.dashoffset,
             clip_rule: parent.clip_rule,
+            text_anchor: parent.text_anchor,
+            baseline: parent.baseline,
             ..Self::default()
         };
         if reset == **parent {
@@ -114,7 +120,7 @@ pub const TRANSFORM_BOXES: [&str; 5] = [
     "border-box",
 ];
 
-pub const INHERITED: [&str; 12] = [
+pub const INHERITED: [&str; 14] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -127,11 +133,26 @@ pub const INHERITED: [&str; 12] = [
     "stroke-dasharray",
     "stroke-dashoffset",
     "clip-rule",
+    "text-anchor",
+    "dominant-baseline",
+];
+
+pub const TEXT_ANCHORS: [&str; 3] = ["start", "middle", "end"];
+pub const BASELINES: [&str; 9] = [
+    "auto",
+    "alphabetic",
+    "ideographic",
+    "middle",
+    "central",
+    "mathematical",
+    "hanging",
+    "text-before-edge",
+    "text-after-edge",
 ];
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 21] = [
+pub const PRESENTATION: [&str; 29] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -153,6 +174,14 @@ pub const PRESENTATION: [&str; 21] = [
     "clip-path",
     "clip-rule",
     "mask",
+    "text-anchor",
+    "dominant-baseline",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "word-spacing",
 ];
 
 pub fn maps(tag: &str, name: &str) -> bool {
@@ -438,6 +467,12 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "clip-rule" => keyword(&FILL_RULES, value)
             .map(|v| svg.clip_rule = v)
             .is_some(),
+        "text-anchor" => keyword(&TEXT_ANCHORS, value)
+            .map(|v| svg.text_anchor = v)
+            .is_some(),
+        "dominant-baseline" => keyword(&BASELINES, value)
+            .map(|v| svg.baseline = v)
+            .is_some(),
         _ => false,
     }
 }
@@ -470,6 +505,8 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "clip-path" => svg.clip_path.clone_from(&from.clip_path),
         "mask" => svg.mask.clone_from(&from.mask),
         "clip-rule" => svg.clip_rule = from.clip_rule,
+        "text-anchor" => svg.text_anchor = from.text_anchor,
+        "dominant-baseline" => svg.baseline = from.baseline,
         _ => {}
     }
 }
@@ -540,6 +577,8 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
             .as_ref()
             .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
         "clip-rule" => FILL_RULES[usize::from(svg.clip_rule)].to_owned(),
+        "text-anchor" => TEXT_ANCHORS[usize::from(svg.text_anchor)].to_owned(),
+        "dominant-baseline" => BASELINES[usize::from(svg.baseline)].to_owned(),
         _ => return None,
     })
 }

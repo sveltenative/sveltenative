@@ -811,7 +811,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val count = canvas.save()
     if (flags and CLIPS != 0) clipContent(canvas, w, h)
     canvas.scale(root.density, root.density)
-    drawing.draw(canvas)
+    drawing.draw(canvas, root.typesetter, root.density)
     canvas.restoreToCount(count)
   }
 

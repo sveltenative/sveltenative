@@ -895,3 +895,56 @@ fn svg_filters_from_attributes_and_css_draw_as_bitmaps() {
     assert_eq!(rects.len(), 2);
     assert!(rects[0][2] > 10.0 && rects[1][2] > 10.0, "{rects:?}");
 }
+
+#[test]
+fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
+    let text = b.element(svg, "text", &[("x", "10"), ("y", "20")]);
+    b.text(text, "  a  ");
+    let span = b.element(text, "tspan", &[("fill", "red")]);
+    b.text(span, "b");
+    b.text(text, "  c ");
+    let turned = b.element(svg, "text", &[("x", "50"), ("y", "50"), ("rotate", "90")]);
+    b.text(turned, "R");
+    let defs = b.element(svg, "defs", &[]);
+    b.element(defs, "path", &[("id", "line"), ("d", "M0 80 H100")]);
+    let along = b.element(svg, "text", &[]);
+    let path = b.element(
+        along,
+        "textPath",
+        &[("href", "#line"), ("startOffset", "10")],
+    );
+    b.text(path, "xy");
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let runs: Vec<(u32, String, [f32; 4], [f32; 6])> = list
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            sveltenative_core::vector::Command::Text {
+                node,
+                run,
+                transform,
+            } => {
+                let run = &list.runs[*run];
+                Some((*node, run.text.clone(), run.bounds(), *transform))
+            }
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<&str> = runs.iter().map(|run| run.1.as_str()).collect();
+    assert_eq!(texts, ["a ", "b", " c", "R", "x", "y"]);
+    assert_eq!(runs[1].0, span);
+    assert_eq!(runs[0].2, [10.0, 7.0, 32.0, 16.0]);
+    assert_eq!(runs[1].2, [42.0, 7.0, 16.0, 16.0]);
+    assert_eq!(runs[3].2.map(f32::round), [47.0, 50.0, 16.0, 16.0]);
+    let [x, y, width, height] = runs[4].2;
+    assert_eq!([x, y, width, height], [10.0, 67.0, 16.0, 16.0]);
+    assert_eq!(runs[5].2[0], 26.0);
+    assert_eq!(
+        core.css_value(span, "fill").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+}

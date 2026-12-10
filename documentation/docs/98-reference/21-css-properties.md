@@ -624,36 +624,38 @@ These properties are not supported:
 
 ## Scalable Vector Graphics
 
-| Property            | Values                                    | Not supported                                        |
-| ------------------- | ----------------------------------------- | ---------------------------------------------------- |
-| `cx`                | `<length>`, `<percentage>`                |                                                      |
-| `cy`                | `<length>`, `<percentage>`                |                                                      |
-| `d`                 | `none`                                    | `<string>`                                           |
-| `fill`              | `none`, `<color>`, `<url>`                | `context-fill`, `context-stroke`                     |
-| `fill-opacity`      | `<number>`, `<percentage>`                |                                                      |
-| `fill-rule`         | `nonzero`, `evenodd`                      |                                                      |
-| `r`                 | `<length>`, `<percentage>`                |                                                      |
-| `rx`                | `<length-percentage>`, `auto`             |                                                      |
-| `ry`                | `<length-percentage>`, `auto`             |                                                      |
-| `stop-color`        | `<color>`                                 |                                                      |
-| `stop-opacity`      | `<number>`, `<percentage>`                |                                                      |
-| `stroke`            | `none`, `<color>`, `<url>`                | `context-fill`, `context-stroke`                     |
-| `stroke-dasharray`  | `none`, `<length-percentage>`, `<number>` |                                                      |
-| `stroke-dashoffset` | `<length-percentage>`, `<number>`         |                                                      |
-| `stroke-linecap`    | `butt`, `round`, `square`                 |                                                      |
-| `stroke-linejoin`   | `miter`, `round`, `bevel`                 | `miter-clip`, `arcs`                                 |
-| `stroke-miterlimit` | `<number>`                                |                                                      |
-| `stroke-opacity`    | `<number>`, `<percentage>`                |                                                      |
-| `stroke-width`      | `<length-percentage>`, `<number>`         |                                                      |
-| `text-rendering`    | Accepted, with no effect                  |                                                      |
-| `vector-effect`     | `none`, `non-scaling-stroke`              | `non-scaling-size`, `non-rotation`, `fixed-position` |
-| `visibility`        | `visible`, `hidden`, `collapse`           |                                                      |
-| `x`                 | `<length>`, `<percentage>`                |                                                      |
-| `y`                 | `<length>`, `<percentage>`                |                                                      |
+| Property            | Values                                                                              | Not supported                                        |
+| ------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `cx`                | `<length>`, `<percentage>`                                                          |                                                      |
+| `cy`                | `<length>`, `<percentage>`                                                          |                                                      |
+| `d`                 | `none`                                                                              | `<string>`                                           |
+| `dominant-baseline` | `auto`, `alphabetic`, `ideographic`, `middle`, `central`, `mathematical`, `hanging` | `text-bottom`, `text-top`                            |
+| `fill`              | `none`, `<color>`, `<url>`                                                          | `context-fill`, `context-stroke`                     |
+| `fill-opacity`      | `<number>`, `<percentage>`                                                          |                                                      |
+| `fill-rule`         | `nonzero`, `evenodd`                                                                |                                                      |
+| `r`                 | `<length>`, `<percentage>`                                                          |                                                      |
+| `rx`                | `<length-percentage>`, `auto`                                                       |                                                      |
+| `ry`                | `<length-percentage>`, `auto`                                                       |                                                      |
+| `stop-color`        | `<color>`                                                                           |                                                      |
+| `stop-opacity`      | `<number>`, `<percentage>`                                                          |                                                      |
+| `stroke`            | `none`, `<color>`, `<url>`                                                          | `context-fill`, `context-stroke`                     |
+| `stroke-dasharray`  | `none`, `<length-percentage>`, `<number>`                                           |                                                      |
+| `stroke-dashoffset` | `<length-percentage>`, `<number>`                                                   |                                                      |
+| `stroke-linecap`    | `butt`, `round`, `square`                                                           |                                                      |
+| `stroke-linejoin`   | `miter`, `round`, `bevel`                                                           | `miter-clip`, `arcs`                                 |
+| `stroke-miterlimit` | `<number>`                                                                          |                                                      |
+| `stroke-opacity`    | `<number>`, `<percentage>`                                                          |                                                      |
+| `stroke-width`      | `<length-percentage>`, `<number>`                                                   |                                                      |
+| `text-anchor`       | `start`, `middle`, `end`                                                            |                                                      |
+| `text-rendering`    | Accepted, with no effect                                                            |                                                      |
+| `vector-effect`     | `none`, `non-scaling-stroke`                                                        | `non-scaling-size`, `non-rotation`, `fixed-position` |
+| `visibility`        | `visible`, `hidden`, `collapse`                                                     |                                                      |
+| `x`                 | `<length>`, `<percentage>`                                                          |                                                      |
+| `y`                 | `<length>`, `<percentage>`                                                          |                                                      |
 
 These properties are not supported:
 
-`color-interpolation`, `dominant-baseline`, `marker`, `marker-end`, `marker-mid`, `marker-start`, `paint-order`, `path-length`, `shape-rendering`, `stroke-color`, `text-anchor`
+`color-interpolation`, `marker`, `marker-end`, `marker-mid`, `marker-start`, `paint-order`, `path-length`, `shape-rendering`, `stroke-color`
 
 ## Scroll-driven Animations
 

@@ -38,7 +38,7 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   border-start-end-radius border-start-start-radius border-top-color
   border-top-left-radius border-top-right-radius border-top-style
   border-top-width bottom box-shadow box-sizing caret-color clip-path clip-rule color
-  color-scheme column-gap container-name container-type cx cy d direction display
+  color-scheme column-gap container-name container-type cx cy d direction display dominant-baseline
   fill fill-opacity fill-rule filter flex-basis flex-direction flex-grow
   flex-shrink flex-wrap font-family font-feature-settings font-size
   font-style font-variant-numeric font-weight grid-auto-columns
@@ -57,7 +57,7 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   padding-left padding-right padding-top pointer-events position r right
   rotate row-gap rx ry scale stop-color stop-opacity stroke stroke-dasharray
   stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
-  stroke-opacity stroke-width text-align text-decoration
+  stroke-opacity stroke-width text-align text-anchor text-decoration
   text-decoration-color text-decoration-line text-decoration-style
   text-indent text-overflow text-transform text-wrap-mode top transform
   transform-box transform-origin transition-behavior transition-delay transition-duration

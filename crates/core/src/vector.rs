@@ -6,6 +6,7 @@ use usvg::tiny_skia_path::{self, PathSegment};
 use crate::paint::{self, Affine};
 use crate::style::{ComputedStyle, Display};
 use crate::svg::{Fallback, SvgPaint};
+use crate::text::TextMeasurer;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::values::{Len, Rgba};
 
@@ -115,13 +116,12 @@ const PASSTHROUGH: &[&str] = &[
     "z",
 ];
 
-const SKIPPED: [&str; 7] = [
+const SKIPPED: [&str; 6] = [
     "style",
     "title",
     "desc",
     "metadata",
     "script",
-    "text",
     "foreignObject",
 ];
 
@@ -136,6 +136,7 @@ pub struct Markup {
     pub boxes: HashMap<NodeId, [f32; 4]>,
     pub viewports: HashMap<NodeId, [f32; 2]>,
     pub images: HashMap<NodeId, Picture>,
+    pub runs: HashMap<String, crate::svg_text::Run>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -235,6 +236,8 @@ fn paint_attributes(out: &mut String, name: &str, paint: &SvgPaint, opacity: f32
 struct Writer<'a> {
     tree: &'a Tree,
     styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
+    measurer: &'a dyn TextMeasurer,
+    root: NodeId,
     reference: [f32; 2],
     objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
     pending: bool,
@@ -242,6 +245,40 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    fn runs(&mut self, id: NodeId) {
+        let runs = crate::svg_text::layout(
+            self.tree,
+            self.styles,
+            self.root,
+            id,
+            self.reference,
+            self.measurer,
+        );
+        for run in runs {
+            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            let out = &mut self.markup.text;
+            out.push_str("<rect");
+            attribute(out, "id", &name);
+            attribute(out, "x", &run.x.to_string());
+            attribute(out, "y", &(run.y - run.ascent).to_string());
+            attribute(out, "width", &run.width.max(0.001).to_string());
+            attribute(
+                out,
+                "height",
+                &(run.ascent + run.descent).max(0.001).to_string(),
+            );
+            attribute(out, "fill", "#000000");
+            attribute(out, "fill-opacity", "0");
+            attribute(out, "stroke", "none");
+            if let Some(local) = run.local {
+                let values: Vec<String> = local.iter().map(f32::to_string).collect();
+                attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            }
+            out.push_str("/>");
+            self.markup.runs.insert(name, run);
+        }
+    }
+
     fn element(&mut self, id: NodeId, size: Option<[f32; 2]>) {
         let Some(element) = self.tree.element(id) else {
             return;
@@ -256,10 +293,11 @@ impl Writer<'_> {
         if is_image {
             self.markup.images.insert(id, picture(element));
         }
-        let written = if is_image {
-            "rect"
-        } else {
-            element.tag.as_str()
+        let is_text = element.tag == "text";
+        let written = match element.tag.as_str() {
+            "image" => "rect",
+            "text" => "g",
+            tag => tag,
         };
         let out = &mut self.markup.text;
         out.push('<');
@@ -422,6 +460,11 @@ impl Writer<'_> {
             self.markup.non_scaling.insert(id);
         }
         self.markup.text.push('>');
+        if is_text {
+            self.runs(id);
+            self.markup.text.push_str("</g>");
+            return;
+        }
         let children: Vec<NodeId> = self
             .tree
             .children(id)
@@ -447,6 +490,7 @@ pub fn markup(
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
     root: NodeId,
     size: [f32; 2],
+    measurer: &dyn TextMeasurer,
 ) -> Markup {
     let reference = tree
         .element(root)
@@ -456,6 +500,8 @@ pub fn markup(
     let mut writer = Writer {
         tree,
         styles,
+        measurer,
+        root,
         reference,
         objects: None,
         pending: false,
@@ -469,6 +515,8 @@ pub fn markup(
     let mut writer = Writer {
         tree,
         styles,
+        measurer,
+        root,
         reference,
         objects: Some(&objects),
         pending: false,
@@ -601,6 +649,11 @@ pub enum Command {
         transform: Affine,
         picture: usize,
     },
+    Text {
+        node: NodeId,
+        run: usize,
+        transform: Affine,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -620,6 +673,7 @@ pub struct DisplayList {
     pub clips: Vec<Shape>,
     pub bitmaps: Vec<Bitmap>,
     pub pictures: Vec<Picture>,
+    pub runs: Vec<crate::svg_text::Run>,
 }
 
 impl DisplayList {
@@ -667,6 +721,42 @@ impl DisplayList {
             }
         }
         builder.finish()
+    }
+}
+
+pub fn concat(a: &Affine, b: &Affine) -> Affine {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+impl crate::svg_text::Run {
+    pub fn bounds(&self) -> [f32; 4] {
+        let rect = [
+            self.x,
+            self.y - self.ascent,
+            self.width,
+            self.ascent + self.descent,
+        ];
+        let Some(local) = self.local else {
+            return rect;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (x, y) in [
+            (rect[0], rect[1]),
+            (rect[0] + rect[2], rect[1]),
+            (rect[0], rect[1] + rect[3]),
+            (rect[0] + rect[2], rect[1] + rect[3]),
+        ] {
+            let (x, y) = paint::apply(&local, x, y);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        [x0, y0, x1 - x0, y1 - y0]
     }
 }
 
@@ -795,6 +885,22 @@ impl Flattener<'_> {
             return;
         }
         let node = self.markup.ids.get(path.id()).copied().unwrap_or(u32::MAX);
+        if let Some(run) = self.markup.runs.get(path.id()) {
+            if run.fill.is_some() || run.stroke.is_some() {
+                self.list.runs.push(run.clone());
+                let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
+                    usvg::Transform::from_row(a, b, c, d, e, f)
+                        .invert()
+                        .map(|inverse| transform.pre_concat(inverse))
+                });
+                self.list.commands.push(Command::Text {
+                    node: run.owner,
+                    run: self.list.runs.len() - 1,
+                    transform: affine(ctm.unwrap_or(transform)),
+                });
+            }
+            return;
+        }
         if let Some(picture) = self.markup.images.get(&node) {
             let bounds = path.data().bounds();
             self.list.pictures.push(picture.clone());

@@ -34,6 +34,21 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   private class Href(val href: String, val rect: RectF, val transform: Matrix, val align: Int, val slice: Boolean) :
     Command
 
+  private class Text(
+    val text: String,
+    val family: String,
+    val x: Float,
+    val y: Float,
+    val transform: Matrix,
+    val size: Float,
+    val weight: Int,
+    val italic: Boolean,
+    val letterSpacing: Float,
+    val fill: Int?,
+    val stroke: Int?,
+    val width: Float,
+  ) : Command
+
   val pictures = HashMap<String, Bitmap>()
 
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
@@ -96,15 +111,30 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val transform = reader.matrix()
           val align = reader.int()
           val slice = reader.int() == 1
-          val href = String(CharArray(reader.int()) { reader.int().toChar() })
+          val href = reader.string()
           commands.add(Href(href, rect, transform, align, slice))
+        }
+        TEXT -> {
+          val x = reader.float()
+          val y = reader.float()
+          val transform = reader.matrix()
+          val size = reader.float()
+          val weight = reader.int()
+          val italic = reader.int() == 1
+          val letterSpacing = reader.float()
+          val fill = Paint().also(reader::paint).takeIf { it.color != Color.TRANSPARENT }?.color
+          val stroke = reader.color().takeIf { Color.alpha(it) > 0 }
+          val width = reader.float()
+          val family = reader.string()
+          val text = reader.string()
+          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, fill, stroke, width))
         }
         else -> commands.add(Pop)
       }
     }
   }
 
-  fun draw(canvas: Canvas) {
+  fun draw(canvas: Canvas, typesetter: Typesetter? = null, density: Float = 1f) {
     val stack = ArrayList<Int>()
     for (command in commands) {
       when (command) {
@@ -123,8 +153,28 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
         is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
         is Href -> pictures[command.href]?.let { drawHref(canvas, command, it) }
+        is Text -> if (typesetter != null) drawText(canvas, command, typesetter, density)
       }
     }
+  }
+
+  private fun drawText(canvas: Canvas, command: Text, typesetter: Typesetter, density: Float) {
+    val paint = typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing)
+    val count = canvas.save()
+    canvas.concat(command.transform)
+    canvas.translate(command.x, 0f)
+    canvas.scale(1f / density, 1f / density)
+    val baseline = command.y * density
+    val passes = listOfNotNull(command.fill?.let { it to Paint.Style.FILL }, command.stroke?.let { it to Paint.Style.STROKE })
+    for ((color, style) in passes) {
+      paint.color = color
+      paint.style = style
+      paint.strokeWidth = command.width * density
+      typesetter.draw(canvas, command.text, paint, command.family, command.weight, command.italic, 0f, baseline, false, 0f)
+    }
+    paint.style = Paint.Style.FILL
+    paint.strokeWidth = 0f
+    canvas.restoreToCount(count)
   }
 
   private fun drawHref(canvas: Canvas, command: Href, bitmap: Bitmap) {
@@ -155,6 +205,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     fun float(): Float = values.getOrElse(position++) { 0f }
 
     fun int(): Int = float().toInt()
+
+    fun string(): String = String(CharArray(int()) { int().toChar() })
 
     fun matrix(): Matrix {
       val a = FloatArray(6) { float() }
@@ -234,6 +286,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     const val PUSH = 2
     const val IMAGE = 4
     const val PICTURE = 5
+    const val TEXT = 6
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3

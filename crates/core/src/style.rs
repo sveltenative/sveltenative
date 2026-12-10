@@ -2758,7 +2758,11 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
             None
         } else if name == "d" {
             Some(format!("path(\"{value}\")"))
-        } else if matches!(name.as_str(), "width" | "height") && value.parse::<f32>().is_ok() {
+        } else if matches!(
+            name.as_str(),
+            "width" | "height" | "font-size" | "letter-spacing" | "word-spacing"
+        ) && value.parse::<f32>().is_ok()
+        {
             Some(format!("{value}px"))
         } else {
             Some(value.to_owned())

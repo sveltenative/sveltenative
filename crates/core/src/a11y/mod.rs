@@ -345,6 +345,27 @@ const SVG_HIDDEN: [&str; 15] = [
     "stop",
 ];
 
+fn svg_text(tree: &Tree, id: NodeId) -> String {
+    let mut ancestor = tree.node(id).parent;
+    while let Some(parent) = ancestor {
+        match tree.element(parent) {
+            Some(element) if element.svg && element.tag == "text" => {
+                let Kind::Text(text) = &tree.node(id).kind else {
+                    return String::new();
+                };
+                return text.split_whitespace().collect::<Vec<&str>>().join(" ");
+            }
+            Some(element)
+                if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
+            {
+                ancestor = tree.node(parent).parent;
+            }
+            _ => return String::new(),
+        }
+    }
+    String::new()
+}
+
 fn svg_hidden(element: &Element) -> bool {
     element.svg && SVG_HIDDEN.contains(&element.tag.as_str())
 }
@@ -367,6 +388,9 @@ fn svg_titled(tree: &Tree, id: NodeId, element: &Element) -> bool {
 fn svg_implicit(tree: &Tree, id: NodeId, element: &Element) -> Option<Role> {
     if svg_link(element) {
         return Some(Role::Link);
+    }
+    if element.tag == "text" && has_text(Some(&name::text_content(tree, id))) {
+        return Some(Role::GenericContainer);
     }
     if !svg_titled(tree, id, element) {
         return None;
@@ -1382,6 +1406,7 @@ impl Accessibility {
                 {
                     "  ".to_owned()
                 }
+                Generated::Plain | Generated::Unnamed if ctx.in_svg => svg_text(names.tree, id),
                 Generated::Plain | Generated::Unnamed => rendered_text(names.core, id),
             }
         };

@@ -129,6 +129,19 @@ fn svg_command(
             out.bounds = Some(floats(rect));
             return out;
         }
+        Command::Text {
+            node,
+            run,
+            transform,
+        } => {
+            let run = &list.runs[*run];
+            out.kind = "text".to_owned();
+            out.node = Some(*node);
+            out.transform = floats(transform);
+            out.bounds = Some(floats(&run.bounds()));
+            out.paint = run.fill.map(|fill| fill.to_css());
+            return out;
+        }
         Command::Shape { node, shape } => {
             out.kind = "shape".to_owned();
             out.node = Some(*node);

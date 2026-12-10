@@ -350,6 +350,19 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.push_back(static_cast<float>(href.size()));
       for (char16_t unit : href) out.push_back(static_cast<float>(unit));
     }
+    if (command.kind == 6) {
+      out.insert(out.end(), command.rect, command.rect + 2);
+      out.insert(out.end(), command.path.transform, command.path.transform + 6);
+      out.insert(out.end(), {command.font.size, static_cast<float>(command.font.weight), command.font.italic ? 1.0f : 0.0f,
+                             command.font.letter_spacing});
+      encodePaint(out, command.paint);
+      encodeColor(out, command.stroke_color);
+      out.push_back(command.width);
+      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len)}) {
+        out.push_back(static_cast<float>(value.size()));
+        for (char16_t unit : value) out.push_back(static_cast<float>(unit));
+      }
+    }
     if (command.kind > 1) continue;
     encodePath(out, command.path);
     encodePaint(out, command.paint);

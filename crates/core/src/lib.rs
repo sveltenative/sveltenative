@@ -16,6 +16,7 @@ pub mod select;
 pub mod stack;
 pub mod style;
 pub mod svg;
+pub mod svg_text;
 pub mod text;
 pub mod tree;
 pub mod values;
@@ -1195,7 +1196,7 @@ impl Core {
             {
                 continue;
             }
-            let markup = vector::markup(&self.tree, &self.styles, id, size);
+            let markup = vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref());
             if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
             {
                 continue;
@@ -1229,7 +1230,7 @@ impl Core {
             .element(id)
             .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
         Some(vector::build(
-            &vector::markup(&self.tree, &self.styles, id, size),
+            &vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
             [0.0, 0.0],
             self.env.scale,
         ))
@@ -2169,6 +2170,11 @@ impl Core {
                     transform,
                     ..
                 } => (node, Some(*rect), transform),
+                vector::Command::Text {
+                    node,
+                    run,
+                    transform,
+                } => (node, Some(list.runs[*run].bounds()), transform),
                 _ => continue,
             };
             let mut current = Some(*node);

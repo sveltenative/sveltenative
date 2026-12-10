@@ -334,7 +334,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
-- Inline SVG does not draw `<text>` or `<foreignObject>`.
+- Inline SVG does not draw `<foreignObject>`.
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The core ignores `@starting-style`, so an element's first style never starts a transition.
 - Custom properties always animate discretely, even when `@property` registers a syntax.

@@ -23,7 +23,10 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Inline SVG
 
-- `<text>` and `<foreignObject>` inside an `<svg>` are ignored
+- `<foreignObject>` inside an `<svg>` is ignored
+- `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
+- `<text>` takes only solid colors for `fill` and `stroke`, and ignores `textLength`, `lengthAdjust`, and vertical writing modes
+- `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
 
 ## Text and fonts
 

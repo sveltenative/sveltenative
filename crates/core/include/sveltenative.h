@@ -262,6 +262,8 @@ typedef struct {
   size_t text_len;
   uint8_t align;
   bool slice;
+  SnFont font;
+  SnColor stroke_color;
 } SnSvgCommand;
 
 typedef struct {
