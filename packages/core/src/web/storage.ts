@@ -27,12 +27,31 @@ export class QuotaExceededError extends DOMException {
 idl(QuotaExceededError);
 
 const STORAGE = Symbol("Storage");
-const storages = slotted<{
-  items: Map<string, string>;
+type Slot = {
+  items: Map<string, string> | null;
   backend: StorageBackend | null;
   size: number;
-}>();
+};
+
+const storages = slotted<Slot>();
 const builtIns = new Set<PropertyKey>();
+
+function itemsOf(slot: Slot): Map<string, string> {
+  if (slot.items != null) return slot.items;
+  const items = new Map<string, string>();
+  slot.items = items;
+  if (slot.backend == null) return items;
+  const stored = JSON.parse(slot.backend.load() || "{}") as Record<
+    string,
+    unknown
+  >;
+  for (const [key, value] of Object.entries(stored)) {
+    if (typeof value !== "string") continue;
+    items.set(key, value);
+    slot.size += key.length + value.length;
+  }
+  return items;
+}
 
 function isNamed(property: PropertyKey): property is string {
   return typeof property === "string" && !builtIns.has(property);
@@ -42,24 +61,12 @@ export class Storage {
   constructor(token?: symbol, backend: StorageBackend | null = null) {
     if (token !== STORAGE)
       throw new TypeError("Failed to construct 'Storage': Illegal constructor");
-    const items = new Map<string, string>();
-    const slot = { items, backend, size: 0 };
-    if (backend != null) {
-      const stored = JSON.parse(backend.load() || "{}") as Record<
-        string,
-        unknown
-      >;
-      for (const [key, value] of Object.entries(stored)) {
-        if (typeof value !== "string") continue;
-        items.set(key, value);
-        slot.size += key.length + value.length;
-      }
-    }
+    const slot: Slot = { items: null, backend, size: 0 };
     const storage = new Proxy(this, {
       get(target, property, receiver) {
         if (!isNamed(property))
           return Reflect.get(target, property, receiver) as unknown;
-        return items.get(property);
+        return itemsOf(slot).get(property);
       },
       set(target, property, value: unknown, receiver) {
         if (!isNamed(property))
@@ -73,14 +80,14 @@ export class Storage {
       },
       has(target, property) {
         if (!isNamed(property)) return Reflect.has(target, property);
-        return items.has(property);
+        return itemsOf(slot).has(property);
       },
       ownKeys() {
-        return [...items.keys()];
+        return [...itemsOf(slot).keys()];
       },
       getOwnPropertyDescriptor(target, property) {
         if (!isNamed(property)) return;
-        const value = items.get(property);
+        const value = itemsOf(slot).get(property);
         return value == null
           ? undefined
           : { value, writable: true, enumerable: true, configurable: true };
@@ -91,12 +98,13 @@ export class Storage {
   }
 
   get length(): number {
-    return storages.slot(this).items.size;
+    return itemsOf(storages.slot(this)).size;
   }
 
   key(index: number): string | null {
     let at = 0;
-    for (const key of storages.slot(this).items.keys()) {
+    const items = itemsOf(storages.slot(this));
+    for (const key of items.keys()) {
       if (at === Math.trunc(index)) return key;
       at++;
     }
@@ -104,14 +112,15 @@ export class Storage {
   }
 
   getItem(key: string): string | null {
-    return storages.slot(this).items.get(key) ?? null;
+    return itemsOf(storages.slot(this)).get(key) ?? null;
   }
 
   setItem(key: string, value: string): void {
     const slot = storages.slot(this);
+    const items = itemsOf(slot);
     const name = key;
     const text = value;
-    const previous = slot.items.get(name);
+    const previous = items.get(name);
     if (previous === text) return;
     const size =
       slot.size -
@@ -123,24 +132,26 @@ export class Storage {
         `Failed to execute 'setItem' on 'Storage': Setting the value of '${name}' exceeded the quota.`,
       );
     slot.size = size;
-    slot.items.set(name, text);
+    items.set(name, text);
     slot.backend?.set(name, text);
   }
 
   removeItem(key: string): void {
     const slot = storages.slot(this);
+    const items = itemsOf(slot);
     const name = key;
-    const previous = slot.items.get(name);
+    const previous = items.get(name);
     if (previous == null) return;
     slot.size -= name.length + previous.length;
-    slot.items.delete(name);
+    items.delete(name);
     slot.backend?.set(name, null);
   }
 
   clear(): void {
     const slot = storages.slot(this);
-    if (slot.items.size === 0) return;
-    slot.items.clear();
+    const items = itemsOf(slot);
+    if (items.size === 0) return;
+    items.clear();
     slot.size = 0;
     slot.backend?.clear();
   }

@@ -12,6 +12,7 @@ final class Storage: @unchecked Sendable {
 
   init(origin: String) {
     name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
+    queue.async { [self] in _ = open() }
   }
 
   deinit {
