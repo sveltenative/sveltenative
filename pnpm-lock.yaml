@@ -388,6 +388,8 @@ importers:
 
   crates/node/npm/linux-arm64-gnu: {}
 
+  crates/node/npm/linux-arm64-musl: {}
+
   crates/node/npm/linux-x64-gnu: {}
 
   crates/node/npm/linux-x64-musl: {}
@@ -554,6 +556,9 @@ importers:
       '@sveltenative/core-linux-arm64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-arm64-gnu
+      '@sveltenative/core-linux-arm64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-musl
       '@sveltenative/core-linux-x64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-gnu

@@ -27,6 +27,11 @@ const TARGETS: Record<
     library: LINUX,
     libc: "musl",
   },
+  "linux-arm64-musl": {
+    triple: "aarch64-unknown-linux-musl",
+    library: LINUX,
+    libc: "musl",
+  },
 };
 
 const root = path.resolve(import.meta.dirname, "..");
