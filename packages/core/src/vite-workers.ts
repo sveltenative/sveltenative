@@ -97,9 +97,13 @@ export async function bundleWorker(
   entry: string,
   mode: string,
 ): Promise<Bundle> {
+  if (config.configFile == null)
+    throw new Error(
+      `${entry} is a Web Worker, and bundling workers needs a Vite config file`,
+    );
   const builder = await createBuilder({
     root: config.root,
-    configFile: config.configFile ?? false,
+    configFile: config.configFile,
     mode,
     logLevel: "warn",
     plugins: [{ name: WORKER_ENTRY, api: { entry } }],
@@ -151,12 +155,15 @@ function nameOf(file: string): string {
   return path.basename(file, path.extname(file)).replaceAll(/[^\w-]/g, "_");
 }
 
-type Context = { emitted: Set<string>; serve: (file: string) => string };
+export type WorkerFiles = {
+  assets: Map<string, string | Uint8Array>;
+  workers: Set<string>;
+  serve: (file: string) => string;
+};
 
 async function workerURL(
-  emitter: Emitter,
   config: ResolvedConfig,
-  context: Context,
+  context: WorkerFiles,
   file: string,
 ): Promise<string> {
   if (config.command === "serve" && config.mode !== "test")
@@ -178,17 +185,12 @@ async function workerURL(
     bundle.map == null
       ? bundle.code
       : `${bundle.code}\n//# sourceMappingURL=${path.basename(fileName)}.map`;
-  emitter.emitFile({ type: "asset", fileName, source: code });
-  if (bundle.map != null)
-    emitter.emitFile({
-      type: "asset",
-      fileName: `${fileName}.map`,
-      source: bundle.map,
-    });
+  context.assets.set(fileName, code);
+  if (bundle.map != null) context.assets.set(`${fileName}.map`, bundle.map);
   for (const asset of bundle.assets)
-    emitter.emitFile({ type: "asset", ...asset });
-  context.emitted.add(fileName);
-  for (const nested of bundle.workers) context.emitted.add(nested);
+    context.assets.set(asset.fileName, asset.source);
+  context.workers.add(fileName);
+  for (const nested of bundle.workers) context.workers.add(nested);
   return `${config.base}${fileName}`;
 }
 
@@ -221,7 +223,7 @@ function scriptOf(
   return { start: first.start, end: first.end, spec: spec.value };
 }
 
-export function workerPlugins(context: Context): Array<Plugin> {
+export function workerPlugins(context: WorkerFiles): Array<Plugin> {
   return [
     {
       name: "sveltenative:worker-import",
@@ -230,9 +232,7 @@ export function workerPlugins(context: Context): Array<Plugin> {
         const [file = id, query = ""] = id.split("?", 2);
         if (!WORKER_QUERY.test(`?${query}`)) return null;
         const config = this.environment.config;
-        const url = JSON.stringify(
-          await workerURL(this, config, context, file),
-        );
+        const url = JSON.stringify(await workerURL(config, context, file));
         if (URL_QUERY.test(`?${query}`))
           return { code: `export default ${url};`, map: null };
         const type = config.command === "build" ? "classic" : "module";
@@ -265,7 +265,6 @@ export function workerPlugins(context: Context): Array<Plugin> {
           const resolved = await this.resolve(target, id);
           if (resolved == null) continue;
           const url = await workerURL(
-            this,
             this.environment.config,
             context,
             resolved.id.split("?", 1)[0] ?? resolved.id,
@@ -278,31 +277,23 @@ export function workerPlugins(context: Context): Array<Plugin> {
   ];
 }
 
-export async function emitRuntime(
+export async function emitWorkers(
   emitter: Emitter,
-  workers: Set<string>,
+  context: WorkerFiles,
 ): Promise<void> {
-  if (workers.size === 0) return;
+  if (context.workers.size === 0) return;
   const runtime = await releaseRuntime();
-  emitter.emitFile({
-    type: "asset",
-    fileName: RUNTIME_FILE,
-    source:
-      runtime.map == null
-        ? runtime.code
-        : `${runtime.code}\n//# sourceMappingURL=${path.basename(RUNTIME_FILE)}.map`,
-  });
-  if (runtime.map != null)
-    emitter.emitFile({
-      type: "asset",
-      fileName: `${RUNTIME_FILE}.map`,
-      source: runtime.map,
-    });
-  emitter.emitFile({
-    type: "asset",
-    fileName: MANIFEST_FILE,
-    source: JSON.stringify([RUNTIME_FILE, ...workers]),
-  });
+  const assets = new Map(context.assets);
+  assets.set(
+    RUNTIME_FILE,
+    runtime.map == null
+      ? runtime.code
+      : `${runtime.code}\n//# sourceMappingURL=${path.basename(RUNTIME_FILE)}.map`,
+  );
+  if (runtime.map != null) assets.set(`${RUNTIME_FILE}.map`, runtime.map);
+  assets.set(MANIFEST_FILE, JSON.stringify([RUNTIME_FILE, ...context.workers]));
+  for (const [fileName, source] of assets)
+    emitter.emitFile({ type: "asset", fileName, source });
 }
 
 export function serveWorkers(

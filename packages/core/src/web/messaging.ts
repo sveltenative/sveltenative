@@ -306,15 +306,13 @@ export function setRuntimeURL(url: string): void {
 }
 
 function runtimeURL(): string {
-  return (
-    state.runtime ??
-    new URL(
-      RUNTIME_PATH,
-      state.host?.baseURL ??
-        (Reflect.get(globalThis, "location") as Location | undefined)?.href ??
-        "http://localhost/",
-    ).href
-  );
+  if (state.runtime != null) return state.runtime;
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  for (const base of [state.host?.baseURL, location?.href]) {
+    if (base == null || !URL.canParse(RUNTIME_PATH, base)) continue;
+    return new URL(RUNTIME_PATH, base).href;
+  }
+  return RUNTIME_PATH;
 }
 
 export class Worker extends EventTarget {

@@ -127,3 +127,24 @@ it("keeps the page usable behind the non-modal mini player sheet", () => {
     expect.arrayContaining(["sheet", "dialog"]),
   );
 });
+
+it("searches 100,000 items in a worker and on the main thread", async () => {
+  const app = open();
+  const status = async (): Promise<string> => {
+    for (let index = 0; index < 200; index++) {
+      app.settle();
+      const current = text(app, byClass(app, "worker-status"));
+      if (current !== "Searching…") return current;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return text(app, byClass(app, "worker-status"));
+  };
+  expect(await status()).toMatch(/^100,000 matches in \d+ ms$/);
+  app.type(byClass(app, "worker-search"), "kalo");
+  expect(await status()).toMatch(/^[\d,]+ matches in \d+ ms$/);
+  const first = text(app, byClass(app, "worker-item"));
+  expect(first).toContain("kalo");
+  app.click(byClass(app, "worker-main"));
+  expect(await status()).toMatch(/^[\d,]+ matches in \d+ ms$/);
+  expect(text(app, byClass(app, "worker-item"))).toBe(first);
+});

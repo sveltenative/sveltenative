@@ -17,6 +17,7 @@ import {
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
 import type { IntlOptions } from "./vite-intl.ts";
+import type { WorkerFiles } from "./vite-workers.ts";
 import { rewriteBindings } from "./bind.ts";
 import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
@@ -28,7 +29,7 @@ import {
 } from "./special.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 import {
-  emitRuntime,
+  emitWorkers,
   serveWorkers,
   workerEntryOf,
   workerPlugins,
@@ -594,13 +595,11 @@ async function nativeOptimizeDeps(
   };
 }
 
-type Workers = { emitted: Set<string>; serve: (file: string) => string };
-
 function native(
   entry: string,
   kit: KitNative | null,
   api: NativeApi,
-  workers: Workers,
+  workers: WorkerFiles,
 ): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
@@ -701,11 +700,12 @@ function native(
       },
     },
     buildStart() {
-      if (this.environment.name === NATIVE) workers.emitted.clear();
+      if (this.environment.name !== NATIVE) return;
+      workers.assets.clear();
+      workers.workers.clear();
     },
     async generateBundle() {
-      if (this.environment.name === NATIVE)
-        await emitRuntime(this, workers.emitted);
+      if (this.environment.name === NATIVE) await emitWorkers(this, workers);
     },
     configureServer(server) {
       logger = server.config.logger;
@@ -740,7 +740,11 @@ export function nativePlugins({
 }): Array<Plugin> {
   let isServe = false;
   const api: NativeApi = { app };
-  const workers: Workers = { emitted: new Set(), serve: (file) => file };
+  const workers: WorkerFiles = {
+    assets: new Map(),
+    workers: new Set(),
+    serve: (file) => file,
+  };
   const nativeSvelte = svelte({
     ...svelteOptions,
     compilerOptions: {
