@@ -102,11 +102,12 @@ These properties are not supported:
 | `outline-style`  | `auto`, `none`, `dotted`, `dashed`, `solid`, `double`, `groove`, `ridge`, `inset`, `outset`                          |                                    |
 | `outline-width`  | `<length>`, `thin`, `medium`, `thick`                                                                                |                                    |
 | `pointer-events` | `auto`, `none`, `visiblePainted`, `visibleFill`, `visibleStroke`, `visible`, `painted`, `fill`, `stroke`, `all`      |                                    |
+| `resize`         | `none`, `both`, `horizontal`, `vertical`, `block`, `inline`                                                          |                                    |
 | `user-select`    | `auto`, `text`, `none`, `all`                                                                                        |                                    |
 
 These properties are not supported:
 
-`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `resize`, `window-drag`
+`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `window-drag`
 
 ## CSS Box Alignment
 
@@ -636,10 +637,10 @@ These properties are not supported:
 
 ## Filter Effects
 
-| Property          | Values | Not supported |
-| ----------------- | ------ | ------------- |
-| `backdrop-filter` | `none` | `<url>`       |
-| `filter`          | `none` | `<url>`       |
+| Property          | Values          | Not supported |
+| ----------------- | --------------- | ------------- |
+| `backdrop-filter` | `none`          | `<url>`       |
+| `filter`          | `none`, `<url>` |               |
 
 These properties are not supported:
 
