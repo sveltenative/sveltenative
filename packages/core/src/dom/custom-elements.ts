@@ -799,3 +799,11 @@ export function installCustomElements(): Record<string, unknown> {
     CustomStateSet,
   };
 }
+
+for (const [name, value] of Object.entries(installCustomElements()))
+  if (!Reflect.has(globalThis, name))
+    Object.defineProperty(globalThis, name, {
+      value,
+      writable: true,
+      configurable: true,
+    });

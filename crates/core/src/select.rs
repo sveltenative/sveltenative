@@ -292,6 +292,10 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         true
     }
 
+    fn parse_parent_selector(&self) -> bool {
+        true
+    }
+
     fn default_namespace(&self) -> Option<Name> {
         self.default.clone()
     }

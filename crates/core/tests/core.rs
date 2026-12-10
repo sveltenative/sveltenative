@@ -120,6 +120,47 @@ fn cascade_specificity_importance_and_layers() {
 }
 
 #[test]
+fn nested_rules_resolve_against_their_parents() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".card { padding-top: 1px; .title { margin-top: 2px; } &.wide { width: 30px; } \
+         > p { margin-left: 3px; } @media (min-width: 1px) { padding-left: 4px; .title { margin-left: 5px; } } \
+         .a, .b { & + & { height: 6px; } } } \
+         .x { --tone: #ff0000 /* red */; border-color: var(--tone); border-style: solid; }",
+    );
+    let card = b.element(BODY, "div", &[("class", "card wide x")]);
+    let title = b.element(card, "p", &[("class", "title")]);
+    let first = b.element(card, "i", &[("class", "a")]);
+    let second = b.element(card, "i", &[("class", "b")]);
+    let mut core = b.core();
+    let card_style = core.computed(card).expect("styled");
+    assert_eq!(card_style.css_value("padding-top").as_deref(), Some("1px"));
+    assert_eq!(card_style.css_value("padding-left").as_deref(), Some("4px"));
+    assert_eq!(card_style.css_value("width").as_deref(), Some("30px"));
+    assert_eq!(
+        card_style.css_value("border-bottom-color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+    let title_style = core.computed(title).expect("styled");
+    assert_eq!(title_style.css_value("margin-top").as_deref(), Some("2px"));
+    assert_eq!(title_style.css_value("margin-left").as_deref(), Some("5px"));
+    assert_eq!(
+        core.computed(first)
+            .expect("styled")
+            .css_value("height")
+            .as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        core.computed(second)
+            .expect("styled")
+            .css_value("height")
+            .as_deref(),
+        Some("6px")
+    );
+}
+
+#[test]
 fn tailwind_variables_and_calc() {
     let mut b = Builder::new();
     b.sheet(

@@ -2616,7 +2616,8 @@ impl ComputedStyle {
                 None => return false,
             },
             "text-size-adjust" | "-webkit-text-size-adjust" => match lower.as_str() {
-                "auto" | "none" => lower,
+                "auto" => lower,
+                "none" => "100%".to_owned(),
                 _ => match values::length(value, &NO_UNITS) {
                     Some(len) if len.px == 0.0 && len.pct >= 0.0 => {
                         format!("{}%", values::serialize_number(len.pct))

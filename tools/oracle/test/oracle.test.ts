@@ -1,3 +1,4 @@
+import "#window";
 import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { installWindow, render } from "@sveltenative/core/headless";
 import {
@@ -217,12 +218,18 @@ function headlessStyles(
   return styles;
 }
 
+async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  app.settle();
+}
+
 async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: VIEWPORT });
   vi.unstubAllGlobals();
+  await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const elements = [...app.elements()];

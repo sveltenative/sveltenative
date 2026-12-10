@@ -643,6 +643,11 @@ export abstract class SNNode extends EventTarget {
       : null;
   }
 
+  set nodeValue(value: string | null) {
+    if (this instanceof SNText || this instanceof SNComment)
+      this.data = value ?? "";
+  }
+
   get firstChild(): SNChild | null {
     return this instanceof SNContainer ? this.first : null;
   }
@@ -2484,7 +2489,7 @@ export class SNComment extends SNNode {
   set data(text: string) {
     queueCharacterData(this, this.value);
     this.value = text;
-    rangesChanged(this, text.length);
+    rangesChanged(this, this.value.length);
   }
 
   get length(): number {

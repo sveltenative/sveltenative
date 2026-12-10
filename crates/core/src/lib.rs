@@ -2577,7 +2577,20 @@ impl Core {
         let (lx, ly) =
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
-        let inside = lx >= 0.0 && ly >= 0.0 && lx < width && ly < height;
+        let inside = lx >= 0.0
+            && ly >= 0.0
+            && lx < width
+            && ly < height
+            && !(node.id == node.style_of
+                && style.is_some_and(|style| {
+                    outside_corners(
+                        &ffi::corner_radii(style, width, height, |_| false),
+                        lx,
+                        ly,
+                        width,
+                        height,
+                    )
+                }));
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
@@ -2623,7 +2636,16 @@ impl Core {
                     )
             })
         {
-            return Some(node.style_of);
+            let slotted = node.node != node.style_of
+                && self
+                    .tree
+                    .get(node.node)
+                    .is_some_and(|text| text.slot.is_some());
+            return Some(if slotted {
+                self.tree.dom_parent(node.node).unwrap_or(node.style_of)
+            } else {
+                node.style_of
+            });
         }
         if stacking { None } else { search(below) }
     }
@@ -2965,4 +2987,43 @@ fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
         }
     }
     None
+}
+
+fn outside_corners(radii: &[f32; 8], x: f32, y: f32, width: f32, height: f32) -> bool {
+    let corners = [
+        (
+            radii[0],
+            radii[1],
+            radii[0],
+            radii[1],
+            x < radii[0] && y < radii[1],
+        ),
+        (
+            radii[2],
+            radii[3],
+            width - radii[2],
+            radii[3],
+            x > width - radii[2] && y < radii[3],
+        ),
+        (
+            radii[4],
+            radii[5],
+            width - radii[4],
+            height - radii[5],
+            x > width - radii[4] && y > height - radii[5],
+        ),
+        (
+            radii[6],
+            radii[7],
+            radii[6],
+            height - radii[7],
+            x < radii[6] && y > height - radii[7],
+        ),
+    ];
+    corners.iter().any(|&(rx, ry, cx, cy, is_in_corner)| {
+        is_in_corner && rx > 0.0 && ry > 0.0 && {
+            let (dx, dy) = ((x - cx) / rx, (y - cy) / ry);
+            dx * dx + dy * dy > 1.0
+        }
+    })
 }

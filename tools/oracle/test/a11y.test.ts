@@ -1,3 +1,4 @@
+import "#window";
 import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
@@ -250,6 +251,8 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   if (component == null) throw new Error(`unknown fixture ${name}`);
   document.title = "";
   const app = render(component, { viewport: VIEWPORT });
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  app.settle();
   const tree: Array<string> = [];
   const root = app.a11y();
   coreLines(root, 0, tree);
