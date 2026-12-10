@@ -609,7 +609,7 @@ final class Renderer {
         let items = members.filter { $0.pieceContext == context }
           .flatMap { view in
             view.pieces.enumerated().map { at, piece in
-              (piece.order, at == 0 ? view.layer : view.pieceLayers[at - 1], at == 0)
+              (piece.order, at == 0 ? view.shownLayer : view.pieceLayers[at - 1], at == 0)
             }
           }
           .sorted { $0.0 < $1.0 }
