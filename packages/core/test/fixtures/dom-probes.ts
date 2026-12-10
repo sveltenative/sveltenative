@@ -4069,6 +4069,73 @@ export const probes: Record<string, () => unknown> = {
     box.remove();
     return out;
   },
+  customElementAdoption() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    const xml = document.implementation.createDocument(null, "root");
+    const name = (value: unknown): string =>
+      value === document
+        ? "main"
+        : value === other
+          ? "other"
+          : value === xml
+            ? "xml"
+            : "unknown";
+    class AdoptionProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id} ${name(this.ownerDocument)}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        log.push(
+          `adopted ${this.id} ${args.length} ${name(args[0])} ${name(args[1])} ${name(this.ownerDocument)} ${this.isConnected}`,
+        );
+      }
+    }
+    customElements.define("adoption-probe", AdoptionProbe);
+    const make = (id: string): HTMLElement => {
+      const element = document.createElement("adoption-probe");
+      element.id = id;
+      return element;
+    };
+    const step = (label: string, run: () => void): void => {
+      log.push(label);
+      run();
+    };
+    const a = make("a");
+    step("detached", () => other.adoptNode(a));
+    step("same", () => other.adoptNode(a));
+    step("back", () => document.adoptNode(a));
+    step("connect", () => {
+      document.body.append(a);
+    });
+    step("connected", () => other.adoptNode(a));
+    step("main body", () => {
+      document.body.append(a);
+    });
+    const outer = make("outer");
+    outer.append(make("inner"));
+    const host = make("host");
+    host.attachShadow({ mode: "open" }).append(make("shadowed"));
+    outer.append(host);
+    document.body.append(outer);
+    step("subtree", () => other.adoptNode(outer));
+    step("xml", () => xml.adoptNode(outer));
+    step("back to main", () => {
+      document.body.append(outer);
+    });
+    step("import", () => other.importNode(make("clone"), true));
+    const fragment = document.createDocumentFragment();
+    fragment.append(make("loose"));
+    step("fragment", () => other.adoptNode(fragment));
+    a.remove();
+    outer.remove();
+    return log;
+  },
   formCollections() {
     const form = document.createElement("form");
     form.innerHTML =

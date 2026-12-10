@@ -20,4 +20,4 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - `<canvas>`, `<video>`, and `<audio>` have a few gaps, which the [canvas and media](canvas-and-media) guide lists
 - an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame
 - `document.all` is truthy and its `typeof` is `"function"`, where a browser makes it falsy with a `typeof` of `"undefined"`
-- a custom element's `adoptedCallback` and `formStateRestoreCallback` never run
+- a custom element's `formStateRestoreCallback` never runs, because nothing restores form state

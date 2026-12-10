@@ -254,6 +254,7 @@ export type CustomHooks = {
   connected: (element: SNElement) => void;
   disconnected: (element: SNElement) => void;
   moved: (element: SNElement) => void;
+  adopted: (element: SNElement, from: SNDocument, to: SNDocument) => void;
   attributeChanged: (
     element: SNElement,
     name: string,
@@ -969,6 +970,17 @@ export function adoptNode(node: SNNode, owner: SNDocument): void {
     if (shadow != null) visit(shadow);
   };
   visit(node);
+}
+
+function adoptInto(node: SNNode, owner: SNDocument): void {
+  const from = ownerOf(node);
+  adoptNode(node, owner);
+  const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
+  if (hooks == null || from === owner) return;
+  if (node instanceof SNElement) hooks.adopted(node, from, owner);
+  if (node instanceof SNElement || node instanceof SNFragment)
+    for (const element of shadowIncluding(node))
+      hooks.adopted(element, from, owner);
 }
 
 export function setOwner(node: object, owner: SNDocument): void {
@@ -4303,9 +4315,11 @@ export class SNDocument extends EventTarget {
   }
 
   adoptNode<T extends SNNode>(node: T): T {
-    if (slots(node).parent != null) removeNode(asChild(node));
-    else unlinkDocumentChild(node);
-    adoptNode(node, this);
+    reacting(() => {
+      if (slots(node).parent != null) removeNodeNow(asChild(node), true);
+      else unlinkDocumentChild(node);
+      adoptInto(node, this);
+    });
     return node;
   }
 
@@ -4850,7 +4864,7 @@ function linkIntoDocument(
   for (const node of nodes) {
     if (slots(node).parent == null) unlinkDocumentChild(node);
     else removeNode(linked(node));
-    adoptNode(node, owner);
+    adoptInto(node, owner);
     linkDocumentChild(owner, node, reference);
     rangesInserted(node, owner);
   }
@@ -6092,7 +6106,7 @@ function placeNode(
     keepObserving(node, previous);
     rangesRemoving(node, previous);
   }
-  if (foreign.isPresent) adoptNode(node, ownerOf(parent));
+  if (foreign.isPresent) adoptInto(node, ownerOf(parent));
   attach(parent, node, anchor);
   if (previous != null) optionsRemoved(previous, node);
   optionsInserted(node);

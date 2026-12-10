@@ -230,6 +230,11 @@ setCustomHooks({
       report(error);
     }
   },
+  adopted(element, from, to) {
+    const definition = definitionOf(element);
+    if (definition != null)
+      call(element, definition, "adoptedCallback", [from, to]);
+  },
   connected(element) {
     const state = states.get(element);
     if (state === "custom") {
