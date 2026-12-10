@@ -220,8 +220,9 @@ export async function intlSource(requested: Array<string>): Promise<string> {
         `import { shouldPolyfill as check${index} } from ${JSON.stringify(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`))};`,
       );
       const scripts = [await standalone(polyfill)];
+      const dataLocales = spec.name === "DateTimeFormat" ? ["en"] : locales;
       if (spec.hasData)
-        for (const locale of locales) {
+        for (const locale of dataLocales) {
           const file = dataFile(directory, locale);
           if (file != null) scripts.push(readFileSync(file, "utf8"));
         }

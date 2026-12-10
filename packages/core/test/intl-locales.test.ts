@@ -288,7 +288,7 @@ it("builds a device locale's date data from the host's facts, as Chromium format
       expect(
         calls.filter((call) => call === "DateTimeFormat tr-TR"),
       ).toHaveLength(1);
-      expect(calls).not.toContain("DateTimeFormat en-US");
+      expect(calls).toContain("DateTimeFormat en-US");
     },
   );
 }, 60_000);

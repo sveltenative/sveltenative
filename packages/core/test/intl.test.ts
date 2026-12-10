@@ -120,10 +120,6 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
       "resolvedOptions",
     ]),
   };
-  const expectedDate = new Intl.DateTimeFormat("tr", {
-    dateStyle: "long",
-    timeZone: "UTC",
-  }).format(DATE);
   const expectedDefault = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long",
     timeZone: "UTC",
@@ -158,7 +154,7 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
         dateStyle: "long",
         timeZone: "UTC",
       }).format(DATE),
-    ).toBe(expectedDate);
+    ).toBe(expectedDefault);
     expect(Intl.ListFormat).toBe(stubs.get("ListFormat"));
     expect(Intl.DateTimeFormat).not.toBe(stubs.get("DateTimeFormat"));
     expect((1234.5).toLocaleString("tr")).toBe(expected.at(-1));

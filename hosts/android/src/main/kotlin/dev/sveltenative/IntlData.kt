@@ -32,8 +32,8 @@ internal object IntlData {
     val calendarName = parsed.optString("calendar", "gregorian")
     if (kind == "calendarDate") {
       val calendar = calendars.getOrPut(calendarName) { Calendar.getInstance(utc, ULocale("@calendar=$calendarName")) }
-      calendar.timeInMillis = parsed.optLong("time")
-      return "[${calendar[Calendar.ERA]},${calendar[Calendar.YEAR]},${calendar[Calendar.MONTH]},${calendar[Calendar.DAY_OF_MONTH]}]"
+      if (calendar.type != calendarName) return ""
+      return dateOf(calendar, parsed.optLong("time")).toString()
     }
     val isCached = kind == "DateTimeFormat"
     val file = cacheFile(context, kind, tag, request)
@@ -41,6 +41,7 @@ internal object IntlData {
     val requested = ULocale.forLanguageTag(tag)
     if (requested.language.isEmpty() || requested.language !in languages) return ""
     val locale = requested.setKeywordValue("calendar", calendarName)
+    if (calendarOf(locale).type != calendarName) return ""
     val facts = when (kind) {
       "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", Calendar.getInstance(requested).type)
       "zone" -> zoneFacts(locale, parsed)
@@ -73,14 +74,30 @@ internal object IntlData {
 
   private fun dateOf(calendar: Calendar, at: Long): JSONArray {
     calendar.timeInMillis = at
+    val month = calendar[Calendar.MONTH]
+    val isShortHebrewYear = calendar.type == "hebrew" && calendar.getActualMaximum(Calendar.DAY_OF_YEAR) < 380
     return JSONArray(listOf(
       calendar[Calendar.ERA],
       calendar[Calendar.YEAR],
-      calendar[Calendar.MONTH],
+      month,
       calendar[Calendar.DAY_OF_MONTH],
       calendar[Calendar.DAY_OF_WEEK] - 1,
+      calendar[Calendar.IS_LEAP_MONTH],
+      if (isShortHebrewYear && month >= 6) month - 1 else month,
+      if (isCyclic(calendar)) relatedYear(calendar) else calendar[Calendar.YEAR],
     ))
   }
+
+  private val relatedFormats = HashMap<String, SimpleDateFormat>()
+
+  private fun relatedYear(calendar: Calendar): Int {
+    val format = relatedFormats.getOrPut(calendar.type) {
+      SimpleDateFormat("r", ULocale("en@calendar=${calendar.type}")).apply { timeZone = utc }
+    }
+    return format.format(calendar.time).toIntOrNull() ?: calendar[Calendar.YEAR]
+  }
+
+  private fun isCyclic(calendar: Calendar) = calendar.type == "chinese" || calendar.type == "dangi"
 
   private fun samplesIn(calendar: Calendar, start: Long): (Long) -> Long {
     if (calendar.type == "gregorian") return { it }
@@ -180,7 +197,7 @@ internal object IntlData {
 
     val calendar = calendarOf(locale)
     val eraCount = calendar.getActualMaximum(Calendar.ERA) + 1
-    fun eras(pattern: String) = JSONArray((0 until eraCount).map { era ->
+    fun eras(pattern: String) = JSONArray((0 until if (eraCount > 512) 0 else eraCount).map { era ->
       format(pattern, calendar.apply {
         clear()
         set(Calendar.ERA, era)
@@ -246,6 +263,46 @@ internal object IntlData {
       zoneFormat.getGMTOffsetPattern(TimeZoneFormat.GMTOffsetPatternType.NEGATIVE_HM)
 
     return JSONObject().apply {
+      if (calendar.type != "gregorian") {
+        val patterns = formats.keys().asSequence().map { formats.getString(it) } +
+          dateStyles.keys().asSequence().map { dateStyles.getString(it) }
+        val tokens = patterns.flatMap { Regex("'[^']*'|d+").findAll(it).map { match -> match.value } }
+          .filterNot { it.startsWith("'") }.toSet()
+        calendar.timeInMillis = start
+        val count = calendar.getActualMaximum(Calendar.DAY_OF_MONTH)
+        calendar.set(Calendar.DAY_OF_MONTH, 1)
+        val first = calendar.timeInMillis
+        put("days", JSONObject().apply {
+          for (token in tokens) put(token, JSONArray((0 until count).map { format(token, first + it * 86_400_000L) }))
+        })
+      }
+      if (isCyclic(calendar)) {
+        calendar.timeInMillis = start
+        val era = calendar[Calendar.ERA]
+        put("yearNames", JSONArray((1..60).map { year ->
+          format("U", calendar.apply {
+            clear()
+            set(Calendar.ERA, era)
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, 5)
+            set(Calendar.DAY_OF_MONTH, 1)
+          }.timeInMillis)
+        }))
+        calendar.timeInMillis = start
+        for (step in 0 until 60) {
+          if (calendar[Calendar.IS_LEAP_MONTH] == 1) {
+            val at = calendar.timeInMillis
+            put("leap", JSONObject().apply {
+              put("month", calendar[Calendar.MONTH])
+              put("format", JSONArray(listOf(format("MMMMM", at), format("MMM", at), format("MMMM", at))))
+              put("standalone", JSONArray(listOf(format("LLLLL", at), format("LLL", at), format("LLLL", at))))
+              put("numeric", format("M", at))
+            })
+            break
+          }
+          calendar.add(Calendar.MONTH, 1)
+        }
+      }
       put("dates", dates)
       put("nu", NumberingSystem.getInstance(locale).name)
       put("digits", array(digits))

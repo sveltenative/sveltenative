@@ -1,8 +1,13 @@
-import type { LocaleEntry, Tables } from "./intl-data.ts";
+import type { DayTable, LocaleEntry, Tables } from "./intl-data.ts";
 import {
   assemble,
   calendarKey,
+  calendarPatch,
+  calendarType,
+  DAY_MARK,
   factsRequest,
+  HOSTED,
+  isCyclic,
   pluralData,
   SYNTHESIZED,
 } from "./intl-data.ts";
@@ -15,15 +20,34 @@ type IntlPolyfill = {
   triggers: Array<readonly [object, string]>;
 };
 
-type IntlHost = {
-  languages?: Array<string>;
-  intlData?: (kind: string, locale: string, request: string) => string;
+type IntlHost = { languages?: Array<string>; intlData?: Call };
+
+type CalendarDay = {
+  era: number;
+  year: number;
+  month: number;
+  day: number;
+  leapMonth: boolean;
+  monthNumber: number;
+  monthNameIndex: number;
+  relatedYear?: number;
+  yearName?: number;
 };
 
-type CalendarDay = { era: number; year: number; month: number; day: number };
+type Call = (kind: string, locale: string, request: string) => string;
+
+type Part = { type: string; value: string };
 
 type Polyfilled = {
   __addLocaleData: (...entries: Array<LocaleEntry>) => void;
+  __addCalendarLocaleData?: (
+    ...entries: Array<{
+      locale: string;
+      calendar: string;
+      formats: Record<string, string>;
+      data: Record<string, unknown>;
+    }>
+  ) => void;
   __addCalendarData?: (
     ...entries: Array<{
       calendar: string;
@@ -98,6 +122,94 @@ function maximized(tag: string): string {
   }
 }
 
+const dayTables: Array<DayTable> = [];
+
+function registerDays(table: DayTable): number {
+  dayTables.push(table);
+  return dayTables.length - 1;
+}
+
+function dayName(digits: string, mark: string): string {
+  const table = dayTables[(mark.codePointAt(0) ?? 0) - 0xe0_00];
+  if (table == null) return digits;
+  let day = 0;
+  for (const digit of digits)
+    day = day * 10 + Math.max(table.digits.indexOf(digit), 0);
+  return table.names[day - 1] ?? digits;
+}
+
+const MARKED = /(\p{Nd}+)\u{2063}(.)/gu;
+
+function unmarked(text: string): string {
+  if (!text.includes(DAY_MARK)) return text;
+  return text.replaceAll(MARKED, (_, digits: string, mark: string) =>
+    dayName(digits, mark),
+  );
+}
+
+function unmarkedParts(parts: Array<Part>): Array<Part> {
+  if (parts.every((part) => !part.value.includes(DAY_MARK))) return parts;
+  const out: Array<Part> = [];
+  for (const part of parts) {
+    const at = part.value.indexOf(DAY_MARK);
+    const previous = out.at(-1);
+    if (at === -1) {
+      out.push(part);
+      continue;
+    }
+    if (previous?.type === "day")
+      out[out.length - 1] = {
+        ...previous,
+        value: dayName(previous.value, part.value.slice(at + 1, at + 2)),
+      };
+    const value = part.value.slice(0, at) + part.value.slice(at + 2);
+    if (value !== "") out.push({ ...part, value });
+  }
+  return out;
+}
+
+function unmarkDates(): void {
+  const { prototype } = Reflect.get(Intl, "DateTimeFormat") as {
+    prototype: object;
+  };
+  const format = Object.getOwnPropertyDescriptor(prototype, "format");
+  const getter =
+    format == null
+      ? undefined
+      : (Reflect.get(format, "get") as (() => unknown) | undefined);
+  if (format != null && getter != null) {
+    const bound = new WeakMap<object, (date?: unknown) => string>();
+    Object.defineProperty(prototype, "format", {
+      ...format,
+      get(this: object): (date?: unknown) => string {
+        let formatted = bound.get(this);
+        if (formatted == null) {
+          const inner = getter.call(this) as (date?: unknown) => string;
+          formatted = (date?: unknown): string => unmarked(inner(date));
+          bound.set(this, formatted);
+        }
+        return formatted;
+      },
+    });
+  }
+  for (const [key, clean] of [
+    ["formatRange", unmarked],
+    ["formatToParts", unmarkedParts],
+    ["formatRangeToParts", unmarkedParts],
+  ] as const) {
+    const method = Reflect.get(prototype, key) as unknown;
+    if (typeof method !== "function") continue;
+    Object.defineProperty(prototype, key, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value(this: unknown, ...args: Array<unknown>): unknown {
+        return clean(Reflect.apply(method, this, args) as never);
+      },
+    });
+  }
+}
+
 function constructorOf(name: string): Polyfilled {
   return Reflect.get(Intl, name) as Polyfilled;
 }
@@ -138,10 +250,7 @@ export function installIntl(
 
   const calendars = new Set<string>();
 
-  const addCalendar = (
-    call: NonNullable<IntlHost["intlData"]>,
-    type: string,
-  ): void => {
+  const addCalendar = (call: Call, type: string): void => {
     if (calendars.has(type)) return;
     calendars.add(type);
     const days = new Map<number, CalendarDay>();
@@ -156,9 +265,26 @@ export function installIntl(
             "",
             JSON.stringify({ calendar: type, time: day * 86_400_000 }),
           );
-          const [era = 0, year = 0, month = 0, dayOfMonth = 1] =
-            text === "" ? [] : (JSON.parse(text) as Array<number>);
-          date = { era, year, month, day: dayOfMonth };
+          const [
+            era = 0,
+            year = 0,
+            month = 0,
+            dayOfMonth = 1,
+            ,
+            leap = 0,
+            ordinal = month,
+            related = year,
+          ] = text === "" ? [] : (JSON.parse(text) as Array<number>);
+          date = {
+            era,
+            year,
+            month,
+            day: dayOfMonth,
+            leapMonth: leap === 1,
+            monthNumber: ordinal,
+            monthNameIndex: month,
+            ...(isCyclic(type) && { relatedYear: related, yearName: year - 1 }),
+          };
           days.set(day, date);
         }
         return date;
@@ -166,21 +292,26 @@ export function installIntl(
     });
   };
 
+  const hostFacts = (
+    call: Call,
+    name: string,
+    tag: string,
+    type?: string,
+  ): unknown => {
+    const text = call(
+      name,
+      tag,
+      JSON.stringify(factsRequest(name, tables, tag, type)),
+    );
+    return text === "" ? null : (JSON.parse(text) as unknown);
+  };
+
   const fromHost = (name: string, tag: string): unknown => {
     const call = host()?.intlData;
-    const template = bundled.get(name)?.get("en")?.data;
-    if (call == null || template == null) return null;
-    const facts = (type?: string): unknown => {
-      const text = call(
-        name,
-        tag,
-        JSON.stringify(factsRequest(name, tables, tag, type)),
-      );
-      return text === "" ? null : (JSON.parse(text) as unknown);
-    };
-    const base = facts();
+    if (call == null || !HOSTED.has(name)) return null;
+    const base = hostFacts(call, name, tag);
     if (base == null) return null;
-    return assemble(name, base, template, {
+    return assemble(name, base, {
       tables,
       tag,
       zone: (zone: string): unknown => {
@@ -189,8 +320,9 @@ export function installIntl(
       },
       calendar: (type: string): unknown => {
         addCalendar(call, type);
-        return facts(type);
+        return hostFacts(call, name, tag, type);
       },
+      days: registerDays,
     });
   };
 
@@ -211,8 +343,11 @@ export function installIntl(
     }
     const cached = known.get(tag);
     if (cached != null) return cached;
-    const isReady =
-      hasLocale(name, tag) || isAliased(name, tag) || isSynthesized(name, tag);
+    const isBundled = (): boolean =>
+      hasLocale(name, tag) || isAliased(name, tag);
+    const isReady = HOSTED.has(name)
+      ? isSynthesized(name, tag) || isBundled()
+      : isBundled() || isSynthesized(name, tag);
     known.set(tag, isReady);
     return isReady;
   };
@@ -229,8 +364,50 @@ export function installIntl(
     return tags.length === 0 ? ["en-US"] : [...tags, "en-US"];
   };
 
+  const requested = new Set<string>();
+
+  const withCalendar = (locales: unknown, options: unknown): void => {
+    const option: unknown =
+      typeof options === "object" && options != null
+        ? Reflect.get(options, "calendar")
+        : undefined;
+    const first: unknown = Array.isArray(locales) ? locales[0] : locales;
+    let fromTag: string | undefined;
+    try {
+      fromTag =
+        typeof first === "string" ? new Intl.Locale(first).calendar : undefined;
+    } catch {
+      fromTag = undefined;
+    }
+    const key = typeof option === "string" ? option.toLowerCase() : fromTag;
+    const call = host()?.intlData;
+    if (key == null || key === "gregory" || key === "iso8601" || call == null)
+      return;
+    const known = ready.get("DateTimeFormat") ?? new Map<string, boolean>();
+    const tags = requestedTags(locales);
+    const tag =
+      [...tags, device].find((candidate) => known.get(candidate) === true) ??
+      "en-US";
+    const data = constructorOf("DateTimeFormat").localeData?.[tag] as
+      | { ca?: Array<string> }
+      | undefined;
+    if (data?.ca?.includes(key) === true || requested.has(`${tag} ${key}`))
+      return;
+    requested.add(`${tag} ${key}`);
+    const type = calendarType(key);
+    const facts = hostFacts(call, "DateTimeFormat", tag, type);
+    if (facts == null) return;
+    addCalendar(call, type);
+    constructorOf("DateTimeFormat").__addCalendarLocaleData?.({
+      locale: tag,
+      calendar: key,
+      ...calendarPatch(facts, registerDays),
+    });
+  };
+
   const withLocales = (name: string, args: Array<unknown>): Array<unknown> => {
     const locales = ensure(name, args[0]);
+    if (name === "DateTimeFormat") withCalendar(args[0], args[1]);
     if (locales === args[0]) return args;
     const copy = [...args];
     copy[0] = locales;
@@ -282,7 +459,8 @@ export function installIntl(
       writable: true,
       enumerable: false,
       value(this: unknown, ...args: Array<unknown>): unknown {
-        return Reflect.apply(original, this, withLocales(name, args));
+        const result = Reflect.apply(original, this, withLocales(name, args));
+        return typeof result === "string" ? unmarked(result) : result;
       },
     });
   };
@@ -319,6 +497,7 @@ export function installIntl(
     for (const run of rest) run();
     if (typeof add === "function") installed.__addLocaleData = add;
     if (!SYNTHESIZED.has(name) || !bundled.has(name)) return;
+    if (name === "DateTimeFormat") unmarkDates();
     wrap(name);
     for (const [target, key] of polyfill.triggers)
       wrapTrigger(name, target, key);

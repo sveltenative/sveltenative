@@ -27,7 +27,17 @@ type CalendarDate = [
   month: number,
   day: number,
   weekday: number,
+  leap?: number,
+  ordinal?: number,
+  related?: number,
 ];
+
+type LeapMonth = {
+  month: number;
+  format: Widths<string>;
+  standalone: Widths<string>;
+  numeric: string;
+};
 
 export type DateFacts = {
   nu: string;
@@ -45,6 +55,9 @@ export type DateFacts = {
   eras: Widths<Array<string>>;
   calendar?: string;
   dates?: Record<string, CalendarDate>;
+  yearNames?: Array<string>;
+  days?: Record<string, Array<string>>;
+  leap?: LeapMonth;
   dateStyles: Styles;
   timeStyles: Styles;
   glue: Styles;
@@ -57,18 +70,12 @@ export type DateFacts = {
   hourFormat: string;
 };
 
-type DateTemplate = {
-  formats: { gregory: Record<string, string> };
-  intervalFormats: Record<string, unknown>;
-  nu: Array<string>;
-  timeZoneName: Record<string, unknown>;
-};
-
 type Context = {
   tables: Tables;
   tag: string;
   zone: (zone: string) => unknown;
   calendar: (type: string) => unknown;
+  days: (table: DayTable) => number;
 };
 
 export const SYNTHESIZED = new Set([
@@ -271,6 +278,8 @@ function padded(value: number, width: number): string {
 
 type Moment = {
   era: number;
+  relatedYear: number;
+  ordinal: number;
   year: number;
   month: number;
   day: number;
@@ -305,19 +314,22 @@ const FIELDS: Record<
 > = {
   y: (facts, count, { year }) =>
     digitsOf(count === 2 ? padded(year % 100, 2) : String(year), facts.digits),
-  M: (facts, count, { month }) =>
+  M: (facts, count, { month, ordinal }) =>
     count <= 2
-      ? numeric(facts, month + 1, count)
+      ? numeric(facts, ordinal + 1, count)
       : (facts.months[widthOf(count)][month] ?? ""),
-  L: (facts, count, { month }) =>
+  L: (facts, count, { month, ordinal }) =>
     count <= 2
-      ? numeric(facts, month + 1, count)
+      ? numeric(facts, ordinal + 1, count)
       : (facts.standaloneMonths[widthOf(count)][month] ?? ""),
   d: (facts, count, { day }) => numeric(facts, day, count),
   E: (facts, count, { weekday }) => weekdayName(facts, count, weekday),
   c: weekdayField,
   e: weekdayField,
   G: (facts, count, { era }) => facts.eras[widthOf(count)][era] ?? "",
+  r: (facts, _, { relatedYear }) => digitsOf(String(relatedYear), facts.digits),
+  U: (facts, _, { year }) =>
+    facts.yearNames?.[year - 1] ?? digitsOf(String(year), facts.digits),
   a: (facts, count, { hour }) => {
     const half = hour < 12 ? "am" : "pm";
     if (count >= 4) return facts.periods[widthOf(count)][half] ?? "";
@@ -344,9 +356,16 @@ export function formatPattern(
 ): Array<[token: string, value: string]> {
   const date = new Date(time);
   const year = date.getUTCFullYear();
-  const [era, calendarYear, month, day, weekday] = facts.dates?.[
-    String(time)
-  ] ?? [
+  const [
+    era,
+    calendarYear,
+    month,
+    day,
+    weekday,
+    ,
+    ordinal = month,
+    related = calendarYear,
+  ] = facts.dates?.[String(time)] ?? [
     year > 0 ? 1 : 0,
     year,
     date.getUTCMonth(),
@@ -355,6 +374,8 @@ export function formatPattern(
   ];
   const moment: Moment = {
     era,
+    relatedYear: related,
+    ordinal,
     year: calendarYear,
     month,
     day,
@@ -399,7 +420,7 @@ function intervalCandidates(
   const candidates: Array<[token: string, value: string]> = [];
   for (const time of [SAMPLE_START, end])
     for (const token of tokens) {
-      const value = formatPattern(facts, token, time)[0]?.[1] ?? "";
+      const value = spaced(formatPattern(facts, token, time)[0]?.[1] ?? "");
       if (value !== "") candidates.push([token, value]);
     }
   return candidates.toSorted((left, right) => right[1].length - left[1].length);
@@ -512,7 +533,7 @@ function intervalTemplates(facts: DateFacts): unknown {
   return { dates, times };
 }
 
-function timeZoneNames(template: DateTemplate, context: Context): object {
+function timeZoneNames(context: Context): object {
   const cache = new Map<string, unknown>();
   const named = (zone: string): unknown => {
     if (!cache.has(zone)) cache.set(zone, context.zone(zone));
@@ -522,11 +543,7 @@ function timeZoneNames(template: DateTemplate, context: Context): object {
     {},
     {
       get: (_, key) => (typeof key === "string" ? named(key) : undefined),
-      has: (_, key) =>
-        typeof key === "string" &&
-        Object.hasOwn(template.timeZoneName, key) &&
-        named(key) != null,
-      ownKeys: () => Object.keys(template.timeZoneName),
+      has: (_, key) => typeof key === "string" && named(key) != null,
       getOwnPropertyDescriptor: (_, key) => {
         if (typeof key !== "string") return;
         const value = named(key);
@@ -538,10 +555,13 @@ function timeZoneNames(template: DateTemplate, context: Context): object {
   );
 }
 
-function spacedFacts(facts: DateFacts): DateFacts {
+function rewritten(
+  facts: DateFacts,
+  map: (pattern: string) => string,
+): DateFacts {
   const styles = (values: Styles): Styles =>
     Object.fromEntries(
-      Object.entries(values).map(([key, value]) => [key, spaced(value)]),
+      Object.entries(values).map(([key, value]) => [key, map(value)]),
     ) as Styles;
   const ranges = (
     values: Record<string, Ranges> = {},
@@ -566,13 +586,45 @@ function spacedFacts(facts: DateFacts): DateFacts {
     formats: Object.fromEntries(
       Object.entries(facts.formats).map(([skeleton, pattern]) => [
         skeleton,
-        spaced(pattern),
+        map(pattern),
       ]),
     ),
     intervals: ranges(facts.intervals),
     intervalSamples: ranges(facts.intervalSamples),
-    fallback: spaced(facts.fallback),
+    fallback: map(facts.fallback),
   };
+}
+
+function spacedFacts(facts: DateFacts): DateFacts {
+  return rewritten(facts, spaced);
+}
+
+export const DAY_MARK = "\u{2063}";
+
+export type DayTable = { digits: Array<string>; names: Array<string> };
+
+function markedDays(
+  facts: DateFacts,
+  register: (table: DayTable) => number,
+): DateFacts {
+  const marks = new Map<string, string>();
+  const days = Object.entries(facts.days ?? {});
+  for (const [token, names] of days)
+    if (
+      names.some(
+        (name, index) => name !== numeric(facts, index + 1, token.length),
+      )
+    ) {
+      const index = register({ digits: facts.digits, names });
+      marks.set(
+        token,
+        `${token === "dd" ? "dd" : "d"}'${DAY_MARK}${String.fromCodePoint(0xe0_00 + index)}'`,
+      );
+    }
+  if (marks.size === 0) return facts;
+  return rewritten(facts, (pattern) =>
+    pattern.replaceAll(PATTERN_FIELD, (token) => marks.get(token) ?? token),
+  );
 }
 
 function named<T>([narrow, short, long]: Widths<T>): Record<string, T> {
@@ -586,13 +638,56 @@ function gregorianEras([BC = "", AD = ""]: Array<string>): Record<
   return { BC, AD };
 }
 
+const CALENDAR_KEYS: Record<string, string> = {
+  gregorian: "gregory",
+  "ethiopic-amete-alem": "ethioaa",
+};
+
+const CYCLIC = new Set(["chinese", "dangi"]);
+
 export function calendarKey(type: string): string {
-  if (type === "gregorian") return "gregory";
-  return type === "ethiopic-amete-alem" ? "ethioaa" : type;
+  return CALENDAR_KEYS[type] ?? type;
+}
+
+export function calendarType(key: string): string {
+  if (key === "islamicc") return "islamic-civil";
+  for (const [type, value] of Object.entries(CALENDAR_KEYS))
+    if (value === key) return type;
+  return key;
+}
+
+export function isCyclic(type: string): boolean {
+  return CYCLIC.has(type);
+}
+
+function leapPatterns(facts: DateFacts): unknown {
+  const { leap } = facts;
+  if (leap == null) return undefined;
+  const pattern = (
+    names: Widths<Array<string>>,
+    values: Widths<string>,
+  ): Record<string, string> =>
+    named(
+      [0, 1, 2].map((width) => {
+        const name = names[width as 0 | 1 | 2][leap.month] ?? "";
+        const value = values[width as 0 | 1 | 2];
+        return name === "" ? value : value.replace(name, "{0}");
+      }) as Widths<string>,
+    );
+  return {
+    format: pattern(facts.months, leap.format),
+    standalone: pattern(facts.standaloneMonths, leap.standalone),
+    numeric: leap.numeric.replace(
+      digitsOf(String(leap.month + 1), facts.digits),
+      "{0}",
+    ),
+  };
 }
 
 function calendarFields(facts: DateFacts): Record<string, unknown> {
   return {
+    yearNames: facts.yearNames,
+    leapMonthPatterns: leapPatterns(facts),
     era: named(facts.eras),
     month: named(facts.months),
     monthStandalone: named(facts.standaloneMonths),
@@ -605,11 +700,7 @@ function calendarFields(facts: DateFacts): Record<string, unknown> {
   };
 }
 
-function dateData(
-  raw: DateFacts,
-  template: DateTemplate,
-  context: Context,
-): unknown {
+function dateData(raw: DateFacts, context: Context): unknown {
   const facts = spacedFacts(raw);
   const [narrowEras, shortEras, longEras] = facts.eras;
   const eras = named([
@@ -617,12 +708,11 @@ function dateData(
     gregorianEras(shortEras),
     gregorianEras(longEras),
   ]);
-  const nu = [facts.nu, ...template.nu.filter((system) => system !== facts.nu)];
+  const nu = [...new Set([facts.nu, "latn"])];
   const type = facts.calendar ?? "gregorian";
   const key = calendarKey(type);
-  const overlay =
-    type === "gregorian" ? null : (context.calendar(type) as DateFacts | null);
-  const other = overlay == null ? null : spacedFacts(overlay);
+  const overlay = type === "gregorian" ? null : context.calendar(type);
+  const patch = overlay == null ? null : calendarPatch(overlay, context.days);
   return {
     am: facts.am,
     pm: facts.pm,
@@ -632,7 +722,7 @@ function dateData(
     weekdayStandalone: named(facts.standaloneWeekdays),
     era: eras,
     month: named(facts.months),
-    timeZoneName: timeZoneNames(template, context),
+    timeZoneName: timeZoneNames(context),
     gmtFormat: facts.gmt,
     hourFormat: facts.hourFormat,
     dateFormat: facts.dateStyles,
@@ -645,24 +735,32 @@ function dateData(
     hourCycle12: facts.hourCycle12,
     hourCycle24: facts.hourCycle24,
     nu,
-    ca: other == null ? ["gregory", "iso8601"] : [key, "gregory", "iso8601"],
+    ca: patch == null ? ["gregory", "iso8601"] : [key, "gregory", "iso8601"],
     hc: [null, "h11", "h12", "h23", "h24"],
     monthStandalone: named(facts.standaloneMonths),
     formats: {
       gregory: combined(facts),
-      ...(other != null && { [key]: combined(other) }),
+      ...(patch != null && { [key]: patch.formats }),
     },
-    ...(other != null && { calendarData: { [key]: calendarFields(other) } }),
+    ...(patch != null && { calendarData: { [key]: patch.data } }),
   };
 }
+
+export function calendarPatch(
+  raw: unknown,
+  register: (table: DayTable) => number,
+): { formats: Record<string, string>; data: Record<string, unknown> } {
+  const facts = markedDays(spacedFacts(raw as DateFacts), register);
+  return { formats: combined(facts), data: calendarFields(facts) };
+}
+
+export const HOSTED = new Set(["DateTimeFormat"]);
 
 export function assemble(
   name: string,
   facts: unknown,
-  template: unknown,
   context: Context,
 ): unknown {
-  if (name === "DateTimeFormat")
-    return dateData(facts as DateFacts, template as DateTemplate, context);
+  if (name === "DateTimeFormat") return dateData(facts as DateFacts, context);
   return null;
 }
