@@ -126,6 +126,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "file.pick": pick(id, detail)
+    case "download.save": save(detail, data ?? Data())
     case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
     case "upload.start": startUpload(UInt32(id), detail)
     case "upload.chunk": if let data { uploads[UInt32(id)]?.write(data) }
@@ -293,6 +294,20 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     picker.delegate = self
     self.picker = picker
     presenter.present(picker, animated: true)
+  }
+
+  private func save(_ detail: Dictionary<String, Any>, _ data: Data) {
+    guard let presenter = presenter() else { return }
+    let name = (detail["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "download"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let file = directory.appendingPathComponent(name)
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try data.write(to: file)
+    } catch {
+      return
+    }
+    presenter.present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
   }
 
   private func complete(_ detail: Dictionary<String, Any>, _ data: Data) -> Bool {

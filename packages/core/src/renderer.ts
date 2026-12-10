@@ -4270,8 +4270,43 @@ function navigateTo(url: string): void {
     (location as { assign: (url: string) => void }).assign(url);
 }
 
+function downloadName(requested: string, response: Response, url: URL): string {
+  const disposition = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(
+    response.headers.get("content-disposition") ?? "",
+  )?.[1];
+  const segment =
+    url.protocol === "data:" ? "" : (url.pathname.split("/").pop() ?? "");
+  for (const candidate of [requested, disposition ?? "", segment]) {
+    let name = candidate;
+    try {
+      name = decodeURIComponent(candidate);
+    } catch {}
+    name = name.replaceAll(/[/\\:]/g, "_").trim();
+    if (name !== "" && name !== "." && name !== "..") return name;
+  }
+  return "download";
+}
+
+function download(anchor: SNElement, url: URL): void {
+  const requested = anchor.attributes.get("download") ?? "";
+  void fetch(url.href)
+    .then(async (response) => {
+      if (!response.ok) return;
+      const blob = await response.blob();
+      nativeHost()?.web?.(
+        "download.save",
+        0,
+        JSON.stringify({
+          name: downloadName(requested, response, url),
+          type: blob.type,
+        }),
+        await blob.arrayBuffer(),
+      );
+    })
+    .catch(() => {});
+}
+
 function followLink(anchor: SNElement): void {
-  if (anchor.hasAttribute("download")) return;
   const href = anchor.href;
   if (href === "") return;
   let url: URL;
@@ -4282,6 +4317,15 @@ function followLink(anchor: SNElement): void {
   }
   const target = anchor.attributes.get("target") ?? "";
   const here = new URL(document.URL);
+  if (
+    anchor.hasAttribute("download") &&
+    (url.protocol === "blob:" ||
+      url.protocol === "data:" ||
+      url.origin === here.origin)
+  ) {
+    download(anchor, url);
+    return;
+  }
   if (url.origin !== here.origin || (target !== "" && target !== "_self")) {
     nativeHost()?.openURL?.(url.href);
     return;
