@@ -274,6 +274,7 @@ pub struct Area {
     pub align: [Align; 2],
     pub always: bool,
     pub parent: Option<usize>,
+    pub focus_within: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -283,6 +284,7 @@ pub struct Container {
     pub rect: Rect,
     pub max: [f32; 2],
     pub areas: Vec<Area>,
+    pub targeted: Option<NodeId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -550,6 +552,16 @@ impl Container {
         found.area.map(|index| self.areas[index].id)
     }
 
+    fn is_focused(&self, found: &Found) -> bool {
+        found
+            .area
+            .is_some_and(|index| self.areas[index].focus_within)
+    }
+
+    fn is_targeted(&self, found: &Found) -> bool {
+        self.targeted.is_some() && self.id(found) == self.targeted
+    }
+
     pub fn find(&self, strategy: &Strategy, targets: [Option<NodeId>; 2]) -> Landing {
         let mut landing = Landing::default();
         let base = strategy.base();
@@ -634,7 +646,13 @@ impl Container {
         targets: [Option<NodeId>; 2],
     ) -> bool {
         if strategy.prioritize() {
-            return targets[0].is_some() && targets[1].is_none();
+            if targets[0].is_none() || targets[1].is_none() {
+                return targets[1].is_none();
+            }
+            if self.is_focused(x) || self.is_focused(y) {
+                return self.is_focused(x);
+            }
+            return self.is_targeted(x);
         }
         let base = strategy.base();
         (x.offset - base[0]).abs() <= (y.offset - base[1]).abs()
@@ -764,10 +782,14 @@ impl Container {
             if !mutual(&found, cross) {
                 return;
             }
+            let focused = self.is_focused(&found);
             match &mut search.covering {
                 Some(existing) => {
                     if let (Some(rect), Some(other)) = (&mut existing.rect, found.rect) {
                         *rect = rect.union(&other);
+                    }
+                    if focused {
+                        existing.area = found.area;
                     }
                 }
                 None => search.covering = Some(found),
@@ -833,12 +855,18 @@ impl Container {
         if distance > search.smallest && (search.preferred || !preferred) {
             return;
         }
-        if distance < search.smallest || (preferred && !search.preferred) {
+        let focused = self.is_focused(&candidate);
+        if distance < search.smallest || (preferred && (!search.preferred || focused)) {
             search.smallest = distance;
             search.closest = Some(candidate);
             search.preferred = preferred;
-        } else if let Some(closest) = &mut search.closest {
-            if candidate.offset == closest.offset && self.is_descendant(index, closest.area) {
+        } else if let Some(closest) = search.closest.as_mut().filter(|c| !self.is_focused(c)) {
+            if self.is_targeted(closest) {
+                return;
+            }
+            if self.is_targeted(&candidate)
+                || (candidate.offset == closest.offset && self.is_descendant(index, closest.area))
+            {
                 search.smallest = distance;
                 search.closest = Some(candidate);
                 search.preferred = preferred;
@@ -1043,11 +1071,18 @@ impl Request {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Resnapped {
+    pub id: NodeId,
+    pub landing: Landing,
+    pub deferred: bool,
+    pub removed: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub container: Option<Container>,
     pub targets: [Option<NodeId>; 2],
-    pub destination: Option<[f32; 2]>,
 }
 
 #[cfg(test)]
@@ -1066,6 +1101,7 @@ mod tests {
             align: [Align::None, Align::Start],
             always: false,
             parent: None,
+            focus_within: false,
         }
     }
 
@@ -1087,11 +1123,43 @@ mod tests {
             },
             max: [0.0, y - 100.0],
             areas,
+            targeted: None,
         }
     }
 
     fn land(container: &Container, strategy: Strategy) -> Option<[f32; 2]> {
         container.find(&strategy, [None, None]).position
+    }
+
+    fn pairs() -> Container {
+        let mut container = column(&[70.0; 4], true);
+        let mut areas = Vec::new();
+        for (index, row) in container.areas.iter().enumerate() {
+            for column in 0..2 {
+                let mut area = row.clone();
+                area.id = (index * 2 + column) as NodeId + 10;
+                area.rect.x = column as f32 * 50.0;
+                area.rect.width = 50.0;
+                areas.push(area);
+            }
+        }
+        container.areas = areas;
+        container
+    }
+
+    #[test]
+    fn aligned_areas_prefer_the_focused_then_the_targeted_one() {
+        let mut container = pairs();
+        let strategy = Strategy::end([0.0, 70.0], [false, true]);
+        assert_eq!(container.find(&strategy, [None, None]).targets[1], Some(12));
+        container.targeted = Some(13);
+        assert_eq!(container.find(&strategy, [None, None]).targets[1], Some(13));
+        container.areas[2].focus_within = true;
+        assert_eq!(container.find(&strategy, [None, None]).targets[1], Some(12));
+        container.targeted = None;
+        container.areas[2].focus_within = false;
+        container.areas[3].focus_within = true;
+        assert_eq!(container.find(&strategy, [None, None]).targets[1], Some(13));
     }
 
     #[test]

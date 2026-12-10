@@ -4,6 +4,7 @@ import { fixtures } from "#fixtures";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
 const FIXTURE = "ScrollSnap";
+const FRAMES = 4;
 
 const oracle = await startOracle("snap");
 const { page } = oracle;
@@ -12,18 +13,19 @@ afterAll(async () => {
   await oracle.close();
 });
 
-type Step =
+type ScrollerStep =
   | { to: [number | null, number | null] }
   | { top: number }
   | { left: number }
   | { by: [number, number] }
-  | { into: true }
-  | { grow: true };
+  | { twice: true }
+  | { set: "data-grow" | "data-hide" | "data-unalign" | "data-plain" };
 
-type Snapped = {
-  positions: Array<[number, number]>;
-  events: Array<Array<string>>;
-};
+type Step = ScrollerStep | { element: "target" | "focus" | "hash" };
+
+type Snapped = { positions: Array<[number, number]>; events: Array<string> };
+
+type Clock = { isSync: boolean; frame: number; base: number };
 
 type Scroller = {
   scrollTop: number;
@@ -34,46 +36,74 @@ type Scroller = {
   addEventListener: (type: string, listener: (event: Event) => void) => void;
 };
 
-function listen(scrollers: Array<Scroller>): Array<Array<string>> {
-  return scrollers.map((scroller) => {
-    const log: Array<string> = [];
-    for (const type of ["scrollsnapchanging", "scrollsnapchange"])
+type Target = {
+  id: string;
+  dataset: Record<string, string | undefined>;
+  scrollIntoView: () => void;
+  focus: (options: { preventScroll: boolean }) => void;
+};
+
+function listen(scrollers: Array<Scroller>, clock: Clock): Array<string> {
+  const log: Array<string> = [];
+  for (const [index, scroller] of scrollers.entries())
+    for (const type of [
+      "scroll",
+      "scrollend",
+      "scrollsnapchanging",
+      "scrollsnapchange",
+    ])
       scroller.addEventListener(type, (event) => {
-        const snap = event as Event & {
-          snapTargetBlock: unknown;
-          snapTargetInline: unknown;
-        };
-        const names: Array<string> = [type];
-        for (const target of [snap.snapTargetBlock, snap.snapTargetInline])
-          names.push(
-            (target as { dataset?: Record<string, string> } | null)?.dataset
-              ?.name ?? "-",
-          );
+        const names: Array<string> = [
+          String(index),
+          clock.isSync ? "sync" : String(clock.frame - clock.base),
+          type,
+        ];
+        if (type.startsWith("scrollsnap")) {
+          const snap = event as Event & {
+            snapTargetBlock: unknown;
+            snapTargetInline: unknown;
+          };
+          for (const target of [snap.snapTargetBlock, snap.snapTargetInline])
+            names.push(
+              (target as { dataset?: Record<string, string> } | null)?.dataset
+                ?.name ?? "-",
+            );
+        }
         log.push(names.join(" "));
       });
-    return log;
-  });
+  return log;
+}
+
+function act(scroller: Scroller, action: ScrollerStep): void {
+  if ("to" in action) {
+    const [left, top] = action.to;
+    if (left == null) scroller.scrollTo({ top: top ?? 0 });
+    else if (top == null) scroller.scrollTo({ left });
+    else scroller.scrollTo({ left, top });
+  } else if ("top" in action) scroller.scrollTop = action.top;
+  else if ("left" in action) scroller.scrollLeft = action.left;
+  else if ("by" in action) scroller.scrollBy(...action.by);
+  else if ("twice" in action) {
+    scroller.scrollTo({ left: 70, top: 70 });
+    scroller.scrollTo({ left: 140, top: 140 });
+  } else scroller.setAttribute(action.set, "");
 }
 
 function step(
   scrollers: Array<Scroller>,
-  targets: Array<{ scrollIntoView: () => void }>,
+  targets: Array<Target>,
   action: Step,
+  perform: typeof act,
 ): void {
-  if ("into" in action) {
-    for (const target of targets) target.scrollIntoView();
+  if (!("element" in action)) {
+    for (const scroller of scrollers) perform(scroller, action);
     return;
   }
-  for (const scroller of scrollers) {
-    if ("to" in action) {
-      const [left, top] = action.to;
-      if (left == null) scroller.scrollTo({ top: top ?? 0 });
-      else if (top == null) scroller.scrollTo({ left });
-      else scroller.scrollTo({ left, top });
-    } else if ("top" in action) scroller.scrollTop = action.top;
-    else if ("left" in action) scroller.scrollLeft = action.left;
-    else if ("by" in action) scroller.scrollBy(...action.by);
-    else scroller.setAttribute("data-grow", "");
+  for (const target of targets) {
+    if (target.dataset[action.element] == null) continue;
+    if (action.element === "target") target.scrollIntoView();
+    else if (action.element === "focus") target.focus({ preventScroll: true });
+    else location.hash = `#${target.id}`;
   }
 }
 
@@ -82,17 +112,29 @@ async function chromium(steps: Array<Step>): Promise<Snapped> {
   await page.evaluate(`(async () => {
     const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     await frames();
-    globalThis.__snapLogs = (${listen.toString()})([...document.querySelectorAll("[data-scroll]")]);
+    const clock = { isSync: false, frame: 0, base: 0 };
+    globalThis.__clock = clock;
+    const tick = () => {
+      clock.frame += 1;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    globalThis.__snapLog = (${listen.toString()})([...document.querySelectorAll("[data-scroll]")], clock);
+    await frames();
   })()`);
   for (const action of steps)
     await page.evaluate(`(async () => {
-      (${step.toString()})([...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], ${JSON.stringify(action)});
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      const clock = globalThis.__clock;
+      clock.base = clock.frame;
+      clock.isSync = true;
+      (${step.toString()})([...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-name]")], ${JSON.stringify(action)}, ${act.toString()});
+      clock.isSync = false;
+      while (clock.frame - clock.base < ${FRAMES})
+        await new Promise((resolve) => requestAnimationFrame(resolve));
     })()`);
   return page.evaluate(`(() => ({
     positions: [...document.querySelectorAll("[data-scroll]")].map((element) => [element.scrollLeft, element.scrollTop]),
-    events: globalThis.__snapLogs,
+    events: globalThis.__snapLog,
   }))()`);
 }
 
@@ -100,18 +142,25 @@ async function headless(steps: Array<Step>): Promise<Snapped> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
   const app = render(component, { viewport: VIEWPORT });
-  app.settle();
+  for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>
     Object.hasOwn(element.dataset, "scroll"),
   );
   const targets = all.filter((element) =>
-    Object.hasOwn(element.dataset, "target"),
+    Object.hasOwn(element.dataset, "name"),
   );
-  const events = listen(scrollers);
+  const clock: Clock = { isSync: false, frame: 0, base: 0 };
+  const events = listen(scrollers, clock);
   for (const action of steps) {
-    step(scrollers, targets, action);
-    app.settle();
+    clock.base = clock.frame;
+    clock.isSync = true;
+    step(scrollers, targets, action, act);
+    clock.isSync = false;
+    for (let frame = 0; frame < FRAMES; frame++) {
+      app.settle();
+      clock.frame += 1;
+    }
   }
   const out: Snapped = {
     positions: scrollers.map((element) => [
@@ -129,6 +178,8 @@ const CASES: Array<[string, Array<Step>]> = [
   ["scrollTo", [{ to: [100, 100] }]],
   ["scrollTo past the end", [{ to: [5000, 5000] }]],
   ["scrollTo on one axis", [{ to: [null, 95] }]],
+  ["scrollTo the current position", [{ to: [0, 0] }]],
+  ["scrollTo twice in one task", [{ twice: true }]],
   ["scrollTop", [{ top: 110 }]],
   ["scrollLeft", [{ left: 110 }]],
   ["scrollLeft negative", [{ left: -110 }]],
@@ -136,9 +187,17 @@ const CASES: Array<[string, Array<Step>]> = [
   ["scrollBy backward", [{ to: [200, 200] }, { by: [-20, -20] }]],
   ["scrollBy one pixel", [{ by: [1, 1] }]],
   ["scrollBy past a stop", [{ by: [100, 100] }]],
-  ["scrollIntoView", [{ into: true }]],
-  ["scrollIntoView then back", [{ into: true }, { to: [0, 0] }]],
-  ["layout change", [{ to: [100, 100] }, { grow: true }]],
+  ["scrollIntoView", [{ element: "target" }]],
+  ["scrollIntoView then back", [{ element: "target" }, { to: [0, 0] }]],
+  ["layout change", [{ to: [100, 100] }, { set: "data-grow" }]],
+  ["snap target hidden", [{ element: "target" }, { set: "data-hide" }]],
+  ["snap target unaligned", [{ element: "target" }, { set: "data-unalign" }]],
+  ["snapping turned off", [{ to: [100, 100] }, { set: "data-plain" }]],
+  ["focused area", [{ element: "focus" }, { to: [70, 70] }]],
+  [
+    "targeted area",
+    [{ element: "hash" }, { to: [140, 140] }, { to: [70, 70] }],
+  ],
 ];
 
 describe("scroll snap", () => {

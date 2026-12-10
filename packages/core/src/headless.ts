@@ -34,6 +34,7 @@ import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
   activeElement,
+  beginFrame,
   body,
   clear,
   connect,
@@ -41,11 +42,13 @@ import renderer, {
   didTabFocus,
   elementById,
   emulateTyping,
+  endFrame,
   flush,
   hostFailed,
   hostFocused,
   hostLoaded,
   hostScrolled,
+  hostScrollEnded,
   html,
   nativeHost,
   shouldInsertKey,
@@ -344,6 +347,7 @@ class Headless {
   }
 
   settle(): void {
+    beginFrame();
     let rounds = 0;
     do {
       flushSync();
@@ -353,6 +357,7 @@ class Headless {
       (this.loadImages() || this.tick() || this.internal.natives.step()) &&
       rounds < SETTLE_ROUNDS
     );
+    endFrame();
   }
 
   now(): number {
@@ -488,6 +493,8 @@ class Headless {
     const [left = x + dx, top = y + dy] =
       this.core.snap(id, x, y, dx, dy) ?? [];
     this.scrollTo(id, left, top);
+    this.settle();
+    hostScrollEnded(id);
     this.settle();
   }
 
