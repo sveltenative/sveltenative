@@ -71,7 +71,8 @@ internal class WebBridge(
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
       "text.selection" -> view.selection.update(json)
-      "clipboard.write" -> TextSelectionOverlay.write(view.context, detail.optString("text"), detail.optString("html"))
+      "clipboard.write" -> Clipboard.write(view.context, Clipboard.decode(detail, data))
+      "clipboard.read" -> readClipboard(id)
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
       "file.pick" -> pick(id, detail)
@@ -117,6 +118,20 @@ internal class WebBridge(
   private fun writeStore(id: Double, ops: ByteArray) {
     val current = generation
     view.data.write(ops) { failure -> main.post { if (current == generation) storeDone(id, failure, null) } }
+  }
+
+  private fun readClipboard(id: Double) {
+    val current = generation
+    val isFocused = view.hasWindowFocus()
+    val context = view.context
+    writer.execute {
+      val entries = if (isFocused) Clipboard.entries(context) ?: emptyList() else null
+      main.post {
+        if (current != generation) return@post
+        if (entries == null) emit("clipboard.read", id, JSONObject().put("denied", true))
+        else Clipboard.encode(entries).let { (detail, bytes) -> emit("clipboard.read", id, detail, bytes) }
+      }
+    }
   }
 
   private fun storeDone(id: Double, failure: DataStore.Failure?, bytes: ByteArray?) {

@@ -765,6 +765,7 @@ export class FocusEvent extends UIEvent {
 
 export type InputEventInit = UIEventInit & {
   data?: string | null;
+  dataTransfer?: object | null;
   inputType?: string;
   isComposing?: boolean;
 };
@@ -773,10 +774,12 @@ export class InputEvent extends UIEvent {
   readonly data: string | null;
   readonly inputType: string;
   readonly isComposing: boolean;
+  readonly dataTransfer: object | null;
 
   constructor(type: string, init: InputEventInit = {}) {
     super(type, init);
     this.data = init.data ?? null;
+    this.dataTransfer = init.dataTransfer ?? null;
     this.inputType = init.inputType ?? "";
     this.isComposing = init.isComposing ?? false;
   }

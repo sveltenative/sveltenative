@@ -121,8 +121,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "store.write": writeStore(id, data ?? Data())
     case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
-    case "clipboard.write":
-      TextSelectionOverlay.write(text: detail["text"] as? String ?? "", html: detail["html"] as? String ?? "")
+    case "clipboard.write": Clipboard.write(Clipboard.decode(detail, data))
+    case "clipboard.read": readClipboard(id)
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "file.pick": pick(id, detail)
@@ -170,6 +170,16 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     hideBubble()
     picking = nil
     picker?.dismiss(animated: false)
+  }
+
+  private func readClipboard(_ id: Double) {
+    let generation = generation
+    Clipboard.read { [weak self] entries in
+      guard let self, self.generation == generation else { return }
+      guard let entries else { return self.emit("clipboard.read", id, ["denied": true]) }
+      let (detail, data) = Clipboard.encode(entries)
+      self.emit("clipboard.read", id, detail, data: data)
+    }
   }
 
   private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {

@@ -19,7 +19,15 @@ import {
   SVGAnimatedString,
 } from "#renderer";
 import { ValidityState } from "#validity";
-import { callHost, onHostEvent } from "#web/channel";
+import { callHost, hasHostChannel, onHostEvent } from "#web/channel";
+import {
+  ClipboardEvent,
+  ClipboardItem,
+  DataTransfer,
+  DataTransferItem,
+  DataTransferItemList,
+  installClipboard,
+} from "#web/clipboard";
 import {
   deserialize,
   markPlatform,
@@ -59,6 +67,7 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
+import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
@@ -71,7 +80,6 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
-import { ClipboardEvent, DataTransfer } from "./text-selection.ts";
 import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -994,6 +1002,13 @@ export function installWindow(): void {
     webdriver: false,
     userActivation,
     ...installSharing(host, () => location.href),
+    ...(hasHostChannel() &&
+      installClipboard({
+        platform: host?.platform ?? "",
+        hasFocus: () => document.hasFocus(),
+        baseURL: () => document.baseURI,
+        stage: stagedHtml,
+      })),
     ...installStorageManager(),
   });
   define("screen", {
@@ -1107,7 +1122,10 @@ export function installWindow(): void {
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
     ClipboardEvent,
+    ClipboardItem,
     DataTransfer,
+    DataTransferItem,
+    DataTransferItemList,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),

@@ -549,8 +549,6 @@ struct Host {
   jmethodID setCookie;
   jmethodID openURL;
   jmethodID share;
-  jmethodID readClipboard;
-  jmethodID writeClipboard;
   jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
@@ -1593,22 +1591,6 @@ struct Host {
       for (size_t i = 0; i < values.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
       return jsi::Value(rt, out);
     }));
-    bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      JNIEnv* e = env();
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
-      check(rt, e);
-      std::u16string out = nativeString(e, text);
-      e->DeleteLocalRef(text);
-      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
-    }));
-    bridge.setProperty(rt, "writeClipboard", function("writeClipboard", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
-      JNIEnv* e = env();
-      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
-      call(rt, writeClipboard, text);
-      e->DeleteLocalRef(text);
-      return jsi::Value::undefined();
-    }));
     auto byId = [this, &function](const char* name, jmethodID* method) {
       return function(name, 1, [this, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
         if (count > 0 && args[0].isNumber()) call(rt, *method, static_cast<jint>(args[0].asNumber()));
@@ -2035,8 +2017,6 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-  host->readClipboard = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
-  host->writeClipboard = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");

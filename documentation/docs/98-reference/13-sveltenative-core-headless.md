@@ -150,6 +150,9 @@ export interface Headless {
       }
   >;
   copied(): { text: string; html: string } | null;
+  setClipboard(items: Record<string, string | Uint8Array>): void;
+  denyPaste(isDenied: boolean): void;
+  paste(element: Element): boolean;
   a11y(): HeadlessAXNode;
   focusOrder(): Array<HTMLElement>;
   act(

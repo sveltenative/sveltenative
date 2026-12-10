@@ -46,6 +46,7 @@ import renderer, {
   flush,
   hostFailed,
   hostFocused,
+  hostInput,
   hostLoaded,
   hostScrolled,
   hostScrollEnded,
@@ -260,10 +261,6 @@ class Headless {
         this.internal.shares.push({ id, title, text, url });
       },
       canvas: canvasRun,
-      readClipboard: () => this.internal.clipboard,
-      writeClipboard: (text) => {
-        this.internal.clipboard = text;
-      },
     };
     const workers = new HeadlessWorkers({
       target: () => host,
@@ -273,14 +270,7 @@ class Headless {
         return workerRuntime();
       },
     });
-    this.internal = {
-      core: this.core,
-      natives,
-      web,
-      workers,
-      shares: [],
-      clipboard: "",
-    };
+    this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
     Object.assign(host, workers.host());
     connectMessaging(host);
@@ -658,7 +648,54 @@ class Headless {
   }
 
   copied(): { text: string; html: string } | null {
-    return this.internal.web.clipboard;
+    const entries = this.internal.web.clipboard;
+    if (entries == null) return null;
+    const read = (type: string): string => {
+      const entry = entries.find((candidate) => candidate.type === type);
+      return entry == null ? "" : new TextDecoder().decode(entry.data);
+    };
+    return { text: read("text/plain"), html: read("text/html") };
+  }
+
+  setClipboard(items: Record<string, string | Uint8Array>): void {
+    this.internal.web.clipboard = Object.entries(items).map(
+      ([type, value]) => ({
+        type,
+        data:
+          typeof value === "string" ? new TextEncoder().encode(value) : value,
+      }),
+    );
+  }
+
+  denyPaste(isDenied: boolean): void {
+    this.internal.web.isPasteDenied = isDenied;
+  }
+
+  paste(element: Element): boolean {
+    const target = own(element);
+    if (document.activeElement !== element) hostFocused(target.nodeId);
+    const entries = this.internal.web.clipboard ?? [];
+    const items = entries.map(({ type, data }) =>
+      type.startsWith("text/")
+        ? { type, text: new TextDecoder().decode(data) }
+        : { type, base64: Buffer.from(data).toString("base64") },
+    );
+    const isDefault = didPerformAction(
+      target.nodeId,
+      "paste",
+      JSON.stringify(items),
+    );
+    this.settle();
+    const text = items.find((item) => item.type === "text/plain")?.text;
+    if (isDefault && text != null && target.isTextControl) {
+      const { selectionStart, selectionEnd, value } =
+        element as HTMLInputElement;
+      const start = selectionStart ?? value.length;
+      const end = selectionEnd ?? value.length;
+      hostInput(target.nodeId, value.slice(0, start) + text + value.slice(end));
+      this.settle();
+    }
+    return isDefault;
   }
 
   a11y(): AXNode {

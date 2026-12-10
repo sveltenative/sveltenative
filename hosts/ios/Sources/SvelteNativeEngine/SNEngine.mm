@@ -677,13 +677,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return wordBreaks(rt, string(rt, args[0]));
   });
-  method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
-    return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));
-  });
-  method(host, "writeClipboard", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineWriteClipboard:string(rt, args[0])];
-    return jsi::Value::undefined();
-  });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineFocus:target(rt, args[0])];
     return jsi::Value::undefined();
