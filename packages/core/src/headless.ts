@@ -131,7 +131,7 @@ function memoryStorage(map: Map<string, string>): HostStorage {
 class Headless {
   private readonly instance: Record<string, unknown>;
   private readonly images: (src: string) => ImageSize;
-  private readonly loaded = new Map<SNElement, string>();
+  private readonly loaded = new WeakMap<SNElement, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
   private time: number;

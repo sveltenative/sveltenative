@@ -650,6 +650,7 @@ impl Core {
                 {
                     stale(code, args[0]);
                 }
+                op::DESTROY if self.tree.get(args[0]).is_none() => {}
                 op::CREATE_ELEMENT => self
                     .tree
                     .create(args[0], Kind::Element(Element::new(text(args[1])?))),

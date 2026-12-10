@@ -60,14 +60,10 @@ class CanvasElement {
   sync(): void {
     const { element } = this;
     const id = this.surface.id;
-    if (
-      id === 0 ||
-      element.isDestroyed ||
-      !element.isConnected ||
-      nativeHost()?.native == null
-    ) {
+    if (id === 0 || !element.isConnected || nativeHost()?.native == null) {
       this.view?.destroy();
       this.view = null;
+      byId.delete(id);
       return;
     }
     const look = presentation(element);
@@ -151,11 +147,6 @@ function resized(element: SNElement): void {
 
 function syncCanvases(): void {
   for (const element of elements) canvases.get(element)?.sync();
-  for (const [id, canvas] of byId)
-    if (canvas.element.isDestroyed) {
-      canvas.view?.destroy();
-      byId.delete(id);
-    }
 }
 
 async function bytesOf(src: string): Promise<Uint8Array> {
