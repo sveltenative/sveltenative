@@ -365,6 +365,45 @@
         </tr>
       </tbody>
     </table>
+  {:else if page === "stacking"}
+    <div class="stack-row">
+      <div class="stack-clip">
+        <div class="stack-raised">raised</div>
+      </div>
+      <div class="stack-after">after</div>
+    </div>
+    <div class="stack-row">
+      <div class="stack-clip">
+        <div class="stack-escape">escape</div>
+      </div>
+    </div>
+    <div class="stack-row">
+      <p class="stack-line">overflowing text over a later block</p>
+      <div class="stack-cover"></div>
+    </div>
+    <div class="stack-row">
+      text <span class="stack-lifted">lifted</span> more
+      <div class="stack-cover"></div>
+    </div>
+  {:else if page === "3d"}
+    <div class="scene3d">
+      <div class="cube3d">
+        <div class="face3d front3d">front</div>
+        <div class="face3d back3d">back</div>
+        <div class="face3d side3d">side</div>
+      </div>
+    </div>
+    <div class="scene3d">
+      <div class="stage3d">
+        <div class="sheet3d behind3d">behind</div>
+        <div class="sheet3d ahead3d">ahead</div>
+      </div>
+    </div>
+    <div class="scene3d">
+      <div class="card3d turned3d">hidden</div>
+      <div class="card3d">front</div>
+      <div class="card3d flipped3d">flipped</div>
+    </div>
   {/if}
 </main>
 
@@ -959,6 +998,148 @@
   .separated td {
     padding: 6px 12px;
     border: 1px solid #111827;
+  }
+
+  .stack-row {
+    position: relative;
+    height: 90px;
+    margin-bottom: 12px;
+    isolation: isolate;
+  }
+
+  .stack-clip {
+    height: 60px;
+    overflow: hidden;
+    background: #e5e7eb;
+  }
+
+  .stack-raised {
+    position: relative;
+    z-index: 1;
+    height: 50px;
+    background: #2563eb;
+    color: #ffffff;
+  }
+
+  .stack-after {
+    margin-top: -30px;
+    height: 40px;
+    background: #f59e0b;
+  }
+
+  .stack-escape {
+    position: absolute;
+    top: 30px;
+    left: 40px;
+    width: 120px;
+    height: 60px;
+    background: #16a34a;
+    color: #ffffff;
+  }
+
+  .stack-line {
+    margin: 0;
+    width: 120px;
+    white-space: nowrap;
+    font-size: 20px;
+  }
+
+  .stack-cover {
+    margin-top: -20px;
+    margin-left: 60px;
+    height: 40px;
+    background: #fca5a5;
+  }
+
+  .stack-lifted {
+    position: relative;
+    top: 10px;
+    z-index: 1;
+    background: #fde047;
+  }
+
+  .scene3d {
+    position: relative;
+    height: 130px;
+    perspective: 500px;
+  }
+
+  .cube3d {
+    position: absolute;
+    left: 100px;
+    top: 10px;
+    width: 120px;
+    height: 100px;
+    transform-style: preserve-3d;
+    transform: rotateY(35deg) rotateX(-15deg);
+  }
+
+  .face3d {
+    position: absolute;
+    width: 120px;
+    height: 100px;
+    color: #ffffff;
+    font-size: 20px;
+  }
+
+  .front3d {
+    transform: translateZ(60px);
+    background: #0d9488;
+  }
+
+  .back3d {
+    transform: rotateY(180deg) translateZ(60px);
+    backface-visibility: hidden;
+    background: #b45309;
+  }
+
+  .side3d {
+    transform: rotateY(-90deg) translateZ(60px);
+    background: #7c3aed;
+  }
+
+  .stage3d {
+    width: 300px;
+    height: 110px;
+    background: #fef3c7;
+    transform-style: preserve-3d;
+  }
+
+  .sheet3d {
+    position: absolute;
+    top: 20px;
+    width: 140px;
+    height: 70px;
+    color: #ffffff;
+  }
+
+  .behind3d {
+    left: 20px;
+    transform: translateZ(-60px);
+    background: #dc2626;
+  }
+
+  .ahead3d {
+    left: 120px;
+    transform: translateZ(40px) rotateX(25deg);
+    background: #2563eb;
+  }
+
+  .card3d {
+    display: inline-block;
+    width: 90px;
+    height: 90px;
+    background: #0d9488;
+    color: #ffffff;
+  }
+
+  .turned3d {
+    transform: rotateY(180deg);
+    backface-visibility: hidden;
+  }
+
+  .flipped3d {
+    transform: rotateY(180deg);
   }
 
   .collapsed {
