@@ -20,6 +20,7 @@ pub mod paint;
 pub mod parts;
 pub mod ports;
 mod pseudo;
+pub mod reference;
 pub mod select;
 mod selection;
 pub mod snap;
@@ -142,7 +143,213 @@ struct Drawing {
     offset: [f32; 2],
     size: [f32; 2],
     markup: vector::Markup,
-    list: Option<vector::DisplayList>,
+    list: std::cell::OnceCell<vector::DisplayList>,
+    members: Vec<(NodeId, Member)>,
+    ids: rustc_hash::FxHashMap<(NodeId, u8, u32), NodeId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Role {
+    Run {
+        pieces: Vec<std::ops::Range<usize>>,
+        wraps: Vec<(usize, usize)>,
+        key: u64,
+        clips: bool,
+        opacity: f32,
+    },
+    Group {
+        opacity: f32,
+    },
+    Foreign {
+        opacity: f32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub role: Role,
+    pub svg: NodeId,
+    pub parent: NodeId,
+    pub node: NodeId,
+    pub frame: Frame,
+}
+
+struct Planner<'a> {
+    layout: &'a mut LayoutState,
+    list: &'a vector::DisplayList,
+    svg: NodeId,
+    key: u64,
+    content: [f32; 4],
+    clips: bool,
+    previous: rustc_hash::FxHashMap<(NodeId, u8, u32), NodeId>,
+    ids: rustc_hash::FxHashMap<(NodeId, u8, u32), NodeId>,
+    seen: rustc_hash::FxHashMap<(NodeId, u8), u32>,
+    out: Vec<(NodeId, Member)>,
+}
+
+impl Planner<'_> {
+    fn id(&mut self, leaf: NodeId, kind: u8) -> NodeId {
+        let ordinal = self.seen.entry((leaf, kind)).or_insert(0);
+        let key = (leaf, kind, *ordinal);
+        *ordinal += 1;
+        let id = self
+            .previous
+            .remove(&key)
+            .unwrap_or_else(|| self.layout.synthetic());
+        self.ids.insert(key, id);
+        id
+    }
+
+    fn leaf(&self, segment: &vector::Segment) -> Option<NodeId> {
+        match segment {
+            vector::Segment::Run { pieces, .. } => pieces
+                .iter()
+                .flat_map(|piece| &self.list.commands[piece.clone()])
+                .find_map(|command| match command {
+                    vector::Command::Fill { node, .. }
+                    | vector::Command::Stroke { node, .. }
+                    | vector::Command::Image { node, .. }
+                    | vector::Command::Picture { node, .. }
+                    | vector::Command::Text { node, .. }
+                    | vector::Command::Shape {
+                        node, hit: true, ..
+                    } => Some(*node),
+                    _ => None,
+                })
+                .filter(|&node| node != u32::MAX),
+            vector::Segment::Group { children, .. } => {
+                children.iter().find_map(|child| self.leaf(child))
+            }
+            vector::Segment::Foreign { node, .. } => Some(*node),
+        }
+    }
+
+    fn bounds(&self, pieces: &[std::ops::Range<usize>]) -> Option<Frame> {
+        let mut found: Option<Frame> = None;
+        for command in pieces
+            .iter()
+            .flat_map(|piece| &self.list.commands[piece.clone()])
+        {
+            if let Some([x, y, width, height]) = self.list.painted(command) {
+                let frame = Frame {
+                    x: x - 1.0,
+                    y: y - 1.0,
+                    width: width + 2.0,
+                    height: height + 2.0,
+                };
+                found = Some(found.map_or(frame, |previous| previous.union(frame)));
+            }
+        }
+        let frame = found?;
+        if !self.clips {
+            return Some(frame);
+        }
+        let [x, y, width, height] = self.content;
+        let left = frame.x.max(x);
+        let top = frame.y.max(y);
+        let right = (frame.x + frame.width).min(x + width);
+        let bottom = (frame.y + frame.height).min(y + height);
+        (right > left && bottom > top).then_some(Frame {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    fn walk(&mut self, segments: &[vector::Segment], parent: NodeId, wraps: &[(usize, usize)]) {
+        for segment in segments {
+            match segment {
+                vector::Segment::Run { pieces, opacity } => {
+                    let (Some(leaf), Some(frame)) = (self.leaf(segment), self.bounds(pieces))
+                    else {
+                        continue;
+                    };
+                    let id = self.id(leaf, 0);
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&(self.key, id, pieces), &mut hasher);
+                    std::hash::Hash::hash(
+                        &[frame.x, frame.y, frame.width, frame.height].map(f32::to_bits),
+                        &mut hasher,
+                    );
+                    self.out.push((
+                        id,
+                        Member {
+                            role: Role::Run {
+                                pieces: pieces.clone(),
+                                wraps: wraps.to_vec(),
+                                key: std::hash::Hasher::finish(&hasher).max(1),
+                                clips: self.clips,
+                                opacity: *opacity,
+                            },
+                            svg: self.svg,
+                            parent,
+                            node: leaf,
+                            frame,
+                        },
+                    ));
+                }
+                vector::Segment::Group {
+                    node,
+                    effect,
+                    children,
+                } => {
+                    let Some(leaf) = self.leaf(segment) else {
+                        continue;
+                    };
+                    let (id, node) = if *node == u32::MAX {
+                        (self.id(leaf, 1), leaf)
+                    } else {
+                        (*node, *node)
+                    };
+                    self.out.push((
+                        id,
+                        Member {
+                            role: Role::Group {
+                                opacity: effect.opacity,
+                            },
+                            svg: self.svg,
+                            parent,
+                            node,
+                            frame: Frame::default(),
+                        },
+                    ));
+                    let mut inner = wraps.to_vec();
+                    inner.extend_from_slice(&effect.clips);
+                    self.walk(children, id, &inner);
+                }
+                vector::Segment::Foreign { node, opacity } => self.out.push((
+                    *node,
+                    Member {
+                        role: Role::Foreign { opacity: *opacity },
+                        svg: self.svg,
+                        parent,
+                        node: *node,
+                        frame: Frame::default(),
+                    },
+                )),
+            }
+        }
+    }
+}
+
+fn run_commands(
+    list: &vector::DisplayList,
+    pieces: &[std::ops::Range<usize>],
+    wraps: &[(usize, usize)],
+) -> Vec<vector::Command> {
+    let mut out: Vec<vector::Command> = wraps
+        .iter()
+        .map(|&clips| vector::Command::Push {
+            opacity: 1.0,
+            clips,
+        })
+        .collect();
+    for piece in pieces {
+        out.extend_from_slice(&list.commands[piece.clone()]);
+    }
+    out.extend(wraps.iter().map(|_| vector::Command::Pop));
+    out
 }
 
 pub struct Core {
@@ -182,6 +389,9 @@ pub struct Core {
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
+    members: rustc_hash::FxHashMap<NodeId, Member>,
+    split: bool,
+    restructure: bool,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
@@ -233,6 +443,9 @@ impl Core {
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
             foreign: rustc_hash::FxHashMap::default(),
+            members: rustc_hash::FxHashMap::default(),
+            split: false,
+            restructure: false,
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
@@ -1530,6 +1743,7 @@ impl Core {
                             == Some("fit"),
                     })
                     .collect();
+                self.unsplit();
                 let tail = self.render.split_off(self.main_len);
                 let laid = Layout::new(
                     &self.tree,
@@ -1600,6 +1814,9 @@ impl Core {
         }
         self.sync_pins();
         self.sync_drawings();
+        if !self.split || std::mem::take(&mut self.restructure) {
+            self.resplit();
+        }
         self.tree.recycle();
         self.dirty = false;
     }
@@ -1861,6 +2078,7 @@ impl Core {
                 (node.frame.height - top - style.border(2) - node.padding[2]).max(0.0),
             ];
             let offset = [left, top];
+            let clips = crate::container::clips(style) || style.overflow_y != Overflow::Visible;
             let previous = self.drawings.get(&id);
             if glyph.is_none()
                 && !forced.contains(&id)
@@ -1884,14 +2102,16 @@ impl Core {
             std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
             std::hash::Hash::hash(&self.env.scale.to_bits(), &mut hasher);
             let key = std::hash::Hasher::finish(&hasher).max(1);
-            let list = (!markup.foreign.is_empty())
-                .then(|| vector::build(&markup, offset, self.env.scale));
+            let list = std::cell::OnceCell::new();
+            if !markup.foreign.is_empty() {
+                let _ = list.set(vector::build(&markup, offset, self.env.scale));
+            }
             let tree = &self.tree;
             self.foreign.retain(|&object, _| {
                 tree.get(object).is_some() && tree.svg_root(object) != Some(id)
             });
             for &object in &markup.foreign {
-                let placed = list.as_ref().and_then(|list| {
+                let placed = list.get().and_then(|list| {
                     list.foreign
                         .iter()
                         .find(|(node, _)| *node == object)
@@ -1900,6 +2120,39 @@ impl Core {
                 self.foreign.insert(object, placed.unwrap_or([0.0; 6]));
                 self.changes.styles.push(object);
             }
+            let previous = self
+                .drawings
+                .get_mut(&id)
+                .map(|drawing| {
+                    self.restructure |= !drawing.members.is_empty();
+                    std::mem::take(&mut drawing.ids)
+                })
+                .unwrap_or_default();
+            let (members, ids) = match list.get() {
+                Some(built)
+                    if built
+                        .commands
+                        .iter()
+                        .any(|command| matches!(command, vector::Command::Foreign { .. })) =>
+                {
+                    let mut planner = Planner {
+                        layout: &mut self.layout,
+                        list: built,
+                        svg: id,
+                        key,
+                        content: [offset[0], offset[1], size[0], size[1]],
+                        clips,
+                        previous,
+                        ids: rustc_hash::FxHashMap::default(),
+                        seen: rustc_hash::FxHashMap::default(),
+                        out: Vec::new(),
+                    };
+                    planner.walk(&vector::split(built), id, &[]);
+                    (planner.out, planner.ids)
+                }
+                _ => (Vec::new(), rustc_hash::FxHashMap::default()),
+            };
+            self.restructure |= !members.is_empty();
             self.drawings.insert(
                 id,
                 Drawing {
@@ -1908,10 +2161,207 @@ impl Core {
                     size,
                     markup,
                     list,
+                    members,
+                    ids,
                 },
             );
             self.changes.styles.push(id);
         }
+    }
+
+    fn rebuild_render(&mut self, main: Vec<RenderNode>) {
+        self.main_len = main.len();
+        self.render = main;
+        for (_, nodes) in &self.surface_nodes {
+            self.render.extend(nodes.iter().cloned());
+        }
+        self.render_index.clear();
+        for (index, node) in self.render.iter().enumerate() {
+            self.render_index.entry(node.id).or_insert(index);
+        }
+    }
+
+    fn unsplit(&mut self) -> rustc_hash::FxHashMap<NodeId, Member> {
+        if !std::mem::take(&mut self.split) {
+            return rustc_hash::FxHashMap::default();
+        }
+        let members = std::mem::take(&mut self.members);
+        let restore = |nodes: &mut Vec<RenderNode>| {
+            nodes.retain(|node| {
+                members
+                    .get(&node.id)
+                    .is_none_or(|member| matches!(member.role, Role::Foreign { .. }))
+            });
+            for node in nodes.iter_mut() {
+                if let Some(member) = members.get(&node.id) {
+                    node.parent = Some(member.svg);
+                }
+            }
+        };
+        let mut main = self.render[..self.main_len].to_vec();
+        restore(&mut main);
+        for (_, nodes) in &mut self.surface_nodes {
+            restore(nodes);
+        }
+        self.rebuild_render(main);
+        members
+    }
+
+    fn resplit(&mut self) {
+        let previous = self.unsplit();
+        if self
+            .drawings
+            .values()
+            .all(|drawing| drawing.members.is_empty())
+        {
+            if !previous.is_empty() {
+                self.changes.layout = true;
+            }
+            return;
+        }
+        let mut members = rustc_hash::FxHashMap::default();
+        let main = self.split_nodes(&self.render[..self.main_len], &mut members);
+        let surfaces: Vec<Vec<RenderNode>> = self
+            .surface_nodes
+            .iter()
+            .map(|(_, nodes)| self.split_nodes(nodes, &mut members))
+            .collect();
+        for ((_, nodes), split) in self.surface_nodes.iter_mut().zip(surfaces) {
+            *nodes = split;
+        }
+        if members != previous {
+            self.changes.layout = true;
+        }
+        self.members = members;
+        self.split = true;
+        self.rebuild_render(main);
+    }
+
+    fn split_nodes(
+        &self,
+        nodes: &[RenderNode],
+        members: &mut rustc_hash::FxHashMap<NodeId, Member>,
+    ) -> Vec<RenderNode> {
+        let mut out = Vec::with_capacity(nodes.len());
+        let mut index = 0;
+        while index < nodes.len() {
+            let svg = &nodes[index];
+            out.push(svg.clone());
+            index += 1;
+            let Some(drawing) = self
+                .drawings
+                .get(&svg.id)
+                .filter(|drawing| svg.id == svg.style_of && !drawing.members.is_empty())
+            else {
+                continue;
+            };
+            let mut inside = rustc_hash::FxHashSet::default();
+            inside.insert(svg.id);
+            let mut blocks: Vec<(NodeId, Vec<RenderNode>)> = Vec::new();
+            while let Some(node) = nodes
+                .get(index)
+                .filter(|node| node.parent.is_some_and(|parent| inside.contains(&parent)))
+            {
+                inside.insert(node.id);
+                match blocks.last_mut() {
+                    Some((_, block)) if node.parent != Some(svg.id) => block.push(node.clone()),
+                    _ => blocks.push((node.id, vec![node.clone()])),
+                }
+                index += 1;
+            }
+            for (id, member) in &drawing.members {
+                let mut member = member.clone();
+                match member.role {
+                    Role::Foreign { .. } => {
+                        let Some(at) = blocks.iter().position(|(block, _)| block == id) else {
+                            continue;
+                        };
+                        let (_, mut block) = blocks.remove(at);
+                        block[0].parent = Some(member.parent);
+                        out.extend(block);
+                    }
+                    Role::Group { .. } | Role::Run { .. } => {
+                        if matches!(member.role, Role::Group { .. }) {
+                            member.frame = Frame {
+                                width: svg.frame.width,
+                                height: svg.frame.height,
+                                ..Frame::default()
+                            };
+                        }
+                        let frame = member.frame;
+                        out.push(RenderNode {
+                            id: *id,
+                            node: member.node,
+                            parent: Some(member.parent),
+                            frame,
+                            style_of: member.node,
+                            margin: [0.0; 4],
+                            padding: [0.0; 4],
+                            content: [frame.width, frame.height],
+                            origin: [0.0; 2],
+                            paint: layout::Paint::Box,
+                            hidden: svg.hidden,
+                        });
+                    }
+                }
+                members.insert(*id, member);
+            }
+            for (_, block) in blocks {
+                out.extend(block);
+            }
+        }
+        out
+    }
+
+    pub fn member(&self, id: NodeId) -> Option<&Member> {
+        self.members.get(&id)
+    }
+
+    pub(crate) fn is_svg_part(&self, id: NodeId) -> bool {
+        self.members
+            .get(&id)
+            .is_some_and(|member| !matches!(member.role, Role::Foreign { .. }))
+    }
+
+    pub fn svg_key(&self, id: NodeId) -> u64 {
+        match self.members.get(&id) {
+            Some(Member {
+                role: Role::Run { key, .. },
+                ..
+            }) => *key,
+            Some(_) => 0,
+            None => self
+                .drawings
+                .get(&id)
+                .filter(|drawing| drawing.members.is_empty())
+                .map_or(0, |drawing| drawing.key),
+        }
+    }
+
+    pub fn run_drawing(
+        &mut self,
+        id: NodeId,
+    ) -> Option<(&vector::DisplayList, Vec<vector::Command>, [f32; 2])> {
+        self.update();
+        let member = self.members.get(&id)?;
+        let Role::Run { pieces, wraps, .. } = &member.role else {
+            return None;
+        };
+        let list = self.drawn(member.svg)?;
+        Some((
+            list,
+            run_commands(list, pieces, wraps),
+            [member.frame.x, member.frame.y],
+        ))
+    }
+
+    fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {
+        let drawing = self.drawings.get(&svg)?;
+        Some(
+            drawing
+                .list
+                .get_or_init(|| vector::build(&drawing.markup, drawing.offset, self.env.scale)),
+        )
     }
 
     fn glyph(&self, id: NodeId) -> Option<(glyph::Glyph, values::Rgba)> {
@@ -1986,15 +2436,7 @@ impl Core {
 
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
         self.update();
-        let drawing = self.drawings.get_mut(&id)?;
-        if drawing.list.is_none() {
-            drawing.list = Some(vector::build(
-                &drawing.markup,
-                drawing.offset,
-                self.env.scale,
-            ));
-        }
-        drawing.list.as_ref()
+        self.drawn(id)
     }
 
     fn sync_containers(&mut self) -> bool {
@@ -2083,7 +2525,11 @@ impl Core {
     }
 
     pub fn fragments(&self, node: NodeId) -> &[RenderNode] {
-        let Some(&start) = self.render_index.get(&node) else {
+        let Some(&start) = self
+            .render_index
+            .get(&node)
+            .filter(|_| !self.is_svg_part(node))
+        else {
             return &[];
         };
         let end = self.render[start..]
@@ -2329,15 +2775,7 @@ impl Core {
             return None;
         }
         let root = self.tree.svg_root(id)?;
-        let drawing = self.drawings.get(&root)?;
-        let built;
-        let list = match &drawing.list {
-            Some(list) => list,
-            None => {
-                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
-                &built
-            }
-        };
+        let list = self.drawn(root)?;
         let mut found: Option<Frame> = None;
         for command in &list.commands {
             let vector::Command::Text { node, run, .. } = command else {
@@ -3254,7 +3692,8 @@ impl Core {
     }
 
     pub fn local_transform(&self, node: &RenderNode) -> Option<paint::Matrix> {
-        if node.id != node.style_of || node.paint != layout::Paint::Box {
+        if node.id != node.style_of || node.paint != layout::Paint::Box || self.is_svg_part(node.id)
+        {
             return None;
         }
         if let Some(&[a, b, c, d, e, f]) = self.foreign.get(&node.id) {
@@ -3447,6 +3886,25 @@ impl Core {
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height));
+        let member = self.members.get(&node.id);
+        if let Some(Member {
+            role: Role::Run { pieces, wraps, .. },
+            svg,
+            frame,
+            ..
+        }) = member
+        {
+            if !inside || node.hidden {
+                return None;
+            }
+            let list = self.drawn(*svg)?;
+            return list.hit(
+                &run_commands(list, pieces, wraps),
+                lx + frame.x,
+                ly + frame.y,
+                |shape| self.takes_hit(shape),
+            );
+        }
         let children = if clipped { &[] } else { tree.children(index) };
         let split = children.partition_point(|&child| tree.layer(child).order < 0);
         let (below, above) = children.split_at(split);
@@ -3500,12 +3958,25 @@ impl Core {
         if stacking && let Some(hit) = search(below) {
             return Some(hit);
         }
+        if !clipped
+            && !node.hidden
+            && member.is_none()
+            && let Some(drawing) = self.drawings.get(&node.id)
+            && drawing.members.is_empty()
+            && let Some(list) = self.drawn(node.id)
+            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.takes_hit(shape))
+        {
+            return Some(shape);
+        }
         if inside
             && !node.hidden
-            && !self
-                .tree
-                .element(node.style_of)
-                .is_some_and(|element| element.svg && element.tag == "foreignObject")
+            && !matches!(
+                member,
+                Some(Member {
+                    role: Role::Group { .. },
+                    ..
+                })
+            )
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events
@@ -3534,6 +4005,12 @@ impl Core {
             });
         }
         if stacking { None } else { search(below) }
+    }
+
+    fn takes_hit(&self, shape: NodeId) -> bool {
+        self.style(shape)
+            .is_some_and(|style| style.visible && style.pointer_events)
+            && !self.is_blocked(shape)
     }
 
     fn within_rounded(style: &ComputedStyle, point: [f32; 2], size: [f32; 2], inset: bool) -> bool {
@@ -3835,21 +4312,13 @@ impl Core {
             .filter(|element| element.svg && element.tag != "svg")?;
         let root = self.tree.svg_root(id)?;
         let origin = self.layout_frame(root)?;
-        let drawing = self.drawings.get(&root)?;
-        let built;
-        let list = match &drawing.list {
-            Some(list) => list,
-            None => {
-                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
-                &built
-            }
-        };
+        let list = self.drawn(root)?;
         let mut found: Option<Frame> = None;
         for command in &list.commands {
             let (node, bounds, transform) = match command {
                 vector::Command::Fill { node, shape, .. }
                 | vector::Command::Stroke { node, shape, .. }
-                | vector::Command::Shape { node, shape } => {
+                | vector::Command::Shape { node, shape, .. } => {
                     (node, list.bounds(shape), &shape.transform)
                 }
                 vector::Command::Picture {

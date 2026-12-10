@@ -4746,6 +4746,10 @@ impl Styler {
                 Display::InlineGrid => Display::Grid,
                 other => other,
             };
+        } else if style.display == Display::Inline
+            && style.svg.writing_mode != parent.svg.writing_mode
+        {
+            style.display = Display::InlineBlock;
         }
         if is_out_of_flow
             || matches!(

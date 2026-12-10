@@ -16,7 +16,10 @@ export type Oracle = {
   close: () => Promise<void>;
 };
 
-export async function startOracle(name: string): Promise<Oracle> {
+export async function startOracle(
+  name: string,
+  deviceScaleFactor = 1,
+): Promise<Oracle> {
   const server = await createServer({
     root: new URL("..", import.meta.url).pathname,
     cacheDir: new URL(`../node_modules/.vite/${name}`, import.meta.url)
@@ -33,10 +36,7 @@ export async function startOracle(name: string): Promise<Oracle> {
   });
   await server.listen();
   const browser = await chromium.launch();
-  const page = await browser.newPage({
-    viewport: VIEWPORT,
-    deviceScaleFactor: 1,
-  });
+  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor });
   const font = Buffer.from(ahem());
   await page.route("**/ahem.ttf", async (route) =>
     route.fulfill({ body: font, contentType: "font/ttf" }),

@@ -24,6 +24,7 @@ typedef struct {
   float x_height;
   float avg_char_width;
   float max_char_width;
+  float vertical;
 } SnMeasured;
 
 typedef struct {

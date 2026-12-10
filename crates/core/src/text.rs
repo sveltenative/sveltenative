@@ -12,6 +12,7 @@ pub struct Measured {
     pub x_height: f32,
     pub avg_char_width: f32,
     pub max_char_width: f32,
+    pub vertical: f32,
 }
 
 pub trait TextMeasurer {
@@ -119,6 +120,7 @@ impl TextMeasurer for Ahem {
                 average.max(average.round())
             },
             max_char_width: ascent,
+            vertical: 0.0,
         }
     }
 }

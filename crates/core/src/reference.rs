@@ -1,0 +1,462 @@
+use rustc_hash::FxHashMap as HashMap;
+use tiny_skia::{
+    Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask,
+    Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader,
+    SpreadMode, Stroke, StrokeDash, Transform,
+};
+
+use crate::Core;
+use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
+use crate::ffi::{
+    self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_RADIAL,
+    SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnNode, SnSvgCommand, SnSvgPaint,
+    SnSvgPath,
+};
+use crate::tree::NodeId;
+use crate::vector::{self, DisplayList};
+
+pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Pixmap> {
+    core.update();
+    let nodes = ffi::host_nodes(core);
+    let mut drawings = HashMap::default();
+    for node in nodes.iter().filter(|node| node.svg != 0) {
+        let key = core.svg_key(node.id);
+        if let Some((list, commands, origin)) = core.run_drawing(node.id) {
+            drawings.insert(node.id, (list.clone(), commands, origin, key));
+        } else if let Some(list) = core.drawing(node.id) {
+            let commands = list.commands.clone();
+            drawings.insert(node.id, (list.clone(), commands, [0.0, 0.0], key));
+        }
+    }
+    let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
+    let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
+    for node in &nodes {
+        children.entry(host_parent(node)).or_default().push(node);
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|node| node.index);
+    }
+    let node = *by_id.get(&root)?;
+    let mut chain = vec![node];
+    while let Some(parent) = chain.last().and_then(|last| by_id.get(&host_parent(last))) {
+        chain.push(parent);
+    }
+    let mut placed = Transform::from_scale(scale, scale).pre_translate(-rect[0], -rect[1]);
+    for ancestor in chain.iter().skip(1).rev() {
+        placed = placed
+            .pre_translate(ancestor.x, ancestor.y)
+            .pre_concat(affine(ancestor.transform));
+    }
+    let size = IntSize::from_wh(
+        (rect[2] * scale).round().max(1.0) as u32,
+        (rect[3] * scale).round().max(1.0) as u32,
+    )?;
+    let mut painter = Painter {
+        size,
+        drawings,
+        children,
+        canvas: vec![Pixmap::new(size.width(), size.height())?],
+        groups: Vec::new(),
+    };
+    painter.node(node, placed.pre_translate(node.x, node.y));
+    painter.canvas.pop()
+}
+
+fn host_parent(node: &SnNode) -> u32 {
+    if node.proxies > 0 {
+        node.layer_parent
+    } else {
+        node.parent
+    }
+}
+
+struct Group {
+    opacity: Option<f32>,
+    clip: Option<Mask>,
+}
+
+fn clip(groups: &[Group]) -> Option<&Mask> {
+    groups.iter().rev().find_map(|group| group.clip.as_ref())
+}
+
+struct Painter<'a> {
+    size: IntSize,
+    drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
+    children: HashMap<u32, Vec<&'a SnNode>>,
+    canvas: Vec<Pixmap>,
+    groups: Vec<Group>,
+}
+
+impl Painter<'_> {
+    fn node(&mut self, node: &SnNode, placed: Transform) {
+        if node.opacity <= 0.0 {
+            return;
+        }
+        let matrix = placed.pre_concat(affine(node.transform));
+        self.push(node.opacity, None);
+        if node.visible
+            && let Some((list, commands, origin, key)) = self.drawings.remove(&node.id)
+        {
+            let clip = node
+                .clips
+                .then(|| self.mask(&rect(content_box(node), matrix)));
+            self.push(1.0, clip.flatten());
+            self.svg(&list, &commands, origin, key, matrix);
+            self.pop();
+        }
+        let clip =
+            (node.clips && node.svg == 0).then(|| self.mask(&rect(padding_box(node), matrix)));
+        self.push(1.0, clip.flatten());
+        for child in self.children.get(&node.id).cloned().unwrap_or_default() {
+            self.node(child, matrix.pre_translate(child.x, child.y));
+        }
+        self.pop();
+        self.pop();
+    }
+
+    fn svg(
+        &mut self,
+        list: &DisplayList,
+        source: &[vector::Command],
+        origin: [f32; 2],
+        key: u64,
+        matrix: Transform,
+    ) {
+        let (mut commands, mut clips, mut stops) = (Vec::new(), Vec::new(), Vec::new());
+        let svg = ffi::export_svg(
+            Some(list),
+            source,
+            origin,
+            key,
+            &mut commands,
+            &mut clips,
+            &mut stops,
+        );
+        for command in unsafe { slice(svg.commands, svg.count) } {
+            match command.kind {
+                SN_SVG_FILL | SN_SVG_STROKE => self.shape(command, matrix),
+                SN_SVG_PUSH => {
+                    let shapes: Vec<(Path, FillRule, Transform)> =
+                        unsafe { slice(command.clips, command.clip_count) }
+                            .iter()
+                            .filter_map(|shape| {
+                                Some((
+                                    path(shape)?,
+                                    rule(shape.rule),
+                                    matrix.pre_concat(affine(shape.transform)),
+                                ))
+                            })
+                            .collect();
+                    let clip = (command.clip_count > 0).then(|| self.mask(&shapes));
+                    self.push(command.opacity, clip.flatten());
+                }
+                SN_SVG_POP => self.pop(),
+                SN_SVG_IMAGE => self.image(command, matrix),
+                SN_SVG_TEXT => self.text(command, matrix),
+                _ => {}
+            }
+        }
+    }
+
+    fn shape(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let (Some(path), Some(shader)) = (path(&command.path), shader(&command.paint)) else {
+            return;
+        };
+        let transform = matrix.pre_concat(affine(command.path.transform));
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if command.kind == SN_SVG_FILL {
+            self.fill(&path, &paint, rule(command.path.rule), transform);
+            return;
+        }
+        if command.width <= 0.0 {
+            return;
+        }
+        let dashes = unsafe { slice(command.dashes, command.dash_count) };
+        let stroke = Stroke {
+            width: command.width,
+            miter_limit: command.miter,
+            line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square]
+                [usize::from(command.cap.min(2))],
+            line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel]
+                [usize::from(command.join.min(2))],
+            dash: StrokeDash::new(dashes.to_vec(), command.dash_offset),
+        };
+        self.stroke(&path, &paint, &stroke, transform);
+    }
+
+    fn image(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let (width, height) = (command.pixel_width, command.pixel_height);
+        let pixels = unsafe { slice(command.pixels, width as usize * height as usize * 4) };
+        let [x, y, w, h] = command.rect;
+        let (Some(bitmap), Some(rect)) = (
+            IntSize::from_wh(width, height)
+                .and_then(|size| Pixmap::from_vec(pixels.to_vec(), size)),
+            Rect::from_xywh(x, y, w, h),
+        ) else {
+            return;
+        };
+        let paint = Paint {
+            shader: Pattern::new(
+                bitmap.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                1.0,
+                Transform::from_row(w / width as f32, 0.0, 0.0, h / height as f32, x, y),
+            ),
+            anti_alias: true,
+            ..Paint::default()
+        };
+        self.fill(
+            &PathBuilder::from_rect(rect),
+            &paint,
+            FillRule::Winding,
+            matrix,
+        );
+    }
+
+    fn text(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let text = unsafe { slice(command.text, command.text_len) };
+        let font = &command.font;
+        let run = glyphs::source().run(&TextRequest {
+            text: &String::from_utf8_lossy(text),
+            font: &FontSpec {
+                family: String::from_utf8_lossy(unsafe { slice(font.family.ptr, font.family.len) })
+                    .into_owned(),
+                size: font.size,
+                weight: font.weight,
+                italic: font.italic,
+                ..FontSpec::default()
+            },
+            letter_spacing: font.letter_spacing,
+            word_spacing: 0.0,
+            kerning: true,
+            rtl: false,
+        });
+        let Some(glyphs) = run.path else {
+            return;
+        };
+        let mut transform = matrix
+            .pre_concat(affine(command.path.transform))
+            .pre_translate(command.rect[0], command.rect[1]);
+        if transform.kx == 0.0 && transform.ky == 0.0 {
+            transform.ty = transform.ty.round();
+        }
+        if command.paint.kind == SN_SVG_PAINT_COLOR {
+            self.fill(
+                &glyphs,
+                &solid(command.paint.color),
+                FillRule::Winding,
+                transform,
+            );
+        }
+        if command.stroke_color.a > 0.0 && command.width > 0.0 {
+            let stroke = Stroke {
+                width: command.width,
+                ..Stroke::default()
+            };
+            self.stroke(&glyphs, &solid(command.stroke_color), &stroke, transform);
+        }
+    }
+
+    fn fill(&mut self, path: &Path, paint: &Paint, rule: FillRule, transform: Transform) {
+        let clip = clip(&self.groups);
+        if let Some(target) = self.canvas.last_mut() {
+            target.fill_path(path, paint, rule, transform, clip);
+        }
+    }
+
+    fn stroke(&mut self, path: &Path, paint: &Paint, stroke: &Stroke, transform: Transform) {
+        let clip = clip(&self.groups);
+        if let Some(target) = self.canvas.last_mut() {
+            target.stroke_path(path, paint, stroke, transform, clip);
+        }
+    }
+
+    fn mask(&self, shapes: &[(Path, FillRule, Transform)]) -> Option<Mask> {
+        let mut union = Mask::new(self.size.width(), self.size.height())?;
+        for (path, rule, transform) in shapes {
+            union.fill_path(path, *rule, true, *transform);
+        }
+        if let Some(outer) = clip(&self.groups) {
+            for (value, other) in union.data_mut().iter_mut().zip(outer.data()) {
+                *value = ((u16::from(*value) * u16::from(*other) + 127) / 255) as u8;
+            }
+        }
+        Some(union)
+    }
+
+    fn push(&mut self, opacity: f32, clip: Option<Mask>) {
+        let layered = opacity < 1.0;
+        if layered && let Some(layer) = Pixmap::new(self.size.width(), self.size.height()) {
+            self.canvas.push(layer);
+        }
+        self.groups.push(Group {
+            opacity: layered.then_some(opacity),
+            clip,
+        });
+    }
+
+    fn pop(&mut self) {
+        let Some(Group {
+            opacity: Some(opacity),
+            ..
+        }) = self.groups.pop()
+        else {
+            return;
+        };
+        if self.canvas.len() < 2 {
+            return;
+        }
+        let Some(layer) = self.canvas.pop() else {
+            return;
+        };
+        if let Some(below) = self.canvas.last_mut() {
+            below.draw_pixmap(
+                0,
+                0,
+                layer.as_ref(),
+                &PixmapPaint {
+                    opacity,
+                    ..PixmapPaint::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+}
+
+unsafe fn slice<'a, T>(start: *const T, count: usize) -> &'a [T] {
+    if start.is_null() || count == 0 {
+        return &[];
+    }
+    unsafe { std::slice::from_raw_parts(start, count) }
+}
+
+fn affine(values: [f32; 6]) -> Transform {
+    let [a, b, c, d, e, f] = values;
+    Transform::from_row(a, b, c, d, e, f)
+}
+
+fn rule(rule: u8) -> FillRule {
+    if rule == 1 {
+        FillRule::EvenOdd
+    } else {
+        FillRule::Winding
+    }
+}
+
+fn content_box(node: &SnNode) -> [f32; 4] {
+    let [top, right, bottom, left] =
+        std::array::from_fn(|side| node.border_width[side] + node.padding[side]);
+    [
+        left,
+        top,
+        node.width - left - right,
+        node.height - top - bottom,
+    ]
+}
+
+fn padding_box(node: &SnNode) -> [f32; 4] {
+    let [top, right, bottom, left] = node.border_width;
+    [
+        left,
+        top,
+        node.width - left - right,
+        node.height - top - bottom,
+    ]
+}
+
+fn rect([x, y, width, height]: [f32; 4], matrix: Transform) -> Vec<(Path, FillRule, Transform)> {
+    Rect::from_xywh(x, y, width, height)
+        .map(|rect| (PathBuilder::from_rect(rect), FillRule::Winding, matrix))
+        .into_iter()
+        .collect()
+}
+
+fn path(shape: &SnSvgPath) -> Option<Path> {
+    let verbs = unsafe { slice(shape.verbs, shape.verb_count) };
+    let points = unsafe { slice(shape.points, shape.point_count * 2) };
+    let (pairs, _) = points.as_chunks::<2>();
+    let mut points = pairs.iter().map(|&[x, y]| (x, y));
+    let mut next = || points.next().unwrap_or((0.0, 0.0));
+    let mut builder = PathBuilder::new();
+    for &verb in verbs {
+        match verb {
+            vector::MOVE => {
+                let (x, y) = next();
+                builder.move_to(x, y);
+            }
+            vector::LINE => {
+                let (x, y) = next();
+                builder.line_to(x, y);
+            }
+            vector::QUAD => {
+                let (x1, y1) = next();
+                let (x, y) = next();
+                builder.quad_to(x1, y1, x, y);
+            }
+            vector::CUBIC => {
+                let (x1, y1) = next();
+                let (x2, y2) = next();
+                let (x, y) = next();
+                builder.cubic_to(x1, y1, x2, y2, x, y);
+            }
+            _ => builder.close(),
+        }
+    }
+    builder.finish()
+}
+
+fn color(color: SnColor) -> Color {
+    let unit = |value: f32| value.clamp(0.0, 1.0);
+    Color::from_rgba(unit(color.r), unit(color.g), unit(color.b), unit(color.a))
+        .unwrap_or(Color::TRANSPARENT)
+}
+
+fn solid(value: SnColor) -> Paint<'static> {
+    Paint {
+        shader: Shader::SolidColor(color(value)),
+        anti_alias: true,
+        ..Paint::default()
+    }
+}
+
+fn shader(paint: &SnSvgPaint) -> Option<Shader<'static>> {
+    let stops = || {
+        unsafe { slice(paint.stops, paint.stop_count) }
+            .iter()
+            .map(|stop| GradientStop::new(stop.offset, color(stop.color)))
+            .collect::<Vec<_>>()
+    };
+    let spread = match paint.spread {
+        1 => SpreadMode::Reflect,
+        2 => SpreadMode::Repeat,
+        _ => SpreadMode::Pad,
+    };
+    let point = |[x, y]: [f32; 2]| Point::from_xy(x, y);
+    match paint.kind {
+        SN_SVG_PAINT_COLOR => Some(Shader::SolidColor(color(paint.color))),
+        SN_SVG_PAINT_LINEAR => LinearGradient::new(
+            point(paint.start),
+            point(paint.end),
+            stops(),
+            spread,
+            affine(paint.transform),
+        ),
+        SN_SVG_PAINT_RADIAL => RadialGradient::new(
+            point(paint.start),
+            paint.start_radius,
+            point(paint.end),
+            paint.radius,
+            stops(),
+            spread,
+            affine(paint.transform),
+        ),
+        _ => None,
+    }
+}

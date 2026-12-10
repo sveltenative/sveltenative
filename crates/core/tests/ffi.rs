@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
-    SnCore, SnEnv, SnFont, SnMeasured, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
+    SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
     sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_computed,
     sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_new, sn_core_paint,
     sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
@@ -23,6 +23,7 @@ extern "C" fn measure(context: *mut c_void, text: SnStr, font: *const SnFont) ->
         x_height: font.size * 0.8,
         avg_char_width: font.size,
         max_char_width: font.size * 0.8,
+        vertical: 0.0,
     }
 }
 
@@ -443,4 +444,103 @@ fn border_dashes_follow_chromium_gap_selection() {
     assert_eq!(dash(false, 4.0, 15.0, false).0, 0);
     let (_, [on, off]) = dash(false, 1.0, 7.0, false);
     assert!(close(on, 2.625) && close(off, 1.75), "{on} {off}");
+}
+
+#[test]
+fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
+    let strings = [
+        "svg",
+        "width",
+        "100",
+        "height",
+        "50",
+        "rect",
+        "x",
+        "10",
+        "fill",
+        "red",
+        "foreignObject",
+        "40",
+        "g",
+        "opacity",
+        "0.5",
+        "circle",
+        "cx",
+        "cy",
+        "r",
+        "5",
+        "div",
+        "http://www.w3.org/2000/svg",
+    ];
+    let s = |text: &str| {
+        strings
+            .iter()
+            .position(|item| *item == text)
+            .expect("string") as u32
+    };
+    let mut words = Vec::new();
+    let mut element = |id: u32, parent: u32, tag: &str, attrs: &[(&str, &str)]| {
+        if tag == "div" {
+            words.extend([op::CREATE_ELEMENT, id, s(tag)]);
+        } else {
+            words.extend([
+                op::CREATE_ELEMENT_NS,
+                id,
+                s(tag),
+                s("http://www.w3.org/2000/svg"),
+            ]);
+        }
+        for (name, value) in attrs {
+            words.extend([op::SET_ATTR, id, s(name), s(value)]);
+        }
+        words.extend([op::INSERT, parent, id, op::NONE]);
+    };
+    element(2, 1, "svg", &[("width", "100"), ("height", "50")]);
+    element(
+        3,
+        2,
+        "rect",
+        &[
+            ("x", "10"),
+            ("width", "10"),
+            ("height", "10"),
+            ("fill", "red"),
+        ],
+    );
+    element(4, 2, "g", &[("opacity", "0.5")]);
+    element(5, 4, "foreignObject", &[("width", "40"), ("height", "40")]);
+    element(6, 5, "div", &[]);
+    element(
+        7,
+        4,
+        "circle",
+        &[("cx", "40"), ("cy", "40"), ("r", "5"), ("fill", "red")],
+    );
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        assert!(apply(core, &words, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let node = |id: u32| nodes.iter().find(|node| node.id == id).expect("sent");
+        assert_eq!(node(2).svg, 0);
+        assert_eq!(node(4).opacity, 0.5);
+        assert_eq!(node(4).parent, 2);
+        assert_eq!(node(5).parent, 4);
+        let runs: Vec<&SnNode> = nodes.iter().filter(|node| node.svg != 0).collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].parent, 2);
+        assert_eq!(runs[1].parent, 4);
+        assert!(runs[0].index < node(4).index);
+        assert!(node(5).index < runs[1].index);
+        assert_eq!([runs[0].x, runs[0].y, runs[0].height], [9.0, 0.0, 11.0]);
+        let drawn = sn_core_svg(core, runs[0].id);
+        assert_eq!(drawn.key, runs[0].svg);
+        let commands = std::slice::from_raw_parts(drawn.commands, drawn.count);
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].path.transform, [1.0, 0.0, 0.0, 1.0, -9.0, 0.0]);
+        let hit = sn_core_hit_test(core, 40.0 + 8.0, 40.0 + 8.0);
+        assert_eq!(hit, 7);
+        sn_core_free(core);
+    }
 }

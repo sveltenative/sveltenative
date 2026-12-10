@@ -19,6 +19,7 @@ pub struct Run {
     pub weight: u16,
     pub italic: bool,
     pub letter_spacing: f32,
+    pub features: String,
     pub fill: Option<Rgba>,
     pub stroke: Option<(Rgba, f32)>,
 }
@@ -245,6 +246,210 @@ fn find(tree: &Tree, root: NodeId, name: &str) -> Option<NodeId> {
     None
 }
 
+struct TextLength {
+    start: usize,
+    end: usize,
+    length: f32,
+    glyphs: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    None,
+    Upright,
+    Right,
+    Left,
+}
+
+fn turn(ch: char, mode: u8, orientation: u8) -> Turn {
+    match (mode, orientation) {
+        (0, _) => Turn::None,
+        (4, _) => Turn::Left,
+        (3, _) | (_, 2) => Turn::Right,
+        (_, 1) => Turn::Upright,
+        _ => match unicode_vo::char_orientation(ch) {
+            unicode_vo::Orientation::Upright | unicode_vo::Orientation::TransformedOrUpright => {
+                Turn::Upright
+            }
+            _ => Turn::Right,
+        },
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Flow {
+    axis: usize,
+    sign: f32,
+}
+
+impl Flow {
+    fn of(self, pos: [f32; 2]) -> f32 {
+        self.sign * pos[self.axis]
+    }
+
+    fn add(self, pos: &mut [f32; 2], delta: f32) {
+        pos[self.axis] += self.sign * delta;
+    }
+}
+
+struct Placed {
+    run: Run,
+    start: usize,
+    count: usize,
+    first: Char,
+    turn: Turn,
+    css: [f32; 2],
+    pos: [f32; 2],
+    measured: f32,
+    glyph: f32,
+    extra: f32,
+    scale: f32,
+    stretch: [f32; 2],
+    baseline: f32,
+    central: bool,
+    resolved: bool,
+    anchored: bool,
+    chunk: bool,
+    path_start: bool,
+    hidden: bool,
+}
+
+impl Placed {
+    fn width(&self) -> f32 {
+        self.measured + (self.count as f32 - 1.0) * self.extra
+    }
+
+    fn advance(&self) -> f32 {
+        self.width() * self.scale
+    }
+}
+
+fn stretch(placed: &mut [Placed], flow: Flow, length: &TextLength, starts: &mut Vec<usize>) {
+    let range = length.start..length.end;
+    let (mut a, mut b) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut last = None;
+    for (index, item) in placed.iter().enumerate() {
+        if range.contains(&item.start) {
+            a = a.min(flow.of(item.pos));
+            b = b.max(flow.of(item.pos) + item.advance());
+            last = Some(index);
+        }
+    }
+    let Some(last) = last else {
+        return;
+    };
+    let delta = length.length - (b - a);
+    let members = placed.iter_mut().filter(|item| range.contains(&item.start));
+    let shift = if length.glyphs {
+        if a >= b {
+            return;
+        }
+        let factor = length.length / (b - a);
+        for item in members {
+            let moved = (flow.of(item.pos) - a) * (factor - 1.0);
+            flow.add(&mut item.stretch, moved);
+            flow.add(&mut item.pos, moved);
+            if item.resolved {
+                item.extra += (factor - 1.0) * (item.measured / item.count as f32 + item.extra);
+            } else {
+                item.scale *= factor;
+            }
+            item.resolved = true;
+        }
+        delta
+    } else {
+        let members: Vec<&mut Placed> = members.collect();
+        let loose: usize = members
+            .iter()
+            .filter(|item| !item.resolved)
+            .map(|item| item.count)
+            .sum();
+        let nested = starts.iter().filter(|start| range.contains(start)).count();
+        let n = (loose + nested) as f32 - 1.0;
+        let step = if n == 0.0 { 0.0 } else { delta / n };
+        let mut shift = 0.0;
+        for item in members {
+            flow.add(&mut item.pos, shift);
+            flow.add(&mut item.stretch, shift);
+            if !item.resolved {
+                item.extra += step / item.scale;
+                shift += step * item.count as f32;
+            } else if starts.contains(&item.start) {
+                shift += step;
+            }
+            item.resolved = true;
+        }
+        shift
+    };
+    for item in placed[last + 1..]
+        .iter_mut()
+        .take_while(|item| !item.anchored)
+    {
+        flow.add(&mut item.pos, shift);
+    }
+    starts.retain(|start| !range.contains(start));
+    starts.push(length.start);
+}
+
+fn turned(item: &Placed) -> Option<[f32; 6]> {
+    let [x, y] = item.pos;
+    let scale = item.scale;
+    let rotate = item.first.rotate.filter(|&rotate| rotate != 0.0);
+    let (base, center) = match item.turn {
+        Turn::None => {
+            let y = y + item.baseline;
+            (
+                (scale != 1.0).then_some([scale, 0.0, 0.0, 1.0, x - scale * x, 0.0]),
+                [x, y],
+            )
+        }
+        Turn::Upright => (
+            (scale != 1.0).then_some([1.0, 0.0, 0.0, scale, 0.0, y - scale * y]),
+            [x, y],
+        ),
+        Turn::Right | Turn::Left => {
+            let right = item.turn == Turn::Right;
+            let sign = if right { 1.0 } else { -1.0 };
+            let line = x - sign * item.baseline;
+            let base = crate::vector::concat(
+                &[0.0, sign, -sign, 0.0, line, y],
+                &[scale, 0.0, 0.0, 1.0, 0.0, 0.0],
+            );
+            (Some(base), [line, y])
+        }
+    };
+    let Some(rotate) = rotate else {
+        return base;
+    };
+    let [x, y] = match item.turn {
+        Turn::None => center,
+        _ => {
+            let (ascent, descent) = (item.run.ascent, item.run.descent);
+            let drop = if item.central {
+                (ascent + descent) / 2.0
+            } else {
+                descent
+            };
+            let top = if item.turn == Turn::Left {
+                y - item.advance()
+            } else {
+                y
+            };
+            [x - drop, top + ascent]
+        }
+    };
+    let (sin, cos) = rotate.to_radians().sin_cos();
+    let turn = [
+        cos,
+        sin,
+        -sin,
+        cos,
+        x - cos * x + sin * y,
+        y - sin * x - cos * y,
+    ];
+    Some(base.map_or(turn, |base| crate::vector::concat(&turn, &base)))
+}
+
 pub fn layout(
     tree: &Tree,
     styles: &NodeVec<Option<ComputedStyle>>,
@@ -254,6 +459,15 @@ pub fn layout(
     measurer: &dyn TextMeasurer,
 ) -> Vec<Run> {
     let style_of = |id: NodeId| styles.get(id).and_then(Option::as_ref);
+    let mode = style_of(id).map_or(0, |style| style.svg.writing_mode);
+    let flow = match mode {
+        0 => Flow { axis: 0, sign: 1.0 },
+        4 => Flow {
+            axis: 1,
+            sign: -1.0,
+        },
+        _ => Flow { axis: 1, sign: 1.0 },
+    };
     let mut collector = Collector {
         tree,
         styles,
@@ -269,6 +483,29 @@ pub fn layout(
     } = collector;
     if chars.last().is_some_and(|last| last.ch == ' ') {
         chars.pop();
+    }
+    let mut lengths: Vec<TextLength> = Vec::new();
+    for &(element, start, end) in &ranges {
+        let end = end.min(chars.len());
+        let (Some(node), Some(style)) = (tree.element(element), style_of(element)) else {
+            continue;
+        };
+        if start >= end || !matches!(node.tag.as_str(), "text" | "tspan" | "textPath") {
+            continue;
+        }
+        let units = Units::viewport(viewport, style.font_size);
+        let length = numbers(node.attr("textLength"), &units, viewport[0])
+            .first()
+            .copied()
+            .unwrap_or(0.0);
+        if length > 0.0 && length.is_finite() {
+            lengths.push(TextLength {
+                start,
+                end,
+                length,
+                glyphs: node.attr("lengthAdjust") == Some("spacingAndGlyphs"),
+            });
+        }
     }
     ranges.reverse();
     for (element, start, end) in ranges {
@@ -309,66 +546,118 @@ pub fn layout(
     }
     struct Pending {
         owner: NodeId,
-        on_path: Option<NodeId>,
+        start: usize,
         text: String,
         first: Char,
+        turn: Turn,
     }
+    let nested: Vec<usize> = lengths
+        .iter()
+        .enumerate()
+        .filter(|(index, inner)| {
+            lengths[index + 1..]
+                .iter()
+                .any(|outer| outer.start <= inner.start && inner.end <= outer.end)
+        })
+        .map(|(_, inner)| inner.start + 1)
+        .collect();
     let mut pending: Vec<Pending> = Vec::new();
-    for char in chars {
-        let separate = char.x.is_some()
+    for (index, char) in chars.into_iter().enumerate() {
+        let turn = if char.on_path.is_some() {
+            Turn::None
+        } else {
+            let orientation = style_of(char.owner).map_or(0, |style| style.svg.text_orientation);
+            turn(char.ch, mode, orientation)
+        };
+        let separate = nested.contains(&index)
+            || turn == Turn::Upright
+            || char.x.is_some()
             || char.y.is_some()
             || char.dx.is_some_and(|dx| dx != 0.0)
             || char.dy.is_some_and(|dy| dy != 0.0)
             || char.rotate.is_some_and(|rotate| rotate != 0.0)
             || char.on_path.is_some();
         match pending.last_mut() {
-            Some(last) if !separate && last.owner == char.owner && last.on_path.is_none() => {
+            Some(last)
+                if !separate
+                    && last.owner == char.owner
+                    && last.turn == turn
+                    && last.first.on_path.is_none() =>
+            {
                 last.text.push(char.ch);
             }
             _ => pending.push(Pending {
                 owner: char.owner,
-                on_path: char.on_path,
+                start: index,
                 text: char.ch.to_string(),
                 first: char,
+                turn,
             }),
         }
     }
-    struct Placed {
-        run: Run,
-        rotate: Option<f32>,
-        on_path: Option<NodeId>,
-        offset: f32,
-        hidden: bool,
-    }
+    let mut upright: Vec<(NodeId, ComputedStyle)> = Vec::new();
     let mut placed: Vec<Placed> = Vec::new();
-    let mut chunks: Vec<(usize, u8)> = Vec::new();
-    let mut cursor = [0.0f32; 2];
+    let mut cursor = 0.0f32;
     for piece in pending {
         let Some(style) = style_of(piece.owner) else {
             continue;
         };
+        let style = if piece.turn == Turn::Upright {
+            let at = upright
+                .iter()
+                .position(|(owner, _)| *owner == piece.owner)
+                .unwrap_or_else(|| {
+                    let mut vertical = style.clone();
+                    vertical.font_settings = if style.font_settings.is_empty() {
+                        "vert=1".into()
+                    } else {
+                        format!("{},vert=1", style.font_settings).into()
+                    };
+                    upright.push((piece.owner, vertical));
+                    upright.len() - 1
+                });
+            &upright[at].1
+        } else {
+            style
+        };
         let metrics = measurer.measure(&piece.text, style);
         let svg = &style.svg;
-        let shift = baseline_shift(
-            svg.baseline,
-            metrics.ascent,
-            metrics.descent,
-            metrics.x_height,
-        );
-        let first = &piece.first;
-        let x = first.x.unwrap_or(cursor[0]) + first.dx.unwrap_or(0.0);
-        let y = first.y.unwrap_or(cursor[1]) + first.dy.unwrap_or(0.0);
-        if placed.is_empty() || first.x.is_some() || first.y.is_some() {
-            chunks.push((placed.len(), svg.text_anchor));
-        }
-        cursor = [x + metrics.width, y];
+        let previous = placed.last().map(|item| item.first.on_path);
+        let path_start = piece.first.on_path.is_some()
+            && previous.is_none_or(|path| path != piece.first.on_path);
+        let anchored =
+            previous.is_none() || piece.first.x.is_some() || piece.first.y.is_some() || path_start;
+        let chunk = anchored || previous.flatten().is_some() && piece.first.on_path.is_none();
+        let sideways = mode >= 3 || svg.text_orientation == 2;
+        let kind = match svg.baseline {
+            0 if piece.turn != Turn::None && !sideways => 4,
+            kind => kind,
+        };
+        let (measured, glyph) = if piece.turn == Turn::Upright {
+            let vertical = if metrics.vertical > 0.0 {
+                metrics.vertical
+            } else {
+                metrics.ascent + metrics.descent
+            };
+            (
+                vertical + style.letter_spacing,
+                metrics.width - style.letter_spacing,
+            )
+        } else {
+            (metrics.width, metrics.width)
+        };
+        let css = match mode {
+            0 => [cursor, 0.0],
+            4 => [0.0, -cursor],
+            _ => [0.0, cursor],
+        };
         placed.push(Placed {
             run: Run {
                 owner: piece.owner,
                 text: piece.text,
-                x,
-                y: y + shift,
-                width: metrics.width,
+                x: 0.0,
+                y: 0.0,
+                width: glyph,
                 ascent: metrics.ascent,
                 descent: metrics.descent,
                 local: None,
@@ -377,31 +666,101 @@ pub fn layout(
                 weight: style.font_weight,
                 italic: style.italic,
                 letter_spacing: style.letter_spacing,
+                features: style.font_settings.to_string(),
                 fill: color(&svg.fill, svg.fill_opacity, style.color),
                 stroke: color(&svg.stroke, svg.stroke_opacity, style.color)
                     .map(|color| (color, svg.stroke_width.resolve(viewport[0]))),
             },
-            rotate: first.rotate.filter(|&rotate| rotate != 0.0),
-            on_path: piece.on_path,
-            offset: shift + first.dy.unwrap_or(0.0),
+            start: piece.start,
+            count: 0,
+            first: piece.first,
+            turn: piece.turn,
+            css,
+            pos: [0.0; 2],
+            measured,
+            glyph,
+            extra: 0.0,
+            scale: 1.0,
+            stretch: [0.0; 2],
+            baseline: baseline_shift(kind, metrics.ascent, metrics.descent, metrics.x_height),
+            central: kind == 4,
+            resolved: false,
+            anchored,
+            chunk,
+            path_start,
             hidden: false,
         });
+        cursor += measured;
     }
-    for (index, &(start, anchor)) in chunks.iter().enumerate() {
-        let end = chunks
-            .get(index + 1)
-            .map_or(placed.len(), |&(next, _)| next);
-        if anchor == 0 || placed[start].on_path.is_some() {
-            continue;
+    let mut shift = [0.0f32; 2];
+    for item in &mut placed {
+        item.count = item.run.text.chars().count();
+        let first = &item.first;
+        if first.x.is_some() {
+            shift[0] = 0.0;
         }
-        let (first, last) = (&placed[start].run, &placed[end - 1].run);
-        let extent = last.x + last.width - first.x;
-        let offset = if anchor == 1 { extent / 2.0 } else { extent };
-        for item in &mut placed[start..end] {
-            item.run.x -= offset;
+        if first.y.is_some() {
+            shift[1] = 0.0;
         }
+        if item.path_start {
+            shift = [0.0; 2];
+        }
+        shift[0] += first.dx.unwrap_or(0.0);
+        shift[1] += first.dy.unwrap_or(0.0);
+        item.pos = [item.css[0] + shift[0], item.css[1] + shift[1]];
     }
-    let mut paths: Vec<NodeId> = placed.iter().filter_map(|item| item.on_path).collect();
+    let mut starts = Vec::new();
+    for length in &lengths {
+        stretch(&mut placed, flow, length, &mut starts);
+    }
+    let mut shift = [0.0f32; 2];
+    for item in &mut placed {
+        for (axis, value) in [item.first.x, item.first.y].into_iter().enumerate() {
+            if let Some(value) = value {
+                shift[axis] = value - item.css[axis] - item.stretch[axis];
+            }
+        }
+        if item.path_start {
+            shift[1 - flow.axis] = 0.0;
+        }
+        item.pos[0] += shift[0];
+        item.pos[1] += shift[1];
+        item.run.width = if item.turn == Turn::Upright {
+            item.glyph
+        } else {
+            item.width()
+        };
+        item.run.letter_spacing += item.extra;
+    }
+    let mut start = 0;
+    while start < placed.len() {
+        let end = placed[start + 1..]
+            .iter()
+            .position(|item| item.chunk)
+            .map_or(placed.len(), |at| start + 1 + at);
+        if placed[start].first.on_path.is_none() {
+            let (mut a, mut b) = (f32::INFINITY, f32::NEG_INFINITY);
+            for item in &placed[start..end] {
+                a = a.min(flow.of(item.pos));
+                b = b.max(flow.of(item.pos) + item.advance());
+            }
+            let anchor = style_of(placed[start].run.owner).map_or(0, |style| style.svg.text_anchor);
+            let shift = flow.of(placed[start].pos)
+                - match anchor {
+                    1 => (a + b) / 2.0,
+                    2 => b,
+                    _ => a,
+                };
+            for item in &mut placed[start..end] {
+                flow.add(&mut item.pos, shift);
+            }
+        }
+        start = end;
+    }
+    let mut paths: Vec<NodeId> = placed
+        .iter()
+        .filter_map(|item| item.first.on_path)
+        .collect();
     paths.dedup();
     for path in paths {
         let Some(node) = tree.element(path) else {
@@ -418,7 +777,9 @@ pub fn layout(
             .and_then(|name| find(tree, root, name))
             .and_then(|target| style_of(target)?.svg.d.clone());
         let line = data.map(|data| Polyline::new(&data));
-        let members = placed.iter_mut().filter(|item| item.on_path == Some(path));
+        let members = placed
+            .iter_mut()
+            .filter(|item| item.first.on_path == Some(path));
         let Some(line) = line else {
             for item in members {
                 item.hidden = true;
@@ -426,8 +787,12 @@ pub fn layout(
             continue;
         };
         let members: Vec<&mut Placed> = members.collect();
-        let total: f32 = members.iter().map(|item| item.run.width).sum();
-        let mut distance = numbers(node.attr("startOffset"), &units, line.total())
+        let origin = members.first().map_or(0.0, |item| flow.of(item.pos));
+        let total = members
+            .last()
+            .map_or(0.0, |item| flow.of(item.pos) + item.advance())
+            - origin;
+        let offset = numbers(node.attr("startOffset"), &units, line.total())
             .first()
             .copied()
             .unwrap_or(0.0)
@@ -437,35 +802,44 @@ pub fn layout(
                 _ => 0.0,
             };
         for item in members {
-            let middle = distance + item.run.width / 2.0;
-            distance += item.run.width;
+            let middle = offset + flow.of(item.pos) - origin + item.advance() / 2.0;
             let Some(([px, py], angle)) = line.at(middle) else {
                 item.hidden = true;
                 continue;
             };
             let (sin, cos) = angle.to_radians().sin_cos();
-            item.run.local = Some([cos, sin, -sin, cos, px, py]);
+            let turn = [cos, sin, -sin, cos, px, py];
+            item.run.local = Some(crate::vector::concat(
+                &turn,
+                &[item.scale, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ));
             item.run.x = -item.run.width / 2.0;
-            item.run.y = item.offset;
+            item.run.y = item.baseline + item.pos[1 - flow.axis];
         }
     }
     placed
         .into_iter()
         .filter(|item| !item.hidden)
         .map(|mut item| {
-            if let Some(rotate) = item.rotate
-                && item.on_path.is_none()
-            {
-                let (sin, cos) = rotate.to_radians().sin_cos();
-                let (x, y) = (item.run.x, item.run.y);
-                item.run.local = Some([
-                    cos,
-                    sin,
-                    -sin,
-                    cos,
-                    x - cos * x + sin * y,
-                    y - sin * x - cos * y,
-                ]);
+            if item.first.on_path.is_some() {
+                return item.run;
+            }
+            item.run.local = turned(&item);
+            let [x, y] = item.pos;
+            match item.turn {
+                Turn::None => {
+                    item.run.x = x;
+                    item.run.y = y + item.baseline;
+                }
+                Turn::Upright => {
+                    let (ascent, descent) = (item.run.ascent, item.run.descent);
+                    let center = x - item.baseline + (ascent - descent) / 2.0;
+                    item.run.x = center - item.glyph / 2.0;
+                    item.run.y = y + ascent;
+                    item.run.descent = item.measured - ascent;
+                    item.run.letter_spacing = 0.0;
+                }
+                Turn::Right | Turn::Left => {}
             }
             item.run
         })
