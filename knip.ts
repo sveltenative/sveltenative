@@ -63,6 +63,9 @@ export default {
       ],
       ignoreDependencies: [/^@formatjs\//, "@sveltejs/kit"],
     },
+    "tools/oracle": {
+      ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data"],
+    },
     "packages/create": {
       ignore: ["template/**"],
       ignoreDependencies: [

@@ -1,0 +1,238 @@
+{
+  "member:Navigator.usb": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USB": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBAlternateInterface": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBConfiguration": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBConnectionEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBDevice": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBEndpoint": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBInterface": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBInTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBIsochronousInTransferPacket": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBIsochronousInTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBIsochronousOutTransferPacket": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBIsochronousOutTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:USBOutTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USB": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBAlternateInterface": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBConfiguration": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBConnectionEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBDevice": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBEndpoint": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBInterface": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBInTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBIsochronousInTransferPacket": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBIsochronousInTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBIsochronousOutTransferPacket": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBIsochronousOutTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "worker-interface:USBOutTransferResult": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw USB access.",
+    "fallback": "`navigator.usb` and the USB interfaces are undefined, so feature detection finds no WebUSB."
+  },
+  "interface:HID": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "interface:HIDConnectionEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "interface:HIDDevice": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "interface:HIDInputReportEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "member:Navigator.hid": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "worker-interface:HID": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "worker-interface:HIDConnectionEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "worker-interface:HIDDevice": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "worker-interface:HIDInputReportEvent": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no raw HID access, and Chrome on Android doesn't ship WebHID.",
+    "fallback": "`navigator.hid` and the HID interfaces are undefined, so feature detection finds no WebHID."
+  },
+  "member:Navigator.serial": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no serial port access.",
+    "fallback": "`navigator.serial` and the Serial interfaces are undefined, so feature detection finds no Web Serial."
+  },
+  "interface:Serial": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no serial port access.",
+    "fallback": "`navigator.serial` and the Serial interfaces are undefined, so feature detection finds no Web Serial."
+  },
+  "interface:SerialPort": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no serial port access.",
+    "fallback": "`navigator.serial` and the Serial interfaces are undefined, so feature detection finds no Web Serial."
+  },
+  "worker-interface:Serial": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no serial port access.",
+    "fallback": "`navigator.serial` and the Serial interfaces are undefined, so feature detection finds no Web Serial."
+  },
+  "worker-interface:SerialPort": {
+    "class": "PLATFORM",
+    "reason": "iOS gives apps no serial port access.",
+    "fallback": "`navigator.serial` and the Serial interfaces are undefined, so feature detection finds no Web Serial."
+  },
+  "member:Navigator.windowControlsOverlay": {
+    "class": "PLATFORM",
+    "reason": "Only installed desktop web apps have a title bar overlay.",
+    "fallback": "`navigator.windowControlsOverlay` is undefined, as in Chrome on Android."
+  },
+  "interface:WindowControlsOverlay": {
+    "class": "PLATFORM",
+    "reason": "Only installed desktop web apps have a title bar overlay.",
+    "fallback": "`navigator.windowControlsOverlay` is undefined, as in Chrome on Android."
+  },
+  "interface:WindowControlsOverlayGeometryChangeEvent": {
+    "class": "PLATFORM",
+    "reason": "Only installed desktop web apps have a title bar overlay.",
+    "fallback": "`navigator.windowControlsOverlay` is undefined, as in Chrome on Android."
+  },
+  "member:Window.print": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "member:Window.onbeforeprint": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "member:Window.onafterprint": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "interface:CSSMarginRule": {
+    "class": "PRINT",
+    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  }
+}

@@ -10,6 +10,7 @@ const steps: Array<{
   command: Array<string>;
   env?: Record<string, string>;
 }> = [
+  { name: "web-gaps", command: ["pnpm", "run", "web-gaps"] },
   { name: "lint", command: ["pnpm", "run", "lint"] },
   { name: "knip", command: ["pnpm", "exec", "knip"] },
   { name: "size", command: ["pnpm", "run", "size"] },
