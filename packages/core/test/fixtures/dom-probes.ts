@@ -4136,6 +4136,90 @@ export const probes: Record<string, () => unknown> = {
     outer.remove();
     return log;
   },
+  focusRemoval() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const run = (markup: string, act: () => void): Array<string> => {
+      box.innerHTML = markup;
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const { signal } = controller;
+      const record =
+        (where: string) =>
+        (event: Event): void => {
+          const target = event.target as Element;
+          const related = (event as FocusEvent).relatedTarget as Element | null;
+          const active = document.activeElement;
+          log.push(
+            `${where} ${event.type} ${target.id} ${related?.id ?? null} ${target.isConnected} ${active?.id === "" ? active.localName : active?.id} ${event.eventPhase} ${event.isTrusted}`,
+          );
+        };
+      for (const type of ["blur", "focusout", "focus", "focusin", "change"]) {
+        document.addEventListener(type, record("capture"), {
+          capture: true,
+          signal,
+        });
+        document.addEventListener(type, record("bubble"), { signal });
+      }
+      const target = box.querySelector("#a");
+      target?.addEventListener("blur", record("target"), { signal });
+      target?.addEventListener("focusout", record("target"), { signal });
+      (target as HTMLElement | null)?.focus();
+      log.length = 0;
+      act();
+      const active = document.activeElement;
+      log.push(`after ${active?.id === "" ? active.localName : active?.id}`);
+      controller.abort();
+      return log;
+    };
+    const $ = (id: string): HTMLElement => box.querySelector(`#${id}`)!;
+    const field =
+      '<div id="wrap"><input id="a"><input id="b"></div><div id="other"></div>';
+    const out = {
+      self: run(field, () => {
+        $("a").remove();
+      }),
+      ancestor: run(field, () => {
+        $("wrap").remove();
+      }),
+      innerHTML: run(field, () => {
+        $("wrap").innerHTML = "<p>x</p>";
+      }),
+      textContent: run(field, () => {
+        $("wrap").textContent = "x";
+      }),
+      replaceWith: run(field, () => {
+        $("a").replaceWith(document.createElement("span"));
+      }),
+      moved: run(field, () => {
+        $("other").append($("a"));
+      }),
+      movedBefore: run(field, () => {
+        Reflect.apply(
+          Reflect.get($("other"), "moveBefore") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          $("other"),
+          [$("a"), null],
+        );
+      }),
+      refocused: run(field, () => {
+        const b = $("b");
+        $("a").addEventListener("blur", () => {
+          b.focus();
+        });
+        $("a").remove();
+      }),
+      button: run('<div id="wrap"><button id="a">x</button></div>', () => {
+        $("wrap").remove();
+      }),
+      unfocused: run(field, () => {
+        $("b").remove();
+      }),
+    };
+    box.remove();
+    return out;
+  },
   formCollections() {
     const form = document.createElement("form");
     form.innerHTML =

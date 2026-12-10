@@ -6092,6 +6092,7 @@ function placeNode(
       "HierarchyRequestError",
     );
   const previous = slots(node).parent;
+  if (previous != null && !moving.isActive) blurRemoved(node);
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   if (
     hooks != null &&
@@ -6200,13 +6201,13 @@ export function removeNode(node: SNChild, isRecorded = true): void {
   });
 }
 
+function blurRemoved(node: SNChild): void {
+  if (focus.element != null && isShadowIncluding(node, focus.element))
+    focusElement(null, false);
+}
+
 function removeNodeNow(node: SNChild, isRecorded: boolean): void {
-  if (focus.element != null && isShadowIncluding(node, focus.element)) {
-    const lost = focus.element;
-    focus.element = null;
-    hostFocus(lost, 0);
-    if (isTextControl(lost)) nativeHost()?.blur?.(slots(lost).nodeId);
-  }
+  blurRemoved(node);
   const { parent } = slots(node);
   if (parent != null) {
     if (isRecorded)

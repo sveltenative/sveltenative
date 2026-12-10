@@ -687,7 +687,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.
 - Video hasn't played on the headless Android emulator (gles `swangle`, vulkan `lavapipe`). The goldfish H.264 and VP9 decoders start and then fail mid-decode. The software `c2.android.vp9.decoder` also fails with `CodecException 0x80000000` for both plain URLs and blob URLs. Media3's decoder fallback covers only decoders that fail to start, and Media3 also reads a blob URL and parses its format there.
-- Removing the focused element doesn't fire `blur` or `focusout`.
 - The driver's selectors can't reach into shadow roots.
 - Selected text in a rotated, skewed, or scaled element draws its highlight as each piece's axis-aligned bounding box, and draws its `::selection` text without the transform.
 - A long press that opens a Tier 2 context menu fires no `contextmenu` event, because the host claims the press and the renderer skips the event.
