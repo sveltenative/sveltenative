@@ -183,7 +183,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
-- When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
