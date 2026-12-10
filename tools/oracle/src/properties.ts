@@ -54,6 +54,19 @@ export const PROPERTIES = [
   "translate",
   "scale",
   "rotate",
+  "transform-box",
+  "cx",
+  "cy",
+  "r",
+  "rx",
+  "ry",
+  "x",
+  "y",
+  "d",
+  "clip-path",
+  "clip-rule",
+  "text-anchor",
+  "dominant-baseline",
   "transform-origin",
   "perspective",
   "perspective-origin",
@@ -198,9 +211,7 @@ export const PROPERTIES = [
   ]),
 ];
 
-export const SKIPPED: Record<string, ReadonlyArray<string>> = {
-  rect: ["width", "height", "inline-size", "block-size"],
-};
+export const SKIPPED: Record<string, ReadonlyArray<string>> = {};
 
 export const SHAPES = [
   "path",
@@ -210,6 +221,8 @@ export const SHAPES = [
   "line",
   "polyline",
   "polygon",
+  "text",
+  "tspan",
 ];
 
 export type Geometry = {
@@ -245,6 +258,7 @@ export const PSEUDO_PROPERTIES = [
 
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
+export const TEXT_GEOMETRY_TOLERANCE = 0.5;
 export const COLOR_TOLERANCE = 5e-4;
 
 const COLOR_FUNCTION = /\b(?:color|lab|lch|oklab|oklch)\([^)]*\)/g;
@@ -265,6 +279,25 @@ function isSameColor(want: string, got: string): boolean {
     );
   });
 }
+
+export function isNearStyle(
+  want: string | undefined,
+  got: string | undefined,
+  tolerance: number,
+): boolean {
+  if (
+    want == null ||
+    got == null ||
+    want.replaceAll(NUMBER, "0") !== got.replaceAll(NUMBER, "0")
+  )
+    return want === got;
+  const actual = numbersOf(got);
+  return numbersOf(want).every(
+    (value, index) => Math.abs(value - (actual[index] ?? NaN)) <= tolerance,
+  );
+}
+
+export const TEXT_DERIVED = ["perspective-origin"];
 
 export function isSameStyle(
   want: string | undefined,

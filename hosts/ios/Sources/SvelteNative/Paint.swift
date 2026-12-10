@@ -398,6 +398,21 @@ func insetBox(_ rect: CGRect, _ radii: Array<CGSize>, _ edges: Array<CGFloat>) -
   return (frame, shrink(radii, top: edges[0], right: edges[1], bottom: edges[2], left: edges[3]))
 }
 
+private func dash(_ context: CGContext, _ kind: UInt8, _ intervals: Array<Float>) {
+  guard kind != 0 else { return }
+  context.setLineCap(kind == 2 ? .round : .butt)
+  context.setLineDash(phase: 0, lengths: intervals.map { CGFloat($0) })
+}
+
+private func perimeter(_ rect: CGRect, _ radii: Array<CGSize>) -> CGFloat {
+  var length = 2 * (rect.width + rect.height)
+  for radius in radii where radius.width > 0 && radius.height > 0 {
+    let (a, b) = (radius.width, radius.height)
+    length += .pi / 4 * (3 * (a + b) - ((3 * a + b) * (a + 3 * b)).squareRoot()) - a - b
+  }
+  return length
+}
+
 func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {
   let w = edges.widths
   guard w.contains(where: { $0 > 0 }) else { return }
@@ -427,15 +442,30 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
     let width = w[side]
     switch edges.styles[side] {
     case 1, 2:
+      let dotted = edges.styles[side] == 2
       let (middle, middleRadii) = insetBox(rect, radii, w.map { $0 / 2 })
-      context.addPath(roundedPath(middle, radii: middleRadii))
+      let curved = radii.contains { $0.width > 0 && $0.height > 0 }
+      var intervals: Array<Float> = [0, 0]
       context.setStrokeColor(color)
-      context.setLineWidth(width)
-      if edges.styles[side] == 2 {
-        context.setLineCap(.round)
-        context.setLineDash(phase: 0, lengths: [0, width * 2])
+      if curved {
+        let kind = sn_border_dash(dotted, Float(width), Float(perimeter(middle, middleRadii)), true, &intervals)
+        let widest = max(width, w[(side + 1) % 4], w[(side + 3) % 4])
+        context.addPath(roundedPath(middle, radii: middleRadii))
+        context.setLineWidth(kind == 2 ? width : widest * 2.2)
+        dash(context, kind, intervals)
       } else {
-        context.setLineDash(phase: 0, lengths: [width * 3, width * 3])
+        let horizontal = side % 2 == 0
+        let length = horizontal ? rect.width : rect.height
+        let kind = sn_border_dash(dotted, Float(width), Float(length), false, &intervals)
+        let inset = kind == 2 ? width / 2 : 0
+        let line = [middle.minY, middle.maxX, middle.maxY, middle.minX][side]
+        let (start, end) =
+          horizontal
+          ? (CGPoint(x: rect.minX + inset, y: line), CGPoint(x: rect.maxX - inset, y: line))
+          : (CGPoint(x: line, y: rect.minY + inset), CGPoint(x: line, y: rect.maxY - inset))
+        context.addLines(between: [start, end])
+        context.setLineWidth(width)
+        dash(context, kind, intervals)
       }
       context.strokePath()
     case 3:

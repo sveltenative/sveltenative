@@ -111,6 +111,44 @@ fn svg_command(
             return out;
         }
         Command::Pop => return out,
+        Command::Image { node, rect, .. } => {
+            out.kind = "image".to_owned();
+            out.node = Some(*node);
+            out.bounds = Some(floats(rect));
+            return out;
+        }
+        Command::Picture {
+            node,
+            rect,
+            transform,
+            ..
+        } => {
+            out.kind = "picture".to_owned();
+            out.node = Some(*node);
+            out.transform = floats(transform);
+            out.bounds = Some(floats(rect));
+            return out;
+        }
+        Command::Text {
+            node,
+            run,
+            transform,
+        } => {
+            let run = &list.runs[*run];
+            out.kind = "text".to_owned();
+            out.node = Some(*node);
+            out.transform = floats(transform);
+            out.bounds = Some(floats(&run.bounds()));
+            out.paint = run.fill.map(|fill| fill.to_css());
+            return out;
+        }
+        Command::Shape { node, shape } => {
+            out.kind = "shape".to_owned();
+            out.node = Some(*node);
+            out.transform = floats(&shape.transform);
+            out.bounds = list.bounds(shape).map(|bounds| floats(&bounds));
+            return out;
+        }
     };
     out.transform = floats(&shape.transform);
     out.bounds = list.bounds(shape).map(|bounds| floats(&bounds));

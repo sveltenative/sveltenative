@@ -310,6 +310,8 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun svg(id: Int): FloatArray = host.svg(id)
 
+  internal fun svgPixels(id: Int): ByteArray = host.svgPixels(id)
+
   internal fun computedBackground(id: Int): Int = host.backgroundColor(id)
 
   internal fun svgImage(id: Int, width: Float, height: Float): FloatArray = host.svgImage(id, width, height)
@@ -447,6 +449,7 @@ class SvelteNativeView @JvmOverloads constructor(
     }
     for (container in unordered) container.reorder()
     unordered.clear()
+    for (view in touched) view.syncHoist()
     touched.clear()
     placeViewport()
     updateBars()
@@ -659,6 +662,7 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
+    (box.parent as? NodeView)?.scrolledHoisted()
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()

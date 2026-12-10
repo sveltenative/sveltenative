@@ -3313,7 +3313,14 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         return Vec::new();
     };
     let mut css = String::new();
-    if DIMENSION_HINTS.contains(&element.tag.as_str()) || (element.svg && element.tag == "svg") {
+    let nested = tree
+        .node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.svg);
+    if DIMENSION_HINTS.contains(&element.tag.as_str())
+        || (element.svg && element.tag == "svg" && !nested)
+    {
         for name in ["width", "height"] {
             if let Some(value) = element.attr(name).and_then(dimension_value) {
                 css.push_str(&format!("{name}: {value};"));
@@ -3340,22 +3347,26 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
-    let nested = tree
-        .node(id)
-        .parent
-        .and_then(|parent| tree.element(parent))
-        .is_some_and(|parent| parent.svg);
     if nested {
         css.push_str("transform-origin: 0 0;");
     }
     let mut hints = css::parse_style_attribute(&css);
     for (name, value) in &element.attrs {
+        let value = value.trim();
         let value = if name == "transform" {
             svg::transform_attribute(value)
+        } else if !svg::maps(&element.tag, name) {
+            None
+        } else if name == "d" {
+            Some(format!("path(\"{value}\")"))
+        } else if matches!(
+            name.as_str(),
+            "width" | "height" | "font-size" | "letter-spacing" | "word-spacing"
+        ) && value.parse::<f32>().is_ok()
+        {
+            Some(format!("{value}px"))
         } else {
-            svg::PRESENTATION
-                .contains(&name.as_str())
-                .then(|| value.trim().to_owned())
+            Some(value.to_owned())
         };
         let Some(value) = value.filter(|value| !value.contains([';', '{', '}', '!'])) else {
             continue;

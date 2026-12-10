@@ -70,6 +70,6 @@ An `<input>` draws a native text field unless its `type` is one of these:
 
 Inline SVG skips these elements:
 
-`<style>`, `<title>`, `<desc>`, `<metadata>`, `<script>`, `<text>`, `<foreignObject>`, `<image>`
+`<style>`, `<title>`, `<desc>`, `<metadata>`, `<script>`
 
 <!-- end generated -->

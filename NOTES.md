@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: inline SVG effects, images, and text
+
+- The core rasterizes masks, filters, and pattern paints with resvg 0.51 (default features off). It draws them at the display scale, at most 4,096 px a side, into premultiplied RGBA bitmaps that the hosts draw in a rect. Because the display list still holds the geometry inside them, `getBBox` and `getBoundingClientRect` keep working. A change of display scale rebuilds every drawing. Since resvg implements every filter primitive that Chromium draws, the hosts need no filter code of their own. Prior art checked: react-native-svg (masks drawn per platform, filters limited to a few primitives), resvg and usvg, Skia's SVG module (masks and filters as Skia image filters), and Chromium (masks and filters as paint-time effects).
+- The core writes an `<image>` that usvg reads as a transparent `<rect>` in the markup, which keeps its clip, opacity, and transform. The hosts load its `href` with the loaders they use for `background-image` and fit it by `preserveAspectRatio`. An `<image>` inside a rasterized mask, filter, or pattern isn't drawn, because resvg can't reach the hosts' images.
+- The core lays out `<text>` itself. It collapses white space, applies the `x`, `y`, `dx`, `dy`, and `rotate` lists per character, and splits runs where a character has its own position. It measures each run with the host's text measurer, shifts each chunk for `text-anchor` and `dominant-baseline`, and places `<textPath>` characters along the path that the `href` names. Each run becomes a text command that iOS draws with Core Text and Android with its typesetter, so SVG text uses the same fonts as HTML text. We ruled out usvg's text layout, because it reads font files itself and would draw with other fonts than the page. Prior art checked: react-native-svg (its own text layout over each platform's fonts), usvg's text module, and Chromium's `SVGTextLayoutAlgorithm`.
+- The core sends colors from wide-gamut spaces (`display-p3`, `rec2020`, `oklch()`, and the rest) to the hosts as extended sRGB, with channels outside 0 to 1. iOS draws them in its extended sRGB color space, which reaches Display P3. Android clamps them to sRGB. Prior art checked: Chromium (colors kept in their own space until compositing), UIKit's `UIColor(displayP3Red:)`, and Android's `Color.pack`, which our view drawing can't pass to most paint calls.
+- A `<foreignObject>` becomes a layout box under its `<svg>`, even though the `<svg>` is a replaced element. Once the `<svg>` is laid out, the core lays out each visible `<foreignObject>` at its `width` and `height` (percentages resolve against the nearest viewport), with its HTML content laid out inside it as usual. The core writes the `<foreignObject>` into the usvg markup as a transparent `<rect>` and takes its transform from the display list. The box's render node takes its host transform from the full SVG transform: the `viewBox` mapping, every ancestor `transform`, and the box's own `x` and `y`. Hit testing, `getBoundingClientRect`, and the host views work unchanged, except that the `<foreignObject>` itself never takes a hit, as in Chromium. A `<foreignObject>` inside a mask, filter, or pattern gets a zero transform, which hides it. Prior art checked: Chromium's LayoutSVGForeignObject (a block laid out in the SVG's user space, with its own transform and no hit testing of its own), react-native-svg (a `ForeignObject` that renders native views over the SVG view), and resvg (ignores it).
+
 ### 2026-12-09: iframes
 
 - An `<iframe>` is a replaced element in the core: 300×150 by default with no aspect ratio, a `2px inset` border and `overflow: clip` from the user-agent stylesheet, and the `Iframe` role in the accessibility tree (in the focus order but not itself focusable, as in Chromium). On iOS and Android, a built-in Tier 3 view (`#iframe`, registered ahead of the app's modules) draws it with `WKWebView` or `android.webkit.WebView`, which is why clipping, `border-radius`, transforms, opacity, scrolling, hit testing, and the screen reader order come from the native view path.
@@ -327,7 +335,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- The core's accessibility tree keeps a `generic` node for a relatively positioned child with a negative `z-index` inside an `overflow: hidden` parent, but Chromium drops it.
+- `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
 - On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
 - A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
 - `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
@@ -351,9 +359,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
 - An RTL horizontal scroller keeps its origin on the left: the core clips negative overflow and the hosts start at offset 0, so `scrollLeft` never goes negative. A fix shifts the scroller's content by its negative overflow, starts the host scroll view at that offset, and maps `scrollLeft` to offset minus overflow.
-- On Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines, because it blends through a hardware layer.
-- Dashed and dotted borders start their dashes at a different point along each side than Chromium does, so the dashes sit a little off from Chromium's.
-- On Android, a negative `z-index` child of a parent that scrolls draws above the parent's background, and one inside a parent that clips draws above the backgrounds of the parent's ancestors.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
@@ -366,11 +371,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
-- Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
-- SVG children ignore `transform-box` and any percentage in `transform-origin`.
-- The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
-- `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
-- If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
 - `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.

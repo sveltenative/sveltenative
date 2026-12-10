@@ -415,3 +415,30 @@ fn changes_list_a_new_parent_before_its_children() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn border_dashes_follow_chromium_gap_selection() {
+    use sveltenative_core::ffi::sn_border_dash;
+    let dash = |dotted: bool, thickness: f32, length: f32, closed: bool| {
+        let mut out = [0.0_f32; 2];
+        let kind = unsafe { sn_border_dash(dotted, thickness, length, closed, out.as_mut_ptr()) };
+        (kind, out)
+    };
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    let (kind, [on, off]) = dash(false, 1.0, 100.0, false);
+    assert_eq!(kind, 1);
+    assert!(close(on, 3.0) && close(off, 40.0 / 19.0), "{on} {off}");
+    let (_, [on, off]) = dash(false, 3.0, 100.0, false);
+    assert!(close(on, 6.0) && close(off, 3.4), "{on} {off}");
+    let (_, [on, off]) = dash(false, 2.0, 100.0, true);
+    assert!(close(on, 6.0) && close(off, 4.0), "{on} {off}");
+    let (kind, [on, off]) = dash(true, 4.0, 100.0, false);
+    assert_eq!(kind, 2);
+    assert!(close(on, 0.0) && close(off, 7.99), "{on} {off}");
+    let (kind, [on, off]) = dash(true, 2.0, 100.0, false);
+    assert_eq!(kind, 1);
+    assert!(close(on, 2.0) && close(off, 2.0));
+    assert_eq!(dash(false, 4.0, 15.0, false).0, 0);
+    let (_, [on, off]) = dash(false, 1.0, 7.0, false);
+    assert!(close(on, 2.625) && close(off, 1.75), "{on} {off}");
+}

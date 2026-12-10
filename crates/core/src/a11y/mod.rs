@@ -345,6 +345,27 @@ const SVG_HIDDEN: [&str; 15] = [
     "stop",
 ];
 
+fn svg_text(tree: &Tree, id: NodeId) -> String {
+    let mut ancestor = tree.node(id).parent;
+    while let Some(parent) = ancestor {
+        match tree.element(parent) {
+            Some(element) if element.svg && element.tag == "text" => {
+                let Kind::Text(text) = &tree.node(id).kind else {
+                    return String::new();
+                };
+                return text.split_whitespace().collect::<Vec<&str>>().join(" ");
+            }
+            Some(element)
+                if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
+            {
+                ancestor = tree.node(parent).parent;
+            }
+            _ => return String::new(),
+        }
+    }
+    String::new()
+}
+
 fn svg_hidden(element: &Element) -> bool {
     element.svg && SVG_HIDDEN.contains(&element.tag.as_str())
 }
@@ -368,6 +389,9 @@ fn svg_implicit(tree: &Tree, id: NodeId, element: &Element) -> Option<Role> {
     if svg_link(element) {
         return Some(Role::Link);
     }
+    if element.tag == "text" && has_text(Some(&name::text_content(tree, id))) {
+        return Some(Role::GenericContainer);
+    }
     if !svg_titled(tree, id, element) {
         return None;
     }
@@ -389,7 +413,8 @@ fn svg_exposes_children(tree: &Tree, id: NodeId) -> bool {
         if svg_hidden(element) {
             return false;
         }
-        matches!(role::explicit(element), Some(role::Explicit::Role(_)))
+        element.tag == "foreignObject" && tree.children(child).next().is_some()
+            || matches!(role::explicit(element), Some(role::Explicit::Role(_)))
             || svg_implicit(tree, child, element).is_some()
             || svg_exposes_children(tree, child)
     })
@@ -562,6 +587,14 @@ fn contains(tree: &Tree, ancestor: NodeId, id: NodeId) -> bool {
         current = tree.node(node).parent;
     }
     false
+}
+
+fn overflows(core: &Core, id: NodeId) -> bool {
+    core.render_node(id).is_some_and(|node| {
+        node.id == id
+            && (node.content[0] > node.frame.width + 0.5
+                || node.content[1] > node.frame.height + 0.5)
+    })
 }
 
 fn positioned(style: Option<&ComputedStyle>) -> bool {
@@ -1374,6 +1407,7 @@ impl Accessibility {
                 {
                     "  ".to_owned()
                 }
+                Generated::Plain | Generated::Unnamed if ctx.in_svg => svg_text(names.tree, id),
                 Generated::Plain | Generated::Unnamed => rendered_text(names.core, id),
             }
         };
@@ -1547,6 +1581,7 @@ impl Accessibility {
                         })
                     || !matches!(tag, "span" | "label")
                         && ((scroller || scroll_container(style) && !space::is_replaced(tag))
+                            && overflows(core, id)
                             && tree.children(id).any(|child| match tree.node(child).kind {
                                 Kind::Text(_) => space::has_layout(core, child),
                                 _ => true,
@@ -1587,7 +1622,7 @@ impl Accessibility {
                         | "::marker"
                 )
                 || tag == "svg" && !exposes,
-            in_svg: ctx.in_svg || tag == "svg",
+            in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),

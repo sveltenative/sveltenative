@@ -18,6 +18,7 @@ pub mod select;
 pub mod stack;
 pub mod style;
 pub mod svg;
+pub mod svg_text;
 pub mod text;
 pub mod timeline;
 pub mod tree;
@@ -153,6 +154,7 @@ pub struct Core {
     base_url: Option<url::Url>,
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
+    foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
@@ -194,6 +196,7 @@ impl Core {
             base_url: None,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
+            foreign: rustc_hash::FxHashMap::default(),
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
@@ -334,6 +337,9 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
+        if old.scale != env.scale {
+            self.drawings.clear();
+        }
         let resized = Env {
             width: old.width,
             height: old.height,
@@ -1358,7 +1364,7 @@ impl Core {
             {
                 continue;
             }
-            let markup = vector::markup(&self.tree, &self.styles, id, size);
+            let markup = vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref());
             if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
             {
                 continue;
@@ -1366,7 +1372,24 @@ impl Core {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(&markup.text, &mut hasher);
             std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
+            std::hash::Hash::hash(&self.env.scale.to_bits(), &mut hasher);
             let key = std::hash::Hasher::finish(&hasher).max(1);
+            let list = (!markup.foreign.is_empty())
+                .then(|| vector::build(&markup, offset, self.env.scale));
+            let tree = &self.tree;
+            self.foreign.retain(|&object, _| {
+                tree.get(object).is_some() && tree.svg_root(object) != Some(id)
+            });
+            for &object in &markup.foreign {
+                let placed = list.as_ref().and_then(|list| {
+                    list.foreign
+                        .iter()
+                        .find(|(node, _)| *node == object)
+                        .map(|(_, transform)| *transform)
+                });
+                self.foreign.insert(object, placed.unwrap_or([0.0; 6]));
+                self.changes.styles.push(object);
+            }
             self.drawings.insert(
                 id,
                 Drawing {
@@ -1374,7 +1397,7 @@ impl Core {
                     offset,
                     size,
                     markup,
-                    list: None,
+                    list,
                 },
             );
             self.changes.styles.push(id);
@@ -1391,8 +1414,9 @@ impl Core {
             .element(id)
             .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
         Some(vector::build(
-            &vector::markup(&self.tree, &self.styles, id, size),
+            &vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
             [0.0, 0.0],
+            self.env.scale,
         ))
     }
 
@@ -1400,7 +1424,11 @@ impl Core {
         self.update();
         let drawing = self.drawings.get_mut(&id)?;
         if drawing.list.is_none() {
-            drawing.list = Some(vector::build(&drawing.markup, drawing.offset));
+            drawing.list = Some(vector::build(
+                &drawing.markup,
+                drawing.offset,
+                self.env.scale,
+            ));
         }
         drawing.list.as_ref()
     }
@@ -1693,6 +1721,34 @@ impl Core {
                 _ => paint::origin_css(&style.paint, size),
             });
         }
+        if let Some(vertical) = match name {
+            "width" | "inline-size" => Some(false),
+            "height" | "block-size" => Some(true),
+            _ => None,
+        } && let Some(tag) = self.tag(id)
+            && svg::maps(tag, "width")
+            && let Some(root) = self.tree.svg_root(id).filter(|&root| root != id)
+            && let Some(len) = if vertical { style.height } else { style.width }
+            && len.pct != 0.0
+            && let Some(viewport) = self
+                .drawings
+                .get(&root)
+                .and_then(|drawing| drawing.markup.viewports.get(&id))
+        {
+            return Some(format!(
+                "{}px",
+                values::serialize_number(len.resolve(viewport[usize::from(vertical)]))
+            ));
+        }
+        if name == "transform-origin"
+            && let Some(root) = self.tree.svg_root(id).filter(|&root| root != id)
+            && let Some(&[_, _, width, height]) = self
+                .drawings
+                .get(&root)
+                .and_then(|drawing| drawing.markup.boxes.get(&id))
+        {
+            return Some(paint::origin_css(&style.paint, [width, height]));
+        }
         if name == "perspective-origin"
             && !matches!(
                 self.tag(id),
@@ -1707,9 +1763,43 @@ impl Core {
     }
 
     fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {
-        self.render_node(id)
-            .filter(|_| self.tag(id) == Some("text"))
-            .map(|node| [node.frame.width, node.frame.height])
+        if self.tag(id) != Some("text") {
+            return None;
+        }
+        let root = self.tree.svg_root(id)?;
+        let drawing = self.drawings.get(&root)?;
+        let built;
+        let list = match &drawing.list {
+            Some(list) => list,
+            None => {
+                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
+                &built
+            }
+        };
+        let mut found: Option<Frame> = None;
+        for command in &list.commands {
+            let vector::Command::Text { node, run, .. } = command else {
+                continue;
+            };
+            let mut current = Some(*node);
+            while let Some(ancestor) =
+                current.filter(|&ancestor| ancestor != id && ancestor != root)
+            {
+                current = self.tree.node(ancestor).parent;
+            }
+            if current != Some(id) {
+                continue;
+            }
+            let [x, y, width, height] = list.runs[*run].bounds();
+            let frame = Frame {
+                x,
+                y,
+                width,
+                height,
+            };
+            found = Some(found.map_or(frame, |found| found.union(frame)));
+        }
+        found.map(|frame| [frame.x + frame.width, frame.y + frame.height])
     }
 
     fn layout_origin(&self, id: NodeId) -> Option<[f32; 2]> {
@@ -2242,6 +2332,13 @@ impl Core {
         if node.id != node.style_of || node.paint != layout::Paint::Box {
             return None;
         }
+        if let Some(&[a, b, c, d, e, f]) = self.foreign.get(&node.id) {
+            let mut matrix = paint::IDENTITY;
+            [
+                matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13],
+            ] = [a, b, c, d, e, f].map(f64::from);
+            return Some(matrix);
+        }
         let style = self.style(node.id)?;
         if !style.paint.has_transform() || style.display == style::Display::Inline {
             return None;
@@ -2375,6 +2472,10 @@ impl Core {
         }
         if inside
             && !node.hidden
+            && !self
+                .tree
+                .element(node.style_of)
+                .is_some_and(|element| element.svg && element.tag == "foreignObject")
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events
@@ -2561,16 +2662,30 @@ impl Core {
         let list = match &drawing.list {
             Some(list) => list,
             None => {
-                built = vector::build(&drawing.markup, drawing.offset);
+                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
                 &built
             }
         };
         let mut found: Option<Frame> = None;
         for command in &list.commands {
-            let (vector::Command::Fill { node, shape, .. }
-            | vector::Command::Stroke { node, shape, .. }) = command
-            else {
-                continue;
+            let (node, bounds, transform) = match command {
+                vector::Command::Fill { node, shape, .. }
+                | vector::Command::Stroke { node, shape, .. }
+                | vector::Command::Shape { node, shape } => {
+                    (node, list.bounds(shape), &shape.transform)
+                }
+                vector::Command::Picture {
+                    node,
+                    rect,
+                    transform,
+                    ..
+                } => (node, Some(*rect), transform),
+                vector::Command::Text {
+                    node,
+                    run,
+                    transform,
+                } => (node, Some(list.runs[*run].bounds()), transform),
+                _ => continue,
             };
             let mut current = Some(*node);
             while let Some(ancestor) =
@@ -2581,7 +2696,7 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let Some([x, y, width, height]) = list.bounds(shape) else {
+            let Some([x, y, width, height]) = bounds else {
                 continue;
             };
             let corners = [
@@ -2590,7 +2705,7 @@ impl Core {
                 (x, y + height),
                 (x + width, y + height),
             ]
-            .map(|(x, y)| paint::apply(&shape.transform, x, y));
+            .map(|(x, y)| paint::apply(transform, x, y));
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for (x, y) in corners {
                 x0 = x0.min(x);

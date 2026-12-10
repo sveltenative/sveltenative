@@ -31,6 +31,20 @@ pub struct Svg {
     pub non_scaling_stroke: bool,
     pub stop_color: ColorValue,
     pub stop_opacity: f32,
+    pub transform_box: u8,
+    pub cx: Len,
+    pub cy: Len,
+    pub r: Len,
+    pub rx: Option<Len>,
+    pub ry: Option<Len>,
+    pub x: Len,
+    pub y: Len,
+    pub d: Option<Rc<str>>,
+    pub clip_path: Option<Rc<str>>,
+    pub clip_rule: u8,
+    pub mask: Option<Rc<str>>,
+    pub text_anchor: u8,
+    pub baseline: u8,
 }
 
 impl Default for Svg {
@@ -50,33 +64,63 @@ impl Default for Svg {
             non_scaling_stroke: false,
             stop_color: ColorValue::Rgba(Rgba::BLACK),
             stop_opacity: 1.0,
+            transform_box: 0,
+            cx: Len::ZERO,
+            cy: Len::ZERO,
+            r: Len::ZERO,
+            rx: None,
+            ry: None,
+            x: Len::ZERO,
+            y: Len::ZERO,
+            d: None,
+            clip_path: None,
+            clip_rule: 0,
+            mask: None,
+            text_anchor: 0,
+            baseline: 0,
         }
     }
 }
 
 impl Svg {
     pub fn inherited(parent: &Rc<Self>) -> Rc<Self> {
-        let initial = Self::default();
-        if parent.non_scaling_stroke == initial.non_scaling_stroke
-            && parent.stop_color == initial.stop_color
-            && parent.stop_opacity == initial.stop_opacity
-        {
-            return parent.clone();
+        let reset = Self {
+            fill: parent.fill.clone(),
+            fill_opacity: parent.fill_opacity,
+            fill_rule: parent.fill_rule,
+            stroke: parent.stroke.clone(),
+            stroke_width: parent.stroke_width,
+            stroke_opacity: parent.stroke_opacity,
+            linecap: parent.linecap,
+            linejoin: parent.linejoin,
+            miterlimit: parent.miterlimit,
+            dasharray: parent.dasharray.clone(),
+            dashoffset: parent.dashoffset,
+            clip_rule: parent.clip_rule,
+            text_anchor: parent.text_anchor,
+            baseline: parent.baseline,
+            ..Self::default()
+        };
+        if reset == **parent {
+            parent.clone()
+        } else {
+            Rc::new(reset)
         }
-        Rc::new(Self {
-            non_scaling_stroke: initial.non_scaling_stroke,
-            stop_color: initial.stop_color,
-            stop_opacity: initial.stop_opacity,
-            ..(**parent).clone()
-        })
     }
 }
 
 pub const FILL_RULES: [&str; 2] = ["nonzero", "evenodd"];
 pub const LINECAPS: [&str; 3] = ["butt", "round", "square"];
 pub const LINEJOINS: [&str; 3] = ["miter", "round", "bevel"];
+pub const TRANSFORM_BOXES: [&str; 5] = [
+    "view-box",
+    "fill-box",
+    "stroke-box",
+    "content-box",
+    "border-box",
+];
 
-pub const INHERITED: [&str; 11] = [
+pub const INHERITED: [&str; 14] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -88,9 +132,27 @@ pub const INHERITED: [&str; 11] = [
     "stroke-miterlimit",
     "stroke-dasharray",
     "stroke-dashoffset",
+    "clip-rule",
+    "text-anchor",
+    "dominant-baseline",
 ];
 
-pub const PRESENTATION: [&str; 18] = [
+pub const TEXT_ANCHORS: [&str; 3] = ["start", "middle", "end"];
+pub const BASELINES: [&str; 9] = [
+    "auto",
+    "alphabetic",
+    "ideographic",
+    "middle",
+    "central",
+    "mathematical",
+    "hanging",
+    "text-before-edge",
+    "text-after-edge",
+];
+
+pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
+
+pub const PRESENTATION: [&str; 29] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -109,10 +171,46 @@ pub const PRESENTATION: [&str; 18] = [
     "color",
     "display",
     "visibility",
+    "clip-path",
+    "clip-rule",
+    "mask",
+    "text-anchor",
+    "dominant-baseline",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "word-spacing",
 ];
 
+pub fn maps(tag: &str, name: &str) -> bool {
+    match name {
+        "cx" | "cy" => matches!(tag, "circle" | "ellipse"),
+        "r" => tag == "circle",
+        "rx" | "ry" => matches!(tag, "ellipse" | "rect"),
+        "x" | "y" => matches!(
+            tag,
+            "rect" | "image" | "foreignObject" | "svg" | "use" | "symbol"
+        ),
+        "width" | "height" => matches!(tag, "rect" | "image" | "foreignObject"),
+        "d" => tag == "path",
+        _ => PRESENTATION.contains(&name),
+    }
+}
+
 pub fn is_longhand(name: &str) -> bool {
-    INHERITED.contains(&name) || matches!(name, "vector-effect" | "stop-color" | "stop-opacity")
+    INHERITED.contains(&name)
+        || matches!(
+            name,
+            "vector-effect"
+                | "stop-color"
+                | "stop-opacity"
+                | "transform-box"
+                | "clip-path"
+                | "mask"
+        )
+        || GEOMETRY.contains(&name)
 }
 
 fn keyword(list: &[&str], value: &str) -> Option<u8> {
@@ -135,6 +233,154 @@ fn length(value: &str, units: &Units) -> Option<Len> {
         Ok(number) => Some(Len::px(number)),
         Err(len) => Some(len),
     }
+}
+
+fn auto_length(value: &str, units: &Units) -> Option<Option<Len>> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    length(value, units)
+        .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
+        .map(Some)
+}
+
+fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+    let open = value.find('(')?;
+    value[..open]
+        .trim()
+        .eq_ignore_ascii_case(name)
+        .then(|| value[open + 1..].strip_suffix(')'))
+        .flatten()
+        .map(|inner| inner.trim().trim_matches(['"', '\'']))
+}
+
+fn reference(value: &str) -> Option<Option<Rc<str>>> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    function(value, "url")
+        .filter(|url| !url.is_empty())
+        .map(|url| Some(Rc::from(url)))
+}
+
+fn path_value(value: &str) -> Option<Option<Rc<str>>> {
+    if value.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    path_data(function(value, "path")?).map(|data| Some(Rc::from(data)))
+}
+
+pub fn path_data(data: &str) -> Option<String> {
+    use svgtypes::PathSegment as S;
+    let number = |value: f64| values::serialize_number(value as f32);
+    let mut out: Vec<String> = Vec::new();
+    let (mut cx, mut cy, mut sx, mut sy) = (0.0, 0.0, 0.0, 0.0);
+    for segment in svgtypes::PathParser::from(data) {
+        let Ok(segment) = segment else { break };
+        let at = |abs: bool, x: f64, y: f64| if abs { (x, y) } else { (cx + x, cy + y) };
+        let (text, end) = match segment {
+            S::MoveTo { abs, x, y } => {
+                let (x, y) = at(abs, x, y);
+                (sx, sy) = (x, y);
+                (format!("M {} {}", number(x), number(y)), (x, y))
+            }
+            S::LineTo { abs, x, y } => {
+                let (x, y) = at(abs, x, y);
+                (format!("L {} {}", number(x), number(y)), (x, y))
+            }
+            S::HorizontalLineTo { abs, x } => {
+                let x = if abs { x } else { cx + x };
+                (format!("H {}", number(x)), (x, cy))
+            }
+            S::VerticalLineTo { abs, y } => {
+                let y = if abs { y } else { cy + y };
+                (format!("V {}", number(y)), (cx, y))
+            }
+            S::CurveTo {
+                abs,
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => {
+                let ((x1, y1), (x2, y2), (x, y)) =
+                    (at(abs, x1, y1), at(abs, x2, y2), at(abs, x, y));
+                (
+                    format!(
+                        "C {} {} {} {} {} {}",
+                        number(x1),
+                        number(y1),
+                        number(x2),
+                        number(y2),
+                        number(x),
+                        number(y)
+                    ),
+                    (x, y),
+                )
+            }
+            S::SmoothCurveTo { abs, x2, y2, x, y } => {
+                let ((x2, y2), (x, y)) = (at(abs, x2, y2), at(abs, x, y));
+                (
+                    format!(
+                        "S {} {} {} {}",
+                        number(x2),
+                        number(y2),
+                        number(x),
+                        number(y)
+                    ),
+                    (x, y),
+                )
+            }
+            S::Quadratic { abs, x1, y1, x, y } => {
+                let ((x1, y1), (x, y)) = (at(abs, x1, y1), at(abs, x, y));
+                (
+                    format!(
+                        "Q {} {} {} {}",
+                        number(x1),
+                        number(y1),
+                        number(x),
+                        number(y)
+                    ),
+                    (x, y),
+                )
+            }
+            S::SmoothQuadratic { abs, x, y } => {
+                let (x, y) = at(abs, x, y);
+                (format!("T {} {}", number(x), number(y)), (x, y))
+            }
+            S::EllipticalArc {
+                abs,
+                rx,
+                ry,
+                x_axis_rotation,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => {
+                let (x, y) = at(abs, x, y);
+                (
+                    format!(
+                        "A {} {} {} {} {} {} {}",
+                        number(rx),
+                        number(ry),
+                        number(x_axis_rotation),
+                        u8::from(large_arc),
+                        u8::from(sweep),
+                        number(x),
+                        number(y)
+                    ),
+                    (x, y),
+                )
+            }
+            S::ClosePath { .. } => ("Z".to_owned(), (sx, sy)),
+        };
+        out.push(text);
+        (cx, cy) = end;
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 fn paint(value: &str, dark: bool) -> Option<SvgPaint> {
@@ -202,6 +448,31 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "stop-color" => values::color(value, Rgba::BLACK, dark)
             .map(|v| svg.stop_color = v)
             .is_some(),
+        "transform-box" => keyword(&TRANSFORM_BOXES, value)
+            .map(|v| svg.transform_box = v)
+            .is_some(),
+        "cx" => length(value, units).map(|v| svg.cx = v).is_some(),
+        "cy" => length(value, units).map(|v| svg.cy = v).is_some(),
+        "x" => length(value, units).map(|v| svg.x = v).is_some(),
+        "y" => length(value, units).map(|v| svg.y = v).is_some(),
+        "r" => length(value, units)
+            .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
+            .map(|v| svg.r = v)
+            .is_some(),
+        "rx" => auto_length(value, units).map(|v| svg.rx = v).is_some(),
+        "ry" => auto_length(value, units).map(|v| svg.ry = v).is_some(),
+        "d" => path_value(value).map(|v| svg.d = v).is_some(),
+        "clip-path" => reference(value).map(|v| svg.clip_path = v).is_some(),
+        "mask" => reference(value).map(|v| svg.mask = v).is_some(),
+        "clip-rule" => keyword(&FILL_RULES, value)
+            .map(|v| svg.clip_rule = v)
+            .is_some(),
+        "text-anchor" => keyword(&TEXT_ANCHORS, value)
+            .map(|v| svg.text_anchor = v)
+            .is_some(),
+        "dominant-baseline" => keyword(&BASELINES, value)
+            .map(|v| svg.baseline = v)
+            .is_some(),
         _ => false,
     }
 }
@@ -222,6 +493,20 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "stroke-dasharray" => svg.dasharray = from.dasharray.clone(),
         "vector-effect" => svg.non_scaling_stroke = from.non_scaling_stroke,
         "stop-color" => svg.stop_color = from.stop_color,
+        "transform-box" => svg.transform_box = from.transform_box,
+        "cx" => svg.cx = from.cx,
+        "cy" => svg.cy = from.cy,
+        "r" => svg.r = from.r,
+        "rx" => svg.rx = from.rx,
+        "ry" => svg.ry = from.ry,
+        "x" => svg.x = from.x,
+        "y" => svg.y = from.y,
+        "d" => svg.d.clone_from(&from.d),
+        "clip-path" => svg.clip_path.clone_from(&from.clip_path),
+        "mask" => svg.mask.clone_from(&from.mask),
+        "clip-rule" => svg.clip_rule = from.clip_rule,
+        "text-anchor" => svg.text_anchor = from.text_anchor,
+        "dominant-baseline" => svg.baseline = from.baseline,
         _ => {}
     }
 }
@@ -271,6 +556,29 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         }
         .to_owned(),
         "stop-color" => svg.stop_color.resolve(current).to_css(),
+        "transform-box" => TRANSFORM_BOXES[usize::from(svg.transform_box)].to_owned(),
+        "cx" => svg.cx.css(),
+        "cy" => svg.cy.css(),
+        "r" => svg.r.css(),
+        "x" => svg.x.css(),
+        "y" => svg.y.css(),
+        "rx" => svg.rx.map_or_else(|| "auto".to_owned(), |len| len.css()),
+        "ry" => svg.ry.map_or_else(|| "auto".to_owned(), |len| len.css()),
+        "d" => svg
+            .d
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |data| format!("path(\"{data}\")")),
+        "clip-path" => svg
+            .clip_path
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
+        "mask" => svg
+            .mask
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
+        "clip-rule" => FILL_RULES[usize::from(svg.clip_rule)].to_owned(),
+        "text-anchor" => TEXT_ANCHORS[usize::from(svg.text_anchor)].to_owned(),
+        "dominant-baseline" => BASELINES[usize::from(svg.baseline)].to_owned(),
         _ => return None,
     })
 }

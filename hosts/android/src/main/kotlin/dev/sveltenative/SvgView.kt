@@ -10,15 +10,18 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-internal class SvgDrawing(values: FloatArray) {
+internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   private sealed interface Command
 
   private class Draw(val path: Path, val transform: Matrix, val paint: Paint) : Command
@@ -27,12 +30,39 @@ internal class SvgDrawing(values: FloatArray) {
 
   private data object Pop : Command
 
+  private class Picture(val bitmap: Bitmap, val rect: RectF) : Command
+
+  private class Href(val href: String, val rect: RectF, val transform: Matrix, val align: Int, val slice: Boolean) :
+    Command
+
+  private class Text(
+    val text: String,
+    val family: String,
+    val x: Float,
+    val y: Float,
+    val transform: Matrix,
+    val size: Float,
+    val weight: Int,
+    val italic: Boolean,
+    val letterSpacing: Float,
+    val fill: Int?,
+    val stroke: Int?,
+    val width: Float,
+  ) : Command
+
+  val pictures = HashMap<String, Bitmap>()
+
+  val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
+
+  private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
   private val commands = ArrayList<Command>()
 
   val isEmpty get() = commands.isEmpty()
 
   init {
     val reader = Reader(values)
+    var offset = 0
     repeat(reader.int()) {
       when (val kind = reader.int()) {
         FILL, STROKE -> {
@@ -61,12 +91,51 @@ internal class SvgDrawing(values: FloatArray) {
           }
           commands.add(Push(opacity, clip))
         }
+        IMAGE -> {
+          val x = reader.float()
+          val y = reader.float()
+          val rect = RectF(x, y, x + reader.float(), y + reader.float())
+          val width = reader.int()
+          val height = reader.int()
+          val size = width * height * 4
+          if (pixels != null && width > 0 && height > 0 && offset + size <= pixels.size) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels, offset, size))
+            commands.add(Picture(bitmap, rect))
+          }
+          offset += size
+        }
+        PICTURE -> {
+          val x = reader.float()
+          val y = reader.float()
+          val rect = RectF(x, y, x + reader.float(), y + reader.float())
+          val transform = reader.matrix()
+          val align = reader.int()
+          val slice = reader.int() == 1
+          val href = reader.string()
+          commands.add(Href(href, rect, transform, align, slice))
+        }
+        TEXT -> {
+          val x = reader.float()
+          val y = reader.float()
+          val transform = reader.matrix()
+          val size = reader.float()
+          val weight = reader.int()
+          val italic = reader.int() == 1
+          val letterSpacing = reader.float()
+          val fill = Paint().also(reader::paint).takeIf { it.color != Color.TRANSPARENT }?.color
+          val stroke = reader.color().takeIf { Color.alpha(it) > 0 }
+          val width = reader.float()
+          val family = reader.string()
+          val text = reader.string()
+          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, fill, stroke, width))
+        }
         else -> commands.add(Pop)
       }
     }
   }
 
-  fun draw(canvas: Canvas) {
+  fun draw(canvas: Canvas, typesetter: Typesetter? = null, density: Float = 1f) {
     val stack = ArrayList<Int>()
     for (command in commands) {
       when (command) {
@@ -83,8 +152,52 @@ internal class SvgDrawing(values: FloatArray) {
           stack.add(count)
         }
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
+        is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
+        is Href -> pictures[command.href]?.let { drawHref(canvas, command, it) }
+        is Text -> if (typesetter != null) drawText(canvas, command, typesetter, density)
       }
     }
+  }
+
+  private fun drawText(canvas: Canvas, command: Text, typesetter: Typesetter, density: Float) {
+    val paint = typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing)
+    val count = canvas.save()
+    canvas.concat(command.transform)
+    canvas.translate(command.x, 0f)
+    canvas.scale(1f / density, 1f / density)
+    val baseline = command.y * density
+    val passes = listOfNotNull(command.fill?.let { it to Paint.Style.FILL }, command.stroke?.let { it to Paint.Style.STROKE })
+    for ((color, style) in passes) {
+      paint.color = color
+      paint.style = style
+      paint.strokeWidth = command.width * density
+      typesetter.draw(canvas, command.text, paint, command.family, command.weight, command.italic, 0f, baseline, false, 0f)
+    }
+    paint.style = Paint.Style.FILL
+    paint.strokeWidth = 0f
+    canvas.restoreToCount(count)
+  }
+
+  private fun drawHref(canvas: Canvas, command: Href, bitmap: Bitmap) {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return
+    val count = canvas.save()
+    canvas.concat(command.transform)
+    val rect = command.rect
+    var target = rect
+    if (command.align != 0) {
+      val width = bitmap.width.toFloat()
+      val height = bitmap.height.toFloat()
+      val scale =
+        if (command.slice) max(rect.width() / width, rect.height() / height) else min(rect.width() / width, rect.height() / height)
+      val column = (command.align - 1) % 3
+      val row = (command.align - 1) / 3
+      val left = rect.left + (rect.width() - width * scale) * column / 2f
+      val top = rect.top + (rect.height() - height * scale) * row / 2f
+      target = RectF(left, top, left + width * scale, top + height * scale)
+      if (command.slice) canvas.clipRect(rect)
+    }
+    canvas.drawBitmap(bitmap, null, target, bitmapPaint)
+    canvas.restoreToCount(count)
   }
 
   class Reader(private val values: FloatArray) {
@@ -94,6 +207,8 @@ internal class SvgDrawing(values: FloatArray) {
 
     fun int(): Int = float().toInt()
 
+    fun string(): String = String(CharArray(int()) { int().toChar() })
+
     fun matrix(): Matrix {
       val a = FloatArray(6) { float() }
       return Matrix().apply { setValues(floatArrayOf(a[0], a[2], a[4], a[1], a[3], a[5], 0f, 0f, 1f)) }
@@ -101,7 +216,8 @@ internal class SvgDrawing(values: FloatArray) {
 
     fun color(): Int {
       val (r, g, b, a) = FloatArray(4) { float() }
-      return Color.argb((a * 255f).toInt(), (r * 255f).toInt(), (g * 255f).toInt(), (b * 255f).toInt())
+      fun channel(value: Float) = (value.coerceIn(0f, 1f) * 255f).roundToInt()
+      return Color.argb(channel(a), channel(r), channel(g), channel(b))
     }
 
     fun path(): Pair<Path, Matrix> {
@@ -170,6 +286,9 @@ internal class SvgDrawing(values: FloatArray) {
     const val FILL = 0
     const val STROKE = 1
     const val PUSH = 2
+    const val IMAGE = 4
+    const val PICTURE = 5
+    const val TEXT = 6
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3

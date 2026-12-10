@@ -2189,3 +2189,64 @@ pub fn spread_stops(gradient: &Gradient, stops: Vec<(Rgba, f32)>, extent: f32) -
     }
     out
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dash {
+    pub intervals: [f32; 2],
+    pub round: bool,
+}
+
+fn best_dash_gap(length: f32, dash: f32, gap: f32, closed: bool) -> f32 {
+    let available = if closed { length } else { length + gap };
+    let fewer = (available / (dash + gap)).floor();
+    let more = fewer + 1.0;
+    let gaps = |dashes: f32| if closed { dashes } else { dashes - 1.0 };
+    let fewer_gap = (length - fewer * dash) / gaps(fewer);
+    let more_gap = (length - more * dash) / gaps(more);
+    if more_gap <= 0.0 || (fewer_gap - gap).abs() < (more_gap - gap).abs() {
+        fewer_gap
+    } else {
+        more_gap
+    }
+}
+
+pub fn border_dash(dotted: bool, thickness: f32, length: f32, closed: bool) -> Option<Dash> {
+    if !dotted || thickness <= 3.0 {
+        let (dash, gap) = match (dotted, thickness >= 3.0) {
+            (true, _) => (thickness, thickness),
+            (false, true) => (thickness * 2.0, thickness),
+            (false, false) => (thickness * 3.0, thickness * 2.0),
+        };
+        if length <= dash * 2.0 {
+            return None;
+        }
+        let pair = 2.0 * dash + gap + if closed { gap } else { 0.0 };
+        if length <= pair {
+            let scale = length / pair;
+            return Some(Dash {
+                intervals: [dash * scale, gap * scale],
+                round: false,
+            });
+        }
+        let gap = if dotted {
+            gap
+        } else {
+            best_dash_gap(length, dash, gap, closed)
+        };
+        return Some(Dash {
+            intervals: [dash, gap],
+            round: false,
+        });
+    }
+    if length < thickness * 2.0 {
+        return Some(Dash {
+            intervals: [0.0, thickness * 2.0],
+            round: true,
+        });
+    }
+    let gap = best_dash_gap(length, thickness, thickness, closed);
+    Some(Dash {
+        intervals: [0.0, gap + thickness - 1.0e-2],
+        round: true,
+    })
+}

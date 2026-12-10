@@ -15,11 +15,24 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     }
     addViewInLayout(view, low, view.layoutParams ?: PARAMS, true)
     invalidate()
+    childrenChanged()
   }
 
   fun detach(view: NodeView) {
     removeViewInLayout(view)
     invalidate()
+    childrenChanged()
+  }
+
+  var skipsNegative = false
+  private var drawingHoisted = false
+
+  open fun childrenChanged() {}
+
+  fun drawHoisted(canvas: Canvas, child: NodeView) {
+    drawingHoisted = true
+    drawChild(canvas, child, drawingTime)
+    drawingHoisted = false
   }
 
   fun reorder() {
@@ -36,9 +49,11 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     for (node in nodes) detachViewFromParent(node)
     for (node in nodes) attachViewToParent(node, -1, node.layoutParams ?: PARAMS)
     invalidate()
+    childrenChanged()
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+    if (skipsNegative && !drawingHoisted && child is NodeView && child.paintOrder < 0) return false
     val matrix = (child as? NodeView)?.placedTransform() ?: return super.drawChild(canvas, child, drawingTime)
     canvas.save()
     canvas.concat(matrix)
@@ -46,8 +61,6 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     canvas.restore()
     return more
   }
-
-  protected fun drawNode(canvas: Canvas, child: NodeView) = drawChild(canvas, child, drawingTime)
 
   fun nodes(): List<NodeView> = (firstNode() until childCount).map { getChildAt(it) as NodeView }
 
