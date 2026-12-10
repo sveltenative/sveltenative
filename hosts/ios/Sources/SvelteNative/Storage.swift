@@ -137,19 +137,32 @@ final class DataStore: @unchecked Sendable {
     sqlite3_close(database)
   }
 
-  func read(_ range: Data, done: @escaping @Sendable (Result<Data, Failure>) -> Void) {
+  func read(
+    _ range: Data, limit: Int?, isReverse: Bool, done: @escaping @Sendable (Result<Data, Failure>) -> Void
+  ) {
     queue.async { [self] in
       let parts = Self.split(range)
-      guard parts.count == 2 else { return done(.success(Data())) }
+      guard parts.count >= 2, parts.count % 2 == 0 else { return done(.success(Data())) }
+      let order = isReverse ? "DESC" : "ASC"
+      let bound = limit.map { " LIMIT \(max(0, $0))" } ?? ""
       done(
         Result {
           var out = Data()
-          try run("SELECT key, value FROM entries WHERE key >= ?1 AND key < ?2 ORDER BY key", parts) { statement in
-            while sqlite3_step(statement) == SQLITE_ROW {
-              Self.append(Self.blob(statement, 0), to: &out)
-              Self.append(Self.blob(statement, 1), to: &out)
+          for start in stride(from: 0, to: parts.count, by: 2) {
+            if start > 0 {
+              Self.append(Data(), to: &out)
+              Self.append(Data(), to: &out)
             }
-            return SQLITE_DONE
+            try run(
+              "SELECT key, value FROM entries WHERE key >= ?1 AND key < ?2 ORDER BY key \(order)\(bound)",
+              [parts[start], parts[start + 1]]
+            ) { statement in
+              while sqlite3_step(statement) == SQLITE_ROW {
+                Self.append(Self.blob(statement, 0), to: &out)
+                Self.append(Self.blob(statement, 1), to: &out)
+              }
+              return SQLITE_DONE
+            }
           }
           return out
         }.mapError { $0 as? Failure ?? Failure(message: "\($0)", isQuota: false) })

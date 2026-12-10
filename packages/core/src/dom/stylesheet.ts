@@ -1,104 +1,772 @@
-import { addStyle, document, removeStyle } from "#renderer";
-import { DOMException } from "#web/events";
+import * as cssom from "@acemir/cssom";
+import type { SNNode } from "#renderer";
+import {
+  addStyle,
+  beforeFlush,
+  document,
+  onShadowRoot,
+  removeStyle,
+  scheduleFlush,
+  sheetScope,
+  SNDocument,
+  SNElement,
+  watchSheetOwners,
+} from "#renderer";
+import { dispatch, DOMException, Event } from "#web/events";
+import { CSSStyleDeclaration, withProperties } from "./style.ts";
 
-const adopted = new Set<CSSStyleSheet>();
+type Scope = {
+  readonly id: number | undefined;
+  readonly owners: Set<SNElement>;
+  ordered: Array<CSSStyleSheet> | null;
+  adopted: Array<CSSStyleSheet>;
+  applied: Array<{ sheet: CSSStyleSheet; text: string; id: number }>;
+};
 
-class CSSStyleSheet {
-  private rules: Array<string> = [];
-  private id: number | null = null;
+type SheetState = {
+  source: string;
+  isParsed: boolean;
+  isDirty: boolean;
+  isDisabled: boolean;
+  isOriginClean: boolean;
+  readonly scopes: Set<Scope>;
+};
 
-  private refresh(): void {
-    if (!adopted.has(this)) return;
-    this.detach();
-    this.attach();
+type Owner = {
+  readonly scope: Scope;
+  readonly key: string;
+  sheet: CSSStyleSheet | null;
+};
+
+const MUTATORS = new Set([
+  "insertRule",
+  "deleteRule",
+  "addRule",
+  "removeRule",
+  "appendRule",
+  "replaceSync",
+  "appendMedium",
+  "deleteMedium",
+]);
+
+const COMBINATORS = new Set([">", "+", "~", ","]);
+
+const EXPOSED = new Set([
+  "CSSRule",
+  "CSSRuleList",
+  "CSSGroupingRule",
+  "CSSConditionRule",
+  "CSSStyleRule",
+  "CSSMediaRule",
+  "CSSSupportsRule",
+  "CSSContainerRule",
+  "CSSImportRule",
+  "CSSNamespaceRule",
+  "CSSFontFaceRule",
+  "CSSKeyframesRule",
+  "CSSKeyframeRule",
+  "CSSLayerBlockRule",
+  "CSSLayerStatementRule",
+  "CSSPropertyRule",
+  "CSSStartingStyleRule",
+  "CSSScopeRule",
+  "CSSPageRule",
+  "CSSCounterStyleRule",
+  "CSSNestedDeclarations",
+  "MediaList",
+  "StyleSheet",
+]);
+
+const scopes = new Map<number | undefined, Scope>();
+const stale = new Set<Scope>();
+const states = new WeakMap<object, SheetState>();
+const owners = new Map<SNElement, Owner>();
+const mediaOwners = new WeakMap<object, object>();
+const quiet = { depth: 0 };
+const installed = { isDone: false };
+
+function scopeOf(id: number | undefined): Scope {
+  const known = scopes.get(id);
+  if (known != null) return known;
+  const scope: Scope = {
+    id,
+    owners: new Set(),
+    ordered: null,
+    adopted: [],
+    applied: [],
+  };
+  scopes.set(id, scope);
+  return scope;
+}
+
+function markStale(scope: Scope): void {
+  stale.add(scope);
+  scheduleFlush();
+}
+
+function stateOf(sheet: object): SheetState {
+  const known = states.get(sheet);
+  if (known != null) return known;
+  const state: SheetState = {
+    source: "",
+    isParsed: true,
+    isDirty: false,
+    isDisabled: false,
+    isOriginClean: true,
+    scopes: new Set(),
+  };
+  states.set(sheet, state);
+  return state;
+}
+
+function quietly<T>(run: () => T): T {
+  quiet.depth += 1;
+  try {
+    return run();
+  } finally {
+    quiet.depth -= 1;
   }
-  get cssText(): string {
-    return this.rules.join("\n");
+}
+
+function rootSheet(item: unknown): CSSStyleSheet | null {
+  let current: unknown = item;
+  for (;;) {
+    if (current instanceof RuleStyle) current = current.parentRule;
+    else if (current instanceof cssom.MediaList)
+      current = mediaOwners.get(current) ?? null;
+    else if (current instanceof cssom.CSSRule)
+      current = current.parentRule ?? current.parentStyleSheet;
+    else if (current instanceof cssom.CSSStyleSheet) {
+      if (current.ownerRule == null)
+        return current instanceof CSSStyleSheet ? current : null;
+      current = current.ownerRule;
+    } else return null;
+  }
+}
+
+function edited(item: unknown): void {
+  if (quiet.depth > 0) return;
+  const sheet = rootSheet(item);
+  if (sheet == null) return;
+  const state = stateOf(sheet);
+  state.isDirty = true;
+  for (const scope of state.scopes) markStale(scope);
+}
+
+class RuleStyle extends CSSStyleDeclaration {
+  private text = "";
+
+  constructor() {
+    super(null);
+    return withProperties(this);
   }
 
-  replaceSync(text: string): void {
-    this.rules = [text];
-    this.refresh();
+  protected override readText(): string {
+    return this.text;
   }
 
-  async replace(text: string): Promise<this> {
+  protected override writeText(text: string): void {
+    this.text = text;
+    edited(this);
+  }
+}
+
+class CSSStyleSheet extends cssom.CSSStyleSheet {
+  override get cssRules(): cssom.CSSRuleList {
+    const state = stateOf(this);
+    if (!state.isOriginClean)
+      throw new DOMException(
+        "Failed to read the 'cssRules' property from 'CSSStyleSheet': Cannot access rules",
+        "SecurityError",
+      );
+    const rules = super.cssRules;
+    if (!state.isParsed) {
+      state.isParsed = true;
+      quietly(() =>
+        cssom.parse(state.source, { styleSheet: this, cssRules: rules }),
+      );
+    }
+    return rules;
+  }
+
+  override get rules(): cssom.CSSRuleList {
+    return this.cssRules;
+  }
+
+  override get disabled(): boolean {
+    return stateOf(this).isDisabled;
+  }
+
+  override set disabled(value: boolean) {
+    const state = stateOf(this);
+    if (state.isDisabled === value) return;
+    state.isDisabled = value;
+    for (const scope of state.scopes) markStale(scope);
+  }
+
+  override async replace(text: string): Promise<this> {
     this.replaceSync(text);
     return this;
   }
+}
 
-  insertRule(rule: string, index = 0): number {
-    if (index < 0 || index > this.rules.length)
-      throw new DOMException(
-        `The index provided (${index}) is larger than the maximum index (${this.rules.length}).`,
-        "IndexSizeError",
-      );
-    this.rules.splice(index, 0, rule);
-    this.refresh();
-    return index;
+class StyleSheetList {
+  private readonly scope: Scope;
+
+  constructor(scope: Scope) {
+    this.scope = scope;
+    return new Proxy(this, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key))
+          return target.item(Number(key)) ?? undefined;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+      has(target, key) {
+        if (typeof key === "string" && /^\d+$/.test(key))
+          return Number(key) < target.length;
+        return Reflect.has(target, key);
+      },
+    });
   }
 
-  deleteRule(index: number): void {
-    if (index < 0 || index >= this.rules.length)
-      throw new DOMException(
-        `The index provided (${index}) is larger than the maximum index (${this.rules.length - 1}).`,
-        "IndexSizeError",
-      );
-    this.rules.splice(index, 1);
-    this.refresh();
+  get length(): number {
+    return orderedSheets(this.scope).length;
   }
 
-  attach(): void {
-    if (this.id != null) return;
-    const css = this.cssText;
-    if (css.trim() !== "") this.id = addStyle(css);
+  item(index: number): CSSStyleSheet | null {
+    return orderedSheets(this.scope)[index] ?? null;
   }
 
-  detach(): void {
-    if (this.id == null) return;
-    removeStyle(this.id);
-    this.id = null;
+  *[Symbol.iterator](): Iterator<CSSStyleSheet> {
+    yield* orderedSheets(this.scope);
   }
 }
 
-function adopt(sheets: Array<unknown>): void {
-  const list = sheets.filter(
-    (sheet): sheet is CSSStyleSheet => sheet instanceof CSSStyleSheet,
+function watchPrototype(prototype: object): void {
+  for (const key of Object.getOwnPropertyNames(prototype)) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    if (!descriptor?.configurable) continue;
+    const get: unknown = Reflect.get(descriptor, "get");
+    const set: unknown = Reflect.get(descriptor, "set");
+    const value: unknown = Reflect.get(descriptor, "value");
+    if (typeof set === "function") {
+      const watched: PropertyDescriptor = {
+        ...descriptor,
+        set(this: object, next: unknown) {
+          Reflect.apply(set, this, [next]);
+          edited(this);
+        },
+      };
+      if (key === "media" && typeof get === "function")
+        watched.get = function media(this: object): unknown {
+          const list: unknown = Reflect.apply(get, this, []);
+          if (list instanceof cssom.MediaList) mediaOwners.set(list, this);
+          return list;
+        };
+      Object.defineProperty(prototype, key, watched);
+    } else if (typeof value === "function" && MUTATORS.has(key))
+      Object.defineProperty(prototype, key, {
+        ...descriptor,
+        value(this: object, ...args: Array<unknown>): unknown {
+          const result: unknown = Reflect.apply(value, this, args);
+          edited(this);
+          return result;
+        },
+      });
+  }
+}
+
+function keyText(text: string): string {
+  return text
+    .split(",")
+    .map((key) => {
+      const trimmed = key.trim().toLowerCase();
+      if (trimmed === "from") return "0%";
+      return trimmed === "to" ? "100%" : key.trim();
+    })
+    .join(", ");
+}
+
+function matchKeyframes(): void {
+  const keys = new WeakMap<object, string>();
+  Object.defineProperty(cssom.CSSKeyframeRule.prototype, "keyText", {
+    configurable: true,
+    get(this: object) {
+      return keys.get(this) ?? "";
+    },
+    set(this: object, value: unknown) {
+      keys.set(this, keyText(String(value)));
+      edited(this);
+    },
+  });
+  const names = new WeakMap<object, string>();
+  const prototype: object = cssom.CSSKeyframesRule.prototype;
+  const serialize: unknown = Reflect.get(
+    Object.getOwnPropertyDescriptor(prototype, "cssText") ?? {},
+    "get",
   );
-  if (list.length !== sheets.length)
-    throw new TypeError(
-      "Failed to set the 'adoptedStyleSheets' property on 'Document': Failed to convert value to 'CSSStyleSheet'.",
-    );
-  for (const sheet of adopted) sheet.detach();
-  adopted.clear();
-  for (const sheet of list) adopted.add(sheet);
-  for (const sheet of adopted) sheet.attach();
+  Object.defineProperty(prototype, "name", {
+    configurable: true,
+    get(this: object) {
+      return names.get(this) ?? "";
+    },
+    set(this: object, value: unknown) {
+      if (typeof serialize === "function" && !names.has(this))
+        Object.defineProperty(this, "cssText", {
+          configurable: true,
+          get: () =>
+            String(Reflect.apply(serialize, this, [])).replace(" {\n", " { \n"),
+        });
+      names.set(this, String(value));
+      edited(this);
+    },
+  });
 }
 
-function observed(sheets: Array<CSSStyleSheet>): Array<CSSStyleSheet> {
-  return new Proxy(sheets, {
-    set(target, key, value: unknown) {
-      const isSet = Reflect.set(target, key, value);
-      adopt(target.filter(Boolean));
+function closing(text: string, start: number, end: string): number {
+  for (let index = start + 1; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === end) return index;
+    if (character === "\\") index += 1;
+    else if (character === '"' || character === "'")
+      index = closing(text, index, character);
+  }
+  return text.length;
+}
+
+function attributeSelector(text: string): string {
+  const match =
+    /^\s*([^\s~|^$*=]+)\s*([~|^$*]?=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"']+))\s*(?:([is])\s*)?$/i.exec(
+      text,
+    );
+  if (match == null) return text.trim();
+  const [, name, operator, double, single, bare, flag] = match;
+  const value = double ?? single?.replaceAll('"', String.raw`\"`) ?? bare ?? "";
+  return `${name}${operator}"${value}"${flag == null ? "" : ` ${flag}`}`;
+}
+
+function selectorParts(text: string): Array<string> {
+  const parts: Array<string> = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index] ?? "";
+    if (character === "[") {
+      const end = closing(text, index, "]");
+      parts.push(`[${attributeSelector(text.slice(index + 1, end))}]`);
+      index = end;
+    } else if (character === "\\") {
+      parts.push(text.slice(index, index + 2));
+      index += 1;
+    } else parts.push(character);
+  }
+  return parts;
+}
+
+function nesting(depth: number, part: string): number {
+  if (part === "(") return depth + 1;
+  return part === ")" ? Math.max(0, depth - 1) : depth;
+}
+
+function selectorText(text: string): string {
+  let out = "";
+  let depth = 0;
+  let isSpaced = false;
+  for (const part of selectorParts(text)) {
+    const isTop = depth === 0;
+    if (isTop && /^\s$/.test(part)) isSpaced = true;
+    else if (isTop && COMBINATORS.has(part)) {
+      out = `${out.trimEnd()}${part === "," ? ", " : ` ${part} `}`;
+      isSpaced = false;
+    } else {
+      out += isSpaced && out !== "" && !out.endsWith(" ") ? ` ${part}` : part;
+      isSpaced = false;
+      depth = nesting(depth, part);
+    }
+  }
+  return out.trim();
+}
+
+function normalizeSelectors(): void {
+  const prototype: object = cssom.CSSStyleRule.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "selectorText");
+  const read: unknown = Reflect.get(descriptor ?? {}, "get");
+  if (descriptor == null || typeof read !== "function") return;
+  Object.defineProperty(prototype, "selectorText", {
+    ...descriptor,
+    get(this: object) {
+      return selectorText(String(Reflect.apply(read, this, [])));
+    },
+  });
+}
+
+function closeLastDescriptor(): void {
+  const prototype: object = cssom.CSSPropertyRule.prototype;
+  const parse: unknown = Reflect.get(prototype, "parse");
+  if (typeof parse !== "function") return;
+  Object.defineProperty(prototype, "__name", {
+    configurable: true,
+    get: () => "",
+    set(this: object, value: unknown) {
+      Object.defineProperties(this, {
+        __name: { value, writable: true, enumerable: true, configurable: true },
+        parse: {
+          configurable: true,
+          value: (text: string): unknown =>
+            Reflect.apply(parse, this, [text.replace(/;?\s*\}\s*$/, ";}")]),
+        },
+      });
+    },
+  });
+}
+
+function setUp(): Record<string, unknown> {
+  const globals: Record<string, unknown> = {};
+  const errors = { DOMException, TypeError, RangeError, SyntaxError };
+  for (const [name, value] of Object.entries(cssom)) {
+    if (typeof value !== "function" || !EXPOSED.has(name)) continue;
+    Object.defineProperty(value, "name", { value: name });
+    watchPrototype(value.prototype as object);
+    globals[name] = value;
+  }
+  for (const type of [cssom.CSSRule, cssom.StyleSheet])
+    Object.defineProperty(type.prototype, "__globalObject", { value: errors });
+  watchPrototype(cssom.CSSStyleSheet.prototype);
+  matchKeyframes();
+  closeLastDescriptor();
+  normalizeSelectors();
+  cssom.setCSSStyleDeclaration(RuleStyle);
+  for (const [name, type] of [
+    ["CSSStyleSheet", CSSStyleSheet],
+    ["StyleSheetList", StyleSheetList],
+    ["CSSStyleDeclaration", CSSStyleDeclaration],
+  ] as const) {
+    Object.defineProperty(type, "name", { value: name });
+    globals[name] = type;
+  }
+  return globals;
+}
+
+const globals = setUp();
+
+function ancestry(node: SNNode): Array<SNNode> {
+  const out: Array<SNNode> = [];
+  for (
+    let current: SNNode | null = node;
+    current != null;
+    current = current.parent
+  )
+    out.push(current);
+  return out.toReversed();
+}
+
+function treeOrder(left: SNNode, right: SNNode): number {
+  const leftPath = ancestry(left);
+  const rightPath = ancestry(right);
+  let depth = 0;
+  while (leftPath[depth] != null && leftPath[depth] === rightPath[depth])
+    depth += 1;
+  const leftBranch = leftPath[depth];
+  if (leftBranch == null) return -1;
+  const rightBranch = rightPath[depth];
+  if (rightBranch == null) return 1;
+  for (let sibling = leftBranch.next; sibling != null; sibling = sibling.next)
+    if (sibling === rightBranch) return -1;
+  return 1;
+}
+
+function orderedSheets(scope: Scope): Array<CSSStyleSheet> {
+  scope.ordered ??= [...scope.owners].toSorted(treeOrder).flatMap((element) => {
+    const sheet = owners.get(element)?.sheet;
+    return sheet == null ? [] : [sheet];
+  });
+  return scope.ordered;
+}
+
+function coreText(sheet: CSSStyleSheet): string {
+  const state = stateOf(sheet);
+  if (state.isDirty) {
+    state.isDirty = false;
+    state.source = Array.from(sheet.cssRules, (rule) => rule.cssText).join(
+      "\n",
+    );
+  }
+  const { mediaText } = sheet.media;
+  return mediaText === "" || state.source.trim() === ""
+    ? state.source
+    : `@media ${mediaText} {\n${state.source}\n}`;
+}
+
+function wantedSheets(
+  scope: Scope,
+): Array<{ sheet: CSSStyleSheet; text: string }> {
+  const adopted = scope.adopted.filter(
+    (sheet, index) => scope.adopted.lastIndexOf(sheet) === index,
+  );
+  const wanted: Array<{ sheet: CSSStyleSheet; text: string }> = [];
+  for (const sheet of [...orderedSheets(scope), ...adopted]) {
+    if (sheet.disabled) continue;
+    const text = coreText(sheet);
+    if (text.trim() !== "") wanted.push({ sheet, text });
+  }
+  return wanted;
+}
+
+function syncScopes(): void {
+  for (const scope of stale) {
+    const wanted = wantedSheets(scope);
+    const { applied } = scope;
+    let kept = 0;
+    while (
+      kept < applied.length &&
+      kept < wanted.length &&
+      applied[kept]?.sheet === wanted[kept]?.sheet &&
+      applied[kept]?.text === wanted[kept]?.text
+    )
+      kept += 1;
+    for (const entry of applied.splice(kept)) removeStyle(entry.id);
+    for (const { sheet, text } of wanted.slice(kept))
+      applied.push({ sheet, text, id: addStyle(text, scope.id) });
+  }
+  stale.clear();
+}
+
+function isStyleType(element: SNElement): boolean {
+  const type = (element.getAttribute("type") ?? "").trim().toLowerCase();
+  return type === "" || type === "text/css";
+}
+
+function linkURL(element: SNElement): string | null {
+  const rel = (element.getAttribute("rel") ?? "").toLowerCase().split(/\s+/);
+  const href = element.getAttribute("href") ?? "";
+  if (!rel.includes("stylesheet") || href.trim() === "") return null;
+  try {
+    return new URL(href.trim(), document.baseURI).href;
+  } catch {
+    return null;
+  }
+}
+
+function sourceKey(element: SNElement): string | null {
+  if (!element.isConnected) return null;
+  if (element.tag === "link") return linkURL(element);
+  return isStyleType(element) ? (element.textContent ?? "") : null;
+}
+
+function describe(sheet: CSSStyleSheet, element: SNElement): void {
+  quietly(() => {
+    sheet.media.mediaText = element.getAttribute("media") ?? "";
+  });
+  const title = element.getAttribute("title") ?? "";
+  Reflect.set(sheet, "__title", title === "" ? null : title);
+}
+
+function ownedSheet(
+  element: SNElement,
+  scope: Scope,
+  source: string,
+  href: string | null,
+): CSSStyleSheet {
+  const sheet = new CSSStyleSheet();
+  Reflect.set(sheet, "__constructed", false);
+  Reflect.set(sheet, "__ownerNode", element);
+  Reflect.set(sheet, "__href", href);
+  const state = stateOf(sheet);
+  state.source = source;
+  state.isParsed = false;
+  state.scopes.add(scope);
+  if (href != null && !href.startsWith("data:"))
+    state.isOriginClean = new URL(href).origin === new URL(document.URL).origin;
+  describe(sheet, element);
+  return sheet;
+}
+
+function release(element: SNElement, owner: Owner): void {
+  owners.delete(element);
+  owner.scope.owners.delete(element);
+  owner.scope.ordered = null;
+  markStale(owner.scope);
+  if (owner.sheet == null) return;
+  stateOf(owner.sheet).scopes.delete(owner.scope);
+  Reflect.set(owner.sheet, "__ownerNode", null);
+}
+
+function fire(element: SNElement, type: string): void {
+  const event = new Event(type);
+  event.isTrusted = true;
+  dispatch(element, event);
+}
+
+function decodeData(url: string): string | null {
+  const comma = url.indexOf(",");
+  if (comma === -1) return null;
+  const header = url.slice("data:".length, comma).toLowerCase();
+  const body = url.slice(comma + 1);
+  try {
+    if (!header.endsWith(";base64")) return decodeURIComponent(body);
+    const binary = atob(decodeURIComponent(body));
+    return new TextDecoder().decode(
+      Uint8Array.from(binary, (character) => character.codePointAt(0) ?? 0),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function loaded(element: SNElement, owner: Owner, source: string): void {
+  owner.sheet = ownedSheet(element, owner.scope, source, owner.key);
+  owner.scope.ordered = null;
+  markStale(owner.scope);
+}
+
+async function load(element: SNElement, owner: Owner): Promise<void> {
+  if (owner.key.startsWith("data:")) {
+    const source = decodeData(owner.key);
+    if (source != null) loaded(element, owner, source);
+    await Promise.resolve();
+    if (owners.get(element) === owner)
+      fire(element, source == null ? "error" : "load");
+    return;
+  }
+  let source: string;
+  try {
+    const response = await fetch(owner.key);
+    if (!response.ok)
+      throw new Error(`${owner.key} answered ${response.status}`);
+    source = await response.text();
+  } catch {
+    if (owners.get(element) === owner) fire(element, "error");
+    return;
+  }
+  if (owners.get(element) !== owner) return;
+  loaded(element, owner, source);
+  fire(element, "load");
+}
+
+function ownerChanged(element: SNElement): void {
+  const key = sourceKey(element);
+  const previous = owners.get(element);
+  const scope = key == null ? null : scopeOf(sheetScope(element));
+  if (previous != null && (previous.scope !== scope || previous.key !== key))
+    release(element, previous);
+  if (key == null || scope == null) return;
+  const current = owners.get(element);
+  if (current == null) {
+    const owner: Owner = { scope, key, sheet: null };
+    owners.set(element, owner);
+    scope.owners.add(element);
+    if (element.tag === "style")
+      owner.sheet = ownedSheet(element, scope, key, null);
+    else void load(element, owner);
+  } else if (current.sheet != null) describe(current.sheet, element);
+  scope.ordered = null;
+  markStale(scope);
+}
+
+function adoptable(value: unknown, interfaceName: string): CSSStyleSheet {
+  if (!(value instanceof CSSStyleSheet))
+    throw new TypeError(
+      `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Failed to convert value to 'CSSStyleSheet'.`,
+    );
+  if (Reflect.get(value, "__constructed") !== true)
+    throw new DOMException(
+      `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Can't adopt non-constructed stylesheets.`,
+      "NotAllowedError",
+    );
+  return value;
+}
+
+export function installAdoptedStyleSheets(
+  target: object,
+  scopeId: number | undefined,
+): void {
+  const scope = scopeOf(scopeId);
+  const interfaceName = scopeId == null ? "Document" : "ShadowRoot";
+  const list: Array<CSSStyleSheet> = [];
+  const update = (): void => {
+    for (const sheet of scope.adopted) stateOf(sheet).scopes.delete(scope);
+    scope.adopted = list.filter((sheet) => sheet instanceof CSSStyleSheet);
+    for (const sheet of scope.adopted) stateOf(sheet).scopes.add(scope);
+    markStale(scope);
+  };
+  const assign = (value: Iterable<unknown>): void => {
+    const sheets = [...value].map((sheet) => {
+      if (sheet instanceof CSSStyleSheet) return sheet;
+      throw new TypeError(
+        `Failed to set the 'adoptedStyleSheets' property on '${interfaceName}': Failed to convert value to 'CSSStyleSheet'.`,
+      );
+    });
+    list.length = 0;
+    try {
+      for (const sheet of sheets) list.push(adoptable(sheet, interfaceName));
+    } finally {
+      update();
+    }
+  };
+  const observed = new Proxy(list, {
+    set(array, key, value: unknown) {
+      const next =
+        typeof key === "string" && /^\d+$/.test(key)
+          ? adoptable(value, interfaceName)
+          : value;
+      const isSet = Reflect.set(array, key, next);
+      update();
       return isSet;
     },
-    deleteProperty(target, key) {
-      const isDeleted = Reflect.deleteProperty(target, key);
-      adopt(target.filter(Boolean));
+    deleteProperty(array, key) {
+      const isDeleted = Reflect.deleteProperty(array, key);
+      update();
       return isDeleted;
     },
   });
+  Object.defineProperty(target, "adoptedStyleSheets", {
+    configurable: true,
+    enumerable: true,
+    get: () => observed,
+    set: assign,
+  });
 }
 
-export function installStyleSheets(): Record<string, unknown> {
-  let current = observed([]);
-  Object.defineProperty(document, "adoptedStyleSheets", {
-    get: () => current,
-    set: (sheets: Iterable<CSSStyleSheet>) => {
-      const list = [...sheets];
-      adopt(list);
-      current = observed(list);
-    },
+export function installStyleSheetList(
+  target: object,
+  scopeId: number | undefined,
+): void {
+  const list = new StyleSheetList(scopeOf(scopeId));
+  Object.defineProperty(target, "styleSheets", {
     configurable: true,
+    enumerable: true,
+    get: () => list,
   });
-  return { CSSStyleSheet };
+}
+
+watchSheetOwners(ownerChanged);
+beforeFlush(syncScopes);
+onShadowRoot((root) => {
+  installAdoptedStyleSheets(root, root.nodeId);
+  installStyleSheetList(root, root.nodeId);
+});
+
+export function installStyleSheets(): Record<string, unknown> {
+  if (!installed.isDone) {
+    installed.isDone = true;
+    installAdoptedStyleSheets(SNDocument.prototype, undefined);
+    installStyleSheetList(SNDocument.prototype, undefined);
+    Object.defineProperties(SNElement.prototype, {
+      media: {
+        configurable: true,
+        get(this: SNElement) {
+          return this.getAttribute("media") ?? "";
+        },
+        set(this: SNElement, value: unknown) {
+          this.setAttribute("media", String(value));
+        },
+      },
+      sheet: {
+        configurable: true,
+        get(this: SNElement) {
+          if (this.tag !== "style" && this.tag !== "link") return;
+          return owners.get(this)?.sheet ?? null;
+        },
+      },
+    });
+  }
+  return globals;
 }

@@ -19,8 +19,9 @@ packages:
   - crates/node/npm/*
 
 overrides:
-  katex: ^0.18.2
+  "@awesome.me/webawesome>@lit/react": "-"
 
+  katex: ^0.18.2
 allowBuilds:
   core-js: false
   esbuild: true

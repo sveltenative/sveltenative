@@ -96,7 +96,7 @@ pub struct Range {
 
 fn number(element: &Element, name: &str) -> Option<f64> {
     element
-        .attr(name)?
+        .aria(name)?
         .trim()
         .parse::<f64>()
         .ok()
@@ -107,7 +107,7 @@ pub fn range_of(element: &Element, role: Role) -> Option<Range> {
     let native = matches!(element.tag.as_str(), "input" | "progress" | "meter");
     if !native
         || element
-            .attr("role")
+            .aria("role")
             .is_some_and(|_| role::explicit(element).is_some())
     {
         if !role::is_range(role) {
@@ -213,12 +213,12 @@ pub fn range_of(element: &Element, role: Role) -> Option<Range> {
 
 fn is_true(element: &Element, name: &str) -> bool {
     element
-        .attr(name)
+        .aria(name)
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
 }
 
 fn tristate(element: &Element, name: &str) -> Option<Toggled> {
-    let value = element.attr(name)?.trim().to_ascii_lowercase();
+    let value = element.aria(name)?.trim().to_ascii_lowercase();
     match value.as_str() {
         "true" => Some(Toggled::True),
         "mixed" => Some(Toggled::Mixed),
@@ -254,7 +254,7 @@ const GLOBAL_ARIA: [&str; 11] = [
 ];
 
 fn has_global_aria(element: &Element) -> bool {
-    GLOBAL_ARIA.iter().any(|name| element.attr(name).is_some())
+    GLOBAL_ARIA.iter().any(|name| element.aria(name).is_some())
 }
 
 fn is_form_control(tag: &str) -> bool {
@@ -272,7 +272,7 @@ pub const RELEVANT_ALL: u8 = 8;
 fn relevant(element: &Element) -> u8 {
     let mut bits = 0;
     for token in element
-        .attr("aria-relevant")
+        .aria("aria-relevant")
         .unwrap_or_default()
         .split_ascii_whitespace()
     {
@@ -377,7 +377,7 @@ fn svg_link(element: &Element) -> bool {
 }
 
 fn svg_titled(tree: &Tree, id: NodeId, element: &Element) -> bool {
-    has_text(element.attr("aria-label"))
+    has_text(element.aria("aria-label"))
         || tree.element_children(id).any(|child| {
             tree.element(child)
                 .is_some_and(|child| child.tag == "title")
@@ -465,9 +465,9 @@ fn redundant_label(names: &Names, label: NodeId) -> bool {
             .style(control)
             .is_none_or(|style| !style.visible || style.display == Display::None)
         || input
-            .attr("aria-labelledby")
+            .aria("aria-labelledby")
             .is_some_and(|value| has_text(Some(value)))
-        || has_text(input.attr("aria-label"))
+        || has_text(input.aria("aria-label"))
     {
         return false;
     }
@@ -497,7 +497,7 @@ fn tree_depth(tree: &Tree, id: NodeId) -> usize {
 
 fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
     let tree = core.tree();
-    if element.attr("role").is_some()
+    if element.aria("role").is_some()
         || is_editable(element)
         || has_text(element.attr("summary"))
         || has_text(element.attr("rules"))
@@ -602,7 +602,6 @@ fn positioned(style: Option<&ComputedStyle>) -> bool {
 }
 
 fn inline_content(core: &Core, id: NodeId) -> bool {
-    let tree = core.tree();
     if !core.style(id).is_some_and(|style| {
         matches!(
             style.display,
@@ -615,6 +614,11 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     }) {
         return false;
     }
+    inline_children(core, id) == Some(true)
+}
+
+fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
+    let tree = core.tree();
     let mut found = false;
     for child in tree.children(id) {
         match &tree.node(child).kind {
@@ -635,15 +639,19 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                     found = true;
                     continue;
                 }
-                if !style.display.is_inline_level() && style.display != Display::Contents {
-                    return false;
+                if style.display == Display::Contents {
+                    found |= inline_children(core, child)?;
+                    continue;
+                }
+                if !style.display.is_inline_level() {
+                    return None;
                 }
                 found = true;
             }
             _ => {}
         }
     }
-    found
+    Some(found)
 }
 
 fn shown(style: Option<&ComputedStyle>) -> bool {
@@ -1431,7 +1439,7 @@ impl Accessibility {
         if ctx.leaf
             || !option_like && style.is_none_or(|style| style.display == Display::None)
             || element
-                .attr("aria-hidden")
+                .aria("aria-hidden")
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
             || element.attr("inert").is_some()
             || element.svg && tag != "svg" && (!ctx.in_svg || svg_hidden(element))
@@ -1473,6 +1481,9 @@ impl Accessibility {
         };
         let mut role = match role::explicit(element) {
             Some(role::Explicit::Role(role)) => Some(role),
+            Some(role::Explicit::Presentational) if tag == "iframe" => {
+                Some(Role::IframePresentational)
+            }
             Some(role::Explicit::Presentational) if conflict => implicit,
             Some(role::Explicit::Presentational) => None,
             None => implicit,
@@ -1556,9 +1567,15 @@ impl Accessibility {
                     || element
                         .attrs
                         .iter()
+                        .chain(
+                            element
+                                .aria_defaults
+                                .iter()
+                                .flat_map(|defaults| defaults.iter()),
+                        )
                         .any(|(name, _)| name.starts_with("aria-"))
                     || has_text(element.attr("title"))
-                    || element.id.is_some() && tag != "optgroup"
+                    || element.id.is_some() && tag != "optgroup" && tree.scope_of(id).is_none()
                     || tag == "a" && element.attr("name").is_some()
                     || tag == "label" && !redundant_label(names, id)
                     || tag != "svg"
@@ -1587,9 +1604,10 @@ impl Accessibility {
                 || matches!(tag, "article" | "aside" | "main" | "nav" | "section"),
             sectioning_content: ctx.sectioning_content
                 || matches!(tag, "article" | "aside" | "nav" | "section"),
-            list_parent: matches!(tag, "ul" | "ol" | "menu"),
+            list_parent: matches!(tag, "ul" | "ol" | "menu") || tag == "slot" && ctx.list_parent,
             presentational_parent: presentational && matches!(tag, "ul" | "ol" | "menu" | "table")
-                || ctx.presentational_parent && matches!(tag, "thead" | "tbody" | "tfoot" | "tr"),
+                || ctx.presentational_parent
+                    && matches!(tag, "thead" | "tbody" | "tfoot" | "tr" | "slot"),
             table: ctx.table || tag == "table",
             layout_table: if tag == "table" {
                 role == Some(Role::LayoutTable)
@@ -1660,7 +1678,7 @@ impl Accessibility {
     }
 
     fn description(names: &Names, id: NodeId, element: &Element, source: NameSource) -> String {
-        let described = names.refs(element, "aria-describedby");
+        let described = names.refs(id, element, "aria-describedby");
         if !described.is_empty() {
             let text = names.reference_text(&described);
             if !text.is_empty() {
@@ -1668,7 +1686,7 @@ impl Accessibility {
             }
         }
         if let Some(text) = element
-            .attr("aria-description")
+            .aria("aria-description")
             .filter(|text| has_text(Some(text)))
         {
             return name::normalize(text);
@@ -1774,7 +1792,7 @@ impl Accessibility {
             "aria-controls",
             "aria-actions",
         ] {
-            targets.extend(names.refs(element, attr));
+            targets.extend(names.refs(id, element, attr));
         }
         if name::is_labelable(element) {
             targets.extend(names.labels_of(id));
@@ -1810,14 +1828,14 @@ impl Accessibility {
             node.set_value(name::normalize(&name::text_content(tree, id)));
         }
         if let Some(text) = element
-            .attr("aria-valuetext")
+            .aria("aria-valuetext")
             .filter(|_| role::is_range(role))
         {
             node.set_value(text);
         }
         if let Some(placeholder) = element
             .attr("placeholder")
-            .or_else(|| element.attr("aria-placeholder"))
+            .or_else(|| element.aria("aria-placeholder"))
             .filter(|text| has_text(Some(text)) && source != NameSource::Placeholder)
         {
             node.set_placeholder(placeholder);
@@ -1865,7 +1883,7 @@ impl Accessibility {
                 select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
             node.set_selected(selected);
         } else if role::supports_selected(role) {
-            match element.attr("aria-selected") {
+            match element.aria("aria-selected") {
                 Some(value) => node.set_selected(value.trim().eq_ignore_ascii_case("true")),
                 None if matches!(role, Role::TreeItem | Role::ListBoxOption | Role::Tab) => {
                     node.set_selected(false);
@@ -1873,7 +1891,7 @@ impl Accessibility {
                 None => {}
             }
         }
-        if let Some(value) = element.attr("aria-expanded") {
+        if let Some(value) = element.aria("aria-expanded") {
             match value.trim().to_ascii_lowercase().as_str() {
                 "true" => node.set_expanded(true),
                 "false" => node.set_expanded(false),
@@ -1906,7 +1924,7 @@ impl Accessibility {
         {
             node.set_required();
         }
-        if let Some(value) = element.attr("aria-invalid") {
+        if let Some(value) = element.aria("aria-invalid") {
             match value.trim().to_ascii_lowercase().as_str() {
                 "" | "false" => {}
                 "grammar" => node.set_invalid(Invalid::Grammar),
@@ -1917,7 +1935,7 @@ impl Accessibility {
         if is_true(element, "aria-busy") {
             node.set_busy();
         }
-        if let Some(value) = element.attr("aria-current") {
+        if let Some(value) = element.aria("aria-current") {
             let current = match value.trim().to_ascii_lowercase().as_str() {
                 "" | "false" => None,
                 "page" => Some(AriaCurrent::Page),
@@ -1933,22 +1951,22 @@ impl Accessibility {
         }
         let level = match role {
             Role::Heading => element
-                .attr("aria-level")
+                .aria("aria-level")
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .filter(|level| *level > 0)
                 .or_else(|| tag.strip_prefix('h').and_then(|digit| digit.parse().ok()))
                 .or(Some(2)),
             Role::TreeItem => element
-                .attr("aria-level")
+                .aria("aria-level")
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .filter(|level| *level > 0)
                 .or_else(|| Some(tree_depth(tree, id))),
             Role::ListItem => element
-                .attr("aria-level")
+                .aria("aria-level")
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .or(Some(ctx.list_depth.max(1) as usize)),
             _ => element
-                .attr("aria-level")
+                .aria("aria-level")
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .filter(|level| *level > 0),
         };
@@ -1963,14 +1981,14 @@ impl Accessibility {
             ("aria-setsize", Node::set_size_of_set),
         ] {
             if let Some(value) = element
-                .attr(attr)
+                .aria(attr)
                 .and_then(|value| value.trim().parse::<usize>().ok())
             {
                 set(&mut node, value);
             }
         }
         let popup = match element
-            .attr("aria-haspopup")
+            .aria("aria-haspopup")
             .map(|value| value.trim().to_ascii_lowercase())
         {
             Some(value) => match value.as_str() {
@@ -1989,7 +2007,7 @@ impl Accessibility {
             node.set_has_popup(popup);
         }
         let controls: Vec<AxId> = names
-            .refs(element, "aria-controls")
+            .refs(id, element, "aria-controls")
             .into_iter()
             .map(|id| AxId(id.into()))
             .collect();
@@ -2003,7 +2021,7 @@ impl Accessibility {
             _ => (None, false),
         };
         let live = match element
-            .attr("aria-live")
+            .aria("aria-live")
             .map(|value| value.trim().to_ascii_lowercase())
         {
             Some(value) if value == "polite" => Some(Live::Polite),
@@ -2015,7 +2033,7 @@ impl Accessibility {
         }
         self.set_relevant(id, if live.is_some() { relevant(element) } else { 0 });
         let atomic = element
-            .attr("aria-atomic")
+            .aria("aria-atomic")
             .map_or(implicit_atomic, |value| {
                 value.trim().eq_ignore_ascii_case("true")
             });
@@ -2030,7 +2048,7 @@ impl Accessibility {
         {
             node.set_multiselectable();
         }
-        if let Some(orientation) = match element.attr("aria-orientation").map(str::trim) {
+        if let Some(orientation) = match element.aria("aria-orientation").map(str::trim) {
             Some("vertical") => Some(Orientation::Vertical),
             Some("horizontal") => Some(Orientation::Horizontal),
             _ if role == Role::Slider || role == Role::ScrollBar || role == Role::Splitter => {
@@ -2087,7 +2105,7 @@ impl Accessibility {
             if element.state.has(State::CONTEXT_MENU) {
                 node.add_action(Action::ShowContextMenu);
             }
-            for target in names.refs(element, "aria-actions") {
+            for target in names.refs(id, element, "aria-actions") {
                 let Some(action) = tree.element(target) else {
                     continue;
                 };

@@ -8,6 +8,8 @@ const MORE = 0x01;
 
 export type Key = number | string | Date | ArrayBuffer | Array<Key>;
 
+const scratch = new DataView(new ArrayBuffer(8));
+
 export function fromCodeUnits(units: Array<number> | Uint8Array): string {
   let out = "";
   for (let start = 0; start < units.length; start += 4096)
@@ -19,7 +21,7 @@ class KeyWriter {
   readonly bytes: Array<number> = [];
 
   double(value: number): void {
-    const view = new DataView(new ArrayBuffer(8));
+    const view = scratch;
     view.setFloat64(0, Object.is(value, -0) ? 0 : value);
     const isNegative = (view.getUint8(0) & 0x80) !== 0;
     for (let index = 0; index < 8; index++) {

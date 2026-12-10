@@ -125,21 +125,29 @@ internal class DataStore private constructor(context: Context, scope: String) {
     }
   private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "sveltenative-data") }
 
-  fun read(range: ByteArray, done: (ByteArray?, Failure?) -> Unit) =
+  fun read(range: ByteArray, limit: Int?, isReverse: Boolean, done: (ByteArray?, Failure?) -> Unit) =
     executor.execute {
       try {
         val parts = split(range)
         val db = helper.readableDatabase
         val out = ByteArrayOutputStream()
-        val query =
-          "SELECT key, CASE WHEN length(value) <= $CHUNK THEN value END, length(value) FROM entries " +
-            "WHERE key >= ${hex(parts[0])} AND key < ${hex(parts[1])} ORDER BY key"
-        db.rawQuery(query, null).use { cursor ->
-          while (cursor.moveToNext()) {
-            val key = cursor.getBlob(0)
-            val value = if (cursor.isNull(1)) large(db, key, cursor.getLong(2)) else cursor.getBlob(1)
-            append(out, key)
-            append(out, value)
+        val order = if (isReverse) "DESC" else "ASC"
+        val bound = if (limit != null) " LIMIT ${limit.coerceAtLeast(0)}" else ""
+        for (start in 0 until parts.size - 1 step 2) {
+          if (start > 0) {
+            append(out, ByteArray(0))
+            append(out, ByteArray(0))
+          }
+          val query =
+            "SELECT key, CASE WHEN length(value) <= $CHUNK THEN value END, length(value) FROM entries " +
+              "WHERE key >= ${hex(parts[start])} AND key < ${hex(parts[start + 1])} ORDER BY key $order$bound"
+          db.rawQuery(query, null).use { cursor ->
+            while (cursor.moveToNext()) {
+              val key = cursor.getBlob(0)
+              val value = if (cursor.isNull(1)) large(db, key, cursor.getLong(2)) else cursor.getBlob(1)
+              append(out, key)
+              append(out, value)
+            }
           }
         }
         done(out.toByteArray(), null)

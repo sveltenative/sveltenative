@@ -223,6 +223,23 @@ function scriptOf(
   return { start: first.start, end: first.end, spec: spec.value };
 }
 
+const vitestHooks = {
+  configureVitest({
+    defineCacheKeyGenerator,
+  }: {
+    defineCacheKeyGenerator: (
+      generate: (context: { id: string; sourceCode: string }) => false | null,
+    ) => void;
+  }) {
+    defineCacheKeyGenerator(({ id, sourceCode }) =>
+      WORKER_QUERY.test(id) ||
+      (sourceCode.includes("Worker") && sourceCode.includes("import.meta"))
+        ? false
+        : null,
+    );
+  },
+};
+
 export function workerPlugins(context: WorkerFiles): Array<Plugin> {
   return [
     {
@@ -244,6 +261,7 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
     },
     {
       name: "sveltenative:worker-url",
+      ...vitestHooks,
       async transform(code, id) {
         if (!code.includes("Worker") || !code.includes("import.meta"))
           return null;

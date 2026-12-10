@@ -168,7 +168,7 @@ export function decode(text: string): unknown {
   return walk(JSON.parse(text));
 }
 
-const RELAY = `(() => {
+const RELAY = String.raw`(() => {
   const VIEWS = ${JSON.stringify(VIEWS)};
   const ERRORS = ${JSON.stringify(ERRORS)};
   const bytesOf = (items) => Uint8Array.from(items).buffer;
@@ -229,10 +229,17 @@ const RELAY = `(() => {
     return walk(JSON.parse(text));
   };
   const config = JSON.parse(document.currentScript.dataset.config);
+  const here = location.protocol + "//" + location.host;
+  const swap = (url, from, to) =>
+    here !== config.origin && typeof url === "string" && (url === from || url.startsWith(from + "/")) ? to + url.slice(from.length) : url;
+  const inward = (url) => swap(url, config.origin, here);
+  const outward = (url) => swap(url, here, config.origin);
   const native = window.webkit?.messageHandlers?.sveltenative ?? window.sveltenative;
   const send = (detail) => native.postMessage(JSON.stringify({ ...detail, key: config.key }));
   const frame = document.createElement("iframe");
-  for (const [name, value] of config.attributes) frame.setAttribute(name, value);
+  const assign = (name, value) =>
+    value == null ? frame.removeAttribute(name) : frame.setAttribute(name, name === "src" ? inward(value) : value);
+  for (const [name, value] of config.attributes) assign(name, value);
   frame.addEventListener("load", () => send({ type: "load" }));
   frame.addEventListener("focus", () => send({ type: "focus" }));
   window.addEventListener("message", (event) => {
@@ -243,12 +250,64 @@ const RELAY = `(() => {
     } catch {
       return;
     }
-    send({ type: "message", data, origin: event.origin });
+    send({ type: "message", data, origin: outward(event.origin) });
   });
+  const ROLES = { A: "link", BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox", IMG: "image", SUMMARY: "button" };
+  const INPUTS = { button: "button", submit: "button", reset: "button", image: "button", checkbox: "checkbox", radio: "radio", range: "slider", search: "searchbox" };
+  const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const roleOf = (element) => {
+    const role = element.getAttribute("role");
+    if (role != null) return role;
+    if (/^H[1-6]$/.test(element.tagName)) return "heading";
+    if (element.tagName !== "INPUT") return ROLES[element.tagName] ?? null;
+    return element.type === "hidden" ? null : (INPUTS[element.type] ?? "textbox");
+  };
+  const nameOf = (element) => {
+    const doc = element.ownerDocument;
+    const labelled = (element.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .map((id) => doc.getElementById(id)?.textContent)
+      .filter((text) => text != null);
+    const labels = [...(element.labels ?? [])].map((label) => label.textContent);
+    const button = element.tagName === "INPUT" && INPUTS[element.type] === "button" ? element.value : null;
+    const contents = element.tagName === "INPUT" || element.tagName === "SELECT" || element.tagName === "TEXTAREA" ? null : element.textContent;
+    const found = [
+      element.getAttribute("aria-label"),
+      labelled.join(" "),
+      element.getAttribute("alt"),
+      labels.join(" "),
+      button,
+      contents,
+      element.getAttribute("title"),
+      element.getAttribute("placeholder"),
+    ].find((text) => clean(text) !== "");
+    return clean(found);
+  };
+  const read = () => {
+    let doc = null;
+    try {
+      doc = frame.contentDocument;
+    } catch {}
+    const url = outward(doc?.URL ?? frame.getAttribute("src") ?? "about:blank");
+    if (doc == null) return JSON.stringify({ url, isReadable: false });
+    const elements = [];
+    for (const element of doc.querySelectorAll("a[href], button, input, select, textarea, img, summary, h1, h2, h3, h4, h5, h6, [role]")) {
+      const box = element.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0 || element.closest("[aria-hidden=true]") != null) continue;
+      const role = roleOf(element);
+      if (role == null || role === "none" || role === "presentation") continue;
+      const entry = { role, label: nameOf(element), frame: [box.x, box.y, box.width, box.height] };
+      if (role === "checkbox" || role === "radio") entry.checked = element.checked === true;
+      else if (role === "textbox" || role === "searchbox" || role === "combobox") entry.value = element.value ?? "";
+      elements.push(entry);
+    }
+    return JSON.stringify({ url, elements });
+  };
   window.__sveltenative = {
-    post: (data, origin) => frame.contentWindow?.postMessage(decode(data), origin),
-    set: (name, value) => (value == null ? frame.removeAttribute(name) : frame.setAttribute(name, value)),
-    navigate: (url) => frame.contentWindow?.location.replace(url),
+    post: (data, origin) => frame.contentWindow?.postMessage(decode(data), inward(origin)),
+    set: assign,
+    navigate: (url) => frame.contentWindow?.location.replace(inward(url)),
+    read,
   };
   document.body.append(frame);
   send({ type: "ready" });
@@ -261,7 +320,8 @@ function escapeAttribute(text: string): string {
 export function shell(
   attributes: Array<[string, string]>,
   key: string,
+  origin: string,
 ): string {
-  const config = escapeAttribute(JSON.stringify({ attributes, key }));
+  const config = escapeAttribute(JSON.stringify({ attributes, key, origin }));
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}iframe{display:block;box-sizing:border-box;border:0;width:100%;height:100%}</style></head><body><script data-config="${config}">${RELAY}</script></body></html>`;
 }

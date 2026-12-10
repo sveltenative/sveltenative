@@ -9,9 +9,11 @@ use super::role;
 
 const BUDGET: usize = 20_000;
 
+type Scoped = (Option<NodeId>, String);
+
 pub struct Index {
-    pub ids: HashMap<String, NodeId>,
-    pub labels: HashMap<String, Vec<NodeId>>,
+    ids: HashMap<Scoped, NodeId>,
+    labels: HashMap<Scoped, Vec<NodeId>>,
 }
 
 pub struct Names<'a> {
@@ -82,34 +84,50 @@ impl<'a> Names<'a> {
                 ids: HashMap::default(),
                 labels: HashMap::default(),
             };
-            let mut stack = vec![crate::tree::HTML];
-            while let Some(id) = stack.pop() {
-                if let Some(element) = self.tree.element(id) {
+            let mut stack = vec![(crate::tree::HTML, None)];
+            while let Some((id, scope)) = stack.pop() {
+                let element = self.tree.element(id);
+                if let Some(element) = element {
                     if let Some(key) = &element.id {
-                        index.ids.entry(key.clone()).or_insert(id);
+                        index.ids.entry((scope, key.clone())).or_insert(id);
                     }
                     if element.tag == "label"
                         && let Some(target) = element.attr("for")
                     {
-                        index.labels.entry(target.to_owned()).or_default().push(id);
+                        index
+                            .labels
+                            .entry((scope, target.to_owned()))
+                            .or_default()
+                            .push(id);
                     }
                 }
                 let start = stack.len();
-                stack.extend(self.tree.children(id));
+                stack.extend(self.tree.dom_children(id).map(|child| (child, scope)));
                 stack[start..].reverse();
+                if let Some(root) = element.and_then(|element| element.shadow) {
+                    stack.push((root, Some(root)));
+                }
             }
             index
         })
     }
 
-    pub fn by_id(&self, key: &str) -> Option<NodeId> {
-        self.index().ids.get(key).copied()
+    fn scoped(&self, from: NodeId, key: &str) -> Scoped {
+        (self.tree.scope_of(from), key.to_owned())
     }
 
-    pub fn refs(&self, element: &Element, attr: &str) -> Vec<NodeId> {
+    pub fn by_id(&self, from: NodeId, key: &str) -> Option<NodeId> {
+        self.index().ids.get(&self.scoped(from, key)).copied()
+    }
+
+    pub fn refs(&self, id: NodeId, element: &Element, attr: &str) -> Vec<NodeId> {
         element
-            .attr(attr)
-            .map(|value| idrefs(value).filter_map(|key| self.by_id(key)).collect())
+            .aria(attr)
+            .map(|value| {
+                idrefs(value)
+                    .filter_map(|key| self.by_id(id, key))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -117,7 +135,7 @@ impl<'a> Names<'a> {
         let Some(element) = self.tree.element(id) else {
             return false;
         };
-        if element.attr("aria-hidden") == Some("true") {
+        if element.aria("aria-hidden") == Some("true") {
             return true;
         }
         self.core
@@ -134,7 +152,7 @@ impl<'a> Names<'a> {
             let hidden = self
                 .tree
                 .element(node)
-                .is_some_and(|element| element.attr("aria-hidden") == Some("true"))
+                .is_some_and(|element| element.aria("aria-hidden") == Some("true"))
                 || self
                     .core
                     .style(node)
@@ -153,8 +171,8 @@ impl<'a> Names<'a> {
             .tree
             .element(id)
             .and_then(|element| element.id.as_deref())
-            && let Some(labels) = self.index().labels.get(key)
-            && self.by_id(key) == Some(id)
+            && let Some(labels) = self.index().labels.get(&self.scoped(id, key))
+            && self.by_id(id, key) == Some(id)
         {
             out.extend(labels);
         }
@@ -176,7 +194,7 @@ impl<'a> Names<'a> {
     pub fn control_of(&self, label: NodeId) -> Option<NodeId> {
         match self.tree.element(label)?.attr("for") {
             Some(key) => self
-                .by_id(key)
+                .by_id(label, key)
                 .filter(|&id| self.tree.element(id).is_some_and(is_labelable)),
             None => self.labeled_control(label),
         }
@@ -268,7 +286,7 @@ impl<'a> Names<'a> {
             return String::new();
         }
         if !mode.reference {
-            let targets = self.refs(element, "aria-labelledby");
+            let targets = self.refs(id, element, "aria-labelledby");
             if !targets.is_empty() {
                 let text = self.reference_text(&targets);
                 if !text.is_empty() {
@@ -284,7 +302,7 @@ impl<'a> Names<'a> {
             return value;
         }
         if let Some(label) = element
-            .attr("aria-label")
+            .aria("aria-label")
             .filter(|label| has_text(Some(label)))
         {
             *source = NameSource::Attribute;
@@ -329,7 +347,7 @@ impl<'a> Names<'a> {
             && matches!(element.tag.as_str(), "input" | "textarea")
             && let Some(placeholder) = element
                 .attr("placeholder")
-                .or_else(|| element.attr("aria-placeholder"))
+                .or_else(|| element.aria("aria-placeholder"))
                 .filter(|text| has_text(Some(text)))
         {
             *source = NameSource::Placeholder;
@@ -380,8 +398,10 @@ impl<'a> Names<'a> {
                         )
                     })
                     || self.core.style(child).is_some_and(|style| {
-                        !style.display.is_inline_level()
-                            && !matches!(style.display, Display::Contents | Display::None)
+                        !matches!(
+                            style.display,
+                            Display::Inline | Display::Contents | Display::None
+                        )
                     })
             });
             if block {
@@ -416,9 +436,9 @@ impl<'a> Names<'a> {
             ),
             Role::ComboBox | Role::ListBox => None,
             Role::Slider | Role::SpinButton | Role::ScrollBar | Role::ProgressIndicator => element
-                .attr("aria-valuetext")
+                .aria("aria-valuetext")
                 .map(str::to_owned)
-                .or_else(|| element.attr("aria-valuenow").map(str::to_owned))
+                .or_else(|| element.aria("aria-valuenow").map(str::to_owned))
                 .or_else(|| {
                     (element.tag == "input").then(|| {
                         super::range_of(element, role).map_or_else(String::new, |range| {

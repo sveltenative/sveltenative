@@ -31,6 +31,7 @@ function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
       throw new Error(String(value));
     }
     case "spin": {
+      scope.postMessage("spinning");
       for (;;) held.length = 0;
     }
     case "port": {
@@ -57,6 +58,7 @@ function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
       setTimeout(() => {
         scope.postMessage("timer after close");
       }, 0);
+      for (const end = performance.now() + 5; performance.now() < end;);
       break;
     }
     case "broadcast": {

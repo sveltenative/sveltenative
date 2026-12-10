@@ -53,7 +53,7 @@ impl PrecomputedHash for Name {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PseudoClass {
     Hover,
     Active,
@@ -78,7 +78,52 @@ pub enum PseudoClass {
     OutOfRange,
     Open,
     Dir(bool),
+    State(Name),
+    HostContext(Box<SelectorList<Impl>>),
     Never(&'static str),
+}
+
+const HOST_CONTEXT: &str = ":host-context(";
+
+pub fn rewrite_host_context(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(HOST_CONTEXT) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut rest = text;
+    while let Some(at) = rest.find(HOST_CONTEXT) {
+        out.push_str(&rest[..at]);
+        out.push_str(":host(:-sn-host-context(");
+        rest = &rest[at + HOST_CONTEXT.len()..];
+        let mut depth = 1;
+        let mut quote: Option<char> = None;
+        let mut end = rest.len();
+        let mut chars = rest.char_indices();
+        while let Some((index, character)) = chars.next() {
+            match (quote, character) {
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(open), _) if character == open => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(character),
+                (None, '(') => depth += 1,
+                (None, ')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = index + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&rest[..end]);
+        out.push(')');
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }
 
 const NEVER_PSEUDO_CLASSES: &[&str] = &[
@@ -146,6 +191,12 @@ impl ToCss for PseudoClass {
                     ":dir(ltr)"
                 }
             }
+            Self::State(name) => return write!(dest, ":state({})", name.0),
+            Self::HostContext(list) => {
+                dest.write_str(":-sn-host-context(")?;
+                list.to_css(dest)?;
+                return dest.write_str(")");
+            }
             Self::Never(name) => return write!(dest, ":{name}"),
         })
     }
@@ -208,7 +259,7 @@ impl PseudoElement {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Impl;
 
 impl SelectorImpl for Impl {
@@ -238,6 +289,10 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
     type Error = SelectorParseErrorKind;
 
     fn parse_is_and_where(&self) -> bool {
+        true
+    }
+
+    fn parse_parent_selector(&self) -> bool {
         true
     }
 
@@ -316,6 +371,14 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         parser: &mut Parser<'i>,
         _after_part: bool,
     ) -> Result<PseudoClass, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("state") {
+            let state = parser.expect_ident()?;
+            return Ok(PseudoClass::State(Name(state.to_string())));
+        }
+        if name.eq_ignore_ascii_case("-sn-host-context") {
+            let list = SelectorList::parse(self, parser, ParseRelative::No)?;
+            return Ok(PseudoClass::HostContext(Box::new(list)));
+        }
         if name.eq_ignore_ascii_case("dir") {
             let direction = parser.expect_ident()?.to_ascii_lowercase();
             match direction.as_str() {
@@ -380,12 +443,57 @@ impl<'a> El<'a> {
     fn sibling(&self, forward: bool) -> Option<Self> {
         let mut current = self.tree.node(self.id);
         loop {
-            let next = if forward { current.next } else { current.prev }?;
-            if !crate::tree::is_pseudo(next) && self.tree.element(next).is_some() {
+            let next = if forward {
+                current.dom.next
+            } else {
+                current.dom.prev
+            }?;
+            if self.tree.element(next).is_some() {
                 return Some(Self::new(self.tree, next));
             }
             current = self.tree.node(next);
         }
+    }
+
+    fn in_host_context(&self, list: &SelectorList<Impl>) -> bool {
+        let mut caches = SelectorCaches::default();
+        let mut context = MatchingContext::new(
+            MatchingMode::Normal,
+            None,
+            &mut caches,
+            QuirksMode::NoQuirks,
+            NeedsSelectorFlags::No,
+            MatchingForInvalidation::No,
+        );
+        let mut current = Some(self.id);
+        while let Some(id) = current {
+            if self.tree.element(id).is_some() {
+                let host = self
+                    .tree
+                    .containing_root(id)
+                    .and_then(|root| self.tree.host_of(root))
+                    .map(|host| Self::new(self.tree, host));
+                let found = context.with_shadow_host(host, |context| {
+                    matches_selector_list(list, Self::new(self.tree, id), context)
+                });
+                if found {
+                    return true;
+                }
+            }
+            current = self.tree.composed_parent(id);
+        }
+        false
+    }
+
+    fn exported(&self, outer: &str) -> Option<Name> {
+        let mapping = self.data().attr("exportparts")?;
+        mapping.split(',').find_map(|entry| {
+            let (inner, name) = match entry.split_once(':') {
+                Some((inner, name)) => (inner.trim(), name.trim()),
+                None => (entry.trim(), entry.trim()),
+            };
+            (name == outer && !inner.is_empty()).then(|| Name(inner.to_owned()))
+        })
     }
 
     fn is_required_control(&self) -> bool {
@@ -442,7 +550,7 @@ impl<'a> El<'a> {
             if let Some(rtl) = crate::auto_direction(self.tree, id) {
                 return rtl;
             }
-            current = self.tree.node(id).parent;
+            current = self.tree.composed_parent(id);
         }
         false
     }
@@ -465,18 +573,32 @@ impl selectors::Element for El<'_> {
     }
 
     fn parent_element(&self) -> Option<Self> {
-        let parent = self.tree.node(self.id).parent?;
+        let parent = self.tree.node(self.id).dom.parent?;
         self.tree
             .element(parent)
             .map(|_| Self::new(self.tree, parent))
     }
 
     fn parent_node_is_shadow_root(&self) -> bool {
-        false
+        self.tree
+            .node(self.id)
+            .dom
+            .parent
+            .is_some_and(|parent| self.tree.is_shadow_root(parent))
     }
 
     fn containing_shadow_host(&self) -> Option<Self> {
-        None
+        let root = self.tree.containing_root(self.id)?;
+        self.tree
+            .host_of(root)
+            .map(|host| Self::new(self.tree, host))
+    }
+
+    fn assigned_slot(&self) -> Option<Self> {
+        self.tree
+            .node(self.id)
+            .slot
+            .map(|slot| Self::new(self.tree, slot))
     }
 
     fn is_pseudo_element(&self) -> bool {
@@ -493,7 +615,7 @@ impl selectors::Element for El<'_> {
 
     fn first_element_child(&self) -> Option<Self> {
         self.tree
-            .element_children(self.id)
+            .dom_element_children(self.id)
             .next()
             .map(|child| Self::new(self.tree, child))
     }
@@ -555,7 +677,7 @@ impl selectors::Element for El<'_> {
             PseudoClass::AnyLink => {
                 matches!(&*data.tag, "a" | "area") && data.attr("href").is_some()
             }
-            PseudoClass::Defined => true,
+            PseudoClass::Defined => !data.state.has(State::UNDEFINED),
             PseudoClass::ReadWrite => self.is_read_write(),
             PseudoClass::ReadOnly => !self.is_read_write(),
             PseudoClass::Required => self.is_required_control() && data.attr("required").is_some(),
@@ -578,6 +700,8 @@ impl selectors::Element for El<'_> {
                 matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
             }
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
+            PseudoClass::State(name) => data.states.contains(&name.0),
+            PseudoClass::HostContext(list) => self.in_host_context(list),
             PseudoClass::Never(_) => false,
         }
     }
@@ -610,7 +734,8 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_html_slot_element(&self) -> bool {
-        false
+        let data = self.data();
+        data.tag == "slot" && !data.svg
     }
 
     fn has_id(&self, id: &Name, case_sensitivity: CaseSensitivity) -> bool {
@@ -627,22 +752,23 @@ impl selectors::Element for El<'_> {
             .any(|class| case_sensitivity.eq(class.as_bytes(), name.0.as_bytes()))
     }
 
-    fn has_custom_state(&self, _name: &Name) -> bool {
-        false
+    fn has_custom_state(&self, name: &Name) -> bool {
+        self.data().states.contains(&name.0)
     }
 
-    fn imported_part(&self, _name: &Name) -> Option<Name> {
-        None
+    fn imported_part(&self, name: &Name) -> Option<Name> {
+        self.exported(&name.0)
     }
 
-    fn is_part(&self, _name: &Name) -> bool {
-        false
+    fn is_part(&self, name: &Name) -> bool {
+        self.data()
+            .attr("part")
+            .is_some_and(|parts| parts.split_ascii_whitespace().any(|part| part == name.0))
     }
 
     fn is_empty(&self) -> bool {
         self.tree
-            .children(self.id)
-            .filter(|&child| !crate::tree::is_pseudo(child))
+            .dom_children(self.id)
             .all(|child| match &self.tree.node(child).kind {
                 crate::tree::Kind::Text(text) => text.is_empty(),
                 crate::tree::Kind::Element(_) => false,
@@ -660,9 +786,10 @@ impl selectors::Element for El<'_> {
 }
 
 fn parse_list(selector: &str) -> Option<SelectorList<Impl>> {
+    let selector = rewrite_host_context(selector);
     SelectorList::parse(
         &SelectorParser::default(),
-        &mut Parser::new(selector),
+        &mut Parser::new(&selector),
         ParseRelative::No,
     )
     .ok()
@@ -679,31 +806,42 @@ fn matching_context(caches: &mut SelectorCaches) -> MatchingContext<'_, Impl> {
     )
 }
 
+fn scope_host(tree: &Tree, scope: NodeId) -> Option<El<'_>> {
+    let root = if tree.is_shadow_root(scope) {
+        Some(scope)
+    } else {
+        tree.containing_root(scope)
+    };
+    root.and_then(|root| tree.host_of(root))
+        .map(|host| El::new(tree, host))
+}
+
 pub fn matches(tree: &Tree, id: NodeId, selector: &str) -> Option<bool> {
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
     let mut context = matching_context(&mut caches);
-    Some(matches_selector_list(
-        &list,
-        El::new(tree, id),
-        &mut context,
-    ))
+    Some(context.with_shadow_host(scope_host(tree, id), |context| {
+        matches_selector_list(&list, El::new(tree, id), context)
+    }))
 }
 
 pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
     let list = parse_list(selector)?;
     let mut caches = SelectorCaches::default();
     let mut context = matching_context(&mut caches);
+    let host = scope_host(tree, scope);
     let mut found = Vec::new();
-    let mut stack: Vec<NodeId> = tree.element_children(scope).collect();
+    let mut stack: Vec<NodeId> = tree.dom_element_children(scope).collect();
     stack.reverse();
-    while let Some(id) = stack.pop() {
-        if matches_selector_list(&list, El::new(tree, id), &mut context) {
-            found.push(id);
+    context.with_shadow_host(host, |context| {
+        while let Some(id) = stack.pop() {
+            if matches_selector_list(&list, El::new(tree, id), context) {
+                found.push(id);
+            }
+            let start = stack.len();
+            stack.extend(tree.dom_element_children(id));
+            stack[start..].reverse();
         }
-        let start = stack.len();
-        stack.extend(tree.element_children(id));
-        stack[start..].reverse();
-    }
+    });
     Some(found)
 }

@@ -11,7 +11,7 @@ import type {
 import { flush, nativeHost, setNaturalSize } from "./renderer.ts";
 
 export const VIEW_ATTRIBUTE = "data-sveltenative-view";
-const SETTLE = "#settle";
+export const SETTLE = "#settle";
 const SIZE = "#size";
 
 const listeners = new Map<number, NativeListener>();
@@ -111,7 +111,7 @@ type Binding = { host: Host; handle: number };
 
 type Reply = { value?: unknown; error?: string; pending?: boolean };
 
-class Calls {
+export class Calls {
   private readonly pending = new Map<number, Pending>();
   private next = 0;
 

@@ -221,7 +221,7 @@ describe("workers", () => {
     worker.postMessage({ op: "echo", value: "started" });
     expect(await reply(worker)).toBe("started");
     worker.postMessage({ op: "spin" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await reply(worker)).toBe("spinning");
     expect(
       session.app == null ? null : internals(session.app).workers.count,
     ).toBe(1);
@@ -239,7 +239,11 @@ describe("workers", () => {
       seen.push(event.data);
     });
     worker.postMessage({ op: "close" });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (session.app != null) await internals(session.app).workers.idle();
+    const channel = new MessageChannel();
+    channel.port2.start();
+    channel.port1.postMessage("flushed");
+    expect(await reply(channel.port2)).toBe("flushed");
     expect(seen).toEqual(["closing", "after close"]);
     expect(
       session.app == null ? null : internals(session.app).workers.count,

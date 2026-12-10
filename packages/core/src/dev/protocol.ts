@@ -19,7 +19,7 @@ export const OPERATIONS = {
   reader: {
     args: "",
     summary:
-      "Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects.",
+      "Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.",
   },
   layout: {
     args: "[selector]",
@@ -35,7 +35,7 @@ export const OPERATIONS = {
   tap: {
     args: "<selector> | <x> <y>",
     summary:
-      "Taps the center of the matched element, or a point, through the host's own touch handling.",
+      "Taps the center of the matched element, or a point, through the host's own touch handling. A tap that lands on an iframe goes into the frame's web view as a real touch, so the page inside the frame receives it (on iOS, only in debug builds).",
   },
   drag: {
     args: "<x1> <y1> <x2> <y2> [ms]",
@@ -45,7 +45,7 @@ export const OPERATIONS = {
   type: {
     args: "<selector> <text...>",
     summary:
-      "Types text into the matched input or textarea, where `\\n` starts a new line.",
+      "Types text into the matched input or textarea, where `\\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.",
   },
   scroll: {
     args: "[selector] [dx] [dy]",

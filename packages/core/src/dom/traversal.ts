@@ -85,6 +85,8 @@ function preceding(
 
 class Traversal {
   private isActive = false;
+  protected method = "";
+  protected readonly owner: "NodeIterator" | "TreeWalker" = "TreeWalker";
   readonly root: TraversalNode;
   readonly whatToShow: number;
   readonly filter: Filter;
@@ -98,7 +100,7 @@ class Traversal {
   protected test(node: TraversalNode): number {
     if (this.isActive)
       throw new DOMException(
-        "The filter is already running.",
+        `Failed to execute '${this.method}' on '${this.owner}': Filter function can't be recursive`,
         "InvalidStateError",
       );
     if ((this.whatToShow & (1 << (node.nodeType - 1))) === 0) return SKIP;
@@ -116,6 +118,7 @@ class Traversal {
 }
 
 export class NodeIterator extends Traversal {
+  protected override readonly owner = "NodeIterator";
   referenceNode: TraversalNode;
   pointerBeforeReferenceNode = true;
 
@@ -140,10 +143,12 @@ export class NodeIterator extends Traversal {
   }
 
   nextNode(): TraversalNode | null {
+    this.method = "nextNode";
     return this.traverse(true);
   }
 
   previousNode(): TraversalNode | null {
+    this.method = "previousNode";
     return this.traverse(false);
   }
 
@@ -245,6 +250,7 @@ export class TreeWalker extends Traversal {
   }
 
   parentNode(): TraversalNode | null {
+    this.method = "parentNode";
     let node: TraversalNode | null = this.current;
     while (node != null && node !== this.root) {
       node = node.parentNode;
@@ -254,22 +260,27 @@ export class TreeWalker extends Traversal {
   }
 
   firstChild(): TraversalNode | null {
+    this.method = "firstChild";
     return this.children(true);
   }
 
   lastChild(): TraversalNode | null {
+    this.method = "lastChild";
     return this.children(false);
   }
 
   nextSibling(): TraversalNode | null {
+    this.method = "nextSibling";
     return this.siblings(true);
   }
 
   previousSibling(): TraversalNode | null {
+    this.method = "previousSibling";
     return this.siblings(false);
   }
 
   previousNode(): TraversalNode | null {
+    this.method = "previousNode";
     let node = this.current;
     while (node !== this.root) {
       let sibling = previousOf(node);
@@ -296,6 +307,7 @@ export class TreeWalker extends Traversal {
   }
 
   nextNode(): TraversalNode | null {
+    this.method = "nextNode";
     let node = this.current;
     let result = ACCEPT;
     for (;;) {

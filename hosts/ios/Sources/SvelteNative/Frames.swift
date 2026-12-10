@@ -1,8 +1,10 @@
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 private let handlerName = "sveltenative"
-private let framedSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript"]
+private let mirrorScheme = "sveltenative"
+private let framedSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", mirrorScheme]
 
 final class Frames: Module {
   func definition() -> ModuleDefinition {
@@ -12,6 +14,7 @@ final class Frames: Module {
       Events("message", "open", "navigate")
       Prop("page") { (view: FrameView, page: Array<String>) in view.load(page) }
       Function("run") { (view: FrameView, script: String) in view.run(script) }
+      AsyncFunction("evaluate") { (view: FrameView, script: String) async -> String in await view.evaluate(script) }
       OnDestroy { (view: FrameView) in view.close() }
     }
   }
@@ -26,8 +29,71 @@ private final class Relay: NSObject, WKScriptMessageHandler {
   }
 }
 
+private func moved(_ url: URL, to scheme: String) -> URL? {
+  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+  parts?.scheme = scheme
+  return parts?.url
+}
+
+private final class AppFiles: NSObject, WKURLSchemeHandler {
+  weak var root: SvelteNativeView?
+  private var loads: Dictionary<ObjectIdentifier, Task<Void, Never>> = [:]
+
+  func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+    guard let url = task.request.url, let scheme = root?.baseURL?.scheme, let target = moved(url, to: scheme) else {
+      task.didFailWithError(URLError(.badURL))
+      return
+    }
+    let method = task.request.httpMethod ?? "GET"
+    if method == "GET" || method == "HEAD", let file = root?.bundled(target),
+      let data = try? Data(contentsOf: file, options: .alwaysMapped)
+    {
+      let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+      respond(task, url: url, status: 200, headers: ["Content-Type": type, "Content-Length": String(data.count)])
+      if method == "GET" { task.didReceive(data) }
+      task.didFinish()
+      return
+    }
+    var request = task.request
+    request.url = target
+    let key = ObjectIdentifier(task)
+    loads[key] = Task { @MainActor [weak self] in
+      do {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let self, loads.removeValue(forKey: key) != nil else { return }
+        let http = response as? HTTPURLResponse
+        var headers: Dictionary<String, String> = [:]
+        for (name, value) in http?.allHeaderFields ?? [:] {
+          guard let name = name as? String, let value = value as? String else { continue }
+          let lower = name.lowercased()
+          if lower != "content-encoding" && lower != "content-length" { headers[name] = value }
+        }
+        respond(task, url: url, status: http?.statusCode ?? 200, headers: headers)
+        task.didReceive(data)
+        task.didFinish()
+      } catch {
+        guard let self, loads.removeValue(forKey: key) != nil else { return }
+        task.didFailWithError(error)
+      }
+    }
+  }
+
+  func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+    loads.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+  }
+
+  private func respond(
+    _ task: any WKURLSchemeTask, url: URL, status: Int, headers: Dictionary<String, String>
+  ) {
+    guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
+    else { return }
+    task.didReceive(response)
+  }
+}
+
 final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
   let context: ViewContext
+  private let files: AppFiles
   private var page: (url: URL, html: String)?
   private var isLoadingPage = false
 
@@ -39,6 +105,9 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     configuration.mediaTypesRequiringUserActionForPlayback = .audio
     let relay = Relay()
     configuration.userContentController.add(relay, name: handlerName)
+    files = AppFiles()
+    files.root = context.natives?.owner
+    configuration.setURLSchemeHandler(files, forURLScheme: mirrorScheme)
     super.init(frame: .zero, configuration: configuration)
     relay.frame = self
     isOpaque = false
@@ -47,6 +116,7 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     scrollView.isScrollEnabled = false
     scrollView.bounces = false
     scrollView.contentInsetAdjustmentBehavior = .never
+    accessibilityContainerType = .semanticGroup
     navigationDelegate = self
     uiDelegate = self
     #if DEBUG
@@ -60,9 +130,22 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
   }
 
   func load(_ next: Array<String>) {
-    guard next.count == 2, let url = URL(string: next[0]) else { return }
-    page = (url, next[1])
+    guard next.count >= 2, let url = URL(string: next[0]) else { return }
+    let isLocal = next.count > 2 && next[2] == "local"
+    page = ((isLocal ? mirrored(url) : nil) ?? url, next[1])
     reloadPage()
+  }
+
+  private func mirrored(_ url: URL) -> URL? {
+    guard let root = files.root, root.files != nil, let base = root.baseURL, url.scheme == base.scheme,
+      url.host == base.host, url.port == base.port
+    else { return nil }
+    return moved(url, to: mirrorScheme)
+  }
+
+  private func outward(_ url: URL) -> URL {
+    guard url.scheme == mirrorScheme, let scheme = files.root?.baseURL?.scheme else { return url }
+    return moved(url, to: scheme) ?? url
   }
 
   private func reloadPage() {
@@ -73,6 +156,23 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
 
   func run(_ script: String) {
     evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  func evaluate(_ script: String) async -> String {
+    await withCheckedContinuation { continuation in
+      evaluateJavaScript(script) { result, _ in continuation.resume(returning: result as? String ?? "") }
+    }
+  }
+
+  func insert(_ text: String) {
+    func responder(in view: UIView) -> (any UIKeyInput)? {
+      if view.isFirstResponder, let input = view as? any UIKeyInput { return input }
+      for child in view.subviews {
+        if let found = responder(in: child) { return found }
+      }
+      return nil
+    }
+    responder(in: self)?.insertText(text)
   }
 
   func close() {
@@ -86,7 +186,7 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
   ) {
-    let url = action.request.url
+    let url = action.request.url.map(outward)
     if action.targetFrame?.isMainFrame == true {
       if isLoadingPage {
         isLoadingPage = false
@@ -109,7 +209,7 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let url = action.request.url?.absoluteString, !url.isEmpty { context.emit("open", ["url": url]) }
+    if let url = action.request.url.map(outward)?.absoluteString, !url.isEmpty { context.emit("open", ["url": url]) }
     return nil
   }
 
