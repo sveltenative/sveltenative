@@ -639,7 +639,7 @@ async function chromiumPaint(name: string): Promise<Painted> {
     includePaintOrder: true,
   })) as Snapshot;
   const [captured] = snapshot.documents;
-  const layers: Array<number> = [];
+  const layers: Array<number | undefined> = [];
   const indices = captured?.layout.nodeIndex ?? [];
   for (const [at, node] of indices.entries()) {
     const attributes = captured?.nodes.attributes[node] ?? [];
@@ -649,7 +649,11 @@ async function chromiumPaint(name: string): Promise<Painted> {
       layers[element] ??= captured?.layout.paintOrders[at] ?? -1;
     }
   }
-  return { layers: ranks(layers), hits, sorted };
+  return {
+    layers: ranks(Array.from(layers, (layer = -1) => layer)),
+    hits,
+    sorted,
+  };
 }
 
 async function headlessPaint(name: string): Promise<Painted> {

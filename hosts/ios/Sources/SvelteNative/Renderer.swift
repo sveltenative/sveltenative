@@ -13,6 +13,8 @@ final class Entry {
   var stamp = 0
   var effects = Effects.none
   var pieces: (key: UInt64, context: UInt32, list: Array<Piece>) = (0, 0, [])
+  var clip: (key: UInt64, path: CGPath?) = (0, nil)
+  var mask: (key: UInt64, value: (image: CGImage, rect: CGRect)?) = (0, nil)
 
   init(_ node: Node) {
     self.node = node
@@ -312,6 +314,12 @@ final class Renderer {
       entry.pieces = (node.pieces, context, list)
       if node.pieces == 0 { pieced.remove(node.id) } else { pieced.insert(node.id) }
     }
+    if node.clip != entry.clip.key {
+      entry.clip = (node.clip, node.clip == 0 ? nil : owner.clip(node.id))
+    }
+    if node.mask != entry.mask.key {
+      entry.mask = (node.mask, node.mask == 0 ? nil : owner.mask(node.id))
+    }
     guard node.effectsKey != entry.effects.key else { return }
     entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
   }
@@ -340,7 +348,7 @@ final class Renderer {
       images.remove(node.id)
       return
     }
-    let url = URL(string: node.image, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
+    let url = imageURL(node.image)
     images.source(node.id, url: url, eager: owner.attribute(node.id, "loading")?.lowercased() != "lazy")
   }
 
@@ -477,11 +485,13 @@ final class Renderer {
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
     var effects = entry.effects
-    for (index, background) in effects.backgrounds.enumerated() where background.kind == 1 {
-      effects.backgrounds[index].place(backgroundImage(background.url, for: node.id))
+    for index in effects.backgrounds.indices where effects.backgrounds[index].kind == 1 {
+      placeBackground(&effects.backgrounds[index], for: node.id)
     }
     view.pieces = entry.pieces.list
     view.pieceContext = entry.pieces.context
+    view.clipPath = entry.clip.path
+    view.maskImage = entry.mask.value
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
@@ -495,12 +505,41 @@ final class Renderer {
     NodeView.invalidate(from: view)
   }
 
+  private func imageURL(_ source: String) -> URL? {
+    let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "#%"))
+    let isData = source.prefix(5).lowercased() == "data:"
+    let text = isData ? source.addingPercentEncoding(withAllowedCharacters: allowed) ?? source : source
+    return URL(string: text, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
+  }
+
   private func backgroundImage(_ source: String, for id: UInt32) -> CGImage? {
-    guard let url = URL(string: source, relativeTo: owner.baseURL).map({ owner.bundled($0.absoluteURL) ?? $0.absoluteURL })
-    else { return nil }
-    if let image = images.background(url) { return image }
-    waiting[url, default: []].insert(id)
-    return nil
+    guard let url = imageURL(source) else { return nil }
+    switch images.background(url) {
+    case .bitmap(let image):
+      return image
+    case .vector(let vector):
+      let (image, isReady) = images.raster(vector, url: url, size: vector.natural, scale: scale)
+      if !isReady { waiting[url, default: []].insert(id) }
+      return image
+    case nil:
+      waiting[url, default: []].insert(id)
+      return nil
+    }
+  }
+
+  private func placeBackground(_ background: inout Background, for id: UInt32) {
+    guard let url = imageURL(background.url) else { return }
+    switch images.background(url) {
+    case .bitmap(let image):
+      background.place(image)
+    case .vector(let vector):
+      background.place(vector)
+      let (image, isReady) = images.raster(vector, url: url, size: background.tile.size, scale: scale)
+      background.image = image
+      if !isReady { waiting[url, default: []].insert(id) }
+    case nil:
+      waiting[url, default: []].insert(id)
+    }
   }
 
   private func snap(_ value: CGFloat) -> CGFloat {

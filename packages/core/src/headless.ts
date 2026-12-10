@@ -122,6 +122,16 @@ const SETTLE_ROUNDS = 50;
 
 type ImageSize = [width: number, height: number] | null;
 
+type LoadedImage =
+  | [
+      width: number,
+      height: number,
+      intrinsicWidth?: number,
+      intrinsicHeight?: number,
+      ratio?: number,
+    ]
+  | null;
+
 export type HeadlessOptions = {
   viewport?: HeadlessViewport;
   localStorage?: Map<string, string>;
@@ -152,11 +162,31 @@ function textOf(element: SNElement): string {
 const shared = new native.Core();
 connectCanvas(canvasRun);
 
-function dataImage(src: string): ImageSize {
-  const match = /^data:[^,]*;base64,(.*)$/s.exec(src);
-  return match == null
-    ? null
-    : imageSize(Buffer.from(match[1] ?? "", "base64"));
+function dataBytes(src: string): Uint8Array | null {
+  const match = /^data:([^,]*),(.*)$/s.exec(src);
+  if (match == null) return null;
+  const [, meta = "", body = ""] = match;
+  if (/;base64$/i.test(meta)) return Buffer.from(body, "base64");
+  try {
+    return Buffer.from(decodeURIComponent(body));
+  } catch {
+    return null;
+  }
+}
+
+function dataImage(src: string): LoadedImage {
+  const bytes = dataBytes(src);
+  if (bytes == null) return null;
+  const svg = native.svgSize(bytes);
+  if (svg == null) return imageSize(bytes);
+  const [
+    width = 0,
+    height = 0,
+    intrinsicWidth = -1,
+    intrinsicHeight = -1,
+    ratio = 0,
+  ] = svg;
+  return [width, height, intrinsicWidth, intrinsicHeight, ratio];
 }
 
 function memoryStorage(map: Map<string, string>): HostStorage {
@@ -174,7 +204,7 @@ function memoryStorage(map: Map<string, string>): HostStorage {
 
 class Headless {
   private readonly instance: Record<string, unknown>;
-  private readonly images: (src: string) => ImageSize;
+  private readonly images: (src: string) => LoadedImage;
   private readonly loaded = new WeakMap<SNElement, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
@@ -348,7 +378,21 @@ class Headless {
       this.loaded.set(element, src);
       const size = this.images(src);
       if (size == null) hostFailed(element.nodeId);
-      else hostLoaded(element.nodeId, size[0], size[1]);
+      else {
+        const [
+          width,
+          height,
+          intrinsicWidth = -1,
+          intrinsicHeight = -1,
+          ratio,
+        ] = size;
+        hostLoaded(
+          element.nodeId,
+          width,
+          height,
+          ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+        );
+      }
       hasLoaded = true;
     }
     return hasLoaded;
@@ -593,6 +637,31 @@ class Headless {
     activate(element, "click", point);
     this.settle();
     return dom(element);
+  }
+
+  dragAt(path: Array<{ x: number; y: number }>): void {
+    this.settle();
+    const [first, ...rest] = path;
+    if (first == null) return;
+    const resizing = this.core.resizeBegin(first.x, first.y);
+    const hit = elementAt(this.core.hitTest(first.x, first.y));
+    if (resizing == null) {
+      if (hit == null) return;
+      activate(hit, "pointerdown", first);
+      for (const point of rest) activate(hit, "pointermove", point);
+      activate(hit, "pointerup", rest.at(-1) ?? first);
+    } else {
+      for (const { x, y } of rest) {
+        const size = this.core.resizeMove(x, y);
+        if (size.every((side) => Number.isNaN(side))) continue;
+        const value = size.map((side) => (Number.isNaN(side) ? "" : side));
+        didPerformAction(resizing, "resize", value.join(" "));
+        this.settle();
+      }
+      const isTap = rest.every(({ x, y }) => x === first.x && y === first.y);
+      if (isTap && hit != null) activate(hit, "click", first);
+    }
+    this.settle();
   }
 
   longPressAt(x: number, y: number): boolean {

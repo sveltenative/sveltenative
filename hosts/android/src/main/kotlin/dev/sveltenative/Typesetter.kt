@@ -117,7 +117,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
         val extra = wordSpacing * (start until end).count { isSpace(text[it]) }
         val advance = segment.paint.getRunAdvance(text, start, end, start, end, rtl, end)
         if (rtl) cursor -= advance + extra
-        canvas.drawTextRun(text, start, end, 0, text.length, if (rtl) cursor + extra else cursor, baseline, rtl, segment.paint)
+        val half = segment.paint.letterSpacing * segment.paint.textSize / 2f
+        val x = if (rtl) cursor + extra + half else cursor - half
+        canvas.drawTextRun(text, start, end, 0, text.length, x, baseline, rtl, segment.paint)
         if (!rtl) cursor += advance + extra
         start = end
       }

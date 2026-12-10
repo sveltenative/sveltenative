@@ -1613,10 +1613,10 @@ fn space_and_round_place_background_tiles() {
             let layer = unsafe { *paint.layers };
             assert_eq!(layer.kind, 1);
             let mut out = [0.0_f32; 6];
-            unsafe { sn_layer_tile(paint.layers, 40.0, 20.0, out.as_mut_ptr()) };
+            unsafe { sn_layer_tile(paint.layers, 40.0, 20.0, 2.0, out.as_mut_ptr()) };
             assert!(close(out[2], 100.0 / 3.0) && close(out[3], 20.0 * 100.0 / 120.0));
             assert_eq!(out[5], 0.0);
-            unsafe { sn_layer_tile(paint.layers, 400.0, 100.0, out.as_mut_ptr()) };
+            unsafe { sn_layer_tile(paint.layers, 400.0, 100.0, 4.0, out.as_mut_ptr()) };
             assert_eq!(&out[2..4], &[100.0, 25.0]);
         },
     );
@@ -1624,8 +1624,34 @@ fn space_and_round_place_background_tiles() {
         "width: 100px; height: 50px; background: url(a.png) right bottom / contain space",
         |_, _, paint| {
             let mut out = [0.0_f32; 6];
-            unsafe { sn_layer_tile(paint.layers, 10.0, 10.0, out.as_mut_ptr()) };
+            unsafe { sn_layer_tile(paint.layers, 10.0, 10.0, 1.0, out.as_mut_ptr()) };
             assert_eq!(out, [0.0, 0.0, 50.0, 50.0, 50.0, 0.0]);
+        },
+    );
+    with_card(
+        "width: 100px; height: 100px; background: url(a.svg) no-repeat",
+        |_, _, paint| {
+            let mut out = [0.0_f32; 6];
+            for (intrinsic, tile) in [
+                ([-1.0, -1.0, 2.0], [0.0, 0.0, 100.0, 50.0]),
+                ([-1.0, -1.0, 0.0], [0.0, 0.0, 100.0, 100.0]),
+                ([40.0, -1.0, 0.0], [0.0, 0.0, 40.0, 100.0]),
+                ([40.0, 20.0, 2.0], [0.0, 0.0, 40.0, 20.0]),
+            ] {
+                let [width, height, ratio] = intrinsic;
+                unsafe { sn_layer_tile(paint.layers, width, height, ratio, out.as_mut_ptr()) };
+                assert_eq!(out[..4], tile);
+            }
+        },
+    );
+    with_card(
+        "width: 100px; height: 100px; background: url(a.svg) 0 0 / 50px auto no-repeat",
+        |_, _, paint| {
+            let mut out = [0.0_f32; 6];
+            unsafe { sn_layer_tile(paint.layers, -1.0, -1.0, 2.0, out.as_mut_ptr()) };
+            assert_eq!(out[..4], [0.0, 0.0, 50.0, 25.0]);
+            unsafe { sn_layer_tile(paint.layers, 40.0, -1.0, 0.0, out.as_mut_ptr()) };
+            assert_eq!(out[..4], [0.0, 0.0, 50.0, 100.0]);
         },
     );
 }

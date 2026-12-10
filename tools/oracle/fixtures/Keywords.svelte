@@ -22,6 +22,11 @@
 </div>
 <div class="touch-manipulation"></div>
 <div class="touch-full"></div>
+<div class="resize-auto"></div>
+<div class="resize-x"></div>
+<div class="resize-block" dir="rtl"></div>
+<div class="resize-inline"></div>
+<textarea class="resize-y"></textarea>
 <div class="snap-both">
   <div class="snap-center"></div>
 </div>
@@ -51,6 +56,29 @@
     scroll-snap-align: none end;
     scroll-margin-inline: 4px 2px;
     scroll-margin-block-end: 5px;
+  }
+
+  .resize-auto {
+    resize: auto;
+  }
+
+  .resize-x {
+    overflow: auto;
+    resize: horizontal;
+  }
+
+  .resize-block {
+    overflow: hidden;
+    resize: block;
+  }
+
+  .resize-inline {
+    resize: inline;
+  }
+
+  .resize-y {
+    width: 100px;
+    resize: vertical;
   }
 
   .touch-none {

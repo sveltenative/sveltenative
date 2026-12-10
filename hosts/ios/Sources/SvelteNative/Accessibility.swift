@@ -230,6 +230,11 @@ final class AXElement: UIAccessibilityElement {
     set {}
   }
 
+  override var accessibilityExpandedStatus: UIAccessibility.ExpandedStatus {
+    get { [.unsupported, .collapsed, .expanded][Int(min(item.expanded, 2))] }
+    set {}
+  }
+
   override var accessibilityTraits: UIAccessibilityTraits {
     get {
       let item = item
@@ -789,6 +794,11 @@ final class Accessibility {
           out["checked"] = "false"
         }
         if traits.contains(.notEnabled) { out["disabled"] = true }
+        switch object.accessibilityExpandedStatus {
+        case .expanded: out["expanded"] = true
+        case .collapsed: out["expanded"] = false
+        default: break
+        }
         if let field = object as? UIControl, !field.isEnabled { out["disabled"] = true }
         if let list = containerOf(object) as? AXList, list.accessibilityContainerType == .list { out["list"] = list.id }
         let actions = (object.accessibilityCustomActions ?? []).map(\.name)

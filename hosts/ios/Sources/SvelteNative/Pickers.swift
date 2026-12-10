@@ -1,3 +1,4 @@
+import SvelteNativeEngine
 import UIKit
 
 @MainActor
@@ -67,9 +68,12 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
 
   private func dateController(low: String, high: String, step: String) -> UIViewController {
     let picker = UIDatePicker()
+    let locale = SNDateFormats.locale
+    var calendar = Self.gregorian
+    calendar.locale = locale
     picker.timeZone = Self.utc
-    picker.calendar = type == "week" ? Self.weeks : Self.gregorian
-    picker.locale = Locale.current
+    picker.calendar = type == "week" ? Self.weeks : calendar
+    picker.locale = locale
     switch type {
     case "time":
       picker.datePickerMode = .time
@@ -107,7 +111,9 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
   }
 
   private static func today() -> Date {
-    let local = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date())
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let local = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date())
     return gregorian.date(from: local) ?? Date()
   }
 

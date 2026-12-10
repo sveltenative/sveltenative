@@ -673,6 +673,9 @@ internal class Accessibility(
           info.addAction(AccessibilityAction(CUSTOM_ACTION_BASE + index, action.second))
         }
       }
+      if (Build.VERSION.SDK_INT >= 36 && item.expanded != 0) {
+        info.expandedState = if (item.expanded == 2) AccessibilityNodeInfo.EXPANDED_STATE_FULL else AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED
+      }
       if (enabled && item.actions and EXPAND != 0) info.addAction(AccessibilityAction.ACTION_EXPAND)
       if (enabled && item.actions and COLLAPSE != 0) info.addAction(AccessibilityAction.ACTION_COLLAPSE)
       if (item.kind == PROGRESS && item.numeric.isNaN()) {
@@ -793,6 +796,7 @@ internal class Accessibility(
           out.put("checked", checked)
         }
         if (info.isSelected) out.put("selected", true)
+        if (item.expanded != 0) out.put("expanded", item.expanded == 2)
         if (!info.isEnabled) out.put("disabled", true)
         if (info.isAccessibilityFocused) out.put("readerFocus", true)
         val actions = JSONArray()

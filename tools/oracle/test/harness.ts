@@ -8,7 +8,7 @@ import { vi } from "vitest";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
 
-export const VIEWPORT = { width: 390, height: 844 };
+const VIEWPORT = { width: 390, height: 844 };
 
 export type Oracle = {
   page: Page;

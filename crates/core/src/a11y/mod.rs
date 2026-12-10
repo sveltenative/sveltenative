@@ -349,14 +349,12 @@ const SVG_HIDDEN: [&str; 15] = [
 
 fn svg_text(tree: &Tree, id: NodeId) -> String {
     let mut ancestor = tree.node(id).parent;
-    while let Some(parent) = ancestor {
+    let root = loop {
+        let Some(parent) = ancestor else {
+            return String::new();
+        };
         match tree.element(parent) {
-            Some(element) if element.svg && element.tag == "text" => {
-                let Kind::Text(text) = &tree.node(id).kind else {
-                    return String::new();
-                };
-                return text.split_whitespace().collect::<Vec<&str>>().join(" ");
-            }
+            Some(element) if element.svg && element.tag == "text" => break parent,
             Some(element)
                 if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
             {
@@ -364,8 +362,50 @@ fn svg_text(tree: &Tree, id: NodeId) -> String {
             }
             _ => return String::new(),
         }
+    };
+    let mut pieces: Vec<(NodeId, String)> = Vec::new();
+    let mut space = true;
+    collapse_svg_text(tree, root, &mut space, &mut pieces);
+    if let Some((_, last)) = pieces.iter_mut().rev().find(|(_, text)| !text.is_empty())
+        && last.ends_with(' ')
+    {
+        last.pop();
     }
-    String::new()
+    pieces
+        .into_iter()
+        .find(|(node, _)| *node == id)
+        .map(|(_, text)| text)
+        .unwrap_or_default()
+}
+
+fn collapse_svg_text(
+    tree: &Tree,
+    id: NodeId,
+    space: &mut bool,
+    pieces: &mut Vec<(NodeId, String)>,
+) {
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(text) => {
+                let mut out = String::new();
+                for ch in text.chars() {
+                    let ch = if ch.is_whitespace() { ' ' } else { ch };
+                    if ch == ' ' && *space {
+                        continue;
+                    }
+                    *space = ch == ' ';
+                    out.push(ch);
+                }
+                pieces.push((child, out));
+            }
+            Kind::Element(element)
+                if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
+            {
+                collapse_svg_text(tree, child, space, pieces);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn svg_hidden(element: &Element) -> bool {
@@ -1892,9 +1932,19 @@ impl Accessibility {
             );
         } else if input.as_deref() == Some("file") {
             node.set_value(element.file_status());
+        } else if input.as_deref() == Some("color") {
+            let value = element.attr("value").unwrap_or_default();
+            let is_color = value.len() == 7
+                && value.starts_with('#')
+                && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+            node.set_value(if is_color {
+                value.to_ascii_lowercase()
+            } else {
+                "#000000".to_owned()
+            });
         } else if matches!(
             input.as_deref(),
-            Some("color" | "date" | "datetime-local" | "month" | "week" | "time")
+            Some("date" | "datetime-local" | "month" | "week" | "time")
         ) {
             node.set_value(element.attr("value").unwrap_or_default());
         } else if is_editable_root(tree, id) {
@@ -2074,7 +2124,9 @@ impl Accessibility {
                 _ => None,
             },
             None if role == Role::ComboBox && tag == "select" => Some(HasPopup::Menu),
-            None if role == Role::ComboBox && tag != "select" => Some(HasPopup::Listbox),
+            None if matches!(role, Role::ComboBox | Role::EditableComboBox) && tag != "select" => {
+                Some(HasPopup::Listbox)
+            }
             None => None,
         };
         if let Some(popup) = popup {

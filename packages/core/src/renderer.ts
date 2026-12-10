@@ -10,6 +10,7 @@ import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import { hostDateLocale } from "./date-locale.ts";
 import { AttributeMap } from "./dom/attributes.ts";
 import { elementCollection, optionsCollection } from "./dom/collections.ts";
 import { shadowModeError } from "./dom/html-element.ts";
@@ -135,6 +136,7 @@ const OP = {
   setDefaultAria: 22,
   setTopLayer: 23,
   createElementNS: 24,
+  setIntrinsicSize: 25,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -1224,6 +1226,8 @@ const FORM_CONTROLS = new Set([
   "optgroup",
   "fieldset",
 ]);
+
+const suggesting = { id: 0 };
 
 const focus: {
   element: SNElement | null;
@@ -4081,8 +4085,12 @@ function snapChange(scroller: SNElement, landing: Targets, at: number): void {
   queueSnap(scroller, "scrollsnapchange", landing, at);
 }
 
+function deviceScale(): number {
+  return Number(Reflect.get(globalThis, "devicePixelRatio")) || 1;
+}
+
 function zoomedInt(value: number, isViewport: boolean): number {
-  const scale = Number(devicePixelRatio) || 1;
+  const scale = deviceScale();
   if (scale === 1) return Math.round(value);
   if (isViewport) return Math.trunc(Math.ceil(value * scale - 1e-3) / scale);
   const device = Math.round(value * scale);
@@ -4090,12 +4098,12 @@ function zoomedInt(value: number, isViewport: boolean): number {
 }
 
 function floorDevicePixel(value: number): number {
-  const scale = Number(devicePixelRatio) || 1;
+  const scale = deviceScale();
   return Math.floor(value * scale + 1e-3) / scale;
 }
 
 function devicePixel(value: number): number {
-  const scale = Number(devicePixelRatio) || 1;
+  const scale = deviceScale();
   return Math.round(value * scale) / scale;
 }
 
@@ -5640,7 +5648,12 @@ flushStarting.add(() => {
   for (const element of stalePickers) {
     stalePickers.delete(element);
     if (element.tag !== "input" || !isTemporal(element.type)) continue;
-    const label = pickerLabel(element.type, element.value, element.attributes);
+    const label = pickerLabel(
+      element.type,
+      element.value,
+      element.attributes,
+      hostDateLocale(nativeHost()),
+    );
     if (pickerLabels.get(element) === label) continue;
     pickerLabels.set(element, label);
     bridge.emit(OP.setLabel, element.nodeId, bridge.string(label));
@@ -6142,7 +6155,10 @@ function invalidControls(form: SNElement): Array<[SNElement, Check]> {
   return invalid;
 }
 
-const bubble: { id: number | null } = { id: null };
+const bubble: { id: number | null; keyboard: number } = {
+  id: null,
+  keyboard: 0,
+};
 
 function hideBubble(): void {
   if (bubble.id == null) return;
@@ -6150,13 +6166,11 @@ function hideBubble(): void {
   bubble.id = null;
 }
 
-function reveal(element: SNElement): void {
-  focusElement(element, false);
-  if (!element.isConnected) return;
+function showBubble(element: SNElement, isRevealed = true): void {
+  const visible = (nativeHost()?.viewport?.()[1] ?? 0) - bubble.keyboard;
   const rect = element.getBoundingClientRect();
-  const height = nativeHost()?.viewport?.()[1] ?? 0;
-  if (rect.top < 0 || rect.bottom > height) element.scrollIntoView();
-  hideBubble();
+  if (isRevealed && (rect.top < 0 || rect.bottom > visible))
+    element.scrollIntoView();
   bubble.id = element.nodeId;
   const anchor = element.getBoundingClientRect();
   callHost("bubble.show", element.nodeId, {
@@ -6165,7 +6179,25 @@ function reveal(element: SNElement): void {
     y: anchor.y,
     width: anchor.width,
     height: anchor.height,
+    limit: visible,
   });
+}
+
+export function keyboardMoved(inset: number): void {
+  bubble.keyboard = inset;
+  moveBubble(true);
+}
+
+function moveBubble(isRevealed: boolean): void {
+  const shown = bubble.id == null ? null : bridge.element(bubble.id);
+  if (shown?.isConnected === true) showBubble(shown, isRevealed);
+}
+
+function reveal(element: SNElement): void {
+  focusElement(element, false);
+  if (!element.isConnected) return;
+  hideBubble();
+  showBubble(element);
 }
 
 function isValidAfterReport(form: SNElement): boolean {
@@ -6485,7 +6517,7 @@ function focusElement(
   const previous = focus.element;
   const host = nativeHost();
   if (previous != null) {
-    if (bubble.id === previous.nodeId) hideBubble();
+    hideFieldPopups(previous);
     commitChange(previous);
     focus.element = null;
     setFocusState(previous, 0);
@@ -6511,6 +6543,7 @@ function focusElement(
   if (!isFromHost && isTextControl(next)) host?.focus?.(next.nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
+  suggest(next);
 }
 
 function isLabelable(element: SNElement): boolean {
@@ -7095,7 +7128,63 @@ export function hostInput(id: number, value: string): void {
     data: pasted,
   });
   if (pasted == null) fire(element, "keyup", key);
+  suggest(element);
 }
+
+function suggestions(
+  input: SNElement,
+): Array<{ value: string; label: string }> {
+  const list = input.list;
+  if (list == null || !isTextControl(input) || !isMutable(input)) return [];
+  const typed = input.value.toLowerCase();
+  const found: Array<{ value: string; label: string }> = [];
+  for (const option of list.options) {
+    const { value, label } = option;
+    if (value === "" || option.disabled) continue;
+    if (
+      value.toLowerCase().includes(typed) ||
+      label.toLowerCase().includes(typed)
+    )
+      found.push({ value, label: label === value ? "" : label });
+  }
+  return found.length === 1 && found[0]?.value === input.value ? [] : found;
+}
+
+function hideFieldPopups(field: SNElement): void {
+  if (bubble.id === field.nodeId) hideBubble();
+  if (suggesting.id === field.nodeId) hideSuggestions();
+}
+
+function hideSuggestions(): void {
+  if (suggesting.id === 0) return;
+  callHost("datalist.hide", suggesting.id);
+  suggesting.id = 0;
+}
+
+function suggest(input: SNElement): void {
+  if (input !== focus.element) return;
+  const options = suggestions(input);
+  if (options.length === 0) {
+    hideSuggestions();
+    return;
+  }
+  const anchor = input.getBoundingClientRect();
+  suggesting.id = input.nodeId;
+  callHost("datalist.show", input.nodeId, {
+    options,
+    x: anchor.x,
+    y: anchor.y,
+    width: anchor.width,
+    height: anchor.height,
+  });
+}
+
+onHostEvent("datalist.picked", (id, { value }) => {
+  const input = bridge.element(id);
+  if (input == null || typeof value !== "string" || !isMutable(input)) return;
+  setControlValue(input, value);
+  suggest(input);
+});
 
 const RANGE_KEYS = new Map<string, number>([
   ["PageUp", 33],
@@ -7392,6 +7481,12 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     scrollRight: (element) => didScrollPage(element, 1, 0),
     scrollIntoView: (element) => {
       element.scrollIntoView();
+      return true;
+    },
+    resize: (element, value) => {
+      const [width = "", height = ""] = value.split(" ", 2);
+      if (width !== "") element.style.setProperty("width", `${width}px`);
+      if (height !== "") element.style.setProperty("height", `${height}px`);
       return true;
     },
     showContextMenu: (element) => {
@@ -7742,7 +7837,12 @@ function sourceOf(element: SNElement): string {
   return src === "" ? "" : resolveURL(src);
 }
 
-export function hostLoaded(id: number, width: number, height: number): void {
+export function hostLoaded(
+  id: number,
+  width: number,
+  height: number,
+  intrinsic?: [width: number, height: number, ratio: number],
+): void {
   const element = bridge.element(id);
   if (element == null) return;
   element.imageWidth = width;
@@ -7750,6 +7850,14 @@ export function hostLoaded(id: number, width: number, height: number): void {
   element.isImageComplete = true;
   element.sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  if (intrinsic != null) {
+    const floats = Float32Array.from(intrinsic);
+    bridge.emit(
+      OP.setIntrinsicSize,
+      id,
+      ...new Uint32Array(floats.buffer, floats.byteOffset, floats.length),
+    );
+  }
   fire(element, "load");
 }
 
@@ -7787,6 +7895,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
     }) as Targets | null;
     if (pending != null) snapChanging(element, pending, frames.index);
     beginFrame();
+    moveBubble(false);
   }
   for (const listener of layoutListeners) listener();
 }

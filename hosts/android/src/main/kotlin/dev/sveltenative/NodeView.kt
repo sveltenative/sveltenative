@@ -20,6 +20,8 @@ import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.ViewTreeObserver
 import coil3.request.Disposable
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -42,6 +44,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   var pieceContext = 0
     private set
   var pieces: List<PlanePiece>? = null
+    private set
+  private var clipKey = 0
+  var clipPaths: List<Path>? = null
+    private set
+  private var maskKey = 0
+  var mask: NodeMask? = null
     private set
   var index = 0
     private set
@@ -81,6 +89,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineColor = 0
   private var outlineOffset = 0f
   private val outlineShades = IntArray(2)
+  private var resizer = 0
   var blend = 0
     private set
   private var groupAlpha = 1f
@@ -212,6 +221,16 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       piecesKey = frame[at + 94]
       pieces = if (piecesKey == 0) null else readPieces(root.pieces(nodeId))
     }
+    if (frame[at + 95] != clipKey) {
+      clipKey = frame[at + 95]
+      clipPaths = if (clipKey == 0) null else readClip(root.clip(nodeId))
+      (this.parent as? View)?.invalidate()
+    }
+    if (frame[at + 96] != maskKey) {
+      maskKey = frame[at + 96]
+      mask = if (maskKey == 0) null else readMask(root.mask(nodeId))
+      (this.parent as? View)?.invalidate()
+    }
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
@@ -276,6 +295,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineColor = frame[at + 63]
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
+    resizer = frame[at + 97]
     pointerEvents = frame[at + 60] != 0
     outlineShades[0] = frame[at + 84]
     outlineShades[1] = frame[at + 85]
@@ -299,6 +319,31 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     place(parent)
     updateImage()
     invalidate()
+  }
+
+  private fun readClip(values: FloatArray): List<Path> {
+    val reader = SvgDrawing.Reader(values)
+    val scale = Matrix().apply { setScale(root.density, root.density) }
+    return List(reader.int()) {
+      val level = Path()
+      repeat(reader.int()) {
+        val (path, transform) = reader.path()
+        path.transform(transform)
+        level.op(path, Path.Op.UNION)
+      }
+      level.apply { transform(scale) }
+    }
+  }
+
+  private fun readMask(bytes: ByteArray): NodeMask? {
+    val header = ByteBuffer.wrap(bytes, 0, 24).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val width = header[0].toInt()
+    val height = header[1].toInt()
+    if (width == 0 || height == 0) return null
+    val colors = IntArray(width * height) { (bytes[24 + it].toInt() and 0xff) shl 24 }
+    val d = root.density
+    val rect = RectF(header[2] * d, header[3] * d, (header[2] + header[4]) * d, (header[3] + header[5]) * d)
+    return NodeMask(Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888), rect)
   }
 
   private fun readPieces(values: FloatArray): List<PlanePiece> {
@@ -358,10 +403,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       backgroundJobs =
         next.layers.mapNotNull { layer ->
           layer.url?.let { url ->
-            root.images.background(url) { bitmap ->
-              layer.place(bitmap, root::layerTile)
-              invalidate()
-            }
+            root.images.layer(url, layer, ::invalidate)
           }
         }
     }
@@ -920,11 +962,38 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   override fun onDrawForeground(canvas: Canvas) {
     super.onDrawForeground(canvas)
+    if (flags and VISIBLE != 0 && resizer != 0) drawResizer(canvas)
     if (flags and VISIBLE == 0 || outlineStyle == 0 || outlineColor ushr 24 == 0) return
     if (outlineWidth <= 0f && outlineStyle != 1) return
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineShades, outlineOffset, w, h, outerRadii(), root.density, fill)
+  }
+
+  private fun drawResizer(canvas: Canvas) {
+    val density = root.density
+    val border = borders()
+    val side = (15 * density).roundToInt().toFloat()
+    val isLeft = resizer and RESIZER_LEFT != 0
+    val left = if (isLeft) border[3] else frameRight - frameLeft - border[1] - side
+    val top = frameBottom - frameTop - border[2] - side
+    val spacing = max(1f, min((2 * density).roundToInt().toFloat(), floor(side / 4)))
+    val large = max(1f, min((7 * density).roundToInt().toFloat(), side - spacing))
+    val small = max(1f, floor(large / 2))
+    val stroke = ceil(density)
+    val edge = side - spacing
+    val anchor = if (isLeft) spacing else edge
+    val direction = if (isLeft) 1f else -1f
+    resizerPaint.strokeWidth = stroke
+    for ((shift, color) in listOf(0f to RESIZER_DARK, stroke to RESIZER_LIGHT)) {
+      resizerPaint.color = color
+      for (length in floatArrayOf(large, small)) {
+        canvas.drawLine(
+          left + anchor, top + edge - length + shift, left + anchor + direction * (length - shift), top + edge,
+          resizerPaint,
+        )
+      }
+    }
   }
 
   private fun clipContent(canvas: Canvas, w: Float, h: Float) {
@@ -1132,7 +1201,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 95
+    private const val RESIZER_LEFT = 4
+    private const val RESIZER_DARK = 0x99000000.toInt()
+    private const val RESIZER_LIGHT = 0x99ffffff.toInt()
+    private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
+    const val STRIDE = 98
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

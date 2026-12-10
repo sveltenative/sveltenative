@@ -22,12 +22,14 @@ pub mod parts;
 pub mod ports;
 mod pseudo;
 pub mod reference;
+pub mod resizer;
 pub mod select;
 mod selection;
 pub mod snap;
 pub mod stack;
 pub mod style;
 pub mod svg;
+pub mod svg_image;
 pub mod svg_text;
 pub mod text;
 pub mod theme;
@@ -67,6 +69,7 @@ pub mod op {
     pub const SET_DEFAULT_ARIA: u32 = 22;
     pub const SET_TOP_LAYER: u32 = 23;
     pub const CREATE_ELEMENT_NS: u32 = 24;
+    pub const SET_INTRINSIC_SIZE: u32 = 25;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -152,13 +155,16 @@ struct Drawing {
 pub enum Role {
     Run {
         pieces: Vec<std::ops::Range<usize>>,
-        wraps: Vec<(usize, usize)>,
         key: u64,
         clips: bool,
         opacity: f32,
     },
     Group {
         opacity: f32,
+        clips: Vec<(usize, usize)>,
+        clip: u64,
+        mask: Option<usize>,
+        mask_key: u64,
     },
     Foreign {
         opacity: f32,
@@ -212,7 +218,9 @@ impl Planner<'_> {
                     | vector::Command::Picture { node, .. }
                     | vector::Command::Text { node, .. }
                     | vector::Command::Shape {
-                        node, hit: true, ..
+                        node,
+                        painted: true,
+                        ..
                     } => Some(*node),
                     _ => None,
                 })
@@ -257,7 +265,7 @@ impl Planner<'_> {
         })
     }
 
-    fn walk(&mut self, segments: &[vector::Segment], parent: NodeId, wraps: &[(usize, usize)]) {
+    fn walk(&mut self, segments: &[vector::Segment], parent: NodeId) {
         for segment in segments {
             match segment {
                 vector::Segment::Run { pieces, opacity } => {
@@ -277,7 +285,6 @@ impl Planner<'_> {
                         Member {
                             role: Role::Run {
                                 pieces: pieces.clone(),
-                                wraps: wraps.to_vec(),
                                 key: std::hash::Hasher::finish(&hasher).max(1),
                                 clips: self.clips,
                                 opacity: *opacity,
@@ -307,6 +314,10 @@ impl Planner<'_> {
                         Member {
                             role: Role::Group {
                                 opacity: effect.opacity,
+                                clips: effect.clips.clone(),
+                                clip: self.list.clip_key(&effect.clips),
+                                mask: effect.mask,
+                                mask_key: effect.mask.map_or(0, |mask| self.list.masks[mask].key()),
                             },
                             svg: self.svg,
                             parent,
@@ -314,9 +325,7 @@ impl Planner<'_> {
                             frame: Frame::default(),
                         },
                     ));
-                    let mut inner = wraps.to_vec();
-                    inner.extend_from_slice(&effect.clips);
-                    self.walk(children, id, &inner);
+                    self.walk(children, id);
                 }
                 vector::Segment::Foreign { node, opacity } => self.out.push((
                     *node,
@@ -336,20 +345,11 @@ impl Planner<'_> {
 fn run_commands(
     list: &vector::DisplayList,
     pieces: &[std::ops::Range<usize>],
-    wraps: &[(usize, usize)],
 ) -> Vec<vector::Command> {
-    let mut out: Vec<vector::Command> = wraps
+    pieces
         .iter()
-        .map(|&clips| vector::Command::Push {
-            opacity: 1.0,
-            clips,
-        })
-        .collect();
-    for piece in pieces {
-        out.extend_from_slice(&list.commands[piece.clone()]);
-    }
-    out.extend(wraps.iter().map(|_| vector::Command::Pop));
-    out
+        .flat_map(|piece| list.commands[piece.clone()].iter().cloned())
+        .collect()
 }
 
 pub struct Core {
@@ -399,6 +399,7 @@ pub struct Core {
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
+    resizing: Option<resizer::Drag>,
 }
 
 impl Core {
@@ -453,6 +454,7 @@ impl Core {
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             spinners: rustc_hash::FxHashMap::default(),
+            resizing: None,
         }
     }
 
@@ -972,6 +974,7 @@ impl Core {
                 | op::SET_NATURAL_SIZE
                 | op::ADD_SCOPED_SHEET
                 | op::CREATE_ELEMENT_NS => 3,
+                op::SET_INTRINSIC_SIZE => 4,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -983,6 +986,7 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_NATURAL_SIZE
+                | op::SET_INTRINSIC_SIZE
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA
                 | op::ASSIGN_SLOT
@@ -1147,12 +1151,33 @@ impl Core {
                 op::SET_NATURAL_SIZE => {
                     let mut is_image = false;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.natural =
-                            (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
+                        element.natural = (args[1] > 0 || args[2] > 0).then(|| {
+                            Box::new(tree::Natural {
+                                size: (args[1] as f32, args[2] as f32),
+                                intrinsic: None,
+                            })
+                        });
                         is_image = parts::Widget::of(element) == Some(parts::Widget::Image);
                     }
                     if is_image {
                         self.invalidate(args[0], RESTYLE_SELF);
+                    }
+                    self.changes.attributes.push(args[0]);
+                    self.layout.invalidate(&self.tree, args[0]);
+                }
+                op::SET_INTRINSIC_SIZE => {
+                    let length =
+                        |bits: u32| Some(f32::from_bits(bits)).filter(|value| *value >= 0.0);
+                    if let Some(natural) = self
+                        .tree
+                        .element_mut(args[0])
+                        .and_then(|element| element.natural.as_mut())
+                    {
+                        natural.intrinsic = Some(svg_image::Intrinsic {
+                            width: length(args[1]),
+                            height: length(args[2]),
+                            ratio: length(args[3]).filter(|ratio| *ratio > 0.0),
+                        });
                     }
                     self.changes.attributes.push(args[0]);
                     self.layout.invalidate(&self.tree, args[0]);
@@ -2156,7 +2181,7 @@ impl Core {
                         seen: rustc_hash::FxHashMap::default(),
                         out: Vec::new(),
                     };
-                    planner.walk(&vector::split(built), id, &[]);
+                    planner.walk(&vector::split(built), id);
                     (planner.out, planner.ids)
                 }
                 _ => (Vec::new(), rustc_hash::FxHashMap::default()),
@@ -2353,15 +2378,34 @@ impl Core {
     ) -> Option<(&vector::DisplayList, Vec<vector::Command>, [f32; 2])> {
         self.update();
         let member = self.members.get(&id)?;
-        let Role::Run { pieces, wraps, .. } = &member.role else {
+        let Role::Run { pieces, .. } = &member.role else {
             return None;
         };
         let list = self.drawn(member.svg)?;
         Some((
             list,
-            run_commands(list, pieces, wraps),
+            run_commands(list, pieces),
             [member.frame.x, member.frame.y],
         ))
+    }
+
+    pub fn svg_clip(&self, id: NodeId) -> Option<(&vector::DisplayList, &[(usize, usize)])> {
+        let member = self.members.get(&id)?;
+        let Role::Group { clips, .. } = &member.role else {
+            return None;
+        };
+        Some((self.drawn(member.svg)?, clips))
+    }
+
+    pub fn svg_mask(&self, id: NodeId) -> Option<&vector::MaskImage> {
+        let member = self.members.get(&id)?;
+        let Role::Group {
+            mask: Some(mask), ..
+        } = &member.role
+        else {
+            return None;
+        };
+        self.drawn(member.svg)?.masks.get(*mask)
     }
 
     fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {
@@ -2429,6 +2473,85 @@ impl Core {
 
     pub fn drawing_key(&self, id: NodeId) -> u64 {
         self.drawings.get(&id).map_or(0, |drawing| drawing.key)
+    }
+
+    pub fn svg_chars(&mut self, id: NodeId) -> Vec<Option<[f32; 11]>> {
+        self.update();
+        let mut root = id;
+        while let Some(element) = self.tree.element(root).filter(|element| element.svg) {
+            match element.tag.as_str() {
+                "text" => break,
+                "tspan" | "textPath" | "a" => {}
+                _ => return Vec::new(),
+            }
+            let Some(parent) = self.tree.node(root).parent else {
+                return Vec::new();
+            };
+            root = parent;
+        }
+        let (chars, ranges) = svg_text::addressable(&self.tree, &self.styles, root);
+        let Some(&(_, start, end)) = ranges.iter().find(|(node, ..)| *node == id) else {
+            return Vec::new();
+        };
+        let mut slots: Vec<Option<[f32; 11]>> = vec![None; chars.len()];
+        let drawing = self
+            .tree
+            .svg_root(root)
+            .and_then(|svg| self.drawings.get(&svg));
+        let runs = drawing
+            .into_iter()
+            .flat_map(|drawing| drawing.markup.runs.values())
+            .filter(|run| ranges.iter().any(|(node, ..)| *node == run.owner));
+        for run in runs {
+            let frame = &run.frame;
+            let text: Vec<char> = run.text.chars().collect();
+            let mut offsets = vec![0.0; text.len() + 1];
+            offsets[text.len()] = frame.advance;
+            if let Some(style) = self.style(run.owner).filter(|_| text.len() > 1) {
+                let extra = run.letter_spacing - frame.letter_spacing;
+                let mut prefix = String::new();
+                for index in 1..text.len() {
+                    prefix.push(text[index - 1]);
+                    offsets[index] =
+                        self.measurer.measure(&prefix, style).width + extra * index as f32;
+                }
+            }
+            for (index, &ch) in text.iter().enumerate() {
+                let Some(slot) = slots.get_mut(frame.start + index) else {
+                    continue;
+                };
+                let [a, b, c, d, e, f] = frame.transform;
+                let turn = if svg_text::is_upright(ch) {
+                    0.0
+                } else {
+                    frame.sideways
+                };
+                *slot = Some([
+                    a,
+                    b,
+                    c,
+                    d,
+                    e,
+                    f,
+                    offsets[index],
+                    offsets[index + 1],
+                    frame.cell[0],
+                    frame.cell[1],
+                    frame.angle + turn,
+                ]);
+            }
+        }
+        let mut out = Vec::new();
+        for (ch, slot) in chars[start..end].iter().zip(&slots[start..end]) {
+            out.push(*slot);
+            if ch.len_utf16() > 1 {
+                out.push(slot.map(|mut slot| {
+                    slot[6] = slot[7];
+                    slot
+                }));
+            }
+        }
+        out
     }
 
     pub fn svg_image(&mut self, id: NodeId, size: [f32; 2]) -> Option<vector::DisplayList> {
@@ -2774,6 +2897,10 @@ impl Core {
                 Some("stop" | "title" | "desc" | "metadata" | "style" | "script")
             )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
+            && std::iter::successors(Some(id), |&node| self.tree.node(node).parent).all(|node| {
+                self.style(node)
+                    .is_none_or(|style| style.display != Display::None)
+            })
         {
             let size = self.svg_layout_size(id).unwrap_or_default();
             return Some(paint::perspective_origin_css(&style.paint, size));
@@ -2786,13 +2913,10 @@ impl Core {
             return None;
         }
         let root = self.tree.svg_root(id)?;
-        let list = self.drawn(root)?;
+        let drawing = self.drawings.get(&root)?;
         let mut found: Option<Frame> = None;
-        for command in &list.commands {
-            let vector::Command::Text { node, run, .. } = command else {
-                continue;
-            };
-            let mut current = Some(*node);
+        for run in drawing.markup.runs.values() {
+            let mut current = Some(run.owner);
             while let Some(ancestor) =
                 current.filter(|&ancestor| ancestor != id && ancestor != root)
             {
@@ -2801,7 +2925,7 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let [x, y, width, height] = list.runs[*run].bounds();
+            let [x, y, width, height] = run.bounds();
             let frame = Frame {
                 x,
                 y,
@@ -3834,6 +3958,78 @@ impl Core {
         self.hit_test_in(surface, x, y)
     }
 
+    pub fn resizer(&self, id: NodeId) -> u8 {
+        if id == HTML
+            || id == tree::BODY
+                && self.style(HTML).is_some_and(|html| {
+                    (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
+                })
+        {
+            return 0;
+        }
+        self.style(id).map_or(0, |style| {
+            resizer::flags(style, self.tag(id) == Some("iframe"))
+        })
+    }
+
+    fn resizer_hit(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<resizer::Drag> {
+        let hit = match surface {
+            Some(surface) => self.hit_test_surface(surface, x, y),
+            None => self.hit_test(x, y),
+        }?;
+        let owner =
+            std::iter::successors(Some(hit), |&id| self.render_node(id)?.parent).find(|&id| {
+                id == HTML
+                    || self.style(id).is_some_and(|style| {
+                        style.position != style::Position::Static
+                            || style.overflow_x != Overflow::Visible
+                            || style.overflow_y != Overflow::Visible
+                            || style.paint.has_transform()
+                            || style.opacity < 1.0
+                    })
+            })?;
+        let flags = self.resizer(owner);
+        let index = *self.render_index.get(&owner)?;
+        let size = [
+            self.render[index].frame.width,
+            self.render[index].frame.height,
+        ];
+        let borders =
+            [0, 1, 2, 3].map(|side| self.style(owner).map_or(0.0, |style| style.border(side)));
+        let placement = self.matrix(index, true)?;
+        let (lx, ly) = paint::unproject(&placement, x.floor(), y.floor())?;
+        (flags != 0 && resizer::touches(flags, size, borders, [lx, ly]))
+            .then(|| resizer::Drag::new(owner, flags, placement, [x, y], size))
+    }
+
+    pub fn resizer_at(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
+        self.resizer_hit(surface, x, y).map(|drag| drag.id)
+    }
+
+    pub fn resize_begin(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
+        self.resizing = self.resizer_hit(surface, x, y);
+        self.resizing.as_ref().map(|drag| drag.id)
+    }
+
+    pub fn resize_move(&mut self, x: f32, y: f32) -> [Option<f32>; 2] {
+        self.update();
+        let Some(drag) = &self.resizing else {
+            return [None; 2];
+        };
+        let (Some(node), Some(style)) = (self.render_node(drag.id), self.style(drag.id)) else {
+            return [None; 2];
+        };
+        let extra = if style.box_sizing == taffy::style::BoxSizing::BorderBox {
+            [0.0; 2]
+        } else {
+            [
+                style.border(1) + style.border(3) + node.padding[1] + node.padding[3],
+                style.border(0) + style.border(2) + node.padding[0] + node.padding[2],
+            ]
+        };
+        drag.sizes([x, y], [node.frame.width, node.frame.height], extra)
+    }
+
     fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
         let (x, y) = (device::layout_unit(x), device::layout_unit(y));
         let range = self.range_of(root)?;
@@ -3913,16 +4109,18 @@ impl Core {
                 node.id != node.style_of
                     || Self::within_rounded(style, probe, [width, height], false)
             });
+        let member = self.members.get(&node.id);
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| {
                 let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
                 Self::clips_local(style, probe, width, height)
-            });
-        let member = self.members.get(&node.id);
+            })
+            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
+                if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
         if let Some(Member {
-            role: Role::Run { pieces, wraps, .. },
+            role: Role::Run { pieces, .. },
             svg,
             frame,
             ..
@@ -3933,10 +4131,10 @@ impl Core {
             }
             let list = self.drawn(*svg)?;
             return list.hit(
-                &run_commands(list, pieces, wraps),
+                &run_commands(list, pieces),
                 lx + frame.x,
                 ly + frame.y,
-                |shape| self.takes_hit(shape),
+                |shape| self.hit_rule(shape),
             );
         }
         let children = if clipped { &[] } else { tree.children(index) };
@@ -3998,7 +4196,7 @@ impl Core {
             && let Some(drawing) = self.drawings.get(&node.id)
             && drawing.members.is_empty()
             && let Some(list) = self.drawn(node.id)
-            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.takes_hit(shape))
+            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.hit_rule(shape))
         {
             return Some(shape);
         }
@@ -4013,7 +4211,7 @@ impl Core {
             )
             && style.is_some_and(|style| {
                 style.visible
-                    && style.pointer_events
+                    && style.pointer_events != 1
                     && !(node.id == node.style_of
                         && matches!(
                             style.display,
@@ -4041,10 +4239,49 @@ impl Core {
         if stacking { None } else { search(below) }
     }
 
-    fn takes_hit(&self, shape: NodeId) -> bool {
-        self.style(shape)
-            .is_some_and(|style| style.visible && style.pointer_events)
-            && !self.is_blocked(shape)
+    fn hit_rule(&self, shape: NodeId) -> Option<vector::HitRule> {
+        let style = self.style(shape)?;
+        if self.is_blocked(shape) {
+            return None;
+        }
+        let tag = self.tree.element(shape).map(|element| element.tag.as_str());
+        let geometry = !matches!(tag, Some("image" | "text" | "tspan" | "textPath"));
+        let (visible, painted, fill, stroke, bbox) = match (style.pointer_events, geometry) {
+            (0 | 2, _) => (true, true, true, true, false),
+            (5, _) | (3 | 4, false) => (true, false, true, true, false),
+            (3, true) => (true, false, true, false, false),
+            (4, true) => (true, false, false, true, false),
+            (6, _) => (false, true, true, true, false),
+            (9, _) | (7 | 8, false) => (false, false, true, true, false),
+            (7, true) => (false, false, true, false, false),
+            (8, true) => (false, false, false, true, false),
+            (10, _) => (false, false, false, false, true),
+            _ => return None,
+        };
+        if visible && !style.visible {
+            return None;
+        }
+        let fill = fill && (!painted || !matches!(style.svg.fill, svg::SvgPaint::None));
+        let stroke = stroke && (!painted || !matches!(style.svg.stroke, svg::SvgPaint::None));
+        let rule = match tag {
+            Some("image") => vector::HitRule {
+                fill: true,
+                bbox,
+                ..vector::HitRule::default()
+            },
+            _ if !geometry => vector::HitRule {
+                fill: fill || stroke,
+                bbox,
+                ..vector::HitRule::default()
+            },
+            _ => vector::HitRule {
+                fill,
+                stroke,
+                bbox,
+                even_odd: style.svg.fill_rule == 1,
+            },
+        };
+        (rule.fill || rule.stroke || rule.bbox).then_some(rule)
     }
 
     fn probe(placement: &paint::Projective, x: f32, y: f32) -> [f32; 4] {
@@ -4413,7 +4650,7 @@ impl Core {
                     node,
                     run,
                     transform,
-                } => (node, Some(list.runs[*run].bounds()), transform),
+                } => (node, Some(list.runs[*run].cells()), transform),
                 _ => continue,
             };
             let mut current = Some(*node);
@@ -4508,15 +4745,19 @@ impl Core {
             .collect()
     }
 
-    fn absolute(&self, mut index: usize, scrolled: bool) -> Option<Frame> {
-        let node = &self.render[index];
-        let (width, height) = (node.frame.width, node.frame.height);
+    fn matrix(&self, mut index: usize, scrolled: bool) -> Option<paint::Projective> {
         let mut matrix = self.step(index, scrolled);
         while let Some(parent) = self.render[index].parent {
             index = *self.render_index.get(&parent)?;
             matrix = paint::project(&self.step(index, scrolled), &matrix);
         }
-        let [x, y, width, height] = paint::extent(&matrix, width, height);
+        Some(matrix)
+    }
+
+    fn absolute(&self, index: usize, scrolled: bool) -> Option<Frame> {
+        let frame = &self.render[index].frame;
+        let [x, y, width, height] =
+            paint::extent(&self.matrix(index, scrolled)?, frame.width, frame.height);
         Some(Frame {
             x,
             y,
