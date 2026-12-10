@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -22,6 +23,9 @@ import {
 } from "@sveltenative/cli/internal/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
+const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
+const STRICT_PROBE =
+  "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
 
 async function until(isReady: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -31,7 +35,7 @@ async function until(isReady: () => boolean): Promise<void> {
   throw new Error("timed out");
 }
 
-it("compiles the feed to bytecode and runs its release bundle from the bundled files", async () => {
+it("compiles the feed to bytecode and runs its release bundle strict from the bundled files", async () => {
   const app = await bundleApp(feed);
   expect(existsSync(path.join(app.bundle, "main.hbc"))).toBe(true);
   const map = JSON.parse(
@@ -56,9 +60,12 @@ it("compiles the feed to bytecode and runs its release bundle from the bundled f
   const address = server.address();
   const port =
     typeof address === "object" && address != null ? address.port : 0;
-  const host = new HeadlessHost(`http://localhost:${port}/`, {
-    script: path.join(app.bundle, "main.js"),
-  });
+  const probe = path.join(app.bundle, "strict-probe.js");
+  writeFileSync(
+    probe,
+    `${readFileSync(path.join(app.bundle, "main.js"), "utf8")}${STRICT_PROBE}`,
+  );
+  const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
     await host.start();
     await until(
@@ -70,11 +77,40 @@ it("compiles the feed to bytecode and runs its release bundle from the bundled f
       requests.some((request) => request.startsWith("/images/")),
     );
     expect(requests).toContain("/api/posts/0.json");
+    expect(host.evaluate("globalThis.strictProbe")).toBe(true);
   } finally {
     host.close();
     server.close();
+    rmSync(probe);
   }
 }, 60_000);
+
+it("compiles the main, Intl, worker runtime, and worker scripts as strict bytecode", async () => {
+  const app = await bundleApp(lab);
+  const scripts = readdirSync(app.bundle, {
+    recursive: true,
+    encoding: "utf8",
+  }).filter((file) => file.endsWith(".hbc"));
+  expect(scripts).toEqual(
+    expect.arrayContaining([
+      "main.hbc",
+      "intl.hbc",
+      path.join("__sveltenative", "worker-runtime.hbc"),
+      expect.stringMatching(/items-worker-\w+\.hbc$/),
+    ]),
+  );
+  for (const file of scripts) {
+    const dump = execFileSync(
+      hermesc(),
+      ["-dump-bytecode", path.join(app.bundle, file)],
+      { encoding: "utf8", maxBuffer: 2 ** 30 },
+    );
+    expect({
+      file,
+      loose: [...new Set(dump.match(/^\s+[A-Z]\w*Loose\b/gm))],
+    }).toEqual({ file, loose: [] });
+  }
+}, 120_000);
 
 it("compiles a fresh binding for each loop iteration", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));

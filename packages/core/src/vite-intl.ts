@@ -127,6 +127,7 @@ async function standalone(file: string): Promise<string> {
       write: false,
       minify: false,
       lib: { entry: file, formats: ["iife"], name: "__sveltenative_intl" },
+      rolldownOptions: { output: { strict: true } },
     },
   });
   const results = Array.isArray(output) ? output : [output];
@@ -348,7 +349,7 @@ async function lazyScript(
       minify: true,
       rolldownOptions: {
         input: LAZY,
-        output: { format: "iife", codeSplitting: false },
+        output: { format: "iife", strict: true, codeSplitting: false },
       },
     },
   });
