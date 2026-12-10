@@ -1,5 +1,7 @@
-use napi::bindgen_prelude::{Buffer, Uint32Array};
+use napi::bindgen_prelude::{Buffer, Function, Result, Uint32Array};
+use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
+use sveltenative_core::ports;
 use sveltenative_core::style::{Env, supports_declaration};
 use sveltenative_core::text::Ahem;
 
@@ -464,4 +466,93 @@ pub fn a11y_roles() -> Vec<String> {
 #[napi]
 pub fn supports(name: String, value: String) -> bool {
     supports_declaration(&name, &value)
+}
+
+#[napi(object)]
+pub struct Delivery {
+    pub port: u32,
+    pub json: String,
+    pub data: Option<Buffer>,
+    pub ports: Vec<u32>,
+}
+
+fn waker(wake: Function<(), ()>) -> Result<ports::Wake> {
+    let tsfn = wake
+        .build_threadsafe_function::<()>()
+        .callee_handled::<false>()
+        .weak::<true>()
+        .build_callback(|_| Ok(()))?;
+    Ok(Box::new(move || {
+        tsfn.call((), ThreadsafeFunctionCallMode::NonBlocking);
+    }))
+}
+
+#[napi]
+pub fn ports_attach(wake: Option<Function<(), ()>>, parent: Option<u32>) -> Result<u32> {
+    let wake = match wake {
+        Some(wake) => waker(wake)?,
+        None => Box::new(|| {}),
+    };
+    Ok(ports::with(|router| router.attach(wake, parent)))
+}
+
+#[napi]
+pub fn ports_wake(runtime: u32, wake: Function<(), ()>) -> Result<()> {
+    let wake = waker(wake)?;
+    ports::with(|router| router.set_wake(runtime, wake));
+    Ok(())
+}
+
+#[napi]
+pub fn ports_detach(runtime: u32) {
+    ports::with(|router| router.detach(runtime));
+}
+
+#[napi]
+pub fn ports_channel(runtime: u32) -> Vec<u32> {
+    let (first, second) = ports::with(|router| router.channel(runtime));
+    vec![first, second]
+}
+
+#[napi]
+pub fn ports_join(runtime: u32, name: String) -> u32 {
+    ports::with(|router| router.join(runtime, &name))
+}
+
+#[napi]
+pub fn ports_post(
+    runtime: u32,
+    port: u32,
+    json: String,
+    data: Option<Buffer>,
+    transfer: Vec<u32>,
+) -> bool {
+    let data = data.map(|data| data.to_vec()).unwrap_or_default();
+    ports::with(|router| router.post(runtime, port, json, data, transfer))
+}
+
+#[napi]
+pub fn ports_start(runtime: u32, port: u32) {
+    ports::with(|router| router.start(runtime, port));
+}
+
+#[napi]
+pub fn ports_close(runtime: u32, port: u32) {
+    ports::with(|router| router.close(runtime, port));
+}
+
+#[napi]
+pub fn ports_transfer(from: u32, port: u32, to: u32) -> bool {
+    ports::with(|router| router.transfer(from, port, to))
+}
+
+#[napi]
+pub fn ports_next(runtime: u32) -> Option<Delivery> {
+    let message = ports::with(|router| router.next(runtime))?;
+    Some(Delivery {
+        port: message.port,
+        json: message.json,
+        data: (!message.data.is_empty()).then(|| Buffer::from(message.data)),
+        ports: message.ports,
+    })
 }

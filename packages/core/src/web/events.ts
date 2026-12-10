@@ -691,14 +691,26 @@ export class PageTransitionEvent extends Event {
 
 export class ErrorEvent extends Event {
   readonly message: string;
+  readonly filename: string;
+  readonly lineno: number;
+  readonly colno: number;
   readonly error: unknown;
 
   constructor(
     type: string,
-    init: EventInit & { message?: string; error?: unknown } = {},
+    init: EventInit & {
+      message?: string;
+      filename?: string;
+      lineno?: number;
+      colno?: number;
+      error?: unknown;
+    } = {},
   ) {
     super(type, init);
     this.message = init.message ?? "";
+    this.filename = init.filename ?? "";
+    this.lineno = init.lineno ?? 0;
+    this.colno = init.colno ?? 0;
     this.error = init.error;
   }
 }
@@ -707,17 +719,25 @@ export class MessageEvent<T = unknown> extends Event {
   readonly data: T;
   readonly origin: string;
   readonly lastEventId: string;
-  readonly source = null;
-  readonly ports: Array<never> = [];
+  readonly source: unknown;
+  readonly ports: ReadonlyArray<unknown>;
 
   constructor(
     type: string,
-    init: EventInit & { data?: T; origin?: string; lastEventId?: string } = {},
+    init: EventInit & {
+      data?: T;
+      origin?: string;
+      lastEventId?: string;
+      source?: unknown;
+      ports?: Iterable<unknown>;
+    } = {},
   ) {
     super(type, init);
     this.data = init.data as T;
     this.origin = init.origin ?? "";
     this.lastEventId = init.lastEventId ?? "";
+    this.source = init.source ?? null;
+    this.ports = Object.freeze([...(init.ports ?? [])]);
   }
 }
 

@@ -43,7 +43,6 @@
     "@formatjs/intl-relativetimeformat": "13.0.6",
     "@formatjs/intl-segmenter": "12.3.5",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@ungap/structured-clone": "1.4.0",
     "core-js": "3.51.0",
     "eventsource": "5.1.7",
     "lightningcss": "^1.33.0",

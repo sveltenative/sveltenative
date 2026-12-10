@@ -1926,3 +1926,134 @@ pub unsafe extern "C" fn sn_core_a11y_focus_order(core: *mut SnCore) -> SnIds {
 pub extern "C" fn sn_core_a11y_role_name(role: u8) -> SnStr {
     SnStr::of(crate::a11y::wire::role_name(role))
 }
+
+pub type SnWake = unsafe extern "C" fn(context: *mut c_void);
+
+#[repr(C)]
+pub struct SnDelivery {
+    pub port: u32,
+    pub json: SnStr,
+    pub data: SnBytes,
+    pub ports: *const u32,
+    pub count: usize,
+}
+
+struct WakeContext(usize);
+
+static DELIVERED: std::sync::Mutex<Option<HashMap<u32, crate::ports::Message>>> =
+    std::sync::Mutex::new(None);
+
+/// # Safety
+/// `wake` must stay callable with `context`, from any thread, until `sn_ports_detach`
+/// returns for the returned runtime or for `parent`, which detaches its children too. It runs while the router is locked, so it must only
+/// schedule work and never call back into `sn_ports_*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ports_attach(wake: SnWake, context: *mut c_void, parent: u32) -> u32 {
+    let context = WakeContext(context as usize);
+    crate::ports::with(|router| {
+        router.attach(
+            Box::new(move || unsafe { wake(context.0 as *mut c_void) }),
+            (parent != 0).then_some(parent),
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_detach(runtime: u32) {
+    crate::ports::with(|router| router.detach(runtime));
+    if let Ok(mut delivered) = DELIVERED.lock()
+        && let Some(map) = delivered.as_mut()
+    {
+        map.remove(&runtime);
+    }
+}
+
+/// # Safety
+/// `out` must point to two writable `u32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ports_channel(runtime: u32, out: *mut u32) {
+    let (first, second) = crate::ports::with(|router| router.channel(runtime));
+    unsafe {
+        *out = first;
+        *out.add(1) = second;
+    }
+}
+
+/// # Safety
+/// `name` must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ports_join(runtime: u32, name: SnStr) -> u32 {
+    let name = unsafe { name.to_string() };
+    crate::ports::with(|router| router.join(runtime, &name))
+}
+
+/// # Safety
+/// `json` and `data` must be valid, and `ports` must point to `count` ids.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ports_post(
+    runtime: u32,
+    port: u32,
+    json: SnStr,
+    data: SnBytes,
+    ports: *const u32,
+    count: usize,
+) -> bool {
+    let json = unsafe { json.to_string() };
+    let data = if data.ptr.is_null() {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(data.ptr, data.len) }.to_vec()
+    };
+    let ports = if ports.is_null() {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ports, count) }.to_vec()
+    };
+    crate::ports::with(|router| router.post(runtime, port, json, data, ports))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_start(runtime: u32, port: u32) {
+    crate::ports::with(|router| router.start(runtime, port));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_close(runtime: u32, port: u32) {
+    crate::ports::with(|router| router.close(runtime, port));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_transfer(from: u32, port: u32, to: u32) -> bool {
+    crate::ports::with(|router| router.transfer(from, port, to))
+}
+
+/// # Safety
+/// `out` must be writable. What it points to stays valid until the next `sn_ports_next` or
+/// `sn_ports_detach` for `runtime`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ports_next(runtime: u32, out: *mut SnDelivery) -> bool {
+    let Some(message) = crate::ports::with(|router| router.next(runtime)) else {
+        return false;
+    };
+    let Ok(mut delivered) = DELIVERED.lock() else {
+        return false;
+    };
+    let map = delivered.get_or_insert_with(HashMap::default);
+    map.insert(runtime, message);
+    let Some(message) = map.get(&runtime) else {
+        return false;
+    };
+    unsafe {
+        *out = SnDelivery {
+            port: message.port,
+            json: SnStr::of(&message.json),
+            data: SnBytes {
+                ptr: message.data.as_ptr(),
+                len: message.data.len(),
+            },
+            ports: message.ports.as_ptr(),
+            count: message.ports.len(),
+        };
+    }
+    true
+}
