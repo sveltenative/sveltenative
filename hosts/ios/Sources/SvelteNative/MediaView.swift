@@ -63,6 +63,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
   private var hasMetadata = false
   private var isSeeking = false
   private var isScrubbing = false
+  private var reported = (time: 0.0, stamp: CACurrentMediaTime(), rate: 0.0)
   private var level = 0
   private weak var presented: FullscreenPlayer?
 
@@ -229,6 +230,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
     guard src != source else { return }
     source = src
     hasMetadata = false
+    reported = (0, CACurrentMediaTime(), 0)
     level = 0
     lastBuffer = nil
     itemObservations = []
@@ -330,6 +332,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
 
   private func tick(_ time: CMTime) {
     guard hasMetadata, !isSeeking else { return }
+    reported = (time.seconds, CACurrentMediaTime(), Double(player.rate))
     context.emit("time", ["time": time.seconds])
     updateBar()
   }
@@ -341,6 +344,9 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
   private func jumped() {
     guard hasMetadata, !isSeeking else { return }
     let time = player.currentTime().seconds
+    let expected = reported.time + (CACurrentMediaTime() - reported.stamp) * reported.rate
+    reported = (time, CACurrentMediaTime(), Double(player.rate))
+    guard abs(time - expected) > 0.5 else { return }
     context.emit("seek", ["time": time])
     context.emit("seeked", ["time": time])
   }
@@ -352,6 +358,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       Task { @MainActor in
         guard let self, isFinished else { return }
         self.isSeeking = false
+        self.reported = (self.player.currentTime().seconds, CACurrentMediaTime(), Double(self.player.rate))
         self.context.emit("seeked", ["time": self.player.currentTime().seconds])
         self.level = 0
         self.bufferChanged()
