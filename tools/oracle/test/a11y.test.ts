@@ -22,6 +22,7 @@ type ChromiumNode = {
 type DomNode = {
   backendNodeId: number;
   nodeName: string;
+  shadowRootType?: string;
   children?: Array<DomNode>;
   shadowRoots?: Array<DomNode>;
   contentDocument?: DomNode;
@@ -94,7 +95,8 @@ function shadowDom(node: DomNode, isShadow: boolean, out: Set<number>): void {
   const children = node.children ?? [];
   const roots = node.shadowRoots ?? [];
   for (const child of children) shadowDom(child, isShadow, out);
-  for (const root of roots) shadowDom(root, true, out);
+  for (const root of roots)
+    shadowDom(root, isShadow || root.shadowRootType === "user-agent", out);
 }
 
 function bodyOf(node: DomNode): DomNode | null {
@@ -204,13 +206,7 @@ async function chromiumOrder(): Promise<Array<string>> {
   });
   for (let step = 0; step < MAX_TABS; step++) {
     await oracle.page.keyboard.press("Tab");
-    const focused = await oracle.page.evaluate(() => {
-      const all = [...document.body.querySelectorAll("*")];
-      const active = document.activeElement;
-      return active == null || active === document.body
-        ? null
-        : `${all.indexOf(active)} <${active.localName}>`;
-    });
+    const focused = await oracle.page.evaluate<string | null>("focused()");
     if (focused == null || order.includes(focused)) break;
     order.push(focused);
   }
