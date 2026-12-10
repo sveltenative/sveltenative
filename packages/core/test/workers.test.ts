@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { structuredClone } from "#web/clone";
 import { DOMException } from "#web/events";
@@ -115,6 +115,30 @@ describe("structuredClone", () => {
     expect(() => structuredClone(1, { transfer: [fresh, fresh] })).toThrow(
       "ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.",
     );
+  });
+
+  it("detaches transferred buffers through Hermes, which has no transfer()", () => {
+    const detached: Array<ArrayBuffer> = [];
+    vi.stubGlobal("HermesInternal", {
+      detachArrayBuffer: (buffer: ArrayBuffer) => {
+        detached.push(buffer);
+        buffer.transfer();
+      },
+    });
+    try {
+      const buffer = new Uint8Array([3]).buffer;
+      const moved = structuredClone({ buffer }, { transfer: [buffer] }) as {
+        buffer: ArrayBuffer;
+      };
+      expect(detached).toEqual([buffer]);
+      expect(buffer.detached).toBe(true);
+      expect([...new Uint8Array(moved.buffer)]).toEqual([3]);
+      expect(() => structuredClone(1, { transfer: [buffer] })).toThrow(
+        "ArrayBuffer at index 0 is already detached.",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

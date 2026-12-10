@@ -1892,8 +1892,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
   host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
-  host->runtime = facebook::hermes::makeHermesRuntime(
-      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+  host->runtime = sveltenative::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);
 }
