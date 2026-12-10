@@ -1,5 +1,5 @@
 import { DOMException } from "#web/events";
-import { DOMMatrix, DOMMatrixReadOnly } from "#web/geometry";
+import { DOMMatrix, DOMMatrixReadOnly, setMatrix2D } from "#web/geometry";
 
 const CATEGORIES: Record<string, Array<string>> = {
   length: `em ex ch ic cap rem rex rch ric rcap lh rlh vw vh vi vb vmin vmax
@@ -1367,7 +1367,7 @@ function setPart(value: object, key: string, next: unknown): void {
 
 function domMatrix(values: Iterable<number>, isPlanar: boolean): DOMMatrix {
   const matrix = new DOMMatrix([...values]);
-  Reflect.set(matrix, "flat", isPlanar);
+  setMatrix2D(matrix, isPlanar);
   return matrix;
 }
 
