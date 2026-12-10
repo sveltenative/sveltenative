@@ -1,7 +1,9 @@
 import type { Page } from "playwright-core";
+import { parse } from "acorn";
 import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
-import { decode, encode, shell } from "#dom/frame-wire";
+import { shell } from "#dom/frame-shell";
+import { decode, encode } from "#dom/frame-wire";
 
 type Sent = { type: string; key: string; data?: string; origin?: string };
 type Contents = {
@@ -158,4 +160,16 @@ it("reports a cross-origin frame as unreadable", async () => {
     isReadable: false,
   });
   await page.close();
+});
+
+it("builds a shell script that Android 9's stock WebView (Chromium 66) can parse", () => {
+  const html = shell([["src", "https://app.test/"]], "key", APP);
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(
+    ([, source = ""]) => source,
+  );
+  expect(scripts).toHaveLength(1);
+  for (const source of scripts) {
+    expect(() => parse(source, { ecmaVersion: 2019 })).not.toThrow();
+    expect(source).not.toMatch(/\bglobalThis\b/);
+  }
 });

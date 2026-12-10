@@ -37,7 +37,11 @@ export async function transfer(
   signal: AbortSignal,
 ): Promise<void> {
   try {
-    const response = await nodeFetch(url, { ...init, signal });
+    const response = await nodeFetch(url, {
+      ...init,
+      redirect: "manual",
+      signal,
+    });
     host.responded?.(id, response.status, response.statusText, response.url, [
       ...response.headers.entries(),
     ]);

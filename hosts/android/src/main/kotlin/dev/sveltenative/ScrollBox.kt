@@ -15,6 +15,7 @@ import kotlin.math.min
 import kotlin.math.sign
 
 internal const val TOUCH_AUTO = 15
+internal var isRevealing = false
 private const val TOUCH_PAN_X = 1
 private const val TOUCH_PAN_Y = 2
 
@@ -36,6 +37,9 @@ private class Horizontal(context: Context) : HorizontalScrollView(context) {
 
   @SuppressLint("ClickableViewAccessibility")
   override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
+
+  override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
+    if (isRevealing) super.computeScrollDeltaToGetChildRectOnScreen(rect) else 0
 
   override fun fling(velocityX: Int) {
     val box = parent as? ScrollBox
@@ -225,7 +229,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   }
 
   override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
-    if (childCount == 0) return 0
+    if (!isRevealing || childCount == 0) return 0
     val visibleTop = scrollY
     val visibleBottom = scrollY + height - paddingBottom
     val delta =

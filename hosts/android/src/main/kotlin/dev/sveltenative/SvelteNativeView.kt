@@ -384,7 +384,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
-  internal fun cuts(id: Int): FloatArray = host.cuts(id)
+  internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
   internal fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = host.layerTile(raw, width, height)
 
@@ -876,7 +876,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private fun revealFocused() {
     val node = (findFocus() as? TextField)?.parent as? NodeView ?: return
-    scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    isRevealing = true
+    try {
+      scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    } finally {
+      isRevealing = false
+    }
   }
 
   override fun onAttachedToWindow() {

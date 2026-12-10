@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Path
 import android.view.View
 import android.view.ViewGroup
 
@@ -40,21 +41,39 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     val node = child as? NodeView ?: return super.drawChild(canvas, child, drawingTime)
+    if (node.pieces == null) return drawNode(canvas, node, null, drawingTime)
+    val start = indexOfChild(node)
+    if (start > 0 && inRun(getChildAt(start - 1), node.pieceContext)) return false
+    val run = ArrayList<Pair<NodeView, PlanePiece>>()
+    var position = start
+    while (position < childCount && inRun(getChildAt(position), node.pieceContext)) {
+      val member = getChildAt(position) as NodeView
+      for (piece in member.pieces.orEmpty()) run.add(member to piece)
+      position++
+    }
+    run.sortBy { it.second.order }
+    var more = false
+    for ((member, piece) in run) more = drawNode(canvas, member, piece.path, drawingTime) or more
+    return more
+  }
+
+  private fun inRun(view: View, context: Int) = view is NodeView && view.pieces != null && view.pieceContext == context
+
+  private fun drawNode(canvas: Canvas, node: NodeView, clip: Path?, drawingTime: Long): Boolean {
     val matrix = node.placedTransform()
-    val cuts = node.cuts
-    if (matrix == null && node.proxies == 0 && cuts == null) return super.drawChild(canvas, child, drawingTime)
+    if (matrix == null && node.proxies == 0 && clip == null) return super.drawChild(canvas, node, drawingTime)
     val count = canvas.save()
     if (node.proxies > 0 && !node.clipProxies(canvas, this)) {
       canvas.restoreToCount(count)
       return false
     }
     matrix?.let(canvas::concat)
-    if (cuts != null) {
+    if (clip != null) {
       canvas.translate(node.left.toFloat(), node.top.toFloat())
-      canvas.clipOutPath(cuts)
+      canvas.clipPath(clip)
       canvas.translate(-node.left.toFloat(), -node.top.toFloat())
     }
-    val more = super.drawChild(canvas, child, drawingTime)
+    val more = super.drawChild(canvas, node, drawingTime)
     canvas.restoreToCount(count)
     return more
   }
@@ -73,3 +92,5 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     val PARAMS = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
   }
 }
+
+internal class PlanePiece(val order: Float, val path: Path?)

@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Logger, Plugin, UserConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Features, transform } from "lightningcss";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -321,6 +322,26 @@ function unicodeSets(): Plugin {
   };
 }
 
+const WEB_VIEW_TARGET = "chrome66";
+const WEB_VIEW_QUERY = "?web-view";
+
+function webViewScripts(): Plugin {
+  return {
+    name: "sveltenative:web-view-scripts",
+    enforce: "pre",
+    async load(id) {
+      if (!id.endsWith(WEB_VIEW_QUERY)) return null;
+      const file = id.slice(0, -WEB_VIEW_QUERY.length);
+      const { code } = await transformWithOxc(
+        await readFile(file, "utf8"),
+        file,
+        { target: WEB_VIEW_TARGET, lang: "js" },
+      );
+      return `export default ${JSON.stringify(code)};`;
+    },
+  };
+}
+
 function lowerSyntax(): Plugin {
   return {
     name: "sveltenative:lower",
@@ -369,6 +390,19 @@ function imports(modules: Array<string>): string {
     .join("");
 }
 
+const RUNTIME_SHIMS: Array<[string, string, string]> = [
+  [
+    "/svelte/src/internal/client/dom/operations.js",
+    "current_renderer.createElement(tag)",
+    "current_renderer.createElement(tag, namespace)",
+  ],
+  [
+    "/svelte/src/internal/client/dom/template.js",
+    "node_name(element) === 'foreignObject'",
+    "name === 'foreignObject'",
+  ],
+];
+
 function nativeSource(entry: string): Plugin {
   let entryFile = "";
   let isBuild = false;
@@ -384,6 +418,11 @@ function nativeSource(entry: string): Plugin {
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte")) return transformSvelte(this, code, file);
+      const shim = RUNTIME_SHIMS.find(
+        ([suffix, from]) => file.endsWith(suffix) && code.includes(from),
+      );
+      if (shim != null)
+        return { code: code.replace(shim[1], () => shim[2]), map: null };
       if (hasDriver && id === `\0${entry}`)
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
@@ -809,6 +848,7 @@ export function nativePlugins({
         isServe = env.command === "serve" && env.mode !== "test";
       },
     },
+    webViewScripts(),
     ...web,
     ...scoped(
       [

@@ -22,6 +22,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerControlView
@@ -61,7 +62,7 @@ internal class Media : Module() {
 @OptIn(UnstableApi::class)
 internal class MediaView(private val events: ViewContext) : FrameLayout(events.context), Player.Listener, TextureView.SurfaceTextureListener {
   private val player =
-    ExoPlayer.Builder(events.context)
+    ExoPlayer.Builder(events.context, DefaultRenderersFactory(events.context).setEnableDecoderFallback(true))
       .setMediaSourceFactory(
         DefaultMediaSourceFactory(
           DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(events.context).createDataSource()) },

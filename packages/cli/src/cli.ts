@@ -287,7 +287,7 @@ async function drive(
     const [target] = await resolveTargets(controller, on);
     if (op === "screenshot") {
       const file = path.resolve(out);
-      writeFileSync(file, await screenshot(controller, target));
+      writeFileSync(file, await screenshot(controller, target, args));
       print(file);
       return;
     }
