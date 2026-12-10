@@ -21,6 +21,10 @@ it("reads the stored items on first use, not on creation", () => {
   expect(loads).toBe(1);
   expect(storage.getItem("count")).toBe("2");
   storage.setItem("count", "3");
-  expect([storage.length, storage.count, loads]).toEqual([2, "3", 1]);
+  expect([storage.length, Reflect.get(storage, "count"), loads]).toEqual([
+    2,
+    "3",
+    1,
+  ]);
   expect(writes).toEqual([["count", "3"]]);
 });
