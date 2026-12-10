@@ -7,6 +7,7 @@ import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { loadFontFace } from "#headless-fonts";
 import { HeadlessNatives } from "#headless-natives";
+import { HeadlessWeb, transfer } from "#headless-web";
 import { imageSize } from "#image-size";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
@@ -124,10 +125,12 @@ export class HeadlessHost {
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
   private readonly storage: HostStorage;
+  private readonly session = new Map<string, Map<string, string>>();
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  web: HeadlessWeb | null = null;
 
   latency = 0;
 
@@ -232,6 +235,8 @@ export class HeadlessHost {
       }
     };
     const natives = new HeadlessNatives(core, () => this.env);
+    const web = new HeadlessWeb(this.session);
+    this.web = web;
     let isStepping = false;
     const step = (): void => {
       if (isStepping) return;
@@ -276,44 +281,18 @@ export class HeadlessHost {
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
         requests.set(id, controller);
-        void (async () => {
-          try {
-            const response = await fetch(url, {
-              method,
-              headers,
-              body,
-              signal: controller.signal,
-            });
-            host.responded?.(
-              id,
-              response.status,
-              response.statusText,
-              response.url,
-              [...response.headers.entries()],
-            );
-            const chunks = response.body ?? [];
-            for await (const chunk of chunks)
-              host.received?.(
-                id,
-                chunk.buffer.slice(
-                  chunk.byteOffset,
-                  chunk.byteOffset + chunk.byteLength,
-                ),
-              );
-            host.completed?.(id, null);
-          } catch (error) {
-            if (!controller.signal.aborted)
-              host.completed?.(
-                id,
-                error instanceof Error ? error.message : String(error),
-              );
-          } finally {
-            requests.delete(id);
-          }
-        })();
+        void transfer(
+          host,
+          id,
+          url,
+          { method, headers, body },
+          controller.signal,
+        ).finally(() => requests.delete(id));
       },
+      web: (op, id, json, data) => web.call(op, id, json, data),
       cancelRequest: (id) => {
         requests.get(id)?.abort();
+        web.cancel(id);
       },
       rect: (id) => core.rect(id),
       scrollSize: (id) => core.scrollSize(id),
@@ -374,6 +353,7 @@ export class HeadlessHost {
       },
     };
     natives.connect(host);
+    web.connect(host);
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
       setTimeout(() => {
         if (isCurrent()) host.receive?.(event.data);

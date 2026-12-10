@@ -22,6 +22,7 @@ import {
   ValidityState,
   valueAsNumber,
 } from "./validity.ts";
+import { attachChannel } from "./web/channel.ts";
 import {
   dispatch,
   DOMException,
@@ -36,6 +37,7 @@ import {
   SubmitEvent,
   Touch,
   TouchEvent,
+  withEventHandlers,
 } from "./web/events.ts";
 import { FormData } from "./web/form-data.ts";
 
@@ -229,6 +231,7 @@ const bridge = new Bridge();
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
+  attachChannel(backend);
   for (const child of roots().head.nodes()) detach(child);
   bridge.connect(backend);
   bridge.emit(OP.createElement, roots().head.nodeId, bridge.string("head"));
@@ -1933,6 +1936,9 @@ function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
 function copyChildren(from: SNContainer, to: SNElement | SNFragment): void {
   for (const child of from.nodes()) insertNode(to, cloneOf(child, true), null);
 }
+
+withEventHandlers(SNNode);
+withEventHandlers(SNDocument);
 
 export const document = new SNDocument();
 

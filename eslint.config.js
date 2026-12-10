@@ -115,6 +115,14 @@ export default antfu(
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
   {
+    files: ["packages/core/test/network.test.ts"],
+    rules: { "unicorn/prefer-add-event-listener": "off" },
+  },
+  {
+    files: ["packages/core/src/web/globals.ts"],
+    rules: { "unicorn/no-unnecessary-polyfills": "off" },
+  },
+  {
     files: ["packages/create/template/**"],
     rules: { "no-restricted-imports": "off" },
   },
@@ -130,6 +138,7 @@ export default antfu(
       "unicorn/dom-node-dataset": "off",
       "unicorn/no-array-sort": "off",
       "unicorn/no-prevent-default-in-passive-listener": "off",
+      "unicorn/prefer-add-event-listener": "off",
       "unicorn/no-return-array-push": "off",
       "unicorn/no-unnecessary-global-this": "off",
       "unicorn/prefer-single-call": "off",

@@ -12,6 +12,7 @@ import { installFonts } from "./dom/fonts.ts";
 import { keyboardChanged } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { HeadlessWeb } from "./headless-web.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -33,6 +34,7 @@ import renderer, {
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
+import { settleAfterHostEvents } from "./web/channel.ts";
 import { IntersectionObserver } from "./web/intersection.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
@@ -159,6 +161,7 @@ export class Headless {
   private time: number;
   readonly core = shared;
   readonly natives: HeadlessNatives;
+  readonly web = new HeadlessWeb();
 
   constructor(
     component: Component,
@@ -198,9 +201,14 @@ export class Headless {
       },
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
+      web: (op, id, json, data) => this.web.call(op, id, json, data),
     };
     connect(host);
+    settleAfterHostEvents(() => {
+      this.settle();
+    });
     this.natives.connect(host);
+    this.web.connect(host);
     installAnimations();
     installFonts();
     this.time = (
@@ -534,4 +542,9 @@ export type {
   HeadlessView,
   ModuleStub,
 } from "./headless-natives.ts";
+export type {
+  HeadlessBubble,
+  HeadlessFile,
+  HeadlessPick,
+} from "./headless-web.ts";
 export type { SNElement as HeadlessElement } from "./renderer.ts";

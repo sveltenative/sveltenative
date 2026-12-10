@@ -204,7 +204,14 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
   }
 }
 
+const HANDLERS = Symbol("event handlers");
+
+export function withEventHandlers(type: { prototype: object }): void {
+  Object.defineProperty(type.prototype, HANDLERS, { value: true });
+}
+
 function invokeHandler(target: EventTarget, event: Event): void {
+  if (Reflect.get(target, HANDLERS) !== true) return;
   const owner = target.eventOwner();
   const handler: unknown = Reflect.get(owner, `on${event.type}`);
   if (typeof handler !== "function" || event.isImmediateStopped) return;
@@ -696,6 +703,64 @@ export class ErrorEvent extends Event {
   }
 }
 
+export class MessageEvent<T = unknown> extends Event {
+  readonly data: T;
+  readonly origin: string;
+  readonly lastEventId: string;
+  readonly source = null;
+  readonly ports: Array<never> = [];
+
+  constructor(
+    type: string,
+    init: EventInit & { data?: T; origin?: string; lastEventId?: string } = {},
+  ) {
+    super(type, init);
+    this.data = init.data as T;
+    this.origin = init.origin ?? "";
+    this.lastEventId = init.lastEventId ?? "";
+  }
+}
+
+export class CloseEvent extends Event {
+  readonly code: number;
+  readonly reason: string;
+  readonly wasClean: boolean;
+
+  constructor(
+    type: string,
+    init: EventInit & {
+      code?: number;
+      reason?: string;
+      wasClean?: boolean;
+    } = {},
+  ) {
+    super(type, init);
+    this.code = init.code ?? 0;
+    this.reason = init.reason ?? "";
+    this.wasClean = init.wasClean ?? false;
+  }
+}
+
+export class ProgressEvent extends Event {
+  readonly lengthComputable: boolean;
+  readonly loaded: number;
+  readonly total: number;
+
+  constructor(
+    type: string,
+    init: EventInit & {
+      lengthComputable?: boolean;
+      loaded?: number;
+      total?: number;
+    } = {},
+  ) {
+    super(type, init);
+    this.lengthComputable = init.lengthComputable ?? false;
+    this.loaded = init.loaded ?? 0;
+    this.total = init.total ?? 0;
+  }
+}
+
 export class AbortSignal extends EventTarget {
   static abort(reason?: unknown): AbortSignal {
     const controller = new AbortController();
@@ -739,6 +804,8 @@ export class AbortSignal extends EventTarget {
     if (this.aborted) throw this.reason;
   }
 }
+
+withEventHandlers(AbortSignal);
 
 export class AbortController {
   readonly signal = new AbortSignal();

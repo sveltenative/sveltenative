@@ -35,6 +35,7 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  withEventHandlers,
 } from "#web/events";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
@@ -712,3 +713,6 @@ export function installWindow(): void {
     );
   };
 }
+
+withEventHandlers(MediaQueryList);
+withEventHandlers(VisualViewport);

@@ -176,7 +176,7 @@ it("keeps the URL when a full reload restarts the app", async () => {
     await drive(
       "eval",
       [
-        'history.pushState(null, "", "/pushed"), globalThis.beforeReload = true',
+        'history.pushState(null, "", "/pushed"), sessionStorage.setItem("tab", "2"), globalThis.beforeReload = true',
       ],
       target,
     );
@@ -190,7 +190,22 @@ it("keeps the URL when a full reload restarts the app", async () => {
     expect(await drive("url", [], target)).toEqual({
       url: new URL("/pushed", url).href,
     });
+    expect(await drive("eval", ['sessionStorage.getItem("tab")'], target)).toBe(
+      "2",
+    );
   }
+});
+
+it("starts a new app session with empty sessionStorage", async () => {
+  const restarted = new HeadlessHost(url, { name: "restarted" });
+  onTestFinished(() => {
+    restarted.close();
+  });
+  await restarted.start();
+  await until(async () => (await text(".count", "restarted")) === "0");
+  expect(
+    await drive("eval", ['sessionStorage.getItem("tab")'], "restarted"),
+  ).toBeNull();
 });
 
 it("fails the requests of a device that disconnects", async () => {

@@ -1137,4 +1137,72 @@ export const probes: Record<string, () => unknown> = {
       button.formTarget,
     ];
   },
+  networkErrors() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const xhr = new XMLHttpRequest();
+    const socket = new WebSocket("ws://app.test/socket", ["a", "b"]);
+    socket.onerror = () => {};
+    const out: Array<unknown> = [
+      attempt(() => new WebSocket("ftp://app.test/")),
+      attempt(() => new WebSocket("ws://app.test/#frag")),
+      attempt(() => new WebSocket("not a url").url),
+      attempt(() => new WebSocket("ws://app.test/", ["a", "a"])),
+      attempt(() => new WebSocket("ws://app.test/", ["a b"])),
+      attempt(() => new WebSocket("/relative").url),
+      attempt(() => new WebSocket("https://app.test/x?y").url),
+      [socket.url, socket.readyState, socket.binaryType, socket.protocol],
+      attempt(() => socket.send("x")),
+      attempt(() => socket.close(1001)),
+      attempt(() => socket.close(1000, "x".repeat(124))),
+      attempt(() => {
+        socket.binaryType = "nope" as BinaryType;
+        return socket.binaryType;
+      }),
+      [
+        WebSocket.CONNECTING,
+        WebSocket.OPEN,
+        WebSocket.CLOSING,
+        WebSocket.CLOSED,
+      ],
+      attempt(() => {
+        socket.close();
+        return socket.readyState;
+      }),
+      [xhr.readyState, xhr.status, xhr.responseText, xhr.responseType],
+      attempt(() => xhr.setRequestHeader("a", "b")),
+      attempt(() => xhr.send()),
+      attempt(() => xhr.open("bad method", "/x")),
+      attempt(() => xhr.open("CONNECT", "/x")),
+      attempt(() => xhr.open("GET", "http://[bad")),
+      attempt(() => {
+        xhr.open("get", "/x");
+        return [
+          xhr.readyState,
+          xhr.getAllResponseHeaders(),
+          xhr.getResponseHeader("a"),
+        ];
+      }),
+      attempt(() => xhr.setRequestHeader("bad name", "b")),
+      attempt(() => {
+        xhr.responseType = "nope" as XMLHttpRequestResponseType;
+        return xhr.responseType;
+      }),
+      attempt(() => {
+        xhr.responseType = "json";
+        return xhr.responseText;
+      }),
+      attempt(() => {
+        xhr.abort();
+        return xhr.readyState;
+      }),
+    ];
+    return out;
+  },
 };

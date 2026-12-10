@@ -1,3 +1,5 @@
+import { callHost, hasHostChannel } from "./channel.ts";
+
 export type StorageBackend = {
   load: () => string;
   set: (key: string, value: string | null) => void;
@@ -136,4 +138,17 @@ export function withPropertyAccess(storage: SNStorage): SNStorage {
         : { value, writable: true, enumerable: true, configurable: true };
     },
   });
+}
+
+export function sessionBackend(origin: string): StorageBackend | null {
+  if (!hasHostChannel()) return null;
+  return {
+    load: () => JSON.stringify(callHost("session.load", 0, { origin }) ?? {}),
+    set: (key, value) => {
+      callHost("session.set", 0, { origin, key, value });
+    },
+    clear: () => {
+      callHost("session.clear", 0, { origin });
+    },
+  };
 }

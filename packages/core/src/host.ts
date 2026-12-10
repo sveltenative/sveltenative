@@ -72,6 +72,18 @@ export type Host = Backend & {
     body: ArrayBuffer | null,
   ) => void;
   cancelRequest?: (id: number) => void;
+  web?: (
+    op: string,
+    id: number,
+    json: string,
+    data: ArrayBuffer | null,
+  ) => string;
+  webEvent?: (
+    op: string,
+    id: number,
+    json: string,
+    data: ArrayBuffer | null,
+  ) => string;
   responded?: (
     id: number,
     status: number,
