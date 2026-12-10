@@ -188,3 +188,33 @@ it("trades messages with the srcdoc frame", async () => {
     `From the frame: pong (${frame.origin})`,
   );
 });
+
+function painted(canvas: HTMLElement): number {
+  if (!(canvas instanceof HTMLCanvasElement)) return 0;
+  const ctx = canvas.getContext("2d");
+  if (ctx == null) return 0;
+  const { data } = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+  let count = 0;
+  for (let index = 3; index < data.length; index += 4)
+    if (data[index] !== 0) count++;
+  return count;
+}
+
+it("draws a Chart.js chart and a signature pad", async () => {
+  const app = open();
+  const chart = byClass(app, "graphics-chart");
+  await vi.waitFor(() => {
+    app.settle();
+    expect(painted(chart)).toBeGreaterThan(500);
+  });
+  const pad = byClass(app, "graphics-pad");
+  expect(app.style(pad, "touch-action")).toBe("none");
+  const { left, top } = pad.getBoundingClientRect();
+  app.drag(pad, [
+    { x: left + 20, y: top + 20 },
+    { x: left + 60, y: top + 40 },
+    { x: left + 120, y: top + 30 },
+  ]);
+  expect(text(app, byClass(app, "graphics-strokes"))).toBe("1 strokes");
+  expect(painted(pad)).toBeGreaterThan(50);
+});

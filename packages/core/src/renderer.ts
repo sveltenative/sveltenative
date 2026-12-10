@@ -2178,6 +2178,18 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
+const attributeWatchers = new Map<
+  string,
+  (element: SNElement, name: string) => void
+>();
+
+export function watchAttributes(
+  tag: string,
+  listener: (element: SNElement, name: string) => void,
+): void {
+  attributeWatchers.set(tag, listener);
+}
+
 export function watchElements(tag: string): Set<SNElement> {
   const found = watched.get(tag) ?? new Set<SNElement>();
   watched.set(tag, found);
@@ -3084,6 +3096,7 @@ function attributeChanged(
   text: string | null,
 ): void {
   if (name === "value" && !element.isValueDirty) element.valueDefault = text;
+  attributeWatchers.get(element.tag)?.(element, name);
   if (
     VALIDATED_TAGS.has(element.tag) ||
     element.tag === "option" ||

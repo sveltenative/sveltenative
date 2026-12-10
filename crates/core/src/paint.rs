@@ -319,6 +319,17 @@ fn functions(value: &str) -> Option<Vec<(String, &str)>> {
     words(value).into_iter().map(function).collect()
 }
 
+pub fn parse_filters(value: &str) -> Option<Vec<Filter>> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    functions(value)?
+        .into_iter()
+        .map(|(name, args)| filter(&name, args, &crate::style::NO_UNITS, false))
+        .collect()
+}
+
 fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
     let kind = u8::try_from(FILTERS.iter().position(|known| *known == name)?).ok()?;
     let (amount, shadow) = match name {
