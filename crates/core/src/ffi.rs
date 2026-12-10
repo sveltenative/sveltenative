@@ -2097,7 +2097,11 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         clips: std::ptr::null(),
         clip_count: 0,
     };
-    let Some(mut frame) = core.frame(id) else {
+    let Some(mut frame) = core.frame(id).or_else(|| {
+        core.member(id)
+            .and(core.render_node(id))
+            .map(|node| node.frame)
+    }) else {
         return empty;
     };
     let mut area = [0.0, 0.0, frame.width, frame.height];
