@@ -441,6 +441,7 @@ textarea {
   background-color: field;
   font-family: monospace;
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   appearance: auto;
   overflow: auto;
 }

@@ -181,7 +181,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
-- A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.

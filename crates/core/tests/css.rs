@@ -1055,3 +1055,32 @@ fn text_decorations_skip_atomic_inlines_and_out_of_flow_descendants() {
         assert_eq!(lines(&core, id), 0, "node {id}");
     }
 }
+
+#[test]
+fn textareas_reserve_the_overlay_scrollbar_in_their_intrinsic_size() {
+    let mut b = Builder::new();
+    let plain = b.element(BODY, "textarea", &[]);
+    let hidden = b.element(BODY, "textarea", &[("style", "overflow: hidden")]);
+    let scroll = b.element(
+        BODY,
+        "textarea",
+        &[("style", "overflow: scroll"), ("rows", "3")],
+    );
+    let tall = b.element(
+        BODY,
+        "textarea",
+        &[("style", "overflow: hidden"), ("rows", "3")],
+    );
+    let mut core = b.core();
+    assert_eq!(value(&mut core, plain, "width"), "271px");
+    assert_eq!(value(&mut core, hidden, "width"), "267px");
+    assert_eq!(value(&mut core, scroll, "width"), "271px");
+    let height =
+        |core: &mut sveltenative_core::Core, id: u32| core.frame(id).map(|frame| frame.height);
+    assert_eq!(
+        height(&mut core, scroll)
+            .zip(height(&mut core, tall))
+            .map(|(a, b)| a - b),
+        Some(4.0)
+    );
+}
