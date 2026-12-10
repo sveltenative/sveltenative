@@ -12,6 +12,8 @@ type Lookup<T> = { entries: Array<T>; locales: Record<string, number> };
 export type Tables = {
   regional: Array<string>;
   zones: Array<string>;
+  gaps: Array<string>;
+  numberingSystems: Array<string>;
   plurals: () => Lookup<unknown>;
   dayPeriods: () => Lookup<Array<DayPeriodRule>>;
 };
@@ -955,7 +957,13 @@ export function calendarPatch(
   return { formats: formatSource(facts), data: calendarFields(facts) };
 }
 
-export const HOSTED = new Set(["DateTimeFormat"]);
+export const HOSTED = new Set([
+  "DateTimeFormat",
+  "NumberFormat",
+  "RelativeTimeFormat",
+  "ListFormat",
+  "DisplayNames",
+]);
 
 export function assemble(
   name: string,

@@ -2,7 +2,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NSString *_Nullable (^SNIntlFacts)(NSString *kind, NSString *identifier, NSDictionary<NSString *, id> *request);
+
 @interface SNIntlData : NSObject
+
+@property(class, nonatomic, copy, nullable) SNIntlFacts facts;
 
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request;
 

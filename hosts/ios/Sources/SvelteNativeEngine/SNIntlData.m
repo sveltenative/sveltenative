@@ -426,10 +426,21 @@ static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
   return [directory URLByAppendingPathComponent:name];
 }
 
+static SNIntlFacts hostedFacts;
+
 @implementation SNIntlData
 
++ (SNIntlFacts)facts {
+  return hostedFacts;
+}
+
++ (void)setFacts:(SNIntlFacts)facts {
+  hostedFacts = [facts copy];
+}
+
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
-  BOOL isCached = [kind isEqualToString:@"DateTimeFormat"];
+  NSSet<NSString *> *hosted = [NSSet setWithArray:@[ @"ListFormat", @"RelativeTimeFormat", @"NumberFormat", @"currency", @"unit", @"DisplayNames" ]];
+  BOOL isCached = [@[ @"DateTimeFormat", @"ListFormat", @"RelativeTimeFormat", @"NumberFormat" ] containsObject:kind];
   NSURL *file = cacheFile(kind, tag, request);
   if (isCached) {
     NSString *cached = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
@@ -452,13 +463,19 @@ static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
     }
     return [NSString stringWithFormat:@"[%@]", [dateOf(calendar, dateAt(parsed[@"time"])) componentsJoinedByString:@","]];
   }
-  NSLocale *locale = localeFor(tag, calendarName);
-  if (locale == nil || ![locale.calendarIdentifier isEqualToString:calendarName] || calendarFor(locale) == nil) return @"";
-  NSDictionary *facts = nil;
-  if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, tag, parsed);
-  else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
-  if (facts == nil) return @"";
-  NSData *data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];
+  NSData *data = nil;
+  if ([hosted containsObject:kind]) {
+    NSLocale *locale = localeFor(tag, nil);
+    NSString *text = locale == nil || hostedFacts == nil ? nil : hostedFacts(kind, locale.localeIdentifier, parsed);
+    data = [text dataUsingEncoding:NSUTF8StringEncoding];
+  } else {
+    NSLocale *locale = localeFor(tag, calendarName);
+    if (locale == nil || ![locale.calendarIdentifier isEqualToString:calendarName] || calendarFor(locale) == nil) return @"";
+    NSDictionary *facts = nil;
+    if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, tag, parsed);
+    else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
+    if (facts != nil) data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];
+  }
   if (data == nil) return @"";
   if (isCached) {
     NSFileManager *files = NSFileManager.defaultManager;
