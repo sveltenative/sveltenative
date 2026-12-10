@@ -30,6 +30,7 @@ export type SurfaceOwner = {
 type Resolver = (value: object) => CanvasSource | null | undefined;
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+const parsedFonts = new Map<string, string>();
 const DEFAULT_FONT = "10px sans-serif";
 const COMPOSITES = [
   "source-over",
@@ -968,8 +969,7 @@ export class BaseContext extends PathBuilder {
     if (!(path instanceof Path2D)) return 0;
     this.begin();
     commands.push(OP.scratch);
-    commands.push(OP.pathMatrix, ...this.state.transform);
-    replay(path.parts, this.state.transform);
+    replay(path.parts, IDENTITY);
     commands.push(OP.scratchEnd);
     return 1;
   }
@@ -1278,10 +1278,15 @@ export class BaseContext extends PathBuilder {
 
   set font(value: string) {
     const base = this.surface.owner?.fontBase() ?? 10;
-    const text = value;
-    const serialized = new TextDecoder().decode(
-      commands.query(OP.parseFont, [commands.string(text), base]),
-    );
+    const key = `${base} ${value}`;
+    let serialized = parsedFonts.get(key);
+    if (serialized == null) {
+      serialized = new TextDecoder().decode(
+        commands.query(OP.parseFont, [commands.string(value), base]),
+      );
+      if (parsedFonts.size >= 256) parsedFonts.clear();
+      parsedFonts.set(key, serialized);
+    }
     if (serialized === "") return;
     this.state.font = serialized;
     this.state.fontSize = Number(/([\d.]+)px/.exec(serialized)?.[1] ?? 10);

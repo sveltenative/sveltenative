@@ -321,6 +321,27 @@ export const DRAWINGS: Array<Drawing> = [
     },
   },
   {
+    name: "path objects under a transform",
+    draw: (ctx) => {
+      const curve = new Path2D();
+      curve.moveTo(5, 25);
+      curve.bezierCurveTo(10, 5, 20, 5, 30, 20);
+      curve.lineTo(45, 10);
+      ctx.translate(2, 4);
+      ctx.scale(2, 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "blue";
+      ctx.stroke(curve);
+      ctx.save();
+      ctx.clip(curve);
+      ctx.fillStyle = "orange";
+      ctx.fillRect(0, 0, 50, 50);
+      ctx.restore();
+      ctx.fillStyle = ctx.isPointInPath(curve, 30, 40) ? "green" : "red";
+      ctx.fillRect(0, 45, 5, 5);
+    },
+  },
+  {
     name: "filters",
     draw: (ctx) => {
       ctx.filter = "grayscale(1)";
