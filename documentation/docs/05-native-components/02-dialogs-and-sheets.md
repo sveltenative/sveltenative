@@ -96,6 +96,5 @@ On Android, if a sheet has more than three snap points, the ones between the fir
 
 ## Known issues
 
-- at the largest text size, an open dialog lays out wider than the screen on both platforms
 - a native sheet with no snap points can open taller than its content, which leaves a blank band below it
 - on Android, a sheet's grabber and theme are fixed when the sheet is created

@@ -91,7 +91,7 @@
           <label class="flex flex-col gap-2 text-sm font-medium">
             Name
             <input
-              class="name h-10 rounded-md border border-border bg-background px-3 text-base"
+              class="name h-10 w-full min-w-0 rounded-md border border-border bg-background px-3 text-base"
               bind:value={draft}
             />
           </label>
