@@ -190,6 +190,7 @@ export default antfu(
     files: [
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/event-probes.ts",
       "packages/core/test/fixtures/style-map-probes.ts",
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
@@ -226,6 +227,7 @@ export default antfu(
   {
     files: [
       "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/event-probes.ts",
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
