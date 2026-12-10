@@ -99,7 +99,6 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "lang",
     "cellpadding",
     "border",
-    "selected",
     "multiple",
     "size",
     "label",
@@ -1129,9 +1128,8 @@ impl Core {
                 }
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.state = State(
-                            (element.state.0 & State::ACTIVE) | (args[1] as u16 & !State::ACTIVE),
-                        );
+                        element.state =
+                            State((element.state.0 & State::ACTIVE) | (args[1] & !State::ACTIVE));
                         self.focused.retain(|&id| id != args[0]);
                         if element.state.has(State::FOCUS) {
                             self.focused.push(args[0]);
@@ -1456,6 +1454,13 @@ impl Core {
 
     fn state_changed(&mut self, id: NodeId) {
         self.element_changed(id);
+        if self
+            .tree
+            .element(id)
+            .is_some_and(|element| element.tag == "option")
+        {
+            self.content_changed(id);
+        }
         let ancestors: Vec<NodeId> =
             std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
                 .collect();

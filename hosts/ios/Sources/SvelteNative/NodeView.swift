@@ -324,11 +324,13 @@ final class NodeView: UIView {
   private(set) static var filtered = 0
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
+  private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var menuArrow: CAShapeLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
@@ -713,6 +715,40 @@ final class NodeView: UIView {
     } else {
       toggle?.removeFromSuperlayer()
       toggle = nil
+    }
+
+    if node.visible, node.appearance, node.control == 5 || node.control == 6 {
+      let arrow = menuArrow ?? CAShapeLayer()
+      if menuArrow == nil {
+        arrow.fillColor = nil
+        arrow.lineCap = .butt
+        arrow.lineJoin = .miter
+        layer.addSublayer(arrow)
+        menuArrow = arrow
+      }
+      let box = Self.menuArrowBox
+      let scaled = (box * scale).rounded()
+      let width = scale < scaled / box ? scaled : box * scale
+      let arrowSize = Int(8 * width / box)
+      let device = { (points: CGFloat) in Int(points * scale) }
+      let left = node.rtl
+        ? Int(CGFloat(device(node.borderWidths[3])) + (width - CGFloat(arrowSize)) / 2)
+        : Int(CGFloat(device(size.width) - device(node.borderWidths[1])) - (width + CGFloat(arrowSize)) / 2)
+      let height = arrowSize / 2
+      let top = device(size.height) / 2 - height / 2
+      let point = { (x: Int, y: Int) in CGPoint(x: CGFloat(x) / scale, y: CGFloat(y) / scale) }
+      let path = CGMutablePath()
+      path.move(to: point(left, top))
+      path.addLine(to: point(left + arrowSize / 2, top + height))
+      path.addLine(to: point(left + arrowSize, top))
+      arrow.lineWidth = 2 / scale
+      arrow.contentsScale = scale
+      arrow.frame = CGRect(origin: .zero, size: size)
+      arrow.path = path
+      arrow.strokeColor = node.color.cgColor
+    } else {
+      menuArrow?.removeFromSuperlayer()
+      menuArrow = nil
     }
 
     blendMode = Self.blendModes[Int(min(node.blend, 17))]

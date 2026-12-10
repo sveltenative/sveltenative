@@ -118,8 +118,10 @@ function rewrite(
     if (element.name === "select")
       return {
         event: "change",
-        attribute: `value={${read}}`,
-        write: write(`${current}.value`),
+        attribute: `{@attach (node) => { const value = ${read}; const apply = () => { if (node.multiple) { const values = Array.isArray(value) ? value.map(String) : []; for (const option of node.options) option.selected = values.includes(option.value); return; } if (value === undefined) return; const match = [...node.options].find((option) => option.value === String(value)); if (match == null) node.selectedIndex = -1; else match.selected = true; }; const observer = typeof MutationObserver === "function" ? new MutationObserver(apply) : null; observer?.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["value"] }); apply(); return () => { observer?.disconnect(); }; }}`,
+        write: write(
+          `${current}.multiple ? Array.from(${current}.selectedOptions, (option) => option.value) : ${current}.value`,
+        ),
       };
     if (element.name !== "input" && element.name !== "textarea") return null;
     const isNumeric = type === "number" || type === "range";
