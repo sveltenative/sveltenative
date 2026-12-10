@@ -21,6 +21,7 @@ const { runtime, options, source } = workerData as {
 };
 const settings = JSON.parse(options) as { runtime: string };
 const keepAlive = setInterval(() => {}, 1 << 30);
+const state = { isClosed: false };
 
 process.on("unhandledRejection", () => {});
 
@@ -49,7 +50,7 @@ const workers = new HeadlessWorkers({
 });
 const context = vm.createContext({
   __sveltenative: host,
-  ...hermesGlobals(report),
+  ...hermesGlobals(report, () => state.isClosed),
 });
 
 Object.assign(host, workers.host(), {
@@ -67,6 +68,7 @@ Object.assign(host, workers.host(), {
     return true;
   },
   close: () => {
+    state.isClosed = true;
     setImmediate(() => {
       clearInterval(keepAlive);
       workers.close();

@@ -63,6 +63,7 @@ export class HeadlessWorkers {
     number,
     { child: number; thread: Thread | null }
   >();
+  private readonly waiters: Array<() => void> = [];
   private nextId = 0;
   private isDraining = false;
   private isClosed = false;
@@ -163,6 +164,8 @@ export class HeadlessWorkers {
     this.threads.delete(id);
     void entry.thread?.terminate();
     ports.portsDetach(entry.child);
+    if (this.threads.size > 0) return;
+    for (const resolve of this.waiters.splice(0)) resolve();
   }
 
   host(): WorkerHost {
@@ -193,6 +196,13 @@ export class HeadlessWorkers {
 
   get count(): number {
     return this.threads.size;
+  }
+
+  async idle(): Promise<void> {
+    if (this.threads.size === 0) return;
+    return new Promise((resolve) => {
+      this.waiters.push(resolve);
+    });
   }
 
   close(): void {

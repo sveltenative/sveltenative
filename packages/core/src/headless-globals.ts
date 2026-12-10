@@ -2,6 +2,7 @@ function quiet(): void {}
 
 export function hermesGlobals(
   report: (error: unknown) => void,
+  isStopped: () => boolean = () => false,
 ): Record<string, unknown> {
   const guarded =
     (callback: (...args: Array<unknown>) => void, args: Array<unknown>) =>
@@ -11,6 +12,11 @@ export function hermesGlobals(
       } catch (error) {
         report(error);
       }
+    };
+  const timer =
+    (callback: (...args: Array<unknown>) => void, args: Array<unknown>) =>
+    (): void => {
+      if (!isStopped()) guarded(callback, args)();
     };
   return {
     console: {
@@ -24,13 +30,13 @@ export function hermesGlobals(
       callback: (...args: Array<unknown>) => void,
       delay?: number,
       ...args: Array<unknown>
-    ) => setTimeout(guarded(callback, args), delay),
+    ) => setTimeout(timer(callback, args), delay),
     clearTimeout,
     setInterval: (
       callback: (...args: Array<unknown>) => void,
       delay?: number,
       ...args: Array<unknown>
-    ) => setInterval(guarded(callback, args), delay),
+    ) => setInterval(timer(callback, args), delay),
     clearInterval,
     queueMicrotask: (callback: () => void) => {
       queueMicrotask(guarded(callback, []));
