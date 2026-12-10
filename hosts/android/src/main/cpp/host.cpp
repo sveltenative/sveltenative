@@ -4,6 +4,10 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <sveltenative.h>
+#include <sveltenative_workers.hpp>
+#include <android/looper.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
 
 #include <sys/random.h>
 
@@ -27,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 76;
+constexpr int STRIDE = 87;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -40,6 +44,7 @@ enum Flag : int32_t {
   DISABLED = 1 << 3,
   RTL = 1 << 4,
   CHECKED = 1 << 5,
+  PRESSED = 1 << 6,
   READONLY = 1 << 7,
   APPEARANCE = 1 << 8,
   DARK = 1 << 9,
@@ -250,6 +255,17 @@ void encodeShadow(std::vector<float>& out, const SnShadow& shadow) {
   out.push_back(shadow.inset ? 1.0f : 0.0f);
 }
 
+void encodeFilters(std::vector<float>& out, const SnFilter* filters, size_t count) {
+  out.push_back(static_cast<float>(count));
+  for (size_t i = 0; i < count; ++i) {
+    const SnFilter& filter = filters[i];
+    out.push_back(filter.kind);
+    out.push_back(filter.amount);
+    encodeShadow(out, filter.shadow);
+    out.insert(out.end(), filter.matrix, filter.matrix + 20);
+  }
+}
+
 std::vector<float> encodePaint(const SnPaint& paint) {
   std::vector<float> out{static_cast<float>(paint.shadow_count)};
   for (size_t i = 0; i < paint.shadow_count; ++i) encodeShadow(out, paint.shadows[i]);
@@ -267,15 +283,16 @@ std::vector<float> encodePaint(const SnPaint& paint) {
       encodeColor(out, layer.stops[stop].color);
       out.push_back(layer.stops[stop].offset);
     }
+    out.insert(out.end(), layer.step, layer.step + 2);
+    out.insert(out.end(), layer.origin, layer.origin + 4);
+    out.insert(out.end(), layer.position, layer.position + 4);
+    out.push_back(layer.size_mode);
+    out.insert(out.end(), layer.size, layer.size + 2);
+    out.push_back(static_cast<float>(layer.url.len));
+    for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
   }
-  out.push_back(static_cast<float>(paint.filter_count));
-  for (size_t i = 0; i < paint.filter_count; ++i) {
-    const SnFilter& filter = paint.filters[i];
-    out.push_back(filter.kind);
-    out.push_back(filter.amount);
-    encodeShadow(out, filter.shadow);
-    out.insert(out.end(), filter.matrix, filter.matrix + 20);
-  }
+  encodeFilters(out, paint.filters, paint.filter_count);
+  encodeFilters(out, paint.backdrop, paint.backdrop_count);
   return out;
 }
 
@@ -343,6 +360,86 @@ class Chunk : public jsi::MutableBuffer {
   std::vector<uint8_t> bytes_;
 };
 
+class WorkerScripts {
+ public:
+  WorkerScripts(JNIEnv* env, jobject owner) {
+    env->GetJavaVM(&vm_);
+    owner_ = env->NewGlobalRef(owner);
+    jclass type = env->GetObjectClass(owner);
+    method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
+    env->DeleteLocalRef(type);
+  }
+  WorkerScripts(const WorkerScripts&) = delete;
+  WorkerScripts& operator=(const WorkerScripts&) = delete;
+
+  ~WorkerScripts() {
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+      if (vm_->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+      attached = true;
+    }
+    env->DeleteGlobalRef(owner_);
+    if (attached) vm_->DetachCurrentThread();
+  }
+
+  void attach() const {
+    JNIEnv* env = nullptr;
+    vm_->AttachCurrentThread(&env, nullptr);
+  }
+
+  void detach() const { vm_->DetachCurrentThread(); }
+
+  std::optional<std::vector<uint8_t>> fetch(const std::string& url) const {
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return std::nullopt;
+    jstring address = env->NewStringUTF(url.c_str());
+    auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(owner_, method_, address));
+    env->DeleteLocalRef(address);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return std::nullopt;
+    }
+    if (bytes == nullptr) return std::nullopt;
+    std::vector<uint8_t> out(static_cast<size_t>(env->GetArrayLength(bytes)));
+    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
+    env->DeleteLocalRef(bytes);
+    return out;
+  }
+
+ private:
+  JavaVM* vm_ = nullptr;
+  jobject owner_ = nullptr;
+  jmethodID method_ = nullptr;
+};
+
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(JNIEnv* env, jobject owner) {
+  auto scripts = std::make_shared<WorkerScripts>(env, owner);
+  auto platform = std::make_shared<sveltenative::WorkerPlatform>();
+  platform->name = "android";
+  platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->log = [](sveltenative::LogLevel level, const std::string& message) {
+    static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
+                                     ANDROID_LOG_ERROR};
+    __android_log_print(priorities[static_cast<int>(level)], TAG, "%s", message.c_str());
+  };
+  platform->random = [](uint8_t* bytes, size_t length) {
+    size_t filled = 0;
+    while (filled < length) {
+      ssize_t got = getrandom(bytes + filled, length - filled, 0);
+      if (got < 0) {
+        if (errno == EINTR) continue;
+        return false;
+      }
+      filled += static_cast<size_t>(got);
+    }
+    return true;
+  };
+  platform->enterThread = [scripts] { scripts->attach(); };
+  platform->leaveThread = [scripts] { scripts->detach(); };
+  return platform;
+}
+
 struct Host {
   JavaVM* vm;
   jobject owner;
@@ -387,6 +484,10 @@ struct Host {
   std::string languages;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+  ALooper* looper = nullptr;
+  int portsFd = -1;
+  uint32_t ports = 0;
+  std::unique_ptr<sveltenative::Workers> workers;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
   std::map<int32_t, jsi::Function> frames;
@@ -531,13 +632,20 @@ struct Host {
     }
     node.reach = std::fmax(0.0f, source.outline_style == 0 ? 0.0f : source.outline_width + source.outline_offset);
     if (source.outline_style == 1) node.reach = std::fmax(node.reach, source.outline_offset + 3);
-    if (source.effects & 1) {
+    if (source.effects & 5) {
       SnPaint paint = sn_core_paint(core, source.id);
       for (size_t i = 0; i < paint.shadow_count; ++i) {
         const SnShadow& shadow = paint.shadows[i];
         if (shadow.inset) continue;
         node.reach = std::fmax(node.reach, std::fmax(std::fabs(shadow.x), std::fabs(shadow.y)) + shadow.blur + shadow.spread);
       }
+      float spill = 0;
+      for (size_t i = 0; i < paint.filter_count; ++i) {
+        const SnFilter& filter = paint.filters[i];
+        if (filter.kind == 0) spill += filter.amount * 3;
+        if (filter.kind == 9) spill += std::fmax(std::fabs(filter.shadow.x), std::fabs(filter.shadow.y)) + filter.shadow.blur * 1.5f;
+      }
+      node.reach += spill;
     }
     node.dirty = false;
     markDirty(source.id);
@@ -769,7 +877,7 @@ struct Host {
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
-                      (node.readonly ? READONLY : 0) |
+                      (node.pressed ? PRESSED : 0) | (node.readonly ? READONLY : 0) |
                       (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
@@ -783,7 +891,9 @@ struct Host {
       for (int side = 0; side < 4; ++side) {
         out[9 + side] = bits(node.border_width[side]);
         out[13 + side] = argb(node.border_color[side]);
-        out[17 + side] = bits(node.border_radius[side]);
+        out[17 + side] = bits(node.border_radius[side * 2]);
+        out[76 + side] = bits(node.border_radius[side * 2 + 1]);
+        out[80 + side] = argb(node.border_inner_color[side]);
         out[27 + side] = bits(node.padding[side]);
         out[42 + side] = bits(node.image_rect[side]);
       }
@@ -828,6 +938,9 @@ struct Host {
       out[71] = bits(node.placeholder_font.letter_spacing);
       out[72] = node.border_style[0] | node.border_style[1] << 8 | node.border_style[2] << 16 | node.border_style[3] << 24;
       for (int k = 0; k < 3; ++k) out[73 + k] = bits(node.perspective[k]);
+      out[84] = argb(node.outline_shades[0]);
+      out[85] = argb(node.outline_shades[1]);
+      out[86] = node.blend;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -1395,6 +1508,7 @@ struct Host {
       }));
       bridge.setProperty(rt, stores[scope], store);
     }
+    workers->install(rt, bridge);
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);
@@ -1698,6 +1812,23 @@ Host* from(jlong handle) {
   return reinterpret_cast<Host*>(handle);
 }
 
+void wakePorts(void* context) {
+  eventfd_write(static_cast<Host*>(context)->portsFd, 1);
+}
+
+int drainPorts(int fd, int, void* data) {
+  eventfd_t value = 0;
+  eventfd_read(fd, &value);
+  auto* host = static_cast<Host*>(data);
+  for (int round = 0; round < 64; ++round) {
+    bool more = true;
+    host->enter([&] { more = host->workers->deliver(*host->runtime); });
+    if (!more) return 1;
+  }
+  eventfd_write(fd, 1);
+  return 1;
+}
+
 }  // namespace
 
 extern "C" {
@@ -1758,8 +1889,13 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
-  host->runtime = facebook::hermes::makeHermesRuntime(
-      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+  host->looper = ALooper_forThread();
+  ALooper_acquire(host->looper);
+  host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
+  host->ports = sn_ports_attach(wakePorts, host, 0);
+  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
+  host->runtime = sveltenative::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);
 }
@@ -1977,6 +2113,25 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEn
   return out;
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
+                                                                                jfloat width, jfloat height) {
+  float values[13];
+  env->GetFloatArrayRegion(raw, 0, 13, values);
+  SnLayer layer{};
+  std::copy(values, values + 4, layer.origin);
+  std::copy(values + 4, values + 8, layer.position);
+  layer.size_mode = static_cast<uint8_t>(values[8]);
+  layer.size[0] = values[9];
+  layer.size[1] = values[10];
+  layer.repeat[0] = static_cast<uint8_t>(values[11]);
+  layer.repeat[1] = static_cast<uint8_t>(values[12]);
+  float tile[6];
+  sn_layer_tile(&layer, width, height, tile);
+  jfloatArray out = env->NewFloatArray(6);
+  env->SetFloatArrayRegion(out, 0, 6, tile);
+  return out;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);
@@ -2057,12 +2212,18 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFireTimer(JNIEnv*,
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
   Host* host = from(handle);
+  host->workers->terminateAll();
+  sn_ports_detach(host->ports);
+  ALooper_removeFd(host->looper, host->portsFd);
+  ALooper_release(host->looper);
+  close(host->portsFd);
   host->timers.clear();
   host->frames.clear();
   host->running.clear();
   host->swept.reset();
   host->shot.reset();
   host->runtime.reset();
+  host->workers.reset();
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);

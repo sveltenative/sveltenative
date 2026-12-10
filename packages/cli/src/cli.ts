@@ -7,7 +7,6 @@ import {
   OPS,
 } from "@sveltenative/core/internal/dev";
 import { create } from "create-sveltenative";
-import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import {
   existsSync,
@@ -36,7 +35,7 @@ import {
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
 import { rebuildCommand } from "./stamp.ts";
-import { verify } from "./verify.ts";
+import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
 
 type Tree = {
@@ -287,6 +286,15 @@ async function dev(
   process.once("SIGTERM", () => void stop());
 }
 
+function pickedFile(file: string): string {
+  const resolved = path.resolve(file);
+  return JSON.stringify({
+    name: path.basename(resolved),
+    path: resolved,
+    data: readFileSync(resolved).toString("base64"),
+  });
+}
+
 async function drive(
   op: string,
   args: Array<string>,
@@ -300,15 +308,18 @@ async function drive(
   const controller = await Controller.connect(server(port).url);
   try {
     const [target] = await resolveTargets(controller, on);
-    const value = await controller.drive(op, args, target);
     if (op === "screenshot") {
       const file = path.resolve(out);
-      writeFileSync(
-        file,
-        Buffer.from((value as { png: string }).png, "base64"),
-      );
+      writeFileSync(file, await screenshot(controller, target));
       print(file);
-    } else if (op === "tree") {
+      return;
+    }
+    const value = await controller.drive(
+      op,
+      op === "pick" ? args.map((file) => pickedFile(file)) : args,
+      target,
+    );
+    if (op === "tree") {
       print(formatTree(value as Tree).join("\n"));
     } else {
       print(JSON.stringify(value, null, 2));

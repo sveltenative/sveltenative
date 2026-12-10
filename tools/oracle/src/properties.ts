@@ -1,3 +1,10 @@
+const RADII = [
+  "border-top-left-radius",
+  "border-top-right-radius",
+  "border-bottom-right-radius",
+  "border-bottom-left-radius",
+];
+
 export const PROPERTIES = [
   "display",
   "position",
@@ -55,6 +62,9 @@ export const PROPERTIES = [
   "outline-color",
   "outline-offset",
   "filter",
+  "backdrop-filter",
+  "mix-blend-mode",
+  ...RADII,
   "pointer-events",
   "z-index",
   "will-change",

@@ -172,6 +172,14 @@ Long-presses the matched element, which opens its context menu if it has one.
 sveltenative drive longpress <selector>
 ```
 
+## pick
+
+Completes a file picker that is already open with these files, the same way the host handles a user's own pick.
+
+```sh
+sveltenative drive pick <file>...
+```
+
 ## goto
 
 Navigates to a URL, through the SvelteKit router when the app uses it.

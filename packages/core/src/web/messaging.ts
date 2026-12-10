@@ -1,0 +1,504 @@
+import type { Host } from "#host";
+import {
+  deserialize,
+  serializeMessage,
+  setPortHooks,
+  transferList,
+} from "./clone.ts";
+import {
+  dispatch,
+  DOMException,
+  ErrorEvent,
+  Event,
+  EventTarget,
+  MessageEvent,
+  withEventHandlers,
+} from "./events.ts";
+
+type Receiver = (
+  kind: number,
+  data: ArrayBuffer | null,
+  ports: Array<number>,
+) => void;
+type Handler = ((event: Event) => unknown) | null;
+type Proxied = { worker: Worker; local: number };
+type WorkerOptions = { type?: string; name?: string; credentials?: string };
+type StorageHandler = {
+  receive: (worker: Worker, message: Array<unknown>) => void;
+  drop: (worker: Worker) => void;
+};
+
+export const MESSAGE = 0;
+export const ERROR = 1;
+export const FAILED = 2;
+export const NETWORK = 3;
+export const STORAGE = 4;
+export const RUNTIME_PATH = "/__sveltenative/worker-runtime.js";
+
+const TOKEN = Symbol("MessagePort");
+const PROXY_BASE = 0x40_00_00_00;
+const receivers = new Map<number, Receiver>();
+const portIds = new WeakMap<object, number>();
+const proxied = new Map<number, Proxied>();
+const state: {
+  host: Host | null;
+  runtime: string | null;
+  relayed: Host | null;
+  storage: StorageHandler | null;
+  nextProxy: number;
+} = {
+  host: null,
+  runtime: null,
+  relayed: null,
+  storage: null,
+  nextProxy: PROXY_BASE,
+};
+
+export function serveStorage(handler: StorageHandler): void {
+  state.storage = handler;
+}
+
+function host(): Host {
+  if (state.host?.portChannel == null)
+    throw new DOMException(
+      "Messaging needs a native host with ports.",
+      "NotSupportedError",
+    );
+  return state.host;
+}
+
+export function envelope(
+  kind: number,
+  value: unknown,
+  prefix: string,
+  transfer: Array<unknown> = [],
+  source: object | null = null,
+): { json: string; data: ArrayBuffer | null; ports: Array<number> } {
+  const { bytes, ports } = serializeMessage(value, transfer, prefix, source);
+  return { json: String(kind), data: bytes.buffer, ports };
+}
+
+export function post(
+  port: number,
+  kind: number,
+  value: unknown,
+  prefix: string,
+  transfer: Array<unknown> = [],
+  source: object | null = null,
+): void {
+  const { json, data, ports } = envelope(kind, value, prefix, transfer, source);
+  host().portPost?.(port, json, data, ports);
+}
+
+function receive(
+  port: number,
+  json: string,
+  data: ArrayBuffer | null,
+  ports: Array<number>,
+): void {
+  const receiver = receivers.get(port);
+  if (receiver == null) {
+    for (const id of ports) state.host?.portClose?.(id);
+    return;
+  }
+  receiver(Number(json), data, ports);
+}
+
+export function listen(port: number, receiver: Receiver): void {
+  receivers.set(port, receiver);
+  host().portStart?.(port);
+}
+
+export function stopListening(port: number): void {
+  receivers.delete(port);
+}
+
+function createPort(id: number): MessagePort {
+  return new MessagePort(TOKEN, id);
+}
+
+export function open(
+  data: ArrayBuffer | null,
+  ids: Array<number>,
+): { data: unknown; ports: Array<MessagePort> } | null {
+  const ports = ids.map((id) => createPort(id));
+  try {
+    return {
+      data: deserialize(new Uint8Array(data ?? new ArrayBuffer(0)), ports),
+      ports,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function deliver(
+  target: EventTarget,
+  data: ArrayBuffer | null,
+  ids: Array<number>,
+  source: unknown = null,
+): Event {
+  const opened = open(data, ids);
+  const event =
+    opened == null
+      ? new MessageEvent("messageerror", { source })
+      : new MessageEvent("message", {
+          data: opened.data,
+          ports: opened.ports,
+          source,
+        });
+  dispatch(target, event);
+  return event;
+}
+
+export class MessagePort extends EventTarget {
+  #handler: Handler = null;
+  onmessageerror: Handler = null;
+
+  constructor(token?: symbol, id?: number) {
+    super();
+    if (token !== TOKEN || id == null)
+      throw new TypeError(
+        "Failed to construct 'MessagePort': Illegal constructor",
+      );
+    portIds.set(this, id);
+    receivers.set(id, (kind, data, ports) => {
+      if (kind === MESSAGE) deliver(this, data, ports);
+    });
+  }
+
+  get onmessage(): Handler {
+    return this.#handler;
+  }
+
+  set onmessage(handler: Handler) {
+    this.#handler = typeof handler === "function" ? handler : null;
+    this.start();
+  }
+
+  postMessage(message: unknown, options?: unknown): void {
+    const prefix = "Failed to execute 'postMessage' on 'MessagePort': ";
+    const transfer = transferList(options, prefix);
+    const id = portIds.get(this);
+    const { json, data, ports } = envelope(
+      MESSAGE,
+      message,
+      prefix,
+      transfer,
+      this,
+    );
+    if (id != null) host().portPost?.(id, json, data, ports);
+    else for (const port of ports) host().portClose?.(port);
+  }
+
+  start(): void {
+    const id = portIds.get(this);
+    if (id != null) host().portStart?.(id);
+  }
+
+  close(): void {
+    const id = portIds.get(this);
+    if (id == null) return;
+    portIds.delete(this);
+    receivers.delete(id);
+    host().portClose?.(id);
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "MessagePort";
+  }
+}
+withEventHandlers(MessagePort);
+
+setPortHooks({
+  idOf: (value) =>
+    value instanceof MessagePort ? (portIds.get(value) ?? -1) : null,
+  detach: (value) => {
+    const id = portIds.get(value);
+    if (id == null) return;
+    portIds.delete(value);
+    receivers.delete(id);
+  },
+  create: (id) => createPort(id),
+});
+
+export class MessageChannel {
+  readonly port1: MessagePort;
+  readonly port2: MessagePort;
+
+  constructor() {
+    const [first = 0, second = 0] = host().portChannel?.() ?? [];
+    this.port1 = createPort(first);
+    this.port2 = createPort(second);
+  }
+}
+
+export class BroadcastChannel extends EventTarget {
+  #id: number | null;
+  readonly name: string;
+  onmessage: Handler = null;
+  onmessageerror: Handler = null;
+
+  constructor(name: unknown) {
+    super();
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
+      );
+    this.name = String(name);
+    const id = host().portJoin?.(this.name) ?? 0;
+    this.#id = id;
+    listen(id, (kind, data, ports) => {
+      if (kind === MESSAGE) deliver(this, data, ports);
+    });
+  }
+
+  postMessage(message: unknown): void {
+    const prefix = "Failed to execute 'postMessage' on 'BroadcastChannel': ";
+    if (this.#id == null)
+      throw new DOMException(`${prefix}Channel is closed`, "InvalidStateError");
+    post(this.#id, MESSAGE, message, prefix);
+  }
+
+  close(): void {
+    if (this.#id == null) return;
+    receivers.delete(this.#id);
+    host().portClose?.(this.#id);
+    this.#id = null;
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "BroadcastChannel";
+  }
+}
+withEventHandlers(BroadcastChannel);
+
+function isForwarded(id: number, event: Array<unknown>): boolean {
+  const target = proxied.get(id);
+  if (target == null) return false;
+  target.worker.network([event[0], target.local, ...event.slice(1)]);
+  return true;
+}
+
+export function logError(message: string): void {
+  const log: unknown = Reflect.get(console, "error");
+  if (typeof log === "function") Reflect.apply(log, console, [message]);
+}
+
+function relay(): void {
+  const native = host();
+  if (state.relayed === native) return;
+  state.relayed = native;
+  const { responded, received, completed, webEvent } = native;
+  native.responded = (id, ...rest) => {
+    if (!isForwarded(id, ["responded", ...rest])) responded?.(id, ...rest);
+  };
+  native.received = (id, chunk) => {
+    if (!isForwarded(id, ["received", chunk])) received?.(id, chunk);
+  };
+  native.completed = (id, error) => {
+    if (isForwarded(id, ["completed", error])) proxied.delete(id);
+    else completed?.(id, error);
+  };
+  native.webEvent = (op, id, json, data) => {
+    if (!isForwarded(id, ["webEvent", op, json, data]))
+      return webEvent?.(op, id, json, data) ?? "";
+    if (op === "ws.close") proxied.delete(id);
+    return "";
+  };
+}
+
+function scriptURL(url: unknown, prefix: string): string {
+  try {
+    const base = (Reflect.get(globalThis, "location") as Location | undefined)
+      ?.href;
+    return new URL(String(url), base).href;
+  } catch {
+    throw new DOMException(
+      `${prefix}The URL '${String(url)}' is invalid.`,
+      "SyntaxError",
+    );
+  }
+}
+
+export function setRuntimeURL(url: string): void {
+  state.runtime = url;
+}
+
+function runtimeURL(): string {
+  if (state.runtime != null) return state.runtime;
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  for (const base of [state.host?.baseURL, location?.href]) {
+    if (base == null || !URL.canParse(RUNTIME_PATH, base)) continue;
+    return new URL(RUNTIME_PATH, base).href;
+  }
+  return RUNTIME_PATH;
+}
+
+export class Worker extends EventTarget {
+  #port: number | null;
+  #id: number;
+  readonly #requests = new Map<number, number>();
+  onmessage: Handler = null;
+  onmessageerror: Handler = null;
+  onerror: Handler = null;
+
+  constructor(url: unknown, options: WorkerOptions = {}) {
+    super();
+    const prefix = "Failed to construct 'Worker': ";
+    if (arguments.length === 0)
+      throw new TypeError(`${prefix}1 argument required, but only 0 present.`);
+    const href = scriptURL(url, prefix);
+    const type = options.type ?? "classic";
+    if (type !== "classic" && type !== "module")
+      throw new TypeError(
+        `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
+      );
+    const native = host();
+    if (native.workerStart == null)
+      throw new DOMException(
+        `${prefix}This host cannot start workers.`,
+        "NotSupportedError",
+      );
+    relay();
+    const [mine = 0, theirs = 0] = native.portChannel?.() ?? [];
+    this.#port = mine;
+    listen(mine, (kind, data, ports) => {
+      this.#receive(kind, data, ports);
+    });
+    const navigator = globalThis.navigator as Navigator | undefined;
+    this.#id = native.workerStart(
+      theirs,
+      JSON.stringify({
+        url: href,
+        name: options.name ?? "",
+        type,
+        port: theirs,
+        runtime: runtimeURL(),
+        languages: navigator?.languages ?? [],
+        userAgent: navigator?.userAgent ?? "",
+        platform: native.platform ?? "",
+      }),
+    );
+  }
+
+  #forward(request: Array<unknown>): void {
+    const native = host();
+    const [op, local, ...rest] = request;
+    switch (op) {
+      case "request": {
+        const [method, url, headers, body] = rest;
+        native.request?.(
+          this.#proxy(Number(local)),
+          String(method),
+          String(url),
+          headers as Array<[string, string]>,
+          (body as ArrayBuffer | null) ?? null,
+        );
+        break;
+      }
+      case "cancel": {
+        const id = this.#requests.get(Number(local));
+        if (id != null) native.cancelRequest?.(id);
+        break;
+      }
+      case "web": {
+        const [name, json, data] = rest;
+        native.web?.(
+          String(name),
+          this.#proxy(Number(local)),
+          String(json),
+          (data as ArrayBuffer | null) ?? null,
+        );
+        break;
+      }
+      default:
+    }
+  }
+
+  #receive(kind: number, data: ArrayBuffer | null, ports: Array<number>): void {
+    if (kind === MESSAGE) {
+      deliver(this, data, ports);
+      return;
+    }
+    const opened = open(data, ports);
+    if (kind === NETWORK && Array.isArray(opened?.data)) {
+      this.#forward(opened.data as Array<unknown>);
+    } else if (kind === STORAGE && Array.isArray(opened?.data)) {
+      state.storage?.receive(this, opened.data as Array<unknown>);
+    } else if (kind === FAILED) {
+      dispatch(this, new Event("error"));
+    } else if (kind === ERROR) {
+      const detail = (opened?.data ?? {}) as Record<string, unknown>;
+      const event = new ErrorEvent("error", {
+        cancelable: true,
+        message: String(detail.message ?? ""),
+        filename: String(detail.filename ?? ""),
+        lineno: Number(detail.lineno ?? 0),
+        colno: Number(detail.colno ?? 0),
+      });
+      dispatch(this, event);
+      if (!event.defaultPrevented) logError(event.message);
+    }
+  }
+
+  #proxy(local: number): number {
+    const known = this.#requests.get(local);
+    if (known != null) return known;
+    state.nextProxy += 1;
+    this.#requests.set(local, state.nextProxy);
+    proxied.set(state.nextProxy, { worker: this, local });
+    return state.nextProxy;
+  }
+
+  postMessage(message: unknown, options?: unknown): void {
+    const prefix = "Failed to execute 'postMessage' on 'Worker': ";
+    const transfer = transferList(options, prefix);
+    const { json, data, ports } = envelope(MESSAGE, message, prefix, transfer);
+    if (this.#port != null) host().portPost?.(this.#port, json, data, ports);
+    else for (const port of ports) host().portClose?.(port);
+  }
+
+  terminate(): void {
+    if (this.#port == null) return;
+    const native = host();
+    native.workerTerminate?.(this.#id);
+    state.storage?.drop(this);
+    receivers.delete(this.#port);
+    native.portClose?.(this.#port);
+    this.#port = null;
+    for (const id of this.#requests.values()) {
+      if (!proxied.delete(id)) continue;
+      native.cancelRequest?.(id);
+      native.web?.("ws.close", id, "{}", null);
+    }
+    this.#requests.clear();
+  }
+
+  storage(message: Array<unknown>): void {
+    if (this.#port != null) post(this.#port, STORAGE, message, "");
+  }
+
+  network(event: Array<unknown>): void {
+    if (this.#port == null) return;
+    const transfer = event.filter((item) => item instanceof ArrayBuffer);
+    post(this.#port, NETWORK, event, "", transfer);
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "Worker";
+  }
+}
+withEventHandlers(Worker);
+
+export function connectMessaging(native: Host): void {
+  state.host = native;
+  native.portMessage = receive;
+}
+
+export const messagingGlobals = {
+  MessagePort,
+  MessageChannel,
+  BroadcastChannel,
+  Worker,
+};

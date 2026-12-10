@@ -1,3 +1,7 @@
+import type { Buffer } from "node:buffer";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
 
 export type Run = (command: string, args: Array<string>) => Promise<string>;
@@ -179,4 +183,53 @@ export async function targets(
   return on.map((name) =>
     isKnown(name) ? name : (match(devices, name)?.name ?? name),
   );
+}
+
+export async function screen(
+  target: string | undefined,
+  connected: ReadonlyArray<{ name: string; platform: string }>,
+  run: Run,
+  capture: (command: string, args: Array<string>) => Promise<Buffer>,
+): Promise<Buffer | null> {
+  const named = connected.filter(
+    (device) =>
+      target == null || device.name === target || device.platform === target,
+  );
+  const [device] = named;
+  if (device == null || named.length > 1) return null;
+  const { platform } = device;
+  if (platform !== "ios" && platform !== "android") return null;
+  const natives = await nativeDevices(run, [platform]);
+  const local = natives.filter(
+    (native) => native.running && native.name === device.name,
+  );
+  const [native] = local;
+  if (native == null || local.length > 1) return null;
+  try {
+    if (platform === "android")
+      return await capture("adb", [
+        "-s",
+        native.id,
+        "exec-out",
+        "screencap",
+        "-p",
+      ]);
+    const folder = mkdtempSync(path.join(tmpdir(), "sveltenative-"));
+    try {
+      const file = path.join(folder, "screen.png");
+      await run("xcrun", [
+        "simctl",
+        "io",
+        native.id,
+        "screenshot",
+        "--type=png",
+        file,
+      ]);
+      return readFileSync(file);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  } catch {
+    return null;
+  }
 }

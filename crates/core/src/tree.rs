@@ -119,7 +119,18 @@ pub struct Element {
     pub style_attr: String,
     pub state: State,
     pub natural: Option<(f32, f32)>,
+    pub label: Option<String>,
     pub svg: bool,
+}
+
+pub const NO_FILE: &str = "No file chosen";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LabeledInput {
+    Submit,
+    Reset,
+    Button,
+    File,
 }
 
 const SVG_MIXED_CASE: [&str; 32] = [
@@ -173,6 +184,41 @@ impl Element {
             style_attr: String::new(),
             state: State::default(),
             natural: None,
+            label: None,
+        }
+    }
+
+    pub fn labeled_input(&self) -> Option<LabeledInput> {
+        if self.tag != "input" || self.svg {
+            return None;
+        }
+        match self.attr("type")?.to_ascii_lowercase().as_str() {
+            "submit" => Some(LabeledInput::Submit),
+            "reset" => Some(LabeledInput::Reset),
+            "button" => Some(LabeledInput::Button),
+            "file" => Some(LabeledInput::File),
+            _ => None,
+        }
+    }
+
+    pub fn file_status(&self) -> &str {
+        self.label.as_deref().unwrap_or(NO_FILE)
+    }
+
+    pub fn file_button(&self) -> &'static str {
+        if self.attr("multiple").is_some() {
+            "Choose Files"
+        } else {
+            "Choose File"
+        }
+    }
+
+    pub fn button_label(&self) -> &str {
+        match (self.attr("value"), self.labeled_input()) {
+            (Some(value), _) => value,
+            (None, Some(LabeledInput::Submit)) => "Submit",
+            (None, Some(LabeledInput::Reset)) => "Reset",
+            _ => "",
         }
     }
 
@@ -331,6 +377,25 @@ impl Tree {
         });
         *self.slot(id) = Some(Node::new(kind));
         id
+    }
+
+    pub fn is_button(&self, id: NodeId) -> bool {
+        let Some(element) = self.element(id) else {
+            return false;
+        };
+        match element.tag.as_str() {
+            "button" => true,
+            "input" => matches!(
+                element.labeled_input(),
+                Some(LabeledInput::Submit | LabeledInput::Reset | LabeledInput::Button)
+            ),
+            "::before" => self
+                .node(id)
+                .parent
+                .and_then(|parent| self.element(parent))
+                .is_some_and(|parent| parent.labeled_input() == Some(LabeledInput::File)),
+            _ => false,
+        }
     }
 
     pub fn pseudo(&self, id: NodeId, pseudo: Pseudo) -> Option<NodeId> {

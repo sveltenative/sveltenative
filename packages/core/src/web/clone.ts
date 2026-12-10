@@ -1,4 +1,4 @@
-import { DOMException } from "./events.ts";
+import { DOMException, Event, EventTarget } from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
 import { fromCodeUnits } from "./keys.ts";
 
@@ -26,7 +26,23 @@ const Tag = {
   Error: 20,
   Blob: 21,
   File: 22,
+  Port: 23,
+  Exception: 24,
 } as const;
+
+export type Cloned = { bytes: Uint8Array<ArrayBuffer>; ports: Array<number> };
+
+export type PortHooks = {
+  idOf: (value: object) => number | null;
+  detach: (value: object) => void;
+  create: (id: number) => object;
+};
+
+const registry: { hooks: PortHooks | null } = { hooks: null };
+
+export function setPortHooks(next: PortHooks): void {
+  registry.hooks = next;
+}
 
 type ViewConstructor = new (
   buffer: ArrayBuffer,
@@ -66,13 +82,31 @@ const UNCLONEABLE = new Set([
   "SharedArrayBuffer",
   "Symbol",
 ]);
+const CLONE_PREFIX = "Failed to execute 'structuredClone' on 'Window': ";
 
 function tagOf(value: object): string {
   return Object.prototype.toString.call(value).slice(8, -1);
 }
 
-function uncloneable(what: string): DOMException {
-  return new DOMException(`${what} could not be cloned.`, "DataCloneError");
+function cloneError(prefix: string, message: string): DOMException {
+  return new DOMException(`${prefix}${message}`, "DataCloneError");
+}
+
+function isDetached(buffer: ArrayBuffer): boolean {
+  const detached: unknown = Reflect.get(buffer, "detached");
+  return detached === true;
+}
+
+function detach(buffer: ArrayBuffer): void {
+  const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
+  const native: unknown =
+    hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");
+  if (typeof native === "function") Reflect.apply(native, undefined, [buffer]);
+  else buffer.transfer();
+}
+
+function isIterable(value: object): boolean {
+  return typeof Reflect.get(value, Symbol.iterator) === "function";
 }
 
 function corrupt(): DOMException {
@@ -84,6 +118,17 @@ class Writer {
   private view = new DataView(this.bytes.buffer);
   private length = 0;
   private readonly seen = new Map<object, number>();
+  private readonly ports = new Map<object, number>();
+  private readonly prefix: string;
+
+  constructor(prefix: string, ports: Array<object> = []) {
+    this.prefix = prefix;
+    for (const port of ports) this.ports.set(port, this.ports.size);
+  }
+
+  private uncloneable(what: string): DOMException {
+    return cloneError(this.prefix, `${what} could not be cloned.`);
+  }
 
   private reserve(size: number): void {
     if (this.length + size <= this.bytes.byteLength) return;
@@ -167,7 +212,7 @@ class Writer {
 
   private arrayView(tag: string, value: ArrayBufferView): void {
     const kind = VIEWS.findIndex(([name]) => name === tag);
-    if (kind === -1) throw uncloneable(`#<${tag}>`);
+    if (kind === -1) throw this.uncloneable(`#<${tag}>`);
     this.byte(Tag.View);
     this.byte(kind);
     this.object(value.buffer);
@@ -194,18 +239,37 @@ class Writer {
     }
   }
 
+  private optional(value: unknown): void {
+    this.byte(typeof value === "string" ? 1 : 0);
+    if (typeof value === "string") this.string(value);
+  }
+
   private error(value: object): void {
+    if (value instanceof DOMException || tagOf(value) === "DOMException") {
+      this.byte(Tag.Exception);
+      this.string(String(Reflect.get(value, "name")));
+      this.string(String(Reflect.get(value, "message")));
+      return;
+    }
     this.byte(Tag.Error);
     const name = String(Reflect.get(value, "name"));
     this.string(ERRORS.has(name) ? name : "Error");
     const message = Object.getOwnPropertyDescriptor(value, "message");
-    this.byte(message == null ? 0 : 1);
-    if (message != null) this.string(String(message.value));
+    this.optional(message == null ? null : String(message.value));
+    this.optional(Reflect.get(value, "stack"));
+    const hasCause = Object.hasOwn(value, "cause");
+    this.byte(hasCause ? 1 : 0);
+    if (hasCause) this.write(Reflect.get(value, "cause"));
   }
 
   private builtin(tag: string, value: object): boolean {
     switch (tag) {
       case "ArrayBuffer": {
+        if (isDetached(value as ArrayBuffer))
+          throw cloneError(
+            this.prefix,
+            "An ArrayBuffer is detached and could not be cloned.",
+          );
         this.byte(Tag.ArrayBuffer);
         this.raw(new Uint8Array(value as ArrayBuffer));
         return true;
@@ -246,7 +310,8 @@ class Writer {
         this.collection(value as Map<unknown, unknown> | Set<unknown>);
         return true;
       }
-      case "Error": {
+      case "Error":
+      case "DOMException": {
         this.error(value);
         return true;
       }
@@ -262,10 +327,32 @@ class Writer {
     }
   }
 
+  private port(value: object): boolean {
+    const index = this.ports.get(value);
+    if (index != null) {
+      this.byte(Tag.Port);
+      this.u32(index);
+      return true;
+    }
+    if (registry.hooks?.idOf(value) != null)
+      throw cloneError(
+        this.prefix,
+        "A MessagePort could not be cloned because it was not transferred.",
+      );
+    return false;
+  }
+
   private object(value: object): void {
-    if (this.remember(value)) return;
+    if (this.remember(value) || this.port(value)) return;
     const tag = tagOf(value);
-    if (UNCLONEABLE.has(tag)) throw uncloneable(`#<${tag}>`);
+    if (
+      UNCLONEABLE.has(tag) ||
+      value instanceof EventTarget ||
+      value instanceof Event
+    )
+      throw this.uncloneable(
+        `#<${UNCLONEABLE.has(tag) ? tag : value.constructor.name}>`,
+      );
     if (value instanceof Blob) this.blob(value);
     else if (ArrayBuffer.isView(value)) this.arrayView(tag, value);
     else if (!this.builtin(tag, value)) {
@@ -299,11 +386,9 @@ class Writer {
         this.string(value);
         return;
       }
-      case "symbol": {
-        throw uncloneable("Symbol()");
-      }
+      case "symbol":
       case "function": {
-        throw uncloneable(String(value));
+        throw this.uncloneable(String(value));
       }
       case "object": {
         if (value === null) this.byte(Tag.Null);
@@ -322,9 +407,11 @@ class Reader {
   private readonly view: DataView;
   private readonly objects: Array<unknown> = [];
   private readonly bytes: Uint8Array;
+  private readonly ports: Array<object>;
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, ports: Array<object>) {
     this.bytes = bytes;
+    this.ports = ports;
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
@@ -411,11 +498,30 @@ class Reader {
     return set;
   }
 
+  private optional(): string | null {
+    return this.byte() === 1 ? this.string() : null;
+  }
+
   private error(): Error {
     const Constructor = ERRORS.get(this.string()) ?? Error;
-    const error =
-      this.byte() === 1 ? new Constructor(this.string()) : new Constructor();
-    return this.keep(error);
+    const message = this.optional();
+    const error = this.keep(
+      message == null ? new Constructor() : new Constructor(message),
+    );
+    const stack = this.optional();
+    if (stack != null)
+      Object.defineProperty(error, "stack", {
+        value: stack,
+        writable: true,
+        configurable: true,
+      });
+    if (this.byte() === 1)
+      Object.defineProperty(error, "cause", {
+        value: this.read(),
+        writable: true,
+        configurable: true,
+      });
+    return error;
   }
 
   private file(): File {
@@ -456,6 +562,13 @@ class Reader {
       }
       case Tag.View: {
         return this.arrayView();
+      }
+      case Tag.Port: {
+        return this.keep(this.ports[this.u32()] ?? null);
+      }
+      case Tag.Exception: {
+        const name = this.string();
+        return this.keep(new DOMException(this.string(), name));
       }
       default: {
         throw corrupt();
@@ -519,20 +632,122 @@ class Reader {
   }
 }
 
+function bufferAt(
+  item: unknown,
+  buffers: Array<ArrayBuffer>,
+  index: number,
+  prefix: string,
+): ArrayBuffer {
+  if (
+    typeof item !== "object" ||
+    item === null ||
+    tagOf(item) !== "ArrayBuffer"
+  )
+    throw new TypeError(
+      `${prefix}Value at index ${index} does not have a transferable type.`,
+    );
+  const buffer = item as ArrayBuffer;
+  if (buffers.includes(buffer))
+    throw cloneError(
+      prefix,
+      `ArrayBuffer at index ${index} is a duplicate of an earlier ArrayBuffer.`,
+    );
+  if (isDetached(buffer))
+    throw cloneError(
+      prefix,
+      `ArrayBuffer at index ${index} is already detached.`,
+    );
+  return buffer;
+}
+
+function split(
+  transfer: Iterable<unknown>,
+  prefix: string,
+): { buffers: Array<ArrayBuffer>; ports: Array<object> } {
+  const buffers: Array<ArrayBuffer> = [];
+  const ports: Array<object> = [];
+  let index = 0;
+  for (const item of transfer) {
+    const id =
+      typeof item === "object" && item !== null
+        ? registry.hooks?.idOf(item)
+        : null;
+    if (id == null) buffers.push(bufferAt(item, buffers, index, prefix));
+    else if (id === -1)
+      throw cloneError(prefix, `Port at index ${index} is already neutered.`);
+    else if (ports.includes(item as object))
+      throw cloneError(
+        prefix,
+        `Message port at index ${index} is a duplicate of an earlier port.`,
+      );
+    else ports.push(item as object);
+    index++;
+  }
+  return { buffers, ports };
+}
+
+export function transferList(options: unknown, prefix: string): Array<unknown> {
+  if (options == null) return [];
+  if (typeof options !== "object")
+    throw new TypeError(
+      `${prefix}The provided value cannot be converted to a sequence.`,
+    );
+  if (isIterable(options)) return [...(options as Iterable<unknown>)];
+  const transfer = (options as { transfer?: unknown }).transfer;
+  if (transfer == null) return [];
+  if (typeof transfer !== "object" || !isIterable(transfer))
+    throw new TypeError(
+      `${prefix}Failed to read the 'transfer' property from 'StructuredSerializeOptions': The provided value cannot be converted to a sequence.`,
+    );
+  return [...(transfer as Iterable<unknown>)];
+}
+
+export function serializeMessage(
+  value: unknown,
+  transfer: Array<unknown>,
+  prefix: string,
+  source: object | null = null,
+): Cloned {
+  const { buffers, ports } = split(transfer, prefix);
+  const sourceIndex = source == null ? -1 : ports.indexOf(source);
+  if (sourceIndex !== -1)
+    throw cloneError(
+      prefix,
+      `Port at index ${sourceIndex} contains the source port.`,
+    );
+  const writer = new Writer(prefix, ports);
+  writer.write(value);
+  const ids = ports.map((port) => registry.hooks?.idOf(port) ?? 0);
+  for (const buffer of buffers) detach(buffer);
+  for (const port of ports) registry.hooks?.detach(port);
+  return { bytes: writer.result(), ports: ids };
+}
+
 export function serialize(value: unknown): Uint8Array<ArrayBuffer> {
-  const writer = new Writer();
+  const writer = new Writer("");
   writer.write(value);
   return writer.result();
 }
 
-export function deserialize(bytes: Uint8Array): unknown {
-  return new Reader(bytes).read();
+export function deserialize(
+  bytes: Uint8Array,
+  ports: Array<object> = [],
+): unknown {
+  return new Reader(bytes, ports).read();
 }
 
-export function structuredClone<T>(value: T): T {
+export function structuredClone(value: unknown, options?: unknown): unknown {
   if (arguments.length === 0)
     throw new TypeError(
-      "Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.",
+      `${CLONE_PREFIX}1 argument required, but only 0 present.`,
     );
-  return deserialize(serialize(value)) as T;
+  const { bytes, ports } = serializeMessage(
+    value,
+    transferList(options, CLONE_PREFIX),
+    CLONE_PREFIX,
+  );
+  return deserialize(
+    bytes,
+    ports.map((id) => registry.hooks?.create(id) ?? {}),
+  );
 }

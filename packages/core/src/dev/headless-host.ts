@@ -7,9 +7,12 @@ import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
+import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessWeb, transfer } from "#headless-web";
+import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
+import { workerRuntime } from "#vite-workers";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 type NativeCore = {
@@ -52,8 +55,6 @@ const native = binding as {
 const FRAME = 1000 / 60;
 const EVENTS = 2;
 
-function quiet(): void {}
-
 function sqliteStorage(path: string): HostStorage {
   const database = new DatabaseSync(path);
   database.exec(
@@ -80,44 +81,8 @@ function sqliteStorage(path: string): HostStorage {
   };
 }
 
-function hermesGlobals(
-  report: (error: unknown) => void,
-): Record<string, unknown> {
-  const guarded =
-    (callback: (...args: Array<unknown>) => void, args: Array<unknown>) =>
-    (): void => {
-      try {
-        callback(...args);
-      } catch (error) {
-        report(error);
-      }
-    };
-  return {
-    console: {
-      log: quiet,
-      info: quiet,
-      warn: quiet,
-      error: quiet,
-      debug: quiet,
-    },
-    setTimeout: (
-      callback: (...args: Array<unknown>) => void,
-      delay?: number,
-      ...args: Array<unknown>
-    ) => setTimeout(guarded(callback, args), delay),
-    clearTimeout,
-    queueMicrotask: (callback: () => void) => {
-      queueMicrotask(guarded(callback, []));
-    },
-    atob,
-    btoa,
-    TextEncoder,
-    TextDecoder,
-    performance: { now: () => performance.now() },
-  };
-}
-
 export class HeadlessHost {
+  private workers: HeadlessWorkers | null = null;
   private readonly url: string;
   private readonly script: string | null;
   private page: string | null = null;
@@ -390,6 +355,15 @@ export class HeadlessHost {
         void this.restart();
       },
     };
+    const workers = new HeadlessWorkers({
+      target: () => host,
+      report: (error) => {
+        host.uncaught?.(error);
+      },
+      source: workerRuntime,
+    });
+    this.workers = workers;
+    Object.assign(host, workers.host());
     natives.connect(host);
     web.connect(host);
     socket?.addEventListener("message", (event: MessageEvent<string>) => {
@@ -432,6 +406,8 @@ export class HeadlessHost {
     this.ticker = null;
     this.socket?.close();
     this.socket = null;
+    this.workers?.close();
+    this.workers = null;
     if (this.onRejection != null)
       process.off("unhandledRejection", this.onRejection);
     this.onRejection = null;

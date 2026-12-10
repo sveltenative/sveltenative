@@ -1,0 +1,203 @@
+import { Worker as Thread } from "node:worker_threads";
+import { binding } from "#binding";
+import type { Host } from "./host.ts";
+
+type Delivery = {
+  port: number;
+  json: string;
+  data: Uint8Array | null;
+  ports: Array<number>;
+};
+
+type Ports = {
+  portsAttach: (wake?: () => void, parent?: number) => number;
+  portsWake: (runtime: number, wake: () => void) => void;
+  portsDetach: (runtime: number) => void;
+  portsChannel: (runtime: number) => Array<number>;
+  portsJoin: (runtime: number, name: string) => number;
+  portsPost: (
+    runtime: number,
+    port: number,
+    json: string,
+    data: Uint8Array | null,
+    ports: Array<number>,
+  ) => boolean;
+  portsStart: (runtime: number, port: number) => void;
+  portsClose: (runtime: number, port: number) => void;
+  portsTransfer: (from: number, port: number, to: number) => boolean;
+  portsNext: (runtime: number) => Delivery | null;
+};
+
+export type WorkerHost = Required<
+  Pick<
+    Host,
+    | "portChannel"
+    | "portPost"
+    | "portStart"
+    | "portClose"
+    | "portJoin"
+    | "workerStart"
+    | "workerTerminate"
+  >
+>;
+
+const ports = binding as Ports;
+const THREAD = new URL(
+  `headless-worker${import.meta.filename.slice(import.meta.filename.lastIndexOf("."))}`,
+  import.meta.url,
+);
+
+function arrayBuffer(bytes: Uint8Array | null): ArrayBuffer | null {
+  if (bytes == null) return null;
+  return bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+}
+
+export class HeadlessWorkers {
+  private readonly target: () => Host | null;
+  private readonly report: (error: unknown) => void;
+  private readonly source: () => Promise<string>;
+  private readonly threads = new Map<
+    number,
+    { child: number; thread: Thread | null }
+  >();
+  private nextId = 0;
+  private isDraining = false;
+  private isClosed = false;
+  readonly runtime: number;
+
+  constructor({
+    target,
+    report,
+    source,
+    runtime,
+  }: {
+    target: () => Host | null;
+    report: (error: unknown) => void;
+    source: () => Promise<string>;
+    runtime?: number;
+  }) {
+    this.target = target;
+    this.report = report;
+    this.source = source;
+    const wake = (): void => {
+      this.schedule();
+    };
+    if (runtime == null) {
+      this.runtime = ports.portsAttach(wake);
+    } else {
+      this.runtime = runtime;
+      ports.portsWake(runtime, wake);
+    }
+  }
+
+  private schedule(): void {
+    if (this.isDraining || this.isClosed) return;
+    this.isDraining = true;
+    setImmediate(() => {
+      this.isDraining = false;
+      this.drain();
+    });
+  }
+
+  private drain(): void {
+    if (this.isClosed) return;
+    const message = ports.portsNext(this.runtime);
+    if (message == null) return;
+    this.schedule();
+    try {
+      this.target()?.portMessage?.(
+        message.port,
+        message.json,
+        arrayBuffer(message.data),
+        message.ports,
+      );
+    } catch (error) {
+      this.report(error);
+    }
+  }
+
+  private start(port: number, options: string): number {
+    const child = ports.portsAttach(undefined, this.runtime);
+    ports.portsTransfer(this.runtime, port, child);
+    const id = ++this.nextId;
+    const entry: { child: number; thread: Thread | null } = {
+      child,
+      thread: null,
+    };
+    this.threads.set(id, entry);
+    void this.spawn(id, entry, options);
+    return id;
+  }
+
+  private async spawn(
+    id: number,
+    entry: { child: number; thread: Thread | null },
+    options: string,
+  ): Promise<void> {
+    let source: string;
+    try {
+      source = await this.source();
+    } catch (error) {
+      this.report(error);
+      return;
+    }
+    if (this.threads.get(id) !== entry) return;
+    const thread = new Thread(THREAD, {
+      workerData: { runtime: entry.child, options, source },
+    });
+    entry.thread = thread;
+    thread.on("error", (error) => {
+      this.report(error);
+    });
+    thread.on("exit", () => {
+      if (this.threads.get(id) === entry) this.terminate(id);
+    });
+  }
+
+  private terminate(id: number): void {
+    const entry = this.threads.get(id);
+    if (entry == null) return;
+    this.threads.delete(id);
+    void entry.thread?.terminate();
+    ports.portsDetach(entry.child);
+  }
+
+  host(): WorkerHost {
+    const runtime = this.runtime;
+    return {
+      portChannel: () => ports.portsChannel(runtime),
+      portPost: (port, json, data, transferred) =>
+        ports.portsPost(
+          runtime,
+          port,
+          json,
+          data == null ? null : new Uint8Array(data),
+          transferred,
+        ),
+      portStart: (port) => {
+        ports.portsStart(runtime, port);
+      },
+      portClose: (port) => {
+        ports.portsClose(runtime, port);
+      },
+      portJoin: (name) => ports.portsJoin(runtime, name),
+      workerStart: (port, options) => this.start(port, options),
+      workerTerminate: (id) => {
+        this.terminate(id);
+      },
+    };
+  }
+
+  get count(): number {
+    return this.threads.size;
+  }
+
+  close(): void {
+    for (const id of this.threads.keys()) this.terminate(id);
+    this.isClosed = true;
+    ports.portsDetach(this.runtime);
+  }
+}

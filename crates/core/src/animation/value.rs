@@ -230,7 +230,7 @@ pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
         return Some(color(style.border_color[i]));
     }
     if let Some(i) = style::corner_index(name) {
-        return Some(Value::Length(style.border_radius[i]));
+        return Some(Value::Positions(vec![style.border_radius[i]]));
     }
     Some(match name {
         "opacity" => Value::Number(style.opacity),
@@ -351,7 +351,7 @@ pub fn write(
             } else if let Some(i) = side(name, "border-", "-width") {
                 style.border_width[i] = len.px;
             } else if let Some(i) = style::corner_index(name) {
-                style.border_radius[i] = len;
+                style.border_radius[i] = [len, len];
             } else {
                 match name {
                     "font-size" => style.font_size = len.px,
@@ -395,6 +395,11 @@ pub fn write(
         Value::Visible(visible) => {
             style.visible = *visible;
             style.collapse = false;
+        }
+        Value::Positions(positions) if style::corner_index(name).is_some() => {
+            if let (Some(i), Some(radius)) = (style::corner_index(name), positions.first()) {
+                style.border_radius[i] = radius.map(|len| clamp_len(name, len));
+            }
         }
         _ => {
             let paint = Rc::make_mut(&mut style.paint);

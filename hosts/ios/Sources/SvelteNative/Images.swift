@@ -13,6 +13,8 @@ final class Images {
   }
 
   var deliver: ((Array<NSNumber>) -> Void)?
+  var backgroundLoaded: ((URL) -> Void)?
+  private var loading: Set<URL> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
   private var isScheduled = false
@@ -68,6 +70,20 @@ final class Images {
       view.showImage(image.cgImage)
     }
     sources[id] = source
+  }
+
+  func background(_ url: URL) -> CGImage? {
+    let request = ImageRequest(url: url)
+    if let cached = pipeline.cache[request]?.image.cgImage { return cached }
+    guard !loading.contains(url) else { return nil }
+    loading.insert(url)
+    Task { [weak self, pipeline] in
+      let image = try? await pipeline.image(for: request)
+      guard let self else { return }
+      self.loading.remove(url)
+      if image != nil { self.backgroundLoaded?(url) }
+    }
+    return nil
   }
 
   func hide(_ id: UInt32) {

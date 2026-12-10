@@ -13,7 +13,8 @@ import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
-import { HeadlessWeb } from "./headless-web.ts";
+import { HeadlessWeb, transfer } from "./headless-web.ts";
+import { HeadlessWorkers } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -38,8 +39,11 @@ import renderer, {
 import { CacheStorage } from "./web/caches.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
+import { report } from "./web/events.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import { IntersectionObserver } from "./web/intersection.ts";
+import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
+import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
 export type Viewport = {
@@ -165,6 +169,7 @@ export class Headless {
   private readonly instance: Record<string, unknown>;
   private readonly images: (src: string) => ImageSize;
   private readonly loaded = new Map<SNElement, string>();
+  private readonly requests = new Map<number, AbortController>();
   private viewport: Viewport;
   private time: number;
   readonly core = shared;
@@ -177,6 +182,7 @@ export class Headless {
   clipboard = "";
   readonly natives: HeadlessNatives;
   readonly web: HeadlessWeb;
+  readonly workers: HeadlessWorkers;
 
   constructor(
     component: Component,
@@ -223,6 +229,21 @@ export class Headless {
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
       web: (op, id, json, data) => this.web.call(op, id, json, data),
+      request: (id, method, url, headers, body) => {
+        const controller = new AbortController();
+        this.requests.set(id, controller);
+        void transfer(
+          host,
+          id,
+          url,
+          { method, headers, body },
+          controller.signal,
+        ).finally(() => this.requests.delete(id));
+      },
+      cancelRequest: (id) => {
+        this.requests.get(id)?.abort();
+        this.web.cancel(id);
+      },
       share: (id, title, text, url) => {
         this.shares.push({ id, title, text, url });
       },
@@ -231,6 +252,17 @@ export class Headless {
         this.clipboard = text;
       },
     };
+    this.workers = new HeadlessWorkers({
+      target: () => host,
+      report,
+      source: async () => {
+        const { workerRuntime } = await import("./vite-workers.ts");
+        return workerRuntime();
+      },
+    });
+    Object.assign(host, this.workers.host());
+    connectMessaging(host);
+    Object.assign(globalThis, messagingGlobals);
     connect(host);
     settleAfterHostEvents(() => {
       this.settle();
@@ -239,11 +271,11 @@ export class Headless {
     this.web.connect(host);
     const store = hostDataStore("http://localhost");
     if (store != null) {
-      const storage = {
-        ...createIndexedDB(store),
-        caches: new CacheStorage(store),
-      };
-      for (const [name, value] of Object.entries(storage))
+      const indexedDB = createIndexedDB(store);
+      const caches = new CacheStorage(store);
+      serveEngine({ indexedDB, caches });
+      const storage = Object.entries({ ...indexedDB, caches });
+      for (const [name, value] of storage)
         Object.defineProperty(globalThis, name, {
           value,
           writable: true,
@@ -581,6 +613,7 @@ export class Headless {
   }
 
   async destroy(): Promise<void> {
+    this.workers.close();
     await unmount(this.instance);
     this.settle();
     for (const handle of this.natives.views.keys())

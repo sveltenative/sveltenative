@@ -36,7 +36,6 @@ public final class HubSession: NSObject, URLSessionWebSocketDelegate {
       do {
         let (data, sourceURL) = try await script(session)
         guard current == generation else { return }
-        delay = .milliseconds(250)
         connect()
         view.reset()
         view.load(data, sourceURL: sourceURL)
@@ -111,6 +110,7 @@ public final class HubSession: NSObject, URLSessionWebSocketDelegate {
   private func opened(_ task: URLSessionWebSocketTask) {
     guard task === socket else { return }
     isOpen = true
+    delay = .milliseconds(250)
     let pending = queue
     queue = []
     for text in pending { send(text) }

@@ -8,7 +8,10 @@
         "test/fixtures/**/main.ts",
         "src/dev/{client,device,driver,remote}.ts",
         "src/kit/{start,svelte,vite-client}.ts",
-        "src/web/globals.ts"
+        "src/web/globals.ts",
+        "src/web/worker-runtime.ts",
+        "src/headless-worker.ts",
+        "test/fixtures/workers/*"
       ]
     }
   },

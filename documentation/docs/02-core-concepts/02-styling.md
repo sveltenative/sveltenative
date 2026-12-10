@@ -95,13 +95,13 @@ The core supports a large subset of CSS, and the gaps show up while you build ra
 ```svelte
 <style>
   .badge {
-    mix-blend-mode: multiply;
+    mask-image: url(/fade.svg);
   }
 </style>
 ```
 
 ```
-mix-blend-mode: multiply is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
+mask-image: url(/fade.svg) is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
 ```
 
 The build carries on. On the web the declaration stays, but the native app drops it, just as a browser drops a property it doesn't know.

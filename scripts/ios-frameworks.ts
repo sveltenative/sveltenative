@@ -66,13 +66,14 @@ function buildCore(): void {
   const headers = path.join(scratch, "headers");
   const module = path.join(headers, "SvelteNativeCore");
   mkdirSync(module, { recursive: true });
-  cpSync(
-    path.join(root, "crates", "core", "include", "sveltenative.h"),
-    path.join(module, "sveltenative.h"),
-  );
+  for (const header of ["sveltenative.h", "sveltenative_workers.hpp"])
+    cpSync(
+      path.join(root, "crates", "core", "include", header),
+      path.join(module, header),
+    );
   writeFileSync(
     path.join(module, "module.modulemap"),
-    'module SvelteNativeCore {\n  header "sveltenative.h"\n  export *\n}\n',
+    'module SvelteNativeCore {\n  header "sveltenative.h"\n  textual header "sveltenative_workers.hpp"\n  export *\n}\n',
   );
 
   const output = path.join(frameworks, "SvelteNativeCore.xcframework");

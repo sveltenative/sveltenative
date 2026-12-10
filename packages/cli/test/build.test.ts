@@ -2,6 +2,7 @@ import { HeadlessHost } from "@sveltenative/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -109,6 +110,38 @@ it("compiles a fresh binding for each loop iteration", () => {
     );
     expect(dump.indexOf("CreateFunctionEnvironment")).toBeGreaterThan(
       dump.indexOf("IteratorNext"),
+    );
+  } finally {
+    rmSync(bundle, { recursive: true, force: true });
+  }
+});
+
+it("compiles listed workers with async break checks", () => {
+  const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
+  try {
+    writeFileSync(path.join(bundle, "main.js"), "globalThis.main = 1;\n");
+    mkdirSync(path.join(bundle, "__sveltenative"));
+    mkdirSync(path.join(bundle, "assets"));
+    writeFileSync(
+      path.join(bundle, "assets", "spin.js"),
+      "for (;;) globalThis.count = (globalThis.count ?? 0) + 1;\n",
+    );
+    writeFileSync(
+      path.join(bundle, "__sveltenative", "workers.json"),
+      JSON.stringify(["assets/spin.js"]),
+    );
+    compile(bundle);
+    expect(existsSync(path.join(bundle, "assets", "spin.js"))).toBe(false);
+    expect(
+      existsSync(path.join(bundle, "__sveltenative", "workers.json")),
+    ).toBe(false);
+    const dump = (file: string): string =>
+      execFileSync(hermesc(), ["-dump-bytecode", file], { encoding: "utf8" });
+    expect(dump(path.join(bundle, "assets", "spin.hbc"))).toContain(
+      "AsyncBreakCheck",
+    );
+    expect(dump(path.join(bundle, "main.hbc"))).not.toContain(
+      "AsyncBreakCheck",
     );
   } finally {
     rmSync(bundle, { recursive: true, force: true });

@@ -1364,39 +1364,51 @@ impl Layout<'_> {
         let size = output.size;
         let top = margin[0];
         let bottom = top + size.height + margin[2];
+        let mut centered = || {
+            let font = self.state.fonts.id(style, self.measurer);
+            let metrics = self.state.fonts.metrics(font);
+            let line_height = line_height(style, metrics.line_height);
+            let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
+            let inner_top = style.border(0) + snap(style.padding[0].resolve(basis));
+            let inner_bottom = style.border(2) + snap(style.padding[2].resolve(basis));
+            let content = size.height - inner_top - inner_bottom;
+            top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
+        };
         match self.state.boxes[child].content {
             Content::Image | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
-                Control::TextField | Control::TextArea => {
-                    let font = self.state.fonts.id(style, self.measurer);
-                    let metrics = self.state.fonts.metrics(font);
-                    let line_height = line_height(style, metrics.line_height);
-                    let leading = ((line_height - metrics.ascent - metrics.descent) / 2.0).floor();
-                    let inner_top = style.border(0) + snap(style.padding[0].resolve(basis));
-                    let inner_bottom = style.border(2) + snap(style.padding[2].resolve(basis));
-                    let content = size.height - inner_top - inner_bottom;
-                    top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
-                }
+                Control::TextField | Control::TextArea => centered(),
             },
             _ => {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self
-                    .tree
-                    .element(element)
-                    .is_some_and(|element| element.tag == "button");
-                let clips = style.overflow_x != taffy::Overflow::Visible
-                    || style.overflow_y != taffy::Overflow::Visible;
+                ) || self.tree.is_button(element);
+                let scrolls = [style.overflow_x, style.overflow_y]
+                    .into_iter()
+                    .any(|overflow| {
+                        !matches!(overflow, taffy::Overflow::Visible | taffy::Overflow::Clip)
+                    });
                 let baseline = if flex_like {
                     output.baselines.first
-                } else if clips {
+                } else if scrolls {
                     None
                 } else {
                     output.baselines.last
                 };
-                baseline.map_or(bottom, |baseline| top + baseline)
+                match baseline {
+                    Some(baseline) => top + baseline,
+                    None if flex_like
+                        && self
+                            .tree
+                            .element(element)
+                            .is_some_and(|element| element.labeled_input().is_some()) =>
+                    {
+                        centered()
+                    }
+                    None => bottom,
+                }
             }
         }
     }
@@ -2287,8 +2299,7 @@ impl Layout<'_> {
             };
             let centers = self.state.boxes[b]
                 .element
-                .and_then(|element| self.tree.element(element))
-                .is_some_and(|element| element.tag == "button");
+                .is_some_and(|element| self.tree.is_button(element));
             let free = output.size.height - inset[0] - inset[2] - arranged.height;
             if centers && free > EPSILON {
                 let shift = snap(free / 2.0);

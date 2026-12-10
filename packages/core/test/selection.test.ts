@@ -39,3 +39,20 @@ it("keeps a text field's selection in sync with the native field both ways", asy
   expect([name.value, name.selectionStart]).toEqual(["hello!", 6]);
   await app.destroy();
 });
+
+it("moves the native caret to the end when a script sets the value", async () => {
+  const app = render(Validation);
+  const name = app.find(
+    (element: SNElement) =>
+      element.attributes.get("class")?.split(" ").includes("name") === true,
+  );
+  app.type(name, "hi");
+  name.setSelectionRange(1, 1);
+  name.value = "hello world";
+  expect(app.web.selections.get(name.nodeId)).toEqual({
+    start: 11,
+    end: 11,
+    direction: "none",
+  });
+  await app.destroy();
+});

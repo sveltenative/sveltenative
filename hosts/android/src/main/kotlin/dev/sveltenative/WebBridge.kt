@@ -1,5 +1,6 @@
 package dev.sveltenative
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -17,6 +18,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -53,6 +55,7 @@ internal class WebBridge(
   private var bubbleGeneration = 0
   private var scale = 0f
   private var pickCount = 0
+  private var picking: ((List<Uri>) -> Unit)? = null
   private var generation = 0
 
   fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
@@ -69,6 +72,7 @@ internal class WebBridge(
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
       "file.pick" -> pick(id, detail)
+      "file.complete" -> return complete(detail, data ?: ByteArray(0)).toString()
       "upload.start" -> startUpload(id.toInt(), detail)
       "upload.chunk" -> uploads[id.toInt()]?.let { upload -> data?.let { bytes -> write(upload, bytes) } }
       "upload.end" -> uploads.remove(id.toInt())?.let { upload -> writer.execute { runCatching { upload.sink.close() } } }
@@ -91,6 +95,7 @@ internal class WebBridge(
 
   fun reset() {
     generation++
+    picking = null
     for (socket in sockets.values) socket.cancel()
     sockets.clear()
     for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
@@ -127,11 +132,8 @@ internal class WebBridge(
   }
 
   private fun select(id: Int, detail: JSONObject) {
-    val field = view.field(id) ?: return
-    val length = field.text?.length ?: 0
-    field.isSelecting = true
-    field.setSelection(detail.optInt("start").coerceIn(0, length), detail.optInt("end").coerceIn(0, length))
-    field.isSelecting = false
+    val start = detail.optInt("start")
+    view.field(id)?.select(start, detail.optInt("end", start))
   }
 
   private fun showBubble(detail: JSONObject) {
@@ -189,9 +191,11 @@ internal class WebBridge(
     val key = "sveltenative.file.${pickCount++}"
     var launcher: ActivityResultLauncher<*>? = null
     val done = { uris: List<Uri> ->
+      picking = null
       launcher?.unregister()
       deliver(id, uris)
     }
+    picking = done
     if (isMedia) {
       val hasImages = accept.any { it.startsWith("image/") }
       val hasVideos = accept.any { it.startsWith("video/") }
@@ -227,6 +231,28 @@ internal class WebBridge(
     }
   }
 
+  private fun complete(detail: JSONObject, data: ByteArray): Boolean {
+    val done = picking ?: return false
+    val activity = view.context as? ComponentActivity ?: return false
+    val directory = File(activity.cacheDir, "sveltenative-pick-${System.nanoTime()}").apply { mkdirs() }
+    val files = detail.optJSONArray("files") ?: JSONArray()
+    val uris = ArrayList<Uri>()
+    var offset = 0
+    for (index in 0 until files.length()) {
+      val file = files.optJSONObject(index) ?: continue
+      val size = file.optInt("size")
+      val target = File(directory, file.optString("name", "file"))
+      target.writeBytes(data.copyOfRange(offset, offset + size))
+      uris.add(Uri.fromFile(target))
+      offset += size
+    }
+    activity.startActivity(
+      Intent(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    )
+    done(uris)
+    return true
+  }
+
   private fun mimeTypes(accept: List<String>): Array<String> {
     val types =
       accept.mapNotNull { token ->
@@ -256,7 +282,12 @@ internal class WebBridge(
       list.put(
         JSONObject()
           .put("name", name)
-          .put("type", resolver.getType(uri) ?: "")
+          .put(
+            "type",
+            resolver.getType(uri)
+              ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(uri.toString()))
+              ?: "",
+          )
           .put("size", bytes.size)
           .put("lastModified", System.currentTimeMillis()),
       )

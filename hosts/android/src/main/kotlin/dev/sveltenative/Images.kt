@@ -18,6 +18,7 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.allowHardware
 import coil3.size.Precision
+import coil3.size.Size
 import coil3.toBitmap
 import java.net.URI
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -103,6 +104,16 @@ internal class Images(
         .data(local(url))
         .size(width, height)
         .precision(Precision.INEXACT)
+        .allowHardware(false)
+        .target(onSuccess = { onBitmap(it.toBitmap()) })
+        .build(),
+    )
+
+  fun background(url: String, onBitmap: (Bitmap) -> Unit): Disposable =
+    loader.enqueue(
+      ImageRequest.Builder(context)
+        .data(local(resolve(url)))
+        .size(Size.ORIGINAL)
         .allowHardware(false)
         .target(onSuccess = { onBitmap(it.toBitmap()) })
         .build(),

@@ -20,23 +20,16 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Drawing
 
-- a `url()` in `background-image` doesn't draw (use an `<img>` with `object-fit`, as the [images](images) guide shows)
-- `background-clip: text` doesn't draw
-- `background-repeat: space` and `round` behave as `repeat`
 - a gradient's interpolation hint becomes a single midpoint stop (add the stops yourself)
 - the `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB
-- `groove`, `ridge`, `inset`, and `outset` outlines draw as `solid`
-- iOS doesn't draw the `blur()` filter, and Android 9 through 11 skip `blur()` and `drop-shadow()`
-- on iOS, color filters like `grayscale()` and `brightness()` apply to each painted color rather than to the finished element, which leaves images and inline SVG unfiltered and can make blended pixels differ from Chromium
-- on Android, a view with an outer `box-shadow` and an `opacity` below 1 fades each child separately rather than as a group, which means overlapping children show through each other while it fades
-- Android doesn't draw `:active` styles on form controls, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor
+- on Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines
+- on Android, a child with a negative `z-index` draws above the parent's background when the parent scrolls, and above the backgrounds of the parent's ancestors when the parent clips
 
 ## Inline SVG
 
 - masks, filters, patterns, `marker-mid`, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
 - the geometry properties (like `r`, `cx`, and `d`), `clip-path`, `clip-rule`, and `mask` only work as attributes, not in CSS
 - SVG children ignore `transform-box` and any percentage in `transform-origin`
-- on iOS, gradients with a `reflect` or `repeat` spread method draw as `pad`, and below Android 12, radial gradients ignore their focal point
 - an `<svg>` flex item with only a CSS height and a `viewBox` gets the width that matches its ratio, while Chromium gives it 0
 
 ## Text and fonts
@@ -59,4 +52,4 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - a selection the user makes in a text field reports its `selectionDirection` as `"none"`
 - `XMLHttpRequest` doesn't support synchronous requests
 - IndexedDB keeps each open database in memory and loads all of it on the first `open()` after the app starts, which makes it a poor fit for data that doesn't fit comfortably in RAM
-- there are no Web Workers, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
+- there are no shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`

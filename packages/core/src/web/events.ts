@@ -173,11 +173,14 @@ export function report(error: unknown): void {
   });
 }
 
+export const listenerFailures = { count: 0 };
+
 function call(callback: Callback, owner: object, event: Event): void {
   try {
     if (typeof callback === "function") callback.call(owner, event);
     else callback.handleEvent(event);
   } catch (error) {
+    listenerFailures.count += 1;
     report(error);
   }
 }
@@ -314,7 +317,51 @@ function bubble(path: Array<EventTarget>, event: Event): void {
   }
 }
 
+const ACTIVATION_LIFESPAN = 5000;
+const ACTIVATION = Symbol.for("sveltenative.activation");
+
+function activation(): { last: number; hasBeenActive: boolean } {
+  const existing: unknown = Reflect.get(globalThis, ACTIVATION);
+  if (existing != null)
+    return existing as { last: number; hasBeenActive: boolean };
+  const created = { last: -Infinity, hasBeenActive: false };
+  Reflect.set(globalThis, ACTIVATION, created);
+  return created;
+}
+
+function isActivating(event: Event): boolean {
+  if (!event.isTrusted) return false;
+  if (event instanceof KeyboardEvent)
+    return event.type === "keydown" && event.key !== "Escape";
+  if (event instanceof PointerEvent)
+    return event.pointerType === "mouse"
+      ? event.type === "pointerdown"
+      : event.type === "pointerup";
+  return event.type === "mousedown" || event.type === "touchend";
+}
+
+export class UserActivation {
+  get hasBeenActive(): boolean {
+    return activation().hasBeenActive;
+  }
+
+  get isActive(): boolean {
+    return performance.now() - activation().last <= ACTIVATION_LIFESPAN;
+  }
+}
+
+export const userActivation = new UserActivation();
+
+export function resetActivation(): void {
+  Reflect.deleteProperty(globalThis, ACTIVATION);
+}
+
 export function dispatch(target: EventTarget, event: Event): void {
+  if (isActivating(event)) {
+    const state = activation();
+    state.hasBeenActive = true;
+    state.last = performance.now();
+  }
   const path = eventPath(target, event);
   event.target = target.eventOwner();
   event.path = path.map((item) => item.eventOwner());
@@ -691,14 +738,26 @@ export class PageTransitionEvent extends Event {
 
 export class ErrorEvent extends Event {
   readonly message: string;
+  readonly filename: string;
+  readonly lineno: number;
+  readonly colno: number;
   readonly error: unknown;
 
   constructor(
     type: string,
-    init: EventInit & { message?: string; error?: unknown } = {},
+    init: EventInit & {
+      message?: string;
+      filename?: string;
+      lineno?: number;
+      colno?: number;
+      error?: unknown;
+    } = {},
   ) {
     super(type, init);
     this.message = init.message ?? "";
+    this.filename = init.filename ?? "";
+    this.lineno = init.lineno ?? 0;
+    this.colno = init.colno ?? 0;
     this.error = init.error;
   }
 }
@@ -707,17 +766,25 @@ export class MessageEvent<T = unknown> extends Event {
   readonly data: T;
   readonly origin: string;
   readonly lastEventId: string;
-  readonly source = null;
-  readonly ports: Array<never> = [];
+  readonly source: unknown;
+  readonly ports: ReadonlyArray<unknown>;
 
   constructor(
     type: string,
-    init: EventInit & { data?: T; origin?: string; lastEventId?: string } = {},
+    init: EventInit & {
+      data?: T;
+      origin?: string;
+      lastEventId?: string;
+      source?: unknown;
+      ports?: Iterable<unknown>;
+    } = {},
   ) {
     super(type, init);
     this.data = init.data as T;
     this.origin = init.origin ?? "";
     this.lastEventId = init.lastEventId ?? "";
+    this.source = init.source ?? null;
+    this.ports = Object.freeze([...(init.ports ?? [])]);
   }
 }
 

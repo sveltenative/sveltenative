@@ -1,0 +1,441 @@
+import { createServer } from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Headless } from "@sveltenative/core/headless";
+import { structuredClone } from "#web/clone";
+import { DOMException } from "#web/events";
+import { Blob } from "#web/form-data";
+import { render } from "@sveltenative/core/headless";
+import Counter from "./fixtures/Counter.svelte";
+import Echo from "./fixtures/workers/echo.ts?worker";
+import echoURL from "./fixtures/workers/echo.ts?worker&url";
+
+type Listener = { addEventListener: EventTarget["addEventListener"] };
+
+const session: { app: Headless | null } = { app: null };
+
+beforeEach(() => {
+  session.app = render(Counter);
+});
+
+afterEach(async () => {
+  await session.app?.destroy();
+});
+
+async function next<T>(target: Listener, type = "message"): Promise<T> {
+  return new Promise((resolve) => {
+    target.addEventListener(type, (event) => resolve(event as T), {
+      once: true,
+    });
+  });
+}
+
+async function reply<T>(target: Listener): Promise<T> {
+  const event = await next<MessageEvent<T>>(target);
+  return event.data;
+}
+
+function lab(name = ""): Worker {
+  return new Worker(new URL("fixtures/workers/lab.ts", import.meta.url), {
+    type: "module",
+    name,
+  });
+}
+
+function fixture(file: string): string {
+  return pathToFileURL(
+    path.join(import.meta.dirname, "fixtures", "workers", file),
+  ).href;
+}
+
+describe("structuredClone", () => {
+  it("keeps types, identity, and cycles", () => {
+    const shared = new ArrayBuffer(8);
+    const holes: Array<number> = [];
+    holes[0] = 1;
+    holes[2] = 3;
+    const value: Record<string, unknown> = {
+      date: new Date(5),
+      regexp: /a+/gi,
+      map: new Map<unknown, unknown>([[1, { one: 1 }]]),
+      set: new Set(["a"]),
+      big: 10n ** 20n,
+      specials: [NaN, -0, Infinity, undefined],
+      views: [new Uint8Array(shared, 2, 3), new Float64Array(shared)],
+      holes,
+      error: new RangeError("far", { cause: "near" }),
+      exception: new DOMException("gone", "NotFoundError"),
+      boxed: new Object("text"),
+      blob: new Blob(["hi"], { type: "text/plain" }),
+    };
+    value.self = value;
+    const copy = structuredClone(value) as typeof value;
+    expect(copy).not.toBe(value);
+    expect(copy.self).toBe(copy);
+    expect(copy.date).toEqual(new Date(5));
+    expect(String(copy.regexp)).toBe("/a+/gi");
+    expect(copy.map).toEqual(new Map([[1, { one: 1 }]]));
+    expect(copy.set).toEqual(new Set(["a"]));
+    expect(copy.big).toBe(10n ** 20n);
+    expect(Object.is((copy.specials as Array<number>)[1], -0)).toBe(true);
+    expect(copy.specials).toEqual([NaN, -0, Infinity, undefined]);
+    const [small, wide] = copy.views as [Uint8Array, Float64Array];
+    expect(small.buffer).toBe(wide.buffer);
+    expect([small.byteOffset, small.length]).toEqual([2, 3]);
+    expect(1 in (copy.holes as Array<number>)).toBe(false);
+    expect(copy.error).toBeInstanceOf(RangeError);
+    expect((copy.error as Error).cause).toBe("near");
+    expect(copy.exception).toBeInstanceOf(DOMException);
+    expect(copy.exception).toMatchObject({
+      name: "NotFoundError",
+      message: "gone",
+    });
+    expect(String(copy.boxed)).toBe("text");
+    expect((copy.blob as Blob).type).toBe("text/plain");
+  });
+
+  it("throws DataCloneError for functions and detaches transferred buffers", () => {
+    expect(() => structuredClone({ run: () => 1 })).toThrow(
+      "Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned.",
+    );
+    try {
+      structuredClone(Symbol("x"));
+    } catch (error) {
+      expect(error).toBeInstanceOf(DOMException);
+      expect((error as DOMException).name).toBe("DataCloneError");
+    }
+    const buffer = new Uint8Array([1, 2]).buffer;
+    const moved = structuredClone(buffer, {
+      transfer: [buffer],
+    }) as ArrayBuffer;
+    expect(buffer.byteLength).toBe(0);
+    expect([...new Uint8Array(moved)]).toEqual([1, 2]);
+    const fresh = new ArrayBuffer(1);
+    expect(() => structuredClone(1, { transfer: [fresh, fresh] })).toThrow(
+      "ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.",
+    );
+  });
+
+  it("detaches transferred buffers through Hermes, which has no transfer()", () => {
+    const detached: Array<ArrayBuffer> = [];
+    vi.stubGlobal("HermesInternal", {
+      detachArrayBuffer: (buffer: ArrayBuffer) => {
+        detached.push(buffer);
+        buffer.transfer();
+      },
+    });
+    try {
+      const buffer = new Uint8Array([3]).buffer;
+      const moved = structuredClone({ buffer }, { transfer: [buffer] }) as {
+        buffer: ArrayBuffer;
+      };
+      expect(detached).toEqual([buffer]);
+      expect(buffer.detached).toBe(true);
+      expect([...new Uint8Array(moved.buffer)]).toEqual([3]);
+      expect(() => structuredClone(1, { transfer: [buffer] })).toThrow(
+        "ArrayBuffer at index 0 is already detached.",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("workers", () => {
+  it("echoes structured data through a module worker", async () => {
+    const worker = lab();
+    const value = { list: [1, "two", new Map([["k", new Set([3])]])] };
+    worker.postMessage({ op: "echo", value });
+    expect(await reply(worker)).toEqual(value);
+    worker.terminate();
+  });
+
+  it("runs ?worker imports and exposes their URL", async () => {
+    const worker = new Echo({ name: "echo" });
+    worker.postMessage("hi");
+    expect(await reply(worker)).toEqual({ echoed: "hi" });
+    worker.terminate();
+    expect(echoURL).toMatch(/^file:.*echo-\w+\.js$/);
+  });
+
+  it("gives the worker a global scope without the DOM", async () => {
+    const worker = lab("named");
+    worker.postMessage({ op: "scope" });
+    expect(await reply(worker)).toMatchObject({
+      name: "named",
+      href: expect.stringMatching(/^file:.*lab-\w+\.js$/) as string,
+      isScope: true,
+      hasDocument: false,
+      hasStorage: false,
+      language: "en-US",
+      random: 4,
+      encoded: 3,
+      url: "https://example.com/x/a/b",
+    });
+    worker.terminate();
+  });
+
+  it("transfers ArrayBuffers both ways", async () => {
+    const worker = lab();
+    const buffer = new Uint8Array([1, 2, 3]).buffer;
+    worker.postMessage({ op: "transfer", value: buffer }, [buffer]);
+    expect(buffer.byteLength).toBe(0);
+    const back = await reply<ArrayBuffer>(worker);
+    expect([...new Uint8Array(back)]).toEqual([42, 2, 3]);
+    expect(await reply(worker)).toBe(0);
+    worker.terminate();
+  });
+
+  it("reports uncaught errors as error events unless the worker handles them", async () => {
+    const worker = lab();
+    worker.postMessage({ op: "throw", value: "boom" });
+    const event = await next<ErrorEvent>(worker, "error");
+    expect(event.message).toBe("Uncaught Error: boom");
+    event.preventDefault();
+    const errors: Array<string> = [];
+    worker.addEventListener("error", (error) => {
+      errors.push(error.message);
+    });
+    worker.postMessage({ op: "handled", value: "quiet" });
+    worker.postMessage({ op: "echo", value: "after" });
+    expect(await reply(worker)).toBe("after");
+    expect(errors).toEqual([]);
+    worker.terminate();
+  });
+
+  it("fires a plain error event when the script fails to load or throws at start", async () => {
+    const missing = new Worker(fixture("missing.js"));
+    const failed = await next<Event>(missing, "error");
+    expect(failed).not.toBeInstanceOf(ErrorEvent);
+    const broken = new Worker(fixture("broken.js"));
+    const thrown = await next<ErrorEvent>(broken, "error");
+    expect(thrown.message).toBe("Uncaught TypeError: broken at start");
+    thrown.preventDefault();
+    broken.terminate();
+  });
+
+  it("terminates a busy worker", async () => {
+    const worker = lab();
+    worker.postMessage({ op: "echo", value: "started" });
+    expect(await reply(worker)).toBe("started");
+    worker.postMessage({ op: "spin" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(session.app?.workers.count).toBe(1);
+    worker.terminate();
+    expect(session.app?.workers.count).toBe(0);
+    worker.postMessage({ op: "echo", value: "ignored" });
+  });
+
+  it("stops after self.close()", async () => {
+    const worker = lab();
+    const seen: Array<unknown> = [];
+    worker.addEventListener("message", (event) => {
+      seen.push(event.data);
+    });
+    worker.postMessage({ op: "close" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(seen).toEqual(["closing", "after close"]);
+    expect(session.app?.workers.count).toBe(0);
+  });
+
+  it("passes MessagePorts in both directions", async () => {
+    const worker = lab();
+    const channel = new MessageChannel();
+    worker.postMessage({ op: "port" }, [channel.port2]);
+    channel.port1.postMessage(21);
+    channel.port1.start();
+    expect(await reply(channel.port1)).toBe(42);
+    worker.postMessage({ op: "channel" });
+    const event = await next<MessageEvent>(worker);
+    const [port] = event.ports;
+    expect(event.data).toBe("port");
+    port?.start();
+    port?.postMessage("hey");
+    expect(await reply(port!)).toBe("hey!");
+    expect(() => {
+      channel.port1.postMessage(1, [channel.port1]);
+    }).toThrow("Port at index 0 contains the source port.");
+    worker.terminate();
+  });
+
+  it("broadcasts between the page and a worker", async () => {
+    const worker = lab();
+    worker.postMessage({ op: "broadcast", value: "news" });
+    expect(await reply(worker)).toBe("listening");
+    const channel = new BroadcastChannel("news");
+    channel.postMessage("hello");
+    expect(await reply(channel)).toBe("worker heard hello");
+    channel.close();
+    worker.terminate();
+  });
+
+  it("runs classic workers with importScripts", async () => {
+    const worker = new Worker(fixture("classic.js"));
+    worker.postMessage(1);
+    expect(await reply(worker)).toEqual({
+      value: 2,
+      error: `NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${fixture("missing.js")}' failed to load.`,
+    });
+    worker.terminate();
+  });
+
+  it("fetches through the page's network", async () => {
+    const server = createServer((_, response) => {
+      response.end("from server");
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const address = server.address();
+    const port =
+      typeof address === "object" && address != null ? address.port : 0;
+    const worker = lab();
+    worker.postMessage({ op: "fetch", value: `http://localhost:${port}/` });
+    expect(await reply(worker)).toBe("from server");
+    worker.terminate();
+    server.close();
+  });
+
+  it("validates constructor arguments", () => {
+    expect(() => new Worker("http://[")).toThrow(
+      "Failed to construct 'Worker': The URL 'http://[' is invalid.",
+    );
+    expect(
+      () => new Worker(fixture("echo.js"), { type: "shared" as "module" }),
+    ).toThrow(
+      "The provided value 'shared' is not a valid enum value of type WorkerType.",
+    );
+  });
+});
+
+type Note = { id: number; title: string; tag: string };
+
+function storage(): Worker {
+  return new Worker(new URL("fixtures/workers/storage.ts", import.meta.url), {
+    type: "module",
+  });
+}
+
+async function ask(
+  worker: Worker,
+  op: string,
+  value?: unknown,
+): Promise<unknown> {
+  worker.postMessage({ op, value });
+  const answer = await reply<{ result?: unknown; error?: string }>(worker);
+  if (answer.error != null) throw new Error(answer.error);
+  return answer.result;
+}
+
+async function done<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () =>
+      reject(request.error ?? new Error("failed")),
+    );
+  });
+}
+
+async function open(): Promise<IDBDatabase> {
+  const request = indexedDB.open("shared", 1);
+  request.onupgradeneeded = () => {
+    request.result
+      .createObjectStore("notes", { keyPath: "id" })
+      .createIndex("by_tag", "tag");
+  };
+  return done(request);
+}
+
+async function notes(): Promise<Array<Note>> {
+  const db = await open();
+  const all = await done(db.transaction("notes").objectStore("notes").getAll());
+  db.close();
+  return all as Array<Note>;
+}
+
+describe("storage in workers", () => {
+  it("lets a worker write records that the page reads", async () => {
+    const worker = storage();
+    expect(
+      await ask(worker, "write", [
+        { id: 1, title: "Buy film", tag: "film" },
+        { id: 2, title: "Call Ada", tag: "call" },
+      ]),
+    ).toBe(2);
+    const written = await notes();
+    expect(written.map((note) => note.title)).toEqual(["Buy film", "Call Ada"]);
+    expect(await ask(worker, "databases")).toEqual([
+      { name: "shared", version: 1 },
+    ]);
+    worker.terminate();
+  });
+
+  it("lets the page write records that a worker reads", async () => {
+    const db = await open();
+    const transaction = db.transaction("notes", "readwrite");
+    const store = transaction.objectStore("notes");
+    store.put({ id: 1, title: "Load film", tag: "film" });
+    store.put({ id: 2, title: "Develop prints", tag: "film" });
+    store.put({ id: 3, title: "Frame one", tag: "wall" });
+    await new Promise((resolve) => {
+      transaction.oncomplete = resolve;
+    });
+    db.close();
+    const worker = storage();
+    const { titles, tagged } = (await ask(worker, "read")) as {
+      titles: Array<string>;
+      tagged: Array<Note>;
+    };
+    expect(titles).toEqual(["Load film", "Develop prints", "Frame one"]);
+    expect(tagged.map((note) => note.id)).toEqual([1, 2]);
+    worker.terminate();
+  });
+
+  it("follows the page's rules for request errors and inactive transactions", async () => {
+    const worker = storage();
+    await ask(worker, "write", [{ id: 1, title: "Original", tag: "a" }]);
+    expect(await ask(worker, "conflict")).toEqual({
+      outcome: "ConstraintError",
+      aborted: "ConstraintError",
+      rejected: ["NotFoundError", "TransactionInactiveError", "ReadOnlyError"],
+    });
+    const kept = await notes();
+    expect(kept.map((note) => note.title)).toEqual([
+      "Original",
+      "After the conflict",
+    ]);
+    worker.terminate();
+  });
+
+  it("closes a worker's connection when the page upgrades, and deletes from the worker", async () => {
+    const worker = storage();
+    expect(await ask(worker, "keep")).toBe(1);
+    const closed = reply<{ result: string }>(worker);
+    const request = indexedDB.open("shared", 2);
+    const db = await done(request);
+    expect(db.version).toBe(2);
+    expect(await closed).toEqual({ result: "closed for version 2" });
+    db.close();
+    expect(await ask(worker, "remove")).toEqual([]);
+    worker.terminate();
+  });
+
+  it("shares the Cache API between the page and a worker", async () => {
+    const worker = storage();
+    expect(await ask(worker, "cache", "from the worker")).toEqual({
+      names: ["notes"],
+      text: "from the worker",
+      type: "text/plain",
+    });
+    const cache = await caches.open("notes");
+    const response = await cache.match("https://example.com/note");
+    expect(await response?.text()).toBe("from the worker");
+    await cache.put(
+      "https://example.com/note",
+      new Response("from the page", {
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    expect(await ask(worker, "cache")).toMatchObject({ text: "from the page" });
+    worker.terminate();
+  });
+});

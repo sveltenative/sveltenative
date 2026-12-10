@@ -9,12 +9,15 @@ import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.text.TextPaint
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import coil3.request.Disposable
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -61,6 +64,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineStyle = 0
   private var outlineColor = 0
   private var outlineOffset = 0f
+  private val outlineShades = IntArray(2)
+  private var blend = 0
+  private var groupAlpha = 1f
+  private var backgroundJobs = emptyList<Disposable>()
+  private var rendering = false
+  private var backdrop: Bitmap? = null
+  private val captureBackdrop = ViewTreeObserver.OnPreDrawListener { captureBackdrop(); true }
   var overscroll = 0
     private set
   private var pointerEvents = true
@@ -77,7 +87,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private val borderWidth = FloatArray(4)
   private val borderColor = IntArray(4)
   private val borderStyle = IntArray(4)
-  private val radius = FloatArray(4)
+  private val radiusX = FloatArray(4)
+  private val radiusY = FloatArray(4)
+  private val borderInner = IntArray(4)
   private val padding = FloatArray(4)
   private var color = 0
   private var family = ""
@@ -143,6 +155,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   fun recycle() {
+    for (job in backgroundJobs) job.dispose()
+    backgroundJobs = emptyList()
+    effects = Effects.NONE
     imageJob?.dispose()
     imageJob = null
     imageKey = null
@@ -183,7 +198,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       borderWidth[side] = Float.fromBits(frame[at + 9 + side])
       borderColor[side] = frame[at + 13 + side]
       borderStyle[side] = frame[at + 72] ushr (side * 8) and 0xff
-      radius[side] = Float.fromBits(frame[at + 17 + side])
+      radiusX[side] = Float.fromBits(frame[at + 17 + side])
+      radiusY[side] = Float.fromBits(frame[at + 76 + side])
+      borderInner[side] = frame[at + 80 + side]
       padding[side] = Float.fromBits(frame[at + 27 + side])
       imageRect[side] = Float.fromBits(frame[at + 42 + side])
     }
@@ -230,9 +247,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
     pointerEvents = frame[at + 60] != 0
+    outlineShades[0] = frame[at + 84]
+    outlineShades[1] = frame[at + 85]
     val effectsKey = (frame[at + 67].toLong() and 0xffffffffL) or (frame[at + 68].toLong() shl 32)
-    if (effectsKey != effects.key) applyEffects(if (frame[at + 66] == 0) Effects.NONE else Effects(effectsKey, root.paint(nodeId)))
-    alpha = opacity * effects.opacity
+    val blending = frame[at + 86]
+    if (effectsKey != effects.key || blending != blend) {
+      blend = blending
+      applyEffects(if (frame[at + 66] == 0) Effects.NONE else if (effectsKey == effects.key) effects else Effects(effectsKey, root.paint(nodeId)))
+      parent?.refreshLayer()
+    }
+    groupAlpha = opacity * effects.opacity
+    alpha = if (groupAlpha < 1f && overflow() > 0f) 1f else groupAlpha
     val key = (frame[at + 51].toLong() and 0xffffffffL) or (frame[at + 52].toLong() shl 32)
     if (key != svgKey) svg = if (key == 0L) null else SvgDrawing(root.svg(nodeId))
     svgKey = key
@@ -258,17 +283,106 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   private fun applyEffects(next: Effects) {
+    if (next !== effects) {
+      for (job in backgroundJobs) job.dispose()
+      backgroundJobs =
+        next.layers.mapNotNull { layer ->
+          layer.url?.let { url ->
+            root.images.background(url) { bitmap ->
+              layer.place(bitmap, root::layerTile)
+              invalidate()
+            }
+          }
+        }
+    }
+    if (next.backdrop.isNotEmpty() != effects.backdrop.isNotEmpty()) {
+      if (next.backdrop.isEmpty()) {
+        root.viewTreeObserver.removeOnPreDrawListener(captureBackdrop)
+        backdrop = null
+      } else {
+        root.viewTreeObserver.addOnPreDrawListener(captureBackdrop)
+      }
+    }
     effects = next
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      setRenderEffect(next.renderEffect(root.density))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRenderEffect(next.renderEffect(next.filters, root.density))
+    refreshLayer()
+  }
+
+  fun refreshLayer() {
+    val isolates = flags and STACKING != 0 && container.nodes().any { it.blend != 0 }
+    val filter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || effects.needsSoftware) null else effects.colorFilter()
+    val blender = blendPaint(blend)
+    if (filter == null && blender == null && !isolates) {
+      if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
       return
     }
-    val filter = next.colorFilter()
-    if (filter == null) {
-      if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
-    } else {
-      setLayerType(LAYER_TYPE_HARDWARE, Paint().apply { colorFilter = filter })
+    setLayerType(LAYER_TYPE_HARDWARE, (blender ?: Paint()).apply { colorFilter = filter })
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (rendering) return super.draw(canvas)
+    if (Backdrop.skips(this)) return
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val reach = overflow()
+    val faded = groupAlpha < 1f && alpha == 1f
+    val count = if (faded) canvas.saveLayerAlpha(-reach, -reach, w + reach, h + reach, (groupAlpha * 255).roundToInt()) else -1
+    if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
+    if (count >= 0) canvas.restoreToCount(count)
+  }
+
+  private fun overflow(): Float {
+    val outline = if (outlineStyle == 0) 0f else max(0f, (max(outlineWidth, 2f) + outlineOffset) * root.density)
+    return effects.shadowReach(root.density) + outline
+  }
+
+  private fun drawFiltered(canvas: Canvas) {
+    val margin = ceil(effects.reach(root.density) + effects.shadowReach(root.density)).toInt()
+    val bitmap = Bitmap.createBitmap(width + margin * 2, height + margin * 2, Bitmap.Config.ARGB_8888)
+    val offscreen = Canvas(bitmap)
+    offscreen.translate(margin.toFloat(), margin.toFloat())
+    rendering = true
+    try {
+      super.draw(offscreen)
+    } finally {
+      rendering = false
     }
+    canvas.drawBitmap(Software.apply(bitmap, effects.filters, root.density), -margin.toFloat(), -margin.toFloat(), picture)
+  }
+
+  private fun backdropReach(): Float = effects.backdrop.sumOf { it.reach.toDouble() }.toFloat() * root.density
+
+  private fun captureBackdrop() {
+    if (!isAttachedToWindow || flags and VISIBLE == 0 || width == 0 || height == 0) return
+    val density = root.density
+    val reach = ceil(backdropReach())
+    val sigma = effects.backdrop.filter { it.kind == Effects.BLUR }.maxOfOrNull { it.amount * density } ?: 0f
+    val scale = (sigma / 3f).coerceIn(1f, 8f)
+    val mine = IntArray(2).also { getLocationInWindow(it) }
+    val base = IntArray(2).also { root.getLocationInWindow(it) }
+    val bitmap =
+      Bitmap.createBitmap(ceil((width + reach * 2) / scale).toInt(), ceil((height + reach * 2) / scale).toInt(), Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.scale(1f / scale, 1f / scale)
+    canvas.translate(reach - (mine[0] - base[0]), reach - (mine[1] - base[1]))
+    Backdrop.capture(this) { root.draw(canvas) }
+    val filtered = Software.apply(bitmap, effects.backdrop, density / scale)
+    if (backdrop?.sameAs(filtered) == true) return
+    backdrop = filtered
+    invalidate()
+  }
+
+  private fun drawBackdrop(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
+    val reach = ceil(backdropReach())
+    canvas.save()
+    canvas.clipPath(roundRect(0f, 0f, w, h, outerRadii()))
+    canvas.drawBitmap(image, null, RectF(-reach, -reach, w + reach, h + reach), picture)
+    canvas.restore()
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    if (effects.needsSoftware || effects.layers.any { it.clip == CLIP_TEXT }) invalidate()
   }
 
   fun place(parent: NodeView?) {
@@ -297,7 +411,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private fun px(value: Float) = (value * root.density).roundToInt()
 
-  private fun palette() = if (flags and DARK != 0) DARK_PALETTE else LIGHT
+  private fun palette() =
+    when {
+      flags and DARK != 0 -> if (flags and PRESSED != 0) DARK_PRESSED else DARK_PALETTE
+      flags and PRESSED != 0 -> LIGHT_PRESSED
+      else -> LIGHT
+    }
 
   fun measureFrame() =
     measure(
@@ -348,8 +467,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       box.reportedY = restoreY
     }
   }
-
-  override fun hasOverlappingRendering() = effects.shadows.all { it.inset }
 
   fun refreshField() {
     if (field != null) configureField()
@@ -498,7 +615,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val h = (frameBottom - frameTop).toFloat()
     if (isLowered) drawLowered(canvas, w, h)
     if (flags and VISIBLE == 0) return
-    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, w, h, outerRadii(w, h), root.density, fill)
+    backdrop?.let { drawBackdrop(canvas, it, w, h) }
+    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, w, h, outerRadii(), root.density, fill)
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
@@ -512,7 +630,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
-    val outer = outerRadii(w, h)
+    val outer = outerRadii()
     if (effects.layers.isEmpty() && effects.shadows.none { it.inset }) {
       if (fillColor ushr 24 != 0) {
         fill.color = fillColor
@@ -521,7 +639,33 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     } else {
       drawLayers(canvas, w, h, border, outer)
     }
-    if (border.any { it > 0f }) drawBorder(canvas, w, h, border, outer)
+    if (effects.layers.any { it.clip == CLIP_TEXT }) drawClippedText(canvas, w, h, outer)
+    canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+  }
+
+  private fun drawClippedText(canvas: Canvas, w: Float, h: Float, outer: FloatArray) {
+    val bounds = RectF(0f, 0f, w, h)
+    val count = canvas.saveLayer(bounds, null)
+    drawTextMask(canvas)
+    canvas.saveLayer(bounds, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
+    val box = roundRect(0f, 0f, w, h, outer)
+    if (fillColor ushr 24 != 0 && effects.layers.lastOrNull()?.clip == CLIP_TEXT) {
+      fill.color = fillColor
+      canvas.drawPath(box, fill)
+    }
+    for (layer in effects.layers.asReversed()) if (layer.clip == CLIP_TEXT) canvas.drawLayer(layer, box, bounds, root.density, fill)
+    canvas.restoreToCount(count)
+  }
+
+  private fun drawTextMask(canvas: Canvas) {
+    text?.let { drawText(canvas, it, Color.BLACK) }
+    for (child in nodes()) {
+      if (child.flags and VISIBLE == 0) continue
+      canvas.save()
+      canvas.translate(child.left.toFloat(), child.top.toFloat())
+      child.drawTextMask(canvas)
+      canvas.restore()
+    }
   }
 
   private fun drawLayers(canvas: Canvas, w: Float, h: Float, border: FloatArray, outer: FloatArray) {
@@ -535,18 +679,19 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     fun area(kind: Int): Pair<RectF, Path> {
       val edges = boxes[kind.coerceIn(0, 2)]
       val rect = RectF(edges[3], edges[0], w - edges[1], h - edges[2])
-      return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, innerRadii(outer, edges))
+      return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, insetRadii(outer, edges))
     }
-    if (fillColor ushr 24 != 0) {
+    val base = effects.layers.lastOrNull()?.clip ?: 0
+    if (fillColor ushr 24 != 0 && base != CLIP_TEXT) {
       fill.color = fillColor
-      canvas.drawPath(area(effects.layers.lastOrNull()?.clip ?: 0).second, fill)
+      canvas.drawPath(area(base).second, fill)
     }
     for (layer in effects.layers.asReversed()) {
       if (layer.clip > 2) continue
       val (rect, path) = area(layer.clip)
       canvas.drawLayer(layer, path, rect, density, fill)
     }
-    canvas.drawInsetShadows(effects.shadows, area(1).first, innerRadii(outer, border), density, fill)
+    canvas.drawInsetShadows(effects.shadows, area(1).first, insetRadii(outer, border), density, fill)
   }
 
   private val isLowered: Boolean
@@ -561,7 +706,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (clips) {
       val border = borders()
       canvas.save()
-      canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], innerRadii(outerRadii(w, h), border)))
+      canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
     }
     drawingLowered = true
     for (child in nodes()) if (child.paintOrder < 0) drawNode(canvas, child)
@@ -580,13 +725,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (outlineWidth <= 0f && outlineStyle != 1) return
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
-    canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineOffset, w, h, outerRadii(w, h), root.density, fill, stroke)
+    canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineShades, outlineOffset, w, h, outerRadii(), root.density, fill)
   }
 
   private fun clipContent(canvas: Canvas, w: Float, h: Float) {
     val border = borders()
     val inset = FloatArray(4) { border[it] + padding[it] * root.density }
-    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], innerRadii(outerRadii(w, h), inset)))
+    canvas.clipPath(roundRect(inset[3], inset[0], w - inset[1], h - inset[2], insetRadii(outerRadii(), inset)))
   }
 
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
@@ -666,7 +811,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val border = borders()
     canvas.save()
     canvas.clipPath(
-      roundRect(border[3], border[0], w - border[1], h - border[2], innerRadii(outerRadii(w, h), border)),
+      roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)),
     )
     super.dispatchDraw(canvas)
     canvas.restore()
@@ -678,106 +823,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       if (value <= 0f) 0f else max(1f, floor(value))
     }
 
-  private fun outerRadii(w: Float, h: Float): FloatArray {
-    val r = FloatArray(4) { radius[it] * root.density }
-    fun ratio(length: Float, sum: Float) = if (sum > 0f) length / sum else 1f
-    val scale = minOf(1f, ratio(w, r[0] + r[1]), ratio(w, r[3] + r[2]), ratio(h, r[0] + r[3]), ratio(h, r[1] + r[2]))
-    return floatArrayOf(r[0], r[0], r[1], r[1], r[2], r[2], r[3], r[3]).also { radii ->
-      for (index in radii.indices) radii[index] *= scale
-    }
+  private fun outerRadii(): FloatArray {
+    val d = root.density
+    return FloatArray(8) { (if (it % 2 == 0) radiusX[it / 2] else radiusY[it / 2]) * d }
   }
-
-  private fun innerRadii(outer: FloatArray, border: FloatArray): FloatArray =
-    floatArrayOf(
-      max(0f, outer[0] - border[3]),
-      max(0f, outer[1] - border[0]),
-      max(0f, outer[2] - border[1]),
-      max(0f, outer[3] - border[0]),
-      max(0f, outer[4] - border[1]),
-      max(0f, outer[5] - border[2]),
-      max(0f, outer[6] - border[3]),
-      max(0f, outer[7] - border[2]),
-    )
 
   private fun roundRect(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) = roundedPath(l, t, r, b, radii)
-
-  private fun drawBorder(canvas: Canvas, w: Float, h: Float, border: FloatArray, outer: FloatArray) {
-    val (top, right, bottom, left) = border.toList()
-    val ring = roundRect(0f, 0f, w, h, outer)
-    ring.op(roundRect(left, top, w - right, h - bottom, innerRadii(outer, border)), Path.Op.DIFFERENCE)
-    if (borderColor.all { it == borderColor[0] } && borderStyle.all { it == 0 }) {
-      if (borderColor[0] ushr 24 == 0) return
-      fill.color = borderColor[0]
-      canvas.drawPath(ring, fill)
-      return
-    }
-    val sides =
-      arrayOf(
-        floatArrayOf(0f, 0f, w, 0f, w - right, top, left, top),
-        floatArrayOf(w, 0f, w, h, w - right, h - bottom, w - right, top),
-        floatArrayOf(w, h, 0f, h, left, h - bottom, w - right, h - bottom),
-        floatArrayOf(0f, h, 0f, 0f, left, top, left, h - bottom),
-      )
-    for (side in 0 until 4) {
-      if (border[side] == 0f || borderColor[side] ushr 24 == 0) continue
-      val points = sides[side]
-      val trapezoid =
-        Path().apply {
-          moveTo(points[0], points[1])
-          lineTo(points[2], points[3])
-          lineTo(points[4], points[5])
-          lineTo(points[6], points[7])
-          close()
-        }
-      trapezoid.op(ring, Path.Op.INTERSECT)
-      when (borderStyle[side]) {
-        1, 2 -> {
-          val width = border[side]
-          val half = FloatArray(4) { border[it] / 2f }
-          val middle = roundRect(half[3], half[0], w - half[1], h - half[2], innerRadii(outer, half))
-          val isDotted = borderStyle[side] == 2
-          val pen =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-              style = Paint.Style.STROKE
-              strokeWidth = width
-              color = borderColor[side]
-              strokeCap = if (isDotted) Paint.Cap.ROUND else Paint.Cap.BUTT
-              pathEffect = DashPathEffect(if (isDotted) floatArrayOf(0f, width * 2) else floatArrayOf(width * 3, width * 3), 0f)
-            }
-          canvas.save()
-          canvas.clipPath(trapezoid)
-          canvas.drawPath(middle, pen)
-          canvas.restore()
-        }
-        3 -> {
-          fun inset(fraction: Float): Path {
-            val edges = FloatArray(4) { border[it] * fraction }
-            return roundRect(edges[3], edges[0], w - edges[1], h - edges[2], innerRadii(outer, edges))
-          }
-          val lines = roundRect(0f, 0f, w, h, outer)
-          lines.op(inset(1f / 3f), Path.Op.DIFFERENCE)
-          val inner = inset(2f / 3f)
-          inner.op(inset(1f), Path.Op.DIFFERENCE)
-          lines.op(inner, Path.Op.UNION)
-          lines.op(trapezoid, Path.Op.INTERSECT)
-          fill.color = borderColor[side]
-          canvas.drawPath(lines, fill)
-        }
-        else -> {
-          fill.color = borderColor[side]
-          canvas.drawPath(trapezoid, fill)
-        }
-      }
-    }
-  }
 
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
 
-  private fun drawText(canvas: Canvas, text: String) {
+  private fun drawText(canvas: Canvas, text: String, tint: Int = color) {
     val density = root.density
     val paint = textPaint()
-    paint.color = color
+    paint.color = tint
     val width = boxWidth * density
     val y = baseline * density
     root.typesetter.draw(canvas, text, paint, family, fontWeight, flags and ITALIC != 0, width, y, flags and RTL != 0, wordSpacing * density)
@@ -828,7 +887,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 76
+    const val STRIDE = 87
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0
@@ -855,6 +914,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val DISABLED = 1 shl 3
     const val RTL = 1 shl 4
     const val CHECKED = 1 shl 5
+    const val PRESSED = 1 shl 6
+    private const val CLIP_TEXT = 3
     const val READONLY = 1 shl 7
     const val APPEARANCE = 1 shl 8
     const val TEXT_FIELD = 1
@@ -892,6 +953,28 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
         disabledAccent = 0x4D767676,
         disabledFill = 0x99EFEFEF.toInt(),
         darkMark = 0xFF202124.toInt(),
+      )
+
+    private val LIGHT_PRESSED =
+      Palette(
+        accent = 0xFF3793FF.toInt(),
+        border = 0xFF8D8D8D.toInt(),
+        fill = Color.WHITE,
+        disabledBorder = 0x4D767676,
+        disabledAccent = 0x4D767676,
+        disabledFill = 0x99EFEFEF.toInt(),
+        darkMark = 0xFF202124.toInt(),
+      )
+
+    private val DARK_PRESSED =
+      Palette(
+        accent = 0xFF61A9FF.toInt(),
+        border = 0xFF6E6E6E.toInt(),
+        fill = 0xFF3B3B3B.toInt(),
+        disabledBorder = 0x4D858585,
+        disabledAccent = 0x4D858585,
+        disabledFill = 0x4D3B3B3B,
+        darkMark = 0xFF3B3B3B.toInt(),
       )
 
     private val DARK_PALETTE =

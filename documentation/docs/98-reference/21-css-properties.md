@@ -10,13 +10,14 @@ The tables are generated from the core itself: for each property, the generator 
 
 ## Compositing and Blending
 
-| Property    | Values            | Not supported |
-| ----------- | ----------------- | ------------- |
-| `isolation` | `auto`, `isolate` |               |
+| Property         | Values                                                                                                                                                                                                                        | Not supported |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `isolation`      | `auto`, `isolate`                                                                                                                                                                                                             |               |
+| `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-darker`, `plus-lighter` |               |
 
 These properties are not supported:
 
-`background-blend-mode`, `mix-blend-mode`
+`background-blend-mode`
 
 ## CSS Anchor Positioning
 
@@ -585,13 +586,14 @@ These properties are not supported:
 
 ## Filter Effects
 
-| Property | Values | Not supported |
-| -------- | ------ | ------------- |
-| `filter` | `none` | `<url>`       |
+| Property          | Values | Not supported |
+| ----------------- | ------ | ------------- |
+| `backdrop-filter` | `none` | `<url>`       |
+| `filter`          | `none` | `<url>`       |
 
 These properties are not supported:
 
-`backdrop-filter`, `color-interpolation-filters`, `flood-color`, `flood-opacity`, `lighting-color`
+`color-interpolation-filters`, `flood-color`, `flood-opacity`, `lighting-color`
 
 ## MathML
 

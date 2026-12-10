@@ -68,7 +68,8 @@ typedef struct {
   SnColor background;
   float border_width[4];
   SnColor border_color[4];
-  float border_radius[4];
+  SnColor border_inner_color[4];
+  float border_radius[8];
   uint8_t border_style[4];
   float padding[4];
   SnStr text;
@@ -80,6 +81,7 @@ typedef struct {
   uint8_t text_align;
   uint8_t control;
   bool checked;
+  bool pressed;
   bool focused;
   bool readonly;
   bool appearance;
@@ -104,10 +106,12 @@ typedef struct {
   float outline_width;
   uint8_t outline_style;
   SnColor outline_color;
+  SnColor outline_shades[2];
   float outline_offset;
   uint8_t overscroll[2];
   uint8_t effects;
   uint64_t effects_key;
+  uint8_t blend;
   uint64_t svg;
 } SnNode;
 
@@ -181,7 +185,9 @@ typedef struct {
   float origin[4];
   float position[4];
   uint8_t size_mode;
+  float size[2];
   float tile[4];
+  float step[2];
   uint8_t repeat[2];
   uint8_t clip;
   float start[2];
@@ -207,6 +213,8 @@ typedef struct {
   size_t layer_count;
   const SnFilter *filters;
   size_t filter_count;
+  const SnFilter *backdrop;
+  size_t backdrop_count;
 } SnPaint;
 
 typedef struct {
@@ -258,6 +266,16 @@ typedef struct {
   const uint8_t *ptr;
   size_t len;
 } SnBytes;
+
+typedef void (*SnWake)(void *context);
+
+typedef struct {
+  uint32_t port;
+  SnStr json;
+  SnBytes data;
+  const uint32_t *ports;
+  size_t count;
+} SnDelivery;
 
 typedef double Matrix[16];
 
@@ -329,6 +347,8 @@ SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
+void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);
+
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
 
 SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
@@ -340,6 +360,29 @@ SnBytes sn_core_a11y_changes(SnCore *core);
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
+
+uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
+
+void sn_ports_detach(uint32_t runtime);
+
+void sn_ports_channel(uint32_t runtime, uint32_t *out);
+
+uint32_t sn_ports_join(uint32_t runtime, SnStr name);
+
+bool sn_ports_post(uint32_t runtime,
+                   uint32_t port,
+                   SnStr json,
+                   SnBytes data,
+                   const uint32_t *ports,
+                   size_t count);
+
+void sn_ports_start(uint32_t runtime, uint32_t port);
+
+void sn_ports_close(uint32_t runtime, uint32_t port);
+
+bool sn_ports_transfer(uint32_t from, uint32_t port, uint32_t to);
+
+bool sn_ports_next(uint32_t runtime, SnDelivery *out);
 
 #ifdef __cplusplus
 }  // extern "C"
