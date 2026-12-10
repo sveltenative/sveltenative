@@ -50,6 +50,7 @@ final class Compositor {
       installed[key] = layer
     }
     count = installed.count
+    NodeView.watchAnimations()
   }
 
   private func layer(for track: Track, _ renderer: Renderer) -> CALayer? {
