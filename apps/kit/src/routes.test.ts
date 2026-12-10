@@ -245,6 +245,32 @@ describe("the kit app on the headless host", () => {
     await until(async () => (await drive("eval", ["scrollY"])) === 600);
   });
 
+  it("keeps scroll positions and snapshots across full-page navigations and reloads", async () => {
+    await goto("/long");
+    await drive("scroll", ["html", "0", "600"]);
+    const length = Number(await drive("eval", ["history.length"]));
+    await drive("eval", ['setTimeout(() => { location.href = "/about"; }, 0)']);
+    await until(async () => (await path()) === "/about");
+    expect(await drive("eval", ["history.length"])).toBe(length + 1);
+    await drive("eval", ["setTimeout(() => history.back(), 0)"]);
+    await until(async () => (await path()) === "/long");
+    await until(async () => (await drive("eval", ["scrollY"])) === 600);
+    expect(await drive("eval", ["history.length"])).toBe(length + 1);
+    expect(await drive("eval", ["history.scrollRestoration"])).toBe("manual");
+    await goto("/snapshot");
+    await drive("type", ["input", "Hello"]);
+    await reload();
+    await shows(".note", "Hello");
+    expect(await drive("eval", ["sessionStorage.length"])).toBe(
+      await drive("eval", ["Object.keys(sessionStorage).length"]),
+    );
+    expect(
+      await drive("eval", [
+        'Object.keys(sessionStorage).some((key) => key.startsWith("sveltenative:"))',
+      ]),
+    ).toBe(false);
+  });
+
   it("preloads link data on touchstart", async () => {
     await goto("/preload");
     const before = count("/slow/__data.json");
