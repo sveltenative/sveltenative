@@ -30,7 +30,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - masks, filters, patterns, `marker-mid`, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
 - the geometry properties (like `r`, `cx`, and `d`), `clip-path`, `clip-rule`, and `mask` only work as attributes, not in CSS
 - SVG children ignore `transform-box` and any percentage in `transform-origin`
-- an `<svg>` flex item with only a CSS height and a `viewBox` gets the width that matches its ratio, while Chromium gives it 0
 
 ## Text and fonts
 

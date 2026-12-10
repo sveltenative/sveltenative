@@ -342,7 +342,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
-- If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
 - The core ignores `@starting-style`, so an element's first style never starts a transition.
 - Custom properties always animate discretely, even when `@property` registers a syntax.
 - Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.
