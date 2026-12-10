@@ -219,7 +219,25 @@ function invokeHandler(target: EventTarget, event: Event): void {
   const handler: unknown = Reflect.get(owner, `on${event.type}`);
   if (typeof handler !== "function" || event.isImmediateStopped) return;
   event.listenerOwner = owner;
-  call(handler as (event: Event) => void, owner, event);
+  if (owner !== globalThis || !(event instanceof ErrorEvent)) {
+    call(handler as (event: Event) => void, owner, event);
+    return;
+  }
+  const { message, filename, lineno, colno, error } = event;
+  call(
+    () => {
+      const result: unknown = Reflect.apply(handler, owner, [
+        message,
+        filename,
+        lineno,
+        colno,
+        error,
+      ]);
+      if (result === true) event.preventDefault();
+    },
+    owner,
+    event,
+  );
 }
 
 export class EventTarget {
@@ -760,6 +778,19 @@ export class ErrorEvent extends Event {
     this.colno = init.colno ?? 0;
     this.error = init.error;
   }
+}
+
+export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
+  const stack = error instanceof Error ? (error.stack ?? "") : "";
+  const match = /((?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(stack);
+  return new ErrorEvent("error", {
+    cancelable: true,
+    message: `Uncaught ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+    filename: match?.[1] ?? fallback,
+    lineno: Number(match?.[2] ?? 0),
+    colno: Number(match?.[3] ?? 0),
+    error,
+  });
 }
 
 export class MessageEvent<T = unknown> extends Event {

@@ -1,7 +1,12 @@
 import { URL } from "whatwg-url-minimum";
 import { transferList } from "./clone.ts";
 import { define } from "./common.ts";
-import { dispatch, DOMException, ErrorEvent, EventTarget } from "./events.ts";
+import {
+  dispatch,
+  DOMException,
+  EventTarget,
+  uncaughtEvent,
+} from "./events.ts";
 import {
   deliver,
   ERROR,
@@ -40,39 +45,15 @@ function handler(name: string): Handler | null {
   return typeof value === "function" ? (value as Handler) : null;
 }
 
-function where(error: unknown): {
-  filename: string;
-  lineno: number;
-  colno: number;
-} {
-  const stack = error instanceof Error ? (error.stack ?? "") : "";
-  const match = /((?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(stack);
-  return match == null
-    ? { filename: settings.url, lineno: 0, colno: 0 }
-    : {
-        filename: match[1] ?? settings.url,
-        lineno: Number(match[2]),
-        colno: Number(match[3]),
-      };
-}
-
 function reportError(error: unknown): void {
-  const message = `Uncaught ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`;
+  const event = uncaughtEvent(error, settings.url);
+  const { message, filename, lineno, colno } = event;
   if (state.isReporting) {
     logError(message);
     return;
   }
   state.isReporting = true;
   try {
-    const { filename, lineno, colno } = where(error);
-    const event = new ErrorEvent("error", {
-      cancelable: true,
-      message,
-      filename,
-      lineno,
-      colno,
-      error,
-    });
     dispatch(scope, event);
     const onerror = handler("onerror");
     if (
