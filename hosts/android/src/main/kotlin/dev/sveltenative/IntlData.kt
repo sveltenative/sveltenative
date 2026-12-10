@@ -30,6 +30,7 @@ internal object IntlData {
   fun data(context: Context, kind: String, tag: String, request: String): String {
     val parsed = runCatching { JSONObject(request) }.getOrDefault(JSONObject())
     val calendarName = parsed.optString("calendar", "gregorian")
+    if (kind == "zoneOffsets") return zoneOffsets(parsed.optString("zone"))
     if (kind == "calendarDate") {
       val calendar = calendars.getOrPut(calendarName) { Calendar.getInstance(utc, ULocale("@calendar=$calendarName")) }
       if (calendar.type != calendarName) return ""
@@ -66,6 +67,24 @@ internal object IntlData {
     val version = "${Build.VERSION.SDK_INT}-${Build.VERSION.INCREMENTAL}-$installed"
     val name = "$kind-$tag-${java.lang.Long.toHexString(hash)}.json"
     return File(File(File(context.cacheDir, "sveltenative-intl"), version), name)
+  }
+
+  private const val FIRST_TIME = -5364662400000L
+  private const val LAST_TIME = 7258118400000L
+
+  private fun zoneOffsets(id: String): String {
+    val rules = runCatching { java.time.ZoneId.of(id).rules }.getOrNull() ?: return ""
+    var instant = java.time.Instant.ofEpochMilli(FIRST_TIME)
+    val out = StringBuilder("[[null,")
+    out.append(rules.getOffset(instant).totalSeconds).append(',').append(if (rules.isDaylightSavings(instant)) 1 else 0).append(']')
+    while (true) {
+      val transition = rules.nextTransition(instant) ?: break
+      instant = transition.instant
+      if (instant.toEpochMilli() >= LAST_TIME) break
+      out.append(",[").append(instant.epochSecond).append(',').append(transition.offsetAfter.totalSeconds)
+        .append(',').append(if (rules.isDaylightSavings(instant)) 1 else 0).append(']')
+    }
+    return out.append(']').toString()
   }
 
   private val calendars = HashMap<String, Calendar>()

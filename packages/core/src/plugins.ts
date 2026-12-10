@@ -853,7 +853,7 @@ export function nativePlugins({
     ...scoped(
       [
         ...(ui ? [uiAliases()] : []),
-        intlPolyfills(intl),
+        intlPolyfills(intl, TARGET),
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
