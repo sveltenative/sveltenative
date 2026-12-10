@@ -1031,3 +1031,27 @@ fn container_query_units_in_style_attributes_follow_the_container() {
         Some((150.0, 5.0))
     );
 }
+
+#[test]
+fn text_decorations_skip_atomic_inlines_and_out_of_flow_descendants() {
+    let mut b = Builder::new();
+    b.sheet(".u { text-decoration: underline; position: relative; }");
+    let parent = b.element(BODY, "div", &[("class", "u")]);
+    let span = b.element(parent, "span", &[]);
+    let block = b.element(parent, "div", &[]);
+    let inline_block = b.element(parent, "span", &[("style", "display: inline-block")]);
+    let inside = b.element(inline_block, "span", &[]);
+    let inline_flex = b.element(parent, "span", &[("style", "display: inline-flex")]);
+    let absolute = b.element(parent, "div", &[("style", "position: absolute")]);
+    let fixed = b.element(parent, "span", &[("style", "position: fixed")]);
+    let mut core = b.core();
+    core.update();
+    let lines = |core: &sveltenative_core::Core, id: u32| {
+        core.style(id).expect("style").used_decoration().lines
+    };
+    assert_eq!(lines(&core, span), 1);
+    assert_eq!(lines(&core, block), 1);
+    for id in [inline_block, inside, inline_flex, absolute, fixed] {
+        assert_eq!(lines(&core, id), 0, "node {id}");
+    }
+}

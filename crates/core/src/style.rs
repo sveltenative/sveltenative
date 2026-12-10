@@ -3237,12 +3237,24 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
+        let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
+        if is_out_of_flow
+            || matches!(
+                style.display,
+                Display::InlineBlock
+                    | Display::InlineFlex
+                    | Display::InlineGrid
+                    | Display::InlineTable
+            )
+        {
+            style.decoration = initial.decoration;
+        }
         let blockifies = is_root
             || matches!(
                 parent.display,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
             )
-            || matches!(style.position, Position::Absolute | Position::Fixed);
+            || is_out_of_flow;
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,
