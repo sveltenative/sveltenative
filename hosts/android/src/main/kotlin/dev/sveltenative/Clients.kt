@@ -29,7 +29,7 @@ public object Clients {
 
   internal fun cookies(context: Context): Cookies =
     cookies ?: synchronized(this) {
-      cookies ?: Cookies(context.applicationContext.filesDir.resolve("sveltenative-cookies.json")).also { cookies = it }
+      cookies ?: Cookies(context.applicationContext).also { cookies = it }
     }
 
   internal fun images(context: Context): ImageLoader =
