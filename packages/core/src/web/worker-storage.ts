@@ -1,4 +1,5 @@
 import FDBKeyRange from "fake-indexeddb/lib/FDBKeyRange";
+import type { IDBErrorCode } from "./idb-errors.ts";
 import type {
   DatabaseSchema,
   IndexSchema,
@@ -14,6 +15,21 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { Request, Response } from "./fetch.ts";
+import {
+  canInjectKey,
+  compareKeys,
+  DIRECTIONS,
+  enforceRange,
+  evaluateKeyPath,
+  executing,
+  guardKeyRange,
+  idbError,
+  isKey,
+  MAX_UNSIGNED_LONG,
+  missingArguments,
+  reading,
+  setting,
+} from "./idb-errors.ts";
 import { logError, post, serveStorage, STORAGE } from "./messaging.ts";
 import { settings } from "./worker-host.ts";
 
@@ -32,8 +48,8 @@ type Route = {
 type RequestInfo = Request | string | URL;
 
 const TOKEN = Symbol("IndexedDB");
-const DIRECTIONS = new Set(["next", "nextunique", "prev", "prevunique"]);
 const IDENTIFIER = /^[$A-Z_][\w$]*$/i;
+const MODES = new Set(["readonly", "readwrite", "versionchange"]);
 const client = { next: 1, route: 1 };
 const receivers = new Map<number, Receiver>();
 const replies = new Map<number, Waiting>();
@@ -48,6 +64,8 @@ const stores = new WeakMap<object, StoreCore>();
 const indexes = new WeakMap<object, IndexCore>();
 const cursors = new WeakMap<object, CursorCore>();
 const cacheNames = new WeakMap<object, string>();
+
+guardKeyRange(FDBKeyRange);
 
 function send(message: Array<unknown>, to = 0): void {
   post(settings.port, STORAGE, [to, ...message], "");
@@ -99,13 +117,43 @@ function stringList(names: Iterable<string>): Array<string> {
 }
 
 function toKey(value: unknown, context: string): unknown {
+  if (!isKey(FDBKeyRange, value)) throw idbError("invalidKey", context);
+  return FDBKeyRange.only(value).lower;
+}
+
+function checkKeyPath(
+  keyPath: string | Array<string>,
+  value: unknown,
+  isAutoIncrement: boolean,
+  context: string,
+): void {
+  const found = evaluateKeyPath(keyPath, value);
+  if (found.isFound) {
+    if (!isKey(FDBKeyRange, found.key))
+      throw idbError("keyPathInvalid", context);
+    return;
+  }
+  if (!isAutoIncrement) throw idbError("keyPathNoValue", context);
+  if (typeof keyPath === "string" && !canInjectKey(keyPath, value))
+    throw idbError("keyInject", context);
+}
+
+function requireArguments(
+  args: { length: number },
+  required: number,
+  context: string,
+): void {
+  if (args.length < required)
+    throw missingArguments(context, required, args.length);
+}
+
+function withContext(context: string, run: () => IDBRequest): IDBRequest {
   try {
-    return FDBKeyRange.only(value).lower;
-  } catch {
-    throw new DOMException(
-      `${context}The parameter is not a valid key.`,
-      "DataError",
-    );
+    return run();
+  } catch (error) {
+    if (error instanceof Error && error.name === "DataCloneError")
+      throw new DOMException(`${context}${error.message}`, error.name);
+    throw error;
   }
 }
 
@@ -115,11 +163,7 @@ function toQuery(value: unknown, context: string, isRequired = false): unknown {
       range: [value.lower, value.upper, value.lowerOpen, value.upperOpen],
     };
   if (value != null) return toKey(value, context);
-  if (isRequired)
-    throw new DOMException(
-      `${context}No key or key range specified.`,
-      "DataError",
-    );
+  if (isRequired) throw idbError("noKey", context);
   return undefined;
 }
 
@@ -145,9 +189,7 @@ function isValidKeyPath(keyPath: unknown): boolean {
 function checkDirection(direction: unknown, context: string): string {
   const value = String(direction ?? "next");
   if (!DIRECTIONS.has(value))
-    throw new TypeError(
-      `${context}The provided value '${value}' is not a valid enum value of type IDBCursorDirection.`,
-    );
+    throw idbError("enumValue", context, value, "IDBCursorDirection");
   return value;
 }
 
@@ -199,6 +241,10 @@ class TransactionCore {
     return this.state === "finished";
   }
 
+  get isEnded(): boolean {
+    return this.isFinished || this.state === "committing" || this.isAborting;
+  }
+
   activate(): void {
     if (this.state === "finished" || this.state === "committing") return;
     this.state = "active";
@@ -239,17 +285,15 @@ class TransactionCore {
     receivers.set(handle, receiver);
   }
 
-  check(context: string, isWrite: boolean): void {
+  check(
+    context: string,
+    isWrite: boolean,
+    readOnly: IDBErrorCode = "readOnly",
+  ): void {
     if (!this.isActive)
-      throw new DOMException(
-        `${context}The transaction is not active.`,
-        "TransactionInactiveError",
-      );
+      throw idbError(this.isEnded ? "inactiveFinished" : "inactive", context);
     if (isWrite && this.target.mode === "readonly")
-      throw new DOMException(
-        `${context}The transaction is read-only.`,
-        "ReadOnlyError",
-      );
+      throw idbError(readOnly, context);
   }
 }
 
@@ -283,20 +327,13 @@ class IDBRequest extends EventTarget {
   get result(): unknown {
     const core = coreOf(requests, this);
     if (!core.isDone)
-      throw new DOMException(
-        "Failed to read the 'result' property from 'IDBRequest': The request has not finished.",
-        "InvalidStateError",
-      );
+      throw idbError("pending", reading("result", "IDBRequest"));
     return core.result;
   }
 
   get error(): DOMException | null {
     const core = coreOf(requests, this);
-    if (!core.isDone)
-      throw new DOMException(
-        "Failed to read the 'error' property from 'IDBRequest': The request has not finished.",
-        "InvalidStateError",
-      );
+    if (!core.isDone) throw idbError("pending", reading("error", "IDBRequest"));
     return core.error;
   }
 
@@ -427,15 +464,8 @@ class DatabaseCore {
   checkUpgrade(context: string): TransactionCore {
     const upgrade = this.upgrade;
     if (upgrade == null || upgrade.isFinished)
-      throw new DOMException(
-        `${context}The database is not running a version change transaction.`,
-        "InvalidStateError",
-      );
-    if (!upgrade.isActive)
-      throw new DOMException(
-        `${context}The transaction is not active.`,
-        "TransactionInactiveError",
-      );
+      throw idbError("notUpgrade", context);
+    if (!upgrade.isActive) throw idbError("inactive", context);
     return upgrade;
   }
 }
@@ -479,30 +509,21 @@ class IDBDatabase extends EventTarget {
   }
 
   createObjectStore(
-    name: string,
-    options: { keyPath?: KeyPath; autoIncrement?: boolean } = {},
+    ...args: [string, { keyPath?: KeyPath; autoIncrement?: boolean }?]
   ): IDBObjectStore {
-    const context = "Failed to execute 'createObjectStore' on 'IDBDatabase': ";
+    const context = executing("createObjectStore", "IDBDatabase");
+    requireArguments(args, 1, context);
+    const [name, options = {}] = args;
     const core = coreOf(databases, this);
     const upgrade = core.checkUpgrade(context);
     const storeName = name;
     const keyPath = options.keyPath ?? null;
     if (keyPath != null && !isValidKeyPath(keyPath))
-      throw new DOMException(
-        `${context}The keyPath option is not a valid key path.`,
-        "SyntaxError",
-      );
-    if (core.schema.has(storeName))
-      throw new DOMException(
-        `${context}An object store with the specified name already exists.`,
-        "ConstraintError",
-      );
+      throw idbError("storeKeyPath", context);
+    if (core.schema.has(storeName)) throw idbError("storeExists", context);
     const isAutoIncrement = options.autoIncrement === true;
     if (isAutoIncrement && (keyPath === "" || Array.isArray(keyPath)))
-      throw new DOMException(
-        `${context}The autoIncrement option was set but the keyPath option was empty or an array.`,
-        "InvalidAccessError",
-      );
+      throw idbError("autoIncrementKeyPath", context);
     const handle = allocate();
     send([
       "call",
@@ -523,16 +544,14 @@ class IDBDatabase extends EventTarget {
     return store;
   }
 
-  deleteObjectStore(name: string): void {
-    const context = "Failed to execute 'deleteObjectStore' on 'IDBDatabase': ";
+  deleteObjectStore(...args: [string]): void {
+    const context = executing("deleteObjectStore", "IDBDatabase");
+    requireArguments(args, 1, context);
+    const [name] = args;
     const core = coreOf(databases, this);
     const upgrade = core.checkUpgrade(context);
     const storeName = name;
-    if (!core.schema.has(storeName))
-      throw new DOMException(
-        `${context}The specified object store was not found.`,
-        "NotFoundError",
-      );
+    if (!core.schema.has(storeName)) throw idbError("storeNotFound", context);
     send(["call", core.handle, "deleteObjectStore", [storeName], 0]);
     core.schema.delete(storeName);
     const store = upgrade.stores.get(storeName);
@@ -541,39 +560,28 @@ class IDBDatabase extends EventTarget {
   }
 
   transaction(
-    storeNames: string | Iterable<string>,
-    mode: IDBTransactionMode = "readonly",
-    options: { durability?: string } = {},
+    ...args: [
+      string | Iterable<string>,
+      IDBTransactionMode?,
+      { durability?: string }?,
+    ]
   ): IDBTransaction {
-    const context = "Failed to execute 'transaction' on 'IDBDatabase': ";
+    const context = executing("transaction", "IDBDatabase");
+    requireArguments(args, 1, context);
+    const [storeNames, mode = "readonly", options = {}] = args;
+    if (!MODES.has(mode))
+      throw idbError("enumValue", context, mode, "IDBTransactionMode");
     const core = coreOf(databases, this);
     if (core.upgrade != null && !core.upgrade.isFinished)
-      throw new DOMException(
-        `${context}A version change transaction is running.`,
-        "InvalidStateError",
-      );
-    if (core.isClosed)
-      throw new DOMException(
-        `${context}The database connection is closing.`,
-        "InvalidStateError",
-      );
+      throw idbError("upgradeRunning", context);
+    if (core.isClosed) throw idbError("closing", context);
     const names = [
       ...new Set(typeof storeNames === "string" ? [storeNames] : storeNames),
     ].map(String);
     if (names.some((name) => !core.schema.has(name)))
-      throw new DOMException(
-        `${context}One of the specified object stores was not found.`,
-        "NotFoundError",
-      );
-    if (names.length === 0)
-      throw new DOMException(
-        `${context}The transaction scope may not be empty.`,
-        "InvalidAccessError",
-      );
-    if (mode !== "readonly" && mode !== "readwrite")
-      throw new TypeError(
-        `${context}The provided value '${mode}' is not a valid enum value of type IDBTransactionMode.`,
-      );
+      throw idbError("storesNotFound", context);
+    if (names.length === 0) throw idbError("emptyScope", context);
+    if (mode === "versionchange") throw idbError("upgradeMode", context);
     const durability = options.durability ?? "default";
     const handle = allocate();
     send(["transaction", core.handle, handle, names, mode, { durability }]);
@@ -635,14 +643,13 @@ class IDBTransaction extends EventTarget {
     );
   }
 
-  objectStore(name: string): IDBObjectStore {
-    const context = "Failed to execute 'objectStore' on 'IDBTransaction': ";
+  objectStore(...args: [string]): IDBObjectStore {
+    const context = executing("objectStore", "IDBTransaction");
+    requireArguments(args, 1, context);
+    const [name] = args;
     const core = coreOf(transactions, this);
-    if (core.isFinished)
-      throw new DOMException(
-        `${context}The transaction has finished.`,
-        "InvalidStateError",
-      );
+    if (core.isFinished || core.state === "committing")
+      throw idbError("finished", context);
     const storeName = name;
     const known = core.stores.get(storeName);
     if (known != null) return known;
@@ -651,10 +658,7 @@ class IDBTransaction extends EventTarget {
       schema == null ||
       (this.mode !== "versionchange" && !core.scope.includes(storeName))
     )
-      throw new DOMException(
-        `${context}The specified object store was not found.`,
-        "NotFoundError",
-      );
+      throw idbError("storeNotFound", context);
     const handle = allocate();
     send(["call", core.handle, "objectStore", [storeName], handle]);
     const store = new IDBObjectStore(TOKEN, core, handle, schema);
@@ -664,21 +668,16 @@ class IDBTransaction extends EventTarget {
 
   abort(): void {
     const core = coreOf(transactions, this);
-    if (core.isFinished || core.state === "committing")
-      throw new DOMException(
-        "Failed to execute 'abort' on 'IDBTransaction': The transaction has finished.",
-        "InvalidStateError",
-      );
+    if (core.isEnded)
+      throw idbError("finished", executing("abort", "IDBTransaction"));
     core.abort(null);
   }
 
   commit(): void {
     const core = coreOf(transactions, this);
-    if (!core.isActive)
-      throw new DOMException(
-        "Failed to execute 'commit' on 'IDBTransaction': The transaction is not active.",
-        "InvalidStateError",
-      );
+    const context = executing("commit", "IDBTransaction");
+    if (core.isEnded) throw idbError("finished", context);
+    if (!core.isActive) throw idbError("notActive", context);
     core.state = "committing";
     send(["release", core.handle]);
   }
@@ -747,11 +746,7 @@ class StoreCore {
   }
 
   check(context: string, isWrite: boolean): void {
-    if (this.isDeleted)
-      throw new DOMException(
-        `${context}The object store has been deleted.`,
-        "InvalidStateError",
-      );
+    if (this.isDeleted) throw idbError("storeDeleted", context);
     this.transaction.check(context, isWrite);
   }
 }
@@ -762,7 +757,7 @@ function readArgs(
   query: unknown,
   count: unknown,
 ): Array<unknown> {
-  const context = `Failed to execute '${method}' on '${owner}': `;
+  const context = executing(method, owner);
   if (isOptions(query))
     return [
       {
@@ -773,7 +768,10 @@ function readArgs(
     ];
   return count === undefined
     ? [toQuery(query, context)]
-    : [toQuery(query, context), count];
+    : [
+        toQuery(query, context),
+        enforceRange(count, context, "unsigned long", MAX_UNSIGNED_LONG),
+      ];
 }
 
 function openArgs(
@@ -782,7 +780,7 @@ function openArgs(
   query: unknown,
   direction: unknown,
 ): Array<unknown> {
-  const context = `Failed to execute '${method}' on '${owner}': `;
+  const context = executing(method, owner);
   return [toQuery(query, context), checkDirection(direction, context)];
 }
 
@@ -800,27 +798,32 @@ class IDBObjectStore {
 
   #request(method: string, args: Array<unknown>, isWrite = false): IDBRequest {
     const core = coreOf(stores, this);
-    core.check(`Failed to execute '${method}' on 'IDBObjectStore': `, isWrite);
+    core.check(executing(method, "IDBObjectStore"), isWrite);
     return makeRequest(core.transaction, this, core.handle, method, args);
   }
 
-  #write(method: string, value: unknown, key: unknown): IDBRequest {
-    const context = `Failed to execute '${method}' on 'IDBObjectStore': `;
+  #write(method: string, args: Array<unknown>): IDBRequest {
+    const context = executing(method, "IDBObjectStore");
+    requireArguments(args, 1, context);
+    const [value, key] = args;
     const core = coreOf(stores, this);
     core.check(context, true);
     const { keyPath, autoIncrement } = core.schema;
     if (keyPath != null && key !== undefined)
-      throw new DOMException(
-        `${context}The object store uses in-line keys and the key parameter was provided.`,
-        "DataError",
-      );
+      throw idbError("inlineKey", context);
+    if (keyPath != null) checkKeyPath(keyPath, value, autoIncrement, context);
     if (keyPath == null && !autoIncrement && key === undefined)
-      throw new DOMException(
-        `${context}The object store uses out-of-line keys and has no key generator and the key parameter was not provided.`,
-        "DataError",
-      );
-    const args = key === undefined ? [value] : [value, toKey(key, context)];
-    return makeRequest(core.transaction, this, core.handle, method, args);
+      throw idbError("outOfLineKey", context);
+    const sent = key === undefined ? [value] : [value, toKey(key, context)];
+    return withContext(context, () =>
+      makeRequest(core.transaction, this, core.handle, method, sent),
+    );
+  }
+
+  #query(method: string, args: Array<unknown>, isWrite = false): IDBRequest {
+    const context = executing(method, "IDBObjectStore");
+    requireArguments(args, 1, context);
+    return this.#request(method, [toQuery(args[0], context, true)], isWrite);
   }
 
   get name(): string {
@@ -828,17 +831,13 @@ class IDBObjectStore {
   }
 
   set name(value: string) {
-    const context = "Failed to set the 'name' property on 'IDBObjectStore': ";
+    const context = setting("name", "IDBObjectStore");
     const core = coreOf(stores, this);
     const database = core.transaction.database;
     database.checkUpgrade(context);
     const name = value;
     if (name === core.schema.name) return;
-    if (database.schema.has(name))
-      throw new DOMException(
-        `${context}An object store with the specified name already exists.`,
-        "ConstraintError",
-      );
+    if (database.schema.has(name)) throw idbError("storeExists", context);
     send(["rename", core.handle, name]);
     database.schema.delete(core.schema.name);
     core.transaction.stores.delete(core.schema.name);
@@ -865,31 +864,28 @@ class IDBObjectStore {
     return coreOf(stores, this).transaction.target;
   }
 
-  put(value: unknown, key?: unknown): IDBRequest {
-    return this.#write("put", value, key);
+  put(...args: [unknown, unknown?]): IDBRequest {
+    return this.#write("put", args);
   }
 
-  add(value: unknown, key?: unknown): IDBRequest {
-    return this.#write("add", value, key);
+  add(...args: [unknown, unknown?]): IDBRequest {
+    return this.#write("add", args);
   }
 
-  delete(query: unknown): IDBRequest {
-    const context = "Failed to execute 'delete' on 'IDBObjectStore': ";
-    return this.#request("delete", [toQuery(query, context, true)], true);
+  delete(...args: [unknown]): IDBRequest {
+    return this.#query("delete", args, true);
   }
 
   clear(): IDBRequest {
     return this.#request("clear", [], true);
   }
 
-  get(query: unknown): IDBRequest {
-    const context = "Failed to execute 'get' on 'IDBObjectStore': ";
-    return this.#request("get", [toQuery(query, context, true)]);
+  get(...args: [unknown]): IDBRequest {
+    return this.#query("get", args);
   }
 
-  getKey(query: unknown): IDBRequest {
-    const context = "Failed to execute 'getKey' on 'IDBObjectStore': ";
-    return this.#request("getKey", [toQuery(query, context, true)]);
+  getKey(...args: [unknown]): IDBRequest {
+    return this.#query("getKey", args);
   }
 
   getAll(query?: unknown, count?: number): IDBRequest {
@@ -907,7 +903,7 @@ class IDBObjectStore {
   }
 
   count(query?: unknown): IDBRequest {
-    const context = "Failed to execute 'count' on 'IDBObjectStore': ";
+    const context = executing("count", "IDBObjectStore");
     return this.#request("count", [toQuery(query, context)]);
   }
 
@@ -919,30 +915,21 @@ class IDBObjectStore {
     return openCursor(this, "openKeyCursor", query, direction, true);
   }
 
-  index(name: string): IDBIndex {
-    const context = "Failed to execute 'index' on 'IDBObjectStore': ";
+  index(...args: [string]): IDBIndex {
+    const context = executing("index", "IDBObjectStore");
+    requireArguments(args, 1, context);
+    const [name] = args;
     const core = coreOf(stores, this);
-    if (core.isDeleted)
-      throw new DOMException(
-        `${context}The object store has been deleted.`,
-        "InvalidStateError",
-      );
-    if (core.transaction.isFinished)
-      throw new DOMException(
-        `${context}The transaction has finished.`,
-        "InvalidStateError",
-      );
+    if (core.isDeleted) throw idbError("storeDeleted", context);
+    if (core.transaction.isFinished || core.transaction.state === "committing")
+      throw idbError("finished", context);
     const indexName = name;
     const known = core.indexes.get(indexName);
     if (known != null) return known;
     const schema = core.schema.indexes.find(
       (index) => index.name === indexName,
     );
-    if (schema == null)
-      throw new DOMException(
-        `${context}The specified index was not found.`,
-        "NotFoundError",
-      );
+    if (schema == null) throw idbError("indexNotFound", context);
     const handle = allocate();
     send(["call", core.handle, "index", [indexName], handle]);
     const index = new IDBIndex(TOKEN, this, core, handle, schema);
@@ -951,36 +938,26 @@ class IDBObjectStore {
   }
 
   createIndex(
-    name: string,
-    keyPath: string | Array<string>,
-    options: { unique?: boolean; multiEntry?: boolean } = {},
+    ...args: [
+      string,
+      string | Array<string>,
+      { unique?: boolean; multiEntry?: boolean }?,
+    ]
   ): IDBIndex {
-    const context = "Failed to execute 'createIndex' on 'IDBObjectStore': ";
+    const context = executing("createIndex", "IDBObjectStore");
+    requireArguments(args, 2, context);
+    const [name, keyPath, options = {}] = args;
     const core = coreOf(stores, this);
     core.transaction.database.checkUpgrade(context);
-    if (core.isDeleted)
-      throw new DOMException(
-        `${context}The object store has been deleted.`,
-        "InvalidStateError",
-      );
+    if (core.isDeleted) throw idbError("storeDeleted", context);
     const indexName = name;
     if (core.schema.indexes.some((index) => index.name === indexName))
-      throw new DOMException(
-        `${context}An index with the specified name already exists.`,
-        "ConstraintError",
-      );
-    if (!isValidKeyPath(keyPath))
-      throw new DOMException(
-        `${context}The keyPath argument contains an invalid key path.`,
-        "SyntaxError",
-      );
+      throw idbError("indexExists", context);
+    if (!isValidKeyPath(keyPath)) throw idbError("indexKeyPath", context);
     const isUnique = options.unique === true;
     const isMultiEntry = options.multiEntry === true;
     if (isMultiEntry && Array.isArray(keyPath))
-      throw new DOMException(
-        `${context}The keyPath argument was an array and the multiEntry option is true.`,
-        "InvalidAccessError",
-      );
+      throw idbError("multiEntryArray", context);
     const handle = allocate();
     send([
       "call",
@@ -1001,19 +978,17 @@ class IDBObjectStore {
     return index;
   }
 
-  deleteIndex(name: string): void {
-    const context = "Failed to execute 'deleteIndex' on 'IDBObjectStore': ";
+  deleteIndex(...args: [string]): void {
+    const context = executing("deleteIndex", "IDBObjectStore");
+    requireArguments(args, 1, context);
+    const [name] = args;
     const core = coreOf(stores, this);
     core.transaction.database.checkUpgrade(context);
     const indexName = name;
     const position = core.schema.indexes.findIndex(
       (index) => index.name === indexName,
     );
-    if (position === -1)
-      throw new DOMException(
-        `${context}The specified index was not found.`,
-        "NotFoundError",
-      );
+    if (position === -1) throw idbError("indexNotFound", context);
     send(["call", core.handle, "deleteIndex", [indexName], 0]);
     core.schema.indexes.splice(position, 1);
     const index = core.indexes.get(indexName);
@@ -1048,10 +1023,7 @@ class IndexCore {
 
   check(context: string): void {
     if (this.isDeleted || this.store.isDeleted)
-      throw new DOMException(
-        `${context}The index or its object store has been deleted.`,
-        "InvalidStateError",
-      );
+      throw idbError("indexDeleted", context);
     this.store.transaction.check(context, false);
   }
 }
@@ -1076,8 +1048,14 @@ class IDBIndex {
 
   #request(method: string, args: Array<unknown>): IDBRequest {
     const core = coreOf(indexes, this);
-    core.check(`Failed to execute '${method}' on 'IDBIndex': `);
+    core.check(executing(method, "IDBIndex"));
     return makeRequest(core.store.transaction, this, core.handle, method, args);
+  }
+
+  #query(method: string, args: Array<unknown>): IDBRequest {
+    const context = executing(method, "IDBIndex");
+    requireArguments(args, 1, context);
+    return this.#request(method, [toQuery(args[0], context, true)]);
   }
 
   get name(): string {
@@ -1085,16 +1063,13 @@ class IDBIndex {
   }
 
   set name(value: string) {
-    const context = "Failed to set the 'name' property on 'IDBIndex': ";
+    const context = setting("name", "IDBIndex");
     const core = coreOf(indexes, this);
     core.store.transaction.database.checkUpgrade(context);
     const name = value;
     if (name === core.schema.name) return;
     if (core.store.schema.indexes.some((index) => index.name === name))
-      throw new DOMException(
-        `${context}An index with the specified name already exists.`,
-        "ConstraintError",
-      );
+      throw idbError("indexExists", context);
     send(["rename", core.handle, name]);
     core.store.indexes.delete(core.schema.name);
     core.schema.name = name;
@@ -1117,14 +1092,12 @@ class IDBIndex {
     return coreOf(indexes, this).objectStore;
   }
 
-  get(query: unknown): IDBRequest {
-    const context = "Failed to execute 'get' on 'IDBIndex': ";
-    return this.#request("get", [toQuery(query, context, true)]);
+  get(...args: [unknown]): IDBRequest {
+    return this.#query("get", args);
   }
 
-  getKey(query: unknown): IDBRequest {
-    const context = "Failed to execute 'getKey' on 'IDBIndex': ";
-    return this.#request("getKey", [toQuery(query, context, true)]);
+  getKey(...args: [unknown]): IDBRequest {
+    return this.#query("getKey", args);
   }
 
   getAll(query?: unknown, count?: number): IDBRequest {
@@ -1142,7 +1115,7 @@ class IDBIndex {
   }
 
   count(query?: unknown): IDBRequest {
-    const context = "Failed to execute 'count' on 'IDBIndex': ";
+    const context = executing("count", "IDBIndex");
     return this.#request("count", [toQuery(query, context)]);
   }
 
@@ -1168,7 +1141,7 @@ function openCursor(
 ): IDBRequest {
   const isIndex = source instanceof IDBIndex;
   const owner = isIndex ? "IDBIndex" : "IDBObjectStore";
-  const context = `Failed to execute '${method}' on '${owner}': `;
+  const context = executing(method, owner);
   const store = isIndex
     ? coreOf(indexes, source).store
     : coreOf(stores, source);
@@ -1194,6 +1167,7 @@ class CursorCore {
   readonly handle: number;
   readonly direction: string;
   readonly isKeyOnly: boolean;
+  readonly isIndex: boolean;
 
   constructor(
     request: IDBRequest,
@@ -1208,19 +1182,31 @@ class CursorCore {
     this.handle = handle;
     this.direction = options.direction;
     this.isKeyOnly = options.isKeyOnly;
+    this.isIndex = request.source instanceof IDBIndex;
   }
 
-  check(context: string, isWrite: boolean): void {
-    this.transaction.check(context, isWrite);
-    if (this.store.isDeleted)
-      throw new DOMException(
-        `${context}The cursor's source or effective object store has been deleted.`,
-        "InvalidStateError",
-      );
-    if (!this.hasValue)
-      throw new DOMException(
-        `${context}The cursor is being iterated or has iterated past its end.`,
-        "InvalidStateError",
+  check(
+    context: string,
+    isWrite: boolean,
+    readOnly: IDBErrorCode = "readOnly",
+  ): void {
+    this.transaction.check(context, isWrite, readOnly);
+    if (this.store.isDeleted) throw idbError("sourceDeleted", context);
+    if (!this.hasValue) throw idbError("iterating", context);
+  }
+
+  checkPosition(context: string, key: unknown, primaryKey?: unknown): void {
+    const sign = this.direction.startsWith("prev") ? -1 : 1;
+    const order = compareKeys(FDBKeyRange, key, this.key) * sign;
+    const isBehind =
+      order < 0 ||
+      (order === 0 &&
+        (primaryKey === undefined ||
+          compareKeys(FDBKeyRange, primaryKey, this.primaryKey) * sign <= 0));
+    if (isBehind)
+      throw idbError(
+        sign < 0 ? "notBeforePosition" : "notAfterPosition",
+        context,
       );
   }
 
@@ -1278,15 +1264,25 @@ class IDBCursor {
   }
 
   #write(method: string, args: Array<unknown>): IDBRequest {
-    const context = `Failed to execute '${method}' on 'IDBCursor': `;
+    const context = executing(method, "IDBCursor");
+    const isUpdate = method === "update";
+    requireArguments(args, isUpdate ? 1 : 0, context);
     const core = coreOf(cursors, this);
-    core.check(context, true);
-    if (core.isKeyOnly)
-      throw new DOMException(
-        `${context}The cursor is a key cursor.`,
-        "InvalidStateError",
-      );
-    return makeRequest(core.transaction, this, core.handle, method, args);
+    core.check(context, true, isUpdate ? "readOnlyUpdate" : "readOnlyDelete");
+    if (core.isKeyOnly) throw idbError("keyCursor", context);
+    const { keyPath } = core.store.schema;
+    if (isUpdate && keyPath != null) {
+      const found = evaluateKeyPath(keyPath, args[0]);
+      if (
+        !found.isFound ||
+        !isKey(FDBKeyRange, found.key) ||
+        compareKeys(FDBKeyRange, found.key, core.primaryKey) !== 0
+      )
+        throw idbError("updateKeyChanged", context);
+    }
+    return withContext(context, () =>
+      makeRequest(core.transaction, this, core.handle, method, args),
+    );
   }
 
   get source(): unknown {
@@ -1309,33 +1305,48 @@ class IDBCursor {
     return coreOf(cursors, this).request;
   }
 
-  advance(count: number): void {
-    const context = "Failed to execute 'advance' on 'IDBCursor': ";
-    const steps = Math.trunc(count);
-    if (!Number.isFinite(steps) || steps <= 0)
-      throw new TypeError(
-        `${context}A count argument with value ${String(count)} was supplied, must be greater than 0.`,
-      );
+  advance(...args: [number]): void {
+    const context = executing("advance", "IDBCursor");
+    requireArguments(args, 1, context);
+    const steps = enforceRange(
+      args[0],
+      context,
+      "unsigned long",
+      MAX_UNSIGNED_LONG,
+    );
+    if (steps === 0) throw idbError("advanceZero", context);
     const core = coreOf(cursors, this);
     core.check(context, false);
     core.move("advance", [steps]);
   }
 
   continue(key?: unknown): void {
-    const context = "Failed to execute 'continue' on 'IDBCursor': ";
+    const context = executing("continue", "IDBCursor");
     const core = coreOf(cursors, this);
     core.check(context, false);
-    core.move("continue", key === undefined ? [] : [toKey(key, context)]);
+    if (key === undefined) {
+      core.move("continue", []);
+      return;
+    }
+    const target = toKey(key, context);
+    core.checkPosition(context, target);
+    core.move("continue", [target]);
   }
 
-  continuePrimaryKey(key: unknown, primaryKey: unknown): void {
-    const context = "Failed to execute 'continuePrimaryKey' on 'IDBCursor': ";
+  continuePrimaryKey(...args: [unknown, unknown]): void {
+    const context = executing("continuePrimaryKey", "IDBCursor");
+    requireArguments(args, 2, context);
     const core = coreOf(cursors, this);
+    core.transaction.check(context, false);
+    if (core.store.isDeleted) throw idbError("sourceDeleted", context);
+    if (!core.isIndex) throw idbError("notIndex", context);
+    if (core.direction !== "next" && core.direction !== "prev")
+      throw idbError("uniqueDirection", context);
     core.check(context, false);
-    core.move("continuePrimaryKey", [
-      toKey(key, context),
-      toKey(primaryKey, context),
-    ]);
+    const key = toKey(args[0], context);
+    const primaryKey = toKey(args[1], context);
+    core.checkPosition(context, key, primaryKey);
+    core.move("continuePrimaryKey", [key, primaryKey]);
   }
 
   update(value: unknown): IDBRequest {
@@ -1362,15 +1373,13 @@ class IDBCursorWithValue extends IDBCursor {
 }
 
 function checkVersion(version: unknown, context: string): number {
-  const number = Math.trunc(Number(version));
-  if (!Number.isFinite(number))
-    throw new TypeError(`${context}Value is not of type 'unsigned long long'.`);
-  if (number < 0 || number > Number.MAX_SAFE_INTEGER)
-    throw new TypeError(
-      `${context}Value is outside the 'unsigned long long' value range.`,
-    );
-  if (number === 0)
-    throw new TypeError(`${context}The version provided must not be 0.`);
+  const number = enforceRange(
+    version,
+    context,
+    "unsigned long long",
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (number === 0) throw idbError("versionZero", context);
   return number;
 }
 
@@ -1448,10 +1457,10 @@ class IDBFactory {
     if (token !== TOKEN) throw illegal("IDBFactory");
   }
 
-  open(name: string, version?: number): IDBOpenDBRequest {
-    const context = "Failed to execute 'open' on 'IDBFactory': ";
-    if (arguments.length === 0)
-      throw new TypeError(`${context}1 argument required, but only 0 present.`);
+  open(...args: [string, number?]): IDBOpenDBRequest {
+    const context = executing("open", "IDBFactory");
+    requireArguments(args, 1, context);
+    const [name, version] = args;
     const checked =
       version === undefined ? undefined : checkVersion(version, context);
     const request = new IDBOpenDBRequest(TOKEN);
@@ -1461,11 +1470,9 @@ class IDBFactory {
     return request;
   }
 
-  deleteDatabase(name: string): IDBOpenDBRequest {
-    if (arguments.length === 0)
-      throw new TypeError(
-        "Failed to execute 'deleteDatabase' on 'IDBFactory': 1 argument required, but only 0 present.",
-      );
+  deleteDatabase(...args: [string]): IDBOpenDBRequest {
+    requireArguments(args, 1, executing("deleteDatabase", "IDBFactory"));
+    const [name] = args;
     const request = new IDBOpenDBRequest(TOKEN);
     const handle = allocate();
     receivers.set(handle, opening(request));
@@ -1479,12 +1486,15 @@ class IDBFactory {
     >;
   }
 
-  cmp(first: unknown, second: unknown): number {
-    const context = "Failed to execute 'cmp' on 'IDBFactory': ";
-    const lower = toKey(first, context);
-    toKey(second, context);
-    if (FDBKeyRange.only(lower).includes(second)) return 0;
-    return FDBKeyRange.lowerBound(lower, true).includes(second) ? -1 : 1;
+  cmp(...args: [unknown, unknown]): number {
+    const context = executing("cmp", "IDBFactory");
+    requireArguments(args, 2, context);
+    const [first, second] = args;
+    return compareKeys(
+      FDBKeyRange,
+      toKey(first, context),
+      toKey(second, context),
+    );
   }
 
   get [Symbol.toStringTag](): string {
