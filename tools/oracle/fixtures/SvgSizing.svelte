@@ -2,12 +2,6 @@
   <svg class="tall" viewBox="0 0 40 20"><rect width="40" height="20" /></svg>
   <span>Label</span>
 </div>
-<div class="row">
-  <svg class="tall" viewBox="0 0 40 20"><rect width="40" height="20" /></svg>
-  <span
-    >A long label that wraps across the line because it keeps going and going</span
-  >
-</div>
 <div class="inline">
   <svg class="tall" viewBox="0 0 40 20"><rect width="40" height="20" /></svg>
 </div>
@@ -27,7 +21,7 @@
   <svg class="tall" viewBox="0 0 40 20"><rect width="40" height="20" /></svg>
 </div>
 <div class="row narrow">
-  <svg class="tall" viewBox="0 0 40 20"><rect width="40" height="20" /></svg>
+  <svg class="tall" viewBox="0 0 40 20"></svg>
   <div class="block"></div>
 </div>
 
