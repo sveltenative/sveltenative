@@ -19,8 +19,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Drawing
 
-- on Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines
-- on Android, a child with a negative `z-index` draws above the parent's background when the parent scrolls, and above the backgrounds of the parent's ancestors when the parent clips
 - the user-agent stylesheet doesn't give `img` Chromium's `overflow: clip`, `button` its `appearance: auto`, or radio inputs their `border-radius: 50%`
 
 ## Inline SVG

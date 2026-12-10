@@ -447,6 +447,7 @@ class SvelteNativeView @JvmOverloads constructor(
     }
     for (container in unordered) container.reorder()
     unordered.clear()
+    for (view in touched) view.syncHoist()
     touched.clear()
     placeViewport()
     updateBars()
@@ -659,6 +660,7 @@ class SvelteNativeView @JvmOverloads constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
+    (box.parent as? NodeView)?.scrolledHoisted()
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
