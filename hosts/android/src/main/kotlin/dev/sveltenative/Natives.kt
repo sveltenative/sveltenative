@@ -19,7 +19,7 @@ private const val TAG = "SvelteNative"
 private const val SETTLE = "#settle"
 private const val SIZE = "#size"
 
-internal class Natives(private val owner: SvelteNativeView) {
+internal class Natives(val owner: SvelteNativeView) {
   private class Loaded(val instance: Module, val definition: ModuleDefinition) {
     val handles = HashSet<Int>()
     val observers = HashMap<String, Int>()

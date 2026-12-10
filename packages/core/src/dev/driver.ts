@@ -4,6 +4,7 @@ import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
+import { loadedFrame } from "#dom/frame";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
 import {
@@ -386,9 +387,15 @@ function type(args: Array<string>): unknown {
   const native = host();
   const [selector = "", ...words] = args;
   const element = find(selector);
+  const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
+  if (element.tag === "iframe") {
+    if (native.type == null)
+      throw new Error("this host cannot type into a frame");
+    native.type(element.nodeId, text);
+    return null;
+  }
   if (!element.isTextControl)
     throw new Error(`<${element.tag}> does not take text`);
-  const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
   if (native.type == null) emulateTyping(element, text, settle);
   else native.type(element.nodeId, text);
   settle();
@@ -504,12 +511,53 @@ function accessibility(): unknown {
   return axTree(decode(new Uint8Array(native.a11y()), native.a11yRoles()));
 }
 
-function reader(): unknown {
+type ReaderEntry = { id: number; kind: string; contents?: unknown };
+type ReaderTree = { containers: Array<{ elements: Array<ReaderEntry> }> };
+type FrameContents = { elements?: Array<{ frame: Array<number> }> };
+
+function contentOrigin(element: SNElement): { x: number; y: number } {
+  const rect = rectOf(element);
+  const side = (property: string): number =>
+    Number(
+      (host().computed?.(element.nodeId, property) ?? "0").replace(/px$/, ""),
+    ) || 0;
+  return {
+    x: rect.x + side("border-left-width") + side("padding-left"),
+    y: rect.y + side("border-top-width") + side("padding-top"),
+  };
+}
+
+async function frameContents(entry: ReaderEntry): Promise<void> {
+  const element = elementById(entry.id);
+  if (element == null) return;
+  const contents = (await loadedFrame(element)?.read()) as
+    | FrameContents
+    | null
+    | undefined;
+  if (contents == null) return;
+  const { x, y } = contentOrigin(element);
+  const items = contents.elements ?? [];
+  for (const item of items) {
+    const [left = 0, top = 0, width = 0, height = 0] = item.frame;
+    item.frame = [left + x, top + y, width, height];
+  }
+  entry.contents = contents;
+}
+
+async function reader(): Promise<unknown> {
   const native = host();
   if (native.reader == null)
     throw new Error("this host has no screen reader tree");
   settle();
-  return JSON.parse(native.reader()) as unknown;
+  const tree = JSON.parse(native.reader()) as ReaderTree;
+  const embedded: Array<Promise<void>> = [];
+  for (const container of tree.containers) {
+    const { elements } = container;
+    for (const entry of elements)
+      if (entry.kind === "embedded") embedded.push(frameContents(entry));
+  }
+  await Promise.all(embedded);
+  return tree;
 }
 
 export async function drive(op: Op, args: Array<string>): Promise<unknown> {

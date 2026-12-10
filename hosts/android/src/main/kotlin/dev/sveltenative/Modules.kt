@@ -33,6 +33,8 @@ class ViewContext internal constructor(
 ) {
   val context: Context get() = natives.context
 
+  internal val root: SvelteNativeView get() = natives.owner
+
   fun invalidateSize() = natives.resize(handle)
 
   fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? {

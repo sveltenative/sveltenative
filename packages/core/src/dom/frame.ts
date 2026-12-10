@@ -1,4 +1,4 @@
-import { NativeView } from "#native-bridge";
+import { Calls, NativeView, SETTLE } from "#native-bridge";
 import {
   document,
   hostFocused,
@@ -69,6 +69,17 @@ function targetOriginOf(options: unknown): string {
   }
 }
 
+function isLocal(attributes: Map<string, string>): boolean {
+  if (attributes.has("srcdoc")) return true;
+  const src = attributes.get("src");
+  if (src == null) return false;
+  try {
+    return new URL(src).origin === appOrigin();
+  } catch {
+    return false;
+  }
+}
+
 function attributesOf(element: SNElement): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const name of FORWARDED) {
@@ -81,6 +92,7 @@ function attributesOf(element: SNElement): Array<[string, string]> {
 
 class Frame {
   private view: NativeView | null = null;
+  private readonly calls = new Calls();
   private observer: IntersectionObserver | null = null;
   private sent = new Map<string, string>();
   private queue: Array<string> = [];
@@ -224,13 +236,16 @@ class Frame {
     this.key = crypto.randomUUID();
     this.isReady = false;
     this.queue = [];
+    const page = [
+      document.URL,
+      shell(attributes, this.key, appOrigin()),
+      isLocal(this.sent) ? "local" : "",
+    ];
     this.view = new NativeView(
       FRAME_VIEW,
-      {
-        node: this.element.nodeId,
-        props: { page: [document.URL, shell(attributes, this.key)] },
-      },
+      { node: this.element.nodeId, props: { page } },
       (type, detail) => {
+        if (type === SETTLE) return this.calls.settle(detail);
         this.receive(type, detail);
         return null;
       },
@@ -280,6 +295,19 @@ class Frame {
     }
   }
 
+  async read(): Promise<unknown> {
+    const { view } = this;
+    if (view == null || !this.isReady) return null;
+    const text: unknown = await this.calls.start(
+      (detail) => view.call("call", detail),
+      "evaluate",
+      ["__sveltenative.read()"],
+    );
+    return typeof text === "string" && text !== ""
+      ? (JSON.parse(text) as unknown)
+      : null;
+  }
+
   sync(): void {
     const { element } = this;
     if (
@@ -299,6 +327,11 @@ class Frame {
       return;
     }
     const next = new Map(attributesOf(element));
+    if (isLocal(next) !== isLocal(this.sent)) {
+      this.view.destroy();
+      this.create();
+      return;
+    }
     for (const name of FORWARDED) {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
@@ -326,6 +359,10 @@ function frameOf(element: SNElement): Frame {
   const created = new Frame(element);
   frames.set(element, created);
   return created;
+}
+
+export function loadedFrame(element: SNElement): Frame | null {
+  return element.tag === "iframe" ? (frames.get(element) ?? null) : null;
 }
 
 function syncFrames(): void {
