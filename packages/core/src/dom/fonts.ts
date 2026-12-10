@@ -1,10 +1,13 @@
+import type { EventInit } from "#web/events";
 import { flush, nativeHost, SNDocument } from "#renderer";
 import {
   DOMException,
   Event,
   EventTarget,
+  family,
   withEventHandlers,
 } from "#web/events";
+import { idl, slotted } from "#web/idl";
 
 type FontFaceStatus = "unloaded" | "loading" | "loaded" | "error";
 
@@ -71,94 +74,234 @@ class Deferred<T> {
   }
 }
 
-export class FontFace {
-  private readonly deferred = new Deferred<FontFace>();
-  private readonly owner: FontFaceSet;
-  family = "";
-  weight = "normal";
-  style = "normal";
-  stretch = "normal";
-  unicodeRange = "U+0-10FFFF";
-  display = "auto";
-  readonly featureSettings = "normal";
-  readonly variationSettings = "normal";
-  readonly variant = "normal";
-  readonly ascentOverride = "normal";
-  readonly descentOverride = "normal";
-  readonly lineGapOverride = "normal";
-  readonly sizeAdjust = "100%";
-  status: FontFaceStatus = "unloaded";
-  index = 0;
+type FaceSlot = {
+  deferred: Deferred<FontFace>;
+  registry: FontRegistry;
+  family: string;
+  style: string;
+  weight: string;
+  stretch: string;
+  unicodeRange: string;
+  variant: string;
+  featureSettings: string;
+  variationSettings: string;
+  display: string;
+  ascentOverride: string;
+  descentOverride: string;
+  lineGapOverride: string;
+  sizeAdjust: string;
+  status: FontFaceStatus;
+  index: number;
+};
 
-  constructor(token: unknown, owner: unknown) {
-    if (token !== CREATE || !(owner instanceof EventTarget))
+const faceSlots = slotted<FaceSlot>();
+
+export class FontFace {
+  constructor(token: unknown, registry: unknown) {
+    if (token !== CREATE || !(registry instanceof FontRegistry))
       throw new TypeError(
         "Failed to construct 'FontFace': Svelte Native loads fonts only from @font-face rules",
       );
-    this.owner = owner as FontFaceSet;
+    faceSlots.slots.set(this, {
+      deferred: new Deferred<FontFace>(),
+      registry,
+      family: "",
+      style: "normal",
+      weight: "normal",
+      stretch: "normal",
+      unicodeRange: "U+0-10FFFF",
+      variant: "normal",
+      featureSettings: "normal",
+      variationSettings: "normal",
+      display: "auto",
+      ascentOverride: "normal",
+      descentOverride: "normal",
+      lineGapOverride: "normal",
+      sizeAdjust: "100%",
+      status: "unloaded",
+      index: 0,
+    });
+  }
+
+  get family(): string {
+    return faceSlots.slot(this).family;
+  }
+
+  set family(value: unknown) {
+    faceSlots.slot(this).family = String(value);
+  }
+
+  get style(): string {
+    return faceSlots.slot(this).style;
+  }
+
+  set style(value: unknown) {
+    faceSlots.slot(this).style = String(value);
+  }
+
+  get weight(): string {
+    return faceSlots.slot(this).weight;
+  }
+
+  set weight(value: unknown) {
+    faceSlots.slot(this).weight = String(value);
+  }
+
+  get stretch(): string {
+    return faceSlots.slot(this).stretch;
+  }
+
+  set stretch(value: unknown) {
+    faceSlots.slot(this).stretch = String(value);
+  }
+
+  get unicodeRange(): string {
+    return faceSlots.slot(this).unicodeRange;
+  }
+
+  set unicodeRange(value: unknown) {
+    faceSlots.slot(this).unicodeRange = String(value);
+  }
+
+  get variant(): string {
+    return faceSlots.slot(this).variant;
+  }
+
+  set variant(value: unknown) {
+    faceSlots.slot(this).variant = String(value);
+  }
+
+  get featureSettings(): string {
+    return faceSlots.slot(this).featureSettings;
+  }
+
+  set featureSettings(value: unknown) {
+    faceSlots.slot(this).featureSettings = String(value);
+  }
+
+  get variationSettings(): string {
+    return faceSlots.slot(this).variationSettings;
+  }
+
+  set variationSettings(value: unknown) {
+    faceSlots.slot(this).variationSettings = String(value);
+  }
+
+  get display(): string {
+    return faceSlots.slot(this).display;
+  }
+
+  set display(value: unknown) {
+    faceSlots.slot(this).display = String(value);
+  }
+
+  get ascentOverride(): string {
+    return faceSlots.slot(this).ascentOverride;
+  }
+
+  set ascentOverride(value: unknown) {
+    faceSlots.slot(this).ascentOverride = String(value);
+  }
+
+  get descentOverride(): string {
+    return faceSlots.slot(this).descentOverride;
+  }
+
+  set descentOverride(value: unknown) {
+    faceSlots.slot(this).descentOverride = String(value);
+  }
+
+  get lineGapOverride(): string {
+    return faceSlots.slot(this).lineGapOverride;
+  }
+
+  set lineGapOverride(value: unknown) {
+    faceSlots.slot(this).lineGapOverride = String(value);
+  }
+
+  get sizeAdjust(): string {
+    return faceSlots.slot(this).sizeAdjust;
+  }
+
+  set sizeAdjust(value: unknown) {
+    faceSlots.slot(this).sizeAdjust = String(value);
+  }
+
+  get status(): FontFaceStatus {
+    return faceSlots.slot(this).status;
   }
 
   get loaded(): Promise<FontFace> {
-    return this.deferred.promise;
+    return faceSlots.slot(this).deferred.promise;
   }
 
   async load(): Promise<FontFace> {
-    if (this.status === "unloaded") {
-      this.owner.update(this, "loading");
-      nativeHost()?.loadFont?.(this.index);
+    const slot = faceSlots.slot(this);
+    if (slot.status === "unloaded") {
+      slot.registry.update(this, "loading");
+      nativeHost()?.loadFont?.(slot.index);
     }
-    return this.loaded;
+    return slot.deferred.promise;
   }
+}
 
-  describe(described: Described, index: number): void {
-    this.index = index;
-    this.family = described.family;
-    this.weight = described.weight;
-    this.style = described.style;
-    this.stretch = described.stretch;
-    this.unicodeRange = described.unicodeRange;
-    this.display = described.display;
-  }
+idl(FontFace);
 
-  settle(status: FontFaceStatus): boolean {
-    if (status === this.status) return false;
-    if (status === "unloaded" && this.status === "loading") return false;
-    this.status = status;
-    if (status === "loaded") this.deferred.resolve(this);
-    else if (status === "error")
-      this.deferred.reject(
-        new DOMException("A network error occurred.", "NetworkError"),
-      );
-    return true;
-  }
+function describe(face: FontFace, described: Described, index: number): void {
+  Object.assign(faceSlots.slot(face), {
+    index,
+    family: described.family,
+    weight: described.weight,
+    style: described.style,
+    stretch: described.stretch,
+    unicodeRange: described.unicodeRange,
+    display: described.display,
+  });
+}
 
-  covers(points: Array<number>): boolean {
-    const ranges = this.unicodeRange.split(",").map((range) => {
+function didSettle(face: FontFace, status: FontFaceStatus): boolean {
+  const slot = faceSlots.slot(face);
+  if (status === slot.status) return false;
+  if (status === "unloaded" && slot.status === "loading") return false;
+  slot.status = status;
+  if (status === "loaded") slot.deferred.resolve(face);
+  else if (status === "error")
+    slot.deferred.reject(
+      new DOMException("A network error occurred.", "NetworkError"),
+    );
+  return true;
+}
+
+function doesCover(face: FontFace, points: Array<number>): boolean {
+  const ranges = faceSlots
+    .slot(face)
+    .unicodeRange.split(",")
+    .map((range) => {
       const [start = "0", end = start] = range.trim().slice(2).split("-", 2);
       return [Number.parseInt(start, 16), Number.parseInt(end, 16)] as const;
     });
-    return points.some((point) =>
-      ranges.some(([start, end]) => point >= start && point <= end),
-    );
-  }
+  return points.some((point) =>
+    ranges.some(([start, end]) => point >= start && point <= end),
+  );
+}
 
-  rank(wanted: Wanted): [number, number, number] {
-    const style = this.style.split(" ", 1)[0] ?? "normal";
-    const order = wanted.italic
-      ? ["italic", "oblique", "normal"]
-      : ["normal", "oblique", "italic"];
-    const [low = 400, high = low] = this.weight
-      .split(" ")
-      .map((word) => WEIGHTS[word] ?? Number(word));
-    const [narrow = 100, wide = narrow] = this.stretch
-      .split(" ")
-      .map((word) => STRETCHES[word] ?? Number(word.replace("%", "")));
-    return [
-      distance(wanted.stretch, narrow, wide, wanted.stretch > 100),
-      order.indexOf(style),
-      weightDistance(wanted.weight, low, high),
-    ];
-  }
+function rank(face: FontFace, wanted: Wanted): [number, number, number] {
+  const slot = faceSlots.slot(face);
+  const style = slot.style.split(" ", 1)[0] ?? "normal";
+  const order = wanted.italic
+    ? ["italic", "oblique", "normal"]
+    : ["normal", "oblique", "italic"];
+  const [low = 400, high = low] = slot.weight
+    .split(" ")
+    .map((word) => WEIGHTS[word] ?? Number(word));
+  const [narrow = 100, wide = narrow] = slot.stretch
+    .split(" ")
+    .map((word) => STRETCHES[word] ?? Number(word.replace("%", "")));
+  return [
+    distance(wanted.stretch, narrow, wide, wanted.stretch > 100),
+    order.indexOf(style),
+    weightDistance(wanted.weight, low, high),
+  ];
 }
 
 function distance(
@@ -184,14 +327,25 @@ function weightDistance(desired: number, low: number, high: number): number {
   return below > 0 ? 500 + below : 1000 + above;
 }
 
-export class FontFaceSetLoadEvent extends Event {
-  readonly fontfaces: ReadonlyArray<FontFace>;
+const loadEvents = family<{ fontfaces: ReadonlyArray<FontFace> }>("fontfaces");
 
-  constructor(type: string, init: { fontfaces?: Array<FontFace> } = {}) {
-    super(type);
-    this.fontfaces = Object.freeze([...(init.fontfaces ?? [])]);
+export class FontFaceSetLoadEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { fontfaces?: Array<FontFace> } = {},
+  ) {
+    super(type, init);
+    loadEvents.init(this, {
+      fontfaces: Object.freeze([...(init.fontfaces ?? [])]),
+    });
+  }
+
+  get fontfaces(): ReadonlyArray<FontFace> {
+    return loadEvents.of(this).fontfaces;
   }
 }
+
+idl(FontFaceSetLoadEvent);
 
 function parseFont(font: string): Wanted {
   const words = font.trim().match(/"[^"]*"|'[^']*'|[^\s,]+|,/g) ?? [];
@@ -242,65 +396,70 @@ function codePoints(text: string): Array<number> {
   return points;
 }
 
-export class FontFaceSet extends EventTarget {
-  private faces: Array<FontFace> = [];
-  private readonly byKey = new Map<string, FontFace>();
-  private report = "";
-  private readyDeferred = new Deferred<FontFaceSet>();
-  private isLoading = false;
-  private done: Array<FontFace> = [];
-  private failed: Array<FontFace> = [];
-  onloading: ((event: FontFaceSetLoadEvent) => void) | null = null;
-  onloadingdone: ((event: FontFaceSetLoadEvent) => void) | null = null;
-  onloadingerror: ((event: FontFaceSetLoadEvent) => void) | null = null;
+class FontRegistry {
+  readonly set: FontFaceSet;
+  faces: Array<FontFace> = [];
+  readonly byKey = new Map<string, FontFace>();
+  report = "";
+  readyDeferred = new Deferred<FontFaceSet>();
+  isLoading = false;
+  done: Array<FontFace> = [];
+  failed: Array<FontFace> = [];
 
-  constructor() {
-    super();
-    this.readyDeferred.resolve(this);
+  constructor(set: FontFaceSet) {
+    this.set = set;
+    this.readyDeferred.resolve(set);
   }
-  private record(face: FontFace, status: FontFaceStatus): void {
-    if (!face.settle(status)) return;
+
+  record(face: FontFace, status: FontFaceStatus): void {
+    if (!didSettle(face, status)) return;
     if (status === "loaded") this.done.push(face);
     else if (status === "error") this.failed.push(face);
   }
 
-  private list(): Array<FontFace> {
+  list(): Array<FontFace> {
     this.sync();
     return this.faces;
   }
 
-  private matching(font: string, text: string): Array<FontFace> {
+  matching(font: string, text: string): Array<FontFace> {
     const wanted = parseFont(font);
     const points = codePoints(text);
     const found: Array<FontFace> = [];
     for (const family of wanted.families) {
       const ranked = this.list()
-        .filter((face) => face.family.toLowerCase() === family)
-        .map((face) => ({ face, rank: face.rank(wanted) }));
+        .filter((face) => faceSlots.slot(face).family.toLowerCase() === family)
+        .map((face) => ({ face, rank: rank(face, wanted) }));
       let best = ranked[0]?.rank;
       for (const { rank } of ranked)
         if (best != null && compare(rank, best) < 0) best = rank;
       for (const { face, rank } of ranked)
-        if (best != null && compare(rank, best) === 0 && face.covers(points))
+        if (
+          best != null &&
+          compare(rank, best) === 0 &&
+          doesCover(face, points)
+        )
           found.push(face);
     }
     return found;
   }
 
-  private recount(): void {
-    const isLoading = this.faces.some((face) => face.status === "loading");
+  recount(): void {
+    const isLoading = this.faces.some(
+      (face) => faceSlots.slot(face).status === "loading",
+    );
     if (isLoading && !this.isLoading) {
       this.isLoading = true;
       this.readyDeferred = new Deferred<FontFaceSet>();
       queueMicrotask(() => {
-        this.dispatchEvent(new FontFaceSetLoadEvent("loading"));
+        this.set.dispatchEvent(new FontFaceSetLoadEvent("loading"));
       });
     }
     if (isLoading || !this.isLoading) return;
     setTimeout(() => {
       if (
         !this.isLoading ||
-        this.faces.some((face) => face.status === "loading")
+        this.faces.some((face) => faceSlots.slot(face).status === "loading")
       )
         return;
       this.isLoading = false;
@@ -308,82 +467,15 @@ export class FontFaceSet extends EventTarget {
       const failed = this.failed;
       this.done = [];
       this.failed = [];
-      this.dispatchEvent(
+      this.set.dispatchEvent(
         new FontFaceSetLoadEvent("loadingdone", { fontfaces: done }),
       );
       if (failed.length > 0)
-        this.dispatchEvent(
+        this.set.dispatchEvent(
           new FontFaceSetLoadEvent("loadingerror", { fontfaces: failed }),
         );
-      this.readyDeferred.resolve(this);
+      this.readyDeferred.resolve(this.set);
     }, 0);
-  }
-
-  get ready(): Promise<FontFaceSet> {
-    this.sync();
-    return this.readyDeferred.promise;
-  }
-
-  get status(): "loading" | "loaded" {
-    this.sync();
-    return this.isLoading ? "loading" : "loaded";
-  }
-
-  get size(): number {
-    return this.list().length;
-  }
-
-  has(face: FontFace): boolean {
-    return this.list().includes(face);
-  }
-
-  add(face: FontFace): this {
-    if (!this.has(face))
-      throw new DOMException(
-        "Only faces from @font-face rules are supported.",
-        "NotSupportedError",
-      );
-    return this;
-  }
-
-  delete(_face: FontFace): boolean {
-    return false;
-  }
-
-  clear(): void {}
-
-  forEach(
-    callback: (face: FontFace, key: FontFace, set: FontFaceSet) => void,
-    thisArgument?: unknown,
-  ): void {
-    for (const face of this.list())
-      callback.call(thisArgument, face, face, this);
-  }
-
-  values(): IterableIterator<FontFace> {
-    return this.list().values();
-  }
-
-  keys(): IterableIterator<FontFace> {
-    return this.list().values();
-  }
-
-  *entries(): IterableIterator<[FontFace, FontFace]> {
-    for (const face of this.list()) yield [face, face];
-  }
-
-  [Symbol.iterator](): IterableIterator<FontFace> {
-    return this.values();
-  }
-
-  check(font: string, text = " "): boolean {
-    return this.matching(font, text).every((face) => face.status === "loaded");
-  }
-
-  async load(font: string, text = " "): Promise<Array<FontFace>> {
-    return Promise.all(
-      this.matching(font, text).map(async (face) => face.load()),
-    );
   }
 
   update(face: FontFace, status: FontFaceStatus): void {
@@ -404,7 +496,7 @@ export class FontFaceSet extends EventTarget {
         face = new FontFace(CREATE, this);
         this.byKey.set(entry.key, face);
       }
-      face.describe(entry, index);
+      describe(face, entry, index);
       faces.push(face);
       this.record(face, entry.status);
     }
@@ -413,7 +505,107 @@ export class FontFaceSet extends EventTarget {
   }
 }
 
-const fonts = new FontFaceSet();
+const registries = slotted<FontRegistry>();
+
+export class FontFaceSet extends EventTarget {
+  declare onloading: ((event: FontFaceSetLoadEvent) => void) | null;
+  declare onloadingdone: ((event: FontFaceSetLoadEvent) => void) | null;
+  declare onloadingerror: ((event: FontFaceSetLoadEvent) => void) | null;
+
+  constructor(token?: symbol) {
+    super();
+    if (token !== CREATE)
+      throw new TypeError(
+        "Failed to construct 'FontFaceSet': Illegal constructor",
+      );
+    registries.slots.set(this, new FontRegistry(this));
+  }
+
+  get ready(): Promise<FontFaceSet> {
+    const registry = registries.slot(this);
+    registry.sync();
+    return registry.readyDeferred.promise;
+  }
+
+  get status(): "loading" | "loaded" {
+    const registry = registries.slot(this);
+    registry.sync();
+    return registry.isLoading ? "loading" : "loaded";
+  }
+
+  get size(): number {
+    return registries.slot(this).list().length;
+  }
+
+  has(face: FontFace): boolean {
+    return registries.slot(this).list().includes(face);
+  }
+
+  add(face: FontFace): this {
+    if (!this.has(face))
+      throw new DOMException(
+        "Only faces from @font-face rules are supported.",
+        "NotSupportedError",
+      );
+    return this;
+  }
+
+  delete(face: FontFace): boolean {
+    registries.slot(this);
+    void face;
+    return false;
+  }
+
+  clear(): void {
+    registries.slot(this);
+  }
+
+  forEach(
+    callback: (face: FontFace, key: FontFace, set: FontFaceSet) => void,
+    thisArgument?: unknown,
+  ): void {
+    for (const face of registries.slot(this).list())
+      callback.call(thisArgument, face, face, this);
+  }
+
+  values(): IterableIterator<FontFace> {
+    return registries.slot(this).list().values();
+  }
+
+  keys(): IterableIterator<FontFace> {
+    return registries.slot(this).list().values();
+  }
+
+  *entries(): IterableIterator<[FontFace, FontFace]> {
+    for (const face of registries.slot(this).list()) yield [face, face];
+  }
+
+  [Symbol.iterator](): IterableIterator<FontFace> {
+    return this.values();
+  }
+
+  check(font: string, text = " "): boolean {
+    return registries
+      .slot(this)
+      .matching(font, text)
+      .every((face) => faceSlots.slot(face).status === "loaded");
+  }
+
+  async load(font: string, text = " "): Promise<Array<FontFace>> {
+    return Promise.all(
+      registries
+        .slot(this)
+        .matching(font, text)
+        .map(async (face) => face.load()),
+    );
+  }
+}
+
+withEventHandlers(FontFaceSet, ["loading", "loadingdone", "loadingerror"]);
+idl(FontFaceSet);
+
+const fonts = new FontFaceSet(CREATE);
+const registry = registries.slot(fonts);
 
 export function installFonts(): Record<string, unknown> {
   Object.defineProperty(SNDocument.prototype, "fonts", {
@@ -424,9 +616,7 @@ export function installFonts(): Record<string, unknown> {
   const host = nativeHost();
   if (host != null)
     host.fontsChanged = () => {
-      fonts.sync();
+      registry.sync();
     };
   return { FontFace, FontFaceSet, FontFaceSetLoadEvent };
 }
-
-withEventHandlers(FontFaceSet);
