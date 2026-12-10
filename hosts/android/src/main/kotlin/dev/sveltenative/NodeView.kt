@@ -785,6 +785,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       else -> drawBox(canvas, area[2], area[3])
     }
     canvas.restoreToCount(decorated)
+    if (native && control == MENU_LIST) drawMenuArrow(canvas, w, h)
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
@@ -1012,6 +1013,25 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (clips) canvas.restore()
   }
 
+  private fun drawMenuArrow(canvas: Canvas, w: Float, h: Float) {
+    val d = root.density
+    val x = if (flags and RTL != 0) borderWidth[3] + 6f else w / d - borderWidth[1] - 6f
+    val y = floor(h / d / 2f) + 0.5f
+    val path = Path().apply {
+      moveTo((x - 3.875f) * d, (y - 2.125f) * d)
+      lineTo(x * d, (y + 1.75f) * d)
+      lineTo((x + 3.875f) * d, (y - 2.125f) * d)
+    }
+    val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = 2f * d
+      strokeCap = Paint.Cap.BUTT
+      strokeJoin = Paint.Join.MITER
+      color = this@NodeView.color
+    }
+    canvas.drawPath(path, arrow)
+  }
+
   private fun borders(): FloatArray =
     FloatArray(4) { side ->
       val value = borderWidth[side] * root.density
@@ -1135,6 +1155,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val TEXT_AREA = 2
     const val CHECKBOX = 3
     const val RADIO = 4
+    const val MENU_LIST = 5
     const val HORIZONTAL = 1
     const val VERTICAL = 2
     private const val UNDERLINE = 1

@@ -248,6 +248,8 @@ pub struct SnLayer {
     pub stop_count: usize,
 }
 
+pub const MENU_LIST: u8 = 5;
+
 #[repr(C)]
 pub struct SnPaint {
     pub shadows: *const SnShadow,
@@ -702,6 +704,7 @@ fn node_of(
         core.tree().element(node.node)
     };
     let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
+    let menu = is_box && element.is_some_and(crate::tree::Element::is_menu_list);
     let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
     let pressed =
         control.is_some() && element.is_some_and(|element| element.state.has(State::ACTIVE));
@@ -818,7 +821,7 @@ fn node_of(
         },
         text: text.map_or(SnStr::EMPTY, SnStr::of),
         baseline,
-        rtl,
+        rtl: rtl || menu && style.rtl,
         word_spacing,
         color: style.color.into(),
         font: font_of(style),
@@ -828,7 +831,7 @@ fn node_of(
             TextAlign::Justify => 3,
             _ => 0,
         },
-        control: control.map_or(0, Control::code),
+        control: control.map_or(if menu { MENU_LIST } else { 0 }, Control::code),
         checked,
         pressed,
         focused,
@@ -837,7 +840,7 @@ fn node_of(
             && match control {
                 Some(Control::Checkbox | Control::Radio) => true,
                 Some(_) => !style.author_box,
-                None => false,
+                None => menu,
             },
         accent: style
             .accent_color

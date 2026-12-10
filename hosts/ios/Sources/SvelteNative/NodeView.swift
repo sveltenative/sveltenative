@@ -323,6 +323,7 @@ final class NodeView: UIView {
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var menuArrow: CAShapeLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
@@ -713,6 +714,31 @@ final class NodeView: UIView {
     } else {
       toggle?.removeFromSuperlayer()
       toggle = nil
+    }
+
+    if node.visible, node.appearance, node.control == 5 {
+      let arrow = menuArrow ?? CAShapeLayer()
+      if menuArrow == nil {
+        arrow.fillColor = nil
+        arrow.lineWidth = 2
+        arrow.lineCap = .butt
+        arrow.lineJoin = .miter
+        layer.addSublayer(arrow)
+        menuArrow = arrow
+      }
+      let x = node.rtl ? node.borderWidths[3] + 6 : size.width - node.borderWidths[1] - 6
+      let y = (size.height / 2).rounded(.down) + 0.5
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: x - 3.875, y: y - 2.125))
+      path.addLine(to: CGPoint(x: x, y: y + 1.75))
+      path.addLine(to: CGPoint(x: x + 3.875, y: y - 2.125))
+      arrow.contentsScale = scale
+      arrow.frame = CGRect(origin: .zero, size: size)
+      arrow.path = path
+      arrow.strokeColor = node.color.cgColor
+    } else {
+      menuArrow?.removeFromSuperlayer()
+      menuArrow = nil
     }
 
     blendMode = Self.blendModes[Int(min(node.blend, 17))]
