@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-export type MdnProperty = {
+type MdnProperty = {
   syntax: string;
   status: string;
   groups: Array<string>;
@@ -22,7 +22,7 @@ export type Support = { accepted: Set<string>; refused: Set<string> };
 export const root = path.resolve(import.meta.dirname, "../../..");
 const require = createRequire(import.meta.url);
 export const native = binding as Binding;
-export const properties = require("mdn-data/css/properties.json") as Record<
+const properties = require("mdn-data/css/properties.json") as Record<
   string,
   MdnProperty
 >;
