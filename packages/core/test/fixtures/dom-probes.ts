@@ -1,4 +1,91 @@
 export const probes: Record<string, () => unknown> = {
+  documentAll() {
+    const all: HTMLAllCollection = Reflect.get(document, "all");
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<a id="x" name="n1">a</a><img name="x"><form name="f"></form><span name="s"></span><input id="dup"><b id="dup"></b>';
+    document.body.append(box);
+    const describe = (value: unknown): string => {
+      if (value == null) return String(value);
+      const { length, id, tagName } = value as {
+        length?: number;
+        id?: string;
+        tagName?: string;
+      };
+      const size =
+        length === undefined || value instanceof Element ? "" : `:${length}`;
+      return `${Object.prototype.toString.call(value)}${size}${id == null || id === "" ? "" : `#${id}`}${tagName == null ? "" : ` ${tagName}`}`;
+    };
+    const attempt = (run: () => unknown): string => {
+      try {
+        return describe(run());
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const call = (...args: Array<unknown>): unknown =>
+      Reflect.apply(all as unknown as () => unknown, null, args);
+    const read = (key: string): unknown => Reflect.get(all, key);
+    const assignment = attempt(
+      () =>
+        new (class {
+          constructor() {
+            (all as unknown as Record<number, unknown>)[0] = 1;
+          }
+        })(),
+    );
+    const collection = read("dup");
+    const before = all.length;
+    const extra = document.createElement("i");
+    document.body.append(extra);
+    const grown = all.length - before;
+    extra.remove();
+    const out = {
+      tag: Object.prototype.toString.call(all),
+      same: all === Reflect.get(document, "all"),
+      isInstance: all instanceof HTMLAllCollection,
+      length: all.length === document.querySelectorAll("*").length,
+      first: [0, 1, 2].map((index) => describe(read(String(index)))),
+      items: [0, "0", "x", "dup", "nope", null, undefined].map((key) =>
+        attempt(() => all.item(key as string)),
+      ),
+      noItem: attempt(() =>
+        Reflect.apply(Reflect.get(all, "item") as () => unknown, all, []),
+      ),
+      named: ["x", "dup", "s", "f", "nope"].map((key) =>
+        attempt(() => all.namedItem(key)),
+      ),
+      noName: attempt(() =>
+        Reflect.apply(Reflect.get(all, "namedItem") as () => unknown, all, []),
+      ),
+      calls: [[0], ["x"], ["dup"], [], [null], [undefined], ["x", 0]].map(
+        (args) => attempt(() => call(...args)),
+      ),
+      props: ["x", "dup", "n1", "s", "1", "call", "apply"].map((key) =>
+        describe(read(key)),
+      ),
+      keys: Object.keys(all).slice(0, 3),
+      hasOwnName: Object.getOwnPropertyNames(all).includes("x"),
+      has: ["x", "s", "0", "item"].map((key) => Reflect.has(all, key)),
+      prototype: Object.getOwnPropertyNames(HTMLAllCollection.prototype).sort(),
+      lengths: [all.item.length, all.namedItem.length],
+      name: HTMLAllCollection.name,
+      construct: attempt(() => Reflect.construct(HTMLAllCollection, [])),
+      iterates:
+        [...(all as unknown as Iterable<Element>)].length === all.length,
+      set: assignment,
+      dup: [
+        Object.prototype.toString.call(collection),
+        (collection as HTMLCollection).length,
+        collection === read("dup"),
+      ],
+      grown,
+      proto: Object.getPrototypeOf(all) === HTMLAllCollection.prototype,
+    };
+    box.remove();
+    return out;
+  },
   foreignNamespaces() {
     const SVG = "http://www.w3.org/2000/svg";
     const box = document.createElement("div");
