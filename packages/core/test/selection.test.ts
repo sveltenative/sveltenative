@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { SNElement } from "#renderer";
-import { document } from "#renderer";
+import { document, hostInput } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 
@@ -54,5 +54,27 @@ it("moves the native caret to the end when a script sets the value", async () =>
     end: 11,
     direction: "none",
   });
+  await app.destroy();
+});
+
+it("keeps the native caret where the user typed in the middle of a field", async () => {
+  const app = render(Validation);
+  const name = app.find(
+    (element: SNElement) =>
+      element.attributes.get("class")?.split(" ").includes("name") === true,
+  );
+  app.type(name, "hello");
+  app.web.selectRange(name.nodeId, 1, 4);
+  hostInput(name.nodeId, "hXo");
+  expect(app.web.selections.get(name.nodeId)).toEqual({
+    start: 1,
+    end: 4,
+    direction: "none",
+  });
+  expect([name.value, name.selectionStart, name.selectionEnd]).toEqual([
+    "hXo",
+    2,
+    2,
+  ]);
   await app.destroy();
 });
