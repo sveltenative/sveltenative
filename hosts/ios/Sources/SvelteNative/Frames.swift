@@ -133,7 +133,10 @@ final class FrameView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     guard next.count >= 2, let url = URL(string: next[0]) else { return }
     let isLocal = next.count > 2 && next[2] == "local"
     page = ((isLocal ? mirrored(url) : nil) ?? url, next[1])
-    reloadPage()
+    Task { @MainActor [weak self] in
+      await CookieSync.shared.ready()
+      self?.reloadPage()
+    }
   }
 
   private func mirrored(_ url: URL) -> URL? {

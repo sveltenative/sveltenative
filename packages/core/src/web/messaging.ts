@@ -33,6 +33,7 @@ export const ERROR = 1;
 export const FAILED = 2;
 export const NETWORK = 3;
 export const STORAGE = 4;
+const DISENTANGLED = 5;
 export const RUNTIME_PATH = "/__sveltenative/worker-runtime.js";
 
 const TOKEN = Symbol("MessagePort");
@@ -40,6 +41,7 @@ const PROXY_BASE = 0x40_00_00_00;
 const receivers = new Map<number, Receiver>();
 const portIds = new WeakMap<object, number>();
 const proxied = new Map<number, Proxied>();
+const started = new Map<number, MessagePort>();
 const state: {
   host: Host | null;
   runtime: string | null;
@@ -53,6 +55,11 @@ const state: {
   storage: null,
   nextProxy: PROXY_BASE,
 };
+
+const collected = new FinalizationRegistry<number>((id) => {
+  receivers.delete(id);
+  state.host?.portClose?.(id);
+});
 
 export function serveStorage(handler: StorageHandler): void {
   state.storage = handler;
@@ -113,6 +120,13 @@ export function stopListening(port: number): void {
   receivers.delete(port);
 }
 
+function forget(port: MessagePort, id: number): void {
+  portIds.delete(port);
+  receivers.delete(id);
+  started.delete(id);
+  collected.unregister(port);
+}
+
 function createPort(id: number): MessagePort {
   return new MessagePort(TOKEN, id);
 }
@@ -162,9 +176,15 @@ export class MessagePort extends EventTarget {
         "Failed to construct 'MessagePort': Illegal constructor",
       );
     portIds.set(this, id);
+    const port = new WeakRef(this);
     receivers.set(id, (kind, data, ports) => {
-      if (kind === MESSAGE) deliver(this, data, ports);
+      const target = started.get(id) ?? port.deref();
+      if (target == null) {
+        for (const transferred of ports) state.host?.portClose?.(transferred);
+      } else if (kind === MESSAGE) deliver(target, data, ports);
+      else if (kind === DISENTANGLED) started.delete(id);
     });
+    collected.register(this, id, this);
   }
 
   get onmessage(): Handler {
@@ -193,14 +213,15 @@ export class MessagePort extends EventTarget {
 
   start(): void {
     const id = portIds.get(this);
-    if (id != null) host().portStart?.(id);
+    if (id == null) return;
+    started.set(id, this);
+    host().portStart?.(id);
   }
 
   close(): void {
     const id = portIds.get(this);
     if (id == null) return;
-    portIds.delete(this);
-    receivers.delete(id);
+    forget(this, id);
     host().portClose?.(id);
   }
 
@@ -215,9 +236,7 @@ setPortHooks({
     value instanceof MessagePort ? (portIds.get(value) ?? -1) : null,
   detach: (value) => {
     const id = portIds.get(value);
-    if (id == null) return;
-    portIds.delete(value);
-    receivers.delete(id);
+    if (id != null && value instanceof MessagePort) forget(value, id);
   },
   create: (id) => createPort(id),
 });
@@ -321,6 +340,23 @@ function scriptURL(url: unknown, prefix: string): string {
   }
 }
 
+function checkOrigin(href: string, prefix: string): void {
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  const url = new URL(href);
+  if (location == null || url.protocol === "data:") return;
+  const here = new URL(location.href);
+  if (here.origin === "null" && url.protocol === "file:") return;
+  if (
+    url.origin === here.origin &&
+    (here.origin !== "null" || url.protocol === "blob:")
+  )
+    return;
+  throw new DOMException(
+    `${prefix}Script at '${href}' cannot be accessed from origin '${here.origin}'.`,
+    "SecurityError",
+  );
+}
+
 export function setRuntimeURL(url: string): void {
   state.runtime = url;
 }
@@ -348,12 +384,13 @@ export class Worker extends EventTarget {
     const prefix = "Failed to construct 'Worker': ";
     if (arguments.length === 0)
       throw new TypeError(`${prefix}1 argument required, but only 0 present.`);
-    const href = scriptURL(url, prefix);
     const type = options.type ?? "classic";
     if (type !== "classic" && type !== "module")
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
+    const href = scriptURL(url, prefix);
+    checkOrigin(href, prefix);
     const native = host();
     if (native.workerStart == null)
       throw new DOMException(
@@ -387,13 +424,14 @@ export class Worker extends EventTarget {
     const [op, local, ...rest] = request;
     switch (op) {
       case "request": {
-        const [method, url, headers, body] = rest;
+        const [method, url, headers, body, hasCredentials] = rest;
         native.request?.(
           this.#proxy(Number(local)),
           String(method),
           String(url),
           headers as Array<[string, string]>,
           (body as ArrayBuffer | null) ?? null,
+          hasCredentials === true,
         );
         break;
       }

@@ -15,6 +15,8 @@ const NO_GENERATED: [&str; 12] = [
     "object", "wbr",
 ];
 
+pub const MENU_LIST_ARROW: f32 = 11.0;
+
 const MARKER_PROPERTIES: [&str; 14] = [
     "color",
     "font-size",
@@ -247,6 +249,39 @@ impl Core {
         }
         if let Some(input) = element.labeled_input() {
             return self.input_pseudo(id, input, pseudo, initial, rem);
+        }
+        if element.is_menu_list() {
+            if pseudo != Pseudo::Before {
+                return None;
+            }
+            let label = self
+                .tree
+                .selected_options(id)
+                .first()
+                .map(|&option| self.tree.option_label(option))
+                .unwrap_or_default();
+            let mut inner = labeled(ComputedStyle::inheriting(style, initial), &label);
+            inner.display = Display::Block;
+            inner.min_width = Some(Len::px(0.0));
+            inner.flex_grow = 1.0;
+            if style.appearance {
+                let [start, end] = if style.rtl { [1, 3] } else { [3, 1] };
+                inner.padding[0] = Len::px(1.0);
+                inner.padding[2] = Len::px(1.0);
+                inner.padding[start] = Len::px(4.0);
+                inner.padding[end] = Len::px(1.0 + MENU_LIST_ARROW);
+            }
+            return Some(inner);
+        }
+        if element.tag == "optgroup" && !element.svg && pseudo == Pseudo::Before {
+            let mut label = labeled(
+                ComputedStyle::inheriting(style, initial),
+                element.attr("label").unwrap_or_default(),
+            );
+            label.display = Display::Block;
+            label.padding = [Len::px(0.0), Len::px(2.0), Len::px(1.0), Len::px(2.0)];
+            label.min_height = Some(Len::px(1.2 * style.font_size));
+            return Some(label);
         }
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;

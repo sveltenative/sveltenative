@@ -1,0 +1,642 @@
+use serde_json::{Value, json};
+
+use crate::Core;
+use crate::layout::{Frame, Paint};
+use crate::paint;
+use crate::tree::{Kind, NodeId};
+
+struct Run<'a> {
+    index: usize,
+    text: &'a str,
+    source: &'a [u32],
+    rtl: bool,
+    word_spacing: f32,
+    width: f32,
+    style_of: NodeId,
+}
+
+impl Core {
+    fn run(&self, index: usize) -> Option<Run<'_>> {
+        let node = &self.render[index];
+        match &node.paint {
+            Paint::Text {
+                text,
+                source,
+                rtl,
+                word_spacing,
+                ..
+            } if (!node.hidden || &**text == "\n") && !source.is_empty() => Some(Run {
+                index,
+                text,
+                source,
+                rtl: *rtl,
+                word_spacing: *word_spacing,
+                width: node.frame.width,
+                style_of: node.style_of,
+            }),
+            _ => None,
+        }
+    }
+
+    fn runs_of(&self, node: NodeId) -> Vec<Run<'_>> {
+        let Some(&start) = self.render_index.get(&node) else {
+            return Vec::new();
+        };
+        (start..start + self.fragments(node).len())
+            .filter_map(|index| self.run(index))
+            .collect()
+    }
+
+    fn advance(&self, run: &Run, count: usize) -> f32 {
+        if count == 0 {
+            return 0.0;
+        }
+        let Some(style) = self.style(run.style_of) else {
+            return 0.0;
+        };
+        let end = run
+            .text
+            .char_indices()
+            .nth(count)
+            .map_or(run.text.len(), |(at, _)| at);
+        let prefix = &run.text[..end];
+        let spaces = prefix
+            .chars()
+            .filter(|ch| matches!(ch, ' ' | '\u{a0}'))
+            .count();
+        self.measurer.measure(prefix, style).width + run.word_spacing * spaces as f32
+    }
+
+    fn edge(&self, run: &Run, count: usize) -> f32 {
+        let advance = self.advance(run, count).min(run.width);
+        if run.rtl {
+            run.width - advance
+        } else {
+            advance
+        }
+    }
+
+    fn matrix(&self, mut index: usize) -> Option<paint::Projective> {
+        let mut matrix = self.step(index, true);
+        while let Some(parent) = self.render[index].parent {
+            index = *self.render_index.get(&parent)?;
+            matrix = paint::project(&self.step(index, true), &matrix);
+        }
+        Some(matrix)
+    }
+
+    fn part(&self, run: &Run, from: f32, to: f32) -> Option<Frame> {
+        let matrix = self.matrix(run.index)?;
+        let (left, right) = (from.min(to), from.max(to));
+        let height = self.render[run.index].frame.height;
+        let moved = paint::project(&matrix, &paint::shift(left, 0.0));
+        let [x, y, width, height] = paint::extent(&moved, right - left, height);
+        Some(Frame {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
+    fn text_pieces(
+        &mut self,
+        node: NodeId,
+        start: u32,
+        end: u32,
+    ) -> Vec<(Frame, usize, usize, usize)> {
+        self.update();
+        let runs = self.runs_of(node);
+        let mut out = Vec::new();
+        for run in &runs {
+            let count = run.source.len() - 1;
+            let first = run.source[0];
+            let last = run.source[count];
+            let overlaps = if start == end {
+                first <= start && start <= last && out.is_empty()
+            } else {
+                start < last && end > first
+            };
+            if !overlaps {
+                continue;
+            }
+            let from = run.source[..count].iter().filter(|&&at| at < start).count();
+            let to = run.source[..count].iter().filter(|&&at| at < end).count();
+            if let Some(frame) = self.part(run, self.edge(run, from), self.edge(run, to)) {
+                out.push((frame, run.index, from, to));
+            }
+        }
+        out
+    }
+
+    pub fn text_rects(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Frame> {
+        self.text_pieces(node, start, end)
+            .into_iter()
+            .map(|(frame, ..)| frame)
+            .collect()
+    }
+
+    fn line_box(&self, frame: Frame, index: usize) -> Frame {
+        let Paint::Text { line, .. } = self.render[index].paint else {
+            return frame;
+        };
+        let Some(whole) = self
+            .run(index)
+            .and_then(|run| self.part(&run, 0.0, run.width))
+        else {
+            return frame;
+        };
+        Frame {
+            y: whole.y + line[0],
+            height: line[1],
+            ..frame
+        }
+    }
+
+    fn piece_of(&self, frame: Frame, index: usize, from: usize, to: usize) -> Option<Value> {
+        if self.render[index].hidden {
+            return None;
+        }
+        let run = self.run(index)?;
+        let whole = self.part(&run, 0.0, run.width)?;
+        let Paint::Text { baseline, .. } = self.render[index].paint else {
+            return None;
+        };
+        let text: String = run.text.chars().skip(from).take(to - from).collect();
+        Some(json!([
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+            self.render[index].id,
+            whole.x,
+            whole.y,
+            baseline,
+            text
+        ]))
+    }
+
+    fn is_culled(&self, id: NodeId) -> bool {
+        let Some(style) = self.style(id) else {
+            return false;
+        };
+        let element = self.tree.element(id);
+        style.display == crate::style::Display::Inline
+            && element.is_some_and(|element| {
+                !matches!(
+                    &*element.tag,
+                    "img"
+                        | "input"
+                        | "textarea"
+                        | "button"
+                        | "select"
+                        | "video"
+                        | "canvas"
+                        | "iframe"
+                        | "br"
+                )
+            })
+            && (0..4).all(|side| {
+                style.border(side) == 0.0
+                    && style.padding[side].px == 0.0
+                    && style.padding[side].pct == 0.0
+                    && style.margin[side].is_none_or(|margin| margin.px == 0.0 && margin.pct == 0.0)
+            })
+            && style.background_color.resolve(style.color).a == 0.0
+            && style
+                .paint
+                .images
+                .iter()
+                .all(|image| matches!(image, paint::Image::None))
+            && (style.paint.outline_style == 0 || style.paint.outline_width == 0.0)
+    }
+
+    fn element_quads(&mut self, id: NodeId, out: &mut Vec<Frame>) {
+        if !self.is_culled(id) {
+            out.extend(self.absolute_fragments(id));
+            return;
+        }
+        let children: Vec<NodeId> = self.tree.children(id).collect();
+        for child in children {
+            match self.tree.node(child).kind {
+                Kind::Text(_) => {
+                    let frames: Vec<Frame> = self
+                        .runs_of(child)
+                        .iter()
+                        .filter(|run| !self.render[run.index].hidden)
+                        .filter_map(|run| self.part(run, 0.0, run.width))
+                        .collect();
+                    out.extend(frames);
+                }
+                Kind::Element(_) => self.element_quads(child, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
+        let mut current = Some(node);
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
+        false
+    }
+
+    fn block_of(&self, node: NodeId) -> Option<NodeId> {
+        let mut current = self.tree.get(node).and_then(|node| node.parent);
+        while let Some(id) = current {
+            if self.style(id).is_some_and(|style| {
+                !matches!(
+                    style.display,
+                    crate::style::Display::Inline | crate::style::Display::Contents
+                )
+            }) {
+                return Some(id);
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
+        None
+    }
+
+    fn boundary_in(&self, index: usize, local: f32) -> Option<usize> {
+        let run = self.run(index)?;
+        let count = run.source.len() - 1;
+        let position = if run.rtl { run.width - local } else { local };
+        let mut low = 0;
+        let mut high = count;
+        while low < high {
+            let middle = (low + high) / 2;
+            if self.advance(&run, middle + 1) <= position {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if low < count {
+            let before = self.advance(&run, low);
+            let after = self.advance(&run, low + 1);
+            if position - before > after - position {
+                low += 1;
+            }
+        }
+        Some(low)
+    }
+
+    pub fn caret_at(&mut self, x: f32, y: f32) -> Option<(NodeId, u32, u8)> {
+        struct Candidate {
+            index: usize,
+            block: Option<NodeId>,
+            frame: [f32; 4],
+            local: f32,
+        }
+        let hit = self.hit_test(x, y)?;
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for index in 0..self.main_len.min(self.render.len()) {
+            if self.render[index].hidden {
+                continue;
+            }
+            let Some(run) = self.run(index) else {
+                continue;
+            };
+            let node = self.render[index].node;
+            if !self.is_inside(node, hit) {
+                continue;
+            }
+            let Some(matrix) = self.matrix(index) else {
+                continue;
+            };
+            let frame = paint::extent(&matrix, run.width, self.render[index].frame.height);
+            let local = paint::unproject(&matrix, x, y).map_or(0.0, |(lx, _)| lx);
+            candidates.push(Candidate {
+                index,
+                block: self.block_of(node),
+                frame,
+                local,
+            });
+        }
+        let line_of = |chosen: &Candidate| -> Vec<&Candidate> {
+            candidates
+                .iter()
+                .filter(|other| other.block == chosen.block && other.frame[1] == chosen.frame[1])
+                .collect()
+        };
+        let nearest = |line: &[&Candidate]| -> Option<usize> {
+            line.iter()
+                .min_by(|a, b| {
+                    let gap = |c: &Candidate| {
+                        if x < c.frame[0] {
+                            c.frame[0] - x
+                        } else if x >= c.frame[0] + c.frame[2] {
+                            x - c.frame[0] - c.frame[2]
+                        } else {
+                            0.0
+                        }
+                    };
+                    gap(a).total_cmp(&gap(b))
+                })
+                .map(|c| c.index)
+        };
+        let inside = candidates
+            .iter()
+            .filter(|c| y >= c.frame[1] && y < c.frame[1] + c.frame[3])
+            .collect::<Vec<_>>();
+        let settle = |index: usize| -> Option<(NodeId, u32, u8)> {
+            let chosen = candidates.iter().find(|c| c.index == index)?;
+            let run = self.run(index)?;
+            let count = run.source.len() - 1;
+            let k = self.boundary_in(index, chosen.local)?;
+            let paragraph = chosen
+                .block
+                .and_then(|block| self.style(block))
+                .is_some_and(|style| style.rtl);
+            let at_left = (k == count) == run.rtl;
+            if (k == 0 || k == count) && run.rtl != paragraph {
+                let edge = if at_left {
+                    chosen.frame[0]
+                } else {
+                    chosen.frame[0] + chosen.frame[2]
+                };
+                for other in &candidates {
+                    let Some(neighbor) = self.run(other.index) else {
+                        continue;
+                    };
+                    if other.index == index
+                        || other.block != chosen.block
+                        || other.frame[1] != chosen.frame[1]
+                        || neighbor.rtl != paragraph
+                    {
+                        continue;
+                    }
+                    let touching = if at_left {
+                        other.frame[0] + other.frame[2]
+                    } else {
+                        other.frame[0]
+                    };
+                    if (touching - edge).abs() < 0.5 {
+                        let last = neighbor.source.len() - 1;
+                        let k = if at_left != neighbor.rtl { last } else { 0 };
+                        return Some((self.render[other.index].node, neighbor.source[k], 0));
+                    }
+                }
+            }
+            Some((self.render[index].node, run.source[k], 0))
+        };
+        if !inside.is_empty() {
+            return settle(nearest(&inside)?);
+        }
+        let below = candidates
+            .iter()
+            .filter(|c| c.frame[1] > y)
+            .min_by(|a, b| a.frame[1].total_cmp(&b.frame[1]));
+        let above = candidates
+            .iter()
+            .filter(|c| c.frame[1] + c.frame[3] <= y)
+            .max_by(|a, b| (a.frame[1] + a.frame[3]).total_cmp(&(b.frame[1] + b.frame[3])));
+        let within = match (above, below) {
+            (Some(above), Some(below)) if above.block == below.block => Some(
+                if y - (above.frame[1] + above.frame[3]) <= below.frame[1] - y {
+                    above
+                } else {
+                    below
+                },
+            ),
+            _ => None,
+        };
+        if let Some(chosen) = within {
+            let line = line_of(chosen);
+            return settle(nearest(&line)?);
+        }
+        if let Some(below) = below {
+            let start = line_of(below)
+                .into_iter()
+                .filter_map(|c| self.run(c.index).map(|run| (run.source[0], c.index)))
+                .min()?;
+            return Some((self.render[start.1].node, start.0, 0));
+        }
+        if candidates.is_empty() && hit != crate::tree::HTML && hit != crate::tree::BODY {
+            return Some((hit, 0, 0));
+        }
+        match above {
+            Some(above) if hit != crate::tree::HTML && hit != crate::tree::BODY => {
+                let end = line_of(above)
+                    .into_iter()
+                    .filter_map(|c| {
+                        self.run(c.index)
+                            .map(|run| (run.source[run.source.len() - 1], c.index))
+                    })
+                    .max()?;
+                Some((self.render[end.1].node, end.0, 0))
+            }
+            _ => Some((crate::tree::BODY, 0, 2)),
+        }
+    }
+
+    pub fn letter_at(&mut self, x: f32, y: f32) -> Option<(NodeId, u32)> {
+        let hit = self.hit_test(x, y)?;
+        for index in 0..self.main_len.min(self.render.len()) {
+            if self.render[index].hidden || !self.is_inside(self.render[index].node, hit) {
+                continue;
+            }
+            let Some(run) = self.run(index) else {
+                continue;
+            };
+            let Some(matrix) = self.matrix(index) else {
+                continue;
+            };
+            let Some((local_x, local_y)) = paint::unproject(&matrix, x, y) else {
+                continue;
+            };
+            if local_y < 0.0
+                || local_y >= self.render[index].frame.height
+                || local_x < 0.0
+                || local_x >= run.width
+            {
+                continue;
+            }
+            let position = if run.rtl {
+                run.width - local_x
+            } else {
+                local_x
+            };
+            let count = run.source.len() - 1;
+            let k = (0..count).find(|&k| self.advance(&run, k + 1) > position)?;
+            return Some((self.render[index].node, run.source[k]));
+        }
+        None
+    }
+
+    fn clip_of(&mut self, node: NodeId) -> Option<Frame> {
+        let mut clip: Option<Frame> = None;
+        let mut current = self.tree.get(node).and_then(|node| node.parent);
+        while let Some(id) = current {
+            let clips = self.style(id).is_some_and(|style| {
+                style.overflow_x != taffy::Overflow::Visible
+                    || style.overflow_y != taffy::Overflow::Visible
+            });
+            if clips && let Some(frame) = self.absolute_frame(id) {
+                clip = Some(match clip {
+                    None => frame,
+                    Some(inner) => intersect(inner, frame),
+                });
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
+        clip
+    }
+
+    pub fn text_request(&mut self, request: &str) -> String {
+        let parsed: Value = serde_json::from_str(request).unwrap_or_default();
+        let number = |key: &str| parsed.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        let result = match parsed.get("op").and_then(Value::as_str) {
+            Some("rects") => {
+                let parts = parts_of(&parsed);
+                let is_clipped = parsed.get("clip").and_then(Value::as_bool) == Some(true);
+                let mut out = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let frames = match part[..] {
+                        [id, start, end] => self.text_rects(id as NodeId, start as u32, end as u32),
+                        [id] => {
+                            self.update();
+                            let mut frames = Vec::new();
+                            self.element_quads(id as NodeId, &mut frames);
+                            frames
+                        }
+                        _ => Vec::new(),
+                    };
+                    let frames = match (is_clipped, part.first()) {
+                        (true, Some(&id)) => match self.clip_of(id as NodeId) {
+                            Some(clip) => frames
+                                .into_iter()
+                                .map(|frame| intersect(frame, clip))
+                                .filter(|frame| frame.width > 0.0 && frame.height > 0.0)
+                                .collect(),
+                            None => frames,
+                        },
+                        _ => frames,
+                    };
+                    let flat: Vec<f32> = frames
+                        .iter()
+                        .flat_map(|frame| [frame.x, frame.y, frame.width, frame.height])
+                        .collect();
+                    out.push(json!(flat));
+                }
+                json!(out)
+            }
+            Some("pieces") => {
+                let mut out = Vec::new();
+                for part in parts_of(&parsed) {
+                    let [id, start, end] = part[..] else {
+                        out.push(json!([]));
+                        continue;
+                    };
+                    let clip = self.clip_of(id as NodeId);
+                    let pieces: Vec<Value> = self
+                        .text_pieces(id as NodeId, start as u32, end as u32)
+                        .into_iter()
+                        .filter_map(|(frame, index, from, to)| {
+                            let frame = self.line_box(frame, index);
+                            let frame = clip.map_or(frame, |clip| intersect(frame, clip));
+                            (frame.width > 0.0 && frame.height > 0.0)
+                                .then(|| self.piece_of(frame, index, from, to))
+                                .flatten()
+                        })
+                        .collect();
+                    out.push(json!(pieces));
+                }
+                json!(out)
+            }
+            Some("caret") => {
+                let (x, y) = (number("x") as f32, number("y") as f32);
+                self.caret_at(x, y)
+                    .map_or(Value::Null, |(node, offset, placement)| {
+                        let parent = self.tree.get(node).and_then(|node| node.parent);
+                        json!([node, offset, parent, placement])
+                    })
+            }
+            Some("letter") => {
+                let (x, y) = (number("x") as f32, number("y") as f32);
+                self.letter_at(x, y).map_or(Value::Null, |(node, offset)| {
+                    let parent = self.tree.get(node).and_then(|node| node.parent);
+                    json!([node, offset, parent])
+                })
+            }
+            Some("words") => {
+                let text = parsed
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let mut out = vec![0usize];
+                let mut at = 0usize;
+                for segment in unicode_segmentation::UnicodeSegmentation::split_word_bounds(text) {
+                    at += segment.chars().map(char::len_utf16).sum::<usize>();
+                    out.push(at);
+                }
+                if text.is_empty() {
+                    out.clear();
+                }
+                json!(out)
+            }
+            Some("rendered") => {
+                self.update();
+                let runs = self.runs_of(number("node") as NodeId);
+                json!(
+                    runs.iter()
+                        .map(|run| json!([run.text, run.source]))
+                        .collect::<Vec<Value>>()
+                )
+            }
+            Some("declared") => self.declared(number("node") as NodeId),
+            Some("highlight") => {
+                self.update();
+                let id = number("node") as NodeId;
+                self.style(id).map_or(Value::Null, |style| {
+                    let [color, background] =
+                        style.highlight.as_deref().copied().unwrap_or([None, None]);
+                    json!([
+                        color.unwrap_or(style.color).to_css(),
+                        background
+                            .unwrap_or(crate::values::Rgba::TRANSPARENT)
+                            .to_css(),
+                        color.is_some() || background.is_some(),
+                        style.dark,
+                    ])
+                })
+            }
+            _ => Value::Null,
+        };
+        result.to_string()
+    }
+}
+
+fn parts_of(parsed: &Value) -> Vec<Vec<f64>> {
+    parsed
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .map(|part| {
+                    part.as_array()
+                        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+                        .unwrap_or_default()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn intersect(a: Frame, b: Frame) -> Frame {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Frame {
+        x,
+        y,
+        width: (right - x).max(0.0),
+        height: (bottom - y).max(0.0),
+    }
+}

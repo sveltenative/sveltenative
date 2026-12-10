@@ -167,6 +167,7 @@ type Method = (this: unknown, ...args: Array<unknown>) => unknown;
 export type IDBErrorCode = keyof typeof ERRORS;
 
 export const DIRECTIONS = new Set(["next", "nextunique", "prev", "prevunique"]);
+const DURABILITIES = new Set(["default", "strict", "relaxed"]);
 export const MAX_UNSIGNED_LONG = 4_294_967_295;
 
 export function executing(member: string, owner: string): string {
@@ -217,6 +218,18 @@ export function enforceRange(
   const integer = Math.trunc(number);
   if (integer < 0 || integer > max) throw idbError("outOfRange", context, type);
   return integer;
+}
+
+export function checkDurability(options: unknown, context: string): void {
+  if (options == null || typeof options !== "object") return;
+  const durability: unknown = Reflect.get(options, "durability");
+  if (durability !== undefined && !DURABILITIES.has(String(durability)))
+    throw idbError(
+      "enumValue",
+      context + reading("durability", "IDBTransactionOptions"),
+      String(durability),
+      "IDBTransactionDurability",
+    );
 }
 
 export function evaluateKeyPath(

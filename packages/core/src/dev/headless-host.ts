@@ -69,7 +69,6 @@ export class HeadlessHost {
   private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
-  private clipboard = "";
   web: HeadlessWeb | null = null;
 
   latency = 0;
@@ -216,6 +215,7 @@ export class HeadlessHost {
         this.wake(core, host);
         return result;
       },
+      text: (request) => core.text(request),
       fonts: () => core.fonts(),
       stats: () => {
         core.frame();
@@ -226,7 +226,7 @@ export class HeadlessHost {
           host.fontsChanged?.();
         });
       },
-      request: (id, method, url, headers, body) => {
+      request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         requests.set(id, controller);
         void transfer(
@@ -235,7 +235,16 @@ export class HeadlessHost {
           url,
           { method, headers, body },
           controller.signal,
+          hasCredentials ? web.cookies : null,
         ).finally(() => requests.delete(id));
+      },
+      cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      setCookie: (url, line) => {
+        web.cookies.setCookieSync(line, url, {
+          http: false,
+          loose: true,
+          ignoreError: true,
+        });
       },
       web: (op, id, json, data) => web.call(op, id, json, data),
       cancelRequest: (id) => {
@@ -317,10 +326,6 @@ export class HeadlessHost {
       send: (text) => socket?.send(text),
       share: (id) => {
         setTimeout(() => host.shared?.(id, true), 0);
-      },
-      readClipboard: () => this.clipboard,
-      writeClipboard: (text) => {
-        this.clipboard = text;
       },
       reload: (url) => {
         if (!isCurrent()) return;

@@ -53,6 +53,7 @@
     "magic-string": "^0.30.21",
     "parse5": "8.1.1",
     "regexpu-core": "^6.5.5",
+    "tough-cookie": "6.1.0",
     "vitefu": "^1.1.4",
     "web-streams-polyfill": "4.5.1",
     "whatwg-url-minimum": "0.2.0",

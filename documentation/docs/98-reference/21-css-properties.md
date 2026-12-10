@@ -102,10 +102,11 @@ These properties are not supported:
 | `outline-style`  | `auto`, `none`, `dotted`, `dashed`, `solid`, `double`, `groove`, `ridge`, `inset`, `outset`                          |                                                                                                 |
 | `outline-width`  | `<length>`, `thin`, `medium`, `thick`                                                                                |                                                                                                 |
 | `pointer-events` | `auto`, `none`                                                                                                       | `visiblePainted`, `visibleFill`, `visibleStroke`, `visible`, `painted`, `fill`, `stroke`, `all` |
+| `user-select`    | `auto`, `text`, `none`, `all`                                                                                        |                                                                                                 |
 
 These properties are not supported:
 
-`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `resize`, `user-select`, `window-drag`
+`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `resize`, `window-drag`
 
 ## CSS Box Alignment
 
@@ -472,9 +473,37 @@ These properties are not supported:
 
 ## CSS Scroll Snap
 
+| Property                      | Values                                                                                                     | Not supported |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
+| `scroll-margin`               | Shorthand for `scroll-margin-bottom`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top`     |               |
+| `scroll-margin-block`         | Shorthand for `scroll-margin-block-start`, `scroll-margin-block-end`                                       |               |
+| `scroll-margin-block-end`     | `<length>`                                                                                                 |               |
+| `scroll-margin-block-start`   | `<length>`                                                                                                 |               |
+| `scroll-margin-bottom`        | `<length>`                                                                                                 |               |
+| `scroll-margin-inline`        | Shorthand for `scroll-margin-inline-start`, `scroll-margin-inline-end`                                     |               |
+| `scroll-margin-inline-end`    | `<length>`                                                                                                 |               |
+| `scroll-margin-inline-start`  | `<length>`                                                                                                 |               |
+| `scroll-margin-left`          | `<length>`                                                                                                 |               |
+| `scroll-margin-right`         | `<length>`                                                                                                 |               |
+| `scroll-margin-top`           | `<length>`                                                                                                 |               |
+| `scroll-padding`              | Shorthand for `scroll-padding-bottom`, `scroll-padding-left`, `scroll-padding-right`, `scroll-padding-top` |               |
+| `scroll-padding-block`        | Shorthand for `scroll-padding-block-start`, `scroll-padding-block-end`                                     |               |
+| `scroll-padding-block-end`    | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-block-start`  | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-bottom`       | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-inline`       | Shorthand for `scroll-padding-inline-start`, `scroll-padding-inline-end`                                   |               |
+| `scroll-padding-inline-end`   | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-inline-start` | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-left`         | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-right`        | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-top`          | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-snap-align`           | `none`, `start`, `end`, `center`                                                                           |               |
+| `scroll-snap-stop`            | `normal`, `always`                                                                                         |               |
+| `scroll-snap-type`            | `none`, `x`, `y`, `block`, `inline`, `both`, `mandatory`, `proximity`                                      |               |
+
 These properties are not supported:
 
-`scroll-initial-target`, `scroll-margin`, `scroll-margin-block`, `scroll-margin-block-end`, `scroll-margin-block-start`, `scroll-margin-bottom`, `scroll-margin-inline`, `scroll-margin-inline-end`, `scroll-margin-inline-start`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top`, `scroll-padding`, `scroll-padding-block`, `scroll-padding-block-end`, `scroll-padding-block-start`, `scroll-padding-bottom`, `scroll-padding-inline`, `scroll-padding-inline-end`, `scroll-padding-inline-start`, `scroll-padding-left`, `scroll-padding-right`, `scroll-padding-top`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`
+`scroll-initial-target`
 
 ## CSS Scrollbars Styling
 
@@ -694,6 +723,7 @@ These properties are not supported:
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-webkit-appearance`          | `none`, `button`, `checkbox`, `menulist`, `menulist-button`, `radio`, `searchfield`, `textarea`, `textfield` | `button-bevel`, `caret`, `default-button`, `inner-spin-button`, `listbox`, `listitem`, `media-controls-background`, `media-controls-fullscreen-background`, `media-current-time-display`, `media-enter-fullscreen-button`, `media-exit-fullscreen-button`, `media-fullscreen-button`, `media-mute-button`, `media-overlay-play-button`, `media-play-button`, `media-seek-back-button`, `media-seek-forward-button`, `media-slider`, `media-sliderthumb`, `media-time-remaining-display`, `media-toggle-closed-captions-button`, `media-volume-slider`, `media-volume-slider-container`, `media-volume-sliderthumb`, `menulist-text`, `menulist-textfield`, `meter`, `progress-bar`, `progress-bar-value`, `push-button`, `searchfield-cancel-button`, `searchfield-decoration`, `searchfield-results-button`, `searchfield-results-decoration`, `slider-horizontal`, `slider-vertical`, `sliderthumb-horizontal`, `sliderthumb-vertical`, `square-button`, `apple-pay-button` |
 | `-webkit-tap-highlight-color` | Accepted, with no effect                                                                                     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `-webkit-user-select`         | `auto`, `text`, `none`, `all`                                                                                |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 These properties are not supported:
 

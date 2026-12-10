@@ -170,17 +170,20 @@ function entry(name: unknown, value: unknown, filename?: unknown): FormEntry {
   ];
 }
 
+export const FORM_ENTRIES = Symbol("formEntries");
+export const FORM_DATA = Symbol("formData");
+
 function isForm(
   value: unknown,
 ): value is {
-  collectFormEntries: (submitter: unknown) => Array<FormEntry>;
-  fireFormData: (formData: object) => void;
+  [FORM_ENTRIES]: (submitter: unknown) => Array<FormEntry>;
+  [FORM_DATA]: (formData: object) => void;
 } {
   return (
     typeof value === "object" &&
     value != null &&
-    typeof Reflect.get(value, "collectFormEntries") === "function" &&
-    typeof Reflect.get(value, "fireFormData") === "function"
+    typeof Reflect.get(value, FORM_ENTRIES) === "function" &&
+    typeof Reflect.get(value, FORM_DATA) === "function"
   );
 }
 
@@ -193,8 +196,8 @@ export class FormData {
       throw new TypeError(
         "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
       );
-    this.list.push(...form.collectFormEntries(submitter ?? null));
-    form.fireFormData(this);
+    this.list.push(...form[FORM_ENTRIES](submitter ?? null));
+    form[FORM_DATA](this);
   }
 
   append(name: string, value: string | Blob, filename?: string): void {

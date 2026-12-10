@@ -1,7 +1,10 @@
+import { CookieJar } from "tough-cookie";
 import type { Host } from "./host.ts";
+import type { ClipboardEntry } from "./web/clipboard.ts";
 import type { Entry } from "./web/data-store.ts";
 import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
+import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string };
@@ -43,9 +46,21 @@ export async function transfer(
   url: string,
   init: RequestInit,
   signal: AbortSignal,
+  jar: CookieJar | null,
 ): Promise<void> {
   try {
-    const response = await nodeFetch(url, { ...init, signal });
+    const headers = new Headers(init.headers);
+    const cookie = jar?.getCookieStringSync(url) ?? "";
+    if (cookie !== "") headers.set("cookie", cookie);
+    const response = await nodeFetch(url, {
+      ...init,
+      headers,
+      redirect: "manual",
+      signal,
+    });
+    if (jar != null)
+      for (const line of response.headers.getSetCookie())
+        jar.setCookieSync(line, url, { loose: true, ignoreError: true });
     host.responded?.(id, response.status, response.statusText, response.url, [
       ...response.headers.entries(),
     ]);
@@ -67,12 +82,18 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   readonly data: HeadlessData;
+  readonly cookies = new CookieJar();
   readonly selections = new Map<
     number,
     { start: number; end: number; direction: string }
   >();
 
   readonly bubbles: Array<HeadlessBubble> = [];
+  readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
+    [];
+  textSelection: Detail | null = null;
+  clipboard: Array<ClipboardEntry> | null = null;
+  isPasteDenied = false;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   picker: HeadlessPicker | null = null;
@@ -118,6 +139,23 @@ export class HeadlessWeb {
     );
   }
 
+  private handlePicker(op: string, id: number, detail: Detail): unknown {
+    if (op === "picker.open") {
+      this.picker = {
+        id,
+        type: String(detail.type),
+        value: String(detail.value),
+        min: String(detail.min),
+        max: String(detail.max),
+        step: String(detail.step),
+      };
+      return undefined;
+    }
+    if (this.picker == null) return false;
+    this.choosePicked(typeof detail.value === "string" ? detail.value : null);
+    return true;
+  }
+
   private handle(
     op: string,
     id: number,
@@ -125,6 +163,14 @@ export class HeadlessWeb {
     data: ArrayBuffer | null,
   ): unknown {
     switch (op) {
+      case "download.save": {
+        this.downloads.push({
+          name: String(detail.name),
+          type: String(detail.type),
+          data: new Uint8Array(data ?? new ArrayBuffer(0)),
+        });
+        return undefined;
+      }
       case "scale": {
         return this.scale;
       }
@@ -170,6 +216,26 @@ export class HeadlessWeb {
         });
         return undefined;
       }
+      case "text.selection": {
+        this.textSelection = Object.keys(detail).length === 0 ? null : detail;
+        return undefined;
+      }
+      case "clipboard.write": {
+        this.clipboard = decodeClipboard(detail, data);
+        return undefined;
+      }
+      case "clipboard.read": {
+        const entries = this.clipboard ?? [];
+        setTimeout(() => {
+          if (this.isPasteDenied)
+            this.emit("clipboard.read", id, { denied: true });
+          else {
+            const { detail: reply, data: bytes } = encodeClipboard(entries);
+            this.emit("clipboard.read", id, reply, bytes);
+          }
+        }, 0);
+        return undefined;
+      }
       case "bubble.show": {
         this.bubble = { id, message: String(detail.message) };
         this.bubbles.push(this.bubble);
@@ -179,23 +245,9 @@ export class HeadlessWeb {
         this.bubble = null;
         return undefined;
       }
-      case "picker.open": {
-        this.picker = {
-          id,
-          type: String(detail.type),
-          value: String(detail.value),
-          min: String(detail.min),
-          max: String(detail.max),
-          step: String(detail.step),
-        };
-        return undefined;
-      }
+      case "picker.open":
       case "picker.complete": {
-        if (this.picker == null) return false;
-        this.choosePicked(
-          typeof detail.value === "string" ? detail.value : null,
-        );
-        return true;
+        return this.handlePicker(op, id, detail);
       }
       case "file.pick": {
         this.pick = {
@@ -300,6 +352,7 @@ export class HeadlessWeb {
         duplex: "half",
       } as RequestInit,
       abort.signal,
+      detail.credentials === false ? null : this.cookies,
     );
   }
 

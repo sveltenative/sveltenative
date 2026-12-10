@@ -2,6 +2,7 @@ import type { DOMRectList } from "#web/geometry";
 import { DOMException, Event } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
 
+const ELEMENT = 1;
 const TEXT = 3;
 const COMMENT = 8;
 const DOCUMENT = 9;
@@ -20,12 +21,28 @@ export type TreeNode = {
   appendChild: (node: TreeNode) => TreeNode;
   dispatchEvent: (event: Event) => boolean;
   getBoundingClientRect?: () => DOMRect;
+  nodeId?: number;
 };
 type TreeDocument = TreeNode & {
   createTextNode: (data: string) => TreeNode;
   createDocumentFragment: () => TreeNode;
 };
 type Point = [TreeNode, number];
+
+const geometry: {
+  rects: (parts: Array<Array<number>>) => Array<Array<number>>;
+} = { rects: () => [] };
+
+export function onRangeGeometry(
+  rects: (parts: Array<Array<number>>) => Array<Array<number>>,
+): void {
+  geometry.rects = rects;
+}
+
+export const selectionHooks: {
+  text: (range: Range) => string;
+  changed: () => void;
+} = { text: (range) => range.toString(), changed: () => {} };
 
 const context: { document: TreeDocument | null } = { document: null };
 const liveRanges = new Set<WeakRef<Range>>();
@@ -297,6 +314,49 @@ export class Range {
     return fragment;
   }
 
+  private selectedElements(nodes: Array<TreeNode>): Set<TreeNode> {
+    const selected = new Set<TreeNode>();
+    for (const node of nodes) {
+      if (node.nodeType !== ELEMENT) continue;
+      const parent = node.parentNode;
+      if (
+        (parent != null && selected.has(parent)) ||
+        (!isInclusiveAncestor(node, this.startContainer) &&
+          !isInclusiveAncestor(node, this.endContainer))
+      )
+        selected.add(node);
+    }
+    return selected;
+  }
+
+  private geometryParts(): Array<Array<number>> {
+    const nodes = [...following(this.firstNode(), this.pastLastNode())];
+    const selected = this.selectedElements(nodes);
+    const parts: Array<Array<number>> = [];
+    for (const node of nodes) {
+      const id = node.nodeId;
+      if (id == null) continue;
+      const parent = node.parentNode;
+      if (
+        node.nodeType === ELEMENT &&
+        selected.has(node) &&
+        (parent == null || !selected.has(parent))
+      )
+        parts.push([id]);
+      else if (node.nodeType === TEXT)
+        parts.push([
+          id,
+          node === this.startContainer ? this.startOffset : 0,
+          node === this.endContainer ? this.endOffset : nodeLength(node),
+        ]);
+    }
+    return parts;
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "Range";
+  }
+
   get collapsed(): boolean {
     return (
       this.startContainer === this.endContainer &&
@@ -504,7 +564,7 @@ export class Range {
       isInclusiveAncestor(node, startContainer)
     )
       throw new DOMException(
-        "Failed to execute 'insertNode' on 'Range': The node to be inserted contains the insertion point.",
+        "Failed to execute 'insertNode' on 'Range': The new child element contains the parent.",
         "HierarchyRequestError",
       );
     let parent: TreeNode;
@@ -558,35 +618,33 @@ export class Range {
   }
 
   getBoundingClientRect(): DOMRect {
-    const rects = [...this.getClientRects()];
-    if (rects.length === 0) return new DOMRect();
-    const left = Math.min(...rects.map((rect) => rect.left));
-    const top = Math.min(...rects.map((rect) => rect.top));
-    const right = Math.max(...rects.map((rect) => rect.right));
-    const bottom = Math.max(...rects.map((rect) => rect.bottom));
+    const [first, ...rest] = this.getClientRects();
+    if (first == null) return new DOMRect();
+    let { left, top, right, bottom } = first;
+    for (const rect of rest) {
+      left = Math.min(left, rect.left);
+      top = Math.min(top, rect.top);
+      right = Math.max(right, rect.right);
+      bottom = Math.max(bottom, rect.bottom);
+    }
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
   getClientRects(): DOMRectList {
+    const parts = this.geometryParts();
     const out: Array<DOMRect> = [];
-    for (const node of following(this.firstNode(), this.pastLastNode())) {
-      if (
-        !this.contains(node) &&
-        node !== this.startContainer &&
-        node !== this.endContainer
-      )
-        continue;
-      const rect =
-        node.nodeType === TEXT
-          ? node.parentNode?.getBoundingClientRect?.()
-          : node.getBoundingClientRect?.();
-      if (rect != null) out.push(rect);
-    }
+    if (parts.length === 0) return rectList(out);
+    for (const values of geometry.rects(parts))
+      for (let index = 0; index + 3 < values.length; index += 4)
+        out.push(
+          new DOMRect(
+            values[index] ?? 0,
+            values[index + 1] ?? 0,
+            values[index + 2] ?? 0,
+            values[index + 3] ?? 0,
+          ),
+        );
     return rectList(out);
-  }
-
-  get [Symbol.toStringTag](): string {
-    return "Range";
   }
 
   contains(node: TreeNode): boolean {
@@ -622,6 +680,26 @@ export class Range {
       this.startOffset = length;
     if (this.endContainer === node && this.endOffset > length)
       this.endOffset = length;
+  }
+}
+
+export class CaretPosition {
+  readonly offsetNode: TreeNode;
+  readonly offset: number;
+
+  constructor(offsetNode: TreeNode, offset: number) {
+    this.offsetNode = offsetNode;
+    this.offset = offset;
+  }
+
+  getClientRect(): DOMRect {
+    const range = new Range();
+    range.setStart(this.offsetNode, this.offset);
+    return range.getBoundingClientRect();
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "CaretPosition";
   }
 }
 
@@ -749,9 +827,34 @@ export function selectedText(control: TextControl): string {
   return control.value.slice(start, end);
 }
 
+const userSelection: {
+  apply: (
+    selection: Selection,
+    range: Range | null,
+    isDirectional: boolean,
+    isBackward: boolean,
+  ) => void;
+} = { apply: () => {} };
+
+export function selectByUser(
+  selection: Selection,
+  range: Range | null,
+  isDirectional: boolean,
+  isBackward: boolean,
+): void {
+  userSelection.apply(selection, range, isDirectional, isBackward);
+}
+
 export class Selection {
+  static {
+    userSelection.apply = (selection, range, isDirectional, isBackward) => {
+      selection.set(range, isBackward, isDirectional);
+    };
+  }
+
   private range: Range | null = null;
   private isBackward = false;
+  private isDirectional = true;
   private readonly focused: () => TextControl | null;
 
   constructor(focused: () => TextControl | null) {
@@ -789,19 +892,44 @@ export class Selection {
       : [range.endContainer, range.endOffset];
   }
 
-  private required(method: string): Range {
+  private required(method: string, message = "there is no selection."): Range {
     if (this.range == null)
       throw new DOMException(
-        `Failed to execute '${method}' on 'Selection': there is no selection.`,
+        `Failed to execute '${method}' on 'Selection': ${message}`,
         "InvalidStateError",
       );
     return this.range;
   }
 
-  private set(range: Range | null, isBackward: boolean): void {
+  private bounded(method: string, node: TreeNode, offset: number): void {
+    if (offset > nodeLength(node))
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Selection': The offset ${offset} is larger than the node's length (${nodeLength(node)}).`,
+        "IndexSizeError",
+      );
+  }
+
+  private place(method: string, node: TreeNode | null, offset: number): void {
+    if (node == null) {
+      this.removeAllRanges();
+      return;
+    }
+    this.bounded(method, node, offset);
+    const range = new Range();
+    range.setStart(node, offset);
+    this.set(range, false);
+  }
+
+  private set(
+    range: Range | null,
+    isBackward: boolean,
+    isDirectional = true,
+  ): void {
     this.range = range;
     this.isBackward = isBackward;
+    this.isDirectional = isDirectional;
     if (context.document != null) queueSelectionChange(context.document);
+    selectionHooks.changed();
   }
 
   get rangeCount(): number {
@@ -820,7 +948,8 @@ export class Selection {
   }
 
   get direction(): string {
-    if (this.range == null || this.range.collapsed) return "none";
+    if (this.range == null || this.range.collapsed || !this.isDirectional)
+      return "none";
     return this.isBackward ? "backward" : "forward";
   }
 
@@ -858,7 +987,7 @@ export class Selection {
   removeRange(range: Range): void {
     if (range !== this.range)
       throw new DOMException(
-        "Failed to execute 'removeRange' on 'Selection': The given range isn't in document.",
+        "Failed to execute 'removeRange' on 'Selection': Range not found.",
         "NotFoundError",
       );
     this.set(null, false);
@@ -873,17 +1002,11 @@ export class Selection {
   }
 
   collapse(node: TreeNode | null, offset = 0): void {
-    if (node == null) {
-      this.removeAllRanges();
-      return;
-    }
-    const range = new Range();
-    range.setStart(node, offset);
-    this.set(range, false);
+    this.place("collapse", node, offset);
   }
 
   setPosition(node: TreeNode | null, offset = 0): void {
-    this.collapse(node, offset);
+    this.place("setPosition", node, offset);
   }
 
   collapseToStart(): void {
@@ -897,7 +1020,10 @@ export class Selection {
   }
 
   extend(node: TreeNode, offset = 0): void {
-    const range = this.required("extend");
+    const range = this.required(
+      "extend",
+      "This Selection object doesn't have any Ranges.",
+    );
     const anchor: Point = this.isBackward
       ? [range.endContainer, range.endOffset]
       : [range.startContainer, range.startOffset];
@@ -919,6 +1045,8 @@ export class Selection {
     focusNode: TreeNode,
     focusOffset: number,
   ): void {
+    this.bounded("setBaseAndExtent", anchorNode, anchorOffset);
+    this.bounded("setBaseAndExtent", focusNode, focusOffset);
     this.collapse(anchorNode, anchorOffset);
     this.extend(focusNode, focusOffset);
   }
@@ -943,7 +1071,7 @@ export class Selection {
   toString(): string {
     const control = this.focused();
     if (control != null) return selectedText(control);
-    return this.range?.toString() ?? "";
+    return this.range == null ? "" : selectionHooks.text(this.range);
   }
 
   get [Symbol.toStringTag](): string {

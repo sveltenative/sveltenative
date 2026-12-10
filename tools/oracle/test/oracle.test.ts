@@ -41,12 +41,16 @@ installWindow();
 const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const RTL_SCROLL_FIXTURES = new Map([
   ["RtlScroll", "ltr"],
   ["RtlRoot", "rtl"],
 ]);
 
 const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
+const SIZE_SCROLL_FIXTURES = new Set(["ScrollSize"]);
+
+const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
 
 const oracle = await startOracle("oracle");
 const { page } = oracle;
@@ -179,9 +183,14 @@ function union(
 }
 
 function outerSvg(element: SNElement): SNElement | null {
+  if (element.namespaceURI !== SVG_NAMESPACE) return null;
   let found: SNElement | null = null;
   let current = element.parent;
-  while (current?.kind === "element" && current.tag !== "foreignObject") {
+  while (
+    current?.kind === "element" &&
+    current.namespaceURI === SVG_NAMESPACE &&
+    current.tag !== "foreignObject"
+  ) {
     if (current.tag === "svg") found = current;
     current = current.parent;
   }
@@ -545,7 +554,9 @@ describe("chromium oracle", () => {
       SEEK_FIXTURES.includes(name) ||
       SCROLL_FIXTURES.includes(name) ||
       RTL_SCROLL_FIXTURES.has(name) ||
-      POSITIONED_SCROLL_FIXTURES.has(name)
+      POSITIONED_SCROLL_FIXTURES.has(name) ||
+      SIZE_SCROLL_FIXTURES.has(name) ||
+      FALLBACK_FONT_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {
@@ -858,6 +869,26 @@ const POSITIONED_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
 describe("fixed and sticky scrolling", () => {
   for (const fixture of POSITIONED_SCROLL_FIXTURES) {
     for (const [name, steps] of POSITIONED_SCROLL_CASES) {
+      it(`${fixture} ${name}`, async () => {
+        expect(
+          scrolledDifferences(
+            await chromiumScrolled(fixture, "ltr", steps),
+            await headlessScrolled(fixture, "ltr", steps),
+          ),
+        ).toEqual([]);
+      });
+    }
+  }
+});
+
+const SIZE_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
+  ["at rest", []],
+  ["scrolled to the end", [{ top: 10_000 }, { left: 10_000 }]],
+];
+
+describe("scrollable overflow", () => {
+  for (const fixture of SIZE_SCROLL_FIXTURES) {
+    for (const [name, steps] of SIZE_SCROLL_CASES) {
       it(`${fixture} ${name}`, async () => {
         expect(
           scrolledDifferences(

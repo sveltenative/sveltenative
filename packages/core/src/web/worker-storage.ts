@@ -10,6 +10,7 @@ import {
   dispatch,
   DOMException,
   Event,
+  EVENT_PARENT,
   EventTarget,
   listenerFailures,
   withEventHandlers,
@@ -17,6 +18,7 @@ import {
 import { Request, Response } from "./fetch.ts";
 import {
   canInjectKey,
+  checkDurability,
   compareKeys,
   DIRECTIONS,
   enforceRange,
@@ -349,7 +351,7 @@ class IDBRequest extends EventTarget {
     return coreOf(requests, this).isDone ? "done" : "pending";
   }
 
-  override eventParent(): EventTarget | null {
+  override [EVENT_PARENT](): EventTarget | null {
     return coreOf(requests, this).transaction;
   }
 
@@ -418,7 +420,13 @@ function makeRequest(
   const request = new IDBRequest(TOKEN, source, transaction.target);
   transaction.pending += 1;
   transaction.track(handle, (type, rest) => {
-    if (type === "done" && rest[0] === true) {
+    if (type === "done" && rest[0] === true && transaction.isAborting)
+      failRequest(
+        transaction,
+        request,
+        idbError("requestAborted") as DOMException,
+      );
+    else if (type === "done" && rest[0] === true) {
       const [, payload] = rest as [boolean, Array<unknown>];
       succeed(
         transaction,
@@ -571,6 +579,7 @@ class IDBDatabase extends EventTarget {
     const [storeNames, mode = "readonly", options = {}] = args;
     if (!MODES.has(mode))
       throw idbError("enumValue", context, mode, "IDBTransactionMode");
+    checkDurability(options, context);
     const core = coreOf(databases, this);
     if (core.upgrade != null && !core.upgrade.isFinished)
       throw idbError("upgradeRunning", context);
@@ -682,7 +691,7 @@ class IDBTransaction extends EventTarget {
     send(["release", core.handle]);
   }
 
-  override eventParent(): EventTarget | null {
+  override [EVENT_PARENT](): EventTarget | null {
     return this.db;
   }
 

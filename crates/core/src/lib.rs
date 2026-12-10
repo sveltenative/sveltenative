@@ -14,12 +14,15 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod markup;
 pub mod motion;
 pub mod paint;
 pub mod parts;
 pub mod ports;
 mod pseudo;
 pub mod select;
+mod selection;
+pub mod snap;
 pub mod stack;
 pub mod style;
 pub mod svg;
@@ -61,6 +64,7 @@ pub mod op {
     pub const SET_CUSTOM_STATES: u32 = 21;
     pub const SET_DEFAULT_ARIA: u32 = 22;
     pub const SET_TOP_LAYER: u32 = 23;
+    pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -94,6 +98,10 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "lang",
     "cellpadding",
     "border",
+    "selected",
+    "multiple",
+    "size",
+    "label",
 ];
 
 fn stale(code: u32, id: NodeId) {
@@ -166,6 +174,9 @@ pub struct Core {
     pins_stale: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
+    snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
+    snap_containers: rustc_hash::FxHashSet<NodeId>,
+    snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     base_url: Option<url::Url>,
     title: String,
@@ -214,6 +225,9 @@ impl Core {
             pins_stale: true,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
+            snapping: rustc_hash::FxHashMap::default(),
+            snap_containers: rustc_hash::FxHashSet::default(),
+            snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
@@ -329,6 +343,12 @@ impl Core {
                 results.push(self.timeline_state(op));
                 continue;
             }
+            if let Some(kind @ ("snap" | "resnap" | "snapped" | "pending" | "snapTarget")) =
+                op.get("op").and_then(serde_json::Value::as_str)
+            {
+                results.push(self.snap_request(kind, op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("tick") {
                 let time = op
                     .get("time")
@@ -351,6 +371,79 @@ impl Core {
         out.to_string()
     }
 
+    fn snap_request(&mut self, kind: &str, op: &serde_json::Value) -> serde_json::Value {
+        let number = |key: &str| {
+            op.get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or_default() as f32
+        };
+        let id = op
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|id| u32::try_from(id).ok())
+            .unwrap_or(u32::MAX);
+        let landing = |id: NodeId, landing: &snap::Landing| {
+            let mut out = serde_json::json!({
+                "id": id,
+                "inline": landing.targets[0],
+                "block": landing.targets[1],
+            });
+            if let Some([x, y]) = landing.position {
+                out["x"] = serde_json::json!(x);
+                out["y"] = serde_json::json!(y);
+            }
+            out
+        };
+        let flag = |key: &str| {
+            op.get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true)
+        };
+        match kind {
+            "resnap" => serde_json::Value::Array(
+                self.resnap()
+                    .iter()
+                    .map(|snapped| {
+                        let mut out = landing(snapped.id, &snapped.landing);
+                        out["deferred"] = serde_json::json!(snapped.deferred);
+                        out["removed"] = serde_json::json!(snapped.removed);
+                        out
+                    })
+                    .collect(),
+            ),
+            "snapped" => self
+                .snapping
+                .get(&id)
+                .map_or(serde_json::Value::Null, |state| {
+                    serde_json::json!({
+                        "inline": state.targets[0],
+                        "block": state.targets[1],
+                    })
+                }),
+            "pending" => self
+                .pending(id, [number("left"), number("top")], [flag("x"), flag("y")])
+                .map_or(serde_json::Value::Null, |found| landing(id, &found)),
+            "snapTarget" => {
+                self.snap_target = op
+                    .get("target")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|id| u32::try_from(id).ok());
+                serde_json::Value::Null
+            }
+            _ => {
+                let step = [number("dx"), number("dy")];
+                let request = match op.get("kind").and_then(serde_json::Value::as_str) {
+                    Some("displacement") => snap::Request::Displacement(step, false),
+                    Some("direction") => snap::Request::Direction(step, false),
+                    Some("page") => snap::Request::Page(step, false),
+                    _ => snap::Request::End([flag("x"), flag("y")]),
+                };
+                self.snap(id, [number("left"), number("top")], request)
+                    .map_or(serde_json::Value::Null, |found| landing(id, &found))
+            }
+        }
+    }
+
     fn vector_changed(&mut self, id: NodeId) {
         if let Some(root) = self.tree.get(id).and_then(|_| self.tree.svg_root(id)) {
             self.redraw.insert(root);
@@ -360,7 +453,9 @@ impl Core {
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
         let element = self.tree.element(id)?;
-        if parts::Widget::of(element).is_some() {
+        if parts::Widget::of(element).is_some()
+            || (!element.svg && matches!(element.tag.as_str(), "select" | "optgroup"))
+        {
             return None;
         }
         let input = element.labeled_input();
@@ -504,7 +599,12 @@ impl Core {
         }
         let mut current = Some(parent);
         while let Some(id) = current {
-            if auto_direction(&self.tree, id).is_some() {
+            if auto_direction(&self.tree, id).is_some()
+                || self
+                    .tree
+                    .element(id)
+                    .is_some_and(|element| element.tag == "select" && !element.svg)
+            {
                 self.invalidate(id, RESTYLE_SUBTREE);
             }
             current = self.tree.get(id).and_then(|node| node.parent);
@@ -652,7 +752,11 @@ impl Core {
                 | op::ASSIGN_SLOT
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA => 2,
-                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE | op::ADD_SCOPED_SHEET => 3,
+                op::INSERT
+                | op::SET_ATTR
+                | op::SET_NATURAL_SIZE
+                | op::ADD_SCOPED_SHEET
+                | op::CREATE_ELEMENT_NS => 3,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -675,6 +779,13 @@ impl Core {
                 op::CREATE_ELEMENT => self
                     .tree
                     .create(args[0], Kind::Element(Element::new(text(args[1])?))),
+                op::CREATE_ELEMENT_NS => {
+                    let namespace = self.tree.namespace(text(args[2])?);
+                    self.tree.create(
+                        args[0],
+                        Kind::Element(Element::in_namespace(text(args[1])?, namespace)),
+                    );
+                }
                 op::CREATE_TEXT => self
                     .tree
                     .create(args[0], Kind::Text(text(args[1])?.clone())),
@@ -835,7 +946,7 @@ impl Core {
                 op::SET_LABEL => {
                     let label = text(args[1])?;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.label = (!label.is_empty()).then(|| label.clone());
+                        element.label = (!label.is_empty()).then(|| label.as_str().into());
                     }
                     self.invalidate(args[0], RESTYLE_SELF);
                     self.a11y.mark(&self.tree, args[0], false);
@@ -1072,6 +1183,13 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
         if STATE_ATTRIBUTES.contains(&name) {
             self.element_changed(id);
+            if self
+                .tree
+                .element(id)
+                .is_some_and(|element| matches!(element.tag.as_str(), "option" | "optgroup"))
+            {
+                self.content_changed(id);
+            }
         } else {
             self.attribute_restyle(id, name, before);
         }
@@ -1268,6 +1386,20 @@ impl Core {
                             animated.placeholder =
                                 Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));
                         }
+                        if styler.has_highlights()
+                            && let Some([color, background]) =
+                                styler.highlight(&lookup, id, &animated, &initial, &env)
+                        {
+                            let [inherited_color, inherited_background] = animated
+                                .highlight
+                                .as_deref()
+                                .copied()
+                                .unwrap_or([None, None]);
+                            animated.highlight = Some(std::rc::Rc::new([
+                                color.or(inherited_color),
+                                background.or(inherited_background),
+                            ]));
+                        }
                         animated
                     }
                 };
@@ -1308,7 +1440,9 @@ impl Core {
                                 || previous.paint.perspective_origin
                                     != style.paint.perspective_origin
                         });
-                        if layout::affects_layout(previous, &style) {
+                        if layout::affects_layout(previous, &style)
+                            || (placement.is_some() && !is_resample)
+                        {
                             self.layout.invalidate(&self.tree, id);
                         }
                         if layout::changes_box(previous, &style) {
@@ -1330,6 +1464,11 @@ impl Core {
                     .is_none_or(|previous| previous.generated != style.generated)
                 {
                     self.numbering = true;
+                }
+                if style.snap.snaps() {
+                    self.snap_containers.insert(id);
+                } else {
+                    self.snap_containers.remove(&id);
                 }
                 self.styles[id] = Some(style);
                 if self.tree.element(id).is_some() {
@@ -2464,23 +2603,26 @@ impl Core {
     }
 
     fn scroll_container(&self, id: NodeId) -> NodeId {
-        let viewport = self.viewport_overflow();
         let mut current = self.tree.get(id).and_then(|node| node.parent);
         while let Some(node) = current {
             if node == HTML {
                 break;
             }
-            let scrolls =
-                |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
-            if let Some(style) = self.style(node)
-                && (scrolls(style.overflow_x) || scrolls(style.overflow_y))
-                && !(node == tree::BODY && (style.overflow_x, style.overflow_y) == viewport)
-            {
+            if self.is_scroll_container(node) {
                 return node;
             }
             current = self.tree.node(node).parent;
         }
         HTML
+    }
+
+    fn is_scroll_container(&self, node: NodeId) -> bool {
+        let scrolls = |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
+        self.style(node).is_some_and(|style| {
+            (scrolls(style.overflow_x) || scrolls(style.overflow_y))
+                && !(node == tree::BODY
+                    && (style.overflow_x, style.overflow_y) == self.viewport_overflow())
+        })
     }
 
     fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
@@ -2490,7 +2632,7 @@ impl Core {
         let (x, y) = self.scroll_offset(scroller);
         Some(timeline::Port {
             offset: if vertical { y } else { x }.abs(),
-            max: (node.content[axis] - size).max(0.0),
+            max: Self::max_scroll(node.content[axis], size),
             size,
         })
     }
@@ -2512,9 +2654,254 @@ impl Core {
         [
             0.0 - x,
             0.0 - y,
-            (node.content[0] - width).max(0.0) - x,
-            (node.content[1] - height).max(0.0) - y,
+            Self::max_scroll(node.content[0], width) - x,
+            Self::max_scroll(node.content[1], height) - y,
         ]
+    }
+
+    fn max_scroll(content: f32, size: f32) -> f32 {
+        (content.round() - size.round()).max(0.0)
+    }
+
+    fn snap_container(&mut self, id: NodeId) -> Option<(snap::Container, [f32; 2], [f32; 2])> {
+        let style = self.style(id)?;
+        if !style.snap.snaps() {
+            return None;
+        }
+        let axes = style.snap.physical_axes();
+        let mandatory = style.snap.mandatory;
+        let padding = style.snap.padding;
+        let rtl = style.rtl;
+        let border = [style.border(3), style.border(0)];
+        let node = self.fragments(id).first()?.clone();
+        let [width, height] = self.client_size(&node);
+        let [min_x, min_y, max_x, max_y] = self.scroll_range(&node);
+        let (offset_x, offset_y) = self.scroll_offset(id);
+        let corner = if id == HTML {
+            [0.0, 0.0]
+        } else {
+            let frame = self.absolute_frame(id)?;
+            [frame.x, frame.y]
+        };
+        let outer = if id == HTML { width } else { node.frame.width };
+        let inset = |side: usize, basis: f32| padding[side].map_or(0.0, |len| len.resolve(basis));
+        let (top, right, bottom, left) = (
+            inset(0, height),
+            inset(1, width),
+            inset(2, height),
+            inset(3, width),
+        );
+        let origin = if id == HTML { [0.0, 0.0] } else { border };
+        let rect = snap::Rect {
+            x: origin[0] + left,
+            y: origin[1] + top,
+            width: width - left - right,
+            height: height - top - bottom,
+        };
+        let shift = [offset_x - min_x - corner[0], offset_y - min_y - corner[1]];
+        let mut found: Vec<(NodeId, Option<usize>)> = Vec::new();
+        let mut stack: Vec<(NodeId, Option<usize>)> = self
+            .tree
+            .element_children(id)
+            .map(|child| (child, None))
+            .collect();
+        stack.reverse();
+        while let Some((node, parent)) = stack.pop() {
+            let Some(style) = self.style(node) else {
+                continue;
+            };
+            if style.display == style::Display::None {
+                continue;
+            }
+            let mut inner = parent;
+            if style.snap.is_area() {
+                found.push((node, parent));
+                inner = Some(found.len() - 1);
+            }
+            if self.is_scroll_container(node) {
+                continue;
+            }
+            let start = stack.len();
+            stack.extend(self.tree.element_children(node).map(|child| (child, inner)));
+            stack[start..].reverse();
+        }
+        let mut areas = Vec::with_capacity(found.len());
+        let mut indices = Vec::with_capacity(found.len());
+        for (node, parent) in found {
+            let Some(frame) = self.absolute_frame(node) else {
+                indices.push(None);
+                continue;
+            };
+            let Some(style) = self.style(node) else {
+                indices.push(None);
+                continue;
+            };
+            let [top, right, bottom, left] = style.snap.margin;
+            let exact = |value: f32| (value * 64.0).round() / 64.0;
+            let [x, y] = [exact(frame.x + shift[0]), exact(frame.y + shift[1])];
+            let rect = snap::Rect {
+                x: x - left,
+                y: y - top,
+                width: exact(frame.x + frame.width + shift[0]) - x + left + right,
+                height: exact(frame.y + frame.height + shift[1]) - y + top + bottom,
+            };
+            let flip = if rect.width > outer { style.rtl } else { rtl };
+            indices.push(Some(areas.len()));
+            areas.push(snap::Area {
+                id: node,
+                rect,
+                align: style.snap.physical_align(flip),
+                always: style.snap.always,
+                parent: parent.and_then(|parent| indices[parent]),
+                focus_within: self
+                    .focused
+                    .iter()
+                    .any(|&focused| self.is_inclusive_ancestor(node, focused)),
+            });
+        }
+        let targeted = std::iter::successors(self.snap_target, |&id| {
+            self.tree.get(id).and_then(|node| node.parent)
+        })
+        .take_while(|&ancestor| ancestor != id)
+        .find(|ancestor| areas.iter().any(|area| area.id == *ancestor));
+        Some((
+            snap::Container {
+                axes,
+                mandatory,
+                rect,
+                max: [max_x - min_x, max_y - min_y],
+                areas,
+                targeted,
+            },
+            [min_x, min_y],
+            [width, height],
+        ))
+    }
+
+    fn is_inclusive_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
+        std::iter::successors(Some(node), |&id| {
+            self.tree.get(id).and_then(|node| node.parent)
+        })
+        .any(|id| id == ancestor)
+    }
+
+    fn find_snap(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        request: snap::Request,
+    ) -> Option<(snap::Landing, snap::Container)> {
+        self.update();
+        let (container, min, page) = self.snap_container(id)?;
+        let current = [offset[0] - min[0], offset[1] - min[1]];
+        let strategy = request.strategy(current, page);
+        let targets = self
+            .snapping
+            .get(&id)
+            .map(|state| state.targets)
+            .unwrap_or_default();
+        let mut landing = container.find(&strategy, targets);
+        landing.position = landing
+            .position
+            .map(|position| [position[0] + min[0], position[1] + min[1]]);
+        Some((landing, container))
+    }
+
+    pub fn snap(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        request: snap::Request,
+    ) -> Option<snap::Landing> {
+        let (landing, container) = self.find_snap(id, offset, request)?;
+        let state = self.snapping.entry(id).or_default();
+        state.targets = landing.targets;
+        state.container = Some(container);
+        Some(landing)
+    }
+
+    pub fn pending(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        scrolled: [bool; 2],
+    ) -> Option<snap::Landing> {
+        self.find_snap(id, offset, snap::Request::End(scrolled))
+            .map(|(landing, _)| landing)
+    }
+
+    pub fn snap_release(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        fling: [f32; 2],
+    ) -> Option<[f32; 2]> {
+        let request = if fling == [0.0, 0.0] {
+            snap::Request::End([true, true])
+        } else {
+            snap::Request::Displacement(fling, true)
+        };
+        self.snap(id, offset, request)?.position
+    }
+
+    pub fn resnap(&mut self) -> Vec<snap::Resnapped> {
+        self.update();
+        let mut ids: Vec<NodeId> = self
+            .snap_containers
+            .iter()
+            .chain(self.snapping.keys())
+            .copied()
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut out = Vec::new();
+        for id in ids {
+            let Some((container, min, _)) = self.snap_container(id) else {
+                if self.snapping.remove(&id).is_some() {
+                    out.push(snap::Resnapped {
+                        id,
+                        landing: snap::Landing::default(),
+                        deferred: false,
+                        removed: true,
+                    });
+                }
+                continue;
+            };
+            let state = self.snapping.entry(id).or_default();
+            if state.container.as_ref() == Some(&container) {
+                continue;
+            }
+            let previous = state.targets;
+            let resized = state
+                .container
+                .as_ref()
+                .is_some_and(|old| old.max != container.max);
+            let (x, y) = self.scroll.get(&id).copied().unwrap_or_default();
+            let current = [x - min[0], y - min[1]];
+            let mut landing = if container.areas.is_empty() {
+                snap::Landing::default()
+            } else {
+                container.find(&snap::Strategy::target(current), previous)
+            };
+            landing.position = landing
+                .position
+                .map(|position| [position[0] + min[0], position[1] + min[1]]);
+            let lost = previous.iter().flatten().any(|&target| {
+                !container.areas.iter().any(|area| area.id == target)
+                    && self.fragments(target).is_empty()
+            });
+            let deferred = resized && (landing.targets == previous || lost);
+            let state = self.snapping.entry(id).or_default();
+            state.targets = landing.targets;
+            state.container = Some(container);
+            out.push(snap::Resnapped {
+                id,
+                landing,
+                deferred,
+                removed: false,
+            });
+        }
+        out
     }
 
     fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {
@@ -2934,6 +3321,26 @@ impl Core {
         self.layout.table_paint(id)
     }
 
+    pub fn in_collapsed_cell(&self, node: &RenderNode) -> bool {
+        if !self.layout.has_collapsed() {
+            return false;
+        }
+        let mut current = Some(node.style_of);
+        while let Some(id) = current {
+            if self.layout.is_collapsed(id) {
+                return node.id != id;
+            }
+            if self
+                .style(id)
+                .is_some_and(|style| style.position != style::Position::Static)
+            {
+                return false;
+            }
+            current = self.tree.get(id).and_then(|item| item.parent);
+        }
+        false
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
@@ -3102,15 +3509,16 @@ impl Core {
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events
-                    && !matches!(
-                        style.display,
-                        Display::TableRowGroup
-                            | Display::TableHeaderGroup
-                            | Display::TableFooterGroup
-                            | Display::TableRow
-                            | Display::TableColumn
-                            | Display::TableColumnGroup
-                    )
+                    && !(node.id == node.style_of
+                        && matches!(
+                            style.display,
+                            Display::TableRowGroup
+                                | Display::TableHeaderGroup
+                                | Display::TableFooterGroup
+                                | Display::TableRow
+                                | Display::TableColumn
+                                | Display::TableColumnGroup
+                        ))
             })
             && !self.is_blocked(node.style_of)
         {
@@ -3524,6 +3932,20 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        if self
+            .tree
+            .get(id)
+            .is_some_and(|node| matches!(node.kind, Kind::Text(_)))
+            && std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
+                .take(3)
+                .any(|id| {
+                    self.tree
+                        .element(id)
+                        .is_some_and(|element| element.tag == "select" && !element.svg)
+                })
+        {
+            return Vec::new();
+        }
         let fragments = self.fragments(id);
         let Some(class) = fragments.first().map(|fragment| fragment.paint.class()) else {
             return Vec::new();

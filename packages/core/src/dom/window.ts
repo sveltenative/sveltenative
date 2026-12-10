@@ -1,22 +1,36 @@
 import type { Host } from "#host";
+import type { SNElement } from "#renderer";
 import {
+  beginFrame,
   didRequestClose,
   document,
   flush,
   html,
+  HTMLDocument,
+  interfaces,
   nativeHost,
   onLayout,
+  scrollToFragment,
   selection,
+  SNCharacterData,
   SNComment,
   SNDocument,
-  SNElement,
   SNFragment,
   SNNode,
   SNShadowRoot,
   SNText,
+  SVGAnimatedString,
 } from "#renderer";
 import { ValidityState } from "#validity";
-import { callHost, onHostEvent } from "#web/channel";
+import { callHost, hasHostChannel, onHostEvent } from "#web/channel";
+import {
+  ClipboardEvent,
+  ClipboardItem,
+  DataTransfer,
+  DataTransferItem,
+  DataTransferItemList,
+  installClipboard,
+} from "#web/clipboard";
 import {
   deserialize,
   markPlatform,
@@ -41,6 +55,7 @@ import {
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
+  SnapEvent,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -56,11 +71,12 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
-import { elementInterface, installCustomElements } from "./custom-elements.ts";
+import { stagedHtml } from "./clipboard-html.ts";
+import { installCollections } from "./collections.ts";
+import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
-import { HTMLElement } from "./html-element.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
@@ -95,6 +111,8 @@ function initialURL(): URL {
   return new URL(host?.url ?? host?.baseURL ?? "about:blank");
 }
 
+const framed = new WeakSet<(callback: FrameRequestCallback) => number>();
+
 function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
 }
@@ -104,16 +122,13 @@ function fireOnWindow(event: Event): void {
   dispatch(windowTarget, event);
 }
 
-function scrollToFragment(url: URL): void {
+function followFragment(url: URL): void {
   const id = decodeURIComponent(url.hash.slice(1));
-  if (id === "" || id === "top") {
-    html.scrollTo(0, 0);
-    return;
-  }
-  document
-    .querySelectorAll("[id]")
-    .find((element) => element.id === id)
-    ?.scrollIntoView();
+  const target =
+    id === ""
+      ? undefined
+      : document.querySelectorAll("[id]").find((element) => element.id === id);
+  scrollToFragment(target ?? null, id === "" || id === "top");
 }
 
 class History {
@@ -305,7 +320,7 @@ function navigate(href: string, isReplace: boolean): void {
   }
   if (withoutHash(next) === withoutHash(current) && next.hash !== "") {
     history.add(null, next, isReplace);
-    scrollToFragment(next);
+    followFragment(next);
     fireOnWindow(new PopStateEvent("popstate", { state: null }));
     if (next.hash !== current.hash) queueHashChange(current, next);
     return;
@@ -558,197 +573,41 @@ onLayout(() => {
   });
 });
 
+const HIGHLIGHTED = ["color", "background-color"];
+
 export function getComputedStyle(
   element: SNElement,
+  pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
+  const isSelection = pseudo?.toLowerCase() === "::selection";
   return computedStyle((name) => {
     flush();
+    const slot = HIGHLIGHTED.indexOf(name);
+    if (isSelection && slot !== -1) {
+      const result = nativeHost()?.text?.(
+        JSON.stringify({ op: "highlight", node: element.nodeId }),
+      );
+      const colors =
+        result == null ? null : (JSON.parse(result) as Array<string> | null);
+      return colors?.[slot] ?? null;
+    }
     return nativeHost()?.computed?.(element.nodeId, name) ?? null;
   });
 }
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-
-const INTERFACES: Record<string, Array<string>> = {
-  HTMLAnchorElement: ["a"],
-  HTMLAreaElement: ["area"],
-  HTMLAudioElement: ["audio"],
-  HTMLBaseElement: ["base"],
-  HTMLBodyElement: ["body"],
-  HTMLBRElement: ["br"],
-  HTMLButtonElement: ["button"],
-  HTMLCanvasElement: ["canvas"],
-  HTMLDataElement: ["data"],
-  HTMLDataListElement: ["datalist"],
-  HTMLDetailsElement: ["details"],
-  HTMLDialogElement: ["dialog"],
-  HTMLDirectoryElement: ["dir"],
-  HTMLDivElement: ["div"],
-  HTMLDListElement: ["dl"],
-  HTMLFieldSetElement: ["fieldset"],
-  HTMLFontElement: ["font"],
-  HTMLFormElement: ["form"],
-  HTMLFrameSetElement: ["frameset"],
-  HTMLHeadElement: ["head"],
-  HTMLHeadingElement: ["h1", "h2", "h3", "h4", "h5", "h6"],
-  HTMLHRElement: ["hr"],
-  HTMLHtmlElement: ["html"],
-  HTMLIFrameElement: ["iframe"],
-  HTMLImageElement: ["img"],
-  HTMLInputElement: ["input"],
-  HTMLLabelElement: ["label"],
-  HTMLLegendElement: ["legend"],
-  HTMLLIElement: ["li"],
-  HTMLLinkElement: ["link"],
-  HTMLMapElement: ["map"],
-  HTMLMarqueeElement: ["marquee"],
-  HTMLMediaElement: ["audio", "video"],
-  HTMLMenuElement: ["menu"],
-  HTMLMetaElement: ["meta"],
-  HTMLMeterElement: ["meter"],
-  HTMLModElement: ["del", "ins"],
-  HTMLOListElement: ["ol"],
-  HTMLOptGroupElement: ["optgroup"],
-  HTMLOptionElement: ["option"],
-  HTMLOutputElement: ["output"],
-  HTMLParagraphElement: ["p"],
-  HTMLParamElement: ["param"],
-  HTMLPictureElement: ["picture"],
-  HTMLPreElement: ["listing", "pre", "xmp"],
-  HTMLProgressElement: ["progress"],
-  HTMLQuoteElement: ["blockquote", "q"],
-  HTMLScriptElement: ["script"],
-  HTMLSelectedContentElement: ["selectedcontent"],
-  HTMLSelectElement: ["select"],
-  HTMLSlotElement: ["slot"],
-  HTMLSourceElement: ["source"],
-  HTMLSpanElement: ["span"],
-  HTMLStyleElement: ["style"],
-  HTMLTableCaptionElement: ["caption"],
-  HTMLTableCellElement: ["td", "th"],
-  HTMLTableColElement: ["col", "colgroup"],
-  HTMLTableElement: ["table"],
-  HTMLTableRowElement: ["tr"],
-  HTMLTableSectionElement: ["tbody", "tfoot", "thead"],
-  HTMLTemplateElement: ["template"],
-  HTMLTextAreaElement: ["textarea"],
-  HTMLTimeElement: ["time"],
-  HTMLTitleElement: ["title"],
-  HTMLTrackElement: ["track"],
-  HTMLUListElement: ["ul"],
-  HTMLVideoElement: ["video"],
-};
-
-const INTERFACE_OF = new Map<string, string>(
-  Object.entries(INTERFACES).flatMap(([name, tags]) =>
-    name === "HTMLMediaElement" ? [] : tags.map((tag) => [tag, name] as const),
-  ),
-);
-
-const PLAIN_ELEMENTS = new Set([
-  "abbr",
-  "acronym",
-  "address",
-  "article",
-  "aside",
-  "b",
-  "basefont",
-  "bdi",
-  "bdo",
-  "big",
-  "center",
-  "cite",
-  "code",
-  "dd",
-  "dfn",
-  "dt",
-  "em",
-  "figcaption",
-  "figure",
-  "footer",
-  "header",
-  "hgroup",
-  "i",
-  "kbd",
-  "main",
-  "mark",
-  "nav",
-  "nobr",
-  "noembed",
-  "noframes",
-  "noscript",
-  "plaintext",
-  "rb",
-  "rp",
-  "rt",
-  "rtc",
-  "ruby",
-  "s",
-  "samp",
-  "search",
-  "section",
-  "small",
-  "strike",
-  "strong",
-  "sub",
-  "summary",
-  "sup",
-  "tt",
-  "u",
-  "var",
-  "wbr",
-]);
-
-const UNSUPPORTED_ELEMENTS = new Set(["embed", "frame", "object"]);
-
-function interfaceNameOf(element: SNElement): string {
-  if (element.namespaceURI === SVG_NAMESPACE)
-    return element.tag === "svg" ? "SVGSVGElement" : "SVGElement";
-  const found = INTERFACE_OF.get(element.tag);
-  if (found != null) return found;
-  if (UNSUPPORTED_ELEMENTS.has(element.tag)) return "HTMLUnknownElement";
-  return PLAIN_ELEMENTS.has(element.tag) || element.tag.includes("-")
-    ? "HTMLElement"
-    : "HTMLUnknownElement";
-}
-
-function neverInstance(): object {
-  return elementInterface(() => false);
-}
-
-function interfaces(): Record<string, unknown> {
-  const found: Record<string, unknown> = {
+function interfaceGlobals(): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(interfaces.byName),
     Node: SNNode,
-    Element: SNElement,
-    CharacterData: SNText,
+    CharacterData: SNCharacterData,
     Text: SNText,
     Comment: SNComment,
     DocumentFragment: SNFragment,
     Document: SNDocument,
-    HTMLDocument: SNDocument,
-    HTMLElement: elementInterface(
-      (element) => element.namespaceURI !== SVG_NAMESPACE,
-      HTMLElement,
-    ),
-    HTMLUnknownElement: elementInterface(
-      (element) => interfaceNameOf(element) === "HTMLUnknownElement",
-    ),
-    SVGElement: elementInterface(
-      (element) => element.namespaceURI === SVG_NAMESPACE,
-    ),
-    SVGSVGElement: elementInterface((element) => element.tag === "svg"),
-    SVGAElement: neverInstance(),
+    HTMLDocument,
+    SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
-    HTMLObjectElement: neverInstance(),
-    HTMLEmbedElement: neverInstance(),
-    HTMLFrameElement: neverInstance(),
   };
-  for (const [name, tags] of Object.entries(INTERFACES))
-    found[name] = elementInterface(
-      (element) =>
-        element.namespaceURI !== SVG_NAMESPACE && tags.includes(element.tag),
-    );
-  return found;
 }
 
 function scrollPosition(axis: "x" | "y"): number {
@@ -828,29 +687,8 @@ function installStorageManager(): { storage?: StorageManager } {
   return { storage: new StorageManager(store) };
 }
 
-function installInterfaceTags(): void {
-  for (const [type, name] of [
-    [SNText, "Text"],
-    [SNComment, "Comment"],
-    [SNFragment, "DocumentFragment"],
-    [SNShadowRoot, "ShadowRoot"],
-    [SNDocument, "HTMLDocument"],
-  ] as const)
-    Object.defineProperty(type.prototype, Symbol.toStringTag, {
-      configurable: true,
-      value: name,
-    });
-  Object.defineProperty(SNElement.prototype, Symbol.toStringTag, {
-    configurable: true,
-    get(this: SNElement): string {
-      return interfaceNameOf(this);
-    },
-  });
-}
-
 export function installWindow(): void {
   const host = nativeHost();
-  installInterfaceTags();
   history.load(initialURL());
   installFrames();
   installCanvas();
@@ -885,11 +723,19 @@ export function installWindow(): void {
     onLine: true,
     cookieEnabled: true,
     maxTouchPoints: 5,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
     userActivation,
     ...installSharing(host, () => location.href),
+    ...(hasHostChannel() &&
+      installClipboard({
+        platform: host?.platform ?? "",
+        hasFocus: () => document.hasFocus(),
+        baseURL: () => document.baseURI,
+        stage: stagedHtml,
+      })),
     ...installStorageManager(),
   });
   define("screen", {
@@ -920,6 +766,16 @@ export function installWindow(): void {
       clearTimeout(handle);
     });
   }
+  const frame = requestAnimationFrame;
+  if (!framed.has(frame)) {
+    const startingFrame = (callback: FrameRequestCallback): number =>
+      frame((time) => {
+        beginFrame();
+        callback(time);
+      });
+    framed.add(startingFrame);
+    define("requestAnimationFrame", startingFrame);
+  }
   define("matchMedia", matchMedia);
   define("getComputedStyle", getComputedStyle);
   define("getSelection", () => selection);
@@ -933,9 +789,12 @@ export function installWindow(): void {
   define("History", History);
   define("scrollTo", windowScroll);
   define("scroll", windowScroll);
-  define("scrollBy", (x: number, y: number) => {
-    html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
-  });
+  define(
+    "scrollBy",
+    (x: number | { left?: number; top?: number } = {}, y = 0) => {
+      html.scrollBy(x, y);
+    },
+  );
   define("reportError", reportError);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
@@ -966,7 +825,7 @@ export function installWindow(): void {
   );
   define("dispatchEvent", windowTarget.dispatchEvent.bind(windowTarget));
   const globals = {
-    ...interfaces(),
+    ...interfaceGlobals(),
     Event,
     CustomEvent,
     UIEvent,
@@ -978,6 +837,7 @@ export function installWindow(): void {
     KeyboardEvent,
     FocusEvent,
     InputEvent,
+    SnapEvent,
     SubmitEvent,
     FormDataEvent,
     ValidityState,
@@ -989,12 +849,18 @@ export function installWindow(): void {
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    ClipboardEvent,
+    ClipboardItem,
+    DataTransfer,
+    DataTransferItem,
+    DataTransferItemList,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
     ...installTraversal(),
     ...installCustomElements(),
     ...installDialogs(),
+    ...installCollections(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

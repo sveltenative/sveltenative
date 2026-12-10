@@ -71,6 +71,9 @@ internal class WebBridge(
       "store.write" -> writeStore(id, data ?: ByteArray(0))
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
+      "text.selection" -> view.selection.update(json)
+      "clipboard.write" -> Clipboard.write(view.context, Clipboard.decode(detail, data))
+      "clipboard.read" -> readClipboard(id)
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
       "picker.open" -> openPicker(id, detail)
@@ -80,6 +83,7 @@ internal class WebBridge(
         return "true"
       }
       "file.pick" -> pick(id, detail)
+      "download.save" -> save(detail, data ?: ByteArray(0))
       "file.complete" -> return complete(detail, data ?: ByteArray(0)).toString()
       "upload.start" -> startUpload(id.toInt(), detail)
       "upload.chunk" -> uploads[id.toInt()]?.let { upload -> data?.let { bytes -> write(upload, bytes) } }
@@ -123,6 +127,20 @@ internal class WebBridge(
   private fun writeStore(id: Double, ops: ByteArray) {
     val current = generation
     view.data.write(ops) { failure -> main.post { if (current == generation) storeDone(id, failure, null) } }
+  }
+
+  private fun readClipboard(id: Double) {
+    val current = generation
+    val isFocused = view.hasWindowFocus()
+    val context = view.context
+    writer.execute {
+      val entries = if (isFocused) Clipboard.entries(context) ?: emptyList() else null
+      main.post {
+        if (current != generation) return@post
+        if (entries == null) emit("clipboard.read", id, JSONObject().put("denied", true))
+        else Clipboard.encode(entries).let { (detail, bytes) -> emit("clipboard.read", id, detail, bytes) }
+      }
+    }
   }
 
   private fun storeDone(id: Double, failure: DataStore.Failure?, bytes: ByteArray?) {
@@ -255,6 +273,18 @@ internal class WebBridge(
     }
   }
 
+  private fun save(detail: JSONObject, data: ByteArray) {
+    val activity = view.context as? ComponentActivity ?: return
+    val type = detail.optString("type").substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+    var launcher: ActivityResultLauncher<String>? = null
+    launcher =
+      activity.activityResultRegistry.register("sveltenative.download.${pickCount++}", ActivityResultContracts.CreateDocument(type)) { uri ->
+        launcher?.unregister()
+        if (uri != null) writer.execute { runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(data) } } }
+      }
+    launcher.launch(detail.optString("name").ifEmpty { "download" })
+  }
+
   private fun complete(detail: JSONObject, data: ByteArray): Boolean {
     val done = picking ?: return false
     val activity = view.context as? ComponentActivity ?: return false
@@ -330,7 +360,13 @@ internal class WebBridge(
     }
     val pipe = Pipe(PIPE_BYTES)
     uploads[id] = Upload(pipe.sink.buffer())
-    network.start(id, detail.optString("method", "POST"), detail.optString("url"), headers.toTypedArray()) { type ->
+    network.start(
+      id,
+      detail.optString("method", "POST"),
+      detail.optString("url"),
+      headers.toTypedArray(),
+      detail.optBoolean("credentials", true),
+    ) { type ->
       object : RequestBody() {
         override fun contentType(): MediaType? = type
 

@@ -14,6 +14,7 @@ import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
+import { flushTextSelection } from "./dom/text-selection.ts";
 import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
@@ -33,6 +34,7 @@ import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
   activeElement,
+  beginFrame,
   body,
   clear,
   connect,
@@ -40,13 +42,18 @@ import renderer, {
   didPerformAction,
   elementById,
   emulateTyping,
+  endFrame,
   flush,
   hostFailed,
   hostFocused,
+  hostInput,
   hostLoaded,
   hostScrolled,
+  hostScrollEnded,
   html,
+  isTextControl,
   nativeHost,
+  nodesOf,
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
@@ -62,6 +69,43 @@ import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
 export type HeadlessAction = AXAction | "escape";
+
+type TextSelectionState = {
+  pieces: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    background: string | null;
+    color: string;
+    fragment: number;
+    left: number;
+    top: number;
+    baseline: number;
+    text: string;
+  }>;
+  handles: [[number, number, number], [number, number, number]] | null;
+  menu: Array<string> | null;
+  text: string;
+};
+
+type SelectionPaint =
+  | {
+      kind: "background";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      color: string | null;
+    }
+  | {
+      kind: "text";
+      text: string;
+      x: number;
+      baseline: number;
+      clip: [number, number, number, number];
+      color: string;
+    };
 
 export type HeadlessViewport = {
   width: number;
@@ -88,7 +132,7 @@ export type HeadlessOptions = {
 };
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     if (child.shadow != null) yield* elements(child.shadow);
@@ -98,7 +142,7 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }
@@ -187,6 +231,7 @@ class Headless {
       matches: (id, selector) => this.core.matches(id, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
+      text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
       loadFont: (index) => {
         void this.loadFont(index);
@@ -199,7 +244,7 @@ class Headless {
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
       web: (op, id, json, data) => web.call(op, id, json, data),
-      request: (id, method, url, headers, body) => {
+      request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
         void transfer(
@@ -208,7 +253,16 @@ class Headless {
           url,
           { method, headers, body },
           controller.signal,
+          hasCredentials ? web.cookies : null,
         ).finally(() => this.requests.delete(id));
+      },
+      cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      setCookie: (url, line) => {
+        web.cookies.setCookieSync(line, url, {
+          http: false,
+          loose: true,
+          ignoreError: true,
+        });
       },
       cancelRequest: (id) => {
         this.requests.get(id)?.abort();
@@ -218,10 +272,6 @@ class Headless {
         this.internal.shares.push({ id, title, text, url });
       },
       canvas: canvasRun,
-      readClipboard: () => this.internal.clipboard,
-      writeClipboard: (text) => {
-        this.internal.clipboard = text;
-      },
     };
     const workers = new HeadlessWorkers({
       target: () => host,
@@ -231,14 +281,7 @@ class Headless {
         return workerRuntime();
       },
     });
-    this.internal = {
-      core: this.core,
-      natives,
-      web,
-      workers,
-      shares: [],
-      clipboard: "",
-    };
+    this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
     Object.assign(host, workers.host());
     connectMessaging(host);
@@ -333,11 +376,28 @@ class Headless {
     return true;
   }
 
+  private contextMenuOf(element: SNElement): number | null {
+    for (
+      let current: SNElement | null = element;
+      current != null;
+      current = current.parentElement
+    )
+      for (const view of this.internal.natives.views.values())
+        if (
+          view.name === "menu" &&
+          view.props.mode === "context" &&
+          view.props.anchor === current.nodeId
+        )
+          return view.handle;
+    return null;
+  }
+
   get natives(): HeadlessNativeTools {
     return this.internal.natives;
   }
 
   settle(): void {
+    beginFrame();
     let rounds = 0;
     do {
       flushSync();
@@ -347,6 +407,7 @@ class Headless {
       (this.loadImages() || this.tick() || this.internal.natives.step()) &&
       rounds < SETTLE_ROUNDS
     );
+    endFrame();
   }
 
   now(): number {
@@ -473,6 +534,20 @@ class Headless {
     this.settle();
   }
 
+  release(element: Element, x: number, y: number, dx = 0, dy = 0): void {
+    const target = own(element);
+    const id = target === body ? html.nodeId : target.nodeId;
+    this.settle();
+    this.scrollTo(id, x, y);
+    this.settle();
+    const [left = x + dx, top = y + dy] =
+      this.core.snap(id, x, y, dx, dy) ?? [];
+    this.scrollTo(id, left, top);
+    this.settle();
+    hostScrollEnded(id);
+    this.settle();
+  }
+
   surfaces(): Array<HeadlessSurface> {
     this.settle();
     return this.internal.natives.presented();
@@ -510,14 +585,131 @@ class Headless {
       surface == null
         ? this.core.hitTest(x, y)
         : this.core.hitTestSurface(own(surface).nodeId, x, y);
-    for (const element of elements(html)) {
-      if (element.nodeId !== id) continue;
-      for (const type of ["pointerdown", "pointerup", "click"])
-        activate(element, type, { x, y });
+    const element = elementAt(id);
+    if (element == null) return null;
+    const point = { x, y };
+    activate(element, "pointerdown", point);
+    activate(element, "pointerup", point);
+    activate(element, "click", point);
+    this.settle();
+    return dom(element);
+  }
+
+  longPressAt(x: number, y: number): boolean {
+    this.settle();
+    const element = elementAt(this.core.hitTest(x, y));
+    if (element == null) return false;
+    const point = { x, y };
+    activate(element, "pointerdown", point);
+    const menu = this.contextMenuOf(element);
+    if (menu != null) this.internal.natives.open(menu);
+    const result = this.internal.web.emit("text.press", 0, {
+      x,
+      y,
+      claimed: menu != null,
+    });
+    if (menu == null) {
+      activate(element, "pointerup", point);
+      activate(element, "click", point);
+    } else activate(element, "pointercancel", point);
+    this.settle();
+    return (result as { handled?: boolean } | null)?.handled === true;
+  }
+
+  dragHandle(
+    handle: "start" | "end",
+    path: Array<{ x: number; y: number }>,
+  ): void {
+    this.settle();
+    for (const [index, { x, y }] of path.entries()) {
+      const phase =
+        index === 0 ? "begin" : index === path.length - 1 ? "end" : "move";
+      this.internal.web.emit("text.handle", 0, { handle, x, y, phase });
       this.settle();
-      return dom(element);
     }
-    return null;
+  }
+
+  textMenu(action: string): void {
+    this.settle();
+    this.internal.web.emit("text.action", 0, { action });
+    this.settle();
+  }
+
+  textSelection(): TextSelectionState | null {
+    this.settle();
+    flushTextSelection();
+    return this.internal.web.textSelection as TextSelectionState | null;
+  }
+
+  selectionPaint(): Array<SelectionPaint> {
+    const drawn: Array<SelectionPaint> = [];
+    const pieces = this.textSelection()?.pieces ?? [];
+    for (const piece of pieces) {
+      const { x, y, width, height } = piece;
+      drawn.push(
+        { kind: "background", x, y, width, height, color: piece.background },
+        {
+          kind: "text",
+          text: piece.text,
+          x: piece.left,
+          baseline: piece.top + piece.baseline,
+          clip: [x, y, width, height],
+          color: piece.color,
+        },
+      );
+    }
+    return drawn;
+  }
+
+  copied(): { text: string; html: string } | null {
+    const entries = this.internal.web.clipboard;
+    if (entries == null) return null;
+    const read = (type: string): string => {
+      const entry = entries.find((candidate) => candidate.type === type);
+      return entry == null ? "" : new TextDecoder().decode(entry.data);
+    };
+    return { text: read("text/plain"), html: read("text/html") };
+  }
+
+  setClipboard(items: Record<string, string | Uint8Array>): void {
+    this.internal.web.clipboard = Object.entries(items).map(
+      ([type, value]) => ({
+        type,
+        data:
+          typeof value === "string" ? new TextEncoder().encode(value) : value,
+      }),
+    );
+  }
+
+  denyPaste(isDenied: boolean): void {
+    this.internal.web.isPasteDenied = isDenied;
+  }
+
+  paste(element: Element): boolean {
+    const target = own(element);
+    if (document.activeElement !== element) hostFocused(target.nodeId);
+    const entries = this.internal.web.clipboard ?? [];
+    const items = entries.map(({ type, data }) =>
+      type.startsWith("text/")
+        ? { type, text: new TextDecoder().decode(data) }
+        : { type, base64: Buffer.from(data).toString("base64") },
+    );
+    const isDefault = didPerformAction(
+      target.nodeId,
+      "paste",
+      JSON.stringify(items),
+    );
+    this.settle();
+    const text = items.find((item) => item.type === "text/plain")?.text;
+    if (isDefault && text != null && isTextControl(target)) {
+      const { selectionStart, selectionEnd, value } =
+        element as HTMLInputElement;
+      const start = selectionStart ?? value.length;
+      const end = selectionEnd ?? value.length;
+      hostInput(target.nodeId, value.slice(0, start) + text + value.slice(end));
+      this.settle();
+    }
+    return isDefault;
   }
 
   a11y(): AXNode {
@@ -583,6 +775,12 @@ class Headless {
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
   }
+}
+
+function elementAt(id: number | null): SNElement | null {
+  for (const element of elements(html))
+    if (element.nodeId === id) return element;
+  return null;
 }
 
 export function render(

@@ -199,6 +199,7 @@ struct Decoration {
   var inset: Array<Shadow> = []
   var tableEdges: Array<TableEdge> = []
   var holes: Array<CGRect> = []
+  var clips: Array<CGRect> = []
 }
 
 final class Scroller: UIScrollView {
@@ -317,8 +318,6 @@ final class NodeView: UIView {
     "linearDodgeBlendMode", "linearBurnBlendMode",
   ]
   private(set) static var filtered = 0
-  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
-  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
   static let backdrops = NSHashTable<NodeView>.weakObjects()
@@ -496,6 +495,7 @@ final class NodeView: UIView {
       Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
       && backgrounds.isEmpty && insetShadows.isEmpty && effects.area == nil && tableEdges.isEmpty
+      && effects.clips.isEmpty
     let target = face ?? (layer as! NodeLayer)
     if let face {
       (layer as! NodeLayer).decoration = nil
@@ -518,7 +518,7 @@ final class NodeView: UIView {
       target.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
         radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
-        tableEdges: tableEdges, holes: effects.holes)
+        tableEdges: tableEdges, holes: effects.holes, clips: effects.clips)
     }
     target.cornerCurve = .circular
     clipsToBounds = false
@@ -643,13 +643,7 @@ final class NodeView: UIView {
         decoration: node.decoration, baseline: node.baseline, size: size, scale: scale, fonts: engine.generation)
       if text.key != key {
         text.key = key
-        text.show(
-          engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
-          font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
-          baseline: node.baseline, in: CGRect(origin: .zero, size: size),
-          overhang: (node.textStyle.size / 2).rounded(.up),
-          rtl: node.rtl,
-          space: node.color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+        text.show(node, engine: engine, color: node.color, in: CGRect(origin: .zero, size: size))
       }
     }
 
@@ -1035,6 +1029,10 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     let (frame, radii) = boxes[kind >= 3 ? 0 : Int(kind)]
     return (frame, roundedPath(frame, radii: radii))
   }
+  context.saveGState()
+  if !decoration.clips.isEmpty {
+    context.clip(to: decoration.clips)
+  }
   if let background = decoration.background {
     context.addPath(clip(decoration.backgrounds.last?.clip ?? 0).1)
     context.setFillColor(background)
@@ -1045,7 +1043,17 @@ private func drawBox(_ context: CGContext, _ decoration: Decoration) {
     drawBackground(context, layer, clip: path, area: area)
   }
   drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
+  context.restoreGState()
+  context.saveGState()
+  if !decoration.holes.isEmpty {
+    context.addRect(rect.insetBy(dx: -100, dy: -100))
+    for hole in decoration.holes {
+      context.addRect(hole.offsetBy(dx: -decoration.origin.x, dy: -decoration.origin.y))
+    }
+    context.clip(using: .evenOdd)
+  }
   drawBorders(context, rect, radii: decoration.radii, decoration.edges)
+  context.restoreGState()
 }
 
 final class ClipTextLayer: CALayer {
@@ -1133,6 +1141,8 @@ struct TextKey: Equatable {
 }
 
 final class TextLayer: CALayer {
+  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
+  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   var key: TextKey?
   private var line: CTLine?
   private var font: CTFont?
@@ -1143,7 +1153,15 @@ final class TextLayer: CALayer {
   private var overhang: CGFloat = 0
   private var rtl = false
 
-  func show(
+  func show(_ node: Node, engine: TextEngine, color: SnColor, in content: CGRect) {
+    show(
+      engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
+      font: engine.font(for: node.textStyle), color: color.cgColor, decoration: node.decoration,
+      baseline: node.baseline, in: content, overhang: (node.textStyle.size / 2).rounded(.up), rtl: node.rtl,
+      space: color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+  }
+
+  private func show(
     _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
     overhang: CGFloat, rtl: Bool, space: CGColorSpace?
   ) {

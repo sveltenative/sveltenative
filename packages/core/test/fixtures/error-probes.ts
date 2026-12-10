@@ -395,6 +395,30 @@ export const errorProbes: Record<
       ),
     ];
   },
+  async workerOriginErrors({ Worker }: typeof globalThis) {
+    const out: Array<string> = [];
+    for (const url of [
+      "https://other.example/w.js",
+      "http://app.test:81/w.js",
+      "//other.example/w.js",
+      "blob:https://other.example/1234",
+      "javascript:1",
+      "about:blank",
+      "ftp://app.test/w.js",
+      "file:///w.js",
+    ])
+      try {
+        out.push(String(new Worker(url, { type: "module" })));
+      } catch (error) {
+        const { name, message } = error as DOMException;
+        out.push(`${name}: ${message}`);
+      }
+    out.push(
+      typeof navigator.hardwareConcurrency,
+      String(navigator.hardwareConcurrency > 0),
+    );
+    return out;
+  },
   async networkErrors({ WebSocket, XMLHttpRequest }: typeof globalThis) {
     const caught = async (run: Run): Promise<string> => {
       try {
@@ -862,6 +886,65 @@ export const errorProbes: Record<
     upgraded.close();
     out.push(describe(await settle(indexedDB.open(name, 1))));
     await settle(indexedDB.deleteDatabase(name));
+
+    const engine = "engine-errors-probe";
+    await settle(indexedDB.deleteDatabase(engine));
+    const engineOpening = indexedDB.open(engine, 1);
+    engineOpening.addEventListener("upgradeneeded", () => {
+      const engineDb = engineOpening.result;
+      engineDb
+        .createObjectStore("deep", { keyPath: "a.b" })
+        .createIndex("by_c", "c");
+      engineDb.createObjectStore("pair", { keyPath: ["a", "b"] });
+      engineDb.createObjectStore("generated", {
+        keyPath: "a.b",
+        autoIncrement: true,
+      });
+      engineDb.createObjectStore("length", { keyPath: "length" });
+    });
+    const engineDb = (await settle(engineOpening)) as IDBDatabase;
+    const stores = ["deep", "pair", "generated", "length"];
+    const engineWrite = engineDb.transaction(stores, "readwrite");
+    const deep = engineWrite.objectStore("deep");
+    const pair = engineWrite.objectStore("pair");
+    const generated = engineWrite.objectStore("generated");
+    const cyclic: Array<unknown> = [];
+    cyclic.push(cyclic);
+    attempt(() => deep.put({ a: 1 }));
+    attempt(() => deep.put({ a: { b: new Date(NaN) } }));
+    attempt(() => deep.put({ a: { b: 1 }, f: Math.max }));
+    attempt(() => pair.put({ a: 1, b: {} }));
+    attempt(() => pair.put({ a: 1 }));
+    attempt(() => generated.put({ a: 1 }));
+    attempt(() => generated.put("x"));
+    attempt(() => engineWrite.objectStore("length").put("abc"));
+    attempt(() => deep.get(cyclic as IDBValidKey));
+    attempt(() => deep.getAll(null, 2 ** 32));
+    attempt(() =>
+      engineDb.transaction("deep", "readonly", {
+        durability: "nope" as IDBTransactionDurability,
+      }),
+    );
+    deep.put({ a: { b: 1 }, c: "x" });
+    deep.put({ a: { b: 2 }, c: "x" });
+    deep.put({ a: { b: 3 }, c: "y" });
+    const byC = deep.index("by_c");
+    const nextRequest = byC.openCursor();
+    const next = (await settle(nextRequest)) as IDBCursorWithValue;
+    attempt(() => next.continuePrimaryKey("x", 1));
+    attempt(() => next.continue("x"));
+    attempt(() => next.update({ a: { b: 9 }, c: "x" }));
+    next.continuePrimaryKey("x", 2);
+    const moved = (await settle(nextRequest)) as IDBCursorWithValue;
+    out.push(String(moved.primaryKey));
+    attempt(() => moved.continuePrimaryKey("w", 5));
+    const uniqueCursorRequest = byC.openCursor(null, "prevunique");
+    const previous = (await settle(uniqueCursorRequest)) as IDBCursor;
+    attempt(() => previous.continue("z"));
+    attempt(() => previous.continue("y"));
+    out.push(await ended(engineWrite));
+    engineDb.close();
+    await settle(indexedDB.deleteDatabase(engine));
     return out;
   },
   async rectClones({

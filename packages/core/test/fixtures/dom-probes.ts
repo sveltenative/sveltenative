@@ -1,4 +1,245 @@
 export const probes: Record<string, () => unknown> = {
+  documentAll() {
+    const all: HTMLAllCollection = Reflect.get(document, "all");
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<a id="x" name="n1">a</a><img name="x"><form name="f"></form><span name="s"></span><input id="dup"><b id="dup"></b>';
+    document.body.append(box);
+    const describe = (value: unknown): string => {
+      if (value == null) return String(value);
+      const { length, id, tagName } = value as {
+        length?: number;
+        id?: string;
+        tagName?: string;
+      };
+      const size =
+        length === undefined || value instanceof Element ? "" : `:${length}`;
+      return `${Object.prototype.toString.call(value)}${size}${id == null || id === "" ? "" : `#${id}`}${tagName == null ? "" : ` ${tagName}`}`;
+    };
+    const attempt = (run: () => unknown): string => {
+      try {
+        return describe(run());
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const call = (...args: Array<unknown>): unknown =>
+      Reflect.apply(all as unknown as () => unknown, null, args);
+    const read = (key: string): unknown => Reflect.get(all, key);
+    const assignment = attempt(
+      () =>
+        new (class {
+          constructor() {
+            (all as unknown as Record<number, unknown>)[0] = 1;
+          }
+        })(),
+    );
+    const collection = read("dup");
+    const before = all.length;
+    const extra = document.createElement("i");
+    document.body.append(extra);
+    const grown = all.length - before;
+    extra.remove();
+    const out = {
+      tag: Object.prototype.toString.call(all),
+      same: all === Reflect.get(document, "all"),
+      isInstance: all instanceof HTMLAllCollection,
+      length: all.length === document.querySelectorAll("*").length,
+      first: [0, 1, 2].map((index) => describe(read(String(index)))),
+      items: [0, "0", "x", "dup", "nope", null, undefined].map((key) =>
+        attempt(() => all.item(key as string)),
+      ),
+      noItem: attempt(() =>
+        Reflect.apply(Reflect.get(all, "item") as () => unknown, all, []),
+      ),
+      named: ["x", "dup", "s", "f", "nope"].map((key) =>
+        attempt(() => all.namedItem(key)),
+      ),
+      noName: attempt(() =>
+        Reflect.apply(Reflect.get(all, "namedItem") as () => unknown, all, []),
+      ),
+      calls: [[0], ["x"], ["dup"], [], [null], [undefined], ["x", 0]].map(
+        (args) => attempt(() => call(...args)),
+      ),
+      props: ["x", "dup", "n1", "s", "1", "call", "apply"].map((key) =>
+        describe(read(key)),
+      ),
+      keys: Object.keys(all).slice(0, 3),
+      hasOwnName: Object.getOwnPropertyNames(all).includes("x"),
+      has: ["x", "s", "0", "item"].map((key) => Reflect.has(all, key)),
+      prototype: Object.getOwnPropertyNames(HTMLAllCollection.prototype).sort(),
+      lengths: [all.item.length, all.namedItem.length],
+      name: HTMLAllCollection.name,
+      construct: attempt(() => Reflect.construct(HTMLAllCollection, [])),
+      iterates:
+        [...(all as unknown as Iterable<Element>)].length === all.length,
+      set: assignment,
+      dup: [
+        Object.prototype.toString.call(collection),
+        (collection as HTMLCollection).length,
+        collection === read("dup"),
+      ],
+      grown,
+      proto: Object.getPrototypeOf(all) === HTMLAllCollection.prototype,
+    };
+    box.remove();
+    return out;
+  },
+  foreignNamespaces() {
+    const SVG = "http://www.w3.org/2000/svg";
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<svg viewBox="0 0 10 10"><a href="#x" id="sa" class="k"><title>T</title><text>hi</text></a><style>.c{}</style><script>void 0</script><linearGradient id="lg"></linearGradient><foreignObject><a href="#y" id="ha">h</a><title>ht</title><svg><a id="inner"></a></svg></foreignObject><div id="breakout"></div></svg><a id="after" href="#z"></a>';
+    document.body.append(box);
+    const describe = (element: Element): Array<unknown> => [
+      element.tagName,
+      element.localName,
+      element.namespaceURI,
+      Object.prototype.toString.call(element),
+      element instanceof HTMLElement,
+      element instanceof SVGElement,
+      element instanceof HTMLAnchorElement,
+      element instanceof SVGAElement,
+      element instanceof HTMLTitleElement,
+      element instanceof HTMLStyleElement,
+      element instanceof HTMLScriptElement,
+      typeof Reflect.get(element, "href"),
+      typeof Reflect.get(element, "className"),
+      element.parentElement?.localName,
+    ];
+    const all = [...box.querySelectorAll("*")].map((element) =>
+      describe(element),
+    );
+    const selectors = [
+      "a",
+      "svg a",
+      "svg > a",
+      "foreignObject a",
+      "foreignobject a",
+      "linearGradient",
+      "lineargradient",
+      "title",
+      "[viewBox]",
+      "[viewbox]",
+      "A",
+    ].map((selector) => [selector, box.querySelectorAll(selector).length]);
+    const created = [
+      document.createElementNS(SVG, "a"),
+      document.createElementNS(SVG, "title"),
+      document.createElementNS(SVG, "foreignObject"),
+      document.createElement("path"),
+      document.createElement("svg"),
+      document.createElementNS("http://www.w3.org/1999/xhtml", "a"),
+    ].map((element) => describe(element));
+    const svgAnchor = box.querySelector("#sa");
+    const clone = svgAnchor?.cloneNode(true) as Element;
+    const viewBox = box.querySelector("svg")?.getAttribute("viewBox");
+    const links = [...document.links].map((link) => link.id);
+    const outer = svgAnchor?.outerHTML;
+    box.remove();
+    return {
+      all,
+      selectors,
+      created,
+      clone: describe(clone),
+      cloneChild: clone.firstElementChild?.namespaceURI,
+      viewBox,
+      links,
+      outer,
+    };
+  },
+  documentCollections() {
+    const names = [
+      "images",
+      "forms",
+      "links",
+      "anchors",
+      "scripts",
+      "embeds",
+      "plugins",
+      "applets",
+    ];
+    const read = (name: string): HTMLCollection =>
+      Reflect.get(document, name) as HTMLCollection;
+    const images = document.images;
+    const before = names.map((name) => {
+      const first = read(name);
+      return [
+        Object.prototype.toString.call(first),
+        first === read(name),
+        first instanceof HTMLCollection,
+        first.length,
+      ];
+    });
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<img id="logo" name="mark"><a name="top">t</a><a href="/x" id="item">x</a><map><area href="/y"></map><a>none</a><form id="f1" name="signup"></form><embed id="e1">';
+    document.body.append(box);
+    const image = box.querySelector("img");
+    const errors: Array<unknown> = [];
+    for (const run of [
+      () => new (HTMLCollection as unknown as new () => unknown)(),
+      () =>
+        Reflect.apply(
+          Reflect.get(HTMLCollection.prototype, "item") as () => unknown,
+          images,
+          [],
+        ),
+      () =>
+        Reflect.apply(
+          Reflect.get(HTMLCollection.prototype, "namedItem") as () => unknown,
+          images,
+          [],
+        ),
+      () =>
+        new (class {
+          constructor() {
+            (images as unknown as Record<number, unknown>)[0] = 1;
+          }
+        })(),
+    ]) {
+      try {
+        run();
+        errors.push(null);
+      } catch (error) {
+        errors.push([(error as Error).name, (error as Error).message]);
+      }
+    }
+    const links = document.links;
+    const after = [
+      images.length,
+      images[0] === image,
+      images.item(0) === image,
+      images.item(Number("0")) === image,
+      images.namedItem("logo") === image,
+      images.namedItem("mark") === image,
+      Reflect.get(images, "logo") === image,
+      Reflect.get(images, "mark") === image,
+      images.namedItem("missing"),
+      images.item(7),
+      images[7] === undefined,
+      "0" in images,
+      "logo" in images,
+      "7" in images,
+      Object.keys(images),
+      Object.getOwnPropertyNames(images),
+      [...images].length,
+      read("anchors").length,
+      links.length,
+      [...links].map((link) => link.getAttribute("href")),
+      typeof Reflect.get(links, "item"),
+      document.forms.length,
+      Reflect.get(document.forms, "signup") === box.querySelector("form"),
+      document.embeds.length,
+      document.plugins === document.embeds,
+      read("applets").length,
+      Object.getOwnPropertyNames(HTMLCollection.prototype).toSorted(),
+      errors,
+    ];
+    box.remove();
+    return [before, after, images.length, document.forms.length];
+  },
   styleElements() {
     const target = document.createElement("p");
     target.className = "sheet-probe";
@@ -3295,6 +3536,303 @@ export const probes: Record<string, () => unknown> = {
     form.querySelector<HTMLInputElement>("#innerInput")!.required = true;
     out.push(state(), inner.checkValidity(), form.checkValidity());
     form.remove();
+    return out;
+  },
+  interfaceChains() {
+    const svg = "http://www.w3.org/2000/svg";
+    const nameOf = (value: object): string =>
+      Object.hasOwn(value, "constructor")
+        ? (value as { constructor: { name: string } }).constructor.name
+        : "?";
+    const chain = (value: object): string => {
+      const names: Array<string> = [];
+      for (
+        let current: unknown = Object.getPrototypeOf(value);
+        typeof current === "object" &&
+        current != null &&
+        current !== Object.prototype;
+        current = Object.getPrototypeOf(current)
+      )
+        names.push(nameOf(current));
+      return names.join(" > ");
+    };
+    const nodes: Record<string, Node> = {};
+    for (const tag of "a audio button canvas dialog div embed foo form frame h1 iframe img input label li object option select span td template textarea ul video x-foo".split(
+      " ",
+    ))
+      nodes[tag] = document.createElement(tag);
+    for (const tag of "a circle foreignObject g image linearGradient path rect style svg text tspan unknownThing use".split(
+      " ",
+    ))
+      nodes[`svg:${tag}`] = document.createElementNS(svg, tag);
+    nodes.mi = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    nodes.other = document.createElementNS("urn:x", "x:thing");
+    nodes.text = document.createTextNode("");
+    nodes.comment = document.createComment("");
+    nodes.fragment = document.createDocumentFragment();
+    nodes.document = document;
+    const read = (name: string): unknown => Reflect.get(globalThis, name);
+    const pairs: Array<[string, string]> = [
+      ["div", "HTMLElement"],
+      ["svg:rect", "HTMLElement"],
+      ["svg:rect", "SVGGeometryElement"],
+      ["svg:svg", "SVGGraphicsElement"],
+      ["mi", "SVGElement"],
+      ["mi", "MathMLElement"],
+      ["other", "HTMLElement"],
+      ["other", "Element"],
+      ["comment", "CharacterData"],
+      ["text", "CharacterData"],
+      ["fragment", "Element"],
+      ["audio", "HTMLMediaElement"],
+      ["foo", "HTMLUnknownElement"],
+      ["x-foo", "HTMLUnknownElement"],
+      ["document", "Node"],
+      ["document", "Document"],
+      ["document", "HTMLDocument"],
+    ];
+    const types =
+      "CharacterData Comment DocumentFragment Element HTMLAudioElement HTMLDivElement HTMLElement HTMLMediaElement HTMLUnknownElement MathMLElement Node SVGElement SVGGeometryElement SVGGraphicsElement SVGRectElement SVGTSpanElement Text".split(
+        " ",
+      );
+    const attempt = (run: () => unknown): string => {
+      try {
+        run();
+        return "ok";
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    return {
+      chains: Object.fromEntries(
+        Object.entries(nodes).map(([key, node]) => [key, chain(node)]),
+      ),
+      tags: Object.values(nodes).map((node) =>
+        Object.prototype.toString.call(node),
+      ),
+      types: types.map((name) => {
+        const type = read(name) as { name: string; prototype: object };
+        const descriptor = Object.getOwnPropertyDescriptor(type, "prototype");
+        return [
+          type.name,
+          nameOf(Object.getPrototypeOf(type) as object),
+          Object.prototype.toString.call(type.prototype),
+          descriptor?.writable,
+          (type.prototype as { constructor: unknown }).constructor === type,
+        ].join(" ");
+      }),
+      instances: pairs.map(
+        ([key, name]) => nodes[key] instanceof (read(name) as typeof Node),
+      ),
+      constructed: [
+        () => Reflect.construct(read("HTMLDivElement") as typeof Node, []),
+        () => Reflect.apply(read("HTMLDivElement") as () => unknown, null, []),
+        () => Reflect.construct(read("SVGRectElement") as typeof Node, []),
+        () => Reflect.construct(read("HTMLElement") as typeof Node, []),
+      ].map((run) => attempt(run)),
+      image: [
+        Reflect.get(read("Image") as object, "prototype") ===
+          Reflect.get(read("HTMLImageElement") as object, "prototype"),
+        Reflect.get(read("Audio") as object, "prototype") ===
+          Reflect.get(read("HTMLAudioElement") as object, "prototype"),
+        Reflect.construct(read("Image") as typeof Node, []) instanceof
+          (read("HTMLImageElement") as typeof Node),
+      ],
+      enumerable: [
+        Object.getOwnPropertyDescriptor(HTMLElement.prototype, "click")
+          ?.enumerable,
+        Object.getOwnPropertyDescriptor(Element.prototype, "id")?.enumerable,
+        Object.getOwnPropertyDescriptor(Node.prototype, "firstChild")
+          ?.enumerable,
+      ],
+      document: [
+        document.nodeType,
+        document.nodeName,
+        document.lastChild === document.documentElement,
+        document.firstElementChild === document.documentElement,
+        document.childElementCount,
+        document.hasChildNodes(),
+        document.nextSibling,
+        document.textContent,
+        document.nodeValue,
+        document.onclick,
+        document.onvisibilitychange,
+        document.compareDocumentPosition(document.body),
+        document.compareDocumentPosition(document),
+        Object.hasOwn(document, "nodeType"),
+        Node.ELEMENT_NODE,
+        Node.DOCUMENT_POSITION_CONTAINED_BY,
+        document.body.DOCUMENT_TYPE_NODE,
+        Reflect.get(read("HTMLDocument") as object, "name"),
+        attempt(() =>
+          Reflect.construct(read("HTMLDocument") as typeof Node, []),
+        ),
+      ],
+      media: [
+        Reflect.get(read("HTMLMediaElement") as object, "HAVE_ENOUGH_DATA"),
+        Reflect.get(nodes.video ?? {}, "HAVE_ENOUGH_DATA"),
+      ],
+    };
+  },
+
+  interfaceMembers() {
+    const svg = "http://www.w3.org/2000/svg";
+    const nodes: Record<string, Node> = {};
+    for (const tag of "a canvas div form iframe img input link output select style template textarea video".split(
+      " ",
+    ))
+      nodes[tag] = document.createElement(tag);
+    for (const tag of "a image rect style svg use".split(" "))
+      nodes[`svg:${tag}`] = document.createElementNS(svg, tag);
+    nodes.mi = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    nodes.other = document.createElementNS("urn:x", "x:thing");
+    nodes.text = document.createTextNode("");
+    nodes.comment = document.createComment("");
+    nodes.fragment = document.createDocumentFragment();
+    const names =
+      "after animate append assignedSlot attachInternals autofocus before blur checked children className click complete currentSrc dataset dir disabled firstElementChild focus form getElementById getElementsByTagName hidden href inert innerText labels lang length media name naturalWidth nextElementSibling offsetParent offsetTop onbeforecopy onclick onpointerdown options popover querySelector remove replaceWith requestFullscreen role sheet src style tabIndex title type value".split(
+        " ",
+      );
+    return Object.fromEntries(
+      Object.entries(nodes).map(([key, node]) => [
+        key,
+        names.filter((name) => Reflect.has(node, name)).join(" "),
+      ]),
+    );
+  },
+
+  interfaceValues() {
+    const svg = "http://www.w3.org/2000/svg";
+    const make = (
+      tag: string,
+      attributes: Record<string, string> = {},
+    ): HTMLElement => {
+      const element = document.createElement(tag);
+      for (const [name, value] of Object.entries(attributes))
+        element.setAttribute(name, value);
+      return element;
+    };
+    const typeOf = (element: Element): unknown => Reflect.get(element, "type");
+    const select = make("select") as HTMLSelectElement;
+    select.append(make("option"), make("option"), make("option"));
+    const form = make("form");
+    form.append(make("input"), make("button"), make("p"));
+    const output = make("output") as HTMLOutputElement;
+    output.textContent = "seven";
+    const rect = document.createElementNS(svg, "rect");
+    let calls = 0;
+    const div = make("div");
+    const handler = (): void => {
+      calls++;
+    };
+    const before = [div.onclick, rect.onclick];
+    div.onclick = handler;
+    rect.onclick = handler;
+    div.click();
+    rect.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const handled = [div.onclick === handler, calls];
+    Reflect.set(div, "onclick", "alert(1)");
+    return {
+      types: [
+        make("input"),
+        make("input", { type: "CHECKBOX" }),
+        make("input", { type: "bogus" }),
+        make("button"),
+        make("button", { type: "RESET" }),
+        make("button", { type: "bogus" }),
+        make("select"),
+        make("select", { multiple: "" }),
+        make("textarea"),
+        make("output"),
+        make("fieldset"),
+        make("a", { type: "Text/HTML" }),
+        make("link", { type: "TEXT/css" }),
+        make("ol", { type: "A" }),
+        make("li", { type: "I" }),
+        make("script", { type: "Module" }),
+        make("style", { type: "Text/CSS" }),
+        make("source", { type: "Video/MP4" }),
+      ].map((element) => typeOf(element)),
+      lengths: [select.length, Reflect.get(form, "length")],
+      output: [output.value, output.defaultValue],
+      handlers: [...before, ...handled, div.onclick],
+      own: [
+        Object.hasOwn(make("img"), "naturalWidth"),
+        Object.hasOwn(make("template"), "content"),
+        "content" in make("div"),
+        "naturalWidth" in rect,
+      ],
+    };
+  },
+
+  namespacedRendering() {
+    const svg = "http://www.w3.org/2000/svg";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const stray = document.createElementNS(svg, "rect");
+    stray.setAttribute("width", "30");
+    stray.setAttribute("height", "30");
+    stray.append("stray");
+    host.append(stray);
+    const root = document.createElementNS(svg, "svg");
+    root.setAttribute("width", "100");
+    root.setAttribute("height", "50");
+    host.append(root);
+    const lost = document.createElement("div");
+    lost.style.width = "40px";
+    lost.style.height = "20px";
+    root.append(lost);
+    const object = document.createElementNS(svg, "foreignObject");
+    object.setAttribute("width", "80");
+    object.setAttribute("height", "40");
+    root.append(object);
+    const inner = document.createElement("p");
+    inner.style.margin = "0";
+    inner.style.height = "10px";
+    object.append(inner);
+    const fake = document.createElement("foreignObject");
+    const svgDiv = document.createElementNS(svg, "div");
+    const other = document.createElementNS("urn:x", "Thing");
+    const math = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    host.append(fake, svgDiv, other, math);
+    const size = (element: Element): Array<number> => {
+      const rect = element.getBoundingClientRect();
+      return [rect.width, rect.height];
+    };
+    const out = {
+      sizes: [stray, lost, inner, root].map((element) => size(element)),
+      text: Reflect.get(host, "innerText").includes("stray"),
+      origins: [stray, root, lost].map(
+        (element) => getComputedStyle(element).transformOrigin,
+      ),
+      matches: [
+        object.matches("foreignObject"),
+        object.matches("foreignobject"),
+        fake.matches("foreignObject"),
+        fake.localName,
+        svgDiv.matches("div"),
+        svgDiv.matches("DIV"),
+        stray.matches("svg rect"),
+        inner.matches("foreignObject > p"),
+        host.querySelectorAll("rect").length,
+        other.matches("Thing"),
+        other.matches("thing"),
+        math.matches("mi"),
+        math.matches("MI"),
+        getComputedStyle(other).display,
+      ],
+    };
+    host.remove();
     return out;
   },
 };

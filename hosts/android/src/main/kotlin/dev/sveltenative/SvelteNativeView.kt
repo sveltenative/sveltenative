@@ -62,6 +62,18 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+  internal val selection = TextSelectionOverlay(context, { nodeView(it) }) { op, detail ->
+    host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
+  }
+  private var isHandleDrag = false
+  private var pressX = 0f
+  private var pressY = 0f
+  private val longPress = Runnable {
+    val claimed = overlays.longPressed()
+    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density},\"claimed\":$claimed}")
+    host.sync()
+    if (result.contains("true")) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+  }
 
   init {
     CanvasBridge.typesetter = typesetter
@@ -93,6 +105,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
   private val unordered = LinkedHashSet<NodeGroup>()
   private val pendingScrolls = LinkedHashSet<ScrollBox>()
+  private val userScrolls = LinkedHashSet<ScrollBox>()
   private val viewport = createScroll(0)
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
@@ -171,6 +184,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     isFocusableInTouchMode = true
     defaultFocusHighlightEnabled = false
     addView(viewport)
+    addView(selection)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
       insets
@@ -380,6 +394,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
+  internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
+
   internal fun nodeView(id: Int): NodeView? = views[id]
 
   internal fun embed(id: Int) {
@@ -585,7 +601,25 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean = track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) isHandleDrag = selection.handleAt(event.x, event.y) != null
+    if (isHandleDrag) return selection.onTouchEvent(event)
+    watchLongPress(event)
+    return track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+  }
+
+  private fun watchLongPress(event: MotionEvent) {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        pressX = event.x
+        pressY = event.y
+        postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+      }
+      MotionEvent.ACTION_MOVE ->
+        if (hypot(event.x - pressX, event.y - pressY) > touchSlop) removeCallbacks(longPress)
+      else -> removeCallbacks(longPress)
+    }
+  }
 
   internal fun track(view: ViewGroup, event: MotionEvent, surface: Int, deliver: (MotionEvent) -> Unit): Boolean {
     val x = event.x / density
@@ -747,14 +781,19 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
     val box = box(id) ?: return
-    scripted { box.scrollToOffset((x * density).roundToInt(), (y * density).roundToInt()) }
+    scripted { box.scrollToExact(x, y, density) }
   }
 
   internal fun scrollBy(id: Int, dx: Float, dy: Float) {
     val box = box(id) ?: return
-    scripted { box.scrollByOffset((dx * density).roundToInt(), (dy * density).roundToInt()) }
+    scripted { box.scrollToExact(box.cssX(density) + dx, box.cssY(density) + dy, density) }
     pendingScrolls.remove(box)
     report(box)
+  }
+
+  internal fun snap(box: ScrollBox, dx: Int, dy: Int): IntArray? {
+    val target = host.snap(box.nodeId, box.cssX(density), box.cssY(density), dx / density, dy / density) ?: return null
+    return intArrayOf((target[0] * density).roundToInt(), (target[1] * density).roundToInt())
   }
 
   private fun box(id: Int): ScrollBox? = if (id == 0) viewport else views[id]?.scroll
@@ -784,17 +823,18 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private fun scrolled(box: ScrollBox) {
     for (view in proxied) (view.parent as? View)?.invalidate()
-    host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
+    if (!programmatic) userScrolls.add(box)
     pendingScrolls.add(box)
     postFrame()
   }
 
   private fun report(box: ScrollBox) {
-    val x = box.offsetX / density
-    val y = box.offsetY / density
+    val x = box.cssX(density)
+    val y = box.cssY(density)
     if (x == box.reportedX && y == box.reportedY) return
     box.reportedX = x
     box.reportedY = y
@@ -817,6 +857,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val boxes = pendingScrolls.toList()
     pendingScrolls.clear()
     for (box in boxes) report(box)
+    for (box in userScrolls.toList()) {
+      if (box in boxes || !box.isSettled) continue
+      userScrolls.remove(box)
+      host.scrollEnded(box.nodeId)
+    }
+    if (userScrolls.isNotEmpty()) postFrame()
     if (frameWanted) {
       frameWanted = false
       host.frame(nanos)
@@ -840,7 +886,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private fun revealFocused() {
     val node = (findFocus() as? TextField)?.parent as? NodeView ?: return
-    scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    isRevealing = true
+    try {
+      scripted { node.requestRectangleOnScreen(Rect(0, 0, node.width, node.height), true) }
+    } finally {
+      isRevealing = false
+    }
   }
 
   override fun onAttachedToWindow() {
@@ -915,14 +966,17 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    viewport.measure(
-      MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-    )
+    for (child in listOf(viewport, selection)) {
+      child.measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+      )
+    }
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
+    selection.layout(0, 0, r - l, b - t)
   }
 
   private fun updateEnv(width: Int, height: Int) {

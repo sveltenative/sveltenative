@@ -13,7 +13,7 @@ use selectors::matching::{ElementSelectorFlags, matches_selector_list};
 use selectors::parser::{ParseRelative, SelectorList, SelectorParseErrorKind};
 use selectors::{OpaqueElement, SelectorImpl};
 
-use crate::tree::{Element as Data, HTML, NodeId, State, Tree};
+use crate::tree::{Element as Data, HTML, Namespace, NodeId, State, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Hash, PartialOrd, Ord)]
 pub struct Name(pub String);
@@ -80,6 +80,7 @@ pub enum PseudoClass {
     Modal,
     PopoverOpen,
     Indeterminate,
+    ListBox,
     Dir(bool),
     State(Name),
     HostContext(Box<SelectorList<Impl>>),
@@ -144,7 +145,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "selection",
     "first-line",
     "first-letter",
     "cue",
@@ -186,6 +186,7 @@ impl ToCss for PseudoClass {
             Self::Modal => ":modal",
             Self::PopoverOpen => ":popover-open",
             Self::Indeterminate => ":indeterminate",
+            Self::ListBox => ":-sn-list-box",
             Self::Dir(rtl) => {
                 if *rtl {
                     ":dir(rtl)"
@@ -225,6 +226,7 @@ pub enum PseudoElement {
     Marker,
     FileSelectorButton,
     Backdrop,
+    Selection,
     Unrendered(&'static str),
 }
 
@@ -237,6 +239,7 @@ impl ToCss for PseudoElement {
             Self::Marker => "::marker",
             Self::FileSelectorButton => "::file-selector-button",
             Self::Backdrop => "::backdrop",
+            Self::Selection => "::selection",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
@@ -280,9 +283,6 @@ impl SelectorImpl for Impl {
     type NonTSPseudoClass = PseudoClass;
     type PseudoElement = PseudoElement;
 }
-
-pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
-pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 #[derive(Debug, Clone, Default)]
 pub struct SelectorParser {
@@ -363,6 +363,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "modal" => PseudoClass::Modal,
             "popover-open" => PseudoClass::PopoverOpen,
             "indeterminate" => PseudoClass::Indeterminate,
+            "-sn-list-box" => PseudoClass::ListBox,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -408,6 +409,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "placeholder" => PseudoElement::Placeholder,
             "marker" => PseudoElement::Marker,
             "backdrop" => PseudoElement::Backdrop,
+            "selection" => PseudoElement::Selection,
             "file-selector-button" | "-webkit-file-upload-button" => {
                 PseudoElement::FileSelectorButton
             }
@@ -631,19 +633,17 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
-        !self.data().svg
+        self.data().namespace == Namespace::Html
     }
 
     fn has_local_name(&self, local_name: &str) -> bool {
-        self.data().tag == local_name
+        let tag = &self.data().tag;
+        tag == local_name
+            || self.data().namespace != Namespace::Html && tag.eq_ignore_ascii_case(local_name)
     }
 
     fn has_namespace(&self, ns: &str) -> bool {
-        ns == if self.data().svg {
-            SVG_NAMESPACE
-        } else {
-            HTML_NAMESPACE
-        }
+        ns == self.tree.namespace_uri(self.data().namespace)
     }
 
     fn is_same_type(&self, other: &Self) -> bool {
@@ -656,9 +656,18 @@ impl selectors::Element for El<'_> {
         local_name: &Name,
         operation: &AttrSelectorOperation<&Name>,
     ) -> bool {
-        self.data()
-            .attr(&local_name.0)
-            .is_some_and(|value| operation.eval_str(value))
+        let data = self.data();
+        let value = data.attr(&local_name.0).or_else(|| {
+            data.svg
+                .then(|| {
+                    data.attrs
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case(&local_name.0))
+                })
+                .flatten()
+                .map(|(_, value)| value.as_str())
+        });
+        value.is_some_and(|value| operation.eval_str(value))
     }
 
     fn match_non_ts_pseudo_class(
@@ -680,6 +689,7 @@ impl selectors::Element for El<'_> {
                     "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
                 ) && !self.tree.is_disabled(self.id)
             }
+            PseudoClass::Checked if data.tag == "option" => self.tree.is_selected(self.id),
             PseudoClass::Checked => {
                 data.attr("checked").is_some() && !data.state.has(State::INDETERMINATE)
             }
@@ -717,6 +727,7 @@ impl selectors::Element for El<'_> {
                 data.state.has(State::INDETERMINATE)
                     || data.tag == "progress" && data.attr("value").is_none()
             }
+            PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::State(name) => data.states.contains(&name.0),
             PseudoClass::HostContext(list) => self.in_host_context(list),

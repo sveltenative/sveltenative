@@ -126,8 +126,9 @@ pub struct Element {
     pub style_attr: String,
     pub state: State,
     pub natural: Option<(f32, f32)>,
-    pub label: Option<String>,
+    pub label: Option<Box<str>>,
     pub svg: bool,
+    pub namespace: Namespace,
     pub shadow: Option<NodeId>,
     pub assigned: Vec<NodeId>,
     pub states: Vec<String>,
@@ -149,51 +150,28 @@ pub enum LabeledInput {
 pub const PICKER_SEGMENT: char = '\u{1f}';
 pub const PICKER_FIELD: char = '\u{1e}';
 
-const SVG_MIXED_CASE: [&str; 32] = [
-    "animateMotion",
-    "animateTransform",
-    "clipPath",
-    "feBlend",
-    "feColorMatrix",
-    "feComponentTransfer",
-    "feComposite",
-    "feConvolveMatrix",
-    "feDiffuseLighting",
-    "feDisplacementMap",
-    "feDistantLight",
-    "feDropShadow",
-    "feFlood",
-    "feFuncA",
-    "feFuncB",
-    "feFuncG",
-    "feFuncR",
-    "feGaussianBlur",
-    "feImage",
-    "feMerge",
-    "feMergeNode",
-    "feMorphology",
-    "feOffset",
-    "fePointLight",
-    "feSpecularLighting",
-    "feSpotLight",
-    "feTile",
-    "feTurbulence",
-    "foreignObject",
-    "linearGradient",
-    "radialGradient",
-    "textPath",
-];
+pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
+pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
+pub const MATHML_NAMESPACE: &str = "http://www.w3.org/1998/Math/MathML";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Namespace {
+    Html,
+    Svg,
+    MathMl,
+    Other(u32),
+}
 
 impl Element {
     pub fn new(tag: &str) -> Self {
-        let tag = if SVG_MIXED_CASE.contains(&tag) {
-            tag.to_owned()
-        } else {
-            tag.to_ascii_lowercase()
-        };
+        Self::in_namespace(&tag.to_ascii_lowercase(), Namespace::Html)
+    }
+
+    pub fn in_namespace(tag: &str, namespace: Namespace) -> Self {
         Self {
-            svg: tag == "svg",
-            tag,
+            svg: namespace == Namespace::Svg,
+            namespace,
+            tag: tag.to_owned(),
             id: None,
             classes: Vec::new(),
             attrs: Vec::new(),
@@ -206,6 +184,29 @@ impl Element {
             states: Vec::new(),
             aria_defaults: None,
         }
+    }
+
+    pub fn display_size(&self) -> u32 {
+        let size = self
+            .attr("size")
+            .and_then(|size| {
+                size.trim_matches(|c: char| c.is_ascii_whitespace())
+                    .parse::<u32>()
+                    .ok()
+            })
+            .filter(|&size| size > 0);
+        size.unwrap_or(if self.attr("multiple").is_some() {
+            4
+        } else {
+            1
+        })
+    }
+
+    pub fn is_menu_list(&self) -> bool {
+        self.tag == "select"
+            && !self.svg
+            && self.attr("multiple").is_none()
+            && self.display_size() <= 1
     }
 
     pub fn labeled_input(&self) -> Option<LabeledInput> {
@@ -354,6 +355,7 @@ pub struct Tree {
     retired: Vec<NodeId>,
     reflow: Vec<NodeId>,
     shadows: u32,
+    namespaces: Vec<String>,
 }
 
 impl Default for Tree {
@@ -371,6 +373,7 @@ impl Tree {
             retired: Vec::new(),
             reflow: Vec::new(),
             shadows: 0,
+            namespaces: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -514,6 +517,96 @@ impl Tree {
             }
     }
 
+    pub fn options(&self, select: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for child in self.element_children(select) {
+            match self.element(child).map(|element| element.tag.as_str()) {
+                Some("option") => out.push(child),
+                Some("optgroup") => out.extend(self.element_children(child).filter(|&option| {
+                    self.element(option)
+                        .is_some_and(|element| element.tag == "option")
+                })),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub fn selected_options(&self, select: NodeId) -> Vec<NodeId> {
+        let Some(element) = self.element(select) else {
+            return Vec::new();
+        };
+        let options = self.options(select);
+        let mut selected: Vec<NodeId> = options
+            .iter()
+            .copied()
+            .filter(|&option| {
+                self.element(option)
+                    .is_some_and(|option| option.attr("selected").is_some())
+            })
+            .collect();
+        if element.attr("multiple").is_some() {
+            return selected;
+        }
+        if selected.len() > 1 {
+            selected.drain(..selected.len() - 1);
+        }
+        if selected.is_empty()
+            && element.display_size() == 1
+            && let Some(&first) = options.iter().find(|&&option| !self.is_disabled(option))
+        {
+            selected.push(first);
+        }
+        selected
+    }
+
+    pub fn is_selected(&self, option: NodeId) -> bool {
+        let mut parent = self.node(option).parent;
+        if parent
+            .and_then(|id| self.element(id))
+            .is_some_and(|element| element.tag == "optgroup")
+        {
+            parent = parent.and_then(|id| self.node(id).parent);
+        }
+        match parent.filter(|&id| {
+            self.element(id)
+                .is_some_and(|element| element.tag == "select")
+        }) {
+            Some(select) => self.selected_options(select).contains(&option),
+            None => self
+                .element(option)
+                .is_some_and(|element| element.attr("selected").is_some()),
+        }
+    }
+
+    pub fn option_label(&self, option: NodeId) -> String {
+        if let Some(label) = self
+            .element(option)
+            .and_then(|element| element.attr("label"))
+            .filter(|label| !label.is_empty())
+        {
+            return label.to_owned();
+        }
+        let mut text = String::new();
+        let mut stack: Vec<NodeId> = self.children(option).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            match &self.node(id).kind {
+                Kind::Text(value) => text.push_str(value),
+                Kind::Element(element) if element.tag != "script" && !element.svg => {
+                    let start = stack.len();
+                    stack.extend(self.children(id).filter(|&child| !is_pseudo(child)));
+                    stack[start..].reverse();
+                }
+                _ => {}
+            }
+        }
+        text.split(|c: char| c.is_ascii_whitespace())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     fn in_disabled_fieldset(&self, id: NodeId) -> bool {
         let mut child = id;
         while let Some(parent) = self.node(child).parent {
@@ -624,10 +717,6 @@ impl Tree {
             let anchor = anchor.or_else(|| self.pseudo(target, Pseudo::After));
             self.link_flat(target, child, anchor);
         }
-        let inside = self
-            .element(parent)
-            .is_some_and(|element| element.svg && element.tag != "foreignObject");
-        self.adopt(child, inside);
     }
 
     pub fn insert_flat(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
@@ -636,10 +725,6 @@ impl Tree {
             anchor => anchor,
         };
         self.link_flat(parent, child, anchor);
-        let inside = self
-            .element(parent)
-            .is_some_and(|element| element.svg && element.tag != "foreignObject");
-        self.adopt(child, inside);
     }
 
     fn link_flat(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
@@ -816,19 +901,46 @@ impl Tree {
         node.dom.parent.or(node.host)
     }
 
-    fn adopt(&mut self, id: NodeId, inside: bool) {
-        let Some(element) = self.element_mut(id) else {
-            return;
-        };
-        let svg = inside || element.tag == "svg";
-        if element.svg == svg {
-            return;
+    pub fn namespace(&mut self, uri: &str) -> Namespace {
+        match uri {
+            HTML_NAMESPACE => Namespace::Html,
+            SVG_NAMESPACE => Namespace::Svg,
+            MATHML_NAMESPACE => Namespace::MathMl,
+            other => {
+                let index = match self.namespaces.iter().position(|known| known == other) {
+                    Some(index) => index,
+                    None => {
+                        self.namespaces.push(other.to_owned());
+                        self.namespaces.len() - 1
+                    }
+                };
+                Namespace::Other(index as u32)
+            }
         }
-        element.svg = svg;
-        let inner = svg && element.tag != "foreignObject";
-        let children: Vec<NodeId> = self.children(id).collect();
-        for child in children {
-            self.adopt(child, inner);
+    }
+
+    pub fn namespace_uri(&self, namespace: Namespace) -> &str {
+        match namespace {
+            Namespace::Html => HTML_NAMESPACE,
+            Namespace::Svg => SVG_NAMESPACE,
+            Namespace::MathMl => MATHML_NAMESPACE,
+            Namespace::Other(index) => &self.namespaces[index as usize],
+        }
+    }
+
+    pub fn is_out_of_context(&self, id: NodeId) -> bool {
+        let Some(element) = self.element(id) else {
+            return false;
+        };
+        let svg_parent = self
+            .node(id)
+            .parent
+            .and_then(|parent| self.element(parent))
+            .is_some_and(|parent| parent.svg && parent.tag != "foreignObject");
+        if element.svg {
+            element.tag != "svg" && !svg_parent
+        } else {
+            svg_parent
         }
     }
 

@@ -89,6 +89,8 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             TextAlign::Right => "right",
             TextAlign::Center => "center",
             TextAlign::WebkitCenter => "-webkit-center",
+            TextAlign::WebkitLeft => "-webkit-left",
+            TextAlign::WebkitRight => "-webkit-right",
             TextAlign::Justify => "justify",
         }),
         "white-space" => keyword(match style.white_space {
@@ -396,6 +398,8 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
     Some(match name {
         "margin" => (Shape::Sides, sides("margin-", "")),
         "padding" => (Shape::Sides, sides("padding-", "")),
+        "scroll-margin" => (Shape::Sides, sides("scroll-margin-", "")),
+        "scroll-padding" => (Shape::Sides, sides("scroll-padding-", "")),
         "inset" => (Shape::Sides, sides("", "")),
         "border-width" => (Shape::Sides, sides("border-", "-width")),
         "border-style" => (Shape::Sides, sides("border-", "-style")),
@@ -443,7 +447,10 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
         "border-inline" => (Shape::Same, list(&["border-left", "border-right"])),
         _ => {
             let (prefix, suffix) = name.split_once("-block").or(name.split_once("-inline"))?;
-            if !matches!(prefix, "margin" | "padding" | "inset" | "border") {
+            if !matches!(
+                prefix,
+                "margin" | "padding" | "inset" | "border" | "scroll-margin" | "scroll-padding"
+            ) {
                 return None;
             }
             let axis = if name.contains("-block") {
@@ -489,6 +496,7 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "list-style"
                 | "word-wrap"
                 | "-webkit-appearance"
+                | "-webkit-user-select"
         )
 }
 
@@ -637,6 +645,7 @@ pub fn shorthand(
     match name {
         "word-wrap" => get("overflow-wrap"),
         "-webkit-appearance" => get("appearance"),
+        "-webkit-user-select" => get("user-select"),
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))

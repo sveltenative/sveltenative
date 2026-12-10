@@ -17,8 +17,25 @@ private let reasons: Dictionary<Int, String> = [
   505: "HTTP Version Not Supported",
 ]
 
+private final class SyncResult: @unchecked Sendable {
+  var data: Data?
+  var response: URLResponse?
+  var error: (any Error)?
+}
+
+private final class ManualRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}
+
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
+  private nonisolated static let syncSession = URLSession(
+    configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
   weak var engine: SNEngine?
   var local: (URL) -> URL? = { _ in nil }
   private var session: URLSession?
@@ -27,7 +44,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
 
   func start(
-    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
   ) {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
@@ -38,12 +55,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
       DispatchQueue.main.async { [weak self] in self?.serve(id, file: file, url: url, method: method) }
       return
     }
-    var request = URLRequest(url: target)
-    request.httpMethod = method
+    var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
-    for pair in headers where pair.count == 2 {
-      request.addValue(pair[1], forHTTPHeaderField: pair[0])
-    }
     let session =
       self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
     self.session = session
@@ -53,7 +66,9 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.resume()
   }
 
-  func startStream(_ id: UInt32, method: String, url: String, headers: Array<Array<String>>) -> OutputStream? {
+  func startStream(
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, credentials: Bool
+  ) -> OutputStream? {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return nil
@@ -62,12 +77,8 @@ final class Transport: NSObject, URLSessionDataDelegate {
     var output: OutputStream?
     Stream.getBoundStreams(withBufferSize: 65536, inputStream: &input, outputStream: &output)
     guard let input, let output else { return nil }
-    var request = URLRequest(url: target)
-    request.httpMethod = method
+    var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBodyStream = input
-    for pair in headers where pair.count == 2 {
-      request.addValue(pair[1], forHTTPHeaderField: pair[0])
-    }
     let session =
       self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
     self.session = session
@@ -76,6 +87,18 @@ final class Transport: NSObject, URLSessionDataDelegate {
     tasks[id] = task
     task.resume()
     return output
+  }
+
+  private nonisolated static func request(
+    _ target: URL, method: String, headers: Array<Array<String>>, credentials: Bool
+  ) -> URLRequest {
+    var request = URLRequest(url: target)
+    request.httpMethod = method
+    request.httpShouldHandleCookies = credentials
+    for pair in headers where pair.count == 2 {
+      request.addValue(pair[1], forHTTPHeaderField: pair[0])
+    }
+    return request
   }
 
   static func cookie(for url: String) -> String {
@@ -100,16 +123,76 @@ final class Transport: NSObject, URLSessionDataDelegate {
     }
   }
 
+  nonisolated static func requestSync(
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool,
+    file: URL?
+  ) -> Array<Any> {
+    func reply(_ fields: Dictionary<String, Any>, _ data: Data = Data()) -> Array<Any> {
+      let json = (try? JSONSerialization.data(withJSONObject: fields)).flatMap { String(data: $0, encoding: .utf8) }
+      return [json ?? "{\"error\":\"unreadable reply\"}", data]
+    }
+    if let file, method == "GET" || method == "HEAD" {
+      guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
+        return reply(["error": "\(url) could not be read"])
+      }
+      return reply(
+        ["status": 200, "statusText": "OK", "url": url, "headers": fileHeaders(file, size: data.count)],
+        method == "GET" ? data : Data())
+    }
+    guard let target = URL(string: url) else { return reply(["error": "\(url) is not a valid URL"]) }
+    var request = request(target, method: method, headers: headers, credentials: credentials)
+    request.httpBody = body
+    let result = SyncResult()
+    let done = DispatchSemaphore(value: 0)
+    let task = syncSession.dataTask(with: request) { data, response, error in
+      result.data = data
+      result.response = response
+      result.error = error
+      done.signal()
+    }
+    task.resume()
+    if timeout > 0 {
+      if done.wait(timeout: .now() + .milliseconds(Int(timeout))) == .timedOut {
+        task.cancel()
+        return reply(["error": "timed out", "isTimeout": true])
+      }
+    } else {
+      done.wait()
+    }
+    guard let response = result.response, result.error == nil else {
+      return reply(["error": result.error?.localizedDescription ?? "no response"])
+    }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+    return reply(
+      [
+        "status": status, "statusText": reasons[status] ?? "", "url": response.url?.absoluteString ?? url,
+        "headers": headerList(response),
+      ], result.data ?? Data())
+  }
+
+  private nonisolated static func fileHeaders(_ file: URL, size: Int) -> Array<Array<String>> {
+    let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    return [["content-length", String(size)], ["content-type", type]]
+  }
+
+  private nonisolated static func headerList(_ response: URLResponse) -> Array<Array<String>> {
+    let http = response as? HTTPURLResponse
+    var headers: Array<Array<String>> = []
+    for (name, value) in http?.allHeaderFields ?? [:] {
+      headers.append(["\(name)".lowercased(), "\(value)"])
+    }
+    if http == nil, let type = response.mimeType { headers.append(["content-type", type]) }
+    headers.sort { $0[0] < $1[0] }
+    return headers
+  }
+
   private func serve(_ id: UInt32, file: URL, url: String, method: String) {
     guard files.remove(id) != nil, let engine else { return }
     guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
       engine.completed(id, error: "Failed to fetch: \(url) could not be read")
       return
     }
-    let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-    engine.responded(
-      id, status: 200, statusText: "OK", url: url,
-      headers: [["content-length", String(data.count)], ["content-type", type]])
+    engine.responded(id, status: 200, statusText: "OK", url: url, headers: Self.fileHeaders(file, size: data.count))
     if method == "GET", !data.isEmpty { engine.received(id, data: data) }
     engine.completed(id, error: nil)
   }
@@ -134,17 +217,10 @@ final class Transport: NSObject, URLSessionDataDelegate {
 
   private func responded(_ task: URLSessionDataTask, _ response: URLResponse) {
     guard let id = requests[task.taskIdentifier] else { return }
-    let http = response as? HTTPURLResponse
-    let status = http?.statusCode ?? 200
-    var headers: Array<Array<String>> = []
-    for (name, value) in http?.allHeaderFields ?? [:] {
-      headers.append(["\(name)".lowercased(), "\(value)"])
-    }
-    if http == nil, let type = response.mimeType { headers.append(["content-type", type]) }
-    headers.sort { $0[0] < $1[0] }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 200
     engine?.responded(
       id, status: status, statusText: reasons[status] ?? "", url: response.url?.absoluteString ?? "",
-      headers: headers)
+      headers: Self.headerList(response))
   }
 
   private func received(_ task: URLSessionDataTask, _ data: Data) {
@@ -164,6 +240,13 @@ final class Transport: NSObject, URLSessionDataDelegate {
   ) {
     MainActor.assumeIsolated { responded(dataTask, response) }
     completionHandler(.allow)
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
   }
 
   nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

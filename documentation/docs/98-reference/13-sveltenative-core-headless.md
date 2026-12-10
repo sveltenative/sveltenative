@@ -95,11 +95,64 @@ export interface Headless {
   keyboard(inset: number): void;
   blur(): void;
   scroll(element: Element, x: number, y: number): void;
+  release(
+    element: Element,
+    x: number,
+    y: number,
+    dx?: number,
+    dy?: number,
+  ): void;
   surfaces(): Array<HeadlessSurface>;
   dismiss(reason?: "outside" | "escape"): boolean;
   select(title: string): void;
   longPress(element: Element): void;
   tapAt(x: number, y: number, surface?: Element): HTMLElement | null;
+  longPressAt(x: number, y: number): boolean;
+  dragHandle(
+    handle: "start" | "end",
+    path: Array<{ x: number; y: number }>,
+  ): void;
+  textMenu(action: string): void;
+  textSelection(): {
+    pieces: Array<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      background: string | null;
+      color: string;
+      fragment: number;
+      left: number;
+      top: number;
+      baseline: number;
+      text: string;
+    }>;
+    handles: [[number, number, number], [number, number, number]] | null;
+    menu: Array<string> | null;
+    text: string;
+  } | null;
+  selectionPaint(): Array<
+    | {
+        kind: "background";
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        color: string | null;
+      }
+    | {
+        kind: "text";
+        text: string;
+        x: number;
+        baseline: number;
+        clip: [number, number, number, number];
+        color: string;
+      }
+  >;
+  copied(): { text: string; html: string } | null;
+  setClipboard(items: Record<string, string | Uint8Array>): void;
+  denyPaste(isDenied: boolean): void;
+  paste(element: Element): boolean;
   a11y(): HeadlessAXNode;
   focusOrder(): Array<HTMLElement>;
   act(

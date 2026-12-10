@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <vector>
 
 using namespace facebook;
 
@@ -73,6 +74,28 @@ jsi::Array pairs(jsi::Runtime &rt, NSArray<NSArray<NSString *> *> *items) {
     pair.setValueAtIndex(rt, 1, jsString(rt, items[i][1]));
     out.setValueAtIndex(rt, i, pair);
   }
+  return out;
+}
+
+jsi::Array wordBreaks(jsi::Runtime &rt, NSString *text) {
+  if (text.length == 0) return jsi::Array(rt, 0);
+  CFStringRef source = (__bridge CFStringRef)text;
+  CFRange whole = CFRangeMake(0, static_cast<CFIndex>(text.length));
+  NSString *language = (__bridge_transfer NSString *)CFStringTokenizerCopyBestStringLanguage(source, whole);
+  CFLocaleRef locale = CFLocaleCreate(kCFAllocatorDefault, (__bridge CFStringRef)(language ?: @""));
+  CFStringTokenizerRef tokenizer =
+      CFStringTokenizerCreate(kCFAllocatorDefault, source, whole, kCFStringTokenizerUnitWordBoundary, locale);
+  std::vector<CFIndex> breaks{0};
+  while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+    CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+    if (token.location > breaks.back()) breaks.push_back(token.location);
+    if (token.location + token.length > breaks.back()) breaks.push_back(token.location + token.length);
+  }
+  if (breaks.back() < whole.length) breaks.push_back(whole.length);
+  CFRelease(tokenizer);
+  if (locale != nullptr) CFRelease(locale);
+  jsi::Array out(rt, breaks.size());
+  for (size_t i = 0; i < breaks.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(breaks[i]));
   return out;
 }
 
@@ -136,12 +159,33 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
   }
 }
 
-std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files) {
+sveltenative::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, const sveltenative::SyncRequest &request) {
+  @autoreleasepool {
+    if (delegate == nil) return {"{\"error\":\"The app is gone.\"}", {}};
+    NSMutableArray<NSArray<NSString *> *> *headers = [NSMutableArray array];
+    for (const auto &[name, value] : request.headers)
+      [headers addObject:@[ [NSString stringWithUTF8String:name.c_str()] ?: @"", [NSString stringWithUTF8String:value.c_str()] ?: @"" ]];
+    NSData *body = request.body ? [NSData dataWithBytes:request.body->data() length:request.body->size()] : nil;
+    NSArray *reply = [delegate engineRequestSync:[NSString stringWithUTF8String:request.method.c_str()] ?: @"GET"
+                                             url:[NSString stringWithUTF8String:request.url.c_str()] ?: @""
+                                         headers:headers
+                                            body:body
+                                         timeout:request.timeout
+                                     credentials:request.credentials];
+    NSString *json = [reply.firstObject isKindOfClass:NSString.class] ? reply.firstObject : @"{\"error\":\"No reply\"}";
+    NSData *data = reply.count > 1 && [reply[1] isKindOfClass:NSData.class] ? reply[1] : nil;
+    return {json.UTF8String, bytesOf(data).value_or(std::vector<uint8_t>{})};
+  }
+}
+
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "ios";
   NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
   NSString *root = [files copy];
   platform->fetch = [base, root](const std::string &url) { return fetchScript(url, base, root); };
+  __weak id<SNEngineDelegate> owner = delegate;
+  platform->request = [owner](const sveltenative::SyncRequest &request) { return requestThrough(owner, request); };
   platform->log = [](sveltenative::LogLevel level, const std::string &message) {
     static const os_log_type_t types[] = {OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_ERROR,
                                           OS_LOG_TYPE_FAULT};
@@ -198,6 +242,7 @@ static void wakePorts(void *context) {
   std::unordered_set<uint32_t> _cancelledFrames;
   uint32_t _nextFrame;
   std::map<uint32_t, std::pair<double, double>> _pendingScroll;
+  std::vector<uint32_t> _pendingScrollEnd;
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
   double _frameLag;
@@ -389,7 +434,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _delegate = delegate;
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
-    _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files), _ports);
+    _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files, delegate), _ports);
     _runtime = sveltenative::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -468,14 +513,19 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     out.setValueAtIndex(rt, 1, engine->_viewport[1]);
     return out;
   });
-  method(host, "request", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  method(host, "request", 6, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     [engine->_delegate engineRequest:target(rt, args[0])
                               method:string(rt, args[1])
                                  url:string(rt, args[2])
                              headers:headerList(rt, args[3])
-                                body:count >= 5 ? bodyData(rt, args[4]) : nil];
+                                body:count >= 5 ? bodyData(rt, args[4]) : nil
+                         credentials:count < 6 || !args[5].isBool() || args[5].getBool()];
     return jsi::Value::undefined();
   });
+  __weak id<SNEngineDelegate> delegate = _delegate;
+  host.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [delegate](const sveltenative::SyncRequest &request) {
+    return requestThrough(delegate, request);
+  }));
   method(host, "cancelRequest", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineCancelRequest:target(rt, args[0])];
     return jsi::Value::undefined();
@@ -512,6 +562,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "animations", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return animations(engine, rt, args[0]);
+  });
+  method(host, "text", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    SnStr value = sn_core_text(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+    return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));
   });
   method(host, "fonts", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     SnStr value = sn_core_fonts(engine->_core);
@@ -621,12 +676,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                url:string(rt, args[3])];
     return jsi::Value::undefined();
   });
-  method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
-    return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));
-  });
-  method(host, "writeClipboard", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineWriteClipboard:string(rt, args[0])];
-    return jsi::Value::undefined();
+  method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return wordBreaks(rt, string(rt, args[0]));
   });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineFocus:target(rt, args[0])];
@@ -770,6 +821,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 - (void)tick:(CADisplayLink *)link {
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
+  auto ends = std::move(_pendingScrollEnd);
+  _pendingScrollEnd.clear();
   auto frames = std::move(_frames);
   _frames.clear();
   _cancelledFrames.clear();
@@ -781,11 +834,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
     });
   }
+  for (uint32_t id : ends) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrollEnded", static_cast<double>(id)); });
+  }
   for (auto &[id, callback] : frames) {
     if (_cancelledFrames.contains(id)) continue;
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
-  if (_frames.empty() && _pendingScroll.empty() && !sn_core_animating(_core)) link.paused = YES;
+  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
+    link.paused = YES;
 }
 
 - (void)advance:(double)now {
@@ -911,6 +968,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
   _pendingScroll[target] = {x, y};
+  [self wake];
+}
+
+- (void)scrollEnded:(uint32_t)target {
+  _pendingScrollEnd.push_back(target);
   [self wake];
 }
 

@@ -21,6 +21,7 @@ use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
+use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -178,6 +179,8 @@ pub enum TextAlign {
     Right,
     Center,
     WebkitCenter,
+    WebkitLeft,
+    WebkitRight,
     Justify,
 }
 
@@ -312,6 +315,7 @@ impl Placeholder {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub placeholder: Option<Rc<Placeholder>>,
+    pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
     pub display: Display,
     pub position: Position,
     pub inset: [Option<Len>; 4],
@@ -410,6 +414,8 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: bool,
     pub touch_action: u8,
+    pub user_select: u8,
+    pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
     pub inert: Rc<Vec<(&'static str, String)>>,
@@ -509,6 +515,7 @@ impl ComputedStyle {
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
             placeholder: None,
+            highlight: None,
             z_index: None,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -570,6 +577,8 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: true,
             touch_action: TOUCH_AUTO,
+            user_select: 0,
+            snap: Rc::new(Snap::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
         }
@@ -599,6 +608,8 @@ impl ComputedStyle {
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
+            user_select: parent.user_select,
+            highlight: parent.highlight.clone(),
             white_space: parent.white_space,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
@@ -717,8 +728,11 @@ fn touch_action_css(action: u8) -> String {
     }
 }
 
+pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+
 const INHERITED: &[&str] = &[
     "color",
+    "user-select",
     "font-size",
     "font-weight",
     "font-style",
@@ -849,7 +863,13 @@ pub(crate) fn logical(name: &str) -> Option<String> {
         "inline-end" => Some("right"),
         _ => None,
     };
-    for prefix in ["margin", "padding", "inset"] {
+    for prefix in [
+        "margin",
+        "padding",
+        "inset",
+        "scroll-margin",
+        "scroll-padding",
+    ] {
         if let Some(rest) = name.strip_prefix(prefix).and_then(|r| r.strip_prefix('-'))
             && let Some(side) = map(rest)
         {
@@ -984,6 +1004,12 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     match name {
         "margin" => sides("margin", ""),
         "padding" => sides("padding", ""),
+        "scroll-margin" => sides("scroll-margin", ""),
+        "scroll-padding" => sides("scroll-padding", ""),
+        "scroll-margin-block" => pair("scroll-margin-top", "scroll-margin-bottom"),
+        "scroll-margin-inline" => pair("scroll-margin-left", "scroll-margin-right"),
+        "scroll-padding-block" => pair("scroll-padding-top", "scroll-padding-bottom"),
+        "scroll-padding-inline" => pair("scroll-padding-left", "scroll-padding-right"),
         "inset" => sides("", ""),
         "border-width" => sides("border", "-width"),
         "border-style" => sides("border", "-style"),
@@ -1007,6 +1033,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
         "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
+        "-webkit-user-select" => vec![("user-select".to_owned(), value.to_owned())],
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -1617,6 +1644,7 @@ impl ComputedStyle {
             }
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
+            "user-select" => self.user_select = from.user_select,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
             "opacity" => self.opacity = from.opacity,
@@ -1690,6 +1718,9 @@ impl ComputedStyle {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
             }
+            _ if snap::is_longhand(name) => {
+                snap::copy(Rc::make_mut(&mut self.snap), name, &from.snap)
+            }
             _ if motion::index(name).is_some() => {
                 motion::copy(Rc::make_mut(&mut self.motion), name, &from.motion);
             }
@@ -1718,6 +1749,9 @@ impl ComputedStyle {
         }
         if NO_EFFECT.contains(&name) {
             return self.set_inert(name, value);
+        }
+        if snap::is_longhand(name) {
+            return snap::set(Rc::make_mut(&mut self.snap), name, value, units);
         }
         if motion::index(name).is_some() {
             return motion::set(Rc::make_mut(&mut self.motion), name, value);
@@ -2190,6 +2224,8 @@ impl ComputedStyle {
                     "right" => TextAlign::Right,
                     "center" | "-internal-center" => TextAlign::Center,
                     "-webkit-center" => TextAlign::WebkitCenter,
+                    "-webkit-left" => TextAlign::WebkitLeft,
+                    "-webkit-right" => TextAlign::WebkitRight,
                     "justify" => TextAlign::Justify,
                     _ => return false,
                 };
@@ -2210,6 +2246,16 @@ impl ComputedStyle {
                     "none" => false,
                     _ => return false,
                 };
+                true
+            }
+            "user-select" => {
+                let Some(index) = USER_SELECT
+                    .iter()
+                    .position(|known| known.eq_ignore_ascii_case(value))
+                else {
+                    return false;
+                };
+                self.user_select = index as u8;
                 true
             }
             "touch-action" => {
@@ -2617,6 +2663,7 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => if self.pointer_events { "auto" } else { "none" }.to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()
                 .find(|(_, fit)| *fit == self.object_fit)
@@ -2699,6 +2746,7 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
+            _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {
@@ -3331,6 +3379,7 @@ pub struct Styler {
     scoped: HashMap<NodeId, Vec<(usize, u8)>>,
     parts: Vec<usize>,
     starting: bool,
+    highlights: bool,
     font_generation: u32,
 }
 
@@ -3547,7 +3596,12 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         table_hints(tree, id, element, &mut css);
         return css::parse_style_attribute(&css);
     }
-    if nested {
+    let in_foreign_object = tree
+        .node(id)
+        .parent
+        .and_then(|parent| tree.element(parent))
+        .is_some_and(|parent| parent.tag == "foreignObject");
+    if element.tag != "svg" || nested && !in_foreign_object {
         css.push_str("transform-origin: 0 0;");
     }
     let mut hints = css::parse_style_attribute(&css);
@@ -3623,6 +3677,7 @@ impl Styler {
             scoped: HashMap::default(),
             parts: Vec::new(),
             starting: false,
+            highlights: false,
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
@@ -3852,12 +3907,16 @@ impl Styler {
         self.scoped.clear();
         self.parts.clear();
         self.starting = false;
+        self.highlights = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if !rule.media.iter().all(|query| media_matches(query, env)) {
                     continue;
                 }
                 self.starting |= rule.starting;
+                self.highlights |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::Selection)
+                });
                 let index = self.active.len();
                 self.active.push((e, r));
                 let mut flags = 0;
@@ -4150,6 +4209,64 @@ impl Styler {
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+    }
+
+    pub fn has_highlights(&self) -> bool {
+        self.highlights
+    }
+
+    pub fn highlight(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<[Option<Rgba>; 2]> {
+        let pseudo = PseudoElement::Selection;
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, Some(pseudo), false, &mut matched);
+        if matched.is_empty() {
+            return None;
+        }
+        let declares = |names: &[&str]| {
+            matched
+                .iter()
+                .any(|m| names.contains(&m.declaration.name.as_str()))
+        };
+        let color = declares(&["color"]);
+        let background = declares(&["background-color", "background"]);
+        let (resolved, _) = self.resolve(
+            lookup,
+            id,
+            true,
+            matched,
+            style,
+            initial,
+            env,
+            &HashMap::default(),
+        );
+        Some([
+            color.then_some(resolved.color),
+            background.then(|| resolved.background_color.resolve(resolved.color)),
+        ])
+    }
+
+    pub fn declared(&self, lookup: &Lookup, id: NodeId) -> Vec<(bool, &Declaration)> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, None, false, &mut matched);
+        matched.sort_by(|a, b| {
+            a.origin
+                .cmp(&b.origin)
+                .then_with(|| b.context.cmp(&a.context))
+                .then_with(|| a.rank.cmp(b.rank))
+                .then(a.specificity.cmp(&b.specificity))
+                .then(a.order.cmp(&b.order))
+        });
+        matched
+            .into_iter()
+            .map(|m| (m.origin == Origin::Agent, m.declaration))
+            .collect()
     }
 
     pub fn compute_pseudo(
@@ -4460,12 +4577,19 @@ impl Styler {
         }
         let mut declared: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
+        let mut all: Option<String> = None;
         for m in matched
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
         {
             let value = substitute(&m.declaration.value, &vars, 0)
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
+            if m.declaration.name == "all" {
+                declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                all = Some(value.trim().to_owned());
+                continue;
+            }
             let flips = rtl && is_inline_relative(&m.declaration.name);
             for (longhand, v) in expand(&m.declaration.name, value.trim()) {
                 let longhand = if flips {
@@ -4484,7 +4608,11 @@ impl Styler {
             }
         }
 
-        let mut style = ComputedStyle::inheriting(parent, initial);
+        let mut style = match all.as_deref() {
+            Some("initial") => ComputedStyle::inheriting(initial, initial),
+            Some("inherit") => ComputedStyle::inheriting(parent, parent),
+            _ => ComputedStyle::inheriting(parent, initial),
+        };
         style.vars = vars;
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
@@ -4576,6 +4704,24 @@ impl Styler {
                         Some(value) => vars.insert(name, value),
                         None => vars.remove(&name),
                     };
+                }
+            }
+        }
+        if !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(|element| element.tag == "textarea")
+        {
+            for axis in 0..2 {
+                let overflow = if axis == 0 {
+                    &mut style.overflow_x
+                } else {
+                    &mut style.overflow_y
+                };
+                if *overflow == Overflow::Visible {
+                    *overflow = Overflow::Scroll;
+                    style.overflow_auto[axis] = true;
                 }
             }
         }

@@ -1,4 +1,6 @@
+mod fieldset;
 mod inline;
+mod limits;
 mod table;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -55,10 +57,12 @@ pub enum Paint {
     },
     Text {
         text: Rc<str>,
+        source: Rc<[u32]>,
         baseline: f32,
         rtl: bool,
         word_spacing: f32,
         opacity: f32,
+        line: [f32; 2],
     },
 }
 
@@ -257,6 +261,15 @@ pub(crate) fn calc_handle(len: Len) -> CalcHandle {
     CalcHandle::from_bits(pct | px)
 }
 
+fn union(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
+    Rect {
+        left: a.left.min(b.left),
+        right: a.right.max(b.right),
+        top: a.top.min(b.top),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
 pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
     let bits = handle.to_bits();
     let pct = f32::from_bits((bits >> 32) as u32);
@@ -284,15 +297,6 @@ pub(crate) fn lp(len: Len) -> LengthPercentage {
 }
 
 fn sized(style: &ComputedStyle, name: &str, value: Option<Len>) -> Dimension {
-    let capped = name == "width"
-        && value.is_none()
-        && matches!(
-            style.content_size("max-width"),
-            Some(ContentSize::MaxContent | ContentSize::FitContent)
-        );
-    if capped && style.content_size(name).is_none() {
-        return Dimension::fit_content();
-    }
     match style.content_size(name) {
         Some(ContentSize::MinContent) => Dimension::min_content(),
         Some(ContentSize::MaxContent) => Dimension::max_content(),
@@ -624,6 +628,7 @@ pub struct TablePaint {
     pub area: Option<[f32; 4]>,
     pub edges: Vec<EdgePaint>,
     pub holes: Vec<[f32; 4]>,
+    pub clips: Vec<[f32; 4]>,
 }
 
 #[derive(Default)]
@@ -641,6 +646,7 @@ pub struct LayoutState {
     pass: u32,
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
     tables: HashMap<NodeId, TablePaint>,
+    collapsed: HashSet<NodeId>,
     pub surfaces: HashSet<NodeId>,
     pub top_layer: Vec<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
@@ -763,6 +769,14 @@ impl LayoutState {
             return None;
         }
         self.tables.get(&id)
+    }
+
+    pub fn has_collapsed(&self) -> bool {
+        !self.collapsed.is_empty()
+    }
+
+    pub fn is_collapsed(&self, id: NodeId) -> bool {
+        self.collapsed.contains(&id)
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
@@ -971,6 +985,9 @@ impl<'a> Layout<'a> {
         if !self.state.tables.is_empty() {
             self.state.tables.remove(&id);
         }
+        if !self.state.collapsed.is_empty() {
+            self.state.collapsed.remove(&id);
+        }
     }
 
     fn sizing(&self, id: NodeId) -> Option<Sizing> {
@@ -1028,6 +1045,17 @@ impl<'a> Layout<'a> {
         }
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
             crate::parts::size(widget, style, &mut node_style);
+        }
+        if let Some(element) = element.filter(|element| element.tag == "select" && !element.svg) {
+            self.size_select(id, element.is_menu_list(), style, &mut node_style);
+        } else if is_pseudo(id)
+            && let Some(select) = self.tree.node(id).parent.filter(|&select| {
+                self.tree
+                    .element(select)
+                    .is_some_and(crate::tree::Element::is_menu_list)
+            })
+        {
+            self.size_menu_label(select, style, &mut node_style);
         }
         if id == HTML && node_style.display == TaffyDisplay::Block {
             node_style.display = TaffyDisplay::FlowRoot;
@@ -1394,6 +1422,10 @@ impl<'a> Layout<'a> {
                         .is_some_and(|element| element.tag == "summary")
                 })
             });
+        let menu = self
+            .tree
+            .element(id)
+            .is_some_and(crate::tree::Element::is_menu_list);
         let lifted = if id == HTML {
             self.state
                 .top_layer
@@ -1408,8 +1440,10 @@ impl<'a> Layout<'a> {
             .children(id)
             .filter(move |&child| {
                 Some(child) != outside
+                    && (!menu || is_pseudo(child))
                     && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
                     && !self.state.is_lifted(self.tree, child)
+                    && !self.tree.is_out_of_context(child)
             })
             .chain(lifted)
     }
@@ -1844,6 +1878,105 @@ impl<'a> Layout<'a> {
         output
     }
 
+    fn size_select(
+        &mut self,
+        id: NodeId,
+        menu: bool,
+        style: &ComputedStyle,
+        node: &mut taffy::Style,
+    ) {
+        let edges = |style: &ComputedStyle, a: usize, b: usize| {
+            if style.box_sizing == taffy::BoxSizing::BorderBox {
+                style.padding[a].px + style.padding[b].px + style.border(a) + style.border(b)
+            } else {
+                0.0
+            }
+        };
+        if style.width.is_none() && !style.display.is_inline_level() {
+            node.size.width = Dimension::fit_content();
+        }
+        if menu {
+            node.display = TaffyDisplay::Flex;
+            if style.min_height.is_none() {
+                let font = self.state.fonts.id(style, self.measurer);
+                let line = style.used_line_height(self.state.fonts.metrics(font).line_height);
+                let inner = if style.appearance { 2.0 } else { 0.0 };
+                node.min_size.height =
+                    LengthPercentageAuto::length(line + inner + edges(style, 0, 2));
+            }
+            return;
+        }
+        if style.height.is_some() {
+            return;
+        }
+        let Some(element) = self.tree.element(id) else {
+            return;
+        };
+        let rows = element.display_size() as f32;
+        let mut item: f32 = 0.0;
+        let mut items: Vec<NodeId> = Vec::new();
+        for child in self.tree.element_children(id) {
+            match self.tree.element(child).map(|element| element.tag.as_str()) {
+                Some("option") => items.push(child),
+                Some("optgroup") => {
+                    items.push(child);
+                    items.extend(self.tree.element_children(child).filter(|&option| {
+                        self.tree
+                            .element(option)
+                            .is_some_and(|element| element.tag == "option")
+                    }));
+                }
+                _ => {}
+            }
+        }
+        for child in items {
+            let target = if self
+                .tree
+                .element(child)
+                .is_some_and(|element| element.tag == "optgroup")
+            {
+                self.tree.pseudo(child, Pseudo::Before)
+            } else {
+                Some(child)
+            };
+            let Some(option) = target.and_then(|target| self.style(target)) else {
+                continue;
+            };
+            if option.display == Display::None {
+                continue;
+            }
+            let font = self.state.fonts.id(option, self.measurer);
+            let line = option.used_line_height(self.state.fonts.metrics(font).line_height);
+            let floor = option.min_height.map_or(0.0, |min| min.px);
+            let content = line.max(floor);
+            item = item.max(
+                content
+                    + option.padding[0].px
+                    + option.padding[2].px
+                    + option.border(0)
+                    + option.border(2),
+            );
+        }
+        if item == 0.0 {
+            let font = self.state.fonts.id(style, self.measurer);
+            item = style.used_line_height(self.state.fonts.metrics(font).line_height) + 1.0;
+        }
+        node.size.height = Dimension::length(item * rows + edges(style, 0, 2));
+    }
+
+    fn size_menu_label(&mut self, select: NodeId, style: &ComputedStyle, node: &mut taffy::Style) {
+        let font = self.state.fonts.id(style, self.measurer);
+        let mut widest: f32 = 0.0;
+        for option in self.tree.options(select) {
+            let mut label = self.tree.option_label(option);
+            if self.tree.node(option).parent != Some(select) {
+                label.insert_str(0, "    ");
+            }
+            widest = widest.max(self.state.fonts.width(font, &label, style, self.measurer));
+        }
+        node.size.width = Dimension::length((widest - 1e-3).ceil().max(0.0));
+    }
+
     fn size_labeled(
         &mut self,
         id: NodeId,
@@ -1945,7 +2078,6 @@ impl<'a> Layout<'a> {
                     && average <= zero * 1.7
                     && !INVALID_AVERAGE_WIDTH.contains(&family)
                 {
-                    let average = average.max(average.round());
                     let extra = if is_area {
                         0.0
                     } else {
@@ -1976,6 +2108,43 @@ impl<'a> Layout<'a> {
                     height: sizing.rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }
+            }
+        }
+    }
+
+    fn align_legacy(&mut self, b: usize, inputs: &LayoutInput, width: f32) {
+        let node = &self.state.boxes[b];
+        let Some(style) = self.style(node.style_of) else {
+            return;
+        };
+        let rtl = style.rtl;
+        let factor = match style.text_align {
+            crate::style::TextAlign::WebkitCenter if rtl => -0.5,
+            crate::style::TextAlign::WebkitCenter => 0.5,
+            crate::style::TextAlign::WebkitRight if !rtl => 1.0,
+            crate::style::TextAlign::WebkitLeft if rtl => -1.0,
+            _ => return,
+        };
+        let (padding, border) = edges(style, inputs.parent_size.width.unwrap_or(0.0));
+        let inner = width - padding[1] - padding[3] - border[1] - border[3];
+        for index in 0..self.state.boxes[b].children.len() {
+            let child = self.state.boxes[b].children[index];
+            let node = &self.state.boxes[child];
+            if matches!(
+                node.style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) {
+                continue;
+            }
+            let Some(child_style) = node.element.and_then(|id| self.style(id)) else {
+                continue;
+            };
+            let (Some(left), Some(right)) = (child_style.margin[3], child_style.margin[1]) else {
+                continue;
+            };
+            let free = inner - node.layout.size.width - left.resolve(inner) - right.resolve(inner);
+            if free > 0.0 {
+                self.state.boxes[child].layout.location.x += free * factor;
             }
         }
     }
@@ -2048,6 +2217,17 @@ impl<'a> Layout<'a> {
         inputs: LayoutInput,
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        self.resolve_child_limits(b, &inputs);
+        let inputs = self.resolve_own_height_limits(b, inputs);
+        self.algorithm_inner(b, inputs, block)
+    }
+
+    fn algorithm_inner(
+        &mut self,
+        b: usize,
+        inputs: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
         let display = self.state.boxes[b].style.display;
         let inputs = self.contain(b, inputs);
@@ -2068,6 +2248,9 @@ impl<'a> Layout<'a> {
                         height: known.height.unwrap_or(natural.1),
                     },
                 )
+            }
+            Content::Flow if let Some(legend) = self.rendered_legend(b) => {
+                self.compute_fieldset(b, legend, inputs)
             }
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
@@ -2091,7 +2274,27 @@ impl<'a> Layout<'a> {
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
             tree.state.stats.laid_out += 1;
-            let mut output = tree.algorithm(b, inputs, block);
+            let marker = tree.state.boxes[b].marker.filter(|_| {
+                inputs.run_mode == RunMode::ComputeSize
+                    && inputs.axis != taffy::RequestedAxis::Horizontal
+            });
+            let run = if marker.is_some() {
+                LayoutInput {
+                    run_mode: RunMode::PerformLayout,
+                    ..inputs
+                }
+            } else {
+                inputs
+            };
+            let mut output = tree.algorithm(b, run, block);
+            if let Some(marker) = marker {
+                let basis = inputs.parent_size.width.unwrap_or(0.0);
+                tree.state.boxes[b].first = output.baselines.first;
+                let shift = tree.place_marker(b, marker, output.size, basis);
+                if shift > 0.0 && tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height += shift;
+                }
+            }
             if inputs.run_mode != RunMode::PerformLayout {
                 return output;
             }
@@ -2102,12 +2305,14 @@ impl<'a> Layout<'a> {
                 )
             {
                 output.baselines.last = tree.last_baseline(b);
+                tree.align_legacy(b, &inputs, output.size.width);
             }
             if tree.state.boxes[b].style.contain.suppresses_baseline() {
                 output.baselines.first = None;
                 output.baselines.last = None;
             }
             taffy::compute_oof_layout(tree, node, &mut output);
+            tree.extend_overflow(b, inputs, &mut output);
             let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
             if !claimed.is_empty() {
                 let claimed: Vec<taffy::NodeId> =
@@ -2137,6 +2342,173 @@ impl<'a> Layout<'a> {
             };
         }
         output
+    }
+
+    fn extend_overflow(&self, b: usize, inputs: LayoutInput, output: &mut LayoutOutput) {
+        let node = &self.state.boxes[b];
+        let Some(style) = node.element.and_then(|id| self.style(id)) else {
+            return;
+        };
+        let basis = inputs.parent_size.width.unwrap_or(0.0);
+        let border: [f32; 4] = std::array::from_fn(|side| style.border(side));
+        let padding: [f32; 4] = std::array::from_fn(|side| style.padding[side].resolve(basis));
+        let overflow = node.style.overflow;
+        let is_scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+        let reversed = output.scrollable_overflow_rect.is_reversed();
+        let mut rect = output.scrollable_overflow_rect.rect();
+        if is_scroll
+            && node.content == Content::Flow
+            && matches!(
+                node.style.display,
+                TaffyDisplay::Block | TaffyDisplay::FlowRoot
+            )
+        {
+            for &child in &node.children {
+                let layout = self.state.boxes[child].layout;
+                if matches!(
+                    self.state.boxes[child].style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) {
+                    continue;
+                }
+                let x = layout.location.x - border[3];
+                let y = layout.location.y - border[0];
+                if x + layout.size.width <= 0.0 || y + layout.size.height <= 0.0 {
+                    continue;
+                }
+                if !reversed.x {
+                    rect.right = rect
+                        .right
+                        .max(x + layout.size.width + (padding[1] + layout.margin.right).max(0.0));
+                }
+                if !reversed.y {
+                    rect.bottom = rect.bottom.max(
+                        y + layout.size.height + (padding[2] + self.end_margin(child)).max(0.0),
+                    );
+                }
+            }
+        }
+        if !is_scroll && style.display != Display::Inline && style.paint.has_transform() {
+            let [width, height] = [output.size.width, output.size.height];
+            let mut region = Rect {
+                left: 0.0,
+                right: width,
+                top: 0.0,
+                bottom: height,
+            };
+            if overflow.x == taffy::Overflow::Visible {
+                region.left = region.left.min(rect.left + border[3]);
+                region.right = region.right.max(rect.right + border[3]);
+            }
+            if overflow.y == taffy::Overflow::Visible {
+                region.top = region.top.min(rect.top + border[0]);
+                region.bottom = region.bottom.max(rect.bottom + border[0]);
+            }
+            let matrix = crate::paint::full_matrix(&style.paint, [width, height]);
+            let mut mapped = Rect {
+                left: f32::INFINITY,
+                right: f32::NEG_INFINITY,
+                top: f32::INFINITY,
+                bottom: f32::NEG_INFINITY,
+            };
+            for (x, y) in [
+                (region.left, region.top),
+                (region.right, region.top),
+                (region.left, region.bottom),
+                (region.right, region.bottom),
+            ] {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let w = matrix[3] * x + matrix[7] * y + matrix[15];
+                if w <= 0.0 {
+                    return;
+                }
+                let px = ((matrix[0] * x + matrix[4] * y + matrix[12]) / w) as f32;
+                let py = ((matrix[1] * x + matrix[5] * y + matrix[13]) / w) as f32;
+                mapped.left = mapped.left.min(px - border[3]);
+                mapped.right = mapped.right.max(px - border[3]);
+                mapped.top = mapped.top.min(py - border[0]);
+                mapped.bottom = mapped.bottom.max(py - border[0]);
+            }
+            rect = union(rect, mapped);
+        }
+        output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(rect, reversed);
+    }
+
+    fn end_margin(&self, b: usize) -> f32 {
+        let node = &self.state.boxes[b];
+        let own = node.layout.margin.bottom;
+        let collapses = node.content == Content::Flow
+            && node.style.display == TaffyDisplay::Block
+            && node.style.overflow.x == taffy::Overflow::Visible
+            && node.style.overflow.y == taffy::Overflow::Visible
+            && node.layout.padding.bottom == 0.0
+            && node.layout.border.bottom == 0.0;
+        if !collapses {
+            return own;
+        }
+        let last = node.children.iter().rev().copied().find(|&child| {
+            !matches!(
+                self.state.boxes[child].style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            )
+        });
+        match last {
+            Some(last)
+                if {
+                    let layout = self.state.boxes[last].layout;
+                    (layout.location.y + layout.size.height - node.layout.size.height).abs() < 0.01
+                } =>
+            {
+                own.max(self.end_margin(last))
+            }
+            _ => own,
+        }
+    }
+
+    fn include_root_hoisted(&mut self, root: usize) {
+        let layout = self.state.boxes[root].layout;
+        let reversed = layout.scrollable_overflow_rect.is_reversed();
+        let mut rect = layout.scrollable_overflow_rect.rect();
+        for &child in &self.state.boxes[root].hoisted {
+            let node = &self.state.boxes[child];
+            if node.style.position != TaffyPosition::Absolute {
+                continue;
+            }
+            let used = node.layout;
+            let own = used.scrollable_overflow_rect.rect();
+            let visible = |axis: taffy::Overflow| {
+                axis == taffy::Overflow::Visible
+                    && !node.style.contain.contains_scrollable_overflow()
+            };
+            let mut extent = Rect {
+                left: 0.0,
+                right: used.size.width,
+                top: 0.0,
+                bottom: used.size.height,
+            };
+            if visible(node.style.overflow.x) {
+                extent.left = extent.left.min(own.left + used.border.left);
+                extent.right = extent.right.max(own.right + used.border.left);
+            }
+            if visible(node.style.overflow.y) {
+                extent.top = extent.top.min(own.top + used.border.top);
+                extent.bottom = extent.bottom.max(own.bottom + used.border.top);
+            }
+            if extent.right <= extent.left || extent.bottom <= extent.top {
+                continue;
+            }
+            rect = union(
+                rect,
+                Rect {
+                    left: used.location.x + extent.left,
+                    right: used.location.x + extent.right,
+                    top: used.location.y + extent.top,
+                    bottom: used.location.y + extent.bottom,
+                },
+            );
+        }
+        self.state.boxes[root].layout.scrollable_overflow_rect =
+            taffy::ScrollableOverflow::new(rect, reversed);
     }
 
     pub fn run(
@@ -2218,6 +2590,7 @@ impl<'a> Layout<'a> {
                     height: AvailableSpace::Definite(height),
                 },
             );
+            self.include_root_hoisted(root);
             self.adopt(root);
             let restructured = std::mem::take(&mut self.state.restructured);
             let patched = match previous {
@@ -2467,6 +2840,21 @@ impl<'a> Layout<'a> {
                 if node.stale() || node.epoch != epoch {
                     queue(self.state, child, &mut work);
                 }
+            }
+        }
+        if top == HTML
+            && let Some(html) = self.state.box_of(HTML)
+            && let Some(&at) = index.get(&HTML)
+        {
+            let used = self.state.boxes[html].layout.size;
+            let content = [
+                viewport_content[0].max(used.width),
+                viewport_content[1].max(used.height),
+            ];
+            if render.get(at).is_some_and(|node| {
+                node.content != content || node.origin[0] != viewport_content[2]
+            }) {
+                queue(self.state, html, &mut work);
             }
         }
         let mut next = 0;

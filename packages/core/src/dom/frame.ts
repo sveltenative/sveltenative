@@ -1,16 +1,18 @@
+import type { SNElement } from "#renderer";
 import { Calls, NativeView, SETTLE } from "#native-bridge";
 import {
   document,
   hostFocused,
+  interfaces,
   nativeHost,
   onFlush,
-  SNElement,
   watchElements,
 } from "#renderer";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
 import { dispatch, DOMException, Event, MessageEvent } from "#web/events";
 import { IntersectionObserver } from "#web/intersection";
-import { decode, encode, FRAME_VIEW, shell } from "./frame-wire.ts";
+import { shell } from "./frame-shell.ts";
+import { decode, encode, FRAME_VIEW } from "./frame-wire.ts";
 import { DOMTokenList, SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -365,8 +367,8 @@ function syncFrames(): void {
   for (const element of elements) frameOf(element).sync();
 }
 
-function reflectString(name: string, attribute: string): void {
-  Object.defineProperty(SNElement.prototype, name, {
+function reflectString(attribute: string): PropertyDescriptor {
+  return {
     configurable: true,
     get(this: SNElement) {
       return this.getAttribute(attribute) ?? "";
@@ -374,21 +376,18 @@ function reflectString(name: string, attribute: string): void {
     set(this: SNElement, value: unknown) {
       this.setAttribute(attribute, String(value));
     },
-  });
+  };
 }
 
 export function installFrames(): void {
   if (installed.isDone) return;
   installed.isDone = true;
-  for (const [name, attribute] of [
-    ["srcdoc", "srcdoc"],
-    ["allow", "allow"],
-    ["referrerPolicy", "referrerpolicy"],
-    ["loading", "loading"],
-  ] as const)
-    reflectString(name, attribute);
   const tokens = new WeakMap<SNElement, DOMTokenList>();
-  Object.defineProperties(SNElement.prototype, {
+  interfaces.define({
+    srcdoc: reflectString("srcdoc"),
+    allow: reflectString("allow"),
+    referrerPolicy: reflectString("referrerpolicy"),
+    loading: reflectString("loading"),
     allowFullscreen: {
       configurable: true,
       get(this: SNElement) {
@@ -413,14 +412,13 @@ export function installFrames(): void {
     contentWindow: {
       configurable: true,
       get(this: SNElement) {
-        if (this.tag !== "iframe") return;
         return this.isConnected ? frameOf(this).window : null;
       },
     },
     contentDocument: {
       configurable: true,
-      get(this: SNElement) {
-        return this.tag === "iframe" ? null : undefined;
+      get() {
+        return null;
       },
     },
   });

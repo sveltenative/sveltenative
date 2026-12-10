@@ -79,8 +79,8 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 
 ### 2026-12-10: text control intrinsic sizes
 
-- Text inputs and textareas follow Chromium's `TextFieldIntrinsicInlineSize` and `TextAreaIntrinsicInlineSize`. The host reports each font's average and maximum character width with its metrics, and the core uses the average width (rounded up to a whole pixel when that is larger) times `size` or `cols`. An input also adds the amount by which the maximum width exceeds the average. When the first family in `font-family` is on Chromium's list of fonts with unreliable average widths, when the average is more than 1.7 times the width of "0", or when the host reports no average, the core uses the width of "0" and adds nothing.
-- iOS reports what Chromium on macOS uses: the advance of "x" (or the x-height when the font has no "x") and the rounded ascent. Android reports nothing for now, because it has no API for a system font's OS/2 table. Ahem reports its advance and ascent.
+- Text inputs and textareas follow Chromium's `TextFieldIntrinsicInlineSize` and `TextAreaIntrinsicInlineSize`. The host reports each font's average and maximum character width with its metrics (Android rounds both to whole device pixels, as Chrome does with zoom for DSF; iOS rounds the average up to a whole point when that is larger), and the core uses the average width times `size` or `cols`. An input also adds the amount by which the maximum width exceeds the average. When the first family in `font-family` is on Chromium's list of fonts with unreliable average widths, when the average is more than 1.7 times the width of "0", or when the host reports no average, the core uses the width of "0" and adds nothing.
+- iOS reports what Chromium on macOS uses: the advance of "x" (or the x-height when the font has no "x") and the rounded ascent. Android reports what Chromium on Android uses: the OS/2 `xAvgCharWidth` and the width of the `head` bounding box, rounded to device pixels, read from the font file. It finds a system font's file through `fonts.xml` and, on API 29 and later, `SystemFonts`. Ahem reports its advance and ascent.
 - A text input's intrinsic height uses the font's normal line height instead of `line-height` when the font size is at least the line height, when `height` has a percentage, or when a fixed `height` is taller than the line height, as Chromium's inner editor does. A textarea is unchanged: its height is `rows` times the line height.
 - Prior art checked: Chromium's layout_box.cc (the text control intrinsic sizes), layout_text_control.cc (`GetAvgCharWidth` and `HasValidAvgCharWidth`), simple_font_data.cc (the per-platform average and maximum widths), and text_control_inner_elements.cc (the inner editor line height), compared through the oracle's Controls fixture and a Rust test with a proportional measurer.
 
@@ -128,7 +128,7 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 
 - The core computes collapsed borders the way Chromium's `TablePainter::PaintCollapsedBorders` does: every grid edge is drawn once, at its full winning width, centered on its grid line, and the joints come from Chromium's `ComputeEdgeJoints` and `CompareForPaint` (width, then style, then box order). Each edge becomes fill rects (solid, the two stripes of `double`, the two halves of `groove` and `ridge`, with `inset` and `outset` drawn as `ridge` and `groove`) or a dashed or dotted line with its dash intervals, all snapped to whole points. The collapsed table and its cells keep their used border widths but send transparent border colors.
 - `sn_core_paint` carries the edges, under the new `SN_EFFECT_TABLE` bit. A cell draws the edges that touch its rect, clipped to itself, after its own background, so borders paint over cell and row backgrounds and under the content, as in Chromium. The table draws all edges with its element cells' rects clipped out.
-- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders.
+- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders. When one of them has a background, `sn_core_paint` sends the rects of its cells as `clips`, and the hosts paint the background only inside them, as Chromium does.
 - Prior art checked: Chromium's `table_painters.cc` (`PaintCollapsedBorders`, `ComputeEdgeJoints`), `BoxBorderPainter::DrawBoxSide`, `TableBorders` box order, and `TableGridRect` painting; WebKit's `RenderTableCell::paintCollapsedBorders`, which instead paints per cell side with half widths and different joints.
 
 ### 2026-12-10: driver actionability
@@ -202,14 +202,14 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 - A streamed request body (a `ReadableStream` with `duplex: "half"`) goes out as `upload.start`, `upload.chunk`, and `upload.end`. The iOS host writes the chunks into a bound stream pair behind `httpBodyStream`. The Android host writes them into an okio `Pipe` behind a `RequestBody` of unknown length. Both stream over HTTP/1.1 with chunked encoding, where Chromium rejects a streamed upload that isn't on HTTP/2.
 - `WebSocket` is JS over URLSessionWebSocketTask and OkHttp. URL parsing, subprotocol checks, close code checks, and their error messages copy Chromium, and the `networkErrors` DOM probe compares them.
 - `EventSource` is the `eventsource` package (5.1.7) over the facade's `fetch`, which gives reconnection, `Last-Event-ID`, and `retry`.
-- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages. A synchronous request throws an `InvalidAccessError`, because blocking the UI thread on the network breaks axiom 4.
+- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages.
 - `sessionStorage` lives in a host store keyed by origin for the life of the process, so it survives a reload and a full-page navigation but not an app restart.
 - Prior art checked: React Native (`XMLHttpRequest` and `WebSocket` over native modules, `fetch` as whatwg-fetch over XHR, no `EventSource` or upload streaming), react-native-sse, xhr-shim and xmlhttprequest-polyfill (both unmaintained), the `eventsource` package (maintained, built on `fetch`), Chromium's upload streaming rules, and browsers' per-tab `sessionStorage`.
 
 ### 2026-12-09: selection
 
 - Text controls keep their selection in JS and push each change to the native field through `selection.set`. The host reports a selection the user makes as a `selection` event with its anchor and focus, which updates the state synchronously and queues `selectionchange`. `selectionchange` coalesces per target, and `select` fires only when the selection changed, as in Chromium. A user selection reports `selectionDirection` from its anchor and focus: `"forward"` when the focus follows the anchor, `"backward"` when it comes before, and `"none"` for a caret. Android's `EditText` keeps the anchor itself (its selection start can be greater than its end). UIKit has no anchor, so when the user drags one handle, the iOS host takes the end that stayed put. For a new selection, it takes the start.
-- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. A selection over text that isn't editable stays in JS: the hosts draw no highlight and offer no touch selection of static text, because native views hold no text node boundaries to map back. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
+- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
 - Prior art checked: the Selection API and DOM Range standards, Chromium's text control selection and event order, React Native's `TextInput` `selection` prop and `onSelectionChange` (asynchronous), and NativeScript (no DOM selection).
 
 ### 2026-12-09: devicePixelRatio
@@ -250,7 +250,6 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 
 - `navigator.share` and `navigator.canShare` take `title`, `text`, and `url`, and the url resolves against the page the way Chromium does it. A share with no fields, a bad url, or `files` rejects with a `TypeError`, and a second share while one is open rejects with an `InvalidStateError`. Neither checks for user activation.
 - iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser reports nothing back without an `IntentSender`, so the promise resolves once it opens.
-- `navigator.clipboard` has `readText` and `writeText` over UIPasteboard and ClipboardManager, without Chromium's focus and permission checks.
 - Because `navigator.share` and `navigator.clipboard` exist only when the host implements them, feature detection works on the headless host too.
 - Prior art checked: the Web Share and Clipboard API specs, React Native's `Share` module (UIActivityViewController, and `ACTION_SEND` through a chooser), and Expo's `expo-clipboard`.
 
@@ -461,16 +460,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The first draw of an `<img>`, made before its bytes are decoded, draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. `toDataURL("image/webp")` returns a PNG.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
-- `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
-- On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
-- A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
-- `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
-- In a worker, IndexedDB errors that only the engine can detect arrive as request `error` events instead of synchronous throws (such as an in-line key path that yields an invalid key or a `continue()` key behind the cursor).
 - Cloudflare Turnstile renders nothing on native until shadow roots and `document.styleSheets` exist, because it puts its iframe in a closed shadow root and counts the page's style sheets before answering the frame.
 - The Android iframe view compiles but hasn't run on an emulator. Still untested there: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, and the iframe follow-ups (finger taps into the web view, typing, `evaluate`, `containerTitle`, and `shouldInterceptRequest`).
 - The iOS iframe follow-ups compile but haven't run on a simulator: the `sveltenative:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
 - Because only debug builds compile in `SNTouches`, `drive tap` on an iframe falls back to the core's hit test in a release `--driver` build on iOS, so in-frame controls can be tapped only in debug builds.
-- On Android, a text input or textarea with an `auto` width sizes from the width of "0", because the host can't read a system font's OS/2 `xAvgCharWidth` and bounding box, which Chromium on Android uses.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
@@ -492,20 +485,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
-- When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
-- `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
-- An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
-- A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
-- A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
-- A table part inside an inline box is not wrapped in an anonymous inline table.
-- Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.
-- A cell that spans only collapsed columns hides its own background, border, and text, but its descendant elements still draw.
-- A `display: table-row` element that isn't a `<tr>` gets a generic role, while Chromium exposes it as `LayoutTableRow`, and its cells as `LayoutTableCell`, when its nearest exposed ancestor is a layout table.
-- `text-align: -webkit-center` on captions centers their text but not their block children.
+- `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
-- Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
-- `document.images` is missing on native, so code that reads it gets `undefined`.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

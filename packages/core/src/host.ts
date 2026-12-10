@@ -38,8 +38,7 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
-  readClipboard?: () => string;
-  writeClipboard?: (text: string) => void;
+  wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
@@ -73,6 +72,7 @@ export type Host = Backend & {
   ) => boolean;
   reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
+  scrollEnded?: (id: number) => void;
   loaded?: (id: number, width: number, height: number) => void;
   failed?: (id: number) => void;
   baseURL?: string;
@@ -87,8 +87,17 @@ export type Host = Backend & {
     url: string,
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
+    hasCredentials: boolean,
   ) => void;
   cancelRequest?: (id: number) => void;
+  requestSync?: (
+    method: string,
+    url: string,
+    headers: Array<[string, string]>,
+    body: ArrayBuffer | null,
+    timeout: number,
+    hasCredentials: boolean,
+  ) => [string, ArrayBuffer];
   web?: (
     op: string,
     id: number,
@@ -142,6 +151,7 @@ export type Host = Backend & {
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
+  text?: (request: string) => string;
   animationEvents?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;
@@ -164,6 +174,10 @@ export type Host = Backend & {
     data: ArrayBuffer | null,
     ports: Array<number>,
   ) => void;
+  blobRegister?: (url: string, type: string, data: ArrayBuffer) => boolean;
+  blobRevoke?: (url: string) => void;
+  blobRead?: (url: string) => [type: string, data: ArrayBuffer] | null;
+  hardwareConcurrency?: number;
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;

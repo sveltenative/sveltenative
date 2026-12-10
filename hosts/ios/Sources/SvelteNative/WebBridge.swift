@@ -122,6 +122,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "store.write": writeStore(id, data ?? Data())
     case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
+    case "clipboard.write": Clipboard.write(Clipboard.decode(detail, data))
+    case "clipboard.read": readClipboard(id)
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "picker.open": openPicker(id, detail)
@@ -130,6 +132,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
       valuePicker.complete(detail["value"] as? String)
       return "true"
     case "file.pick": pick(id, detail)
+    case "download.save": save(detail, data ?? Data())
     case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
     case "upload.start": startUpload(UInt32(id), detail)
     case "upload.chunk": if let data { uploads[UInt32(id)]?.write(data) }
@@ -175,6 +178,16 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     picker?.dismiss(animated: false)
     valuePicker?.controller?.dismiss(animated: false)
     valuePicker = nil
+  }
+
+  private func readClipboard(_ id: Double) {
+    let generation = generation
+    Clipboard.read { [weak self] entries in
+      guard let self, self.generation == generation else { return }
+      guard let entries else { return self.emit("clipboard.read", id, ["denied": true]) }
+      let (detail, data) = Clipboard.encode(entries)
+      self.emit("clipboard.read", id, detail, data: data)
+    }
   }
 
   private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {
@@ -321,6 +334,20 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     presenter.present(picker, animated: true)
   }
 
+  private func save(_ detail: Dictionary<String, Any>, _ data: Data) {
+    guard let presenter = presenter() else { return }
+    let name = (detail["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "download"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let file = directory.appendingPathComponent(name)
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try data.write(to: file)
+    } catch {
+      return
+    }
+    presenter.present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
+  }
+
   private func complete(_ detail: Dictionary<String, Any>, _ data: Data) -> Bool {
     guard picking != nil, let picker else { return false }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -436,7 +463,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     let headers = detail["headers"] as? Array<Array<String>> ?? []
     guard
       let stream = transport.startStream(
-        id, method: detail["method"] as? String ?? "POST", url: detail["url"] as? String ?? "", headers: headers)
+        id, method: detail["method"] as? String ?? "POST", url: detail["url"] as? String ?? "", headers: headers,
+        credentials: detail["credentials"] as? Bool ?? true)
     else { return }
     uploads[id] = Upload(stream: stream)
   }

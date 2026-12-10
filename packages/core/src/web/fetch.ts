@@ -2,6 +2,7 @@ import type { ReadableStreamDefaultController } from "web-streams-polyfill";
 import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
+import { resolveBlobURL } from "./blob-url.ts";
 import {
   Blob,
   blobBytes,
@@ -22,7 +23,33 @@ export type BodyInit =
   | FormData
   | ReadableStream<Uint8Array>
   | null;
-type Transport = Pick<Host, "request" | "cancelRequest" | "baseURL" | "web">;
+type Transport = Pick<
+  Host,
+  "request" | "cancelRequest" | "baseURL" | "web" | "requestSync" | "worker"
+>;
+
+type SyncWire =
+  | {
+      status: number;
+      statusText: string;
+      url: string;
+      headers: Array<[string, string]>;
+    }
+  | { error: string; isTimeout?: boolean };
+
+export type SyncFetch = {
+  isWorker: boolean;
+  send: (
+    request: Request,
+    timeout: number,
+  ) => "timeout" | "error" | { response: Response; bytes: Uint8Array };
+};
+
+const sync: { fetch: SyncFetch | null } = { fetch: null };
+
+export function synchronousFetch(): SyncFetch | null {
+  return sync.fetch;
+}
 
 function byCodePoint(a: string, b: string): number {
   if (a === b) return 0;
@@ -261,6 +288,7 @@ type RequestInit = {
 
 const NORMALIZED = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
 const payloads = new WeakMap<Request, Uint8Array<ArrayBuffer>>();
+const blobs = new WeakMap<Request, Blob | null>();
 
 function baseURL(): string | undefined {
   return (globalThis as { location?: { href: string } }).location?.href;
@@ -280,9 +308,90 @@ function requestURL(input: string): string {
   }
 }
 
+function captureBlob(request: Request, from: Request | null): void {
+  if (!request.url.startsWith("blob:")) return;
+  blobs.set(
+    request,
+    from != null && blobs.has(from)
+      ? (blobs.get(from) ?? null)
+      : resolveBlobURL(request.url),
+  );
+}
+
 function withStatus(response: Response, status: number): Response {
   Object.defineProperty(response, "status", { value: status });
   return response;
+}
+
+const SAFELISTED_METHODS = new Set(["GET", "HEAD", "POST"]);
+const NO_CORS_HEADERS = new Set([
+  "accept",
+  "accept-language",
+  "content-language",
+  "content-type",
+]);
+const SIMPLE_CONTENT_TYPES = new Set([
+  "application/x-www-form-urlencoded",
+  "multipart/form-data",
+  "text/plain",
+]);
+const UNSAFE_HEADER_CHARACTERS = new Set(String.raw`"():<>?@[\]{}`);
+const LANGUAGE = /^[\dA-Z *,\-.;=]*$/i;
+const SIMPLE_RANGE = /^bytes=\d+-\d*$/;
+
+function hasUnsafeByte(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (
+      code === 0x7f ||
+      (code !== 0x09 && code < 0x20) ||
+      UNSAFE_HEADER_CHARACTERS.has(character)
+    )
+      return true;
+  }
+  return false;
+}
+
+function isSafelistedHeader(name: string, value: string): boolean {
+  if (value.length > 128) return false;
+  switch (name) {
+    case "accept": {
+      return !hasUnsafeByte(value);
+    }
+    case "accept-language":
+    case "content-language": {
+      return LANGUAGE.test(value);
+    }
+    case "content-type": {
+      const essence = (value.split(";", 1)[0] ?? "").trim().toLowerCase();
+      return !hasUnsafeByte(value) && SIMPLE_CONTENT_TYPES.has(essence);
+    }
+    case "range": {
+      return SIMPLE_RANGE.test(value);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function keepNoCorsHeaders(headers: Headers): void {
+  for (const [name, value] of headers)
+    if (!NO_CORS_HEADERS.has(name) || !isSafelistedHeader(name, value))
+      headers.delete(name);
+}
+
+function checkMode(request: Request, init: RequestInit): void {
+  if (init.mode === "navigate")
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Cannot construct a Request with a RequestInit whose mode member is set as 'navigate'.`,
+    );
+  if (request.mode !== "no-cors") return;
+  if (!SAFELISTED_METHODS.has(request.method))
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}'${request.method}' is unsupported in no-cors mode.`,
+    );
+  keepNoCorsHeaders(request.headers);
 }
 
 export class Request extends Body {
@@ -328,8 +437,10 @@ export class Request extends Body {
     this.signal = init.signal ?? from?.signal ?? null;
     this.credentials = init.credentials ?? from?.credentials ?? "same-origin";
     this.mode = init.mode ?? from?.mode ?? "cors";
+    checkMode(this, init);
     this.cache = init.cache ?? from?.cache ?? "default";
     this.redirect = init.redirect ?? from?.redirect ?? "follow";
+    captureBlob(this, from);
     if (stream != null && (this.method === "GET" || this.method === "HEAD"))
       throw new TypeError(
         `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
@@ -348,6 +459,7 @@ export class Request extends Body {
       redirect: this.redirect,
     });
     copy.stream = stream;
+    if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
     if (payload != null) payloads.set(copy, payload);
     return copy;
@@ -431,23 +543,561 @@ export class Response extends Body {
     );
     copy.url = this.url;
     copy.redirected = this.redirected;
+    Object.defineProperty(copy, "type", { value: this.type });
     return copy;
   }
 }
 
+function byteRange(
+  header: string | null,
+  size: number,
+): [start: number, end: number] | null | undefined {
+  if (header == null) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (match == null) return undefined;
+  const [, first = "", last = ""] = match;
+  if (first === "" && last === "") return undefined;
+  if (first === "") {
+    const length = Number(last);
+    if (length === 0 || size === 0) return undefined;
+    return [Math.max(0, size - length), size - 1];
+  }
+  const start = Number(first);
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  if (start >= size || start > end) return undefined;
+  return [start, end];
+}
+
+function blobResponse(
+  request: Request,
+  hasBody: boolean,
+): { response: Response; bytes: Uint8Array<ArrayBuffer> } {
+  const blob = blobs.get(request) ?? null;
+  if (blob == null || request.method !== "GET")
+    throw new TypeError("Failed to fetch");
+  const whole = blobBytes(blob);
+  const range = byteRange(request.headers.get("range"), whole.byteLength);
+  if (range === undefined) throw new TypeError("Failed to fetch");
+  const bytes = range == null ? whole : whole.slice(range[0], range[1] + 1);
+  const headers = new Headers({
+    "content-length": String(bytes.byteLength),
+    "content-type": blob.type,
+  });
+  if (range != null)
+    headers.set(
+      "content-range",
+      `bytes ${range[0]}-${range[1]}/${whole.byteLength}`,
+    );
+  const response = new Response(hasBody ? streamOf(bytes) : null, {
+    status: range == null ? 200 : 206,
+    statusText: "OK",
+    headers,
+  });
+  Object.defineProperty(response, "type", { value: "basic" });
+  response.url = request.url.split("#", 1)[0] ?? request.url;
+  return { response, bytes };
+}
+
+type Tainting = "basic" | "cors" | "opaque";
+
+type Hop = {
+  method: string;
+  url: string;
+  headers: Headers;
+  body: Uint8Array<ArrayBuffer> | null;
+  stream: ReadableStream<Uint8Array> | null;
+  hasCredentials: boolean;
+};
+
+type Wire = {
+  status: number;
+  statusText: string;
+  url: string;
+  headers: Headers;
+  body: ReadableStream<Uint8Array> | null;
+  discard: () => void;
+};
+
+type Fetched = {
+  wire: Wire;
+  type: Tainting | "opaqueredirect";
+  urlList: Array<string>;
+  credentials: string;
+};
+
+type Preflight = {
+  expires: number;
+  methods: Array<string>;
+  headers: Array<string>;
+};
+
+type Flow = {
+  readonly request: Request;
+  readonly client: string;
+  readonly headers: Headers;
+  readonly urlList: Array<string>;
+  method: string;
+  payload: Uint8Array<ArrayBuffer> | null;
+  upload: ReadableStream<Uint8Array> | null;
+  tainting: Tainting;
+  isTainted: boolean;
+};
+
+const SAFELISTED_RESPONSE_HEADERS = new Set([
+  "cache-control",
+  "content-language",
+  "content-length",
+  "content-type",
+  "expires",
+  "last-modified",
+  "pragma",
+]);
+const FORBIDDEN_RESPONSE_HEADERS = new Set(["set-cookie", "set-cookie2"]);
+const REQUEST_BODY_HEADERS = [
+  "content-encoding",
+  "content-language",
+  "content-location",
+  "content-type",
+];
+const MAX_REDIRECTS = 20;
+const PREFLIGHT_SECONDS = 5;
+const PREFLIGHT_MAX_SECONDS = 7200;
+const PREFLIGHT_CHECK =
+  "Response to preflight request doesn't pass access control check: ";
+
+function unsafeHeaderNames(headers: Headers): Array<string> {
+  const names = new Set<string>();
+  const safe: Array<string> = [];
+  let size = 0;
+  for (const [name, value] of headers) {
+    if (isSafelistedHeader(name, value)) {
+      safe.push(name);
+      size += value.length;
+    } else names.add(name);
+  }
+  if (size > 1024) for (const name of safe) names.add(name);
+  return [...names].toSorted(byCodePoint);
+}
+
+function listOf(value: string | null): Array<string> {
+  if (value == null) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
+function isAllowed(
+  name: string,
+  list: Array<string>,
+  credentials: string,
+): boolean {
+  return (
+    list.includes(name) || (credentials !== "include" && list.includes("*"))
+  );
+}
+
+function corsFailure(
+  headers: Headers,
+  origin: string,
+  credentials: string,
+): string | null {
+  const allowed = headers.get("access-control-allow-origin");
+  if (allowed == null)
+    return "No 'Access-Control-Allow-Origin' header is present on the requested resource.";
+  if (allowed === "*")
+    return credentials === "include"
+      ? "The value of the 'Access-Control-Allow-Origin' header in the response must not be the wildcard '*' when the request's credentials mode is 'include'."
+      : null;
+  if (allowed.includes(","))
+    return `The 'Access-Control-Allow-Origin' header contains multiple values '${allowed}', but only one is allowed.`;
+  if (allowed !== origin)
+    return `The 'Access-Control-Allow-Origin' header has a value '${allowed}' that is not equal to the supplied origin. Have the server send the header with a valid value.`;
+  if (credentials !== "include") return null;
+  const flag = headers.get("access-control-allow-credentials") ?? "";
+  return flag === "true"
+    ? null
+    : `The value of the 'Access-Control-Allow-Credentials' header in the response is '${flag}' which must be 'true' when the request's credentials mode is 'include'.`;
+}
+
+function failed(message: string | null = null): TypeError {
+  if (message != null) console.warn(message);
+  return new TypeError("Failed to fetch");
+}
+
+function blocked(flow: Flow, reason: string): TypeError {
+  const [first, ...rest] = flow.urlList;
+  const from = rest.length > 0 ? ` (redirected from '${first}')` : "";
+  return failed(
+    `Access to fetch at '${flow.urlList.at(-1)}'${from} from origin '${flow.client}' has been blocked by CORS policy: ${reason}`,
+  );
+}
+
+function taint(flow: Flow, current: URL): void {
+  if (current.origin === flow.client && flow.tainting === "basic") return;
+  const { mode, redirect } = flow.request;
+  if (mode === "same-origin")
+    throw failed(
+      `Fetch API cannot load ${current.href}. Request mode is "same-origin" but the URL's origin is not same as the request origin ${flow.client}.`,
+    );
+  if (mode !== "no-cors") {
+    if (current.protocol !== "http:" && current.protocol !== "https:")
+      throw failed();
+    flow.tainting = "cors";
+    return;
+  }
+  if (redirect !== "follow")
+    throw failed(
+      `Fetch API cannot load ${current.href}. Request mode is "no-cors" but the redirect mode is not "follow".`,
+    );
+  flow.tainting = "opaque";
+}
+
+function originOf(flow: Flow): string {
+  return flow.isTainted ? "null" : flow.client;
+}
+
+function isCovered(
+  flow: Flow,
+  unsafe: Array<string>,
+  cached: Preflight | undefined,
+): boolean {
+  const { credentials } = flow.request;
+  if (cached == null || cached.expires <= Date.now()) return false;
+  if (
+    !SAFELISTED_METHODS.has(flow.method) &&
+    !isAllowed(flow.method, cached.methods, credentials)
+  )
+    return false;
+  return unsafe.every(
+    (name) =>
+      cached.headers.includes(name) ||
+      (name !== "authorization" &&
+        isAllowed(name, cached.headers, credentials)),
+  );
+}
+
+function preflightFailure(
+  flow: Flow,
+  answer: Wire,
+  unsafe: Array<string>,
+): string | null {
+  const { credentials } = flow.request;
+  if (REDIRECT_STATUS.has(answer.status))
+    return "Redirect is not allowed for a preflight request.";
+  const reason = corsFailure(answer.headers, originOf(flow), credentials);
+  if (reason != null) return `${PREFLIGHT_CHECK}${reason}`;
+  if (answer.status < 200 || answer.status > 299)
+    return `${PREFLIGHT_CHECK}It does not have HTTP ok status.`;
+  const methods = listOf(answer.headers.get("access-control-allow-methods"));
+  if (
+    !SAFELISTED_METHODS.has(flow.method) &&
+    !isAllowed(flow.method, methods, credentials)
+  )
+    return `Method ${flow.method} is not allowed by Access-Control-Allow-Methods in preflight response.`;
+  const names = allowedHeaders(answer);
+  const refused = unsafe.find(
+    (name) =>
+      !names.includes(name) &&
+      (name === "authorization" || !isAllowed(name, names, credentials)),
+  );
+  return refused == null
+    ? null
+    : `Request header field ${refused} is not allowed by Access-Control-Allow-Headers in preflight response.`;
+}
+
+function allowedHeaders(answer: Wire): Array<string> {
+  return listOf(answer.headers.get("access-control-allow-headers")).map(
+    (name) => name.toLowerCase(),
+  );
+}
+
+function remembered(answer: Wire): Preflight | null {
+  const header = answer.headers.get("access-control-max-age");
+  const age = header == null ? NaN : Number(header);
+  const seconds = Math.min(
+    Number.isSafeInteger(age) && age >= 0 ? age : PREFLIGHT_SECONDS,
+    PREFLIGHT_MAX_SECONDS,
+  );
+  if (seconds === 0) return null;
+  return {
+    expires: Date.now() + seconds * 1000,
+    methods: listOf(answer.headers.get("access-control-allow-methods")),
+    headers: allowedHeaders(answer),
+  };
+}
+
+function* preflight(
+  flow: Flow,
+  current: URL,
+  preflights: Map<string, Preflight>,
+): Generator<Hop, void, Wire> {
+  const unsafe = unsafeHeaderNames(flow.headers);
+  if (SAFELISTED_METHODS.has(flow.method) && unsafe.length === 0) return;
+  const key = `${originOf(flow)} ${flow.request.credentials} ${current.href}`;
+  if (isCovered(flow, unsafe, preflights.get(key))) return;
+  const asked = new Headers({
+    accept: "*/*",
+    "access-control-request-method": flow.method,
+    origin: originOf(flow),
+  });
+  if (unsafe.length > 0)
+    asked.set("access-control-request-headers", unsafe.join(","));
+  const answer = yield {
+    method: "OPTIONS",
+    url: current.href,
+    headers: asked,
+    body: null,
+    stream: null,
+    hasCredentials: false,
+  };
+  answer.discard();
+  const reason = preflightFailure(flow, answer, unsafe);
+  if (reason != null) throw blocked(flow, reason);
+  const entry = remembered(answer);
+  if (entry == null) preflights.delete(key);
+  else preflights.set(key, entry);
+}
+
+function follow(
+  flow: Flow,
+  current: URL,
+  wire: Wire,
+  location: string,
+  wasStreamed: boolean,
+): void {
+  if (flow.request.redirect === "error") throw failed();
+  let next: URL;
+  try {
+    next = new URL(location, current);
+  } catch {
+    throw failed();
+  }
+  if (next.hash === "") next.hash = current.hash;
+  const hasCredentials = next.username !== "" || next.password !== "";
+  if (
+    flow.urlList.length > MAX_REDIRECTS ||
+    (wasStreamed && wire.status !== 303) ||
+    (next.protocol !== "http:" && next.protocol !== "https:") ||
+    (hasCredentials &&
+      (flow.tainting === "cors" || next.origin !== flow.client))
+  )
+    throw failed();
+  const isPost = flow.method === "POST";
+  const isRead = flow.method === "GET" || flow.method === "HEAD";
+  if (
+    (isPost && (wire.status === 301 || wire.status === 302)) ||
+    (!isRead && wire.status === 303)
+  ) {
+    flow.method = "GET";
+    flow.payload = null;
+    for (const name of REQUEST_BODY_HEADERS) flow.headers.delete(name);
+  }
+  if (next.origin !== current.origin) {
+    flow.headers.delete("authorization");
+    if (current.origin !== flow.client) flow.isTainted = true;
+  }
+  flow.urlList.push(next.href);
+}
+
+function hopOf(flow: Flow, current: URL): Hop {
+  const headers = new Headers(flow.headers);
+  if (
+    flow.tainting === "cors" ||
+    (flow.method !== "GET" && flow.method !== "HEAD")
+  )
+    headers.set("origin", originOf(flow));
+  const { credentials } = flow.request;
+  return {
+    method: flow.method,
+    url: current.href,
+    headers,
+    body: flow.payload,
+    stream: flow.upload,
+    hasCredentials:
+      credentials === "include" ||
+      (credentials === "same-origin" && flow.tainting === "basic"),
+  };
+}
+
+function check(flow: Flow, wire: Wire): void {
+  if (flow.tainting !== "cors") return;
+  const reason = corsFailure(
+    wire.headers,
+    originOf(flow),
+    flow.request.credentials,
+  );
+  if (reason == null) return;
+  wire.discard();
+  throw blocked(flow, reason);
+}
+
+function* fetching(
+  request: Request,
+  client: string,
+  body: Uint8Array<ArrayBuffer> | null,
+  stream: ReadableStream<Uint8Array> | null,
+  preflights: Map<string, Preflight>,
+): Generator<Hop, Fetched, Wire> {
+  const flow: Flow = {
+    request,
+    client,
+    headers: new Headers(request.headers),
+    urlList: [request.url],
+    method: request.method,
+    payload: body,
+    upload: stream,
+    tainting: "basic",
+    isTainted: false,
+  };
+  if (request.mode === "no-cors") keepNoCorsHeaders(flow.headers);
+  for (;;) {
+    const current = new URL(flow.urlList.at(-1) ?? request.url);
+    taint(flow, current);
+    if (flow.tainting === "cors") yield* preflight(flow, current, preflights);
+    const wasStreamed = flow.upload != null;
+    const wire = yield hopOf(flow, current);
+    flow.upload = null;
+    check(flow, wire);
+    const location = REDIRECT_STATUS.has(wire.status)
+      ? wire.headers.get("location")
+      : null;
+    const { credentials, redirect } = request;
+    if (location == null)
+      return { wire, type: flow.tainting, urlList: flow.urlList, credentials };
+    wire.discard();
+    if (redirect === "manual")
+      return {
+        wire,
+        type: "opaqueredirect",
+        urlList: flow.urlList,
+        credentials,
+      };
+    follow(flow, current, wire, location, wasStreamed);
+  }
+}
+
+function filtered(fetched: Fetched): Headers {
+  const { wire, type, credentials } = fetched;
+  const kept = new Headers();
+  if (type === "opaque" || type === "opaqueredirect") return kept;
+  const exposed = listOf(wire.headers.get("access-control-expose-headers")).map(
+    (name) => name.toLowerCase(),
+  );
+  for (const [name, value] of wire.headers) {
+    if (FORBIDDEN_RESPONSE_HEADERS.has(name)) continue;
+    if (
+      type === "cors" &&
+      !SAFELISTED_RESPONSE_HEADERS.has(name) &&
+      !isAllowed(name, exposed, credentials)
+    )
+      continue;
+    kept.append(name, value);
+  }
+  return kept;
+}
+
+function responseOf(fetched: Fetched): Response {
+  const { wire, type, urlList } = fetched;
+  const isOpaque = type === "opaque" || type === "opaqueredirect";
+  const response = withStatus(
+    new Response(isOpaque ? null : wire.body, {
+      statusText: isOpaque ? "" : wire.statusText,
+      headers: filtered(fetched),
+    }),
+    isOpaque ? 0 : wire.status,
+  );
+  Object.defineProperty(response, "type", { value: type });
+  if (type !== "opaque") {
+    const url = new URL(urlList.at(-1) ?? "");
+    url.hash = "";
+    response.url = url.href;
+  }
+  response.redirected = !isOpaque && urlList.length > 1;
+  return response;
+}
+
+function outgoing(headers: Headers): Array<[string, string]> {
+  const userAgent = (globalThis.navigator as Navigator | undefined)?.userAgent;
+  if (userAgent != null && !headers.has("user-agent"))
+    headers.set("user-agent", userAgent);
+  return [...headers.entries()];
+}
+
+function bufferOf(bytes: Uint8Array<ArrayBuffer> | null): ArrayBuffer | null {
+  return bytes == null
+    ? null
+    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+type SyncTransport = NonNullable<Host["requestSync"]>;
+
+function fetchSync(
+  requestSync: SyncTransport,
+  steps: Generator<Hop, Fetched, Wire>,
+  timeout: number,
+): ReturnType<SyncFetch["send"]> {
+  const started = Date.now();
+  let step = steps.next();
+  let bytes: Uint8Array | null = null;
+  while (step.done !== true) {
+    const hop = step.value;
+    const remaining =
+      bytes != null && timeout > 0 ? timeout - (Date.now() - started) : timeout;
+    if (timeout > 0 && remaining <= 0) return "timeout";
+    const [json, data] = requestSync(
+      hop.method,
+      hop.url,
+      outgoing(hop.headers),
+      bufferOf(hop.body),
+      remaining,
+      hop.hasCredentials,
+    );
+    const reply = JSON.parse(json) as SyncWire;
+    if ("error" in reply) return reply.isTimeout === true ? "timeout" : "error";
+    bytes = new Uint8Array(data);
+    step = steps.next({
+      status: reply.status,
+      statusText: reply.statusText,
+      url: reply.url,
+      headers: new Headers(reply.headers),
+      body: null,
+      discard: () => {},
+    });
+  }
+  const response = responseOf(step.value);
+  return {
+    response,
+    bytes: bytes == null || response.status === 0 ? new Uint8Array(0) : bytes,
+  };
+}
+
 type Pending = {
-  resolve: (response: Response) => void;
+  resolve: (wire: Wire) => void;
   reject: (error: unknown) => void;
   controller: ReadableStreamDefaultController<Uint8Array> | null;
-  url: string;
 };
 
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
   const pending = new Map<number, Pending>();
-  const origin = native.baseURL == null ? null : new URL(native.baseURL).origin;
+  const preflights = new Map<string, Preflight>();
   let nextId = 0;
+  const clientOrigin = (): string => {
+    const href =
+      (globalThis as { location?: { href?: string } }).location?.href ??
+      native.baseURL;
+    if (href == null) return "null";
+    try {
+      return new URL(href).origin;
+    } catch {
+      return "null";
+    }
+  };
+  const discard = (id: number): void => {
+    if (pending.delete(id)) native.cancelRequest?.(id);
+  };
   native.responded = (id, status, statusText, url, headers) => {
     const entry = pending.get(id);
     if (entry == null) return;
@@ -458,16 +1108,19 @@ export function createFetch(
             entry.controller = controller;
           },
           cancel() {
-            if (pending.delete(id)) native.cancelRequest?.(id);
+            discard(id);
           },
         });
-    const response = withStatus(
-      new Response(body, { statusText, headers }),
+    entry.resolve({
       status,
-    );
-    response.url = url;
-    response.redirected = url !== entry.url;
-    entry.resolve(response);
+      statusText,
+      url,
+      headers: new Headers(headers),
+      body,
+      discard: () => {
+        discard(id);
+      },
+    });
   };
   native.received = (id, chunk) => {
     pending.get(id)?.controller?.enqueue(new Uint8Array(chunk));
@@ -485,6 +1138,35 @@ export function createFetch(
     else
       entry.controller.error(new TypeError("network error", { cause: error }));
   };
+  const { requestSync } = native;
+  if (requestSync != null)
+    sync.fetch = {
+      isWorker: native.worker != null,
+      send(request, timeout) {
+        if (blobs.has(request)) {
+          try {
+            return blobResponse(request, false);
+          } catch {
+            return "error";
+          }
+        }
+        try {
+          return fetchSync(
+            requestSync,
+            fetching(
+              request,
+              clientOrigin(),
+              payloads.get(request) ?? null,
+              null,
+              preflights,
+            ),
+            timeout,
+          );
+        } catch {
+          return "error";
+        }
+      },
+    };
   return async function fetch(
     input: string | URL | Request,
     init?: RequestInit,
@@ -492,6 +1174,7 @@ export function createFetch(
     const request = new Request(input, init);
     const { signal } = request;
     signal?.throwIfAborted();
+    if (blobs.has(request)) return blobResponse(request, true).response;
     const stream =
       native.web != null && !payloads.has(request) ? request.body : null;
     const body =
@@ -500,56 +1183,46 @@ export function createFetch(
         : (payloads.get(request) ??
           (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
-    const headers = new Headers(request.headers);
-    const userAgent = (globalThis.navigator as Navigator | undefined)
-      ?.userAgent;
-    if (userAgent != null && !headers.has("user-agent"))
-      headers.set("user-agent", userAgent);
-    if (
-      origin != null &&
-      request.method !== "GET" &&
-      request.method !== "HEAD" &&
-      new URL(request.url).origin === origin
-    )
-      headers.set("origin", origin);
-    const id = ++nextId;
-    return new Promise<Response>((resolve, reject) => {
-      const entry: Pending = {
-        resolve,
-        reject,
-        controller: null,
-        url: request.url,
-      };
-      pending.set(id, entry);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          if (!pending.has(id)) return;
-          pending.delete(id);
-          native.cancelRequest?.(id);
-          const reason: unknown = signal.reason;
-          if (entry.controller == null) reject(reason);
-          else entry.controller.error(reason);
-        },
-        { once: true },
-      );
-      if (stream != null) {
-        upload(id, request, [...headers.entries()], stream);
-        return;
-      }
-      native.request?.(
-        id,
-        request.method,
-        request.url,
-        [...headers.entries()],
-        body == null
-          ? null
-          : body.buffer.slice(
-              body.byteOffset,
-              body.byteOffset + body.byteLength,
-            ),
-      );
-    });
+    const current = { id: 0 };
+    signal?.addEventListener(
+      "abort",
+      () => {
+        const entry = pending.get(current.id);
+        if (entry == null) return;
+        discard(current.id);
+        const reason: unknown = signal.reason;
+        if (entry.controller == null) entry.reject(reason);
+        else entry.controller.error(reason);
+      },
+      { once: true },
+    );
+    const send = async (hop: Hop): Promise<Wire> => {
+      signal?.throwIfAborted();
+      const id = ++nextId;
+      current.id = id;
+      const headers = outgoing(hop.headers);
+      return new Promise<Wire>((resolve, reject) => {
+        pending.set(id, { resolve, reject, controller: null });
+        if (hop.stream != null) {
+          upload(id, hop, headers, hop.stream);
+          return;
+        }
+        native.request?.(
+          id,
+          hop.method,
+          hop.url,
+          headers,
+          bufferOf(hop.body),
+          hop.hasCredentials,
+        );
+      });
+    };
+    const steps = fetching(request, clientOrigin(), body, stream, preflights);
+    let step = steps.next();
+    while (step.done !== true) step = steps.next(await send(step.value));
+    const response = responseOf(step.value);
+    if (response.status === 0) step.value.wire.discard();
+    return response;
   };
 
   function fail(id: number, error: unknown): void {
@@ -563,7 +1236,7 @@ export function createFetch(
 
   function upload(
     id: number,
-    request: Request,
+    request: Hop,
     headers: Array<[string, string]>,
     stream: ReadableStream<Uint8Array>,
   ): void {
@@ -576,6 +1249,7 @@ export function createFetch(
               method: request.method,
               url: request.url,
               headers,
+              credentials: request.hasCredentials,
             })
           : "{}",
         data,

@@ -306,6 +306,8 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   }
   out.push_back(static_cast<float>(paint.hole_count));
   for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
+  out.push_back(static_cast<float>(paint.clip_count));
+  for (size_t i = 0; i < paint.clip_count; ++i) out.insert(out.end(), paint.clips[i], paint.clips[i] + 4);
   return out;
 }
 
@@ -400,19 +402,20 @@ class Chunk : public jsi::MutableBuffer {
   std::vector<uint8_t> bytes_;
 };
 
-class WorkerScripts {
+class BlockingFetch {
  public:
-  WorkerScripts(JNIEnv* env, jobject owner) {
+  BlockingFetch(JNIEnv* env, jobject owner) {
     env->GetJavaVM(&vm_);
     owner_ = env->NewGlobalRef(owner);
     jclass type = env->GetObjectClass(owner);
     method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
+    request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
     env->DeleteLocalRef(type);
   }
-  WorkerScripts(const WorkerScripts&) = delete;
-  WorkerScripts& operator=(const WorkerScripts&) = delete;
+  BlockingFetch(const BlockingFetch&) = delete;
+  BlockingFetch& operator=(const BlockingFetch&) = delete;
 
-  ~WorkerScripts() {
+  ~BlockingFetch() {
     JNIEnv* env = nullptr;
     bool attached = false;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
@@ -447,17 +450,67 @@ class WorkerScripts {
     return out;
   }
 
+  sveltenative::SyncReply request(const sveltenative::SyncRequest& request) const {
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return {R"({"error":"no JNI environment"})", {}};
+    auto text = [env](const std::string& value) {
+      return javaString(env, reinterpret_cast<const uint8_t*>(value.data()), value.size());
+    };
+    jstring method = text(request.method);
+    jstring url = text(request.url);
+    jclass stringType = env->FindClass("java/lang/String");
+    jobjectArray headers = env->NewObjectArray(static_cast<jsize>(request.headers.size() * 2), stringType, nullptr);
+    env->DeleteLocalRef(stringType);
+    jsize index = 0;
+    for (const auto& [name, value] : request.headers) {
+      for (const std::string* part : {&name, &value}) {
+        jstring item = text(*part);
+        env->SetObjectArrayElement(headers, index++, item);
+        env->DeleteLocalRef(item);
+      }
+    }
+    jbyteArray body = nullptr;
+    if (request.body) {
+      body = env->NewByteArray(static_cast<jsize>(request.body->size()));
+      env->SetByteArrayRegion(body, 0, static_cast<jsize>(request.body->size()), reinterpret_cast<const jbyte*>(request.body->data()));
+    }
+    auto reply = static_cast<jobjectArray>(
+        env->CallObjectMethod(owner_, request_, method, url, headers, body, request.timeout, static_cast<jboolean>(request.credentials)));
+    for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers), static_cast<jobject>(body)}) {
+      if (ref != nullptr) env->DeleteLocalRef(ref);
+    }
+    if (env->ExceptionCheck() || reply == nullptr) {
+      env->ExceptionClear();
+      return {R"({"error":"the request failed"})", {}};
+    }
+    auto json = static_cast<jstring>(env->GetObjectArrayElement(reply, 0));
+    auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(reply, 1));
+    sveltenative::SyncReply out;
+    const char* chars = env->GetStringUTFChars(json, nullptr);
+    out.json = chars;
+    env->ReleaseStringUTFChars(json, chars);
+    if (bytes != nullptr) {
+      out.body.resize(static_cast<size_t>(env->GetArrayLength(bytes)));
+      env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.body.size()), reinterpret_cast<jbyte*>(out.body.data()));
+      env->DeleteLocalRef(bytes);
+    }
+    env->DeleteLocalRef(json);
+    env->DeleteLocalRef(reply);
+    return out;
+  }
+
  private:
   JavaVM* vm_ = nullptr;
   jobject owner_ = nullptr;
   jmethodID method_ = nullptr;
+  jmethodID request_ = nullptr;
 };
 
-std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(JNIEnv* env, jobject owner) {
-  auto scripts = std::make_shared<WorkerScripts>(env, owner);
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "android";
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->request = [scripts](const sveltenative::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](sveltenative::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
                                      ANDROID_LOG_ERROR};
@@ -500,8 +553,7 @@ struct Host {
   jmethodID setCookie;
   jmethodID openURL;
   jmethodID share;
-  jmethodID readClipboard;
-  jmethodID writeClipboard;
+  jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
   jmethodID scrollTo;
@@ -528,6 +580,7 @@ struct Host {
   ALooper* looper = nullptr;
   int portsFd = -1;
   uint32_t ports = 0;
+  std::shared_ptr<BlockingFetch> fetches;
   std::unique_ptr<sveltenative::Workers> workers;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
@@ -1224,7 +1277,8 @@ struct Host {
         e->SetByteArrayRegion(body, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(start));
       }
     }
-    e->CallVoidMethod(owner, request, id, method, url, headers, body);
+    jboolean credentials = count < 6 || !args[5].isBool() || args[5].getBool();
+    e->CallVoidMethod(owner, request, id, method, url, headers, body, credentials);
     for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers),
                         static_cast<jobject>(body), static_cast<jobject>(stringClass)}) {
       if (ref != nullptr) e->DeleteLocalRef(ref);
@@ -1293,7 +1347,7 @@ struct Host {
     jsi::Array languageList(rt, tags.size());
     for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
     bridge.setProperty(rt, "languages", languageList);
-    bridge.setProperty(rt, "request", function("request", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 3) throw jsi::JSError(rt, "request takes an id, a method, and a URL");
       startRequest(rt, args, count);
       return jsi::Value::undefined();
@@ -1318,6 +1372,9 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [fetches = fetches](const sveltenative::SyncRequest& request) {
+      return fetches->request(request);
+    }));
     bridge.setProperty(rt, "cancelRequest", function("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
@@ -1339,6 +1396,12 @@ struct Host {
       sync(true);
       wake();
       return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "text", function("text", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::null();
+      std::string text = args[0].asString(rt).utf8(rt);
+      SnStr value = sn_core_text(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+      return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
     }));
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
@@ -1518,21 +1581,20 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      JNIEnv* e = env();
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
-      check(rt, e);
-      std::u16string out = nativeString(e, text);
-      e->DeleteLocalRef(text);
-      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
-    }));
-    bridge.setProperty(rt, "writeClipboard", function("writeClipboard", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
+    bridge.setProperty(rt, "wordBreaks", function("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(rt, jsi::Array(rt, 0));
       JNIEnv* e = env();
       jstring text = javaString(e, args[0].asString(rt).utf16(rt));
-      call(rt, writeClipboard, text);
+      auto breaks = static_cast<jintArray>(e->CallObjectMethod(owner, wordBreaks, text));
       e->DeleteLocalRef(text);
-      return jsi::Value::undefined();
+      check(rt, e);
+      jsize length = e->GetArrayLength(breaks);
+      std::vector<jint> values(static_cast<size_t>(length));
+      e->GetIntArrayRegion(breaks, 0, length, values.data());
+      e->DeleteLocalRef(breaks);
+      jsi::Array out(rt, values.size());
+      for (size_t i = 0; i < values.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+      return jsi::Value(rt, out);
     }));
     auto byId = [this, &function](const char* name, jmethodID* method) {
       return function(name, 1, [this, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -1827,6 +1889,10 @@ struct Host {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
 
+  void scrollEnded(uint32_t id) {
+    enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
+  }
+
   void loaded(uint32_t id, int32_t width, int32_t height) {
     enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
   }
@@ -1939,7 +2005,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
-  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
+  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->web = env->GetMethodID(type, "web", "(Ljava/lang/String;DLjava/lang/String;[B)Ljava/lang/String;");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
@@ -1956,8 +2022,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-  host->readClipboard = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
-  host->writeClipboard = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
+  host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
@@ -1979,7 +2044,8 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
-  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
+  host->fetches = std::make_shared<BlockingFetch>(env, owner);
+  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = sveltenative::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);
@@ -2128,6 +2194,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jo
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                        jfloat y) {
   from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
+  from(handle)->scrollEnded(static_cast<uint32_t>(id));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
@@ -2302,6 +2372,15 @@ JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv
   return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                         jfloat x, jfloat y, jfloat dx, jfloat dy) {
+  float out[2] = {0, 0};
+  if (!sn_core_snap(from(handle)->core, static_cast<uint32_t>(id), x, y, dx, dy, out)) return nullptr;
+  jfloatArray result = env->NewFloatArray(2);
+  env->SetFloatArrayRegion(result, 0, 2, out);
+  return result;
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
                                                                              jint surface, jfloat x, jfloat y) {
   return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
@@ -2363,6 +2442,26 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
   delete host;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string address(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  SnBlob blob{};
+  if (!sn_blobs_read({reinterpret_cast<const uint8_t*>(address.data()), address.size()}, &blob)) return nullptr;
+  std::string kind = blob.kind.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(blob.kind.ptr), blob.kind.len);
+  jbyteArray data = env->NewByteArray(static_cast<jsize>(blob.data.len));
+  env->SetByteArrayRegion(data, 0, static_cast<jsize>(blob.data.len), reinterpret_cast<const jbyte*>(blob.data.ptr));
+  jclass object = env->FindClass("java/lang/Object");
+  jobjectArray out = env->NewObjectArray(2, object, nullptr);
+  jstring type = env->NewStringUTF(kind.c_str());
+  env->SetObjectArrayElement(out, 0, type);
+  env->SetObjectArrayElement(out, 1, data);
+  env->DeleteLocalRef(type);
+  env->DeleteLocalRef(data);
+  env->DeleteLocalRef(object);
+  return out;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,

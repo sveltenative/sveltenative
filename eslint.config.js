@@ -12,6 +12,7 @@ export default antfu(
       "**/.cxx/**",
       "target/**",
       ".oracle/**",
+      "packages/core/src/dom/frame-relay.js",
     ],
     stylistic: false,
     markdown: false,

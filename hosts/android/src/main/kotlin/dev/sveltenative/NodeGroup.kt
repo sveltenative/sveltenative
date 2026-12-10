@@ -44,7 +44,7 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
     if (node.pieces == null) return drawNode(canvas, node, null, drawingTime)
     val start = indexOfChild(node)
     if (start > 0 && inRun(getChildAt(start - 1), node.pieceContext)) return false
-    val run = ArrayList<Pair<NodeView, Piece>>()
+    val run = ArrayList<Pair<NodeView, PlanePiece>>()
     var position = start
     while (position < childCount && inRun(getChildAt(position), node.pieceContext)) {
       val member = getChildAt(position) as NodeView
@@ -93,4 +93,4 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
   }
 }
 
-internal class Piece(val order: Float, val path: Path?)
+internal class PlanePiece(val order: Float, val path: Path?)

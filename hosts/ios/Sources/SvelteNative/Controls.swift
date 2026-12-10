@@ -8,6 +8,7 @@ protocol TextControlOwner: AnyObject {
   func textControlShouldReturn(_ control: any TextControl) -> Bool
   func textControlDidBeginEditing(_ control: any TextControl)
   func textControlDidEndEditing(_ control: any TextControl)
+  func textControlShouldPaste(_ control: any TextControl) -> Bool
 }
 
 struct FieldConfig: Equatable {
@@ -255,6 +256,10 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     _ = owner?.textControlShouldReturn(self)
   }
 
+  override func paste(_ sender: Any?) {
+    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+  }
+
   @objc private func changed() {
     owner?.textControlDidChange(self)
   }
@@ -318,6 +323,10 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   }
 
   var isUsable: Bool { config?.isDisabled != true }
+
+  override func paste(_ sender: Any?) {
+    if owner?.textControlShouldPaste(self) ?? true { super.paste(sender) }
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()

@@ -9,7 +9,7 @@ use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, ceil64, floor64, snap};
+use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, Part, ceil64, floor64, snap};
 use crate::style::{
     ComputedStyle, Display, LineHeight, OverflowWrap, Position, TextAlign, TextTransform,
     UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak,
@@ -28,6 +28,7 @@ const SOFT: u8 = 1;
 const HARD: u8 = 2;
 const EPSILON: f32 = 1e-3;
 const NO_KEY: u64 = u64::MAX;
+const NO_SOURCE: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ItemKind {
@@ -119,6 +120,7 @@ pub(super) struct Fragment {
 
 pub(super) struct Inline {
     text: String,
+    source: Vec<u32>,
     items: Vec<Item>,
     boxes: Vec<InlineBox>,
     pieces: Vec<Piece>,
@@ -284,6 +286,7 @@ pub(super) struct Arranged {
 
 struct Builder {
     text: String,
+    source: Vec<u32>,
     items: Vec<Item>,
     boxes: Vec<InlineBox>,
     atomics: Vec<usize>,
@@ -304,6 +307,7 @@ impl Builder {
     ) {
         let start = self.text.len() as u32;
         self.text.push_str(text);
+        self.source.resize(self.text.len(), NO_SOURCE);
         self.items.push(Item {
             kind,
             node,
@@ -526,6 +530,7 @@ impl Layout<'_> {
         let root = self.inline_box(style_of, None, NONE);
         let mut builder = Builder {
             text: String::new(),
+            source: Vec::new(),
             items: Vec::new(),
             boxes: vec![root],
             atomics: Vec::new(),
@@ -557,6 +562,7 @@ impl Layout<'_> {
         });
         let mut inline = Inline {
             text: builder.text,
+            source: builder.source,
             items: builder.items,
             boxes: builder.boxes,
             pieces: Vec::new(),
@@ -634,9 +640,19 @@ impl Layout<'_> {
                         let (open, close) = controls(style);
                         builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
                         let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        let mut parts = Vec::new();
                         for child in nodes {
+                            if self.is_part(child) {
+                                parts.push(child);
+                                continue;
+                            }
+                            if !parts.is_empty() && self.is_blank(child) {
+                                continue;
+                            }
+                            self.inline_table(builder, node, &mut parts, index, children);
                             self.inline_node(builder, child, index, children);
                         }
+                        self.inline_table(builder, node, &mut parts, index, children);
                         builder.push(ItemKind::Close, node, node, index, u32::from(index), close);
                     }
                     _ => {
@@ -654,6 +670,28 @@ impl Layout<'_> {
             }
             Kind::Comment | Kind::Fragment => {}
         }
+    }
+
+    fn inline_table(
+        &mut self,
+        builder: &mut Builder,
+        parent: NodeId,
+        parts: &mut Vec<NodeId>,
+        owner: u16,
+        children: &mut Vec<usize>,
+    ) {
+        let Some(&first) = parts.first() else {
+            return;
+        };
+        let boxes = self.table_boxes(parent, std::mem::take(parts));
+        let child = self.anonymous_part(parent, Part::Table, boxes);
+        children.push(child);
+        let style_of = builder.boxes[usize::from(owner)].element;
+        let aux = builder.atomics.len() as u32;
+        builder.atomics.push(child);
+        builder.push(ItemKind::Atomic, first, style_of, owner, aux, "\u{FFFC}");
+        builder.pending = false;
+        builder.word_start = true;
     }
 
     fn inline_text(
@@ -676,27 +714,38 @@ impl Layout<'_> {
         );
         let font = self.state.fonts.id(style, self.measurer);
         let mut buffer = String::new();
-        let flush = |builder: &mut Builder, buffer: &mut String| {
+        let mut offsets: Vec<u32> = Vec::new();
+        let flush = |builder: &mut Builder, buffer: &mut String, offsets: &mut Vec<u32>| {
             if !buffer.is_empty() {
+                let start = builder.text.len();
                 builder.push(ItemKind::Text, node, parent, owner, font, buffer);
+                builder.source[start..].copy_from_slice(offsets);
                 buffer.clear();
+                offsets.clear();
             }
         };
+        let mut at = 0u32;
         for ch in raw.chars() {
+            let offset = at;
+            at += ch.len_utf16() as u32;
             match ch {
                 '\r' => {}
                 '\n' if keeps_newlines => {
                     if mode == WhiteSpace::PreLine && builder.pending && buffer.ends_with(' ') {
                         buffer.pop();
+                        offsets.pop();
                     }
-                    flush(builder, &mut buffer);
+                    flush(builder, &mut buffer, &mut offsets);
+                    let start = builder.text.len();
                     builder.push(ItemKind::Break, node, parent, owner, 0, "\n");
+                    builder.source[start] = offset;
                     builder.pending = collapses;
                     builder.word_start = true;
                 }
                 ' ' | '\t' | '\n' | '\x0c' if collapses => {
                     if !builder.pending {
                         buffer.push(' ');
+                        offsets.push(offset);
                         builder.pending = true;
                     }
                     builder.word_start = true;
@@ -708,11 +757,12 @@ impl Layout<'_> {
                         style.text_transform,
                         &mut builder.word_start,
                     );
+                    offsets.resize(buffer.len(), offset);
                     builder.pending = false;
                 }
             }
         }
-        flush(builder, &mut buffer);
+        flush(builder, &mut buffer, &mut offsets);
     }
 
     fn segment(&mut self, inline: &mut Inline, base: Option<Level>) {
@@ -925,6 +975,26 @@ impl Layout<'_> {
         inline.widths = vec![f32::NAN; pieces.len()];
         inline.pieces = pieces;
     }
+}
+
+fn source_of(
+    text: &str,
+    source: &[u32],
+    item: Item,
+    start: u32,
+    end: u32,
+    length: u32,
+) -> Rc<[u32]> {
+    let mut out: Vec<u32> = text[start as usize..end as usize]
+        .char_indices()
+        .map(|(at, _)| source[start as usize + at])
+        .collect();
+    out.push(if end < item.end {
+        source[end as usize]
+    } else {
+        length
+    });
+    out.into()
 }
 
 fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
@@ -1314,17 +1384,21 @@ impl Layout<'_> {
         basis: Option<f32>,
         perform: bool,
     ) -> Atomic {
-        let Some(element) = self.state.boxes[child].element else {
-            return Atomic::default();
-        };
+        let anonymous = self.state.boxes[child].element.is_none();
+        let element = self.state.boxes[child]
+            .element
+            .unwrap_or(self.state.boxes[child].style_of);
         let Some(style) = self.style(element) else {
             return Atomic::default();
         };
         let width = basis.unwrap_or(0.0);
-        let margin: [f32; 4] =
-            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))));
+        let margin: [f32; 4] = if anonymous {
+            [0.0; 4]
+        } else {
+            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))))
+        };
         let horizontal = margin[1] + margin[3];
-        let block = !style.display.is_inline_level();
+        let block = !anonymous && !style.display.is_inline_level();
         let available_width = match available {
             AvailableSpace::Definite(space) => {
                 AvailableSpace::Definite((space - horizontal).max(0.0))
@@ -1416,7 +1490,8 @@ impl Layout<'_> {
             Content::Image | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
-                Control::TextField | Control::TextArea => centered(),
+                Control::TextArea => bottom,
+                Control::TextField => centered(),
             },
             _ if let Some(widget) = self
                 .tree
@@ -1430,6 +1505,13 @@ impl Layout<'_> {
                 ) =>
             {
                 top + baseline
+            }
+            _ if self
+                .tree
+                .element(element)
+                .is_some_and(crate::tree::Element::is_menu_list) =>
+            {
+                centered()
             }
             _ => {
                 let flex_like = matches!(
@@ -1894,8 +1976,8 @@ impl Layout<'_> {
         let visual = x - hanging + if first && rtl { indent } else { 0.0 };
         let free = width - visual;
         let align_right = match root_style.text_align {
-            TextAlign::Left => Some(false),
-            TextAlign::Right => Some(true),
+            TextAlign::Left | TextAlign::WebkitLeft => Some(false),
+            TextAlign::Right | TextAlign::WebkitRight => Some(true),
             TextAlign::Center | TextAlign::WebkitCenter => None,
             TextAlign::Start | TextAlign::Justify => Some(rtl),
             TextAlign::End => Some(!rtl),
@@ -2136,7 +2218,19 @@ impl Layout<'_> {
                         let unit_rtl = unit.level % 2 == 1;
                         let style = self.style(item.style_of).expect("styled");
                         let y = oy + top + base_of(owner) - owner_box.ascent + dy;
+                        let length = match &self.tree.node(item.node).kind {
+                            Kind::Text(raw) => raw.encode_utf16().count() as u32,
+                            _ => 0,
+                        };
                         let mut push = |end: u32, unit_width: f32, x: f32, hidden: bool| {
+                            let source = source_of(
+                                &inline.text,
+                                &inline.source,
+                                item,
+                                unit.start,
+                                end,
+                                length,
+                            );
                             inline.fragments.push(Fragment {
                                 node: item.node,
                                 style_of: item.style_of,
@@ -2146,6 +2240,7 @@ impl Layout<'_> {
                                 height: owner_box.ascent + owner_box.descent,
                                 paint: Paint::Text {
                                     text: Rc::from(&inline.text[unit.start as usize..end as usize]),
+                                    source,
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
@@ -2160,6 +2255,7 @@ impl Layout<'_> {
                                     } else {
                                         owner_box.opacity
                                     },
+                                    line: [owner_box.ascent - base_of(owner), height],
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -2193,6 +2289,29 @@ impl Layout<'_> {
                             height: owner_box.ascent + owner_box.descent,
                             paint: Paint::Inline { cut: 0 },
                             hidden,
+                            margin: [0.0; 4],
+                            padding: [0.0; 4],
+                        });
+                    }
+                    ItemKind::Break => {
+                        let at = inline.source[item.start as usize];
+                        inline.fragments.push(Fragment {
+                            node: item.node,
+                            style_of: item.style_of,
+                            x: ox + offset + unit.x + dx,
+                            y: oy + top + base_of(owner) - owner_box.ascent + dy,
+                            width: 0.0,
+                            height: owner_box.ascent + owner_box.descent,
+                            paint: Paint::Text {
+                                text: Rc::from("\n"),
+                                source: Rc::from([at, at + 1]),
+                                baseline: owner_box.ascent,
+                                rtl: false,
+                                word_spacing: 0.0,
+                                opacity: 0.0,
+                                line: [owner_box.ascent - base_of(owner), height],
+                            },
+                            hidden: true,
                             margin: [0.0; 4],
                             padding: [0.0; 4],
                         });
@@ -2241,7 +2360,7 @@ impl Layout<'_> {
                             },
                         });
                     }
-                    ItemKind::Open | ItemKind::Close | ItemKind::Break | ItemKind::Control => {}
+                    ItemKind::Open | ItemKind::Close | ItemKind::Control => {}
                 }
             }
             for b in 1..boxes {
@@ -2289,10 +2408,12 @@ impl Layout<'_> {
                     height: root_box.ascent + root_box.descent,
                     paint: Paint::Text {
                         text: Rc::from("\u{2026}"),
+                        source: Rc::from([]),
                         baseline: root_box.ascent,
                         rtl,
                         word_spacing: 0.0,
                         opacity: 1.0,
+                        line: [root_box.ascent - baseline, height],
                     },
                     hidden,
                     margin: [0.0; 4],

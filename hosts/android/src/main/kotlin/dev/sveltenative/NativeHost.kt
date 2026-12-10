@@ -1,9 +1,9 @@
 package dev.sveltenative
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.AssetManager
+import android.icu.text.BreakIterator
+import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -118,6 +118,11 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
 
+  fun scrollEnded(id: Int) { if (handle != 0L) nativeScrollEnded(handle, id) }
+
+  fun snap(id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray? =
+    if (handle == 0L) null else nativeSnap(handle, id, x, y, dx, dy)
+
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
 
   fun loaded(id: Int, width: Int, height: Int) { if (handle != 0L) nativeLoaded(handle, id, width, height) }
@@ -161,8 +166,17 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     cancels: IntArray,
   ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
-    view.network.request(id, method, url, headers, body)
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
+    view.network.request(id, method, url, headers, body, credentials)
+
+  fun requestSync(
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    timeout: Double,
+    credentials: Boolean,
+  ): Array<Any?> = view.network.requestSync(method, url, headers, body, timeout, credentials)
 
   fun cancelRequest(id: Int) = view.network.cancel(id)
 
@@ -230,16 +244,18 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     handler.post { if (handle != 0L) nativeShared(handle, id, isStarted) }
   }
 
-  fun readClipboard(): String {
-    val clip = clipboard.primaryClip ?: return ""
-    if (clip.itemCount == 0) return ""
-    return clip.getItemAt(0).coerceToText(view.context).toString()
+  fun wordBreaks(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val words = BreakIterator.getWordInstance(ULocale.getDefault())
+    words.setText(text)
+    val breaks = ArrayList<Int>()
+    var at = words.first()
+    while (at != BreakIterator.DONE) {
+      breaks.add(at)
+      at = words.next()
+    }
+    return breaks.toIntArray()
   }
-
-  fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
-
-  private val clipboard: ClipboardManager
-    get() = view.context.getSystemService(ClipboardManager::class.java)
 
   fun focus(id: Int) = view.focus(id)
 
@@ -294,6 +310,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativeTouchAction(handle: Long, id: Int): Int
+  private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
@@ -318,6 +335,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeShot(handle: Long, png: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeScrollEnded(handle: Long, id: Int)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
   private external fun nativeLoaded(handle: Long, id: Int, width: Int, height: Int)
