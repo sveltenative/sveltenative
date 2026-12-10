@@ -58,6 +58,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var pendingFocus: UInt32?
   private var isProgrammatic = false
   private var keyboardInset: CGFloat = 0
+  private var wanted: Array<WebFace> = []
 
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
@@ -70,7 +71,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     fonts = FontLoader(base: baseURL)
     core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
     super.init(frame: .zero)
-    textEngine.want = { [weak self] face in self?.fonts.load(face) }
+    textEngine.want = { [weak self] face in self?.want(face) }
     fonts.local = { [weak self] url in self?.bundled(url) }
     transport.local = { [weak self] url in self?.bundled(url) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
@@ -292,6 +293,19 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     sn_core_invalidate_fonts(core)
   }
 
+  private func want(_ face: WebFace) {
+    if wanted.isEmpty { scheduleRender() }
+    wanted.append(face)
+  }
+
+  private func loadWanted() -> Bool {
+    guard !wanted.isEmpty else { return false }
+    let faces = wanted
+    wanted = []
+    for face in faces { fonts.load(face) }
+    return true
+  }
+
   private func render() {
     syncFonts()
     let start = CACurrentMediaTime()
@@ -312,7 +326,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       pendingFocus = nil
       programmatic { _ = control.becomeFirstResponder() }
     }
-    if overlays.didRender() { render() }
+    if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
   }
 
