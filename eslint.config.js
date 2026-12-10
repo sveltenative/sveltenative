@@ -205,6 +205,7 @@ export default antfu(
       "unicorn/no-invalid-fetch-options": "off",
       "unicorn/no-invalid-response-options": "off",
       "unicorn/prefer-modern-dom-apis": "off",
+      "unicorn/prefer-module": "off",
     },
   },
   {

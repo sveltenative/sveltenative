@@ -2249,4 +2249,165 @@ export const methodProbes: Record<string, () => unknown> = {
       thrown: insertErrors.length,
     };
   },
+
+  legacyObjects() {
+    const legacyErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        legacyErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const describe = (target: object, key: PropertyKey): unknown => {
+      const found = Object.getOwnPropertyDescriptor(target, key);
+      if (found == null) return null;
+      return {
+        value:
+          found.value instanceof Node
+            ? (found.value as Element).id
+            : typeof found.value,
+        writable: found.writable,
+        enumerable: found.enumerable,
+        configurable: found.configurable,
+      };
+    };
+    const select = document.createElement("select");
+    select.innerHTML =
+      '<option id="a">a</option><option id="b" name="nb">b</option>';
+    const indexed = select as unknown as Record<string, unknown>;
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input id="i0" name="first"><input id="i1" name="action"><button id="i2" name="second"></button><img id="i3" name="pic"><input type="radio" name="radio" id="r1"><input type="radio" name="radio" id="r2">';
+    const named = form as unknown as Record<string, unknown>;
+    const div = document.createElement("div");
+    div.id = "d";
+    const before = [
+      Object.keys(select),
+      Reflect.ownKeys(select).length,
+      (indexed[0] as Element | undefined)?.id,
+      (indexed[1] as Element | undefined)?.id,
+      indexed[2] ?? null,
+      0 in select,
+      2 in select,
+      "nb" in select,
+      describe(select, 0),
+      describe(select, "1"),
+      describe(select, 2),
+    ];
+    const extra = document.createElement("option");
+    extra.id = "c";
+    indexed[3] = extra;
+    const afterSet = [
+      select.length,
+      (indexed[2] as Element | undefined)?.id ?? null,
+      (indexed[3] as Element | undefined)?.id,
+    ];
+    indexed[0] = null;
+    const afterNull = [select.length, (indexed[0] as Element | undefined)?.id];
+    const badSet = attempt(() => {
+      "use strict";
+      indexed[0] = "x";
+      return select.length;
+    });
+    const deleted = [
+      attempt(() => {
+        "use strict";
+        return delete indexed[0];
+      }),
+      attempt(() => {
+        "use strict";
+        return delete indexed[9];
+      }),
+    ];
+    const defined = [
+      attempt(() =>
+        Object.defineProperty(select, 0, { value: 1, configurable: true }),
+      ),
+      attempt(() => Object.defineProperty(select, 0, { get: () => 1 })),
+    ];
+    const expando = [
+      Reflect.defineProperty(select, "foo", { value: 1 }),
+      Object.keys(select),
+    ];
+    return {
+      select: {
+        before,
+        afterSet,
+        afterNull,
+        badSet,
+        deleted,
+        defined,
+        expando,
+      },
+      form: [
+        Object.keys(form),
+        Reflect.ownKeys(form),
+        (named[0] as Element | undefined)?.id,
+        (named[3] as Element | undefined)?.id ?? null,
+        (named.first as Element | undefined)?.id,
+        (named.action as Element | undefined)?.id,
+        (named.second as Element | undefined)?.id,
+        (named.pic as Element | undefined)?.id,
+        "first" in form,
+        "pic" in form,
+        describe(form, 0),
+        describe(form, "first"),
+        describe(form, "action"),
+        Object.getOwnPropertyNames(form),
+        attempt(() => {
+          "use strict";
+          named[0] = 1;
+          return named[0] === 1;
+        }),
+        attempt(() => {
+          "use strict";
+          named.first = 1;
+          return named.first === 1;
+        }),
+        attempt(() => {
+          "use strict";
+          named[7] = 1;
+        }),
+        attempt(() => Object.defineProperty(form, 0, { value: 1 })),
+        attempt(() => Object.defineProperty(form, "first", { value: 1 })),
+        attempt(() => {
+          "use strict";
+          return delete named.second;
+        }),
+        attempt(() => {
+          "use strict";
+          return delete named[0];
+        }),
+        attempt(() => {
+          "use strict";
+          named.expando = 1;
+          return named.expando;
+        }),
+        (() => {
+          const list = named.radio as RadioNodeList | undefined;
+          return [
+            list?.length,
+            Object.is(list, named.radio),
+            list instanceof RadioNodeList,
+          ];
+        })(),
+      ],
+      plain: [
+        Object.keys(div),
+        Reflect.ownKeys(div),
+        Object.getOwnPropertyNames(document.createTextNode("x")),
+        Reflect.ownKeys(document),
+        Reflect.ownKeys(document.createDocumentFragment()),
+        Reflect.ownKeys(document.createComment("c")),
+        Reflect.ownKeys(document.createAttribute("a")),
+        Reflect.ownKeys(div.attachShadow({ mode: "open" })),
+        Reflect.ownKeys(document.implementation.createHTMLDocument("")),
+        Reflect.ownKeys(document.createElement("svg")),
+      ],
+      thrown: legacyErrors.length,
+    };
+  },
 };

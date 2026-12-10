@@ -32,6 +32,7 @@ import {
   MATHML_NAMESPACE,
   SVG_NAMESPACE,
 } from "./dom/interfaces.ts";
+import { installLegacyObjects } from "./dom/legacy-objects.ts";
 import {
   controlsCollection,
   elementCollection,
@@ -954,12 +955,19 @@ export function setOwner(node: object, owner: SNDocument): void {
   owners.set(node, owner);
 }
 
+export const exotics: Partial<Record<string, (node: SNNode) => SNNode>> = {};
+
 export abstract class SNNode extends EventTarget {
-  constructor(create: (node: SNNode) => NodeSlots) {
+  constructor(
+    create: (node: SNNode) => NodeSlots,
+    exotic?: (node: SNNode) => SNNode,
+  ) {
     super();
-    const state = create(this);
-    states.set(this, state);
-    if (state.nodeId >= 0) lifetimes.register(this, state.nodeId);
+    const self = exotic?.(this) ?? this;
+    const state = create(self);
+    states.set(self, state);
+    if (state.nodeId >= 0) lifetimes.register(self, state.nodeId);
+    return self;
   }
 
   get nodeType(): number {
@@ -1699,6 +1707,7 @@ export class SNElement extends SNNode {
   ) {
     super(
       (node) => new ElementSlots(node as SNElement, nodeId, tag, namespace),
+      namespace === HTML_NAMESPACE ? exotics[tag] : undefined,
     );
   }
 
@@ -6195,7 +6204,7 @@ function isImageButton(element: SNElement): boolean {
   return slots(element).tag === "input" && element.type === "image";
 }
 
-function listedControls(form: SNElement): Array<SNElement> {
+export function listedControls(form: SNElement): Array<SNElement> {
   return formControls(form).filter((element) => !isImageButton(element));
 }
 
@@ -6294,6 +6303,10 @@ function formEnctype(value: string): string {
     : "application/x-www-form-urlencoded";
 }
 
+function builtin<T>(target: object, key: string): T {
+  return Reflect.get(Object.getPrototypeOf(target) as object, key, target) as T;
+}
+
 function formTarget(
   form: SNElement,
   submitter: SNElement | null,
@@ -6301,11 +6314,12 @@ function formTarget(
   const action = slots(submitter)?.attributes.get("formaction");
   const method = slots(submitter)?.attributes.get("formmethod")?.toLowerCase();
   return {
-    action: action == null ? form.action : resolveURL(action),
+    action:
+      action == null ? builtin<string>(form, "action") : resolveURL(action),
     method:
       method != null && ["post", "get", "dialog"].includes(method)
         ? method
-        : form.method,
+        : builtin<string>(form, "method"),
   };
 }
 
@@ -6370,7 +6384,8 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   }
   if (method !== "post") return;
   const override = slots(submitter)?.attributes.get("formenctype");
-  const enctype = override == null ? form.enctype : formEnctype(override);
+  const enctype =
+    override == null ? builtin<string>(form, "enctype") : formEnctype(override);
   const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
   if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
     return;
@@ -8528,3 +8543,4 @@ installHTMLMembers();
 installObservable();
 installElementMembers();
 installHTMLInsertion();
+installLegacyObjects();

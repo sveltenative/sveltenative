@@ -19,7 +19,7 @@ type ListState = {
 
 const states = new WeakMap<object, ListState>();
 
-function isIndex(key: string | symbol): key is string {
+export function isIndex(key: string | symbol): key is string {
   return typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key);
 }
 
@@ -397,6 +397,10 @@ export function controlsCollection(
   source: () => Array<SNElement>,
 ): HTMLFormControlsCollection {
   return new HTMLFormControlsCollection(TOKEN, stateFor(source));
+}
+
+export function radioNodeList(source: () => Array<SNElement>): RadioNodeList {
+  return new RadioNodeList(TOKEN, stateFor(source));
 }
 
 export function optionsCollection(
