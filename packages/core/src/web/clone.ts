@@ -98,8 +98,11 @@ function isDetached(buffer: ArrayBuffer): boolean {
 }
 
 function detach(buffer: ArrayBuffer): void {
-  const transfer: unknown = Reflect.get(buffer, "transfer");
-  if (typeof transfer === "function") Reflect.apply(transfer, buffer, []);
+  const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
+  const native: unknown =
+    hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");
+  if (typeof native === "function") Reflect.apply(native, undefined, [buffer]);
+  else buffer.transfer();
 }
 
 function isIterable(value: object): boolean {

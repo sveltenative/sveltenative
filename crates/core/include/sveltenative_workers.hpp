@@ -26,6 +26,14 @@
 
 namespace sveltenative {
 
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
+  return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
+                                                 .withMicrotaskQueue(true)
+                                                 .withES6BlockScoping(true)
+                                                 .withEnableHermesInternalTestMethods(true)
+                                                 .build());
+}
+
 enum class LogLevel { Log, Info, Debug, Warn, Error };
 
 struct WorkerPlatform {
@@ -172,8 +180,7 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = facebook::hermes::makeHermesRuntime(
-          ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+      auto runtime = makeRuntime();
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();
