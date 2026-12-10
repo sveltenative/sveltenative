@@ -1,5 +1,6 @@
 #import "SNEngine.h"
 #import "SNDateFormats.h"
+#import "SNIntlData.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -493,6 +494,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   host.setProperty(rt, "languages", languages);
   host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, SNDateFormats.json));
+  }));
+  host.setProperty(rt, "intlData", function("intlData", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3) return jsi::Value(jsString(rt, @""));
+    return jsi::Value(jsString(rt, [SNIntlData dataForKind:string(rt, args[0]) locale:string(rt, args[1]) request:string(rt, args[2])]));
   }));
   method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     apply(engine, rt, args[0], args[1]);

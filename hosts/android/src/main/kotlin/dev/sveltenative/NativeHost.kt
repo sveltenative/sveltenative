@@ -134,6 +134,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun dateFormats(): String = DateFormats.json(view.context)
 
+  fun intlData(kind: String, tag: String, request: String): String = IntlData.data(view.context, kind, tag, request)
+
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }

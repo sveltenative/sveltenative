@@ -90,12 +90,11 @@ function deficientOf<T extends object>(
   );
 }
 
-it("takes navigator.language as the default locale when a bundled locale covers it", () => {
-  expect(defaultLocale("tr-TR", ["tr", "en"])).toBe("tr-TR");
-  expect(defaultLocale("en-GB", ["tr", "en"])).toBe("en-GB");
-  expect(defaultLocale("fr-FR", ["tr", "en"])).toBe("en-US");
-  expect(defaultLocale("zh-Hant-TW", ["zh-Hant", "en"])).toBe("zh-Hant-TW");
-  expect(defaultLocale(undefined, ["tr", "en"])).toBe("en-US");
+it("takes the device's first language as the default locale, as a browser does", () => {
+  expect(defaultLocale("tr-TR")).toBe("tr-TR");
+  expect(defaultLocale("fr-fr")).toBe("fr-FR");
+  expect(defaultLocale("zh-Hant-TW")).toBe("zh-Hant-TW");
+  expect(defaultLocale(undefined)).toBe("en-US");
 });
 
 it("installs the missing Intl APIs lazily, with the app's locale data", async () => {
@@ -121,10 +120,6 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
       "resolvedOptions",
     ]),
   };
-  const expectedDate = new Intl.DateTimeFormat("tr", {
-    dateStyle: "long",
-    timeZone: "UTC",
-  }).format(DATE);
   const expectedDefault = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long",
     timeZone: "UTC",
@@ -159,7 +154,7 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
         dateStyle: "long",
         timeZone: "UTC",
       }).format(DATE),
-    ).toBe(expectedDate);
+    ).toBe(expectedDefault);
     expect(Intl.ListFormat).toBe(stubs.get("ListFormat"));
     expect(Intl.DateTimeFormat).not.toBe(stubs.get("DateTimeFormat"));
     expect((1234.5).toLocaleString("tr")).toBe(expected.at(-1));
@@ -167,7 +162,8 @@ it("installs the missing Intl APIs lazily, with the app's locale data", async ()
     expect(sample()).toEqual(expected);
     expect(Intl.Locale).toBe(NativeLocale);
     expect(Intl.ListFormat).not.toBe(stubs.get("ListFormat"));
-    expect(new Intl.PluralRules().resolvedOptions().locale).toBe("en-US");
+    expect(new Intl.PluralRules().resolvedOptions().locale).toBe("fr-FR");
+    expect(new Intl.PluralRules().select(1.5)).toBe("one");
     expect(
       new Intl.DateTimeFormat(undefined, {
         dateStyle: "long",
