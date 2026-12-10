@@ -136,6 +136,23 @@ impl Core {
             .collect()
     }
 
+    fn line_box(&self, frame: Frame, index: usize) -> Frame {
+        let Paint::Text { line, .. } = self.render[index].paint else {
+            return frame;
+        };
+        let Some(whole) = self
+            .run(index)
+            .and_then(|run| self.part(&run, 0.0, run.width))
+        else {
+            return frame;
+        };
+        Frame {
+            y: whole.y + line[0],
+            height: line[1],
+            ..frame
+        }
+    }
+
     fn piece_of(&self, frame: Frame, index: usize, from: usize, to: usize) -> Option<Value> {
         if self.render[index].hidden {
             return None;
@@ -520,6 +537,7 @@ impl Core {
                         .text_pieces(id as NodeId, start as u32, end as u32)
                         .into_iter()
                         .filter_map(|(frame, index, from, to)| {
+                            let frame = self.line_box(frame, index);
                             let frame = clip.map_or(frame, |clip| intersect(frame, clip));
                             (frame.width > 0.0 && frame.height > 0.0)
                                 .then(|| self.piece_of(frame, index, from, to))

@@ -2595,11 +2595,12 @@ impl Core {
             };
             let [top, right, bottom, left] = style.snap.margin;
             let exact = |value: f32| (value * 64.0).round() / 64.0;
+            let [x, y] = [exact(frame.x + shift[0]), exact(frame.y + shift[1])];
             let rect = snap::Rect {
-                x: exact(frame.x + shift[0]) - left,
-                y: exact(frame.y + shift[1]) - top,
-                width: frame.width + left + right,
-                height: frame.height + top + bottom,
+                x: x - left,
+                y: y - top,
+                width: exact(frame.x + frame.width + shift[0]) - x + left + right,
+                height: exact(frame.y + frame.height + shift[1]) - y + top + bottom,
             };
             let flip = if rect.width > outer { style.rtl } else { rtl };
             indices.push(Some(areas.len()));

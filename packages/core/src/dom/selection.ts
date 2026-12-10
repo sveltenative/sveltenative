@@ -827,9 +827,34 @@ export function selectedText(control: TextControl): string {
   return control.value.slice(start, end);
 }
 
+const userSelection: {
+  apply: (
+    selection: Selection,
+    range: Range | null,
+    isDirectional: boolean,
+    isBackward: boolean,
+  ) => void;
+} = { apply: () => {} };
+
+export function selectByUser(
+  selection: Selection,
+  range: Range | null,
+  isDirectional: boolean,
+  isBackward: boolean,
+): void {
+  userSelection.apply(selection, range, isDirectional, isBackward);
+}
+
 export class Selection {
+  static {
+    userSelection.apply = (selection, range, isDirectional, isBackward) => {
+      selection.set(range, isBackward, isDirectional);
+    };
+  }
+
   private range: Range | null = null;
   private isBackward = false;
+  private isDirectional = true;
   private readonly focused: () => TextControl | null;
 
   constructor(focused: () => TextControl | null) {
@@ -895,9 +920,14 @@ export class Selection {
     this.set(range, false);
   }
 
-  private set(range: Range | null, isBackward: boolean): void {
+  private set(
+    range: Range | null,
+    isBackward: boolean,
+    isDirectional = true,
+  ): void {
     this.range = range;
     this.isBackward = isBackward;
+    this.isDirectional = isDirectional;
     if (context.document != null) queueSelectionChange(context.document);
     selectionHooks.changed();
   }
@@ -918,7 +948,8 @@ export class Selection {
   }
 
   get direction(): string {
-    if (this.range == null || this.range.collapsed) return "none";
+    if (this.range == null || this.range.collapsed || !this.isDirectional)
+      return "none";
     return this.isBackward ? "backward" : "forward";
   }
 

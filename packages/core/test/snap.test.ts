@@ -211,3 +211,25 @@ it("fires the root scroller's events at the document", () => {
   setup.app?.settle();
   expect(events).toEqual(["scroll true", "scrollend true"]);
 });
+
+it("leaves a user scroll in progress alone when the page re-renders", () => {
+  const port = scroller(
+    "display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; width: 300px; height: 120px; margin-top: 16px",
+    rows(5).map(
+      () => "flex: none; width: 240px; height: 100px; scroll-snap-align: start",
+    ),
+  );
+  const note = document.createElement("p");
+  document.body.append(note);
+  const events = log(port, ALL);
+  for (const left of [61 / 3, 182 / 3, 421 / 3, 512 / 3]) {
+    setup.app?.scroll(port, left, 0);
+    note.textContent = String(left);
+    setup.app?.settle();
+    expect(port.scrollLeft).toBe(left);
+  }
+  note.remove();
+  expect(events.filter((event) => event !== "scroll")).toEqual([
+    "scrollsnapchanging - i1",
+  ]);
+});

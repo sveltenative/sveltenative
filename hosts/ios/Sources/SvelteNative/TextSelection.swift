@@ -130,16 +130,17 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     }
     text = state["text"] as? String ?? ""
     let next = state["menu"] as? Array<String> ?? []
+    let isChanged = next != items
+    items = next
     if next.isEmpty {
       if isMenuShown { menu.dismissMenu() }
       isMenuShown = false
-    } else if !isMenuShown || next != items {
+    } else if !isMenuShown || isChanged {
       menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: area.midX, y: area.minY)))
       isMenuShown = true
     } else {
       menu.updateVisibleMenuPosition(animated: false)
     }
-    items = next
   }
 
   @objc private func dragged(_ pan: UIPanGestureRecognizer) {
