@@ -27,7 +27,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 76;
+constexpr int STRIDE = 87;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -40,6 +40,7 @@ enum Flag : int32_t {
   DISABLED = 1 << 3,
   RTL = 1 << 4,
   CHECKED = 1 << 5,
+  PRESSED = 1 << 6,
   READONLY = 1 << 7,
   APPEARANCE = 1 << 8,
   DARK = 1 << 9,
@@ -250,6 +251,17 @@ void encodeShadow(std::vector<float>& out, const SnShadow& shadow) {
   out.push_back(shadow.inset ? 1.0f : 0.0f);
 }
 
+void encodeFilters(std::vector<float>& out, const SnFilter* filters, size_t count) {
+  out.push_back(static_cast<float>(count));
+  for (size_t i = 0; i < count; ++i) {
+    const SnFilter& filter = filters[i];
+    out.push_back(filter.kind);
+    out.push_back(filter.amount);
+    encodeShadow(out, filter.shadow);
+    out.insert(out.end(), filter.matrix, filter.matrix + 20);
+  }
+}
+
 std::vector<float> encodePaint(const SnPaint& paint) {
   std::vector<float> out{static_cast<float>(paint.shadow_count)};
   for (size_t i = 0; i < paint.shadow_count; ++i) encodeShadow(out, paint.shadows[i]);
@@ -267,15 +279,16 @@ std::vector<float> encodePaint(const SnPaint& paint) {
       encodeColor(out, layer.stops[stop].color);
       out.push_back(layer.stops[stop].offset);
     }
+    out.insert(out.end(), layer.step, layer.step + 2);
+    out.insert(out.end(), layer.origin, layer.origin + 4);
+    out.insert(out.end(), layer.position, layer.position + 4);
+    out.push_back(layer.size_mode);
+    out.insert(out.end(), layer.size, layer.size + 2);
+    out.push_back(static_cast<float>(layer.url.len));
+    for (size_t byte = 0; byte < layer.url.len; ++byte) out.push_back(layer.url.ptr[byte]);
   }
-  out.push_back(static_cast<float>(paint.filter_count));
-  for (size_t i = 0; i < paint.filter_count; ++i) {
-    const SnFilter& filter = paint.filters[i];
-    out.push_back(filter.kind);
-    out.push_back(filter.amount);
-    encodeShadow(out, filter.shadow);
-    out.insert(out.end(), filter.matrix, filter.matrix + 20);
-  }
+  encodeFilters(out, paint.filters, paint.filter_count);
+  encodeFilters(out, paint.backdrop, paint.backdrop_count);
   return out;
 }
 
@@ -528,13 +541,20 @@ struct Host {
     }
     node.reach = std::fmax(0.0f, source.outline_style == 0 ? 0.0f : source.outline_width + source.outline_offset);
     if (source.outline_style == 1) node.reach = std::fmax(node.reach, source.outline_offset + 3);
-    if (source.effects & 1) {
+    if (source.effects & 5) {
       SnPaint paint = sn_core_paint(core, source.id);
       for (size_t i = 0; i < paint.shadow_count; ++i) {
         const SnShadow& shadow = paint.shadows[i];
         if (shadow.inset) continue;
         node.reach = std::fmax(node.reach, std::fmax(std::fabs(shadow.x), std::fabs(shadow.y)) + shadow.blur + shadow.spread);
       }
+      float spill = 0;
+      for (size_t i = 0; i < paint.filter_count; ++i) {
+        const SnFilter& filter = paint.filters[i];
+        if (filter.kind == 0) spill += filter.amount * 3;
+        if (filter.kind == 9) spill += std::fmax(std::fabs(filter.shadow.x), std::fabs(filter.shadow.y)) + filter.shadow.blur * 1.5f;
+      }
+      node.reach += spill;
     }
     node.dirty = false;
     markDirty(source.id);
@@ -766,7 +786,7 @@ struct Host {
       int32_t* out = frame.data() + i * STRIDE;
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) |
-                      (node.readonly ? READONLY : 0) |
+                      (node.pressed ? PRESSED : 0) | (node.readonly ? READONLY : 0) |
                       (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
@@ -780,7 +800,9 @@ struct Host {
       for (int side = 0; side < 4; ++side) {
         out[9 + side] = bits(node.border_width[side]);
         out[13 + side] = argb(node.border_color[side]);
-        out[17 + side] = bits(node.border_radius[side]);
+        out[17 + side] = bits(node.border_radius[side * 2]);
+        out[76 + side] = bits(node.border_radius[side * 2 + 1]);
+        out[80 + side] = argb(node.border_inner_color[side]);
         out[27 + side] = bits(node.padding[side]);
         out[42 + side] = bits(node.image_rect[side]);
       }
@@ -825,6 +847,9 @@ struct Host {
       out[71] = bits(node.placeholder_font.letter_spacing);
       out[72] = node.border_style[0] | node.border_style[1] << 8 | node.border_style[2] << 16 | node.border_style[3] << 24;
       for (int k = 0; k < 3; ++k) out[73 + k] = bits(node.perspective[k]);
+      out[84] = argb(node.outline_shades[0]);
+      out[85] = argb(node.outline_shades[1]);
+      out[86] = node.blend;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -1932,6 +1957,25 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEn
   std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
+                                                                                jfloat width, jfloat height) {
+  float values[13];
+  env->GetFloatArrayRegion(raw, 0, 13, values);
+  SnLayer layer{};
+  std::copy(values, values + 4, layer.origin);
+  std::copy(values + 4, values + 8, layer.position);
+  layer.size_mode = static_cast<uint8_t>(values[8]);
+  layer.size[0] = values[9];
+  layer.size[1] = values[10];
+  layer.repeat[0] = static_cast<uint8_t>(values[11]);
+  layer.repeat[1] = static_cast<uint8_t>(values[12]);
+  float tile[6];
+  sn_layer_tile(&layer, width, height, tile);
+  jfloatArray out = env->NewFloatArray(6);
+  env->SetFloatArrayRegion(out, 0, 6, tile);
   return out;
 }
 
