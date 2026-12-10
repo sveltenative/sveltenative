@@ -15,6 +15,14 @@ export type HeadlessFile = {
   data: Uint8Array | string;
 };
 export type HeadlessPick = { id: number; accept: string; isMultiple: boolean };
+export type HeadlessPicker = {
+  id: number;
+  type: string;
+  value: string;
+  min: string;
+  max: string;
+  step: string;
+};
 type Detail = Record<string, unknown>;
 type Upload = {
   controller: ReadableStreamDefaultController<Uint8Array>;
@@ -88,6 +96,7 @@ export class HeadlessWeb {
   isPasteDenied = false;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
+  picker: HeadlessPicker | null = null;
   scale = 3;
   storeLatency = 0;
 
@@ -128,6 +137,23 @@ export class HeadlessWeb {
       () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
       this.storeLatency,
     );
+  }
+
+  private handlePicker(op: string, id: number, detail: Detail): unknown {
+    if (op === "picker.open") {
+      this.picker = {
+        id,
+        type: String(detail.type),
+        value: String(detail.value),
+        min: String(detail.min),
+        max: String(detail.max),
+        step: String(detail.step),
+      };
+      return undefined;
+    }
+    if (this.picker == null) return false;
+    this.choosePicked(typeof detail.value === "string" ? detail.value : null);
+    return true;
   }
 
   private handle(
@@ -218,6 +244,10 @@ export class HeadlessWeb {
       case "bubble.hide": {
         this.bubble = null;
         return undefined;
+      }
+      case "picker.open":
+      case "picker.complete": {
+        return this.handlePicker(op, id, detail);
       }
       case "file.pick": {
         this.pick = {
@@ -413,6 +443,13 @@ export class HeadlessWeb {
       },
       slice(data),
     );
+  }
+
+  choosePicked(value: string | null): void {
+    const picker = this.picker;
+    if (picker == null) throw new Error("no picker is open");
+    this.picker = null;
+    this.emit("picker.picked", picker.id, { value });
   }
 
   cancelPick(): void {

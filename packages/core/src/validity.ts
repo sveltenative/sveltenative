@@ -6,6 +6,7 @@ import {
   sanitizeTemporal,
   temporalRange,
 } from "./temporal.ts";
+import { parseColor } from "./web/canvas.ts";
 
 type Attributes = Pick<ReadonlyMap<string, string>, "get" | "has">;
 
@@ -49,7 +50,7 @@ const LENGTH_TYPES = new Set([
 ]);
 const MAX_SAFE_STEP = 2 ** 53;
 
-function parseNumber(text: string | undefined): number | null {
+export function parseNumber(text: string | undefined): number | null {
   if (text == null || !FLOAT.test(text)) return null;
   const value = Number(text);
   return Number.isFinite(value) ? value : null;
@@ -61,6 +62,19 @@ function stripNewlines(text: string): string {
 
 function trimWhitespace(text: string): string {
   return text.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+}
+
+function colorValue(value: string): string {
+  const color = parseColor(trimWhitespace(value));
+  if (color == null || color === "current") return "#000000";
+  const [red, green, blue] = color;
+  return `#${[red, green, blue]
+    .map((channel) =>
+      Math.round(Math.min(1, Math.max(0, channel)) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
 }
 
 function rangeValue(value: string, attributes: Attributes): string {
@@ -83,6 +97,15 @@ export function sanitizeValue(
   attributes: Attributes,
 ): string {
   switch (type) {
+    case "text":
+    case "search":
+    case "tel":
+    case "password": {
+      return stripNewlines(value);
+    }
+    case "color": {
+      return colorValue(value);
+    }
     case "number": {
       return parseNumber(value) == null ? "" : value;
     }
@@ -184,7 +207,7 @@ function doesMatchPattern(pattern: string, value: string): boolean {
   return true;
 }
 
-type Range = {
+export type StepRange = {
   min: number;
   max: number;
   step: number | null;
@@ -195,7 +218,7 @@ type Range = {
 function numberRange(
   attributes: Attributes,
   defaultValue: string | null,
-): Range {
+): StepRange {
   const min = parseNumber(attributes.get("min"));
   const max = parseNumber(attributes.get("max"));
   const rawStep = attributes.get("step");
@@ -219,7 +242,64 @@ function tidy(value: number): number {
   return Number(value.toPrecision(15));
 }
 
-function isStepMismatch(value: number, range: Range): boolean {
+const DAY_LENGTH = 86_400_000;
+
+export function stepRange(
+  type: string,
+  attributes: Attributes,
+  defaultValue: string | null,
+): StepRange {
+  if (isTemporal(type)) {
+    const range = temporalRange(type, attributes, defaultValue);
+    const isTime = type === "time";
+    return {
+      min: range.min ?? (isTime ? 0 : -Infinity),
+      max: range.max ?? (isTime ? DAY_LENGTH - 1 : Infinity),
+      step: range.step,
+      base: range.base,
+      hasLimits: range.min != null || range.max != null,
+    };
+  }
+  const range = numberRange(attributes, defaultValue);
+  if (type !== "range") return range;
+  const min = Number.isFinite(range.min) ? range.min : 0;
+  const max = Number.isFinite(range.max) ? range.max : 100;
+  return { ...range, min, max: Math.max(min, max) };
+}
+
+export function applyStep(
+  value: number,
+  count: number,
+  range: StepRange,
+): number | null {
+  const { min, max, base } = range;
+  if (min > max) return null;
+  const current = Number.isNaN(value) ? 0 : value;
+  const step = range.step ?? 1;
+  const highest = base + Math.floor(tidy((max - base) / step)) * step;
+  if (highest < min) return null;
+  let remaining = count;
+  let next = current;
+  if (isStepMismatch(current, range)) {
+    const steps = tidy((current - base) / step);
+    if (remaining < 0) {
+      next = base + Math.floor(steps) * step;
+      remaining += 1;
+    } else if (remaining > 0) {
+      next = base + Math.ceil(steps) * step;
+      remaining -= 1;
+    }
+  }
+  next += step * remaining;
+  if (next < min) next = base + Math.ceil(tidy((min - base) / step)) * step;
+  if (next > max) next = highest;
+  const isBackward =
+    (count > 0 && next < current) || (count < 0 && next > current);
+  if (isBackward && !Number.isNaN(value)) return null;
+  return tidy(next);
+}
+
+function isStepMismatch(value: number, range: StepRange): boolean {
   if (range.step == null) return false;
   const distance = Math.abs(value - range.base);
   if (distance / MAX_SAFE_STEP > range.step) return false;
@@ -231,7 +311,7 @@ function isStepMismatch(value: number, range: Range): boolean {
 
 function stepMessage(
   value: number,
-  range: Range,
+  range: StepRange,
   format: (value: number) => string = String,
 ): string {
   const step = range.step ?? 1;
@@ -377,7 +457,7 @@ function temporalChecks(
     constraints.defaultValue,
   );
   temporalLimits(type, value, range, add);
-  const steps: Range = {
+  const steps: StepRange = {
     min: range.min ?? -Infinity,
     max: range.max ?? Infinity,
     step: range.step,

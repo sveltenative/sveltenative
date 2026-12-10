@@ -9,13 +9,21 @@ use crate::Core;
 use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
 use crate::ffi::{
     self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_RADIAL,
-    SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnNode, SnSvgCommand, SnSvgPaint,
-    SnSvgPath,
+    SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnFont, SnNode, SnSvgCommand,
+    SnSvgPaint, SnSvgPath,
 };
+use crate::paint;
 use crate::tree::NodeId;
 use crate::vector::{self, DisplayList};
 
-pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Pixmap> {
+const GLYPH_EDGE: f32 = 1.5;
+
+pub struct Painted {
+    pub pixmap: Pixmap,
+    pub glyph_edges: Mask,
+}
+
+pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Option<Painted> {
     core.update();
     let nodes = ffi::host_nodes(core);
     let mut drawings = HashMap::default();
@@ -77,9 +85,13 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         children,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
+        glyph_edges: Mask::new(size.width(), size.height())?,
     };
     painter.node(node, placed.pre_translate(node.x, node.y));
-    painter.canvas.pop()
+    Some(Painted {
+        pixmap: painter.canvas.pop()?,
+        glyph_edges: painter.glyph_edges,
+    })
 }
 
 type Shape = (Path, FillRule, Transform);
@@ -108,6 +120,7 @@ struct Painter<'a> {
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
+    glyph_edges: Mask,
 }
 
 impl Painter<'_> {
@@ -126,16 +139,8 @@ impl Painter<'_> {
             let clip = self.mask(&shapes);
             self.push(1.0, clip);
         }
-        if node.visible
-            && node.background.a > 0.0
-            && let Some(area) = Rect::from_xywh(0.0, 0.0, node.width, node.height)
-        {
-            self.fill(
-                &PathBuilder::from_rect(area),
-                &solid(node.background),
-                FillRule::Winding,
-                matrix,
-            );
+        if node.visible {
+            self.decoration(node, matrix);
         }
         if node.visible
             && let Some((list, commands, origin, key)) = self.drawings.remove(&node.id)
@@ -147,6 +152,22 @@ impl Painter<'_> {
             self.svg(&list, &commands, origin, key, matrix);
             self.pop();
         }
+        if node.visible && node.text.len > 0 {
+            let text = String::from_utf8_lossy(unsafe { slice(node.text.ptr, node.text.len) });
+            self.glyphs(
+                &TextRequest {
+                    text: &text,
+                    font: &font_spec(&node.font),
+                    letter_spacing: node.font.letter_spacing,
+                    word_spacing: node.word_spacing,
+                    kerning: true,
+                    rtl: node.rtl,
+                },
+                matrix.pre_translate(0.0, node.baseline),
+                Some(solid(node.color)),
+                None,
+            );
+        }
         let clip =
             (node.clips && node.svg == 0).then(|| self.mask(&rect(padding_box(node), matrix)));
         self.push(1.0, clip.flatten());
@@ -155,6 +176,165 @@ impl Painter<'_> {
         }
         self.pop();
         for _ in &levels {
+            self.pop();
+        }
+        self.pop();
+    }
+
+    fn decoration(&mut self, node: &SnNode, matrix: Transform) {
+        let outer = [0.0, 0.0, node.width, node.height];
+        let radii = node.border_radius;
+        if node.background.a > 0.0
+            && let Some(path) = rounded(outer, radii)
+        {
+            self.fill(&path, &solid(node.background), FillRule::Winding, matrix);
+        }
+        let w = node.border_width;
+        let sides: Vec<usize> = (0..4).filter(|&side| w[side] > 0.0).collect();
+        let Some(&first) = sides.first() else {
+            return;
+        };
+        let (inner, inner_radii) = inset(outer, radii, w);
+        let mut ring = PathBuilder::new();
+        for path in [rounded(outer, radii), rounded(inner, inner_radii)]
+            .into_iter()
+            .flatten()
+        {
+            ring.push_path(&path);
+        }
+        let Some(ring) = ring.finish() else {
+            return;
+        };
+        let colors = node.border_color;
+        let same = |a: SnColor, b: SnColor| [a.r, a.g, a.b, a.a] == [b.r, b.g, b.b, b.a];
+        if sides
+            .iter()
+            .all(|&side| node.border_style[side] == 0 && same(colors[side], colors[first]))
+        {
+            self.fill(&ring, &solid(colors[first]), FillRule::EvenOdd, matrix);
+            return;
+        }
+        let clip = self.mask(&[(ring, FillRule::EvenOdd, matrix)]);
+        self.push(1.0, clip);
+        let [top, right, bottom, left] = w;
+        let reach = |total: f32, length: f32| {
+            if total > 0.0 {
+                length / total
+            } else {
+                f32::INFINITY
+            }
+        };
+        let reach = reach(top + bottom, node.height).min(reach(left + right, node.width));
+        let (width, height) = (node.width, node.height);
+        let corners = [
+            ([0.0, 0.0], [left * reach, top * reach]),
+            ([width, 0.0], [width - right * reach, top * reach]),
+            (
+                [width, height],
+                [width - right * reach, height - bottom * reach],
+            ),
+            ([0.0, height], [left * reach, height - bottom * reach]),
+        ];
+        let Some(whole) = Rect::from_xywh(0.0, 0.0, width, height).map(PathBuilder::from_rect)
+        else {
+            self.pop();
+            return;
+        };
+        for side in sides {
+            let (a, inner_a) = corners[side];
+            let (b, inner_b) = corners[(side + 1) % 4];
+            let mut wedge = PathBuilder::new();
+            wedge.move_to(a[0], a[1]);
+            for [x, y] in [b, inner_b, inner_a] {
+                wedge.line_to(x, y);
+            }
+            wedge.close();
+            let Some(wedge) = wedge.finish() else {
+                continue;
+            };
+            let clip = self.mask(&[(wedge, FillRule::Winding, matrix)]);
+            self.push(1.0, clip);
+            let color = solid(colors[side]);
+            let thickness = w[side];
+            match node.border_style[side] {
+                style @ (1 | 2) => {
+                    let (middle, middle_radii) = inset(outer, radii, w.map(|edge| edge / 2.0));
+                    let curved = radii.chunks(2).any(|pair| pair[0] > 0.0 && pair[1] > 0.0);
+                    let horizontal = side % 2 == 0;
+                    let length = if curved {
+                        perimeter(middle, middle_radii)
+                    } else if horizontal {
+                        width
+                    } else {
+                        height
+                    };
+                    let dash = paint::border_dash(style == 2, thickness, length, curved);
+                    let round = dash.as_ref().is_some_and(|dash| dash.round);
+                    let path = if curved {
+                        rounded(middle, middle_radii)
+                    } else {
+                        let inset = if round { thickness / 2.0 } else { 0.0 };
+                        let [mx, my, mw, mh] = middle;
+                        let line = [my, mx + mw, my + mh, mx][side];
+                        let (start, end) = if horizontal {
+                            ([inset, line], [width - inset, line])
+                        } else {
+                            ([line, inset], [line, height - inset])
+                        };
+                        let mut builder = PathBuilder::new();
+                        builder.move_to(start[0], start[1]);
+                        builder.line_to(end[0], end[1]);
+                        builder.finish()
+                    };
+                    let widest = thickness.max(w[(side + 1) % 4]).max(w[(side + 3) % 4]);
+                    let stroke = Stroke {
+                        width: if curved && !round {
+                            widest * 2.2
+                        } else {
+                            thickness
+                        },
+                        line_cap: if round { LineCap::Round } else { LineCap::Butt },
+                        dash: dash.and_then(|dash| StrokeDash::new(dash.intervals.to_vec(), 0.0)),
+                        ..Stroke::default()
+                    };
+                    if let Some(path) = path {
+                        self.stroke(&path, &color, &stroke, matrix);
+                    }
+                }
+                3 => {
+                    let mut builder = PathBuilder::new();
+                    let (outer_third, outer_third_radii) =
+                        inset(outer, radii, w.map(|edge| edge / 3.0));
+                    let (inner_third, inner_third_radii) =
+                        inset(outer, radii, w.map(|edge| edge * 2.0 / 3.0));
+                    for path in [
+                        rounded(outer, radii),
+                        rounded(outer_third, outer_third_radii),
+                        rounded(inner_third, inner_third_radii),
+                        rounded(inner, inner_radii),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        builder.push_path(&path);
+                    }
+                    if let Some(path) = builder.finish() {
+                        self.fill(&path, &color, FillRule::EvenOdd, matrix);
+                    }
+                }
+                style => {
+                    self.fill(&whole, &color, FillRule::Winding, matrix);
+                    let (middle, middle_radii) =
+                        inset(outer, radii, w.map(|edge| (edge / 2.0).ceil()));
+                    if style == 4
+                        && node.border_inner_color[side].a > 0.0
+                        && let Some(path) = rounded(middle, middle_radii)
+                    {
+                        let inner_color = solid(node.border_inner_color[side]);
+                        self.fill(&path, &inner_color, FillRule::Winding, matrix);
+                    }
+                }
+            }
             self.pop();
         }
         self.pop();
@@ -265,46 +445,59 @@ impl Painter<'_> {
     }
 
     fn text(&mut self, command: &SnSvgCommand, matrix: Transform) {
-        let text = unsafe { slice(command.text, command.text_len) };
-        let font = &command.font;
-        let run = glyphs::source().run(&TextRequest {
-            text: &String::from_utf8_lossy(text),
-            font: &FontSpec {
-                family: String::from_utf8_lossy(unsafe { slice(font.family.ptr, font.family.len) })
-                    .into_owned(),
-                size: font.size,
-                weight: font.weight,
-                italic: font.italic,
-                ..FontSpec::default()
-            },
-            letter_spacing: font.letter_spacing,
+        let text = String::from_utf8_lossy(unsafe { slice(command.text, command.text_len) });
+        let transform = matrix
+            .pre_concat(affine(command.path.transform))
+            .pre_translate(command.rect[0], command.rect[1]);
+        let fill = (command.paint.kind == SN_SVG_PAINT_COLOR).then(|| solid(command.paint.color));
+        let stroke = (command.stroke_color.a > 0.0 && command.width > 0.0)
+            .then(|| (solid(command.stroke_color), command.width));
+        let request = TextRequest {
+            text: &text,
+            font: &font_spec(&command.font),
+            letter_spacing: command.font.letter_spacing,
             word_spacing: 0.0,
             kerning: true,
             rtl: false,
-        });
+        };
+        self.glyphs(&request, transform, fill, stroke);
+    }
+
+    fn glyphs(
+        &mut self,
+        request: &TextRequest,
+        mut transform: Transform,
+        fill: Option<Paint>,
+        stroke: Option<(Paint, f32)>,
+    ) {
+        let run = glyphs::source().run(request);
         let Some(glyphs) = run.path else {
             return;
         };
-        let mut transform = matrix
-            .pre_concat(affine(command.path.transform))
-            .pre_translate(command.rect[0], command.rect[1]);
         if transform.kx == 0.0 && transform.ky == 0.0 {
             transform.ty = transform.ty.round();
         }
-        if command.paint.kind == SN_SVG_PAINT_COLOR {
-            self.fill(
-                &glyphs,
-                &solid(command.paint.color),
-                FillRule::Winding,
-                transform,
-            );
+        if let Some(fill) = fill {
+            self.fill(&glyphs, &fill, FillRule::Winding, transform);
         }
-        if command.stroke_color.a > 0.0 && command.width > 0.0 {
+        let width = stroke.as_ref().map_or(0.0, |(_, width)| *width);
+        if let Some((paint, width)) = stroke {
             let stroke = Stroke {
-                width: command.width,
+                width,
                 ..Stroke::default()
             };
-            self.stroke(&glyphs, &solid(command.stroke_color), &stroke, transform);
+            self.stroke(&glyphs, &paint, &stroke, transform);
+        }
+        let scale = (transform.sx * transform.sy - transform.kx * transform.ky)
+            .abs()
+            .sqrt();
+        let band = Stroke {
+            width: width + 2.0 * GLYPH_EDGE / scale.max(f32::EPSILON),
+            ..Stroke::default()
+        };
+        if let Some(edges) = glyphs.stroke(&band, scale) {
+            self.glyph_edges
+                .fill_path(&edges, FillRule::Winding, false, transform);
         }
     }
 
@@ -422,6 +615,85 @@ fn rect([x, y, width, height]: [f32; 4], matrix: Transform) -> Vec<(Path, FillRu
         .map(|rect| (PathBuilder::from_rect(rect), FillRule::Winding, matrix))
         .into_iter()
         .collect()
+}
+
+fn font_spec(font: &SnFont) -> FontSpec {
+    FontSpec {
+        family: String::from_utf8_lossy(unsafe { slice(font.family.ptr, font.family.len) })
+            .into_owned(),
+        size: font.size,
+        weight: font.weight,
+        italic: font.italic,
+        ..FontSpec::default()
+    }
+}
+
+fn inset(
+    [x, y, width, height]: [f32; 4],
+    r: [f32; 8],
+    [top, right, bottom, left]: [f32; 4],
+) -> ([f32; 4], [f32; 8]) {
+    (
+        [
+            x + left,
+            y + top,
+            (width - left - right).max(0.0),
+            (height - top - bottom).max(0.0),
+        ],
+        [
+            r[0] - left,
+            r[1] - top,
+            r[2] - right,
+            r[3] - top,
+            r[4] - right,
+            r[5] - bottom,
+            r[6] - left,
+            r[7] - bottom,
+        ]
+        .map(|radius| radius.max(0.0)),
+    )
+}
+
+fn perimeter([_, _, width, height]: [f32; 4], radii: [f32; 8]) -> f32 {
+    let mut length = 2.0 * (width + height);
+    for pair in radii.chunks(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a > 0.0 && b > 0.0 {
+            length += std::f32::consts::FRAC_PI_4
+                * (3.0 * (a + b) - ((3.0 * a + b) * (a + 3.0 * b)).sqrt())
+                - a
+                - b;
+        }
+    }
+    length
+}
+
+fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {
+    if radii.iter().all(|&radius| radius <= 0.0) {
+        return Rect::from_xywh(x, y, width, height).map(PathBuilder::from_rect);
+    }
+    let k = 1.0 - 0.552_284_8;
+    let [tlx, tly, trx, try_, brx, bry, blx, bly] = radii;
+    let (right, bottom) = (x + width, y + height);
+    let mut builder = PathBuilder::new();
+    builder.move_to(x + tlx, y);
+    builder.line_to(right - trx, y);
+    builder.cubic_to(right - trx * k, y, right, y + try_ * k, right, y + try_);
+    builder.line_to(right, bottom - bry);
+    builder.cubic_to(
+        right,
+        bottom - bry * k,
+        right - brx * k,
+        bottom,
+        right - brx,
+        bottom,
+    );
+    builder.line_to(x + blx, bottom);
+    builder.cubic_to(x + blx * k, bottom, x, bottom - bly * k, x, bottom - bly);
+    builder.line_to(x, y + tly);
+    builder.cubic_to(x, y + tly * k, x + tlx * k, y, x + tlx, y);
+    builder.close();
+    builder.finish()
 }
 
 fn path(shape: &SnSvgPath) -> Option<Path> {

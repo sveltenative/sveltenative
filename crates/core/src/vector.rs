@@ -473,7 +473,7 @@ impl Writer<'_> {
             attribute(out, "stroke-dasharray", &dashes.join(" "));
             attribute(out, "stroke-dashoffset", &length(svg.dashoffset));
         }
-        if style.opacity < 1.0 {
+        if size.is_none() && style.opacity < 1.0 {
             attribute(out, "opacity", &style.opacity.to_string());
         }
         if element.tag == "stop" {

@@ -134,6 +134,7 @@ pub struct SnNode {
     pub text_align: u8,
     pub control: u8,
     pub checked: bool,
+    pub indeterminate: bool,
     pub pressed: bool,
     pub focused: bool,
     pub readonly: bool,
@@ -395,6 +396,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.text_align,
         node.control,
         u8::from(node.checked),
+        u8::from(node.indeterminate),
         u8::from(node.pressed),
         u8::from(node.focused),
         u8::from(node.readonly),
@@ -755,6 +757,7 @@ fn node_of(
     let pressed =
         control.is_some() && element.is_some_and(|element| element.state.has(State::ACTIVE));
     let checked = has("checked");
+    let indeterminate = element.is_some_and(|element| element.state.has(State::INDETERMINATE));
     let readonly = has("readonly");
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
     let tag = if is_text { None } else { core.tag(node.node) };
@@ -774,7 +777,10 @@ fn node_of(
         .and_then(|element| element.natural)
         .filter(|&(width, height)| width > 0.0 && height > 0.0);
     let image = element
-        .filter(|element| element.tag == "img")
+        .filter(|element| {
+            element.tag == "img"
+                || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+        })
         .and_then(|element| element.attr("src"));
     let (mut effects, mut effects_key) = if is_text { (0, 0) } else { effects_of(style) };
     if is_box && let Some(table) = core.table_paint(node.node) {
@@ -807,6 +813,11 @@ fn node_of(
         }
     });
     let outline_color = style.paint.outline_color.resolve(style.color);
+    let theme = if is_box && used.is_none() {
+        core.theme(node.node, style, [frame.width, frame.height])
+    } else {
+        None
+    };
     let mut out = SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
@@ -835,13 +846,23 @@ fn node_of(
         },
         background: if is_text {
             transparent
+        } else if let Some(theme) = theme {
+            theme.fill.into()
         } else {
             style.background_color.resolve(style.color).into()
         },
         border_width: [border(0), border(1), border(2), border(3)],
-        border_color: std::array::from_fn(|side| border_colors[side].0.into()),
-        border_inner_color: std::array::from_fn(|side| border_colors[side].1.into()),
+        border_color: std::array::from_fn(|side| match theme {
+            Some(theme) => theme.border.unwrap_or(theme.fill).into(),
+            None => border_colors[side].0.into(),
+        }),
+        border_inner_color: std::array::from_fn(|side| match theme {
+            Some(theme) => theme.fill.into(),
+            None => border_colors[side].1.into(),
+        }),
         border_style: std::array::from_fn(|side| match style.border_style[side] {
+            _ if theme.is_some_and(|theme| theme.border.is_some()) && border(side) >= 2.0 => 4,
+            _ if theme.is_some() => 0,
             BorderStyle::Dashed => 1,
             BorderStyle::Dotted => 2,
             BorderStyle::Double if border(side) >= 3.0 => 3,
@@ -850,6 +871,8 @@ fn node_of(
         }),
         border_radius: if is_text {
             [0.0; 8]
+        } else if let Some(theme) = theme {
+            [theme.radius; 8]
         } else {
             corner_radii(style, frame.width, frame.height, |corner| {
                 is_cut(if corner == 0 || corner == 3 { 3 } else { 1 })
@@ -880,13 +903,14 @@ fn node_of(
         },
         control: control.map_or(0, Control::code),
         checked,
+        indeterminate,
         pressed,
         focused,
         readonly,
         appearance: style.appearance
             && match control {
                 Some(Control::Checkbox | Control::Radio) => true,
-                Some(_) => !style.author_box,
+                Some(_) => theme.is_some(),
                 None => false,
             },
         accent: style
@@ -1677,7 +1701,7 @@ pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnS
     let name = unsafe { name.to_string() };
     match core.core.attribute(id, &name) {
         Some(value) => {
-            core.value = value.to_owned();
+            core.value = value.into_owned();
             SnStr::of(&core.value)
         }
         None => SnStr::EMPTY,

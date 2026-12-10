@@ -40,6 +40,7 @@ struct Node {
   var textAlign: UInt8
   var control: UInt8
   var checked: Bool
+  var indeterminate: Bool
   var pressed: Bool
   var readonly: Bool
   var appearance: Bool
@@ -106,6 +107,7 @@ struct Node {
     textAlign = node.text_align
     control = node.control
     checked = node.checked
+    indeterminate = node.indeterminate
     pressed = node.pressed
     readonly = node.readonly
     appearance = node.appearance
@@ -451,19 +453,11 @@ final class NodeView: UIView {
 
     let size = frame.size
     contentBox = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
-    var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
-    var borderColors = node.borderColors
-    var innerColors = node.borderInnerColors
-    var borderStyles = node.borderStyles
-    var radii = node.radii
-    if node.visible, node.appearance, node.isTextControl {
-      let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
-      widths = Array(repeating: 1 / scale, count: 4)
-      borderColors = Array(repeating: line, count: 4)
-      innerColors = borderColors
-      borderStyles = [0, 0, 0, 0]
-      radii = Array(repeating: CGSize(width: 5, height: 5), count: 4)
-    }
+    let widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
+    let borderColors = node.borderColors
+    let innerColors = node.borderInnerColors
+    let borderStyles = node.borderStyles
+    let radii = node.radii
     borderRadii = radii
     let background = node.visible ? node.background.cgColor : nil
     let colors = borderColors.map { node.visible ? $0.cgColor : nil }
@@ -710,7 +704,8 @@ final class NodeView: UIView {
       toggle.contentsScale = scale
       toggle.frame = CGRect(origin: .zero, size: size)
       toggle.look = ToggleLook(
-        isRadio: node.control == 4, isChecked: node.checked, isDisabled: node.disabled, isDark: node.isDark,
+        isRadio: node.control == 4, isChecked: node.checked, isMixed: node.control == 3 && node.indeterminate,
+        isDisabled: node.disabled, isDark: node.isDark,
         accent: node.accent.cgColor ?? (node.isDark ? tint.dark : tint.light))
     } else {
       toggle?.removeFromSuperlayer()

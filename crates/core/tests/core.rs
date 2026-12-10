@@ -1761,7 +1761,8 @@ fn reference_paint_applies_node_opacity_and_transform() {
     );
     let mut core = b.core();
     let pixmap = sveltenative_core::reference::paint(&mut core, group, [8.0, 8.0, 40.0, 20.0], 2.0)
-        .expect("painted");
+        .expect("painted")
+        .pixmap;
     assert_eq!((pixmap.width(), pixmap.height()), (80, 40));
     let pixel = |x: u32, y: u32| {
         let color = pixmap.pixel(x, y).expect("in bounds");

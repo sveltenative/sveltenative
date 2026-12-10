@@ -545,7 +545,7 @@ pub fn name(role: Role, has_children: bool) -> &'static str {
         Role::LayoutTableCell => "LayoutTableCell",
         Role::Switch => "switch",
         Role::Menu => "menu",
-        Role::DateInput => "date",
+        Role::DateInput => "Date",
         Role::DateTimeInput => "DateTime",
         Role::WeekInput | Role::MonthInput => "DateTime",
         Role::TimeInput => "InputTime",
