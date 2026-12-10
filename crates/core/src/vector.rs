@@ -121,6 +121,8 @@ const SKIPPED: [&str; 5] = ["style", "title", "desc", "metadata", "script"];
 
 const GENERATED: &str = "__sn";
 
+pub(crate) const RUN_PREFIX: &str = "__snrun";
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Markup {
     pub text: String,
@@ -382,7 +384,7 @@ impl Writer<'_> {
         let runs =
             crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
         for run in runs {
-            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            let name = format!("{RUN_PREFIX}{}", self.markup.runs.len());
             let out = &mut self.markup.text;
             out.push_str("<rect");
             attribute(out, "id", &name);
@@ -919,6 +921,10 @@ fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
     if let Some([_, _, width, height]) = element.attr("viewBox").and_then(crate::svg::view_box) {
         return [width, height];
     }
+    viewport_size(element, outer)
+}
+
+pub(crate) fn viewport_size(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
     let side = |name: &str, outer: f32| {
         element
             .attr(name)
@@ -2168,6 +2174,32 @@ impl DisplayList {
                 .iter()
                 .any(|shape| self.contains(shape, x, y))
         })
+    }
+
+    pub fn within_box(&self, levels: &[(usize, usize)], x: f32, y: f32) -> bool {
+        levels.iter().all(|&level| {
+            let mut bounds = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
+            for shape in &self.clips[span(level)] {
+                if let Some(rect) = self
+                    .path(shape)
+                    .and_then(|path| path.transform(skia(&shape.transform)))
+                    .map(|path| path.bounds())
+                {
+                    bounds = [
+                        bounds[0].min(rect.left()),
+                        bounds[1].min(rect.top()),
+                        bounds[2].max(rect.right()),
+                        bounds[3].max(rect.bottom()),
+                    ];
+                }
+            }
+            x >= bounds[0] && y >= bounds[1] && x < bounds[2] && y < bounds[3]
+        }) && self.within(levels, x, y)
     }
 
     pub fn clip_key(&self, levels: &[(usize, usize)]) -> u64 {

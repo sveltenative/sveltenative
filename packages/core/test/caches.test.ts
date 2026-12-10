@@ -2,11 +2,13 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Host } from "#host";
+import type { CacheStorage } from "#web/caches";
+import type { StorageManager } from "#web/data-store";
 import { HeadlessData } from "#headless-data";
 import { HeadlessWeb, transfer } from "#headless-web";
-import { CacheStorage } from "#web/caches";
+import { createCacheStorage } from "#web/caches";
 import { attachChannel } from "#web/channel";
-import { hostDataStore, StorageManager } from "#web/data-store";
+import { createStorageManager, hostDataStore } from "#web/data-store";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 
 const counter = { hits: 0 };
@@ -70,12 +72,12 @@ function launch(data: HeadlessData): {
   web.connect(host);
   const store = hostDataStore(base);
   if (store == null) throw new Error("no store");
-  const caches = new CacheStorage(store);
+  const caches = createCacheStorage(store);
   vi.stubGlobal("fetch", createFetch(host));
   vi.stubGlobal("caches", caches);
   vi.stubGlobal("self", globalThis);
   vi.stubGlobal("location", new URL(`${base}/`));
-  return { caches, storage: new StorageManager(store) };
+  return { caches, storage: createStorageManager(store) };
 }
 
 beforeAll(() => {

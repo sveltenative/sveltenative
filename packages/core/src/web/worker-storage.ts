@@ -5,6 +5,7 @@ import type {
   IndexSchema,
   ObjectStoreSchema,
 } from "./indexeddb.ts";
+import type { Worker } from "./messaging.ts";
 import { fromWire, toWire } from "./caches.ts";
 import {
   dispatch,
@@ -32,7 +33,14 @@ import {
   reading,
   setting,
 } from "./idb-errors.ts";
-import { logError, post, serveStorage, STORAGE } from "./messaging.ts";
+import { slotted } from "./idl.ts";
+import {
+  logError,
+  post,
+  serveStorage,
+  STORAGE,
+  workerStorage,
+} from "./messaging.ts";
 import { settings } from "./worker-host.ts";
 
 type Handler = ((event: Event) => unknown) | null;
@@ -43,10 +51,7 @@ type Waiting = {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 };
-type Route = {
-  worker: { storage: (message: Array<unknown>) => void };
-  client: number;
-};
+type Route = { worker: Worker; client: number };
 type RequestInfo = Request | string | URL;
 
 const TOKEN = Symbol("IndexedDB");
@@ -195,17 +200,26 @@ function checkDirection(direction: unknown, context: string): string {
   return value;
 }
 
-class IDBVersionChangeEvent extends Event {
-  readonly oldVersion: number;
-  readonly newVersion: number | null;
+const versions = slotted<{ oldVersion: number; newVersion: number | null }>();
 
+class IDBVersionChangeEvent extends Event {
   constructor(
     type: string,
     init: { oldVersion?: number; newVersion?: number | null } = {},
   ) {
     super(type);
-    this.oldVersion = init.oldVersion ?? 0;
-    this.newVersion = init.newVersion ?? null;
+    versions.slots.set(this, {
+      oldVersion: init.oldVersion ?? 0,
+      newVersion: init.newVersion ?? null,
+    });
+  }
+
+  get oldVersion(): number {
+    return versions.slot(this).oldVersion;
+  }
+
+  get newVersion(): number | null {
+    return versions.slot(this).newVersion;
   }
 }
 
@@ -221,17 +235,28 @@ class TransactionCore {
   readonly target: IDBTransaction;
   readonly database: DatabaseCore;
   readonly scope: Array<string>;
+  readonly db: IDBDatabase;
+  readonly mode: Mode;
+  readonly durability: string;
 
   constructor(
     handle: number,
     target: IDBTransaction,
     database: DatabaseCore,
     scope: Array<string>,
+    {
+      db,
+      mode,
+      durability,
+    }: { db: IDBDatabase; mode: Mode; durability: string },
   ) {
     this.handle = handle;
     this.target = target;
     this.database = database;
     this.scope = scope;
+    this.db = db;
+    this.mode = mode;
+    this.durability = durability;
     this.activate();
   }
 
@@ -294,8 +319,7 @@ class TransactionCore {
   ): void {
     if (!this.isActive)
       throw idbError(this.isEnded ? "inactiveFinished" : "inactive", context);
-    if (isWrite && this.target.mode === "readonly")
-      throw idbError(readOnly, context);
+    if (isWrite && this.mode === "readonly") throw idbError(readOnly, context);
   }
 }
 
@@ -313,8 +337,8 @@ class RequestCore {
 }
 
 class IDBRequest extends EventTarget {
-  onsuccess: Handler = null;
-  onerror: Handler = null;
+  declare onsuccess: Handler;
+  declare onerror: Handler;
 
   constructor(
     token?: symbol,
@@ -359,16 +383,17 @@ class IDBRequest extends EventTarget {
     return "IDBRequest";
   }
 }
-withEventHandlers(IDBRequest);
+withEventHandlers(IDBRequest, ["success", "error"]);
 
 class IDBOpenDBRequest extends IDBRequest {
-  onblocked: Handler = null;
-  onupgradeneeded: Handler = null;
+  declare onblocked: Handler;
+  declare onupgradeneeded: Handler;
 
   override get [Symbol.toStringTag](): string {
     return "IDBOpenDBRequest";
   }
 }
+withEventHandlers(IDBOpenDBRequest, ["blocked", "upgradeneeded"]);
 
 function settle(
   request: IDBRequest,
@@ -479,10 +504,10 @@ class DatabaseCore {
 }
 
 class IDBDatabase extends EventTarget {
-  onabort: Handler = null;
-  onclose: Handler = null;
-  onerror: Handler = null;
-  onversionchange: Handler = null;
+  declare onabort: Handler;
+  declare onclose: Handler;
+  declare onerror: Handler;
+  declare onversionchange: Handler;
 
   constructor(token?: symbol, handle = 0, snapshot?: DatabaseSchema) {
     super();
@@ -609,15 +634,12 @@ class IDBDatabase extends EventTarget {
     return "IDBDatabase";
   }
 }
-withEventHandlers(IDBDatabase);
+withEventHandlers(IDBDatabase, ["abort", "close", "error", "versionchange"]);
 
 class IDBTransaction extends EventTarget {
-  readonly db: IDBDatabase;
-  readonly mode: Mode;
-  readonly durability: string;
-  onabort: Handler = null;
-  oncomplete: Handler = null;
-  onerror: Handler = null;
+  declare onabort: Handler;
+  declare oncomplete: Handler;
+  declare onerror: Handler;
 
   constructor(
     token?: symbol,
@@ -631,14 +653,27 @@ class IDBTransaction extends EventTarget {
     const db = connections.get(database?.handle ?? 0);
     if (token !== TOKEN || database == null || db == null)
       throw illegal("IDBTransaction");
-    this.db = db;
-    this.mode = mode;
-    this.durability = durability;
-    const core = new TransactionCore(handle, this, database, scope);
+    const core = new TransactionCore(handle, this, database, scope, {
+      db,
+      mode,
+      durability,
+    });
     transactions.set(this, core);
     receivers.set(handle, (type, rest) => {
       finished(core, this, type, rest);
     });
+  }
+
+  get db(): IDBDatabase {
+    return coreOf(transactions, this).db;
+  }
+
+  get mode(): Mode {
+    return coreOf(transactions, this).mode;
+  }
+
+  get durability(): string {
+    return coreOf(transactions, this).durability;
   }
 
   get error(): DOMException | null {
@@ -648,7 +683,7 @@ class IDBTransaction extends EventTarget {
   get objectStoreNames(): Array<string> {
     const core = coreOf(transactions, this);
     return stringList(
-      this.mode === "versionchange" ? core.database.schema.keys() : core.scope,
+      core.mode === "versionchange" ? core.database.schema.keys() : core.scope,
     );
   }
 
@@ -665,7 +700,7 @@ class IDBTransaction extends EventTarget {
     const schema = core.database.schema.get(storeName);
     if (
       schema == null ||
-      (this.mode !== "versionchange" && !core.scope.includes(storeName))
+      (core.mode !== "versionchange" && !core.scope.includes(storeName))
     )
       throw idbError("storeNotFound", context);
     const handle = allocate();
@@ -692,7 +727,7 @@ class IDBTransaction extends EventTarget {
   }
 
   override [EVENT_PARENT](): EventTarget | null {
-    return this.db;
+    return coreOf(transactions, this).db;
   }
 
   get [Symbol.toStringTag](): string {
@@ -1626,7 +1661,8 @@ export function receiveStorage(message: Array<unknown>): void {
   ];
   if (to !== 0) {
     const route = routes.get(to);
-    route?.worker.storage([route.client, type, handle, ...rest]);
+    if (route != null)
+      workerStorage(route.worker, [route.client, type, handle, ...rest]);
     return;
   }
   if (type === "reply") {

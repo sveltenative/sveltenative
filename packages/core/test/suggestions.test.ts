@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dom, internals } from "#headless-internals";
+import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Suggestions from "./fixtures/Suggestions.svelte";
@@ -17,7 +17,7 @@ it("offers datalist suggestions while a listed field has focus, as Chromium does
     });
   fruit.focus();
   expect(web.suggestions).toEqual({
-    id: fruit.nodeId,
+    id: nodeIdOf(fruit),
     options: [
       { value: "Apple", label: "" },
       { value: "Banana", label: "Yellow" },

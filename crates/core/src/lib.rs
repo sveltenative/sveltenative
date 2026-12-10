@@ -31,7 +31,9 @@ pub mod snap;
 pub mod stack;
 pub mod style;
 pub mod svg;
+mod svg_geometry;
 pub mod svg_image;
+mod svg_path;
 pub mod svg_text;
 pub mod text;
 pub mod theme;
@@ -4581,7 +4583,7 @@ impl Core {
             && (self
                 .html_clips
                 .get(&node.id)
-                .is_some_and(|html| !html.clip.list.within(&html.clip.levels, lx, ly))
+                .is_some_and(|html| !html.clip.list.within_box(&html.clip.levels, lx, ly))
                 || self.html_masks.contains_key(&node.id)
                     && !Self::overlaps(probe, [0.0, 0.0, width, height]))
         {

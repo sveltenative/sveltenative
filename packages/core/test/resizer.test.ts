@@ -1,6 +1,6 @@
 import { chromium } from "playwright-core";
 import { afterAll, assert, describe, expect, it } from "vitest";
-import { document } from "#renderer";
+import { document, SNElement } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import { RESIZER_CASES } from "./fixtures/resizer-cases.ts";
 import Resizer from "./fixtures/Resizer.svelte";
@@ -110,7 +110,9 @@ const expected = await chromiumResults();
 
 describe("dragging the resizer matches Chromium", () => {
   const app = render(Resizer, { viewport: { width: 390, height: 844 } });
-  const areas = [...document.querySelectorAll("textarea")];
+  const areas = [...document.querySelectorAll("textarea")].filter(
+    (node) => node instanceof SNElement,
+  );
   const log: Array<string> = [];
   for (const type of EVENTS)
     document.addEventListener(

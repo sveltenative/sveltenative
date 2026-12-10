@@ -1,5 +1,6 @@
 import { callHost, hasHostChannel, onHostEvent } from "./channel.ts";
 import { DOMException } from "./events.ts";
+import { idl, slotted } from "./idl.ts";
 
 export type Entry = [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
 export type StoreOp =
@@ -207,26 +208,35 @@ export function hostDataStore(origin: string): DataStore | null {
   };
 }
 
-export class StorageManager {
-  private readonly store: DataStore;
+const MANAGER = Symbol("StorageManager");
+const managers = slotted<DataStore>();
 
-  constructor(store: DataStore) {
-    this.store = store;
+export class StorageManager {
+  constructor(token?: symbol, store?: DataStore) {
+    if (token !== MANAGER || store == null)
+      throw new TypeError(
+        "Failed to construct 'StorageManager': Illegal constructor",
+      );
+    managers.slots.set(this, store);
   }
 
   async estimate(): Promise<Estimate> {
-    return this.store.estimate();
+    return managers.slot(this).estimate();
   }
 
   async persist(): Promise<boolean> {
+    managers.slot(this);
     return true;
   }
 
   async persisted(): Promise<boolean> {
+    managers.slot(this);
     return true;
   }
+}
 
-  get [Symbol.toStringTag](): string {
-    return "StorageManager";
-  }
+idl(StorageManager);
+
+export function createStorageManager(store: DataStore): StorageManager {
+  return new StorageManager(MANAGER, store);
 }

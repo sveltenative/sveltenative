@@ -8,7 +8,17 @@ import type {
   NativeModule,
   NativeModuleOptions,
 } from "./native-types.ts";
-import { flush, nativeHost, setNaturalSize } from "./renderer.ts";
+import {
+  flush,
+  nativeHost,
+  setNaturalSize,
+  slots,
+  SNElement,
+} from "./renderer.ts";
+
+export function nodeIdOf(element: object | null): number | null {
+  return element instanceof SNElement ? slots(element).nodeId : null;
+}
 
 export const VIEW_ATTRIBUTE = "data-sveltenative-view";
 export const SETTLE = "#settle";

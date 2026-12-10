@@ -1,16 +1,20 @@
 import { CustomView } from "#native-bridge";
 import {
+  childElements,
   document,
   interfaces,
   nativeHost,
   onFlush,
   setNaturalSize,
+  slots,
+  SNDocument,
   SNElement,
   watchAttributes,
   watchElements,
 } from "#renderer";
 import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
+import { idl, slotted } from "#web/idl";
 import { presentation } from "./canvas.ts";
 
 export const MEDIA_VIEW = "#media";
@@ -67,53 +71,79 @@ type Task = { media: Media; run: () => void };
 type Waiter = { resolve: () => void; reject: (error: unknown) => void };
 type Frame = { id: number; width: number; height: number };
 
-export class MediaError {
-  static readonly MEDIA_ERR_ABORTED = 1;
-  static readonly MEDIA_ERR_NETWORK = 2;
-  static readonly MEDIA_ERR_DECODE = 3;
-  static readonly MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-  readonly MEDIA_ERR_ABORTED = 1;
-  readonly MEDIA_ERR_NETWORK = 2;
-  readonly MEDIA_ERR_DECODE = 3;
-  readonly MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-  readonly code: number;
-  readonly message: string;
+const MEDIA = Symbol("media");
+const mediaErrors = slotted<{ code: number; message: string }>();
+const timeRanges = slotted<Array<Range>>();
 
-  constructor(code: number, message: string) {
-    this.code = code;
-    this.message = message;
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
+
+export class MediaError {
+  declare static readonly MEDIA_ERR_ABORTED: 1;
+  declare static readonly MEDIA_ERR_NETWORK: 2;
+  declare static readonly MEDIA_ERR_DECODE: 3;
+  declare static readonly MEDIA_ERR_SRC_NOT_SUPPORTED: 4;
+  declare readonly MEDIA_ERR_ABORTED: 1;
+  declare readonly MEDIA_ERR_NETWORK: 2;
+  declare readonly MEDIA_ERR_DECODE: 3;
+  declare readonly MEDIA_ERR_SRC_NOT_SUPPORTED: 4;
+
+  constructor(token?: symbol, code = 0, message = "") {
+    if (token !== MEDIA) throw illegalConstructor("MediaError");
+    mediaErrors.slots.set(this, { code, message });
   }
+
+  get code(): number {
+    return mediaErrors.slot(this).code;
+  }
+
+  get message(): string {
+    return mediaErrors.slot(this).message;
+  }
+}
+
+idl(MediaError, {
+  MEDIA_ERR_ABORTED: 1,
+  MEDIA_ERR_NETWORK: 2,
+  MEDIA_ERR_DECODE: 3,
+  MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+});
+
+function rangeAt(ranges: TimeRanges, index: number, method: string): Range {
+  const list = timeRanges.slot(ranges);
+  const range = list[index];
+  if (range == null)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${list.length}).`,
+      "IndexSizeError",
+    );
+  return range;
 }
 
 export class TimeRanges {
-  readonly #ranges: Array<Range>;
-
-  constructor(ranges: Array<Range>) {
-    this.#ranges = ranges.map(([start, end]): Range => [start, end]);
-  }
-
-  private at(index: number, method: string): Range {
-    const range = this.#ranges[index];
-    if (range == null)
-      throw new DOMException(
-        `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${this.#ranges.length}).`,
-        "IndexSizeError",
-      );
-    return range;
+  constructor(token?: symbol, ranges: Array<Range> = []) {
+    if (token !== MEDIA) throw illegalConstructor("TimeRanges");
+    timeRanges.slots.set(
+      this,
+      ranges.map(([start, end]): Range => [start, end]),
+    );
   }
 
   get length(): number {
-    return this.#ranges.length;
+    return timeRanges.slot(this).length;
   }
 
   start(index: number): number {
-    return this.at(index, "start")[0];
+    return rangeAt(this, index, "start")[0];
   }
 
   end(index: number): number {
-    return this.at(index, "end")[1];
+    return rangeAt(this, index, "end")[1];
   }
 }
+
+idl(TimeRanges);
 
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
@@ -147,7 +177,7 @@ function resolved(url: string): string {
 }
 
 function isMedia(element: SNElement): boolean {
-  return element.tag === "video" || element.tag === "audio";
+  return slots(element).tag === "video" || slots(element).tag === "audio";
 }
 
 function rangesOf(value: unknown): Array<Range> {
@@ -288,11 +318,11 @@ class Media {
     const { element } = this;
     const poster = element.getAttribute("poster");
     return {
-      kind: element.tag,
+      kind: slots(element).tag,
       src: this.currentSrc,
       controls: element.hasAttribute("controls"),
       poster:
-        poster != null && poster !== "" && element.tag === "video"
+        poster != null && poster !== "" && slots(element).tag === "video"
           ? resolved(poster)
           : "",
       showPoster: this.showPoster,
@@ -301,7 +331,7 @@ class Media {
       volume: this.volume,
       rate: this.playbackRate,
       preload: element.getAttribute("preload") ?? "auto",
-      ...(element.tag === "video" &&
+      ...(slots(element).tag === "video" &&
         element.isConnected &&
         presentation(element)),
     };
@@ -381,10 +411,10 @@ class Media {
     this.queueEvent("durationchange");
     const width = numberOf(detail, "width");
     const height = numberOf(detail, "height");
-    if (this.element.tag === "video" && width > 0 && height > 0) {
+    if (slots(this.element).tag === "video" && width > 0 && height > 0) {
       this.videoWidth = width;
       this.videoHeight = height;
-      setNaturalSize(this.element.nodeId, width, height);
+      setNaturalSize(slots(this.element).nodeId, width, height);
       this.queueEvent("resize");
     }
     this.readyState = METADATA;
@@ -488,13 +518,14 @@ class Media {
       this.failSource(message);
       return;
     }
-    this.error = new MediaError(code, message);
+    this.error = new MediaError(MEDIA, code, message);
     this.networkState = IDLE;
     this.queueEvent("error");
   }
 
   private failSource(message: string): void {
     this.error = new MediaError(
+      MEDIA,
       MEDIA_ERR_SRC_NOT_SUPPORTED,
       message === "" ? "MEDIA_ELEMENT_ERROR: Format error" : message,
     );
@@ -529,8 +560,8 @@ class Media {
       if (generation !== this.generation) return;
       const { element } = this;
       const hasSrc = element.hasAttribute("src");
-      const sources = element.children.filter(
-        (child) => child.tag === "source",
+      const sources = childElements(element).filter(
+        (child) => slots(child).tag === "source",
       );
       if (!hasSrc && sources.length === 0) {
         this.networkState = EMPTY;
@@ -613,11 +644,11 @@ class Media {
   }
 
   get currentSrc(): string {
-    return this.element.sourceURL;
+    return slots(this.element).sourceURL;
   }
 
   set currentSrc(src: string) {
-    this.element.sourceURL = src;
+    slots(this.element).sourceURL = src;
   }
 
   get currentTime(): number {
@@ -641,12 +672,12 @@ class Media {
     if (key === this.sent) return;
     this.sent = key;
     if (this.view == null) {
-      if (this.currentSrc === "" && this.element.tag === "audio") return;
+      if (this.currentSrc === "" && slots(this.element).tag === "audio") return;
       if (nativeHost()?.native == null) return;
       const media = new WeakRef(this);
       this.view = new CustomView(
         MEDIA_VIEW,
-        this.element.nodeId,
+        slots(this.element).nodeId,
         props,
         (type, detail) => media.deref()?.receive(type, detail),
       );
@@ -825,7 +856,7 @@ class Media {
   }
 
   async requestFullscreen(): Promise<void> {
-    if (this.view == null || this.element.tag !== "video")
+    if (this.view == null || slots(this.element).tag !== "video")
       throw new TypeError("Fullscreen request denied");
     this.view.invoke("fullscreen", [true]);
   }
@@ -934,9 +965,9 @@ function defineProperties(): void {
     ended: { get: (media) => media.hasEnded },
     seeking: { get: (media) => media.seeking },
     duration: { get: (media) => media.duration },
-    buffered: { get: (media) => new TimeRanges(media.buffered) },
-    seekable: { get: (media) => new TimeRanges(media.seekable) },
-    played: { get: (media) => new TimeRanges(media.played) },
+    buffered: { get: (media) => new TimeRanges(MEDIA, media.buffered) },
+    seekable: { get: (media) => new TimeRanges(MEDIA, media.seekable) },
+    played: { get: (media) => new TimeRanges(MEDIA, media.played) },
     videoWidth: { get: (media) => media.videoWidth },
     videoHeight: { get: (media) => media.videoHeight },
     srcObject: { get: () => null, set: () => {} },
@@ -1007,7 +1038,7 @@ function defineProperties(): void {
     configurable: true,
     writable: true,
     async value(this: SNElement): Promise<void> {
-      if (this.tag !== "video")
+      if (slots(this).tag !== "video")
         throw new TypeError("Fullscreen request denied");
       return mediaOf(this).requestFullscreen();
     },
@@ -1015,7 +1046,7 @@ function defineProperties(): void {
 }
 
 function defineDocument(): void {
-  Object.defineProperties(document, {
+  Object.defineProperties(SNDocument.prototype, {
     fullscreenElement: { configurable: true, get: () => fullscreen.element },
     fullscreenEnabled: { configurable: true, get: () => true },
     exitFullscreen: {
@@ -1045,14 +1076,14 @@ export function installMedia(): void {
   defineProperties();
   defineDocument();
   addImageSource((value) => {
-    if (!(value instanceof SNElement) || value.tag !== "video") return;
+    if (!(value instanceof SNElement) || slots(value).tag !== "video") return;
     const frame = mediaOf(value).frame();
     return frame == null ? null : { kind: "image", ...frame };
   });
   watchAttributes("video", attributeChanged);
   watchAttributes("audio", attributeChanged);
   watchAttributes("source", (element, name) => {
-    const { parent } = element;
+    const { parent } = slots(element);
     if (name !== "src" || !(parent instanceof SNElement) || !isMedia(parent))
       return;
     const media = mediaOf(parent);
@@ -1063,7 +1094,7 @@ export function installMedia(): void {
 }
 
 function hasSources(element: SNElement): boolean {
-  return element.children.some((child) => child.tag === "source");
+  return childElements(element).some((child) => slots(child).tag === "source");
 }
 
 function attributeChanged(element: SNElement, name: string): void {

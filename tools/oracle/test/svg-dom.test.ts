@@ -5,7 +5,7 @@ import { startOracle } from "./harness.ts";
 
 installWindow();
 
-const oracle = await startOracle("svg-dom");
+const oracle = await startOracle();
 
 afterAll(async () => {
   await oracle.close();

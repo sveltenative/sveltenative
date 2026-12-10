@@ -2,7 +2,7 @@ import type { CacheStorage } from "./caches.ts";
 import type { IndexedDBGlobals } from "./indexeddb.ts";
 import { Cache, fromWire, toWire } from "./caches.ts";
 import { activate, hold, release, schemaOf, wake } from "./indexeddb.ts";
-import { serveStorage } from "./messaging.ts";
+import { serveStorage, workerStorage } from "./messaging.ts";
 
 type Reply = (message: Array<unknown>) => void;
 type Engine = { indexedDB: IndexedDBGlobals; caches: CacheStorage };
@@ -463,7 +463,7 @@ export function serveEngine(engine: Engine): void {
       let session = clients.get(client);
       if (session == null) {
         session = new Session(engine, (reply) => {
-          worker.storage([client, ...reply]);
+          workerStorage(worker, [client, ...reply]);
         });
         clients.set(client, session);
       }

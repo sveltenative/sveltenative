@@ -1,6 +1,7 @@
 import type { DataStore, StoreOp } from "./data-store.ts";
 import { successor } from "./data-store.ts";
-import { Request, Response } from "./fetch.ts";
+import { Request, Response, setResponse } from "./fetch.ts";
+import { idl, slotted } from "./idl.ts";
 import { KeyBuilder, KeyReader } from "./keys.ts";
 
 type RequestInfo = Request | string | URL;
@@ -124,7 +125,15 @@ function checkResponse(response: Response, method: string): void {
     );
 }
 
-export class Cache {
+const CACHE = Symbol("Cache");
+const cacheSlots = slotted<CacheCore>();
+const storageSlots = slotted<CacheStorageCore>();
+
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
+
+class CacheCore {
   private readonly store: DataStore;
   private readonly name: string;
   private readonly state: State;
@@ -165,10 +174,11 @@ export class Cache {
       statusText: item.statusText,
       headers: item.headers,
     });
-    response.url = item.responseURL;
-    response.redirected = item.redirected;
-    Object.defineProperty(response, "type", { value: item.type });
-    return response;
+    return setResponse(response, {
+      url: item.responseURL,
+      redirected: item.redirected,
+      type: item.type,
+    });
   }
 
   private async commit(
@@ -315,13 +325,9 @@ export class Cache {
         }),
     );
   }
-
-  get [Symbol.toStringTag](): string {
-    return "Cache";
-  }
 }
 
-export class CacheStorage {
+class CacheStorageCore {
   private readonly store: DataStore;
   private names: Promise<Map<string, number>> | null = null;
   private readonly states = new Map<string, Promise<State>>();
@@ -381,7 +387,10 @@ export class CacheStorage {
         },
       ]);
     }
-    return new Cache(this.store, name, await this.load(name));
+    return new Cache(
+      CACHE,
+      new CacheCore(this.store, name, await this.load(name)),
+    );
   }
 
   async has(cacheName: string): Promise<boolean> {
@@ -429,10 +438,89 @@ export class CacheStorage {
     }
     return undefined;
   }
+}
 
-  get [Symbol.toStringTag](): string {
-    return "CacheStorage";
+export class Cache {
+  constructor(token?: symbol, core?: CacheCore) {
+    if (token !== CACHE || core == null) throw illegalConstructor("Cache");
+    cacheSlots.slots.set(this, core);
   }
+
+  async match(
+    request: RequestInfo,
+    options?: QueryOptions,
+  ): Promise<Response | undefined> {
+    return cacheSlots.slot(this).match(request, options);
+  }
+
+  async matchAll(
+    request?: RequestInfo,
+    options?: QueryOptions,
+  ): Promise<Array<Response>> {
+    return cacheSlots.slot(this).matchAll(request, options);
+  }
+
+  async add(request: RequestInfo): Promise<void> {
+    return cacheSlots.slot(this).add(request);
+  }
+
+  async addAll(requests: Iterable<RequestInfo>): Promise<void> {
+    return cacheSlots.slot(this).addAll(requests);
+  }
+
+  async put(request: RequestInfo, response: Response): Promise<void> {
+    return cacheSlots.slot(this).put(request, response);
+  }
+
+  async delete(request: RequestInfo, options?: QueryOptions): Promise<boolean> {
+    return cacheSlots.slot(this).delete(request, options);
+  }
+
+  async keys(
+    request?: RequestInfo,
+    options?: QueryOptions,
+  ): Promise<Array<Request>> {
+    return cacheSlots.slot(this).keys(request, options);
+  }
+}
+
+idl(Cache);
+
+export class CacheStorage {
+  constructor(token?: symbol, core?: CacheStorageCore) {
+    if (token !== CACHE || core == null)
+      throw illegalConstructor("CacheStorage");
+    storageSlots.slots.set(this, core);
+  }
+
+  async open(cacheName: string): Promise<Cache> {
+    return storageSlots.slot(this).open(cacheName);
+  }
+
+  async has(cacheName: string): Promise<boolean> {
+    return storageSlots.slot(this).has(cacheName);
+  }
+
+  async delete(cacheName: string): Promise<boolean> {
+    return storageSlots.slot(this).delete(cacheName);
+  }
+
+  async keys(): Promise<Array<string>> {
+    return storageSlots.slot(this).keys();
+  }
+
+  async match(
+    request: RequestInfo,
+    options?: QueryOptions & { cacheName?: string },
+  ): Promise<Response | undefined> {
+    return storageSlots.slot(this).match(request, options);
+  }
+}
+
+idl(CacheStorage);
+
+export function createCacheStorage(store: DataStore): CacheStorage {
+  return new CacheStorage(CACHE, new CacheStorageCore(store));
 }
 
 export async function toWire(value: unknown): Promise<unknown> {
@@ -478,8 +566,9 @@ export function fromWire(value: unknown): unknown {
     statusText: String(statusText),
     headers: headers as Array<[string, string]>,
   });
-  out.url = String(url);
-  out.redirected = redirected === true;
-  Object.defineProperty(out, "type", { value: type });
-  return out;
+  return setResponse(out, {
+    url: String(url),
+    redirected: redirected === true,
+    type: String(type),
+  });
 }

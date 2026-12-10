@@ -89,6 +89,12 @@ export type Host = Backend & {
   resized?: () => void;
   rect?: (id: number) => Array<number> | null;
   scrollSize?: (id: number) => Array<number> | null;
+  svgQuery?: (
+    id: number,
+    op: number,
+    text: string | null,
+    args: Array<number>,
+  ) => Array<number> | null;
   hitTest?: (x: number, y: number) => number | null;
   request?: (
     id: number,

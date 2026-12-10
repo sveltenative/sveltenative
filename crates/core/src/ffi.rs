@@ -605,6 +605,7 @@ pub struct SnCore {
     frames: Frames,
     value: String,
     ids: Vec<u32>,
+    floats: Vec<f32>,
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
@@ -1198,6 +1199,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
+        floats: Vec::new(),
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
@@ -1719,6 +1721,40 @@ pub unsafe extern "C" fn sn_core_text(core: *mut SnCore, request: SnStr) -> SnSt
     let request = unsafe { request.to_string() };
     core.value = core.core.text_request(&request);
     SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live, `text` valid, and `args` must point to `arg_count` floats. The result
+/// stays valid until the next call on `core`; its pointer is null when the query has no answer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_svg_query(
+    core: *mut SnCore,
+    id: u32,
+    op: u32,
+    text: SnStr,
+    args: *const f32,
+    arg_count: usize,
+) -> SnFloats {
+    let core = unsafe { &mut *core };
+    let text = unsafe { text.to_string() };
+    let args = if args.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(args, arg_count) }
+    };
+    match core.core.svg_query(id, op, &text, args) {
+        Some(values) => {
+            core.floats = values;
+            SnFloats {
+                ptr: core.floats.as_ptr(),
+                len: core.floats.len(),
+            }
+        }
+        None => SnFloats {
+            ptr: std::ptr::null(),
+            len: 0,
+        },
+    }
 }
 
 /// # Safety

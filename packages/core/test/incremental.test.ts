@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { stats } from "#headless-internals";
-import { document } from "#renderer";
+import { own, stats } from "#headless-internals";
+import { document, slots } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import Posts from "./fixtures/Posts.svelte";
@@ -54,8 +54,9 @@ describe("incremental updates", () => {
     document.body.append(list);
     let walks = 0;
     for (const node of [list, ...list.children]) {
-      let first: unknown = Reflect.get(node, "first");
-      Object.defineProperty(node, "first", {
+      const state = slots(own(node));
+      let first: unknown = state.first;
+      Object.defineProperty(state, "first", {
         configurable: true,
         get: () => {
           walks++;

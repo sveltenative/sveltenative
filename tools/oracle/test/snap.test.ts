@@ -6,7 +6,7 @@ import { startOracle } from "./harness.ts";
 const FIXTURE = "ScrollSnap";
 const FRAMES = 4;
 
-const oracle = await startOracle("snap");
+const oracle = await startOracle();
 const { page } = oracle;
 
 afterAll(async () => {

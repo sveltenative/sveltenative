@@ -1,13 +1,19 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import path from "node:path";
+import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { internals } from "#headless-internals";
+import { nativeHost } from "#renderer";
 import { structuredClone } from "#web/clone";
 import { DOMException } from "#web/events";
+import { createFetch } from "#web/fetch";
 import { Blob } from "#web/form-data";
+import { XMLHttpRequest } from "#web/xhr";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { errorProbes } from "./fixtures/error-probes.ts";
@@ -15,6 +21,24 @@ import Echo from "./fixtures/workers/echo.ts?worker";
 import echoURL from "./fixtures/workers/echo.ts?worker&url";
 
 type Listener = { addEventListener: EventTarget["addEventListener"] };
+
+function cookieJar(request: IncomingMessage, response: ServerResponse): void {
+  const url = new URL(request.url ?? "/", "http://localhost");
+  const headers: Record<string, string> = {
+    "access-control-allow-origin": request.headers.origin ?? "*",
+    "access-control-allow-credentials": "true",
+  };
+  if (url.pathname === "/set") {
+    response.writeHead(200, {
+      ...headers,
+      "set-cookie": `${url.searchParams.get("name") ?? "x"}=1; Path=/`,
+    });
+    response.end("set");
+    return;
+  }
+  response.writeHead(200, headers);
+  response.end(request.headers.cookie ?? "-");
+}
 
 const session: { app: Headless | null } = { app: null };
 
@@ -431,6 +455,68 @@ describe("workers", () => {
     worker.terminate();
     server.closeAllConnections();
     server.close();
+  });
+
+  it("sends and stores cookies on synchronous requests by their credentials mode", async () => {
+    const server = createServer(cookieJar);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    const port =
+      typeof address === "object" && address != null ? address.port : 0;
+    const worker = lab();
+    worker.postMessage({ op: "cookies", value: `http://127.0.0.1:${port}` });
+    expect(await reply(worker)).toEqual(["set", "-", "set", "-", "w=1", "w=1"]);
+    worker.terminate();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it("sends cookies on a synchronous request from the page", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const { createServer } = require("node:http");
+const server = createServer((request, response) => {
+  const headers = { "access-control-allow-origin": request.headers.origin ?? "*", "access-control-allow-credentials": "true" };
+  const url = new URL(request.url, "http://localhost");
+  if (url.pathname === "/set") {
+    response.writeHead(200, { ...headers, "set-cookie": url.searchParams.get("name") + "=1; Path=/" });
+    response.end("set");
+    return;
+  }
+  response.writeHead(200, headers);
+  response.end(request.headers.cookie ?? "-");
+}).listen(0, "127.0.0.1", () => console.log(server.address().port));`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const host = nativeHost();
+    if (host == null) throw new Error("no host");
+    createFetch(host);
+    try {
+      const port = await new Promise<string>((resolve) => {
+        child.stdout.once("data", (chunk: Buffer) => {
+          resolve(chunk.toString("utf8").trim());
+        });
+      });
+      const send = (path: string, isCredentialed: boolean): string => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", `http://127.0.0.1:${port}${path}`, false);
+        xhr.withCredentials = isCredentialed;
+        xhr.send();
+        return xhr.responseText;
+      };
+      expect([
+        send("/set?name=p", true),
+        send("/echo", false),
+        send("/echo", true),
+      ]).toEqual(["set", "-", "p=1"]);
+    } finally {
+      child.kill();
+    }
   });
 
   it("validates constructor arguments", () => {

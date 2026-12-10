@@ -10,7 +10,12 @@ import type {
   NativeViewProps,
   NativeViewRef,
 } from "./native-types.ts";
-import { CustomView, hasNativeView, VIEW_ATTRIBUTE } from "./native-bridge.ts";
+import {
+  CustomView,
+  hasNativeView,
+  nodeIdOf,
+  VIEW_ATTRIBUTE,
+} from "./native-bridge.ts";
 import {
   bindRef,
   changedProps,
@@ -62,7 +67,7 @@ export function nativeView<
       }
       let current: NativeDetail = untrack(props);
       let sent = plainProps(current);
-      const node = Number(Reflect.get(element, "nodeId"));
+      const node = nodeIdOf(element) ?? 0;
       element.setAttribute(VIEW_ATTRIBUTE, name);
       flush();
       const view = new CustomView(

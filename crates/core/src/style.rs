@@ -3379,9 +3379,8 @@ struct SharedEntry {
 }
 
 pub struct Styler {
-    dependencies: Dependencies,
+    measured: std::cell::OnceCell<(Dependencies, crate::invalidation::Map)>,
     shared: std::cell::RefCell<HashMap<u64, Vec<SharedEntry>>>,
-    invalidation: crate::invalidation::Map,
     entries: Vec<Entry>,
     layers: Layers,
     registered: HashMap<String, Registration>,
@@ -3677,9 +3676,8 @@ fn matching_context(
 impl Styler {
     pub fn new() -> Self {
         let mut styler = Self {
-            dependencies: Dependencies::default(),
+            measured: std::cell::OnceCell::new(),
             shared: std::cell::RefCell::default(),
-            invalidation: crate::invalidation::Map::default(),
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
@@ -3697,7 +3695,6 @@ impl Styler {
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent, None);
-        styler.measure_dependencies();
         styler
     }
 
@@ -3744,12 +3741,12 @@ impl Styler {
         {
             self.font_generation += 1;
         }
-        self.measure_dependencies();
+        self.measured.take();
     }
 
     pub fn remove_sheet(&mut self, id: u32) {
         self.remove_entry(id);
-        self.measure_dependencies();
+        self.measured.take();
     }
 
     fn remove_entry(&mut self, id: u32) {
@@ -3789,15 +3786,19 @@ impl Styler {
             .find(|keyframes| keyframes.name == name)
     }
 
-    fn measure_dependencies(&mut self) {
-        self.dependencies = Dependencies::default();
-        self.invalidation = crate::invalidation::Map::default();
+    fn measured(&self) -> &(Dependencies, crate::invalidation::Map) {
+        self.measured.get_or_init(|| self.measure())
+    }
+
+    fn measure(&self) -> (Dependencies, crate::invalidation::Map) {
+        let mut dependencies = Dependencies::default();
+        let mut invalidation = crate::invalidation::Map::default();
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
                 for selector in &rule.selectors {
-                    self.invalidation.add(selector);
+                    invalidation.add(selector);
                 }
-                self.dependencies.containers |= !rule.containers.is_empty()
+                dependencies.containers |= !rule.containers.is_empty()
                     || rule
                         .declarations
                         .iter()
@@ -3815,12 +3816,11 @@ impl Styler {
                         }
                         descendants
                     };
-                    let dependencies = &mut self.dependencies;
                     let mut reach = |field: fn(&mut Dependencies) -> &mut Reach,
                                      markers: &[&str],
                                      extent: Reach| {
                         if let Some(nested) = found(markers) {
-                            let slot = field(dependencies);
+                            let slot = field(&mut dependencies);
                             *slot = (*slot).max(extent);
                             dependencies.sibling_descendants |= nested;
                         }
@@ -3857,9 +3857,9 @@ impl Styler {
                         &[":nth-last-child(", ":nth-last-of-type("],
                         Reach::All,
                     );
-                    self.dependencies.relative |= text.contains(":has(");
-                    self.dependencies.focus_within |= text.contains(":focus-within");
-                    self.dependencies.ancestor_states |= [
+                    dependencies.relative |= text.contains(":has(");
+                    dependencies.focus_within |= text.contains(":focus-within");
+                    dependencies.ancestor_states |= [
                         ":active",
                         ":focus-within",
                         ":hover",
@@ -3876,14 +3876,15 @@ impl Styler {
                 }
             }
         }
+        (dependencies, invalidation)
     }
 
     pub fn dependencies(&self) -> Dependencies {
-        self.dependencies
+        self.measured().0
     }
 
     pub fn invalidation(&self) -> &crate::invalidation::Map {
-        &self.invalidation
+        &self.measured().1
     }
 
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
@@ -4174,7 +4175,7 @@ impl Styler {
             || !overrides.is_empty()
             || !hints.is_empty()
             || !inline.is_empty()
-            || self.dependencies.containers
+            || self.dependencies().containers
             || parent.display == Display::Contents
             || tree
                 .element(id)
@@ -4647,7 +4648,7 @@ impl Styler {
                     || name.starts_with("border")
                         && !matches!(name, "border-collapse" | "border-spacing"))
         });
-        let [cqw, cqh] = if self.dependencies.containers
+        let [cqw, cqh] = if self.dependencies().containers
             || lookup
                 .tree
                 .element(id)

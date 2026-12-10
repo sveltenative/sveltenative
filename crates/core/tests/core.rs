@@ -330,21 +330,37 @@ fn incremental_updates_match_a_full_update() {
         "div:has(> .x) { padding-left: 7px } .a:has(.e) .c { width: 13px } li:has(+ .b) { height: 15px } :has(> input:last-child) ~ p { margin-left: 3px } p:has(span:empty) { padding-top: 5px }",
         "[data-on] .c { margin-left: 4px } .a > [data-on=y] { width: 21px } [data-on] + .b { height: 17px } :is(.e, [data-on]) .d { padding-top: 3px } li:not(.a) > .c { opacity: 0.7 } .d:where(:not([data-on])) ~ .e .c { width: 8px } #i .c { margin-top: 5px } .d { padding-left: inherit } :nth-child(odd of [data-on], .b) { padding-bottom: 6px } .e:nth-last-child(1 of .d) .c { height: 11px }",
     ];
-    let mut patched = 0;
     let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);
-    for seed in seeds.chain([
-        0x2545_f491,
-        0x9e37_79b9,
-        0x85eb_ca6b,
-        0xc2b2_ae35,
-        0x27d4_eb2f,
-        0x1656_67b1,
-    ]) {
-        for sheet in sheets {
-            patched += incremental_round_trip(seed, sheet, false);
-        }
-    }
+    let patched: u32 = in_parallel(
+        seeds.chain([
+            0x2545_f491,
+            0x9e37_79b9,
+            0x85eb_ca6b,
+            0xc2b2_ae35,
+            0x27d4_eb2f,
+            0x1656_67b1,
+        ]),
+        |seed| {
+            sheets
+                .iter()
+                .map(|sheet| incremental_round_trip(seed, sheet, false))
+                .sum::<u32>()
+        },
+    )
+    .into_iter()
+    .sum();
     assert!(patched > 1200, "only {patched} layouts were patched");
+}
+
+fn in_parallel<T: Send>(seeds: impl Iterator<Item = u32>, run: impl Fn(u32) -> T + Sync) -> Vec<T> {
+    std::thread::scope(|scope| {
+        let run = &run;
+        let handles: Vec<_> = seeds.map(|seed| scope.spawn(move || run(seed))).collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("round trip thread"))
+            .collect()
+    })
 }
 
 #[test]
@@ -353,12 +369,14 @@ fn incremental_updates_with_shadow_roots_match_a_full_update() {
         ".a::part(p) { width: 11px } ::part(p) { margin-right: 2px } .b ::part(p) { height: 6px }",
         ".x .c { padding-top: 3px } [data-on]::part(p) { margin-left: 4px } [slot] { width: 15px }",
     ];
-    for n in 1..9u32 {
-        let seed = n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f;
-        for sheet in sheets {
-            incremental_round_trip(seed, sheet, true);
-        }
-    }
+    in_parallel(
+        (1..9u32).map(|n| n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f),
+        |seed| {
+            for sheet in sheets {
+                incremental_round_trip(seed, sheet, true);
+            }
+        },
+    );
 }
 
 const SHADOW_CSS: &str = "

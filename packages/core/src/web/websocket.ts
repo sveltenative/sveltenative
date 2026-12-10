@@ -8,6 +8,7 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { Blob, blobBytes, bytesOfView, isBufferSource } from "./form-data.ts";
+import { idl, slotted } from "./idl.ts";
 
 const CONNECTING = 0;
 const OPEN = 1;
@@ -15,8 +16,8 @@ const CLOSING = 2;
 const CLOSED = 3;
 const TOKEN = /^[!#$%&'*+\-.^`|~\w]+$/;
 const encoder = new TextEncoder();
-const sockets = new Map<number, WebSocket>();
-let nextId = 1;
+const sockets = new Map<number, SocketSlot>();
+const state = { nextId: 1 };
 
 function baseURL(): string | undefined {
   const location = Reflect.get(globalThis, "location") as
@@ -78,26 +79,32 @@ function payload(data: unknown): { text?: string; bytes?: Uint8Array } {
   return { text: String(data) };
 }
 
+type SocketSlot = {
+  socket: WebSocket;
+  id: number;
+  url: string;
+  binaryType: "blob" | "arraybuffer";
+  readyState: number;
+  bufferedAmount: number;
+  protocol: string;
+  extensions: string;
+};
+
+const slots = slotted<SocketSlot>();
+
 export class WebSocket extends EventTarget {
-  static readonly CONNECTING = CONNECTING;
-  static readonly OPEN = OPEN;
-  static readonly CLOSING = CLOSING;
-  static readonly CLOSED = CLOSED;
-  private readonly id = nextId++;
-  private binary: "blob" | "arraybuffer" = "blob";
-  readonly CONNECTING = CONNECTING;
-  readonly OPEN = OPEN;
-  readonly CLOSING = CLOSING;
-  readonly CLOSED = CLOSED;
-  readonly url: string;
-  readyState = CONNECTING;
-  bufferedAmount = 0;
-  onopen: ((event: Event) => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: ((event: Event) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  protocol = "";
-  extensions = "";
+  declare static readonly CONNECTING: number;
+  declare static readonly OPEN: number;
+  declare static readonly CLOSING: number;
+  declare static readonly CLOSED: number;
+  declare readonly CONNECTING: number;
+  declare readonly OPEN: number;
+  declare readonly CLOSING: number;
+  declare readonly CLOSED: number;
+  declare onopen: ((event: Event) => void) | null;
+  declare onmessage: ((event: MessageEvent) => void) | null;
+  declare onerror: ((event: Event) => void) | null;
+  declare onclose: ((event: CloseEvent) => void) | null;
 
   constructor(url: unknown, protocols: unknown = []) {
     super();
@@ -106,45 +113,53 @@ export class WebSocket extends EventTarget {
         "Failed to construct 'WebSocket': 1 argument required, but only 0 present.",
       );
     const parsed = parse(String(url));
-    this.url = parsed.href;
-    sockets.set(this.id, this);
-    callHost("ws.open", this.id, {
-      url: this.url,
-      protocols: subprotocols(protocols),
-    });
+    const list = subprotocols(protocols);
+    const slot: SocketSlot = {
+      socket: this,
+      id: state.nextId++,
+      url: parsed.href,
+      binaryType: "blob",
+      readyState: CONNECTING,
+      bufferedAmount: 0,
+      protocol: "",
+      extensions: "",
+    };
+    slots.slots.set(this, slot);
+    sockets.set(slot.id, slot);
+    callHost("ws.open", slot.id, { url: slot.url, protocols: list });
+  }
+
+  get url(): string {
+    return slots.slot(this).url;
+  }
+
+  get readyState(): number {
+    return slots.slot(this).readyState;
+  }
+
+  get bufferedAmount(): number {
+    return slots.slot(this).bufferedAmount;
+  }
+
+  get extensions(): string {
+    return slots.slot(this).extensions;
+  }
+
+  get protocol(): string {
+    return slots.slot(this).protocol;
   }
 
   get binaryType(): "blob" | "arraybuffer" {
-    return this.binary;
+    return slots.slot(this).binaryType;
   }
 
   set binaryType(value: string) {
-    if (value === "blob" || value === "arraybuffer") this.binary = value;
-  }
-
-  send(data: unknown): void {
-    if (arguments.length === 0)
-      throw new TypeError(
-        "Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.",
-      );
-    if (this.readyState === CONNECTING)
-      throw new DOMException(
-        "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.",
-        "InvalidStateError",
-      );
-    const { text, bytes } = payload(data);
-    const size = bytes?.byteLength ?? encoder.encode(text).byteLength;
-    this.bufferedAmount += size;
-    if (this.readyState !== OPEN) return;
-    callHost(
-      "ws.send",
-      this.id,
-      text == null ? {} : { text },
-      bytes == null ? null : new Uint8Array(bytes).buffer,
-    );
+    const slot = slots.slot(this);
+    if (value === "blob" || value === "arraybuffer") slot.binaryType = value;
   }
 
   close(code?: unknown, reason?: unknown): void {
+    const slot = slots.slot(this);
     if (code !== undefined) {
       const value = Math.trunc(Number(code)) & 0xff_ff;
       if (value !== 1000 && (value < 3000 || value > 4999))
@@ -159,83 +174,88 @@ export class WebSocket extends EventTarget {
         "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.",
         "SyntaxError",
       );
-    if (this.readyState === CLOSING || this.readyState === CLOSED) return;
-    this.readyState = CLOSING;
+    if (slot.readyState === CLOSING || slot.readyState === CLOSED) return;
+    slot.readyState = CLOSING;
     callHost(
       "ws.close",
-      this.id,
+      slot.id,
       code === undefined
         ? {}
         : { code: Math.trunc(Number(code)), reason: text },
     );
   }
 
-  opened(protocol: string, extensions: string): void {
-    if (this.readyState !== CONNECTING) return;
-    this.readyState = OPEN;
-    this.protocol = protocol;
-    this.extensions = extensions;
-    this.dispatchEvent(new Event("open"));
-  }
-
-  received(text: string | null, data: ArrayBuffer | null): void {
-    if (this.readyState !== OPEN) return;
-    const value =
-      text ??
-      (this.binary === "blob" ? new Blob([data ?? new ArrayBuffer(0)]) : data);
-    this.dispatchEvent(
-      new MessageEvent("message", {
-        data: value,
-        origin: new URL(this.url).origin,
-      }),
+  send(data: unknown): void {
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.",
+      );
+    const slot = slots.slot(this);
+    if (slot.readyState === CONNECTING)
+      throw new DOMException(
+        "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.",
+        "InvalidStateError",
+      );
+    const { text, bytes } = payload(data);
+    slot.bufferedAmount += bytes?.byteLength ?? encoder.encode(text).byteLength;
+    if (slot.readyState !== OPEN) return;
+    callHost(
+      "ws.send",
+      slot.id,
+      text == null ? {} : { text },
+      bytes == null ? null : new Uint8Array(bytes).buffer,
     );
-  }
-
-  sent(size: number): void {
-    this.bufferedAmount = Math.max(0, this.bufferedAmount - size);
-  }
-
-  failed(): void {
-    this.dispatchEvent(new Event("error"));
-  }
-
-  closed(code: number, reason: string, isClean: boolean): void {
-    sockets.delete(this.id);
-    this.readyState = CLOSED;
-    this.dispatchEvent(
-      new CloseEvent("close", { code, reason, wasClean: isClean }),
-    );
-  }
-
-  get [Symbol.toStringTag](): string {
-    return "WebSocket";
   }
 }
 
-withEventHandlers(WebSocket);
+withEventHandlers(WebSocket, ["open", "error", "close", "message"]);
+idl(WebSocket, { CONNECTING, OPEN, CLOSING, CLOSED });
 
 onHostEvent("ws.open", (id, detail) => {
-  sockets
-    .get(id)
-    ?.opened(String(detail.protocol ?? ""), String(detail.extensions ?? ""));
+  const slot = sockets.get(id);
+  if (slot?.readyState !== CONNECTING) return;
+  slot.readyState = OPEN;
+  slot.protocol = String(detail.protocol ?? "");
+  slot.extensions = String(detail.extensions ?? "");
+  slot.socket.dispatchEvent(new Event("open"));
 });
 onHostEvent("ws.message", (id, detail, data) => {
-  sockets
-    .get(id)
-    ?.received(typeof detail.text === "string" ? detail.text : null, data);
+  const slot = sockets.get(id);
+  if (slot?.readyState !== OPEN) return;
+  const value =
+    typeof detail.text === "string"
+      ? detail.text
+      : slot.binaryType === "blob"
+        ? new Blob([data ?? new ArrayBuffer(0)])
+        : data;
+  slot.socket.dispatchEvent(
+    new MessageEvent("message", {
+      data: value,
+      origin: new URL(slot.url).origin,
+    }),
+  );
 });
 onHostEvent("ws.sent", (id, detail) => {
-  sockets.get(id)?.sent(Number(detail.size ?? 0));
+  const slot = sockets.get(id);
+  if (slot == null) return;
+  slot.bufferedAmount = Math.max(
+    0,
+    slot.bufferedAmount - Number(detail.size ?? 0),
+  );
 });
 onHostEvent("ws.error", (id) => {
-  sockets.get(id)?.failed();
+  sockets.get(id)?.socket.dispatchEvent(new Event("error"));
 });
 onHostEvent("ws.close", (id, detail) => {
-  sockets
-    .get(id)
-    ?.closed(
-      Number(detail.code ?? 1006),
-      String(detail.reason ?? ""),
-      detail.wasClean === true,
-    );
+  const slot = sockets.get(id);
+  if (slot == null) return;
+  sockets.delete(id);
+  slot.readyState = CLOSED;
+  slot.socket.dispatchEvent(
+    new CloseEvent("close", {
+      code: Number(detail.code ?? 1006),
+      reason: String(detail.reason ?? ""),
+      wasClean: detail.wasClean === true,
+    }),
+  );
 });

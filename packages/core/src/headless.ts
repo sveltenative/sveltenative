@@ -28,6 +28,7 @@ import {
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
 import { imageSize } from "./image-size.ts";
@@ -55,18 +56,22 @@ import renderer, {
   nativeHost,
   nodesOf,
   shouldInsertKey,
+  slots,
   SNElement,
 } from "./renderer.ts";
-import { CacheStorage } from "./web/caches.ts";
+import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
-import { IntersectionObserver } from "./web/intersection.ts";
+import {
+  IntersectionObserver,
+  IntersectionObserverEntry,
+} from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { serveEngine } from "./web/storage-server.ts";
-import { SNStorage, withPropertyAccess } from "./web/storage.ts";
+import { createStorage } from "./web/storage.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -145,7 +150,8 @@ function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
-    if (child.shadow != null) yield* elements(child.shadow);
+    const { shadow } = slots(child);
+    if (shadow != null) yield* elements(shadow);
     yield* elements(child);
   }
 }
@@ -154,7 +160,7 @@ function textOf(element: SNElement): string {
   let out = "";
   for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
-    else if (child.kind === "text") out += child.data;
+    else if (slots(child).kind === "text") out += child.data;
   }
   return out;
 }
@@ -235,10 +241,13 @@ class Headless {
           const element = elementById(node);
           return element == null ? null : dom(element);
         },
-        idOf: (element) => own(element).nodeId,
+        idOf: (element) => slots(own(element)).nodeId,
       },
     });
-    Object.assign(globalThis, { IntersectionObserver });
+    Object.assign(globalThis, {
+      IntersectionObserver,
+      IntersectionObserverEntry,
+    });
     for (const [name, backend] of [
       [
         "localStorage",
@@ -247,7 +256,7 @@ class Headless {
       ["sessionStorage", null],
     ] as const)
       Object.defineProperty(globalThis, name, {
-        value: withPropertyAccess(new SNStorage(backend)),
+        value: createStorage(backend),
         writable: true,
         configurable: true,
       });
@@ -255,6 +264,7 @@ class Headless {
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
       scrollSize: (id) => this.core.scrollSize(id),
+      svgQuery: (id, op, text, args) => this.core.svgQuery(id, op, text, args),
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
@@ -302,6 +312,13 @@ class Headless {
         this.internal.shares.push({ id, title, text, url });
       },
       canvas: canvasRun,
+      requestSync: (method, url, headers, body, timeout, hasCredentials) => {
+        const { json, data } = spawnSync(
+          syncCall(method, url, headers, body, timeout, hasCredentials),
+          hasCredentials ? web.cookies : null,
+        );
+        return [json, data];
+      },
     };
     const workers = new HeadlessWorkers({
       target: () => host,
@@ -310,6 +327,8 @@ class Headless {
         const { workerRuntime } = await import("./vite-workers.ts");
         return workerRuntime();
       },
+      relay: async (call) =>
+        fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
     this.internal = { core: this.core, natives, web, workers, shares: [] };
     expose(this, this.internal);
@@ -325,7 +344,7 @@ class Headless {
     const store = hostDataStore("http://localhost");
     if (store != null) {
       const indexedDB = createIndexedDB(store);
-      const caches = new CacheStorage(store);
+      const caches = createCacheStorage(store);
       serveEngine({ indexedDB, caches });
       const storage = Object.entries({ ...indexedDB, caches });
       for (const [name, value] of storage)
@@ -343,7 +362,7 @@ class Headless {
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     clear();
-    this.scrollTo(html.nodeId, 0, 0);
+    this.scrollTo(slots(html).nodeId, 0, 0);
     this.instance = mount(component, { target: body, renderer });
     this.settle();
   }
@@ -371,13 +390,13 @@ class Headless {
     let hasLoaded = false;
     for (const element of elements(body)) {
       const isImage =
-        element.tag === "img" ||
-        (element.tag === "input" && element.type === "image");
-      const src = isImage ? element.attributes.get("src") : null;
+        slots(element).tag === "img" ||
+        (slots(element).tag === "input" && element.type === "image");
+      const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
       const size = this.images(src);
-      if (size == null) hostFailed(element.nodeId);
+      if (size == null) hostFailed(slots(element).nodeId);
       else {
         const [
           width,
@@ -387,7 +406,7 @@ class Headless {
           ratio,
         ] = size;
         hostLoaded(
-          element.nodeId,
+          slots(element).nodeId,
           width,
           height,
           ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
@@ -430,7 +449,7 @@ class Headless {
         if (
           view.name === "menu" &&
           view.props.mode === "context" &&
-          view.props.anchor === current.nodeId
+          view.props.anchor === slots(current).nodeId
         )
           return view.handle;
     return null;
@@ -504,28 +523,29 @@ class Headless {
   rect(element: Element): Rect {
     this.settle();
     const [x = 0, y = 0, width = 0, height = 0] =
-      this.core.rect(own(element).nodeId) ?? [];
+      this.core.rect(slots(own(element)).nodeId) ?? [];
     return { x, y, width, height };
   }
 
   rects(element: Element): Array<Rect> {
     this.settle();
-    return this.fragments(own(element).nodeId);
+    return this.fragments(slots(own(element)).nodeId);
   }
 
   textRects(element: Element): Array<Rect> {
     this.settle();
     const out: Array<Rect> = [];
-    for (const child of own(element).childNodes) {
-      if (child instanceof SNElement || child.kind !== "text") continue;
-      out.push(...this.fragments(child.nodeId));
+    const children = nodesOf(own(element));
+    for (const child of children) {
+      if (child instanceof SNElement || slots(child).kind !== "text") continue;
+      out.push(...this.fragments(slots(child).nodeId));
     }
     return out;
   }
 
   style(element: Element, property: string): string | null {
     this.settle();
-    return this.core.computed(own(element).nodeId, property);
+    return this.core.computed(slots(own(element)).nodeId, property);
   }
 
   tap(element: Element): void {
@@ -556,7 +576,7 @@ class Headless {
   }
 
   press(element: Element, key: string): boolean {
-    const isDefault = shouldInsertKey(own(element).nodeId, key);
+    const isDefault = shouldInsertKey(slots(own(element)).nodeId, key);
     this.settle();
     return isDefault;
   }
@@ -574,13 +594,17 @@ class Headless {
   scroll(element: Element, x: number, y: number): void {
     const target = own(element);
     this.settle();
-    this.scrollTo(target === body ? html.nodeId : target.nodeId, x, y);
+    this.scrollTo(
+      target === body ? slots(html).nodeId : slots(target).nodeId,
+      x,
+      y,
+    );
     this.settle();
   }
 
   release(element: Element, x: number, y: number, dx = 0, dy = 0): void {
     const target = own(element);
-    const id = target === body ? html.nodeId : target.nodeId;
+    const id = target === body ? slots(html).nodeId : slots(target).nodeId;
     this.settle();
     this.scrollTo(id, x, y);
     this.settle();
@@ -613,7 +637,7 @@ class Headless {
   }
 
   longPress(element: Element): void {
-    const { nodeId } = own(element);
+    const { nodeId } = slots(own(element));
     for (const view of this.internal.natives.views.values()) {
       if (view.name !== "menu" || view.props.anchor !== nodeId) continue;
       this.internal.natives.open(view.handle);
@@ -628,7 +652,7 @@ class Headless {
     const id =
       surface == null
         ? this.core.hitTest(x, y)
-        : this.core.hitTestSurface(own(surface).nodeId, x, y);
+        : this.core.hitTestSurface(slots(own(surface)).nodeId, x, y);
     const element = elementAt(id);
     if (element == null) return null;
     const point = { x, y };
@@ -756,7 +780,7 @@ class Headless {
 
   paste(element: Element): boolean {
     const target = own(element);
-    if (document.activeElement !== element) hostFocused(target.nodeId);
+    if (document.activeElement !== element) hostFocused(slots(target).nodeId);
     const entries = this.internal.web.clipboard ?? [];
     const items = entries.map(({ type, data }) =>
       type.startsWith("text/")
@@ -764,7 +788,7 @@ class Headless {
         : { type, base64: Buffer.from(data).toString("base64") },
     );
     const isDefault = didPerformAction(
-      target.nodeId,
+      slots(target).nodeId,
       "paste",
       JSON.stringify(items),
     );
@@ -775,7 +799,10 @@ class Headless {
         element as HTMLInputElement;
       const start = selectionStart ?? value.length;
       const end = selectionEnd ?? value.length;
-      hostInput(target.nodeId, value.slice(0, start) + text + value.slice(end));
+      hostInput(
+        slots(target).nodeId,
+        value.slice(0, start) + text + value.slice(end),
+      );
       this.settle();
     }
     return isDefault;
@@ -805,7 +832,7 @@ class Headless {
   ): boolean {
     this.settle();
     const isDone = didPerformAction(
-      isElement(target) ? own(target).nodeId : target.id,
+      isElement(target) ? slots(own(target)).nodeId : target.id,
       action,
       value,
     );
@@ -848,7 +875,7 @@ class Headless {
 
 function elementAt(id: number | null): SNElement | null {
   for (const element of elements(html))
-    if (element.nodeId === id) return element;
+    if (slots(element).nodeId === id) return element;
   return null;
 }
 
