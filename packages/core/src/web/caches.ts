@@ -1,6 +1,6 @@
 import type { DataStore, StoreOp } from "./data-store.ts";
 import { successor } from "./data-store.ts";
-import { Request, Response } from "./fetch.ts";
+import { Request, Response, setResponse } from "./fetch.ts";
 import { KeyBuilder, KeyReader } from "./keys.ts";
 
 type RequestInfo = Request | string | URL;
@@ -165,10 +165,11 @@ export class Cache {
       statusText: item.statusText,
       headers: item.headers,
     });
-    response.url = item.responseURL;
-    response.redirected = item.redirected;
-    Object.defineProperty(response, "type", { value: item.type });
-    return response;
+    return setResponse(response, {
+      url: item.responseURL,
+      redirected: item.redirected,
+      type: item.type,
+    });
   }
 
   private async commit(
@@ -478,8 +479,9 @@ export function fromWire(value: unknown): unknown {
     statusText: String(statusText),
     headers: headers as Array<[string, string]>,
   });
-  out.url = String(url);
-  out.redirected = redirected === true;
-  Object.defineProperty(out, "type", { value: type });
-  return out;
+  return setResponse(out, {
+    url: String(url),
+    redirected: redirected === true,
+    type: String(type),
+  });
 }
