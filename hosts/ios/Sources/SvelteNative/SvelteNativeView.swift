@@ -581,6 +581,28 @@ private let measure: SnMeasure = { context, text, font in
     engine?.scrolled(scroller.nodeID, x: position.x, y: position.y)
   }
 
+  public func scrollViewWillEndDragging(
+    _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
+  ) {
+    guard let scroller = scrollView as? Scroller else { return }
+    let position = scroller.position
+    let fling = CGPoint(
+      x: targetContentOffset.pointee.x - scroller.contentOffset.x,
+      y: targetContentOffset.pointee.y - scroller.contentOffset.y)
+    var snapped: [Float] = [0, 0]
+    guard
+      sn_core_snap(
+        core, scroller.nodeID, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &snapped)
+    else { return }
+    let target = scroller.offset(for: CGPoint(x: CGFloat(snapped[0]), y: CGFloat(snapped[1])))
+    guard velocity == .zero else {
+      targetContentOffset.pointee = target
+      return
+    }
+    targetContentOffset.pointee = scroller.contentOffset
+    DispatchQueue.main.async { scroller.setContentOffset(target, animated: true) }
+  }
+
   private func reportable(_ scroller: Scroller) -> CGPoint {
     let offset = scroller.contentOffset
     let limit = CGPoint(
