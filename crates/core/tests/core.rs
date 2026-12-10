@@ -2147,3 +2147,48 @@ fn clipped_groups_clip_their_foreign_objects_for_hits() {
     assert_eq!(at(155.0, 60.0), Some(behind));
     assert_eq!(at(195.0, 60.0), Some(svg));
 }
+
+struct WidthOnly;
+
+impl sveltenative_core::text::TextMeasurer for WidthOnly {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let size = style.font_size;
+        if !text.is_empty() {
+            return sveltenative_core::text::Measured {
+                width: text.chars().count() as f32 * size,
+                ..sveltenative_core::text::Measured::default()
+            };
+        }
+        sveltenative_core::text::Measured {
+            ascent: size * 0.8,
+            descent: size * 0.2,
+            line_height: size,
+            x_height: size * 0.8,
+            avg_char_width: size,
+            max_char_width: size,
+            ..sveltenative_core::text::Measured::default()
+        }
+    }
+}
+
+#[test]
+fn svg_text_takes_font_metrics_from_the_empty_measure() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
+    let text = b.element(
+        svg,
+        "text",
+        &[("x", "10"), ("y", "40"), ("font-size", "20")],
+    );
+    b.text(text, "ABC");
+    let mut core = Core::new(Box::new(WidthOnly));
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    core.update();
+    let list = core.drawing(svg).expect("drawing");
+    let run = &list.runs[0];
+    assert_eq!((run.width, run.ascent, run.descent), (60.0, 16.0, 4.0));
+}
