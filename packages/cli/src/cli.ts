@@ -8,13 +8,7 @@ import {
 } from "@sveltenative/core/internal/dev";
 import { create } from "create-sveltenative";
 import { execFile } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs, promisify } from "node:util";
@@ -34,6 +28,7 @@ import {
 } from "./devices.ts";
 import { DEV_APP, host } from "./hosts.ts";
 import { buildIosDevApp } from "./ios.ts";
+import { findServer, recordServer } from "./servers.ts";
 import { rebuildCommand } from "./stamp.ts";
 import { screenshot, verify } from "./verify.ts";
 import { WebDevice } from "./web.ts";
@@ -47,7 +42,6 @@ type Tree = {
   children?: Array<Tree>;
 };
 
-const STATE = path.join(".sveltenative", "dev.json");
 const NATIVE: Array<NativePlatform> = ["ios", "android"];
 const run = promisify(execFile);
 
@@ -67,27 +61,10 @@ function print(text: string): void {
   process.stdout.write(`${text}\n`);
 }
 
-function findRoot(from: string): string {
-  let current = from;
-  for (;;) {
-    if (existsSync(path.join(current, STATE))) return current;
-    const parent = path.dirname(current);
-    if (parent === current)
-      throw new Error(
-        "no dev server is running here; start one with `sveltenative dev`",
-      );
-    current = parent;
-  }
-}
-
 function server(port: string | undefined): { root: string; url: string } {
   if (port != null)
     return { root: process.cwd(), url: `http://localhost:${port}/` };
-  const root = findRoot(process.cwd());
-  const { url } = JSON.parse(readFileSync(path.join(root, STATE), "utf8")) as {
-    url: string;
-  };
-  return { root, url };
+  return findServer(process.cwd());
 }
 
 function formatTree(node: Tree, depth = 0): Array<string> {
@@ -259,15 +236,15 @@ async function dev(
   }
   const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
   const web = platforms.has("web") ? new WebDevice(url) : null;
+  let forget: (() => void) | null = null;
   const close = async (): Promise<void> => {
-    rmSync(path.join(root, STATE), { force: true });
+    forget?.();
     headless?.close();
     await web?.close();
     await server.close();
   };
   try {
-    mkdirSync(path.join(root, ".sveltenative"), { recursive: true });
-    writeFileSync(path.join(root, STATE), JSON.stringify({ url }));
+    forget = recordServer(root, url);
     await headless?.start();
     await web?.start();
     for (const device of devices)
