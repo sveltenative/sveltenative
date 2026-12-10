@@ -82,8 +82,10 @@ import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
+import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { installSvg } from "./svg-dom.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
@@ -860,6 +862,8 @@ export function installWindow(): void {
     ...installCustomElements(),
     ...installDialogs(),
     ...installCollections(),
+    ...installStyleMaps(),
+    ...installSvg(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
