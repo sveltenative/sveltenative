@@ -202,6 +202,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native view has no imperative methods. Because it can't size itself, CSS must give its element a size.
 - On Android, TalkBack doesn't reach the children of an element that hosts a native view.
 - The default release app ID is `com.example.<name>`, which Android rejects when the name is a Java keyword (for example `native`).
+- Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
+- The root of the accessibility tree has no name, while Chromium names it after `document.title`.
+- On native, `getBoundingClientRect` returns an empty rect for an SVG child such as `<path>`, while Chromium returns the shape's bounding box.
+- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` or `backdrop-filter` returns an empty string instead of its initial value.
+- When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
+- On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
 - Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
 - Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
 - iOS presents lists flat, without list containers.
