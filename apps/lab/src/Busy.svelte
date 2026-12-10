@@ -14,6 +14,8 @@
     return () => animation.cancel();
   }
 
+  const stripes = Array.from({ length: 20 }, (_, index) => index);
+
   function block(): void {
     let now = performance.now();
     const until = now + 500;
@@ -52,6 +54,18 @@
     element.animate()
   </div>
   <Button id="lab-block" onclick={block}>Block JavaScript for 500 ms</Button>
+  <h3 class="text-sm font-medium">Scroll-driven</h3>
+  <p class="text-sm text-muted-foreground">
+    This square's scroll-driven animation cancels out the scroll, so it holds
+    still while the stripes move. If it shakes, the animation is a frame behind
+    the scroll.
+  </p>
+  <div class="busy-scroller">
+    {#each stripes as stripe (stripe)}
+      <div class="busy-stripe"></div>
+    {/each}
+    <div class="busy-anchor"></div>
+  </div>
 </section>
 
 <style>
@@ -65,6 +79,38 @@
 
   .busy-tint {
     animation: busy-tint 1s linear infinite alternate;
+  }
+
+  .busy-scroller {
+    position: relative;
+    height: 160px;
+    overflow-y: auto;
+    border-radius: 8px;
+  }
+
+  .busy-stripe {
+    height: 40px;
+  }
+
+  .busy-stripe:nth-child(odd) {
+    background-color: #e5e7eb;
+  }
+
+  .busy-anchor {
+    position: absolute;
+    top: 60px;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: 40px;
+    background-color: #2563eb;
+    animation: busy-counter linear both;
+    animation-timeline: scroll();
+  }
+
+  @keyframes busy-counter {
+    to {
+      transform: translateY(640px);
+    }
   }
 
   @keyframes busy-spin {
