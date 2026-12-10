@@ -65,8 +65,6 @@ button:focus-visible {
 }
 ```
 
-On Android, the first Tab after touch input only leaves touch mode, as it does in other Android apps.
-
 ## Checking accessibility
 
 The driver has three operations for checking by hand:
