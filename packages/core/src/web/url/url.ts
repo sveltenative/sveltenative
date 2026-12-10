@@ -779,6 +779,78 @@ const queries = new WeakMap<object, URLSearchParams>();
 const lists = new WeakMap<object, Array<[string, string]>>();
 const owners = new WeakMap<object, URL>();
 
+type Broken = {
+  scheme: string;
+  userinfo: string;
+  host: string;
+  port: string;
+  rest: string;
+};
+
+const broken = new WeakMap<object, Broken>();
+
+function escapeBrokenHost(host: string, isFile: boolean): string {
+  const escaped = host.replaceAll(/%(?![\dA-F]{2})/giu, "%25");
+  return isFile ? escaped.replaceAll("@", "%40") : escaped;
+}
+
+function breakRecord(record: URLRecord, scheme: string): Broken {
+  const isFile = scheme === "file";
+  let path = serializePath(record);
+  let userinfo = "";
+  let host = "";
+  let port = "";
+  if (record.host == null) {
+    const slash = path.indexOf("/");
+    host = slash === -1 ? path : path.slice(0, slash);
+    path = slash === -1 ? "" : path.slice(slash);
+  } else {
+    if (record.username !== "" || record.password !== "")
+      userinfo = `${record.username}${record.password === "" ? "" : `:${record.password}`}@`;
+    host = record.host;
+    if (record.port != null) port = `:${record.port}`;
+  }
+  if (isFile) {
+    host = `${userinfo}${host}${port}`;
+    userinfo = "";
+    port = "";
+  }
+  if (host === "" && userinfo === "")
+    return { scheme, userinfo, host, port, rest: "" };
+  const query = record.query == null ? "" : `?${record.query}`;
+  const fragment = record.fragment == null ? "" : `#${record.fragment}`;
+  return {
+    scheme,
+    userinfo,
+    host: escapeBrokenHost(host, isFile),
+    port,
+    rest: `${path === "" ? "/" : path}${query}${fragment}`,
+  };
+}
+
+function brokenHref({ scheme, userinfo, host, port, rest }: Broken): string {
+  const authority = `${userinfo}${host}${port}`;
+  return authority === "" && rest === ""
+    ? `${scheme}:`
+    : `${scheme}://${authority}${rest}`;
+}
+
+function setBroken(url: URL, parts: Broken): void {
+  const next = parseURL(brokenHref(parts));
+  if (next != null) {
+    replaceRecord(url, next);
+    return;
+  }
+  records.set(url, {
+    ...emptyRecord(),
+    host: "",
+    port: parts.port === "" ? null : 0,
+    path: [""],
+    opaquePath: true,
+  });
+  broken.set(url, parts);
+}
+
 function recordOf(url: object): URLRecord {
   const record = records.get(url);
   if (record == null) throw new TypeError("Illegal invocation");
@@ -820,6 +892,12 @@ function wellFormed(value: unknown): string {
   );
 }
 
+function replaceRecord(url: URL, record: URLRecord): void {
+  records.set(url, record);
+  broken.delete(url);
+  syncSearchParams(url);
+}
+
 export class URL {
   static parse(url: string | URL, base?: string | URL): URL | null {
     try {
@@ -851,17 +929,17 @@ export class URL {
   }
 
   get href(): string {
-    return serializeURL(recordOf(this));
+    const parts = broken.get(this);
+    return parts == null ? serializeURL(recordOf(this)) : brokenHref(parts);
   }
 
-  set href(value: string) {
-    const record = parseURL(value);
+  set href(value: unknown) {
+    const record = parseURL(wellFormed(value));
     if (record == null)
       throw new TypeError(
         "Failed to set the 'href' property on 'URL': Invalid URL",
       );
-    records.set(this, record);
-    syncSearchParams(this);
+    replaceRecord(this, record);
   }
 
   get origin(): string {
@@ -872,38 +950,48 @@ export class URL {
     return `${recordOf(this).scheme}:`;
   }
 
-  set protocol(value: string) {
+  set protocol(value: unknown) {
     const record = recordOf(this);
-    const [scheme = ""] = value.split(":", 1);
+    const [scheme = ""] = wellFormed(value).split(":", 1);
     if (!/^[a-z][\d+.a-z-]*$/iu.test(scheme)) return;
     const lower = scheme.toLowerCase();
+    const parts = broken.get(this);
+    if (parts != null) {
+      setBroken(this, { ...parts, scheme: lower });
+      return;
+    }
     if (isSpecial(record.scheme) || !isSpecial(lower)) {
       parseURL(`${lower}:`, null, record, "scheme");
       return;
     }
-    const href = serializeURL(record);
-    const next = parseURL(`${lower}${href.slice(record.scheme.length)}`);
-    if (next == null) return;
-    records.set(this, next);
-    syncSearchParams(this);
+    const next = parseURL(
+      `${lower}${serializeURL(record).slice(record.scheme.length)}`,
+    );
+    if (next != null) {
+      replaceRecord(this, next);
+      return;
+    }
+    setBroken(this, breakRecord(record, lower));
   }
 
   get username(): string {
     return recordOf(this).username;
   }
 
-  set username(value: string) {
+  set username(value: unknown) {
     const record = recordOf(this);
-    if (canHaveCredentials(record)) record.username = encode(value, isUserinfo);
+    if (canHaveCredentials(record))
+      record.username = encode(wellFormed(value), isUserinfo);
   }
 
   get password(): string {
     return recordOf(this).password;
   }
 
-  set password(value: string) {
+  set password(value: unknown) {
     const record = recordOf(this);
-    if (canHaveCredentials(record)) record.password = encode(value, isUserinfo);
+    if (canHaveCredentials(record))
+      record.password = encode(wellFormed(value), isUserinfo);
   }
 
   get host(): string {
@@ -912,18 +1000,34 @@ export class URL {
     return port == null ? host : `${host}:${port}`;
   }
 
-  set host(value: string) {
+  set host(value: unknown) {
+    const parts = broken.get(this);
+    if (parts != null) {
+      const host = wellFormed(value);
+      setBroken(this, {
+        ...parts,
+        host,
+        port: host.includes(":") ? "" : parts.port,
+      });
+      return;
+    }
     const record = recordOf(this);
-    if (!record.opaquePath) parseURL(value, null, record, "host");
+    if (!record.opaquePath) parseURL(wellFormed(value), null, record, "host");
   }
 
   get hostname(): string {
     return recordOf(this).host ?? "";
   }
 
-  set hostname(value: string) {
+  set hostname(value: unknown) {
+    const parts = broken.get(this);
+    if (parts != null) {
+      setBroken(this, { ...parts, host: wellFormed(value) });
+      return;
+    }
     const record = recordOf(this);
-    if (!record.opaquePath) parseURL(value, null, record, "hostname");
+    if (!record.opaquePath)
+      parseURL(wellFormed(value), null, record, "hostname");
   }
 
   get port(): string {
@@ -931,10 +1035,10 @@ export class URL {
     return port == null ? "" : String(port);
   }
 
-  set port(value: string) {
+  set port(value: unknown) {
     const record = recordOf(this);
     if (!canHaveCredentials(record)) return;
-    const text = value;
+    const text = wellFormed(value);
     if (text === "") record.port = null;
     else parseURL(text, null, record, "port");
   }
@@ -943,11 +1047,11 @@ export class URL {
     return serializePath(recordOf(this));
   }
 
-  set pathname(value: string) {
+  set pathname(value: unknown) {
     const record = recordOf(this);
     if (record.opaquePath) return;
     record.path = [];
-    parseURL(value, null, record, "pathStart");
+    parseURL(wellFormed(value), null, record, "pathStart");
   }
 
   get search(): string {
@@ -955,9 +1059,10 @@ export class URL {
     return query == null || query === "" ? "" : `?${query}`;
   }
 
-  set search(value: string) {
+  set search(value: unknown) {
+    if (broken.has(this)) return;
     const record = recordOf(this);
-    const text = value;
+    const text = wellFormed(value);
     const query = text.startsWith("?") ? text.slice(1) : text;
     record.query = query === "" ? null : "";
     if (query !== "") parseURL(query, null, record, "query");
@@ -980,9 +1085,10 @@ export class URL {
     return fragment == null || fragment === "" ? "" : `#${fragment}`;
   }
 
-  set hash(value: string) {
+  set hash(value: unknown) {
+    if (broken.has(this)) return;
     const record = recordOf(this);
-    const text = value;
+    const text = wellFormed(value);
     if (text === "") {
       record.fragment = null;
       return;

@@ -182,4 +182,44 @@ export const urlProbes: Record<string, (web: Constructors) => unknown> = {
       typeof Object.getOwnPropertyDescriptor(web.URL.prototype, "href")?.set,
     ];
   },
+
+  brokenProtocols(web) {
+    const cases: Array<[string, string]> = [
+      ["ssh://me@example.net", "file"],
+      ["ssh://me:pw@example.net:22/a?b#c", "file"],
+      ["foo://a%zz:8/p?q#f", "http"],
+      ["foo://u:p@a%zz/", "https"],
+      ["foo://a%zz", "ws"],
+      ["foo:x%zz/y?q#f", "https"],
+      ["foo://h:8/p", "file"],
+      ["foo://u@h/p", "file"],
+      ["foo:", "http"],
+      ["foo://", "http"],
+    ];
+    return cases.map(([href, protocol]) => {
+      const url = new web.URL(href);
+      const params = url.searchParams;
+      url.protocol = protocol;
+      const broken = [
+        url.href,
+        url.origin,
+        url.protocol,
+        url.username,
+        url.host,
+        url.hostname,
+        url.port,
+        url.pathname,
+        url.search,
+        url.hash,
+        [...params],
+        url.toString(),
+      ];
+      url.pathname = "/z";
+      url.search = "?s";
+      url.hash = "q";
+      url.host = "other";
+      url.protocol = "ftp";
+      return [broken, url.href, url.protocol, url.host];
+    });
+  },
 };
