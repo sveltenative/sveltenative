@@ -287,4 +287,7 @@ export const SEEK_PROPERTIES = [
   "width",
   "box-shadow",
   "filter",
+  "background-image",
+  "background-position",
+  "background-size",
 ];

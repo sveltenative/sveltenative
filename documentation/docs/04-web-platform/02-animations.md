@@ -96,7 +96,6 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 
 - custom properties always animate discretely, even when `@property` registers a syntax
 - keyframe `composite: add` and `accumulate`, and `animation-composition`, behave as `replace`
-- gradient stops in `background-image` animate discretely
 - scroll-driven animations (`animation-timeline` with scroll and view timelines) and view transitions aren't supported
 
 The [CSS properties](css-properties#css-animations) reference lists exactly which animation and transition values the core accepts.

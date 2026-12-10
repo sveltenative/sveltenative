@@ -50,7 +50,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 - custom properties animate discretely, even when `@property` registers a syntax
 - `composite: add`, `accumulate`, and `animation-composition` behave as `replace`
-- gradient stops in `background-image`, and background position and size lists of different lengths, animate discretely
 - scroll-driven animations (`animation-timeline` with scroll and view timelines) aren't supported
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces)
 

@@ -344,8 +344,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
 - Custom properties always animate discretely, even when `@property` registers a syntax.
 - Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.
-- Gradient stops in `background-image` animate discretely.
-- Background position and size lists of different lengths animate discretely.
 - `animation-timeline` with scroll and view timelines is not supported.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.

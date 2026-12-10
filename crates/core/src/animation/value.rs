@@ -611,6 +611,20 @@ fn mix_text(a: &str, b: &str, p: f64) -> Option<String> {
     Some(out)
 }
 
+fn repeated<'a, T>(x: &'a [T], y: &'a [T]) -> Option<impl Iterator<Item = (&'a T, &'a T)>> {
+    let gcd = |mut a: usize, mut b: usize| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    if x.is_empty() || y.is_empty() {
+        return None;
+    }
+    let count = x.len() / gcd(x.len(), y.len()) * y.len();
+    Some(x.iter().cycle().zip(y.iter().cycle()).take(count))
+}
+
 pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
     Some(match (a, b) {
         (Value::Number(x), Value::Number(y)) => Value::Number(mix(*x, *y, p)),
@@ -642,15 +656,13 @@ pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
         ),
         (Value::Shadows(x), Value::Shadows(y)) => Value::Shadows(mix_shadows(x, y, p)?),
         (Value::Filters(x), Value::Filters(y)) => Value::Filters(mix_filters(x, y, p)?),
-        (Value::Positions(x), Value::Positions(y)) if x.len() == y.len() => Value::Positions(
-            x.iter()
-                .zip(y)
+        (Value::Positions(x), Value::Positions(y)) => Value::Positions(
+            repeated(x, y)?
                 .map(|(m, n)| [lerp_len(m[0], n[0], p), lerp_len(m[1], n[1], p)])
                 .collect(),
         ),
-        (Value::Sizes(x), Value::Sizes(y)) if x.len() == y.len() => Value::Sizes(
-            x.iter()
-                .zip(y)
+        (Value::Sizes(x), Value::Sizes(y)) => Value::Sizes(
+            repeated(x, y)?
                 .map(|pair| match pair {
                     (Size::Explicit(Some(a), Some(b)), Size::Explicit(Some(c), Some(d))) => Some(
                         Size::Explicit(Some(lerp_len(*a, *c, p)), Some(lerp_len(*b, *d, p))),
@@ -666,7 +678,9 @@ pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
         } else {
             *x || *y
         }),
-        (Value::Keyword(x), Value::Keyword(y)) if name != "display" && x != y => {
+        (Value::Keyword(x), Value::Keyword(y))
+            if !matches!(name, "display" | "background-image") && x != y =>
+        {
             Value::Keyword(mix_text(x, y, p)?)
         }
         _ => return None,
