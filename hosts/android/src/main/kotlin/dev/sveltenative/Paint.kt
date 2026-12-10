@@ -134,6 +134,7 @@ internal class Effects(val key: Long, values: FloatArray) {
   val area: FloatArray
   val edges: List<TableEdge>
   val holes: List<FloatArray>
+  val clips: List<FloatArray>
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -144,6 +145,7 @@ internal class Effects(val key: Long, values: FloatArray) {
     area = FloatArray(4) { reader.float() }
     edges = List(reader.int()) { TableEdge(reader) }
     holes = List(reader.int()) { FloatArray(4) { reader.float() } }
+    clips = List(reader.int()) { FloatArray(4) { reader.float() } }
   }
 
   val hasArea: Boolean get() = area[2] > 0f || area[3] > 0f

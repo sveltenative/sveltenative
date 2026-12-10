@@ -773,18 +773,18 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
     val box = box(id) ?: return
-    scripted { box.scrollToOffset((x * density).roundToInt(), (y * density).roundToInt()) }
+    scripted { box.scrollToExact(x, y, density) }
   }
 
   internal fun scrollBy(id: Int, dx: Float, dy: Float) {
     val box = box(id) ?: return
-    scripted { box.scrollByOffset((dx * density).roundToInt(), (dy * density).roundToInt()) }
+    scripted { box.scrollToExact(box.cssX(density) + dx, box.cssY(density) + dy, density) }
     pendingScrolls.remove(box)
     report(box)
   }
 
   internal fun snap(box: ScrollBox, dx: Int, dy: Int): IntArray? {
-    val target = host.snap(box.nodeId, box.offsetX / density, box.offsetY / density, dx / density, dy / density) ?: return null
+    val target = host.snap(box.nodeId, box.cssX(density), box.cssY(density), dx / density, dy / density) ?: return null
     return intArrayOf((target[0] * density).roundToInt(), (target[1] * density).roundToInt())
   }
 
@@ -815,7 +815,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   private fun scrolled(box: ScrollBox) {
     for (view in proxied) (view.parent as? View)?.invalidate()
-    host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
+    host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
@@ -825,8 +825,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   private fun report(box: ScrollBox) {
-    val x = box.offsetX / density
-    val y = box.offsetY / density
+    val x = box.cssX(density)
+    val y = box.cssY(density)
     if (x == box.reportedX && y == box.reportedY) return
     box.reportedX = x
     box.reportedY = y

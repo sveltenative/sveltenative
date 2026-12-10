@@ -9,7 +9,7 @@ use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_linebreak::{BreakOpportunity, linebreaks};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, ceil64, floor64, snap};
+use super::{CUT_LEFT, CUT_RIGHT, Content, Control, Layout, Paint, Part, ceil64, floor64, snap};
 use crate::style::{
     ComputedStyle, Display, LineHeight, OverflowWrap, Position, TextAlign, TextTransform,
     UnicodeBidi, VerticalAlign, WhiteSpace, WordBreak,
@@ -640,9 +640,19 @@ impl Layout<'_> {
                         let (open, close) = controls(style);
                         builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
                         let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        let mut parts = Vec::new();
                         for child in nodes {
+                            if self.is_part(child) {
+                                parts.push(child);
+                                continue;
+                            }
+                            if !parts.is_empty() && self.is_blank(child) {
+                                continue;
+                            }
+                            self.inline_table(builder, node, &mut parts, index, children);
                             self.inline_node(builder, child, index, children);
                         }
+                        self.inline_table(builder, node, &mut parts, index, children);
                         builder.push(ItemKind::Close, node, node, index, u32::from(index), close);
                     }
                     _ => {
@@ -660,6 +670,28 @@ impl Layout<'_> {
             }
             Kind::Comment | Kind::Fragment => {}
         }
+    }
+
+    fn inline_table(
+        &mut self,
+        builder: &mut Builder,
+        parent: NodeId,
+        parts: &mut Vec<NodeId>,
+        owner: u16,
+        children: &mut Vec<usize>,
+    ) {
+        let Some(&first) = parts.first() else {
+            return;
+        };
+        let boxes = self.table_boxes(parent, std::mem::take(parts));
+        let child = self.anonymous_part(parent, Part::Table, boxes);
+        children.push(child);
+        let style_of = builder.boxes[usize::from(owner)].element;
+        let aux = builder.atomics.len() as u32;
+        builder.atomics.push(child);
+        builder.push(ItemKind::Atomic, first, style_of, owner, aux, "\u{FFFC}");
+        builder.pending = false;
+        builder.word_start = true;
     }
 
     fn inline_text(
@@ -1352,17 +1384,21 @@ impl Layout<'_> {
         basis: Option<f32>,
         perform: bool,
     ) -> Atomic {
-        let Some(element) = self.state.boxes[child].element else {
-            return Atomic::default();
-        };
+        let anonymous = self.state.boxes[child].element.is_none();
+        let element = self.state.boxes[child]
+            .element
+            .unwrap_or(self.state.boxes[child].style_of);
         let Some(style) = self.style(element) else {
             return Atomic::default();
         };
         let width = basis.unwrap_or(0.0);
-        let margin: [f32; 4] =
-            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))));
+        let margin: [f32; 4] = if anonymous {
+            [0.0; 4]
+        } else {
+            std::array::from_fn(|side| style.margin[side].map_or(0.0, |m| snap(m.resolve(width))))
+        };
         let horizontal = margin[1] + margin[3];
-        let block = !style.display.is_inline_level();
+        let block = !anonymous && !style.display.is_inline_level();
         let available_width = match available {
             AvailableSpace::Definite(space) => {
                 AvailableSpace::Definite((space - horizontal).max(0.0))
@@ -1454,8 +1490,16 @@ impl Layout<'_> {
             Content::Image | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
-                Control::TextField | Control::TextArea => centered(),
+                Control::TextArea => bottom,
+                Control::TextField => centered(),
             },
+            _ if self
+                .tree
+                .element(element)
+                .is_some_and(crate::tree::Element::is_menu_list) =>
+            {
+                centered()
+            }
             _ => {
                 let flex_like = matches!(
                     style.display,
@@ -1910,8 +1954,8 @@ impl Layout<'_> {
         let visual = x - hanging + if first && rtl { indent } else { 0.0 };
         let free = width - visual;
         let align_right = match root_style.text_align {
-            TextAlign::Left => Some(false),
-            TextAlign::Right => Some(true),
+            TextAlign::Left | TextAlign::WebkitLeft => Some(false),
+            TextAlign::Right | TextAlign::WebkitRight => Some(true),
             TextAlign::Center | TextAlign::WebkitCenter => None,
             TextAlign::Start | TextAlign::Justify => Some(rtl),
             TextAlign::End => Some(!rtl),

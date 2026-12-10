@@ -79,8 +79,8 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 
 ### 2026-12-10: text control intrinsic sizes
 
-- Text inputs and textareas follow Chromium's `TextFieldIntrinsicInlineSize` and `TextAreaIntrinsicInlineSize`. The host reports each font's average and maximum character width with its metrics, and the core uses the average width (rounded up to a whole pixel when that is larger) times `size` or `cols`. An input also adds the amount by which the maximum width exceeds the average. When the first family in `font-family` is on Chromium's list of fonts with unreliable average widths, when the average is more than 1.7 times the width of "0", or when the host reports no average, the core uses the width of "0" and adds nothing.
-- iOS reports what Chromium on macOS uses: the advance of "x" (or the x-height when the font has no "x") and the rounded ascent. Android reports nothing for now, because it has no API for a system font's OS/2 table. Ahem reports its advance and ascent.
+- Text inputs and textareas follow Chromium's `TextFieldIntrinsicInlineSize` and `TextAreaIntrinsicInlineSize`. The host reports each font's average and maximum character width with its metrics (Android rounds both to whole device pixels, as Chrome does with zoom for DSF; iOS rounds the average up to a whole point when that is larger), and the core uses the average width times `size` or `cols`. An input also adds the amount by which the maximum width exceeds the average. When the first family in `font-family` is on Chromium's list of fonts with unreliable average widths, when the average is more than 1.7 times the width of "0", or when the host reports no average, the core uses the width of "0" and adds nothing.
+- iOS reports what Chromium on macOS uses: the advance of "x" (or the x-height when the font has no "x") and the rounded ascent. Android reports what Chromium on Android uses: the OS/2 `xAvgCharWidth` and the width of the `head` bounding box, rounded to device pixels, read from the font file. It finds a system font's file through `fonts.xml` and, on API 29 and later, `SystemFonts`. Ahem reports its advance and ascent.
 - A text input's intrinsic height uses the font's normal line height instead of `line-height` when the font size is at least the line height, when `height` has a percentage, or when a fixed `height` is taller than the line height, as Chromium's inner editor does. A textarea is unchanged: its height is `rows` times the line height.
 - Prior art checked: Chromium's layout_box.cc (the text control intrinsic sizes), layout_text_control.cc (`GetAvgCharWidth` and `HasValidAvgCharWidth`), simple_font_data.cc (the per-platform average and maximum widths), and text_control_inner_elements.cc (the inner editor line height), compared through the oracle's Controls fixture and a Rust test with a proportional measurer.
 
@@ -128,7 +128,7 @@ Prior art checked: jsdom (moved from rrweb-cssom to @acemir/cssom with cssstyle 
 
 - The core computes collapsed borders the way Chromium's `TablePainter::PaintCollapsedBorders` does: every grid edge is drawn once, at its full winning width, centered on its grid line, and the joints come from Chromium's `ComputeEdgeJoints` and `CompareForPaint` (width, then style, then box order). Each edge becomes fill rects (solid, the two stripes of `double`, the two halves of `groove` and `ridge`, with `inset` and `outset` drawn as `ridge` and `groove`) or a dashed or dotted line with its dash intervals, all snapped to whole points. The collapsed table and its cells keep their used border widths but send transparent border colors.
 - `sn_core_paint` carries the edges, under the new `SN_EFFECT_TABLE` bit. A cell draws the edges that touch its rect, clipped to itself, after its own background, so borders paint over cell and row backgrounds and under the content, as in Chromium. The table draws all edges with its element cells' rects clipped out.
-- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders.
+- `sn_core_paint` also carries an `area`, the grid rect of a table with captions. The hosts draw the background, background layers, border, and box shadows in that rect, while `getBoundingClientRect` still includes the captions. Rows, row groups, columns, and column groups never send borders. When one of them has a background, `sn_core_paint` sends the rects of its cells as `clips`, and the hosts paint the background only inside them, as Chromium does.
 - Prior art checked: Chromium's `table_painters.cc` (`PaintCollapsedBorders`, `ComputeEdgeJoints`), `BoxBorderPainter::DrawBoxSide`, `TableBorders` box order, and `TableGridRect` painting; WebKit's `RenderTableCell::paintCollapsedBorders`, which instead paints per cell side with half widths and different joints.
 
 ### 2026-12-10: driver actionability
@@ -460,12 +460,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The first draw of an `<img>`, made before its bytes are decoded, draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. `toDataURL("image/webp")` returns a PNG.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
-- `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
 - Cloudflare Turnstile renders nothing on native until shadow roots and `document.styleSheets` exist, because it puts its iframe in a closed shadow root and counts the page's style sheets before answering the frame.
 - The Android iframe view compiles but hasn't run on an emulator. Still untested there: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, and the iframe follow-ups (finger taps into the web view, typing, `evaluate`, `containerTitle`, and `shouldInterceptRequest`).
 - The iOS iframe follow-ups compile but haven't run on a simulator: the `sveltenative:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
 - Because only debug builds compile in `SNTouches`, `drive tap` on an iframe falls back to the core's hit test in a release `--driver` build on iOS, so in-frame controls can be tapped only in debug builds.
-- On Android, a text input or textarea with an `auto` width sizes from the width of "0", because the host can't read a system font's OS/2 `xAvgCharWidth` and bounding box, which Chromium on Android uses.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
@@ -487,16 +485,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
-- When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
-- `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
-- An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
-- A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
-- A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
-- A table part inside an inline box is not wrapped in an anonymous inline table.
-- Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.
-- A cell that spans only collapsed columns hides its own background, border, and text, but its descendant elements still draw.
-- A `display: table-row` element that isn't a `<tr>` gets a generic role, while Chromium exposes it as `LayoutTableRow`, and its cells as `LayoutTableCell`, when its nearest exposed ancestor is a layout table.
-- `text-align: -webkit-center` on captions centers their text but not their block children.
+- `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.

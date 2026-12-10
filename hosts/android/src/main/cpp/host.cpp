@@ -305,6 +305,8 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   }
   out.push_back(static_cast<float>(paint.hole_count));
   for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
+  out.push_back(static_cast<float>(paint.clip_count));
+  for (size_t i = 0; i < paint.clip_count; ++i) out.insert(out.end(), paint.clips[i], paint.clips[i] + 4);
   return out;
 }
 

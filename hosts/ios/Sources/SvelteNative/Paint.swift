@@ -126,6 +126,7 @@ struct Effects {
   var area: CGRect?
   var edges: Array<TableEdge>
   var holes: Array<CGRect>
+  var clips: Array<CGRect>
   var shadows: Array<Shadow>
   var backgrounds: Array<Background>
   var filters: Array<FilterStep>
@@ -140,6 +141,7 @@ struct Effects {
     area = nil
     edges = []
     holes = []
+    clips = []
     shadows = []
     backgrounds = []
     filters = []
@@ -155,6 +157,9 @@ struct Effects {
     edges = UnsafeBufferPointer(start: paint.edges, count: paint.edge_count).map(TableEdge.init)
     holes = UnsafeBufferPointer(start: paint.holes, count: paint.hole_count).map { hole in
       CGRect(x: CGFloat(hole.0), y: CGFloat(hole.1), width: CGFloat(hole.2), height: CGFloat(hole.3))
+    }
+    clips = UnsafeBufferPointer(start: paint.clips, count: paint.clip_count).map { clip in
+      CGRect(x: CGFloat(clip.0), y: CGFloat(clip.1), width: CGFloat(clip.2), height: CGFloat(clip.3))
     }
     shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
     backgrounds = UnsafeBufferPointer(start: paint.layers, count: paint.layer_count).map(Background.init)
@@ -481,6 +486,14 @@ func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ e
   defer { context.restoreGState() }
   context.addPath(outer)
   context.addPath(roundedPath(inner, radii: innerRadii))
+  let sides = (0..<4).filter { w[$0] > 0 }
+  if let first = edges.colors[sides[0]],
+    sides.allSatisfy({ edges.styles[$0] == 0 && edges.colors[$0].map { $0 == first } ?? false })
+  {
+    context.setFillColor(first)
+    context.fillPath(using: .evenOdd)
+    return
+  }
   context.clip(using: .evenOdd)
   let reach = min(
     w[0] + w[2] > 0 ? rect.height / (w[0] + w[2]) : .infinity, w[1] + w[3] > 0 ? rect.width / (w[1] + w[3]) : .infinity)

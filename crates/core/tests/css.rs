@@ -1878,7 +1878,7 @@ impl sveltenative_core::text::TextMeasurer for Proportional {
             descent: size * 0.2,
             line_height: size,
             x_height: size * 0.5,
-            avg_char_width: size * 0.5,
+            avg_char_width: (size * 0.5).round().max(size * 0.5),
             max_char_width: size * 0.9,
         }
     }
