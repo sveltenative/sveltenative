@@ -816,6 +816,12 @@ private let measure: SnMeasure = { context, text, font in
     switch key.keyCode {
     case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
     case .keyboardSpacebar: name = " "
+    case .keyboardUpArrow: name = "ArrowUp"
+    case .keyboardDownArrow: name = "ArrowDown"
+    case .keyboardLeftArrow: name = "ArrowLeft"
+    case .keyboardRightArrow: name = "ArrowRight"
+    case .keyboardHome: name = "Home"
+    case .keyboardEnd: name = "End"
     default: return false
     }
     return engine?.hardwareKey(name, down: down, shift: key.modifierFlags.contains(.shift), repeat: false) ?? false

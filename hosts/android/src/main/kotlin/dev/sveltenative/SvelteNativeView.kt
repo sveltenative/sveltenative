@@ -471,6 +471,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
         KeyEvent.KEYCODE_TAB -> "Tab"
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
         KeyEvent.KEYCODE_SPACE -> " "
+        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+        KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+        KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+        KeyEvent.KEYCODE_MOVE_END -> "End"
         else -> return false
       }
     if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.action == KeyEvent.ACTION_MULTIPLE) return false
