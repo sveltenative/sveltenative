@@ -1,3 +1,4 @@
+import "./dom/html-element.ts";
 import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
@@ -88,6 +89,7 @@ const OP = {
 
 const NONE = 0xff_ff_ff_ff;
 const CONTEXT_MENU_STATE = 512;
+const UNDEFINED_STATE = 1024;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -122,6 +124,39 @@ const watched = new Map<string, Set<SNElement>>();
 
 const flushStarting = new Set<() => void>();
 const shadows = { count: 0 };
+
+export type CustomHooks = {
+  isActive: () => boolean;
+  isDefined: (element: SNElement) => boolean;
+  created: (element: SNElement, isSynchronous: boolean) => void;
+  connected: (element: SNElement) => void;
+  disconnected: (element: SNElement) => void;
+  attributeChanged: (
+    element: SNElement,
+    name: string,
+    previous: string | null,
+    value: string | null,
+  ) => void;
+  enter: () => void;
+  leave: () => void;
+};
+
+const custom: { hooks: CustomHooks | null } = { hooks: null };
+
+export function setCustomHooks(hooks: CustomHooks): void {
+  custom.hooks = hooks;
+}
+
+export function reacting<T>(run: () => T): T {
+  const { hooks } = custom;
+  if (hooks == null) return run();
+  hooks.enter();
+  try {
+    return run();
+  } finally {
+    hooks.leave();
+  }
+}
 const sheetOwners = { changed: (_owner: SNElement): void => {} };
 
 export function beforeFlush(listener: () => void): void {
@@ -340,6 +375,22 @@ export function addStyle(css: string, scope?: number): number {
   return bridge.addSheet(css, scope);
 }
 
+export function appendStyles(
+  effect: (run: () => void) => void,
+  anchor: SNNode,
+  css: { hash: string; code: string },
+): void {
+  effect(() => {
+    const root = anchor.getRootNode();
+    const target = root instanceof SNShadowRoot ? root : roots().document.head;
+    if (target.querySelector(`#${css.hash}`) != null) return;
+    const style = createElement("style");
+    writeAttribute(style, "id", css.hash);
+    insertNode(style, createText(css.code), null);
+    insertNode(target, style, null);
+  });
+}
+
 export function removeStyle(id: number): void {
   bridge.removeSheet(id);
 }
@@ -348,7 +399,28 @@ function emitState(element: SNElement): void {
   bridge.emit(
     OP.setState,
     element.nodeId,
-    element.focusState | element.validityState | element.listenerState,
+    element.focusState |
+      element.validityState |
+      element.listenerState |
+      element.definedState,
+  );
+}
+
+export function setDefined(element: SNElement, isDefined: boolean): void {
+  const state = isDefined ? 0 : UNDEFINED_STATE;
+  if (element.definedState === state) return;
+  element.definedState = state;
+  emitState(element);
+}
+
+export function setCustomStates(
+  element: SNElement,
+  states: Iterable<string>,
+): void {
+  bridge.emit(
+    OP.setCustomStates,
+    element.nodeId,
+    bridge.string([...states].join(" ")),
   );
 }
 
@@ -888,6 +960,8 @@ export class SNElement extends SNContainer {
   complete = true;
   currentSrc = "";
   focusState = 0;
+  definedState = 0;
+  customName: string | null = null;
   validityState = 0;
   customValidity = "";
   isValueDirty = false;
@@ -1926,7 +2000,11 @@ function serialize(node: SNChild, options?: HTMLOptions): string {
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
     )
     .join("");
-  const open = `<${node.tag}${attributes}>`;
+  const is =
+    node.customName != null && !node.attributes.has("is")
+      ? ` is="${node.customName}"`
+      : "";
+  const open = `<${node.tag}${is}${attributes}>`;
   if (VOID_TAGS.has(node.tag)) return open;
   return `${open}${shadowHTML(node, options)}${childrenHTML(node.templateFragment() ?? node, options)}</${node.tag}>`;
 }
@@ -2090,7 +2168,7 @@ function composedParent(node: SNNode): SNNode | null {
   return node instanceof SNShadowRoot ? node.host : node.parent;
 }
 
-function isConnectedNode(node: SNNode): boolean {
+export function isConnectedNode(node: SNNode): boolean {
   let current: SNNode | null = node;
   while (current != null) {
     if (current === roots().html) return true;
@@ -2307,7 +2385,7 @@ function hostsOf(element: SNElement | null): Array<SNElement> {
   return hosts;
 }
 
-function* shadowIncluding(root: SNParent): Generator<SNElement> {
+export function* shadowIncluding(root: SNParent): Generator<SNElement> {
   if (root instanceof SNElement && root.shadow != null)
     yield* shadowIncluding(root.shadow);
   for (const child of root.nodes()) {
@@ -2585,8 +2663,10 @@ export class SNDocument extends EventTarget {
     return this;
   }
 
-  createElement(name: string): SNElement {
-    return createElement(name.toLowerCase());
+  createElement(name: string, options?: string | { is?: string }): SNElement {
+    const customName =
+      typeof options === "object" ? (options.is ?? null) : null;
+    return reacting(() => createElement(name.toLowerCase(), true, customName));
   }
 
   createElementNS(_namespace: string | null, name: string): SNElement {
@@ -2686,7 +2766,18 @@ export function watchElements(tag: string): Set<SNElement> {
   return found;
 }
 
-function createElement(name: string): SNElement {
+function createElement(
+  name: string,
+  isSynchronous = true,
+  customName: string | null = null,
+): SNElement {
+  const element = createBareElement(name);
+  element.customName = customName;
+  custom.hooks?.created(element, isSynchronous);
+  return element;
+}
+
+export function createBareElement(name: string): SNElement {
   const element = bridge.register(new SNElement(bridge.id(), name));
   watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
@@ -2722,12 +2813,11 @@ export function parseHTML(
     markup,
     {},
   );
-  const fragment = createFragment();
-  for (const node of parsed.childNodes) {
-    const built = fromParsed(node, isDeclarative);
-    if (built != null) insertNode(fragment, built, null);
-  }
-  return fragment;
+  return reacting(() => {
+    const fragment = createFragment();
+    buildInto(fragment, parsed.childNodes, isDeclarative);
+    return fragment;
+  });
 }
 
 function declaredShadow(
@@ -2762,7 +2852,9 @@ function fromParsed(
   if (defaultTreeAdapter.isTextNode(node)) return createText(node.value);
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
   if (!defaultTreeAdapter.isElementNode(node)) return null;
-  const element = createElement(node.tagName);
+  const customName =
+    node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
+  const element = createElement(node.tagName, false, customName);
   watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
@@ -2800,10 +2892,14 @@ function createFragment(): SNFragment {
 }
 
 function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
+  return reacting(() => cloneNow(node, isDeep));
+}
+
+function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNText) return createText(node.data);
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
-    const copy = createElement(node.tag);
+    const copy = createElement(node.tag, false, node.customName);
     for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
     if (node.shadow?.clonable === true) {
@@ -3100,6 +3196,26 @@ function writeAttribute(
   text: string | null,
   isRecorded = true,
 ): void {
+  const previous = element.attributes.get(name) ?? null;
+  writeRawAttribute(element, name, text, isRecorded);
+  const { hooks } = custom;
+  if (hooks != null && (text != null || previous != null))
+    reacting(() => {
+      hooks.attributeChanged(
+        element,
+        name,
+        previous,
+        element.attributes.get(name) ?? null,
+      );
+    });
+}
+
+function writeRawAttribute(
+  element: SNElement,
+  name: string,
+  text: string | null,
+  isRecorded: boolean,
+): void {
   if (isRecorded && (text != null || element.attributes.has(name)))
     queueAttribute(element, name, element.attributes.get(name) ?? null);
   if (text == null) {
@@ -3131,6 +3247,46 @@ function writeAttribute(
     bridge.string(name),
     bridge.string(text),
   );
+}
+
+const setterCache = new WeakMap<object, Set<string>>();
+
+function settersOf(element: SNElement): Set<string> {
+  const prototype: unknown = Object.getPrototypeOf(element);
+  if (typeof prototype !== "object" || prototype == null) return new Set();
+  const cached = setterCache.get(prototype);
+  if (cached != null) return cached;
+  const found = new Set<string>();
+  let current: unknown = element;
+  while (
+    typeof current === "object" &&
+    current != null &&
+    current !== SNElement.prototype
+  ) {
+    const descriptors = Object.entries(
+      Object.getOwnPropertyDescriptors(current),
+    );
+    for (const [key, descriptor] of descriptors)
+      if (descriptor.set != null) found.add(key);
+    current = Object.getPrototypeOf(current);
+  }
+  setterCache.set(prototype, found);
+  return found;
+}
+
+function isCustomProperty(
+  element: SNElement,
+  name: string,
+  value: unknown,
+): boolean {
+  if (
+    name === "style" ||
+    (element.customName == null && !element.tag.includes("-"))
+  )
+    return false;
+  return custom.hooks?.isDefined(element) === true
+    ? settersOf(element).has(name)
+    : typeof value === "object" && value != null;
 }
 
 function slotAttributeChanged(element: SNElement, name: string): void {
@@ -3180,18 +3336,27 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   slotTreeChanged(parent);
 }
 
+function customWalk(node: SNChild, visit: (element: SNElement) => void): void {
+  if (!(node instanceof SNElement)) return;
+  visit(node);
+  for (const element of shadowIncluding(node)) visit(element);
+}
+
 function placeNode(
   parent: SNParent,
   node: SNChild,
   anchor: SNChild | null,
   isMoveRecorded: boolean,
 ): void {
-  if (node.contains(parent))
+  if (isShadowIncluding(node, parent))
     throw new DOMException(
       "The new child element contains the parent.",
       "HierarchyRequestError",
     );
   const previous = node.parent;
+  const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
+  if (hooks != null && previous != null && isConnectedNode(node))
+    customWalk(node, hooks.disconnected);
   if (previous != null) {
     if (isMoveRecorded)
       queueChildList(previous, [], [node], node.prev, node.next);
@@ -3204,6 +3369,7 @@ function placeNode(
   markValidity();
   sheetTextChanged(previous);
   styleChanged(node);
+  if (hooks != null && isConnectedNode(node)) customWalk(node, hooks.connected);
 }
 
 function insertNodes(
@@ -3211,6 +3377,15 @@ function insertNodes(
   items: Array<SNChild | SNFragment>,
   anchor: SNChild | null,
   isRecorded = true,
+): Array<SNChild> {
+  return reacting(() => insertNodesNow(parent, items, anchor, isRecorded));
+}
+
+function insertNodesNow(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  anchor: SNChild | null,
+  isRecorded: boolean,
 ): Array<SNChild> {
   const nodes: Array<SNChild> = [];
   const emptied = new Set<SNParent>();
@@ -3248,10 +3423,12 @@ function replaceAll(
   parent: SNParent,
   items: Array<SNChild | SNFragment>,
 ): void {
-  const removed = [...parent.nodes()];
-  for (const child of removed) removeNode(child, false);
-  const added = insertNodes(parent, items, null, false);
-  queueChildList(parent, added, removed, null, null);
+  reacting(() => {
+    const removed = [...parent.nodes()];
+    for (const child of removed) removeNode(child, false);
+    const added = insertNodes(parent, items, null, false);
+    queueChildList(parent, added, removed, null, null);
+  });
 }
 
 function replaceNode(
@@ -3259,15 +3436,27 @@ function replaceNode(
   items: Array<SNChild | SNFragment>,
   old: SNChild,
 ): void {
-  const { prev } = old;
-  let anchor = old.next;
-  while (anchor != null && items.includes(anchor)) anchor = anchor.next;
-  removeNode(old, false);
-  const added = insertNodes(parent, items, anchor, false);
-  queueChildList(parent, added, [old], prev, anchor);
+  reacting(() => {
+    const { prev } = old;
+    let anchor = old.next;
+    while (anchor != null && items.includes(anchor)) anchor = anchor.next;
+    removeNode(old, false);
+    const added = insertNodes(parent, items, anchor, false);
+    queueChildList(parent, added, [old], prev, anchor);
+  });
 }
 
 export function removeNode(node: SNChild, isRecorded = true): void {
+  reacting(() => {
+    removeNodeNow(node, isRecorded);
+  });
+}
+
+function removeNodeNow(node: SNChild, isRecorded: boolean): void {
+  if (node.isDestroyed) {
+    detach(node);
+    return;
+  }
   if (focus.element != null && isShadowIncluding(node, focus.element)) {
     const lost = focus.element;
     focus.element = null;
@@ -3280,12 +3469,15 @@ export function removeNode(node: SNChild, isRecorded = true): void {
     keepObserving(node, parent);
     rangesRemoving(node, parent);
   }
+  const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
+  const wasConnected = hooks != null && isConnectedNode(node);
   detach(node);
   bridge.removed(node);
   bridge.emit(OP.remove, node.nodeId);
   markValidity();
   sheetTextChanged(parent);
   styleChanged(node);
+  if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
 }
 
 const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
@@ -3516,9 +3708,19 @@ function queryAll(scope: SNParent, selector: string): Array<SNElement> {
   return found;
 }
 
+const scratch: { fragment: SNFragment | null } = { fragment: null };
+
 function doesMatch(element: SNElement, selector: string): boolean {
   const { parent } = element;
-  return parent != null && queryAll(parent, selector).includes(element);
+  if (parent != null) return queryAll(parent, selector).includes(element);
+  if (element.isDestroyed) return false;
+  scratch.fragment ??= createFragment();
+  bridge.emit(OP.insert, scratch.fragment.nodeId, element.nodeId, NONE);
+  try {
+    return queryAll(scratch.fragment, selector).includes(element);
+  } finally {
+    bridge.emit(OP.remove, element.nodeId);
+  }
 }
 
 const BOOLEAN_ATTRIBUTES = new Set([
@@ -4721,6 +4923,10 @@ export default createRenderer<{
     return element.attributes.get(name) ?? null;
   },
   setAttribute(element, name, value: unknown) {
+    if (isCustomProperty(element, name, value)) {
+      Reflect.set(element, name, value);
+      return;
+    }
     writeAttribute(
       element,
       name,
@@ -4764,6 +4970,13 @@ export default createRenderer<{
       type,
       handler as (event: Event) => void,
       options as boolean | { capture?: boolean },
+    );
+  },
+  embed({ parent }) {
+    if (parent instanceof SNElement || parent instanceof SNFragment)
+      return { container: parent };
+    throw new TypeError(
+      "Svelte Native content can only mount into its own nodes",
     );
   },
 });

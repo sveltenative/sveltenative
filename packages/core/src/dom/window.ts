@@ -47,8 +47,10 @@ import {
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
+import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
+import { HTMLElement } from "./html-element.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
@@ -610,20 +612,6 @@ const INTERFACES: Record<string, Array<string>> = {
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-function elementInterface(isMatch: (element: SNElement) => boolean): object {
-  const type = class {
-    static [Symbol.hasInstance](value: unknown): boolean {
-      return value instanceof SNElement && isMatch(value);
-    }
-
-    constructor() {
-      throw new TypeError("Illegal constructor");
-    }
-  };
-  Object.setPrototypeOf(type.prototype, SNElement.prototype);
-  return type;
-}
-
 function neverInstance(): object {
   return elementInterface(() => false);
 }
@@ -640,6 +628,7 @@ function interfaces(): Record<string, unknown> {
     HTMLDocument: SNDocument,
     HTMLElement: elementInterface(
       (element) => element.namespaceURI !== SVG_NAMESPACE,
+      HTMLElement,
     ),
     HTMLUnknownElement: elementInterface((element) =>
       Object.values(INTERFACES).every((tags) => !tags.includes(element.tag)),
@@ -873,6 +862,7 @@ export function installWindow(): void {
     ...installFonts(),
     ...installStyleSheets(),
     ...installTraversal(),
+    ...installCustomElements(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

@@ -1,3 +1,4 @@
+import "./dom/html-element.ts";
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { flushSync, mount, unmount } from "svelte";
