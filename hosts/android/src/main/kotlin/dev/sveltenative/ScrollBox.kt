@@ -11,6 +11,7 @@ import android.widget.OverScroller
 import android.widget.ScrollView
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal const val TOUCH_AUTO = 15
 internal var isRevealing = false
@@ -77,6 +78,8 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   val content = Content(context)
   var reportedX = 0f
   var reportedY = 0f
+  private var exactX = Float.NaN
+  private var exactY = Float.NaN
   var isTouchable = true
   private var silent = false
 
@@ -132,6 +135,18 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     restore(x, y)
   }
 
+  fun scrollToExact(x: Float, y: Float, density: Float) {
+    exactX = x
+    exactY = y
+    scrollToOffset((x * density).roundToInt(), (y * density).roundToInt())
+  }
+
+  fun cssX(density: Float): Float =
+    if (!exactX.isNaN() && (exactX * density).roundToInt() == offsetX) exactX else offsetX / density
+
+  fun cssY(density: Float): Float =
+    if (!exactY.isNaN() && (exactY * density).roundToInt() == offsetY) exactY else offsetY / density
+
   fun scrollToOffset(x: Int, y: Int) {
     horizontal.scrollTo(x + originX, 0)
     scrollTo(0, y + originY)
@@ -146,9 +161,10 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     }
   }
 
-  fun scrollByOffset(dx: Int, dy: Int) {
-    horizontal.scrollBy(dx, 0)
-    scrollBy(0, dy)
+  fun restoreExact(x: Float, y: Float, density: Float) {
+    exactX = x
+    exactY = y
+    restore((x * density).roundToInt(), (y * density).roundToInt())
   }
 
   private var dragX = 0

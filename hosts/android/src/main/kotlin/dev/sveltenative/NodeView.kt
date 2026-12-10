@@ -565,7 +565,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       (scrollOriginY * root.density).roundToInt(),
     )
     if (fresh || box.reportedX.isNaN()) {
-      box.restore((restoreX * root.density).roundToInt(), (restoreY * root.density).roundToInt())
+      box.restoreExact(restoreX, restoreY, root.density)
       box.reportedX = restoreX
       box.reportedY = restoreY
     }
