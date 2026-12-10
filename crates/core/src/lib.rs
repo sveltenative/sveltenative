@@ -3899,7 +3899,7 @@ impl Core {
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
-            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height))
+            && style.is_some_and(|style| self.clips_node(node, style, lx, ly))
             || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
                 if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
         if let Some(Member {
@@ -4143,7 +4143,26 @@ impl Core {
             return true;
         };
         let (lx, ly) = paint::unproject(placement, x, y).unwrap_or((f32::NAN, f32::NAN));
-        !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
+        !self.clips_node(node, style, lx, ly)
+    }
+
+    fn clips_node(&self, node: &RenderNode, style: &ComputedStyle, lx: f32, ly: f32) -> bool {
+        let (width, height) = (node.frame.width, node.frame.height);
+        Self::clips_local(style, lx, ly, width, height)
+            || self.clips_content(node.id)
+                && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
+                && !(lx >= style.border(3) + node.padding[3]
+                    && ly >= style.border(0) + node.padding[0]
+                    && lx < width - style.border(1) - node.padding[1]
+                    && ly < height - style.border(2) - node.padding[2])
+    }
+
+    pub(crate) fn clips_content(&self, id: NodeId) -> bool {
+        self.drawings.contains_key(&id)
+            && self
+                .tree
+                .element(id)
+                .is_some_and(|element| element.svg && element.tag == "svg")
     }
 
     pub fn top_layer_len(&self) -> usize {

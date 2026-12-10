@@ -2000,6 +2000,40 @@ fn plain_svg_hits_the_shape_under_the_point() {
 }
 
 #[test]
+fn outer_svgs_clip_foreign_objects_at_their_content_box() {
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("width", "100"),
+            ("height", "100"),
+            ("style", "padding: 10px; border: 2px solid black"),
+        ],
+    );
+    let object = b.element(
+        svg,
+        "foreignObject",
+        &[
+            ("x", "-20"),
+            ("y", "-20"),
+            ("width", "140"),
+            ("height", "140"),
+        ],
+    );
+    let inside = b.element(object, "div", &[("style", "height: 140px")]);
+    let mut core = b.core();
+    core.update();
+    let origin = core.absolute_frame(svg).expect("svg");
+    let mut at = |x: f32, y: f32| core.hit_test(origin.x + x, origin.y + y);
+    assert_eq!(at(13.0, 13.0), Some(inside));
+    assert_eq!(at(60.0, 60.0), Some(inside));
+    assert_eq!(at(6.0, 60.0), Some(svg));
+    assert_eq!(at(60.0, 115.0), Some(svg));
+    assert_eq!(at(1.0, 1.0), Some(svg));
+}
+
+#[test]
 fn masked_groups_carry_their_mask_coverage() {
     use sveltenative_core::{Member, Role};
     let mut b = Builder::new();

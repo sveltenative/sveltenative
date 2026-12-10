@@ -944,6 +944,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     val border = borders()
+    if (flags and CLIP_CONTENT != 0) for (side in 0..3) border[side] += padding[side] * root.density
     canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
   }
 
@@ -1197,6 +1198,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val DARK = 1 shl 9
     const val INDETERMINATE = 1 shl 11
     const val STACKING = 1 shl 10
+    const val CLIP_CONTENT = 1 shl 12
 
     private class Palette(
       val accent: Int,

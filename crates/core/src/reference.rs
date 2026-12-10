@@ -182,8 +182,14 @@ impl Painter<'_> {
                 None,
             );
         }
-        let clip =
-            (node.clips && node.svg == 0).then(|| self.mask(&rect(padding_box(node), matrix)));
+        let clip = (node.clips && node.svg == 0).then(|| {
+            let area = if node.clip_content {
+                content_box(node)
+            } else {
+                padding_box(node)
+            };
+            self.mask(&rect(area, matrix))
+        });
         self.push(1.0, clip.flatten());
         for child in self.children.get(&node.id).cloned().unwrap_or_default() {
             self.node(child, matrix.pre_translate(child.x, child.y));

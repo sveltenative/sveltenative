@@ -50,6 +50,7 @@ enum Flag : int32_t {
   DARK = 1 << 9,
   STACKING = 1 << 10,
   INDETERMINATE = 1 << 11,
+  CLIP_CONTENT = 1 << 12,
 };
 
 class Copied : public jsi::MutableBuffer {
@@ -973,7 +974,8 @@ struct Host {
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) | (node.indeterminate ? INDETERMINATE : 0) |
                       (node.pressed ? PRESSED : 0) | (node.readonly ? READONLY : 0) |
-                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0);
+                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0) |
+                      (node.clip_content ? CLIP_CONTENT : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
       out[2] = bits(node.x);

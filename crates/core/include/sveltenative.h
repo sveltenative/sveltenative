@@ -105,6 +105,7 @@ typedef struct {
   float height;
   bool visible;
   bool clips;
+  bool clip_content;
   float opacity;
   SnColor background;
   float border_width[4];

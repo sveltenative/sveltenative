@@ -117,6 +117,7 @@ pub struct SnNode {
     pub height: f32,
     pub visible: bool,
     pub clips: bool,
+    pub clip_content: bool,
     pub opacity: f32,
     pub background: SnColor,
     pub border_width: [f32; 4],
@@ -392,6 +393,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.disabled),
         u8::from(node.visible),
         u8::from(node.clips),
+        u8::from(node.clip_content),
         u8::from(node.font.italic),
         node.font.numeric,
         u8::from(node.rtl),
@@ -874,6 +876,9 @@ fn node_of(
         clips: is_box
             && (crate::container::clips(style)
                 || style.overflow_y != taffy::style::Overflow::Visible),
+        clip_content: is_box
+            && style.overflow_y != taffy::style::Overflow::Visible
+            && core.clips_content(node.id),
         opacity: if slot.hidden {
             0.0
         } else if is_text {
