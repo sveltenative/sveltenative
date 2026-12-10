@@ -109,6 +109,8 @@ impl State {
     pub const UNDEFINED: u16 = 1024;
     pub const MODAL: u16 = 2048;
     pub const POPOVER_OPEN: u16 = 4096;
+    pub const INDETERMINATE: u16 = 8192;
+    pub const REPORTED_INVALID: u16 = 16384;
 
     pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0

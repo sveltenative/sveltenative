@@ -1867,7 +1867,13 @@ impl Accessibility {
         }
         let native_check = matches!(input.as_deref(), Some("checkbox" | "radio"));
         if native_check {
-            node.set_toggled(Toggled::from(element.attr("checked").is_some()));
+            node.set_toggled(
+                if input.as_deref() == Some("checkbox") && element.state.has(State::INDETERMINATE) {
+                    Toggled::Mixed
+                } else {
+                    Toggled::from(element.attr("checked").is_some())
+                },
+            );
         } else if role::supports_checked(role) {
             let state = tristate(element, "aria-checked").unwrap_or(Toggled::False);
             let mixed_ok = matches!(role, Role::CheckBox | Role::MenuItemCheckBox);
@@ -1929,7 +1935,8 @@ impl Accessibility {
         {
             node.set_read_only();
         }
-        if matches!(tag, "input" | "select" | "textarea") && element.attr("required").is_some()
+        if (text_like || role == Role::SpinButton || tag == "select")
+            && element.attr("required").is_some()
             || is_true(element, "aria-required")
         {
             node.set_required();
@@ -1941,6 +1948,8 @@ impl Accessibility {
                 "spelling" => node.set_invalid(Invalid::Spelling),
                 _ => node.set_invalid(Invalid::True),
             }
+        } else if element.state.has(State::REPORTED_INVALID) {
+            node.set_invalid(Invalid::True);
         }
         if is_true(element, "aria-busy") {
             node.set_busy();
@@ -2170,7 +2179,14 @@ impl Accessibility {
                 let index = tabindex(element);
                 let tabbable = match index {
                     Some(index) => index >= 0,
-                    None => natively_focusable(tree, id, element),
+                    None => {
+                        natively_focusable(tree, id, element)
+                            || tag == "details"
+                                && !tree.element_children(id).any(|child| {
+                                    tree.element(child)
+                                        .is_some_and(|child| child.tag == "summary")
+                                })
+                    }
                 };
                 if tabbable {
                     found.push((index.unwrap_or(0), id));

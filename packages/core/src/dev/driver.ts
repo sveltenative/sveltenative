@@ -150,7 +150,7 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
   if (text !== "") node.text = text;
   if (isControl) {
     if (element.isTextControl) node.value = element.value;
-    else node.checked = element.checked;
+    else node.checked = element.checked === true;
     if (activeElement() === element) node.focused = true;
   }
   if (rect != null) node.rect = rect;

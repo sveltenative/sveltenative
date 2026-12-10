@@ -662,7 +662,10 @@ it("follows the platform's FormData semantics", async () => {
   ];
   const submitter = {};
   const fromForm = new FormData(
-    { collectFormEntries: (by: unknown) => (by === submitter ? entries : []) },
+    {
+      collectFormEntries: (by: unknown) => (by === submitter ? entries : []),
+      fireFormData: () => {},
+    },
     submitter,
   );
   expect([...fromForm.keys()]).toEqual(["q", "f"]);

@@ -36,9 +36,13 @@ import {
   LINK_RELATIONS,
 } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import { dateTemporal, serializeTemporal } from "./temporal.ts";
 import {
+  applyStep,
+  parseNumber,
   rangeState,
   sanitizeValue,
+  stepRange,
   validate,
   ValidityState,
   valueAsNumber,
@@ -50,6 +54,7 @@ import {
   Event,
   EventTarget,
   FocusEvent,
+  FormDataEvent,
   InputEvent,
   KeyboardEvent,
   MouseEvent,
@@ -58,6 +63,7 @@ import {
   scroll,
   setShadows,
   SubmitEvent,
+  ToggleEvent,
   Touch,
   TouchEvent,
   userActivation,
@@ -101,6 +107,8 @@ const CONTEXT_MENU_STATE = 512;
 const UNDEFINED_STATE = 1024;
 const MODAL_STATE = 2048;
 const POPOVER_OPEN_STATE = 4096;
+const INDETERMINATE_STATE = 8192;
+const REPORTED_INVALID = 16_384;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -1018,6 +1026,75 @@ function urlPart(element: SNElement): URL | null {
 
 const SELECTABLE = new Set(["text", "search", "url", "tel", "password"]);
 
+const INPUT_TYPES = new Set([
+  "text",
+  "search",
+  "tel",
+  "url",
+  "email",
+  "password",
+  "date",
+  "month",
+  "week",
+  "time",
+  "datetime-local",
+  "number",
+  "range",
+  "color",
+  "checkbox",
+  "radio",
+  "file",
+  "submit",
+  "image",
+  "reset",
+  "button",
+  "hidden",
+]);
+
+const BUTTON_TYPES = new Set(["submit", "reset", "button"]);
+
+const CLICK_CONTROLS = new Set(["button", "input", "select", "textarea"]);
+
+const TEXT_ENTRY_TYPES = new Set([...SELECTABLE, "email", "number"]);
+
+const LIST_TYPES = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "email",
+  "date",
+  "month",
+  "week",
+  "time",
+  "datetime-local",
+  "number",
+  "range",
+  "color",
+]);
+
+const DATE_TYPES = new Set(["date", "month", "week", "time"]);
+
+const NUMERIC_TYPES = new Set([
+  ...DATE_TYPES,
+  "datetime-local",
+  "number",
+  "range",
+]);
+
+const TYPED_TAGS = new Set(["textarea", "output", "fieldset"]);
+
+const DEFAULT_VALUE_TYPES = new Set([
+  "hidden",
+  "submit",
+  "image",
+  "reset",
+  "button",
+  "checkbox",
+  "radio",
+  "file",
+]);
+
 const NOT_TEXT = new Set([
   "checkbox",
   "radio",
@@ -1081,6 +1158,7 @@ export class SNElement extends SNContainer {
   ] as const;
   private tokenList: DOMTokenList | null = null;
   private relations: DOMTokenList | null = null;
+  private forTokens: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
   private validityObject: ValidityState | null = null;
@@ -1102,9 +1180,13 @@ export class SNElement extends SNContainer {
   validityState = 0;
   customValidity = "";
   isValueDirty = false;
+  dirtyValue = "";
+  isCheckedDirty = false;
+  checkedness = false;
+  isIndeterminate = false;
+  selectedCoordinate = { x: 0, y: 0 };
   isUserEdited = false;
   hasUserValidity = false;
-  valueDefault: string | null = null;
   shadow: SNShadowRoot | null = null;
   slotNodes: Array<SNChild> = [];
   manualNodes: Array<SNChild> = [];
@@ -1118,6 +1200,11 @@ export class SNElement extends SNContainer {
         get: () => this.templateFragment(),
         enumerable: true,
       });
+    else if (tag === "meter" || tag === "progress") defineGauge(this);
+  }
+
+  private get listedControls(): Array<SNElement> {
+    return formControls(this).filter((element) => !isImageButton(element));
   }
 
   private selection(action: string): {
@@ -1551,12 +1638,16 @@ export class SNElement extends SNContainer {
     return type == null ? "" : formEnctype(type);
   }
 
-  get elements(): Array<SNElement> {
-    return formControls(this);
+  get elements(): Array<SNElement> | undefined {
+    if (this.tag === "fieldset")
+      return [...descendants(this)].filter(
+        (element) => isListed(element) && !isImageButton(element),
+      );
+    return this.tag === "form" ? this.listedControls : undefined;
   }
 
   get length(): number {
-    return formControls(this).length;
+    return this.listedControls.length;
   }
 
   submit(): void {
@@ -1564,11 +1655,11 @@ export class SNElement extends SNContainer {
   }
 
   requestSubmit(submitter: SNElement | null = null): void {
-    if (submitter != null && submitter.form !== this)
-      throw new DOMException(
-        "Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.",
-        "NotFoundError",
-      );
+    checkSubmitter(
+      this,
+      submitter,
+      "Failed to execute 'requestSubmit' on 'HTMLFormElement':",
+    );
     submit(this, submitter);
   }
 
@@ -1610,31 +1701,72 @@ export class SNElement extends SNContainer {
   collectFormEntries(
     submitter: SNElement | null,
   ): Array<[string, string | File]> {
+    checkSubmitter(this, submitter, "Failed to construct 'FormData':");
     return formEntries(this, submitter);
   }
 
-  get htmlFor(): string {
-    return this.attributes.get("for") ?? "";
+  fireFormData(formData: object): void {
+    fire(this, "formdata", { bubbles: true, formData });
+  }
+
+  get htmlFor(): string | DOMTokenList {
+    if (this.tag !== "output") return this.attributes.get("for") ?? "";
+    this.forTokens ??= new DOMTokenList(this, "for");
+    return this.forTokens;
   }
 
   set htmlFor(value: string) {
     writeAttribute(this, "for", value);
   }
 
+  get text(): string | undefined {
+    if (this.tag !== "option") return undefined;
+    return textOf(this)
+      .replaceAll(/[\t\n\f\r ]+/g, " ")
+      .trim();
+  }
+
+  set text(value: string) {
+    if (this.tag === "option") this.textContent = value;
+  }
+
+  get label(): string | undefined {
+    const label = this.attributes.get("label");
+    if (this.tag === "option")
+      return label == null || label === "" ? this.text : label;
+    if (this.tag !== "optgroup" && this.tag !== "track") return undefined;
+    return label ?? "";
+  }
+
+  set label(value: string) {
+    writeAttribute(this, "label", value);
+  }
+
+  get list(): SNElement | null | undefined {
+    if (this.tag !== "input") return undefined;
+    const id = this.attributes.get("list");
+    if (id == null || !LIST_TYPES.has(this.type)) return null;
+    const found = byId(id);
+    return found?.tag === "datalist" ? found : null;
+  }
+
   get control(): SNElement | null {
     return this.tag === "label" ? labeledControl(this) : null;
   }
 
-  get labels(): Array<SNElement> {
+  get labels(): Array<SNElement> | null | undefined {
+    if (this.tag === "input" && this.type === "hidden") return null;
+    if (!isLabelable(this)) return undefined;
     return [...descendants(roots().html)].filter(
       (element) => element.tag === "label" && labeledControl(element) === this,
     );
   }
 
   get type(): string {
-    const fallback =
-      this.tag === "input" ? "text" : this.tag === "button" ? "submit" : "";
-    return (this.attributes.get("type") ?? fallback).toLowerCase();
+    const type = this.attributes.get("type")?.toLowerCase() ?? "";
+    if (this.tag === "input") return INPUT_TYPES.has(type) ? type : "text";
+    if (this.tag === "button") return BUTTON_TYPES.has(type) ? type : "submit";
+    return TYPED_TAGS.has(this.tag) ? this.tag : type;
   }
 
   set type(value: string) {
@@ -1648,6 +1780,9 @@ export class SNElement extends SNContainer {
     }
     if (this.tag === "option" && !this.attributes.has("value"))
       return textOf(this).trim();
+    if (this.tag === "textarea")
+      return rawValueOf(this).replaceAll(/\r\n?/g, "\n");
+    if (this.tag === "output") return textOf(this);
     const value = this.attributes.get("value");
     if (this.tag !== "input") return value ?? "";
     if (this.type === "file") {
@@ -1656,7 +1791,7 @@ export class SNElement extends SNContainer {
     }
     if (value == null && (this.type === "checkbox" || this.type === "radio"))
       return "on";
-    return sanitizeValue(this.type, value ?? "", this.attributes);
+    return sanitizeValue(this.type, rawValueOf(this), this.attributes);
   }
 
   set value(next: string) {
@@ -1674,32 +1809,84 @@ export class SNElement extends SNContainer {
       this.setFiles(null);
       return;
     }
+    if (this.tag === "output") {
+      if (!this.isValueDirty) this.dirtyValue = textOf(this);
+      this.isValueDirty = true;
+      this.textContent = next;
+      return;
+    }
+    if (!hasLiveValue(this)) {
+      writeAttribute(this, "value", next);
+      return;
+    }
     const previous = this.value;
-    this.isValueDirty = true;
     this.isUserEdited = false;
-    writeAttribute(
+    setLiveValue(
       this,
-      "value",
-      next,
-      this.tag !== "input" && this.tag !== "textarea",
+      this.tag === "input"
+        ? sanitizeValue(this.type, next, this.attributes)
+        : next,
     );
     if (this.isSelectable && this.value !== previous) moveCaretToEnd(this);
   }
 
   get defaultValue(): string {
-    return this.value;
+    if (this.tag === "output" && this.isValueDirty) return this.dirtyValue;
+    if (this.tag === "textarea" || this.tag === "output") return textOf(this);
+    return this.attributes.get("value") ?? "";
+  }
+
+  set defaultValue(next: string) {
+    if (this.tag === "output" && this.isValueDirty) this.dirtyValue = next;
+    else if (this.tag === "textarea" || this.tag === "output")
+      this.textContent = next;
+    else writeAttribute(this, "value", next);
   }
 
   get valueAsNumber(): number {
     return this.tag === "input" ? valueAsNumber(this.type, this.value) : NaN;
   }
 
+  set valueAsNumber(next: number) {
+    const number = next;
+    if (number === Infinity || number === -Infinity)
+      throw new TypeError(
+        "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite.",
+      );
+    if (this.tag !== "input" || !NUMERIC_TYPES.has(this.type))
+      throw new DOMException(
+        "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.",
+        "InvalidStateError",
+      );
+    this.value = numericText(this.type, number);
+  }
+
+  set valueAsDate(next: unknown) {
+    const failure =
+      "Failed to set the 'valueAsDate' property on 'HTMLInputElement':";
+    if (typeof next !== "object")
+      throw new TypeError(`${failure} Failed to convert value to 'object'.`);
+    if (next != null && !(next instanceof Date))
+      throw new TypeError(`${failure} The provided value is not a Date.`);
+    if (this.tag !== "input" || !DATE_TYPES.has(this.type))
+      throw new DOMException(
+        `${failure} This input element does not support Date values.`,
+        "InvalidStateError",
+      );
+    const time = next == null ? null : dateTemporal(this.type, next.getTime());
+    this.value = time == null ? "" : serializeTemporal(this.type, time);
+  }
+
+  stepUp(count = 1): void {
+    stepInput(this, count, "stepUp");
+  }
+
+  stepDown(count = 1): void {
+    stepInput(this, -count, "stepDown");
+  }
+
   get valueAsDate(): Date | null {
-    if (
-      this.tag !== "input" ||
-      !["date", "month", "week", "time"].includes(this.type)
-    )
-      return null;
+    if (this.tag !== "input" || !DATE_TYPES.has(this.type)) return null;
     const time = this.valueAsNumber;
     if (Number.isNaN(time)) return null;
     if (this.type !== "month") return new Date(time);
@@ -1742,20 +1929,42 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "selected", next ? "" : null, false);
   }
 
-  get checked(): boolean {
-    return this.attributes.has("checked");
+  get checked(): boolean | undefined {
+    return this.tag === "input" ? this.checkedness : undefined;
   }
 
   set checked(next: boolean) {
-    writeAttribute(this, "checked", next ? "" : null, false);
+    if (this.tag !== "input") return;
+    this.isCheckedDirty = true;
+    setCheckedness(this, next);
   }
 
-  get defaultChecked(): boolean {
-    return this.checked;
+  get defaultChecked(): boolean | undefined {
+    return this.tag === "input" ? this.attributes.has("checked") : undefined;
   }
 
-  get disabled(): boolean {
-    return FORM_CONTROLS.has(this.tag) && this.attributes.has("disabled");
+  get indeterminate(): boolean | undefined {
+    return this.tag === "input" ? this.isIndeterminate : undefined;
+  }
+
+  set indeterminate(next: boolean) {
+    if (this.tag !== "input") return;
+    this.isIndeterminate = next;
+    validation.isStale = true;
+  }
+
+  get textLength(): number | undefined {
+    return this.tag === "textarea" ? this.value.length : undefined;
+  }
+
+  set defaultChecked(next: boolean) {
+    writeAttribute(this, "checked", next ? "" : null);
+  }
+
+  get disabled(): boolean | undefined {
+    return FORM_CONTROLS.has(this.tag)
+      ? this.attributes.has("disabled")
+      : undefined;
   }
 
   set disabled(next: boolean) {
@@ -2073,7 +2282,6 @@ export class SNElement extends SNContainer {
   }
 
   click(): void {
-    if (this.disabled) return;
     click(this, false);
   }
 
@@ -3093,6 +3301,7 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     const copy = createElement(node.tag, false, node.customName);
     for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
+    copyControlState(node, copy);
     if (node.shadow?.clonable === true) {
       const root = attachShadow(copy, node.shadow);
       copyChildren(node.shadow, root);
@@ -3397,6 +3606,12 @@ function writeAttribute(
 ): void {
   const previous = element.attributes.get(name) ?? null;
   writeRawAttribute(element, name, text, isRecorded);
+  if (
+    name === "open" &&
+    element.tag === "details" &&
+    (previous == null) !== (text == null)
+  )
+    detailsToggled(element, text != null);
   const { hooks } = custom;
   if (hooks != null && (text != null || previous != null))
     reacting(() => {
@@ -3420,7 +3635,7 @@ function writeRawAttribute(
   if (text == null) {
     if (!element.attributes.has(name)) return;
     element.attributes.delete(name);
-    bridge.emit(OP.removeAttribute, element.nodeId, bridge.string(name));
+    bridgeAttribute(element, name, null);
     if (
       name === "tabindex" &&
       focus.element === element &&
@@ -3440,12 +3655,240 @@ function writeRawAttribute(
   attributeChanged(element, name, text);
   if (name === "src" && element.tag === "img") element.complete = text === "";
   if (name === "style") bridge.syncBase();
-  bridge.emit(
-    OP.setAttribute,
-    element.nodeId,
-    bridge.string(name),
-    bridge.string(text),
+  bridgeAttribute(element, name, text);
+}
+
+function bridgeAttribute(
+  element: SNElement,
+  name: string,
+  text: string | null,
+): void {
+  if (!isLiveState(element, name)) emitAttribute(element, name, text);
+}
+
+function emitAttribute(
+  element: SNElement,
+  name: string,
+  text: string | null,
+): void {
+  if (text == null)
+    bridge.emit(OP.removeAttribute, element.nodeId, bridge.string(name));
+  else
+    bridge.emit(
+      OP.setAttribute,
+      element.nodeId,
+      bridge.string(name),
+      bridge.string(text),
+    );
+}
+
+function hasLiveValue(element: SNElement): boolean {
+  return (
+    element.tag === "textarea" ||
+    (element.tag === "input" && !DEFAULT_VALUE_TYPES.has(element.type))
   );
+}
+
+function isLiveState(element: SNElement, name: string): boolean {
+  if (name === "checked") return element.tag === "input";
+  if (name !== "value") return false;
+  return (
+    element.tag === "textarea" ||
+    (element.isValueDirty && hasLiveValue(element))
+  );
+}
+
+function rawValueOf(element: SNElement): string {
+  if (element.isValueDirty && hasLiveValue(element)) return element.dirtyValue;
+  if (element.tag === "textarea") return textOf(element);
+  return element.attributes.get("value") ?? "";
+}
+
+function setLiveValue(element: SNElement, text: string): void {
+  const previous = rawValueOf(element);
+  element.isValueDirty = true;
+  element.dirtyValue = text;
+  if (previous === text) return;
+  emitAttribute(element, "value", text);
+  markValidity();
+}
+
+function setCheckedness(element: SNElement, isChecked: boolean): void {
+  if (element.checkedness === isChecked) return;
+  element.checkedness = isChecked;
+  emitAttribute(element, "checked", isChecked ? "" : null);
+  if (isChecked && element.type === "radio")
+    for (const other of radioGroup(element))
+      if (other !== element) setCheckedness(other, false);
+  markValidity();
+}
+
+function defineGauge(element: SNElement): void {
+  const isMeter = element.tag === "meter";
+  const numeric = (
+    name: string,
+    read: () => number,
+    write = (value: unknown): void => {
+      writeNumber(element, name, value);
+    },
+  ): PropertyDescriptor => ({ get: read, set: write, configurable: true });
+  const meter = (
+    key: keyof ReturnType<typeof meterRange>,
+  ): PropertyDescriptor => numeric(key, () => meterRange(element)[key]);
+  Object.defineProperties(
+    element,
+    isMeter
+      ? {
+          value: meter("value"),
+          min: meter("min"),
+          max: meter("max"),
+          low: meter("low"),
+          high: meter("high"),
+          optimum: meter("optimum"),
+        }
+      : {
+          value: numeric("value", () => {
+            const value = parseNumber(element.attributes.get("value")) ?? 0;
+            return value < 0 ? 0 : Math.min(value, progressMax(element));
+          }),
+          max: numeric(
+            "max",
+            () => progressMax(element),
+            (value) => {
+              if (writeNumber(element, "max", value, false) > 0)
+                writeAttribute(element, "max", String(Number(value)));
+            },
+          ),
+          position: {
+            get: () =>
+              element.attributes.has("value")
+                ? Number(Reflect.get(element, "value")) / progressMax(element)
+                : -1,
+            configurable: true,
+          },
+        },
+  );
+}
+
+function writeNumber(
+  element: SNElement,
+  name: string,
+  value: unknown,
+  isWritten = true,
+): number {
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(
+      `Failed to set the '${name}' property on '${element.tag === "meter" ? "HTMLMeterElement" : "HTMLProgressElement"}': The provided double value is non-finite.`,
+    );
+  if (isWritten) writeAttribute(element, name, String(number));
+  return number;
+}
+
+function progressMax(progress: SNElement): number {
+  const max = parseNumber(progress.attributes.get("max")) ?? 1;
+  return max > 0 ? max : 1;
+}
+
+function meterRange(meter: SNElement): {
+  value: number;
+  min: number;
+  max: number;
+  low: number;
+  high: number;
+  optimum: number;
+} {
+  const read = (name: string, fallback: number): number =>
+    parseNumber(meter.attributes.get(name)) ?? fallback;
+  const min = read("min", 0);
+  const max = Math.max(min, read("max", 1));
+  const clamp = (value: number, floor = min): number =>
+    Math.min(Math.max(value, floor), max);
+  const low = clamp(read("low", min));
+  return {
+    value: clamp(read("value", 0)),
+    min,
+    max,
+    low,
+    high: clamp(read("high", max), low),
+    optimum: clamp(read("optimum", (min + max) / 2)),
+  };
+}
+
+function numericText(type: string, value: number): string {
+  if (Number.isNaN(value)) return "";
+  return type === "number" || type === "range"
+    ? String(value)
+    : serializeTemporal(type, value);
+}
+
+function stepInput(element: SNElement, count: number, method: string): void {
+  const failure = `Failed to execute '${method}' on 'HTMLInputElement':`;
+  const { type } = element;
+  if (element.tag !== "input" || !NUMERIC_TYPES.has(type))
+    throw new DOMException(
+      `${failure} This form element is not steppable.`,
+      "InvalidStateError",
+    );
+  const range = stepRange(
+    type,
+    element.attributes,
+    element.attributes.get("value") ?? null,
+  );
+  if (range.step == null)
+    throw new DOMException(
+      `${failure} This form element does not have an allowed value step.`,
+      "InvalidStateError",
+    );
+  const steps = Math.trunc(count);
+  const next = applyStep(
+    element.valueAsNumber,
+    Number.isNaN(steps) ? 0 : steps,
+    range,
+  );
+  if (next != null) element.value = numericText(type, next);
+}
+
+function typeChanged(element: SNElement): void {
+  if (hasLiveValue(element)) {
+    setLiveValue(
+      element,
+      sanitizeValue(element.type, element.dirtyValue, element.attributes),
+    );
+    return;
+  }
+  const { dirtyValue } = element;
+  element.isValueDirty = false;
+  if (dirtyValue !== "") writeAttribute(element, "value", dirtyValue);
+}
+
+function copyControlState(from: SNElement, to: SNElement): void {
+  if (from.tag !== "input" && from.tag !== "textarea") return;
+  if (from.isValueDirty && hasLiveValue(from))
+    setLiveValue(to, from.dirtyValue);
+  to.isCheckedDirty = from.isCheckedDirty;
+  if (to.checkedness === from.checkedness) {
+    return;
+  }
+
+  to.checkedness = from.checkedness;
+  emitAttribute(to, "checked", from.checkedness ? "" : null);
+}
+
+function cleanControl(element: SNElement): void {
+  const wasDirty = element.isValueDirty && hasLiveValue(element);
+  element.isValueDirty = false;
+  element.isCheckedDirty = false;
+  if (wasDirty)
+    emitAttribute(
+      element,
+      "value",
+      element.tag === "textarea"
+        ? textOf(element)
+        : (element.attributes.get("value") ?? null),
+    );
+  if (element.tag === "input")
+    setCheckedness(element, element.attributes.has("checked"));
 }
 
 const setterCache = new WeakMap<object, Set<string>>();
@@ -3722,21 +4165,42 @@ function associatedEntries(
   return [[name, value]];
 }
 
+const LISTED_TAGS = new Set([
+  "button",
+  "fieldset",
+  "input",
+  "object",
+  "output",
+  "select",
+  "textarea",
+]);
+
+const SUBMITTABLE_TAGS = new Set(["button", "input", "select", "textarea"]);
+
+function isListed(element: SNElement): boolean {
+  return element.association != null || LISTED_TAGS.has(element.tag);
+}
+
+function isImageButton(element: SNElement): boolean {
+  return element.tag === "input" && element.type === "image";
+}
+
 function formControls(form: SNElement): Array<SNElement> {
   return [...descendants(html)].filter(
-    (element) =>
-      formOwner(element) === form &&
-      (element.association != null ||
-        [
-          "button",
-          "fieldset",
-          "input",
-          "object",
-          "output",
-          "select",
-          "textarea",
-        ].includes(element.tag)),
+    (element) => formOwner(element) === form && isListed(element),
   );
+}
+
+function imageEntries(
+  control: SNElement,
+  name: string,
+): Array<[string, string]> {
+  const prefix = name === "" ? "" : `${name}.`;
+  const { x, y } = control.selectedCoordinate;
+  return [
+    [`${prefix}x`, String(x)],
+    [`${prefix}y`, String(y)],
+  ];
 }
 
 function controlEntries(
@@ -3744,9 +4208,11 @@ function controlEntries(
   name: string,
   submitter: SNElement | null,
 ): Array<[string, string | File]> {
+  if (isImageButton(control))
+    return control === submitter ? imageEntries(control, name) : [];
   if (
     control.tag === "button" ||
-    ["submit", "image", "reset", "button"].includes(control.type)
+    ["submit", "reset", "button"].includes(control.type)
   )
     return control === submitter && !["reset", "button"].includes(control.type)
       ? [[name, control.value]]
@@ -3785,11 +4251,11 @@ function formEntries(
         entries.push(...associatedEntries(control, control.association.value));
       continue;
     }
-    const name = control.attributes.get("name");
+    const name = control.attributes.get("name") ?? "";
     if (
-      name == null ||
-      name === "" ||
-      control.disabled ||
+      (name === "" && !isImageButton(control)) ||
+      !SUBMITTABLE_TAGS.has(control.tag) ||
+      isDisabledControl(control) ||
       closest(control, (element) => element.tag === "datalist") != null
     )
       continue;
@@ -3840,14 +4306,40 @@ export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
   formPosts.didHandle = didHandle;
 }
 
+function isSubmitButton(element: SNElement): boolean {
+  return (
+    (element.tag === "button" && element.type === "submit") ||
+    (element.tag === "input" &&
+      (element.type === "submit" || element.type === "image"))
+  );
+}
+
+function checkSubmitter(
+  form: SNElement,
+  submitter: SNElement | null,
+  failure: string,
+): void {
+  if (submitter == null) return;
+  if (!(submitter instanceof SNElement) || !isSubmitButton(submitter))
+    throw new TypeError(
+      `${failure} The specified element is not a submit button.`,
+    );
+  if (submitter.form !== form)
+    throw new DOMException(
+      `${failure} The specified element is not owned by this form element.`,
+      "NotFoundError",
+    );
+}
+
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
   if (method === "dialog") {
     dialogs.hooks?.submitDialog(form, submitter);
     return;
   }
+  const data = new FormData(form, submitter ?? undefined);
   const params = new URLSearchParams(
-    formEntries(form, submitter).map(([name, value]) => [
+    [...data].map(([name, value]) => [
       name,
       typeof value === "string" ? value : value.name,
     ]),
@@ -3862,11 +4354,7 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const enctype = submitter?.attributes.has("formenctype")
     ? formEnctype(submitter.attributes.get("formenctype") ?? "")
     : form.enctype;
-  const body = (
-    enctype === "multipart/form-data"
-      ? new FormData(form, submitter ?? undefined)
-      : params
-  ) as BodyInit;
+  const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
   if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
     return;
   void fetch(action, { method: "POST", body }).then((response) => {
@@ -4054,7 +4542,10 @@ function attributeChanged(
 ): void {
   if (isSheetOwner(element) && SHEET_ATTRIBUTES.has(name))
     sheetOwners.changed(element);
-  if (name === "value" && !element.isValueDirty) element.valueDefault = text;
+  if (name === "checked" && element.tag === "input" && !element.isCheckedDirty)
+    setCheckedness(element, text != null);
+  if (name === "type" && element.tag === "input" && element.isValueDirty)
+    typeChanged(element);
   attributeWatchers.get(element.tag)?.(element, name);
   if (
     VALIDATED_TAGS.has(element.tag) ||
@@ -4166,8 +4657,8 @@ function validityOf(element: SNElement): Validity {
     type: element.type,
     tag: element.tag,
     value: element.value,
-    rawValue: element.attributes.get("value") ?? "",
-    defaultValue: element.valueDefault,
+    rawValue: rawValueOf(element),
+    defaultValue: element.attributes.get("value") ?? null,
     attributes: element.attributes,
     isMissing: isMissing(element),
     isUserEdited: element.isUserEdited,
@@ -4177,14 +4668,19 @@ function validityOf(element: SNElement): Validity {
 
 function controlState(element: SNElement): number {
   if (!willValidate(element)) return 0;
-  let state = validityOf(element).flags.size === 0 ? VALID : INVALID;
+  const { flags } = validityOf(element);
+  let state = flags.size === 0 ? VALID : INVALID;
+  const isTextEntry =
+    element.tag === "textarea" || TEXT_ENTRY_TYPES.has(element.type);
+  if (flags.size > (isTextEntry && flags.has("valueMissing") ? 1 : 0))
+    state |= REPORTED_INVALID;
   if (element.hasUserValidity) state |= USER_VALIDITY;
   if (element.tag !== "input") return state;
   const range = rangeState(
     element.type,
     element.value,
     element.attributes,
-    element.valueDefault,
+    element.attributes.get("value") ?? null,
   );
   if (range === "in") state |= IN_RANGE;
   else if (range === "out") state |= OUT_OF_RANGE;
@@ -4197,17 +4693,41 @@ function updateValidityState(element: SNElement, state: number): void {
   emitState(element);
 }
 
+function radioGroupKey(radio: SNElement): string {
+  return `${groupRoot(radio).nodeId}:${radio.attributes.get("name") ?? ""}`;
+}
+
+function isIndeterminate(
+  element: SNElement,
+  checkedGroups: Set<string>,
+): boolean {
+  if (element.tag !== "input") return false;
+  if (element.type === "checkbox") return element.isIndeterminate;
+  return (
+    element.type === "radio" &&
+    !element.checkedness &&
+    ((element.attributes.get("name") ?? "") === "" ||
+      !checkedGroups.has(radioGroupKey(element)))
+  );
+}
+
 function syncValidity(): void {
   if (!validation.isStale) return;
   validation.isStale = false;
   const invalid: Array<SNElement> = [];
   const owners: Array<SNElement> = [];
+  const checkedGroups = new Set<string>();
+  for (const element of validated)
+    if (element.checkedness && element.type === "radio")
+      checkedGroups.add(radioGroupKey(element));
   for (const element of validated) {
     if (element.tag === "form" || element.tag === "fieldset") {
       owners.push(element);
       continue;
     }
-    const state = controlState(element);
+    const state =
+      controlState(element) |
+      (isIndeterminate(element, checkedGroups) ? INDETERMINATE_STATE : 0);
     if ((state & INVALID) !== 0) invalid.push(element);
     updateValidityState(element, state);
   }
@@ -4285,7 +4805,8 @@ export function activeElement(): SNElement {
 
 function isFocusable(element: SNElement): boolean {
   if (
-    element.disabled ||
+    element.disabled === true ||
+    isDisabledFormControl(element) ||
     !isConnectedNode(element) ||
     closest(element, (ancestor) => ancestor.attributes.has("inert")) != null ||
     dialogs.hooks?.isBlocked(element) === true
@@ -4307,10 +4828,58 @@ function isFocusable(element: SNElement): boolean {
     case "summary": {
       return detailsOf(element) != null;
     }
+    case "details": {
+      return element.children.every((child) => child.tag !== "summary");
+    }
     default: {
       return false;
     }
   }
+}
+
+const detailsToggles = new Map<
+  number,
+  { oldState: string; newState: string }
+>();
+
+function detailsToggled(details: SNElement, isOpen: boolean): void {
+  queueDetailsToggle(details, isOpen);
+  const name = details.attributes.get("name") ?? "";
+  const root = rootOf(details);
+  const scope = root === document ? html : root;
+  if (
+    isOpen &&
+    name !== "" &&
+    (scope instanceof SNElement || scope instanceof SNFragment)
+  )
+    for (const other of descendants(scope))
+      if (
+        other !== details &&
+        other.tag === "details" &&
+        other.attributes.get("name") === name
+      )
+        writeAttribute(other, "open", null);
+}
+
+function queueDetailsToggle(details: SNElement, isOpen: boolean): void {
+  const newState = isOpen ? "open" : "closed";
+  const pending = detailsToggles.get(details.nodeId);
+  if (pending != null) {
+    pending.newState = newState;
+    return;
+  }
+  detailsToggles.set(details.nodeId, {
+    oldState: isOpen ? "closed" : "open",
+    newState,
+  });
+  setTimeout(() => {
+    const state = detailsToggles.get(details.nodeId);
+    detailsToggles.delete(details.nodeId);
+    if (state == null) return;
+    const event = new ToggleEvent("toggle", state);
+    event.isTrusted = true;
+    dispatch(details, event);
+  }, 0);
 }
 
 function detailsOf(summary: SNElement): SNElement | null {
@@ -4334,6 +4903,7 @@ type FireInit = EventInit & {
   inputType?: string;
   relatedTarget?: SNElement | null;
   submitter?: SNElement | null;
+  formData?: object;
   pointerId?: number;
   buttons?: number;
   button?: number;
@@ -4354,6 +4924,7 @@ const EVENT_KINDS = new Map<string, string>([
   ["input", "input"],
   ["beforeinput", "input"],
   ["submit", "submit"],
+  ["formdata", "formdata"],
   ["click", "mouse"],
   ["dblclick", "mouse"],
   ["contextmenu", "mouse"],
@@ -4394,6 +4965,12 @@ function createEvent(type: string, fired: FireInit): Event {
     }
     case "submit": {
       return new SubmitEvent(type, init);
+    }
+    case "formdata": {
+      return new FormDataEvent(type, {
+        ...init,
+        formData: init.formData ?? {},
+      });
     }
     case "pointer": {
       return new PointerEvent(type, {
@@ -4548,6 +5125,7 @@ function focusElement(
 }
 
 function isLabelable(element: SNElement): boolean {
+  if (element.tag === "input") return element.type !== "hidden";
   return LABELABLE.has(element.tag) || element.association != null;
 }
 
@@ -4557,9 +5135,8 @@ function labeledControl(label: SNElement): SNElement | null {
     const found = byId(target);
     return found != null && isLabelable(found) ? found : null;
   }
-  for (const element of descendants(label)) {
-    if (isLabelable(element) && element.type !== "hidden") return element;
-  }
+  for (const element of descendants(label))
+    if (isLabelable(element)) return element;
   return null;
 }
 
@@ -4586,11 +5163,19 @@ function hasActivation(element: SNElement): boolean {
   }
 }
 
+function groupRoot(radio: SNElement): SNNode {
+  let current: SNNode = radio.form ?? radio;
+  while (current.parent != null) current = current.parent;
+  return radio.form ?? current;
+}
+
 function radioGroup(radio: SNElement): Array<SNElement> {
   const name = radio.attributes.get("name");
   if (name == null || name === "") return [radio];
   const form = radio.form;
-  const root: SNParent = form ?? html;
+  const root = groupRoot(radio);
+  if (!(root instanceof SNElement || root instanceof SNFragment))
+    return [radio];
   return [...descendants(root)].filter(
     (element) =>
       element.tag === "input" &&
@@ -4602,11 +5187,7 @@ function radioGroup(radio: SNElement): Array<SNElement> {
 
 function submitButtons(form: SNElement): Array<SNElement> {
   return [...descendants(html)].filter(
-    (element) =>
-      element.form === form &&
-      ((element.tag === "button" && element.type === "submit") ||
-        (element.tag === "input" &&
-          (element.type === "submit" || element.type === "image"))),
+    (element) => element.form === form && isSubmitButton(element),
   );
 }
 
@@ -4622,6 +5203,7 @@ function submit(form: SNElement, submitter: SNElement | null): void {
   const event = fire(form, "submit", {
     bubbles: true,
     cancelable: true,
+    composed: submitter != null,
     submitter,
   });
   if (!event.defaultPrevented) formSubmitted(form, submitter);
@@ -4636,12 +5218,15 @@ function reset(form: SNElement): void {
       custom.hooks?.formReset(element);
       continue;
     }
-    if (element.isTextControl)
-      element.value =
-        element.tag === "input" ? (element.valueDefault ?? "") : "";
-    if (element.type === "checkbox" || element.type === "radio")
-      element.checked = false;
-    element.isValueDirty = false;
+    if (element.tag === "output") {
+      const text = element.defaultValue;
+      element.isValueDirty = false;
+      element.textContent = text;
+    } else if (element.tag === "input" || element.tag === "textarea") {
+      cleanControl(element);
+      if (element.type === "file") element.value = "";
+    }
+    element.isUserEdited = false;
     element.hasUserValidity = false;
   }
   markValidity();
@@ -4652,12 +5237,15 @@ type Toggle = { isChanged: boolean; restore: () => void };
 function toggle(activator: SNElement | null): Toggle | null {
   if (activator?.tag !== "input") return null;
   if (activator.type === "checkbox") {
-    const wasChecked = activator.checked;
+    const wasChecked = activator.checkedness;
+    const wasIndeterminate = activator.isIndeterminate;
+    activator.isIndeterminate = false;
     activator.checked = !wasChecked;
     return {
       isChanged: true,
       restore: () => {
         activator.checked = wasChecked;
+        activator.indeterminate = wasIndeterminate;
       },
     };
   }
@@ -4673,35 +5261,43 @@ function toggle(activator: SNElement | null): Toggle | null {
   };
 }
 
-function activateAfterClick(activator: SNElement, target: SNElement): void {
+function activateAfterClick(
+  activator: SNElement,
+  target: SNElement,
+  event: MouseEvent,
+): void {
   if (activator.tag === "a") {
     followLink(activator);
     return;
   }
   if (activator.tag === "summary") {
-    const details = detailsOf(activator);
-    if (details == null) return;
-    details.toggleAttribute("open");
-    fire(details, "toggle");
+    detailsOf(activator)?.toggleAttribute("open");
     return;
   }
   if (activator.tag === "label") {
     const control = labeledControl(activator);
     if (control == null || isInside(control, target)) return;
-    if (control.isTextControl) focusElement(control, false);
-    else click(control);
+    focusElement(control, false);
+    click(control, event.isTrusted);
     return;
   }
   if (activator.tag === "input" && activator.type === "file") {
     pickFiles(activator);
     return;
   }
+  if (isImageButton(activator)) {
+    const rect = event.isTrusted ? activator.getBoundingClientRect() : null;
+    activator.selectedCoordinate = {
+      x: rect == null ? 0 : Math.max(0, Math.trunc(event.clientX - rect.left)),
+      y: rect == null ? 0 : Math.max(0, Math.trunc(event.clientY - rect.top)),
+    };
+  }
   if (dialogs.hooks?.didInvoke(activator) !== true) activateForm(activator);
 }
 
 function activateForm(activator: SNElement): void {
   const form = activator.form;
-  if (form == null || activator.disabled) return;
+  if (form == null || isDisabledFormControl(activator)) return;
   if (activator.type === "submit" || activator.type === "image")
     submit(form, activator);
   else if (activator.type === "reset") reset(form);
@@ -4712,7 +5308,7 @@ function click(
   isTrusted = true,
   at: FireInit = {},
 ): Event | null {
-  if (target.disabled) return null;
+  if (isDisabledFormControl(target)) return null;
   const activator = closest(target, hasActivation);
   const toggled = toggle(activator);
   const event = new MouseEvent("click", {
@@ -4733,9 +5329,16 @@ function click(
     fire(activator, "input", { bubbles: true });
     fireChange(activator);
   } else if (toggled == null) {
-    activateAfterClick(activator, target);
+    activateAfterClick(activator, target, event);
   }
   return event;
+}
+
+function isDisabledFormControl(element: SNElement): boolean {
+  return (
+    (CLICK_CONTROLS.has(element.tag) || element.association != null) &&
+    isDisabledControl(element)
+  );
 }
 
 export type Point = { x: number; y: number };
@@ -4918,13 +5521,8 @@ export function hostInput(id: number, value: string): void {
     ? { ...controlSelection(element) }
     : null;
   const previous = element.value.length;
-  element.isValueDirty = true;
-  writeAttribute(
-    element,
-    "value",
-    value,
-    element.tag !== "input" && element.tag !== "textarea",
-  );
+  if (hasLiveValue(element)) setLiveValue(element, value);
+  else writeAttribute(element, "value", value, false);
   if (selected != null) {
     const caret = selected.end + element.value.length - previous;
     selectControl(element, caret, caret, "none", {
@@ -5398,12 +5996,20 @@ export default createRenderer<{
       Reflect.set(element, name, value);
       return;
     }
-    writeAttribute(
-      element,
-      name,
-      attributeText(name, value),
-      !isPropertyBacked(element, name),
-    );
+    const text = attributeText(name, value);
+    if (!isPropertyBacked(element, name)) {
+      writeAttribute(element, name, text);
+      return;
+    }
+    if (element.tag !== "textarea") writeAttribute(element, name, text, false);
+    if (name === "checked" && element.isCheckedDirty)
+      setCheckedness(element, text != null);
+    else if (
+      name === "value" &&
+      (element.isValueDirty || element.tag === "textarea") &&
+      hasLiveValue(element)
+    )
+      setLiveValue(element, text ?? "");
   },
   removeAttribute(element, name) {
     writeAttribute(element, name, null);

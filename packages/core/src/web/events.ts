@@ -794,6 +794,15 @@ export class SubmitEvent extends Event {
   }
 }
 
+export class FormDataEvent extends Event {
+  readonly formData: object;
+
+  constructor(type: string, init: EventInit & { formData: object }) {
+    super(type, init);
+    this.formData = init.formData;
+  }
+}
+
 export class ToggleEvent extends Event {
   readonly oldState: string;
   readonly newState: string;

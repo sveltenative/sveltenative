@@ -79,6 +79,7 @@ pub enum PseudoClass {
     Open,
     Modal,
     PopoverOpen,
+    Indeterminate,
     Dir(bool),
     State(Name),
     HostContext(Box<SelectorList<Impl>>),
@@ -132,7 +133,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "visited",
     "target",
     "target-within",
-    "indeterminate",
     "default",
     "autofill",
     "-webkit-autofill",
@@ -185,6 +185,7 @@ impl ToCss for PseudoClass {
             Self::Open => ":open",
             Self::Modal => ":modal",
             Self::PopoverOpen => ":popover-open",
+            Self::Indeterminate => ":indeterminate",
             Self::Dir(rtl) => {
                 if *rtl {
                     ":dir(rtl)"
@@ -361,6 +362,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "open" => PseudoClass::Open,
             "modal" => PseudoClass::Modal,
             "popover-open" => PseudoClass::PopoverOpen,
+            "indeterminate" => PseudoClass::Indeterminate,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -678,7 +680,9 @@ impl selectors::Element for El<'_> {
                     "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
                 ) && !self.tree.is_disabled(self.id)
             }
-            PseudoClass::Checked => data.attr("checked").is_some(),
+            PseudoClass::Checked => {
+                data.attr("checked").is_some() && !data.state.has(State::INDETERMINATE)
+            }
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
             }
@@ -709,6 +713,10 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::Modal => data.state.has(State::MODAL),
             PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
+            PseudoClass::Indeterminate => {
+                data.state.has(State::INDETERMINATE)
+                    || data.tag == "progress" && data.attr("value").is_none()
+            }
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::State(name) => data.states.contains(&name.0),
             PseudoClass::HostContext(list) => self.in_host_context(list),

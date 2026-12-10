@@ -139,6 +139,40 @@ function timeString(offset: number): string {
   return `${out}.${pad(milliseconds, 3).replace(/0+$/, "")}`;
 }
 
+function dateString(time: number): string {
+  const date = new Date(time);
+  return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+export function serializeTemporal(type: string, value: number): string {
+  if (type === "month") {
+    const year = 1970 + Math.floor(value / 12);
+    const month = ((value % 12) + 12) % 12;
+    const time = utc(year, month, 1);
+    return year < 1 || Number.isNaN(time) || time > MAX_TIME
+      ? ""
+      : `${pad(year, 4)}-${pad(month + 1)}`;
+  }
+  const offset = ((Math.floor(value) % DAY) + DAY) % DAY;
+  if (type === "time") return timeString(offset);
+  const day = Math.floor(value) - offset;
+  if (day < utc(1, 0, 1) || day > MAX_TIME) return "";
+  if (type === "date") return dateString(day);
+  if (type === "datetime-local")
+    return `${dateString(day)}T${timeString(offset)}`;
+  const monday = day - ((new Date(day).getUTCDay() + 6) % 7) * DAY;
+  const year = new Date(monday + 3 * DAY).getUTCFullYear();
+  const week = Math.round((monday - weekOne(year)) / WEEK) + 1;
+  return `${pad(year, 4)}-W${pad(week)}`;
+}
+
+export function dateTemporal(type: string, time: number): number | null {
+  if (Number.isNaN(time)) return null;
+  if (type !== "month") return time;
+  const date = new Date(time);
+  return (date.getUTCFullYear() - 1970) * 12 + date.getUTCMonth();
+}
+
 export function sanitizeTemporal(type: string, text: string): string {
   const value = parseTemporal(type, text);
   if (value == null) return "";
