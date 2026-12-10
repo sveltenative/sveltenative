@@ -147,6 +147,28 @@ it("drags a finger through the host's touch handling", async () => {
   );
 });
 
+it("scrolls the target of a tap or a type into view first", async () => {
+  await drive("eval", [
+    'globalThis.tapped = 0; const page = document.createElement(\'div\'); page.id = \'far\'; page.innerHTML = \'<div style="height: 3000px"></div><button id="below">Below</button><div id="inner" style="height: 120px; overflow: auto; border: 2px solid"><div style="height: 900px"></div><input id="deep"></div><div style="position: relative"><button id="hidden">Hidden</button><div id="veil" style="position: absolute; inset: 0" hidden></div></div>\'; document.body.append(page); document.getElementById(\'below\').addEventListener(\'click\', () => tapped++); 0',
+  ]);
+  await drive("tap", ["#below"]);
+  expect(await drive("eval", ["tapped"])).toBe(1);
+  expect(
+    await drive("eval", ["document.documentElement.scrollTop > 2000"]),
+  ).toBe(true);
+  expect(await drive("type", ["#deep", "found"])).toEqual({ value: "found" });
+  expect(
+    await drive("eval", ["document.getElementById('inner').scrollTop > 700"]),
+  ).toBe(true);
+  await drive("eval", ["document.getElementById('veil').hidden = false"]);
+  await expect(drive("tap", ["#hidden"])).rejects.toThrow(
+    "<button#hidden> is covered by <div#veil>",
+  );
+  await drive("eval", [
+    "document.getElementById('far').remove(); scrollTo(0, 0)",
+  ]);
+});
+
 function pickedFile(name: string, text: string): string {
   return JSON.stringify({ name, data: Buffer.from(text).toString("base64") });
 }
