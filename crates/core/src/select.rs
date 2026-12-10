@@ -77,6 +77,8 @@ pub enum PseudoClass {
     InRange,
     OutOfRange,
     Open,
+    Modal,
+    PopoverOpen,
     Dir(bool),
     State(Name),
     HostContext(Box<SelectorList<Impl>>),
@@ -135,8 +137,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "autofill",
     "-webkit-autofill",
     "fullscreen",
-    "modal",
-    "popover-open",
     "picture-in-picture",
     "playing",
     "paused",
@@ -184,6 +184,8 @@ impl ToCss for PseudoClass {
             Self::InRange => ":in-range",
             Self::OutOfRange => ":out-of-range",
             Self::Open => ":open",
+            Self::Modal => ":modal",
+            Self::PopoverOpen => ":popover-open",
             Self::Dir(rtl) => {
                 if *rtl {
                     ":dir(rtl)"
@@ -354,6 +356,8 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "in-range" => PseudoClass::InRange,
             "out-of-range" => PseudoClass::OutOfRange,
             "open" => PseudoClass::Open,
+            "modal" => PseudoClass::Modal,
+            "popover-open" => PseudoClass::PopoverOpen,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -699,6 +703,8 @@ impl selectors::Element for El<'_> {
             PseudoClass::Open => {
                 matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
             }
+            PseudoClass::Modal => data.state.has(State::MODAL),
+            PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::State(name) => data.states.contains(&name.0),
             PseudoClass::HostContext(list) => self.in_host_context(list),

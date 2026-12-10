@@ -199,6 +199,58 @@ export const errorProbes: Record<
     element.remove();
     return out;
   },
+  async dialogErrors() {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const attached = <Tag extends "dialog" | "div">(
+      tag: Tag,
+      popover: string | null,
+    ): HTMLElementTagNameMap[Tag] => {
+      const element = document.createElement(tag);
+      if (popover != null) element.setAttribute("popover", popover);
+      document.body.append(element);
+      return element;
+    };
+    const modal = attached("dialog", null);
+    modal.showModal();
+    const plain = attached("dialog", null);
+    plain.show();
+    const popoverDialog = attached("dialog", "auto");
+    popoverDialog.showPopover();
+    const modalPopover = attached("dialog", "manual");
+    modalPopover.showModal();
+    const detached = document.createElement("div");
+    detached.popover = "auto";
+    const results = [
+      await caught(() => modal.show()),
+      await caught(() => plain.showModal()),
+      await caught(() => popoverDialog.showModal()),
+      await caught(() => popoverDialog.show()),
+      await caught(() => document.createElement("dialog").showModal()),
+      await caught(() => modalPopover.showPopover()),
+      await caught(() => modalPopover.hidePopover()),
+      await caught(() => attached("div", null).showPopover()),
+      await caught(() => attached("div", null).hidePopover()),
+      await caught(() => attached("div", null).togglePopover()),
+      await caught(() => detached.showPopover()),
+      await caught(() => detached.togglePopover()),
+      await caught(() => detached.hidePopover()),
+      await caught(() => attached("div", "auto").hidePopover()),
+      await caught(() =>
+        Reflect.apply(HTMLDialogElement.prototype.close, {}, []),
+      ),
+    ];
+    for (const element of [modal, plain, popoverDialog, modalPopover])
+      element.remove();
+    return results;
+  },
   async tokenListErrors() {
     const caught = async (run: Run): Promise<string> => {
       try {
@@ -274,7 +326,10 @@ export const errorProbes: Record<
     ];
   },
   async messagingErrors({
+    AbortController,
     BroadcastChannel,
+    Event,
+    EventTarget,
     FormData,
     MessagePort,
     structuredClone,
@@ -298,6 +353,31 @@ export const errorProbes: Record<
       await caught(() => structuredClone(Symbol("x"))),
       await caught(() => structuredClone(1, { transfer: 5 as never })),
       await caught(() => structuredClone(1, { transfer: [5 as never] })),
+      await caught(() => structuredClone({ a: document.body })),
+      await caught(() => structuredClone(document.createTextNode("x"))),
+      await caught(() => structuredClone(document.createDocumentFragment())),
+      await caught(() => structuredClone(document.createElement("x-y"))),
+      await caught(() => structuredClone(document.createElement("foo"))),
+      await caught(() => structuredClone(document.createElement("section"))),
+      await caught(() => structuredClone(document.createElement("thead"))),
+      await caught(() =>
+        structuredClone(
+          document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+        ),
+      ),
+      await caught(() => structuredClone(new Event("x"))),
+      await caught(() => structuredClone(new EventTarget())),
+      await caught(() => structuredClone(new AbortController().signal)),
+      await caught(() => structuredClone(document.body.style)),
+      await caught(() => {
+        throw new TypeError(
+          ["nav", "thead", "foo", "x-y", "body"]
+            .map((tag) =>
+              Object.prototype.toString.call(document.createElement(tag)),
+            )
+            .join(" "),
+        );
+      }),
       await caught(() => structuredClone(1, { transfer: [{} as never] })),
       await caught(() => structuredClone(1, { transfer: "ab" as never })),
       await caught(() => Reflect.apply(structuredClone, globalThis, [])),
@@ -364,5 +444,424 @@ export const errorProbes: Record<
       ),
       await caught(() => history.pushState(() => 1, "")),
     ];
+  },
+  async styleErrors({ CSSStyleSheet }: typeof globalThis) {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const sheet = new CSSStyleSheet();
+    const filled = new CSSStyleSheet();
+    filled.insertRule("a {}");
+    const grouped = new CSSStyleSheet();
+    grouped.replaceSync("@media print { a {} }");
+    const media = grouped.cssRules[0] as CSSMediaRule;
+    const computed = getComputedStyle(document.body);
+    return [
+      await caught(() => media.deleteRule(5)),
+      await caught(() => media.deleteRule(-1)),
+      await caught(() => media.insertRule("b {}", 5)),
+      await caught(() => media.insertRule("garbage")),
+      await caught(() => filled.deleteRule(-1)),
+      await caught(() => sheet.deleteRule(-1)),
+      await caught(() => Reflect.apply(sheet.deleteRule, sheet, [])),
+      await caught(() => Reflect.apply(sheet.insertRule, sheet, [])),
+      await caught(() => sheet.insertRule("a {} b {}")),
+      await caught(() => sheet.insertRule("@import url(x.css);")),
+      await caught(() => filled.addRule("x", "color: red", 9)),
+      await caught(() => filled.removeRule(9)),
+      await caught(() => sheet.removeRule(9)),
+      await caught(() => sheet.insertRule("a {}", 5)),
+      await caught(() => sheet.deleteRule(5)),
+      await caught(() => filled.insertRule("b {}", 5)),
+      await caught(() => filled.insertRule("b {}", -1)),
+      await caught(() => filled.deleteRule(5)),
+      await caught(() => sheet.insertRule("garbage")),
+      await caught(() => {
+        Reflect.set(document, "adoptedStyleSheets", [5]);
+      }),
+      await caught(() => computed.setProperty("color", "red")),
+      await caught(() => computed.removeProperty("color")),
+      await caught(() => computed.setProperty("COLOR", "")),
+      await caught(() => computed.removeProperty("--x")),
+      await caught(() => {
+        computed.backgroundColor = "red";
+      }),
+      await caught(() => {
+        computed.cssFloat = "left";
+      }),
+      await caught(() => {
+        computed.cssText = "color: red";
+      }),
+    ];
+  },
+
+  async nodeErrors({ NodeFilter }: typeof globalThis) {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const parent = document.createElement("div");
+    const child = document.createElement("span");
+    parent.append(child);
+    const stranger = document.createElement("i");
+    const detached = document.createElement("p");
+    const number = document.createElement("input");
+    number.type = "number";
+    const file = document.createElement("input");
+    file.type = "file";
+    const textarea = document.createElement("textarea");
+    const form = document.createElement("form");
+    const outside = document.createElement("button");
+    const walker = document.createTreeWalker(parent, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: () => {
+        walker.nextNode();
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    return [
+      await caught(() => child.append(parent)),
+      await caught(() => child.appendChild(parent)),
+      await caught(() => parent.insertBefore(stranger, detached)),
+      await caught(() => parent.removeChild(stranger)),
+      await caught(() => parent.replaceChild(stranger, detached)),
+      await caught(() => {
+        detached.outerHTML = "<b></b>";
+      }),
+      await caught(() =>
+        detached.insertAdjacentHTML("middle" as InsertPosition, "<b></b>"),
+      ),
+      await caught(() => detached.insertAdjacentHTML("beforebegin", "<b></b>")),
+      await caught(() => detached.insertAdjacentElement("afterend", stranger)),
+      await caught(() => detached.before("x")),
+      await caught(
+        () =>
+          detached.insertAdjacentElement(
+            "afterBegin" as InsertPosition,
+            document.createElement("u"),
+          )?.localName,
+      ),
+      await caught(() => detached.outerHTML),
+      await caught(() =>
+        detached.insertAdjacentElement("middle" as InsertPosition, stranger),
+      ),
+      await caught(() =>
+        detached.insertAdjacentText("middle" as InsertPosition, "x"),
+      ),
+      await caught(() =>
+        child.insertAdjacentElement("afterend", 5 as unknown as Element),
+      ),
+      await caught(() =>
+        child.insertAdjacentElement(
+          "afterend",
+          document.createTextNode("x") as unknown as Element,
+        ),
+      ),
+      await caught(() => child.insertAdjacentElement("afterbegin", parent)),
+      await caught(() =>
+        document.documentElement.insertAdjacentHTML("beforebegin", "<i></i>"),
+      ),
+      await caught(() => {
+        document.documentElement.outerHTML = "<i></i>";
+      }),
+      await caught(() => {
+        const fragment = document.createDocumentFragment();
+        const inner = document.createElement("div");
+        fragment.append(inner);
+        inner.append(fragment);
+      }),
+      await caught(() => {
+        const text = document.createTextNode("x");
+        parent.append(text);
+        text.before(parent);
+      }),
+      await caught(() => child.replaceWith(parent)),
+      await caught(() => child.replaceChildren(parent)),
+      await caught(() => child.prepend(parent)),
+      await caught(() => child.insertBefore(parent, null)),
+      await caught(() => {
+        const inner = document.createElement("i");
+        child.append(inner);
+        inner.replaceWith(parent);
+      }),
+      await caught(() => child.append("a", parent)),
+      await caught(() => {
+        const host = document.createElement("div");
+        host.attachShadow({ mode: "open" }).append(host);
+      }),
+      await caught(() => number.setSelectionRange(0, 1)),
+      await caught(() => number.select()),
+      await caught(() => {
+        number.selectionStart = 1;
+      }),
+      await caught(() => number.setRangeText("x")),
+      await caught(() => {
+        file.value = "x";
+      }),
+      await caught(() => textarea.setRangeText("a", 5, 2)),
+      await caught(() => form.requestSubmit(outside)),
+      await caught(() => parent.attributes.removeNamedItem("x")),
+      await caught(() => walker.nextNode()),
+    ];
+  },
+  async indexedDBErrors({ indexedDB, IDBKeyRange }: typeof globalThis) {
+    const out: Array<string> = [];
+    const describe = (error: unknown): string => {
+      if (error == null) return String(error);
+      const { name, message } = error as { name: string; message: string };
+      return `${name}: ${message}`;
+    };
+    const attempt = (run: () => unknown): void => {
+      try {
+        run();
+        out.push("no error");
+      } catch (error) {
+        out.push(describe(error));
+      }
+    };
+    const settle = async (request: IDBRequest): Promise<unknown> =>
+      new Promise((resolve) => {
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", (event) => {
+          event.preventDefault();
+          resolve(request.error);
+        });
+      });
+    const ended = async (transaction: IDBTransaction): Promise<string> =>
+      new Promise((resolve) => {
+        transaction.addEventListener("complete", () => resolve("complete"));
+        transaction.addEventListener("abort", () =>
+          resolve(
+            transaction.error == null ? "abort" : describe(transaction.error),
+          ),
+        );
+      });
+    const name = "errors-probe";
+    const invalid = {} as IDBValidKey;
+    const missing = null as unknown as IDBValidKey;
+    await settle(indexedDB.deleteDatabase(name));
+
+    attempt(() => indexedDB.open(name, 0));
+    attempt(() => indexedDB.open(name, -1));
+    attempt(() => indexedDB.open(name, NaN));
+    attempt(() => indexedDB.open(name, Infinity));
+    attempt(() => indexedDB.cmp({}, 1));
+    attempt(() => Reflect.apply(indexedDB.cmp, indexedDB, [1]));
+    attempt(() => IDBKeyRange.bound(2, 1));
+    attempt(() => IDBKeyRange.bound(1, 1, true, false));
+    attempt(() => IDBKeyRange.bound({}, 1));
+    attempt(() => IDBKeyRange.only({}));
+    attempt(() => IDBKeyRange.lowerBound(NaN));
+    attempt(() => IDBKeyRange.only(1).includes({}));
+
+    const opening = indexedDB.open(name, 1);
+    opening.addEventListener("upgradeneeded", () => {
+      const db = opening.result;
+      const upgrade = opening.transaction;
+      const store = db.createObjectStore("items", { keyPath: "id" });
+      store.createIndex("by_slug", "slug", { unique: true });
+      db.createObjectStore("plain");
+      db.createObjectStore("counter", { autoIncrement: true });
+      db.createObjectStore("auto", { keyPath: "id", autoIncrement: true });
+      attempt(() => db.createObjectStore("items"));
+      attempt(() => db.createObjectStore("bad", { keyPath: "a b" }));
+      attempt(() =>
+        db.createObjectStore("bad", { keyPath: "", autoIncrement: true }),
+      );
+      attempt(() =>
+        db.createObjectStore("bad", { keyPath: ["a"], autoIncrement: true }),
+      );
+      attempt(() => db.deleteObjectStore("missing"));
+      attempt(() => store.createIndex("by_slug", "x"));
+      attempt(() => store.createIndex("bad", "a b"));
+      attempt(() => store.createIndex("bad", ["a", "b"], { multiEntry: true }));
+      attempt(() => store.index("missing"));
+      attempt(() => store.deleteIndex("missing"));
+      attempt(() => {
+        store.name = "plain";
+      });
+      attempt(() => {
+        store.createIndex("other", "other");
+        store.index("other").name = "by_slug";
+      });
+      const doomed = db.createObjectStore("doomed");
+      const doomedIndex = doomed.createIndex("by_x", "x");
+      db.deleteObjectStore("doomed");
+      attempt(() => doomed.put(1, 1));
+      attempt(() => doomed.index("by_x"));
+      attempt(() => doomed.createIndex("y", "y"));
+      attempt(() => doomedIndex.get(1));
+      const gone = store.createIndex("gone", "gone");
+      store.deleteIndex("gone");
+      attempt(() => gone.count());
+      attempt(() => {
+        if (upgrade == null) throw new Error("no upgrade");
+        return upgrade.objectStore("missing");
+      });
+    });
+    const db = (await settle(opening)) as IDBDatabase;
+
+    attempt(() => db.createObjectStore("late"));
+    attempt(() => db.deleteObjectStore("items"));
+    attempt(() => db.transaction("missing"));
+    attempt(() => db.transaction([]));
+    attempt(() => db.transaction("items", "bad" as IDBTransactionMode));
+    attempt(() => db.transaction("items", "versionchange"));
+
+    const read = db.transaction(["items", "plain", "counter", "auto"]);
+    const items = read.objectStore("items");
+    attempt(() => read.objectStore("missing"));
+    attempt(() => items.put({ id: 1 }));
+    attempt(() => items.add({ id: 1 }));
+    attempt(() => items.delete(1));
+    attempt(() => items.clear());
+    attempt(() => Reflect.apply(items.get, items, []));
+    attempt(() => items.get(invalid));
+    attempt(() => items.get(missing));
+    attempt(() => items.getAll(null, -1));
+    attempt(() => items.getKey(invalid));
+    attempt(() => items.count(invalid));
+    attempt(() => items.getAll(invalid));
+    attempt(() => items.openCursor(invalid));
+    attempt(() => items.openCursor(null, "sideways" as IDBCursorDirection));
+    attempt(() => items.index("by_slug").get(invalid));
+    attempt(() => {
+      items.name = "renamed";
+    });
+    attempt(() => items.createIndex("x", "x"));
+    attempt(() => items.deleteIndex("by_slug"));
+    const pending = items.get(1);
+    attempt(() => pending.result);
+    attempt(() => pending.error);
+    await settle(pending);
+    out.push(await ended(read));
+    attempt(() => items.get(1));
+    attempt(() => read.objectStore("items"));
+    attempt(() => read.abort());
+    attempt(() => read.commit());
+    attempt(() => items.index("by_slug"));
+
+    const write = db.transaction(
+      ["items", "plain", "counter", "auto"],
+      "readwrite",
+    );
+    const store = write.objectStore("items");
+    const plain = write.objectStore("plain");
+    attempt(() => store.put({ id: 1 }, 1));
+    attempt(() => plain.put("value"));
+    attempt(() => plain.put("value", invalid));
+    attempt(() => store.put({ other: 1 }));
+    attempt(() => store.put({ id: {} }));
+    attempt(() => plain.put(new WeakMap(), 1));
+    attempt(() => plain.put(Symbol("x"), 1));
+    attempt(() => write.objectStore("counter").put(1, invalid));
+    attempt(() => write.objectStore("auto").put(5));
+    attempt(() => write.objectStore("auto").put({ id: undefined }));
+    attempt(() => Reflect.apply(store.delete, store, []));
+    attempt(() => store.delete(invalid));
+    attempt(() => store.delete(missing));
+    out.push(String(await settle(store.add({ id: 1, slug: "a" }))));
+    out.push(describe(await settle(store.add({ id: 1, slug: "b" }))));
+    out.push(describe(await settle(store.put({ id: 2, slug: "a" }))));
+    plain.put("x", 1);
+    plain.put("y", 2);
+    const cursorRequest = plain.openCursor();
+    const cursor = (await settle(cursorRequest)) as IDBCursorWithValue;
+    attempt(() => cursor.continue(0));
+    attempt(() => cursor.continue(invalid));
+    attempt(() => cursor.advance(0));
+    attempt(() => cursor.advance(-1));
+    attempt(() => cursor.continuePrimaryKey(1, 1));
+    attempt(() => cursor.update(new WeakMap()));
+    cursor.continue();
+    attempt(() => cursor.continue());
+    attempt(() => cursor.advance(1));
+    attempt(() => cursor.update("z"));
+    attempt(() => cursor.delete());
+    await settle(cursorRequest);
+    const keyCursorRequest = plain.openKeyCursor();
+    const keyCursor = (await settle(keyCursorRequest)) as IDBCursor;
+    attempt(() =>
+      Reflect.apply(
+        Reflect.get(keyCursor, "update") as () => unknown,
+        keyCursor,
+        ["z"],
+      ),
+    );
+    attempt(() =>
+      Reflect.apply(
+        Reflect.get(keyCursor, "delete") as () => unknown,
+        keyCursor,
+        [],
+      ),
+    );
+    const storeCursorRequest = store.openCursor();
+    const storeCursor = (await settle(
+      storeCursorRequest,
+    )) as IDBCursorWithValue;
+    attempt(() => storeCursor.update({ id: 9 }));
+    const indexCursorRequest = store.index("by_slug").openCursor();
+    const indexCursor = (await settle(indexCursorRequest)) as IDBCursor;
+    attempt(() => indexCursor.continuePrimaryKey("a", invalid));
+    attempt(() => indexCursor.continuePrimaryKey("a", 0));
+    const prevRequest = plain.openCursor(null, "prev");
+    const prevCursor = (await settle(prevRequest)) as IDBCursor;
+    attempt(() => prevCursor.continue(9));
+    const uniqueRequest = store
+      .index("by_slug")
+      .openKeyCursor(null, "nextunique");
+    const uniqueCursor = (await settle(uniqueRequest)) as IDBCursor;
+    attempt(() => uniqueCursor.continuePrimaryKey("a", 1));
+    out.push(await ended(write));
+
+    const readCursor = db.transaction("plain");
+    const readCursorRequest = readCursor.objectStore("plain").openCursor();
+    const readOnlyCursor = (await settle(
+      readCursorRequest,
+    )) as IDBCursorWithValue;
+    attempt(() => readOnlyCursor.update("z"));
+    attempt(() => readOnlyCursor.delete());
+    await ended(readCursor);
+    attempt(() => readOnlyCursor.continue());
+
+    const committed = db.transaction("plain", "readwrite");
+    committed.commit();
+    attempt(() => committed.commit());
+    attempt(() => committed.objectStore("plain").get(1));
+    await ended(committed);
+    const aborting = db.transaction("plain", "readwrite");
+    const lost = aborting.objectStore("plain").put("x", 5);
+    aborting.abort();
+    out.push(describe(await settle(lost)));
+    out.push(await ended(aborting));
+    attempt(() => aborting.abort());
+
+    const failing = db.transaction("items", "readwrite");
+    failing.objectStore("items").add({ id: 1, slug: "z" });
+    out.push(await ended(failing));
+
+    db.close();
+    attempt(() => db.transaction("items"));
+
+    const higher = indexedDB.open(name, 3);
+    higher.addEventListener("upgradeneeded", () => {
+      higher.transaction?.abort();
+    });
+    out.push(describe(await settle(higher)));
+    const upgraded = (await settle(indexedDB.open(name, 2))) as IDBDatabase;
+    upgraded.close();
+    out.push(describe(await settle(indexedDB.open(name, 1))));
+    await settle(indexedDB.deleteDatabase(name));
+    return out;
   },
 };

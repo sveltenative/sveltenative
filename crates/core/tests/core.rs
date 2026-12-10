@@ -1299,6 +1299,23 @@ fn foreign_objects_lay_out_html_inside_the_svg_and_follow_changes() {
 }
 
 #[test]
+fn absolute_boxes_follow_their_relative_inline_ancestor() {
+    let mut b = Builder::new();
+    b.sheet(".anchor { position: relative } .pin { position: absolute; left: 0; right: 0; top: 0; bottom: 0 }");
+    let line = b.element(BODY, "div", &[]);
+    b.text(line, "aa ");
+    let anchor = b.element(line, "span", &[("class", "anchor")]);
+    let text = b.text(anchor, "b");
+    let pin = b.element(anchor, "span", &[("class", "pin")]);
+    let mut core = b.core();
+    assert_eq!(core.frame(pin), frame(48.0, 0.0, 16.0, 16.0));
+    let strings = vec!["bbb".to_owned()];
+    core.apply(&[op::SET_TEXT, text, 0], &strings)
+        .expect("set text");
+    assert_eq!(core.frame(pin), frame(48.0, 0.0, 48.0, 16.0));
+}
+
+#[test]
 fn shadow_trees_scope_styles_and_render_slotted_children() {
     let mut b = Builder::new();
     b.sheet(

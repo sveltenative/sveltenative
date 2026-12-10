@@ -91,11 +91,14 @@ const OP = {
   assignSlot: 20,
   setCustomStates: 21,
   setDefaultAria: 22,
+  setTopLayer: 23,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
 const CONTEXT_MENU_STATE = 512;
 const UNDEFINED_STATE = 1024;
+const MODAL_STATE = 2048;
+const POPOVER_OPEN_STATE = 4096;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -154,6 +157,30 @@ const custom: { hooks: CustomHooks | null } = { hooks: null };
 
 export function setCustomHooks(hooks: CustomHooks): void {
   custom.hooks = hooks;
+}
+
+export type DialogHooks = {
+  isBlocked: (element: SNElement) => boolean;
+  didInvoke: (button: SNElement) => boolean;
+  didRequestClose: () => boolean;
+  pointerDown: (target: SNElement) => void;
+  pointerUp: (target: SNElement) => void;
+  submitDialog: (form: SNElement, submitter: SNElement | null) => void;
+  removed: () => void;
+  retarget: (target: SNElement) => SNElement;
+};
+
+const dialogs: { hooks: DialogHooks | null; layer: Array<SNElement> } = {
+  hooks: null,
+  layer: [],
+};
+
+export function setDialogHooks(hooks: DialogHooks): void {
+  dialogs.hooks = hooks;
+}
+
+export function didRequestClose(): boolean {
+  return dialogs.hooks?.didRequestClose() ?? false;
 }
 
 export function reacting<T>(run: () => T): T {
@@ -411,7 +438,8 @@ function emitState(element: SNElement): void {
     element.focusState |
       element.validityState |
       element.listenerState |
-      element.definedState,
+      element.definedState |
+      element.layerState,
   );
 }
 
@@ -524,6 +552,39 @@ function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
   for (const node of nodes)
     if (!(node instanceof SNFragment) && node.parent != null) removeNode(node);
   return nodes;
+}
+
+function interfaceOf(node: SNNode): string {
+  if (node instanceof SNElement) return "Element";
+  if (node instanceof SNFragment) return "DocumentFragment";
+  return "CharacterData";
+}
+
+function assertInsertable(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  context: string,
+): void {
+  for (const item of items)
+    if (isShadowIncluding(item, parent))
+      throw new DOMException(
+        `${context}The new child element contains the parent.`,
+        "HierarchyRequestError",
+      );
+}
+
+function insertChecked(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  anchor: SNChild | null,
+  context: string,
+): void {
+  assertInsertable(parent, items, context);
+  insertNodes(parent, items, anchor);
+}
+
+function executing(method: string, owner: string): string {
+  return `Failed to execute '${method}' on '${owner}': `;
 }
 
 function asChild(node: SNNode): SNChild {
@@ -705,7 +766,8 @@ export abstract class SNNode extends EventTarget {
   }
 
   appendChild<T extends SNChild | SNFragment>(node: T): T {
-    insertNode(asParent(this, "appendChild"), node, null);
+    const parent = asParent(this, "appendChild");
+    insertChecked(parent, [node], null, executing("appendChild", "Node"));
     return node;
   }
 
@@ -719,7 +781,7 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
         "NotFoundError",
       );
-    insertNode(parent, node, reference);
+    insertChecked(parent, [node], reference, executing("insertBefore", "Node"));
     return node;
   }
 
@@ -739,13 +801,14 @@ export abstract class SNNode extends EventTarget {
   }
 
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
-    asParent(this, "replaceChild");
+    const parent = asParent(this, "replaceChild");
+    assertInsertable(parent, [node], executing("replaceChild", "Node"));
     if (!Object.is(old.parent, this))
       throw new DOMException(
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
       );
-    replaceNode(asParent(this, "replaceChild"), [node], old);
+    replaceNode(parent, [node], old);
     return old;
   }
 
@@ -756,19 +819,27 @@ export abstract class SNNode extends EventTarget {
   before(...nodes: Array<NodeLike>): void {
     const { parent } = this;
     if (parent == null) return;
-    insertNodes(parent, convertNodes(nodes), asChild(this));
+    const context = executing("before", interfaceOf(this));
+    insertChecked(parent, convertNodes(nodes), asChild(this), context);
   }
 
   after(...nodes: Array<NodeLike>): void {
     const { parent, next } = this;
     if (parent == null) return;
-    insertNodes(parent, convertNodes(nodes), next);
+    const context = executing("after", interfaceOf(this));
+    insertChecked(parent, convertNodes(nodes), next, context);
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
     const { parent } = this;
     if (parent == null) return;
-    replaceNode(parent, convertNodes(nodes), asChild(this));
+    const items = convertNodes(nodes);
+    assertInsertable(
+      parent,
+      items,
+      executing("replaceWith", interfaceOf(this)),
+    );
+    replaceNode(parent, items, asChild(this));
   }
 
   override eventParent(_event: Event): EventTarget | null {
@@ -806,15 +877,20 @@ abstract class SNContainer extends SNNode {
   }
 
   append(...nodes: Array<NodeLike>): void {
-    insertNodes(this as SNParent, convertNodes(nodes), null);
+    const context = executing("append", interfaceOf(this));
+    insertChecked(this as SNParent, convertNodes(nodes), null, context);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
-    insertNodes(this as SNParent, convertNodes(nodes), this.first);
+    const context = executing("prepend", interfaceOf(this));
+    insertChecked(this as SNParent, convertNodes(nodes), this.first, context);
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
-    replaceAll(this as SNParent, convertNodes(nodes));
+    const items = convertNodes(nodes);
+    const context = executing("replaceChildren", interfaceOf(this));
+    assertInsertable(this as SNParent, items, context);
+    replaceAll(this as SNParent, items);
   }
 
   querySelector(selector: string): SNElement | null {
@@ -1010,6 +1086,7 @@ export class SNElement extends SNContainer {
   currentSrc = "";
   focusState = 0;
   definedState = 0;
+  layerState = 0;
   customName: string | null = null;
   association: FormAssociation | null = null;
   validityState = 0;
@@ -1053,6 +1130,36 @@ export class SNElement extends SNContainer {
     const next = fileLabel(list);
     if (next !== label)
       bridge.emit(OP.setLabel, this.nodeId, bridge.string(next));
+  }
+
+  private adjacent(
+    position: string,
+    method: string,
+  ): { parent: SNParent; anchor: SNChild | null } | null {
+    switch (position.toLowerCase()) {
+      case "beforebegin": {
+        return this.parent == null
+          ? null
+          : { parent: this.parent, anchor: this };
+      }
+      case "afterbegin": {
+        return { parent: this, anchor: this.first };
+      }
+      case "beforeend": {
+        return { parent: this, anchor: null };
+      }
+      case "afterend": {
+        return this.parent == null
+          ? null
+          : { parent: this.parent, anchor: this.next };
+      }
+      default: {
+        throw new DOMException(
+          `${executing(method, "Element")}The value provided ('${position}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
+          "SyntaxError",
+        );
+      }
+    }
   }
 
   private trackContextMenu(
@@ -1253,12 +1360,13 @@ export class SNElement extends SNContainer {
   }
 
   set outerHTML(value: string) {
-    const { parent } = this;
-    if (parent == null)
+    if (this === roots().html)
       throw new DOMException(
-        "This element has no parent.",
+        "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.",
         "NoModificationAllowedError",
       );
+    const { parent } = this;
+    if (parent == null) return;
     replaceNode(
       parent,
       [parseHTML(parent instanceof SNElement ? parent : null, value)],
@@ -1267,31 +1375,34 @@ export class SNElement extends SNContainer {
   }
 
   insertAdjacentHTML(position: string, value: string): void {
-    const where = position.toLowerCase();
-    if (where === "afterbegin" || where === "beforeend") {
-      insertNode(
-        this,
-        parseHTML(this, value),
-        where === "afterbegin" ? this.first : null,
-      );
-      return;
-    }
-    if (where !== "beforebegin" && where !== "afterend")
+    const place = this.adjacent(position, "insertAdjacentHTML");
+    if (place == null)
       throw new DOMException(
-        `"${position}" is not a valid position.`,
-        "SyntaxError",
-      );
-    const { parent } = this;
-    if (parent == null)
-      throw new DOMException(
-        "This element has no parent.",
+        `${executing("insertAdjacentHTML", "Element")}The element has no parent.`,
         "NoModificationAllowedError",
       );
+    const { parent, anchor } = place;
     insertNode(
       parent,
       parseHTML(parent instanceof SNElement ? parent : null, value),
-      where === "beforebegin" ? this : this.next,
+      anchor,
     );
+  }
+
+  insertAdjacentElement(position: string, element: unknown): SNElement | null {
+    const context = executing("insertAdjacentElement", "Element");
+    if (!(element instanceof SNElement))
+      throw new TypeError(`${context}parameter 2 is not of type 'Element'.`);
+    const place = this.adjacent(position, "insertAdjacentElement");
+    if (place == null) return null;
+    insertChecked(place.parent, [element], place.anchor, context);
+    return element;
+  }
+
+  insertAdjacentText(position: string, data: unknown): void {
+    const place = this.adjacent(position, "insertAdjacentText");
+    if (place != null)
+      insertNode(place.parent, createText(String(data)), place.anchor);
   }
 
   getAttribute(name: string): string | null {
@@ -3565,6 +3676,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
+  dialogs.hooks?.removed();
 }
 
 const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
@@ -3715,7 +3827,10 @@ function formTarget(
   const method = submitter?.attributes.get("formmethod")?.toLowerCase();
   return {
     action: action == null ? form.action : resolveURL(action),
-    method: method === "post" || method === "get" ? method : form.method,
+    method:
+      method != null && ["post", "get", "dialog"].includes(method)
+        ? method
+        : form.method,
   };
 }
 
@@ -3736,6 +3851,10 @@ export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
 
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
+  if (method === "dialog") {
+    dialogs.hooks?.submitDialog(form, submitter);
+    return;
+  }
   const params = new URLSearchParams(
     formEntries(form, submitter).map(([name, value]) => [
       name,
@@ -3840,13 +3959,15 @@ function doesMatch(
   method: string,
   owner = "Element",
 ): boolean {
-  if (element.isDestroyed) return false;
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
   bridge.flush();
-  const isMatch = host.matches(element.nodeId, selector);
+  const isMatch = host.matches(
+    element.isDestroyed ? html.nodeId : element.nodeId,
+    selector,
+  );
   if (isMatch == null) throw invalidSelector(method, owner, selector);
-  return isMatch;
+  return isMatch && !element.isDestroyed;
 }
 
 function documentQuery(selector: string, method: string): Array<SNElement> {
@@ -4182,7 +4303,8 @@ function isFocusable(element: SNElement): boolean {
   if (
     element.disabled ||
     !isConnectedNode(element) ||
-    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null
+    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null ||
+    dialogs.hooks?.isBlocked(element) === true
   )
     return false;
   if (element.attributes.has("tabindex")) return true;
@@ -4319,12 +4441,95 @@ function commitChange(element: SNElement): void {
   fireChange(element);
 }
 
+export function focusTo(element: SNElement): void {
+  focusElement(element, false, false, element.tag === "dialog");
+}
+
+export function autofocusDelegate(root: SNElement): SNElement | null {
+  for (const element of descendants(root)) {
+    if (!element.attributes.has("autofocus")) continue;
+    const target =
+      element.shadow?.delegatesFocus === true
+        ? focusDelegate(element)
+        : isFocusable(element)
+          ? element
+          : null;
+    if (target != null) return target;
+  }
+  return null;
+}
+
+export function dialogFocusTarget(dialog: SNElement): SNElement | null {
+  const delegate = autofocusDelegate(dialog);
+  if (delegate != null) return delegate;
+  for (const element of descendants(dialog)) {
+    const target =
+      element.shadow?.delegatesFocus === true
+        ? focusDelegate(element)
+        : isFocusable(element)
+          ? element
+          : null;
+    if (target != null) return target;
+  }
+  return null;
+}
+
+export function setTopLayer(
+  entries: Array<{ element: SNElement; isModal: boolean; isPopover: boolean }>,
+): void {
+  const next = entries.map(({ element }) => element);
+  const changed = new Set([...dialogs.layer, ...next]);
+  for (const element of changed) {
+    const entry = entries.find((item) => item.element === element);
+    const state =
+      (entry?.isModal === true ? MODAL_STATE : 0) |
+      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
+    if (element.layerState === state || element.isDestroyed) continue;
+    element.layerState = state;
+    emitState(element);
+  }
+  dialogs.layer = next;
+  bridge.emit(
+    OP.setTopLayer,
+    bridge.string(next.map((element) => element.nodeId).join(" ")),
+  );
+}
+
+export function composedParentElement(node: SNNode): SNElement | null {
+  let current = composedParent(node);
+  while (current != null && !(current instanceof SNElement))
+    current = composedParent(current);
+  return current;
+}
+
+export function isComposedInclusiveAncestor(
+  ancestor: SNElement | null,
+  node: SNNode | null,
+): boolean {
+  return ancestor != null && node != null && isShadowIncluding(ancestor, node);
+}
+
+export function elementInScope(
+  element: SNElement,
+  id: string,
+): SNElement | null {
+  const root = rootOf(element);
+  const scope = root instanceof SNDocument ? html : root;
+  if (!(scope instanceof SNElement || scope instanceof SNFragment)) return null;
+  if (scope instanceof SNElement && scope.attributes.get("id") === id)
+    return scope;
+  for (const candidate of descendants(scope))
+    if (candidate.attributes.get("id") === id) return candidate;
+  return null;
+}
+
 function focusElement(
   next: SNElement | null,
   isFromHost: boolean,
   isKeyboard = false,
+  isForced = false,
 ): void {
-  if (next != null && !isFocusable(next)) return;
+  if (next != null && !isForced && !isFocusable(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
   const host = nativeHost();
@@ -4501,6 +4706,10 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     pickFiles(activator);
     return;
   }
+  if (dialogs.hooks?.didInvoke(activator) !== true) activateForm(activator);
+}
+
+function activateForm(activator: SNElement): void {
   const form = activator.form;
   if (form == null || activator.disabled) return;
   if (activator.type === "submit" || activator.type === "image")
@@ -4615,6 +4824,8 @@ function press(target: SNElement, type: string, point: Point): Event {
     buttons: isPressed ? 1 : 0,
   });
   const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
+  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured);
+  else if (type === "pointerup") dialogs.hooks?.pointerUp(target);
   if (type === "pointerdown" && event.defaultPrevented)
     pointer.isMouseSuppressed = true;
   if (type !== "pointermove" && touch.defaultPrevented)
@@ -4629,10 +4840,11 @@ function press(target: SNElement, type: string, point: Point): Event {
 }
 
 export function activate(
-  target: SNElement,
+  hit: SNElement,
   type: string,
   point?: Point,
 ): Event | null {
+  const target = dialogs.hooks?.retarget(hit) ?? hit;
   if (target.disabled) return null;
   if (type.startsWith("pointer"))
     return press(target, type, point ?? centerOf(pointer.target ?? target));
@@ -4749,6 +4961,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
     key,
   });
   let isDefault = !down.defaultPrevented;
+  if (isDefault && key === "Escape" && didRequestClose()) isDefault = false;
   if (isDefault && key === "Enter" && element.tag === "input") {
     isDefault = false;
     if (element.isTextControl) {
@@ -4969,7 +5182,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       const init = { bubbles: true, cancelable: true, key: "Escape" };
       const down = fire(target, "keydown", init);
       fire(target, "keyup", init);
-      return down.defaultPrevented;
+      return down.defaultPrevented || didRequestClose();
     },
   };
 

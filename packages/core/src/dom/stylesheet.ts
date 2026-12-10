@@ -418,8 +418,147 @@ function closeLastDescriptor(): void {
   });
 }
 
+type Method = (...args: Array<unknown>) => unknown;
+
+function replaceMethod(
+  prototype: object,
+  name: string,
+  wrap: (
+    original: Method,
+  ) => (this: object, ...args: Array<unknown>) => unknown,
+): void {
+  const original: unknown = Reflect.get(prototype, name);
+  if (typeof original !== "function") return;
+  Object.defineProperty(prototype, name, {
+    configurable: true,
+    writable: true,
+    value: wrap(original as Method),
+  });
+}
+
+function ruleCount(owner: object): number {
+  const rules: unknown = Reflect.get(owner, "cssRules");
+  return (rules as { length: number }).length;
+}
+
+function sheetIndexError(
+  method: string,
+  index: number,
+  length: number,
+  isInsert: boolean,
+): DOMException {
+  const reason =
+    !isInsert && length === 0
+      ? "Style sheet is empty (length 0)."
+      : `The index provided (${index}) is larger than the maximum index (${isInsert ? length : length - 1}).`;
+  return new DOMException(
+    `Failed to execute '${method}' on 'CSSStyleSheet': ${reason}`,
+    "IndexSizeError",
+  );
+}
+
+function groupingError(
+  method: string,
+  reason: string,
+  name: string,
+): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on 'CSSGroupingRule': ${reason}`,
+    name,
+  );
+}
+
+function matchChromiumRuleErrors(): void {
+  const sheet: object = cssom.CSSStyleSheet.prototype;
+  replaceMethod(
+    sheet,
+    "deleteRule",
+    (original) =>
+      function deleteRule(this: object, ...args: Array<unknown>): unknown {
+        if (args.length === 0) return Reflect.apply(original, this, args);
+        const index = Number(args[0]) >>> 0;
+        const length = ruleCount(this);
+        if (index >= length)
+          throw sheetIndexError("deleteRule", index, length, false);
+        return Reflect.apply(original, this, [index]);
+      },
+  );
+  replaceMethod(
+    sheet,
+    "removeRule",
+    (original) =>
+      function removeRule(this: object, ...args: Array<unknown>): unknown {
+        const index = Number(args[0] ?? 0) >>> 0;
+        const length = ruleCount(this);
+        if (index >= length)
+          throw sheetIndexError("removeRule", index, length, false);
+        return Reflect.apply(original, this, [index]);
+      },
+  );
+  replaceMethod(
+    sheet,
+    "addRule",
+    (original) =>
+      function addRule(this: object, ...args: Array<unknown>): unknown {
+        const length = ruleCount(this);
+        const index = args[2] === undefined ? length : Number(args[2]) >>> 0;
+        if (index > length)
+          throw sheetIndexError("addRule", index, length, true);
+        return Reflect.apply(original, this, args);
+      },
+  );
+  const grouping: unknown = Reflect.get(
+    Reflect.get(cssom, "CSSGroupingRule") as object,
+    "prototype",
+  );
+  if (typeof grouping !== "object" || grouping === null) return;
+  replaceMethod(
+    grouping,
+    "deleteRule",
+    (original) =>
+      function deleteRule(this: object, ...args: Array<unknown>): unknown {
+        if (args.length === 0) return Reflect.apply(original, this, args);
+        const index = Number(args[0]) >>> 0;
+        if (index >= ruleCount(this))
+          throw groupingError(
+            "deleteRule",
+            `the index ${index} is greater than the length of the rule list.`,
+            "IndexSizeError",
+          );
+        return Reflect.apply(original, this, [index]);
+      },
+  );
+  replaceMethod(
+    grouping,
+    "insertRule",
+    (original) =>
+      function insertRule(this: object, ...args: Array<unknown>): unknown {
+        if (args.length === 0) return Reflect.apply(original, this, args);
+        const index = Number(args[1] ?? 0) >>> 0;
+        if (index > ruleCount(this))
+          throw groupingError(
+            "insertRule",
+            `the index ${index} must be less than or equal to the length of the rule list.`,
+            "IndexSizeError",
+          );
+        try {
+          return Reflect.apply(original, this, [args[0], index]);
+        } catch (error) {
+          if (!(error instanceof DOMException) || error.name !== "SyntaxError")
+            throw error;
+          throw groupingError(
+            "insertRule",
+            `the rule '${String(args[0])}' is invalid and cannot be parsed.`,
+            "SyntaxError",
+          );
+        }
+      },
+  );
+}
+
 function setUp(): Record<string, unknown> {
   const globals: Record<string, unknown> = {};
+  matchChromiumRuleErrors();
   const errors = { DOMException, TypeError, RangeError, SyntaxError };
   for (const [name, value] of Object.entries(cssom)) {
     if (typeof value !== "function" || !EXPOSED.has(name)) continue;

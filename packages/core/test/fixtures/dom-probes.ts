@@ -2178,4 +2178,247 @@ export const probes: Record<string, () => unknown> = {
       }
     return out;
   },
+  async dialogs() {
+    const tick = async (): Promise<void> =>
+      new Promise((resolve) => setTimeout(resolve, 20));
+    const out: Array<unknown> = [];
+    const events: Record<string, Array<string>> = {};
+    const record = (event: Event): void => {
+      const toggle = event as ToggleEvent;
+      (events[event.type] ??= []).push(
+        `${toggle.oldState}>${toggle.newState}:${event.cancelable}:${event.isTrusted}`,
+      );
+    };
+    const error = (run: () => unknown): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error_) {
+        return error_ instanceof Error ? error_.name : "thrown";
+      }
+    };
+    const outside = document.createElement("button");
+    outside.id = "dialog-outside";
+    document.body.append(outside);
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML =
+      '<button id="dialog-a">a</button><input id="dialog-b" autofocus>';
+    document.body.append(dialog);
+    for (const type of ["beforetoggle", "toggle", "close", "cancel"])
+      dialog.addEventListener(type, record);
+    outside.focus();
+    out.push(dialog.closedBy, dialog.returnValue, typeof dialog.requestClose);
+    dialog.showModal();
+    out.push(
+      document.activeElement?.id,
+      dialog.open,
+      dialog.matches(":modal"),
+      dialog.matches(":open"),
+      outside.matches(":modal"),
+      dialog.closedBy,
+      error(() => dialog.show()),
+    );
+    outside.focus();
+    out.push(document.activeElement?.id);
+    dialog.requestClose("rc");
+    out.push(dialog.open, dialog.returnValue, document.activeElement?.id);
+    await tick();
+    dialog.show();
+    out.push(
+      document.activeElement?.id,
+      dialog.matches(":modal"),
+      error(() => dialog.showModal()),
+    );
+    dialog.close("v");
+    out.push(dialog.returnValue);
+    await tick();
+    const cancelable = document.createElement("dialog");
+    document.body.append(cancelable);
+    cancelable.addEventListener("cancel", (event) => event.preventDefault());
+    cancelable.showModal();
+    cancelable.requestClose();
+    out.push(cancelable.open);
+    cancelable.close();
+    const empty = document.createElement("dialog");
+    empty.innerHTML = "<p>text</p>";
+    document.body.append(empty);
+    outside.focus();
+    empty.showModal();
+    out.push(document.activeElement === empty);
+    empty.close();
+    out.push(document.activeElement?.id);
+    const first = document.createElement("dialog");
+    first.innerHTML =
+      '<span tabindex="0" id="dialog-s">s</span><button>b</button>';
+    document.body.append(first);
+    first.showModal();
+    out.push(document.activeElement?.id);
+    first.remove();
+    out.push(first.open, first.matches(":modal"), outside.matches(":modal"));
+    const detached = document.createElement("dialog");
+    out.push(error(() => detached.showModal()));
+    await tick();
+    out.push(events);
+    for (const element of [outside, dialog, cancelable, empty])
+      element.remove();
+    return out;
+  },
+  async popovers() {
+    const tick = async (): Promise<void> =>
+      new Promise((resolve) => setTimeout(resolve, 20));
+    const out: Array<unknown> = [];
+    const events: Array<string> = [];
+    const error = (run: () => unknown): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error_) {
+        return error_ instanceof Error ? error_.name : "thrown";
+      }
+    };
+    const popover = document.createElement("div");
+    popover.innerHTML = '<button autofocus id="popover-focus">p</button>';
+    document.body.append(popover);
+    out.push(popover.popover, popover.matches(":popover-open"));
+    popover.popover = "";
+    out.push(popover.popover, popover.getAttribute("popover"));
+    popover.setAttribute("popover", "bogus");
+    out.push(popover.popover);
+    popover.setAttribute("popover", "HINT");
+    out.push(popover.popover);
+    popover.popover = "auto";
+    for (const type of ["beforetoggle", "toggle"])
+      popover.addEventListener(type, (event) => {
+        const toggle = event as ToggleEvent;
+        events.push(
+          `${type}:${toggle.oldState}>${toggle.newState}:${event.cancelable}`,
+        );
+      });
+    popover.showPopover();
+    out.push(
+      popover.matches(":popover-open"),
+      popover.matches(":open"),
+      document.activeElement?.id,
+      error(() => popover.showPopover()),
+    );
+    popover.hidePopover();
+    out.push(
+      error(() => popover.hidePopover()),
+      document.activeElement?.id,
+    );
+    out.push(
+      popover.togglePopover(),
+      popover.togglePopover(),
+      popover.togglePopover(true),
+      popover.togglePopover({ force: true }),
+    );
+    popover.hidePopover();
+    const plain = document.createElement("div");
+    out.push(
+      error(() => plain.showPopover()),
+      error(() => plain.hidePopover()),
+    );
+    const loose = document.createElement("div");
+    loose.popover = "auto";
+    out.push(
+      error(() => loose.showPopover()),
+      error(() => loose.togglePopover()),
+    );
+    const outer = document.createElement("div");
+    outer.popover = "auto";
+    outer.innerHTML =
+      '<div popover id="popover-inner">x</div><button popovertarget="popover-inner" id="popover-invoker">i</button>';
+    document.body.append(outer);
+    const inner = outer.querySelector<HTMLElement>("#popover-inner")!;
+    const invoker = outer.querySelector<HTMLButtonElement>("#popover-invoker")!;
+    const sibling = document.createElement("div");
+    sibling.popover = "auto";
+    document.body.append(sibling);
+    out.push(
+      invoker.popoverTargetElement === inner,
+      invoker.popoverTargetAction,
+    );
+    outer.showPopover();
+    invoker.click();
+    out.push(outer.matches(":popover-open"), inner.matches(":popover-open"));
+    sibling.showPopover();
+    out.push(
+      outer.matches(":popover-open"),
+      inner.matches(":popover-open"),
+      sibling.matches(":popover-open"),
+    );
+    const manual = document.createElement("div");
+    manual.popover = "manual";
+    document.body.append(manual);
+    manual.showPopover();
+    outer.showPopover();
+    out.push(manual.matches(":popover-open"), sibling.matches(":popover-open"));
+    invoker.click();
+    invoker.click();
+    out.push(inner.matches(":popover-open"));
+    invoker.popoverTargetAction = "show";
+    invoker.click();
+    invoker.click();
+    out.push(
+      inner.matches(":popover-open"),
+      invoker.getAttribute("popovertargetaction"),
+    );
+    invoker.popoverTargetAction = "hide";
+    invoker.click();
+    out.push(inner.matches(":popover-open"));
+    const vetoed = document.createElement("div");
+    vetoed.popover = "auto";
+    document.body.append(vetoed);
+    vetoed.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "open") event.preventDefault();
+    });
+    vetoed.showPopover();
+    out.push(vetoed.matches(":popover-open"));
+    const dialog = document.createElement("dialog");
+    dialog.popover = "auto";
+    document.body.append(dialog);
+    dialog.showPopover();
+    out.push(
+      error(() => dialog.showModal()),
+      error(() => dialog.show()),
+      getComputedStyle(dialog).display,
+    );
+    dialog.hidePopover();
+    out.push(getComputedStyle(dialog).display);
+    dialog.show();
+    out.push(error(() => dialog.showPopover()));
+    dialog.close();
+    outer.showPopover();
+    outer.remove();
+    out.push(outer.matches(":popover-open"));
+    manual.hidePopover();
+    const toggled = new ToggleEvent("toggle", { oldState: "a", newState: "b" });
+    out.push(toggled.oldState, toggled.newState, toggled instanceof Event);
+    await tick();
+    out.push(events);
+    for (const element of [popover, sibling, manual, vetoed, dialog])
+      element.remove();
+    return out;
+  },
+  dialogForms() {
+    const out: Array<unknown> = [];
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML =
+      '<form method="dialog"><button name="n" value="ok">ok</button><button value="no" formmethod="dialog" id="dialog-no">no</button></form><form><button formmethod="dialog" value="alt" id="dialog-alt">alt</button></form>';
+    document.body.append(dialog);
+    dialog.show();
+    dialog.querySelector("button")?.click();
+    out.push(dialog.open, dialog.returnValue);
+    dialog.show();
+    dialog.querySelector<HTMLButtonElement>("#dialog-alt")?.click();
+    out.push(dialog.open, dialog.returnValue);
+    dialog.returnValue = "set";
+    out.push(dialog.returnValue);
+    dialog.open = true;
+    out.push(dialog.open, dialog.matches(":modal"));
+    dialog.open = false;
+    out.push(dialog.open);
+    dialog.remove();
+    return out;
+  },
 };

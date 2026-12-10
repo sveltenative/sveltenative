@@ -8,12 +8,11 @@ const ABIS =
   'providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
 function gradle(android: Host, project: string, tasks: Array<string>): void {
-  const gradlew = path.join(android.directory, "gradlew");
-  try {
-    run(gradlew, ["-p", project, ...tasks, "--quiet"], project);
-  } finally {
-    run(gradlew, ["-p", project, "--stop", "--quiet"], project);
-  }
+  run(
+    path.join(android.directory, "gradlew"),
+    ["-p", project, ...tasks, "--no-daemon", "--quiet"],
+    project,
+  );
 }
 
 function settings(shell: Shell, android: Host): string {

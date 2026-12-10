@@ -56,6 +56,7 @@ pub mod op {
     pub const ASSIGN_SLOT: u32 = 20;
     pub const SET_CUSTOM_STATES: u32 = 21;
     pub const SET_DEFAULT_ARIA: u32 = 22;
+    pub const SET_TOP_LAYER: u32 = 23;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -141,6 +142,7 @@ pub struct Core {
     full_restyle: bool,
     touched: Vec<NodeId>,
     slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    top_layer: Vec<NodeId>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -182,6 +184,7 @@ impl Core {
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
             slots: rustc_hash::FxHashMap::default(),
+            top_layer: Vec::new(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -615,6 +618,7 @@ impl Core {
                 | op::REMOVE_SHEET
                 | op::DESTROY
                 | op::SET_BASE_URL
+                | op::SET_TOP_LAYER
                 | op::SET_TITLE => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
@@ -860,6 +864,12 @@ impl Core {
                         element.states = states;
                     }
                     self.state_changed(args[0]);
+                }
+                op::SET_TOP_LAYER => {
+                    self.top_layer = text(args[0])?
+                        .split_ascii_whitespace()
+                        .filter_map(|id| id.parse().ok())
+                        .collect();
                 }
                 op::SET_DEFAULT_ARIA => {
                     let defaults: Vec<(String, String)> = text(args[1])?
@@ -1970,6 +1980,27 @@ impl Core {
         })
     }
 
+    fn is_height_definite(&self, id: NodeId) -> bool {
+        use style::Position;
+        let Some(style) = self.style(id) else {
+            return true;
+        };
+        match style.height {
+            Some(len) if len.pct == 0.0 => true,
+            Some(_) if matches!(style.position, Position::Absolute | Position::Fixed) => true,
+            Some(_) => self
+                .tree
+                .node(id)
+                .parent
+                .is_none_or(|parent| self.is_height_definite(parent)),
+            None => {
+                matches!(style.position, Position::Absolute | Position::Fixed)
+                    && style.inset[0].is_some()
+                    && style.inset[2].is_some()
+            }
+        }
+    }
+
     fn used_inset(&self, id: NodeId, style: &ComputedStyle, side: usize) -> Option<f32> {
         use style::{Display, Position};
         if matches!(style.display, Display::None | Display::Contents)
@@ -1983,9 +2014,14 @@ impl Core {
         let viewport = [0.0, 0.0, self.env.width, self.env.height];
         match style.position {
             Position::Relative => {
-                let parent = self.tree.node(id).parent?;
+                let parent = self.ancestors(id).find(|&ancestor| {
+                    self.style(ancestor).is_some_and(|style| {
+                        !matches!(style.display, Display::Inline | Display::Contents)
+                    })
+                })?;
                 let parent_node = self.render_node(parent)?;
                 let parent_style = self.style(parent)?;
+                let definite = !vertical || self.is_height_definite(parent);
                 let [start, end] = if vertical { [0, 2] } else { [3, 1] };
                 let size = if vertical {
                     parent_node.frame.height
@@ -1997,11 +2033,18 @@ impl Core {
                     - parent_node.padding[end]
                     - parent_style.border(start)
                     - parent_style.border(end);
-                Some(match (style.inset[side], style.inset[(side + 2) % 4]) {
-                    (Some(len), _) => len.resolve(basis),
-                    (None, Some(opposite)) => -opposite.resolve(basis),
-                    (None, None) => 0.0,
-                })
+                let usable =
+                    |len: Option<values::Len>| len.filter(|len| definite || len.pct == 0.0);
+                Some(
+                    match (
+                        usable(style.inset[side]),
+                        usable(style.inset[(side + 2) % 4]),
+                    ) {
+                        (Some(len), _) => len.resolve(basis),
+                        (None, Some(opposite)) => -opposite.resolve(basis),
+                        (None, None) => 0.0,
+                    },
+                )
             }
             Position::Sticky => {
                 let len = style.inset[side].filter(|len| len.pct != 0.0)?;
@@ -2018,17 +2061,20 @@ impl Core {
                 Some(len.resolve(scrollport[2 + axis]))
             }
             _ => {
-                let block = if style.position == Position::Fixed {
-                    viewport
-                } else {
-                    self.ancestors(id)
-                        .find(|&ancestor| {
-                            self.style(ancestor)
-                                .is_some_and(|style| style.position != Position::Static)
+                let fixed = style.position == Position::Fixed;
+                let block = self
+                    .ancestors(id)
+                    .find(|&ancestor| {
+                        self.style(ancestor).is_some_and(|style| {
+                            container::used_contain(style, false)
+                                & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                                != 0
+                                || layout::holds_fixed(style)
+                                || !fixed && style.position != Position::Static
                         })
-                        .and_then(|ancestor| self.padding_box(ancestor))
-                        .unwrap_or(viewport)
-                };
+                    })
+                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .unwrap_or(viewport);
                 if let Some(len) = style.inset[side] {
                     return Some(len.resolve(block[2 + axis]));
                 }
@@ -2592,6 +2638,10 @@ impl Core {
         self.layout.used_border(id)
     }
 
+    pub fn table_paint(&self, id: NodeId) -> Option<&layout::TablePaint> {
+        self.layout.table_paint(id)
+    }
+
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
         if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
@@ -2629,14 +2679,20 @@ impl Core {
         let range = self.range_of(root)?;
         let tree = self.paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
-        for index in tree.painted() {
+        for index in range.clone() {
             let node = &self.render[index];
-            let parent = tree.parent(index);
-            let (sx, sy) =
-                self.shift_of(parent.map(|parent| self.render[parent].id), node.id, true);
-            let [ox, oy] = tree.offset(index);
-            let step = self.local(index, [ox - sx, oy - sy]);
-            placements[index - range.start] = match parent {
+            let reference = tree.reference(index);
+            let (sx, sy) = self.shift_of(
+                reference.map(|parent| self.render[parent].id),
+                node.id,
+                true,
+            );
+            let [ox, oy] = tree.step(index);
+            let step = match tree.local(index) {
+                Some(local) => *local,
+                None => self.local(index, [ox - sx, oy - sy]),
+            };
+            placements[index - range.start] = match reference {
                 Some(parent) => paint::project(&placements[parent - range.start], &step),
                 None => step,
             };
@@ -2657,13 +2713,23 @@ impl Core {
         placements: &[paint::Projective],
     ) -> Option<NodeId> {
         let node = &self.render[index];
-        if node.id == node.node
-            && self
-                .tree
-                .element(node.node)
-                .is_some_and(|element| element.attr("inert").is_some())
+        if tree.is_hidden(index)
+            || node.id == node.node
+                && self
+                    .tree
+                    .element(node.node)
+                    .is_some_and(|element| element.attr("inert").is_some())
         {
             return None;
+        }
+        if tree.clip(index).is_some() {
+            let mut clipper = tree.clip(index);
+            while let Some(at) = clipper {
+                if !self.clips_point(at, &placements[at - tree.start], x, y) {
+                    return None;
+                }
+                clipper = tree.chain(at);
+            }
         }
         let style = self.style(node.style_of);
         let (lx, ly) =
@@ -2673,33 +2739,59 @@ impl Core {
             && ly >= 0.0
             && lx < width
             && ly < height
-            && !(node.id == node.style_of
-                && style.is_some_and(|style| {
-                    outside_corners(
-                        &ffi::corner_radii(style, width, height, |_| false),
-                        lx,
-                        ly,
-                        width,
-                        height,
-                    )
-                }));
+            && style.is_none_or(|style| {
+                node.id != node.style_of
+                    || Self::within_rounded(style, [lx, ly], [width, height], false)
+            });
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
-            && style.is_some_and(|style| {
-                (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
-                    && !(lx >= style.border(3)
-                        && ly >= style.border(0)
-                        && lx < width - style.border(1)
-                        && ly < height - style.border(2))
-            });
+            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height));
         let children = if clipped { &[] } else { tree.children(index) };
         let split = children.partition_point(|&child| tree.layer(child).order < 0);
         let (below, above) = children.split_at(split);
         let search = |list: &[usize]| {
-            list.iter()
-                .rev()
-                .find_map(|&child| self.hit_node(tree, child, x, y, placements))
+            let mut end = list.len();
+            while end > 0 {
+                let key = tree.key(list[end - 1]);
+                let begin = list[..end]
+                    .iter()
+                    .rposition(|&child| tree.key(child) != key)
+                    .map_or(0, |at| at + 1);
+                let run = &list[begin..end];
+                end = begin;
+                if run.len() > 1 && run.iter().any(|&child| tree.plane(child).is_some()) {
+                    let mut best: Option<(f64, NodeId)> = None;
+                    for &child in run.iter().rev() {
+                        let Some(hit) = self.hit_node(tree, child, x, y, placements) else {
+                            continue;
+                        };
+                        let depth = tree.plane(child).map_or(0.0, |plane| {
+                            let (lx, ly) = paint::unproject(&placements[child - tree.start], x, y)
+                                .unwrap_or((0.0, 0.0));
+                            let (lx, ly) = (f64::from(lx), f64::from(ly));
+                            let z = plane[2] * lx + plane[6] * ly + plane[14];
+                            let w = plane[3] * lx + plane[7] * ly + plane[15];
+                            if w > 1e-9 { z / w } else { f64::NEG_INFINITY }
+                        });
+                        if best.is_none_or(|(top, _)| depth > top) {
+                            best = Some((depth, hit));
+                        }
+                    }
+                    if let Some((_, hit)) = best {
+                        return Some(hit);
+                    }
+                    continue;
+                }
+                if let Some(hit) = run
+                    .iter()
+                    .rev()
+                    .find_map(|&child| self.hit_node(tree, child, x, y, placements))
+                {
+                    return Some(hit);
+                }
+            }
+            None
         };
         if let Some(hit) = search(above) {
             return Some(hit);
@@ -2727,6 +2819,7 @@ impl Core {
                             | Display::TableColumnGroup
                     )
             })
+            && !self.is_blocked(node.style_of)
         {
             let slotted = node.node != node.style_of
                 && self
@@ -2740,6 +2833,98 @@ impl Core {
             });
         }
         if stacking { None } else { search(below) }
+    }
+
+    fn within_rounded(style: &ComputedStyle, point: [f32; 2], size: [f32; 2], inset: bool) -> bool {
+        let [lx, ly] = point;
+        let edges = if inset {
+            [0, 1, 2, 3].map(|side| style.border(side))
+        } else {
+            [0.0; 4]
+        };
+        let (left, top) = (edges[3], edges[0]);
+        let (right, bottom) = (size[0] - edges[1], size[1] - edges[2]);
+        if !(lx >= left && ly >= top && lx < right && ly < bottom) {
+            return false;
+        }
+        let radii = ffi::corner_radii(style, size[0], size[1], |_| false);
+        let corners = [
+            (
+                left,
+                top,
+                radii[0] - edges[3],
+                radii[1] - edges[0],
+                1.0,
+                1.0,
+            ),
+            (
+                right,
+                top,
+                radii[2] - edges[1],
+                radii[3] - edges[0],
+                -1.0,
+                1.0,
+            ),
+            (
+                right,
+                bottom,
+                radii[4] - edges[1],
+                radii[5] - edges[2],
+                -1.0,
+                -1.0,
+            ),
+            (
+                left,
+                bottom,
+                radii[6] - edges[3],
+                radii[7] - edges[2],
+                1.0,
+                -1.0,
+            ),
+        ];
+        corners.iter().all(|&(cx, cy, rx, ry, sx, sy)| {
+            if rx <= 0.0 || ry <= 0.0 {
+                return true;
+            }
+            let (ox, oy) = (cx + sx * rx, cy + sy * ry);
+            let (dx, dy) = ((lx - ox) * sx, (ly - oy) * sy);
+            if dx >= 0.0 || dy >= 0.0 {
+                return true;
+            }
+            (dx / rx).powi(2) + (dy / ry).powi(2) <= 1.0
+        })
+    }
+
+    fn clips_local(style: &ComputedStyle, lx: f32, ly: f32, width: f32, height: f32) -> bool {
+        let scrolls =
+            style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible;
+        if !scrolls && !container::clips(style) {
+            return false;
+        }
+        let inset = scrolls;
+        !Self::within_rounded(style, [lx, ly], [width, height], inset)
+    }
+
+    fn clips_point(&self, index: usize, placement: &paint::Projective, x: f32, y: f32) -> bool {
+        let node = &self.render[index];
+        let Some(style) = self.style(node.style_of) else {
+            return true;
+        };
+        let (lx, ly) = paint::unproject(placement, x, y).unwrap_or((f32::NAN, f32::NAN));
+        !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
+    }
+
+    fn is_blocked(&self, id: NodeId) -> bool {
+        let Some(start) = self.top_layer.iter().rposition(|&open| {
+            self.tree
+                .element(open)
+                .is_some_and(|element| element.state.has(tree::State::MODAL))
+        }) else {
+            return false;
+        };
+        let above = &self.top_layer[start..];
+        !std::iter::successors(Some(id), |&current| self.tree.composed_parent(current))
+            .any(|current| above.contains(&current))
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
@@ -2760,8 +2945,30 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .reduce(Frame::union)
+    }
+
+    fn client(&self, id: NodeId, index: usize) -> Option<Frame> {
+        let frame = self.absolute(index, true)?;
+        let column = self
+            .styles
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|style| {
+                matches!(
+                    style.display,
+                    style::Display::TableColumn | style::Display::TableColumnGroup
+                )
+            });
+        Some(if column && frame.width == 0.0 {
+            Frame {
+                height: 0.0,
+                ..frame
+            }
+        } else {
+            frame
+        })
     }
 
     pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 4]> {
@@ -3012,7 +3219,7 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .collect()
     }
 
@@ -3079,43 +3286,4 @@ fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
         }
     }
     None
-}
-
-fn outside_corners(radii: &[f32; 8], x: f32, y: f32, width: f32, height: f32) -> bool {
-    let corners = [
-        (
-            radii[0],
-            radii[1],
-            radii[0],
-            radii[1],
-            x < radii[0] && y < radii[1],
-        ),
-        (
-            radii[2],
-            radii[3],
-            width - radii[2],
-            radii[3],
-            x > width - radii[2] && y < radii[3],
-        ),
-        (
-            radii[4],
-            radii[5],
-            width - radii[4],
-            height - radii[5],
-            x > width - radii[4] && y > height - radii[5],
-        ),
-        (
-            radii[6],
-            radii[7],
-            radii[6],
-            height - radii[7],
-            x < radii[6] && y > height - radii[7],
-        ),
-    ];
-    corners.iter().any(|&(rx, ry, cx, cy, is_in_corner)| {
-        is_in_corner && rx > 0.0 && ry > 0.0 && {
-            let (dx, dy) = ((x - cx) / rx, (y - cy) / ry);
-            dx * dx + dy * dy > 1.0
-        }
-    })
 }

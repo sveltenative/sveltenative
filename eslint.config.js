@@ -159,7 +159,10 @@ export default antfu(
     },
   },
   {
-    files: ["packages/create/template/**"],
+    files: [
+      "packages/create/template/**",
+      "packages/core/test/fixtures/workers/storage.ts",
+    ],
     rules: { "no-restricted-imports": "off" },
   },
   {
@@ -191,10 +194,12 @@ export default antfu(
   {
     files: ["packages/core/test/fixtures/error-probes.ts"],
     rules: {
+      "ts/no-deprecated": "off",
       "ts/unbound-method": "off",
       "unicorn/no-invalid-dom-token": "off",
       "unicorn/no-invalid-fetch-options": "off",
       "unicorn/no-invalid-response-options": "off",
+      "unicorn/prefer-modern-dom-apis": "off",
     },
   },
   {

@@ -3,12 +3,12 @@ use std::ffi::c_void;
 use crate::Core;
 use crate::layout::{CUT_LEFT, CUT_RIGHT, Control, Paint};
 use crate::paint;
-use crate::stack::Slot;
+use crate::stack::{PaintTree, Slot};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::style::{
-    BorderStyle, ComputedStyle, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
+    BorderStyle, ComputedStyle, Display, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
 };
 use crate::text::{Measured, TextMeasurer};
 use crate::tree::State;
@@ -81,6 +81,8 @@ pub struct SnMeasured {
     pub descent: f32,
     pub line_height: f32,
     pub x_height: f32,
+    pub avg_char_width: f32,
+    pub max_char_width: f32,
 }
 
 pub type SnMeasure =
@@ -141,8 +143,7 @@ pub struct SnNode {
     pub caret_color: SnColor,
     pub dark: bool,
     pub decoration: u8,
-    pub decoration_style: u8,
-    pub decoration_color: SnColor,
+    pub decorations: [SnDecoration; 3],
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
@@ -166,6 +167,14 @@ pub struct SnNode {
     pub svg: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnDecoration {
+    pub lines: u8,
+    pub style: u8,
+    pub color: SnColor,
+}
+
 pub const SN_TICK_ACTIVE: u32 = 1;
 pub const SN_TICK_EVENTS: u32 = 2;
 pub const SN_TICK_CHANGED: u32 = 4;
@@ -174,6 +183,17 @@ pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
 pub const SN_EFFECT_BACKDROP: u8 = 8;
+pub const SN_EFFECT_TABLE: u8 = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnEdge {
+    pub kind: u8,
+    pub rect: [f32; 4],
+    pub width: f32,
+    pub intervals: [f32; 2],
+    pub color: SnColor,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -234,6 +254,11 @@ pub struct SnPaint {
     pub filter_count: usize,
     pub backdrop: *const SnFilter,
     pub backdrop_count: usize,
+    pub area: [f32; 4],
+    pub edges: *const SnEdge,
+    pub edge_count: usize,
+    pub holes: *const [f32; 4],
+    pub hole_count: usize,
 }
 
 #[repr(C)]
@@ -333,10 +358,10 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.accent,
         node.placeholder_color,
         node.caret_color,
-        node.decoration_color,
         node.outline_color,
     ]
     .into_iter()
+    .chain(node.decorations.map(|item| item.color))
     .chain(node.border_color)
     .chain(node.border_inner_color)
     .chain(node.outline_shades)
@@ -359,7 +384,12 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.appearance),
         u8::from(node.dark),
         node.decoration,
-        node.decoration_style,
+        node.decorations[0].lines,
+        node.decorations[0].style,
+        node.decorations[1].lines,
+        node.decorations[1].style,
+        node.decorations[2].lines,
+        node.decorations[2].style,
         node.scroll,
         u8::from(node.pointer_events),
         node.outline_style,
@@ -450,6 +480,8 @@ impl TextMeasurer for Callback {
             descent: measured.descent,
             line_height: measured.line_height,
             x_height: measured.x_height,
+            avg_char_width: measured.avg_char_width,
+            max_char_width: measured.max_char_width,
         }
     }
 }
@@ -545,6 +577,7 @@ pub struct SnCore {
     layers: Vec<SnLayer>,
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
+    edges: Vec<SnEdge>,
     font_data: Vec<u8>,
     bytes: Vec<u8>,
     tracks: Vec<crate::compositor::Track>,
@@ -572,7 +605,7 @@ fn node_of(
     slot: Slot,
 ) -> SnNode {
     let frame = node.frame;
-    let transform = core.host_transform(position);
+    let transform = core.host_transform(position, &slot);
     let decoration = style.used_decoration();
     let is_text = matches!(node.paint, Paint::Text { .. });
     let cut = match node.paint {
@@ -589,10 +622,20 @@ fn node_of(
     } else {
         None
     };
+    let track = matches!(
+        style.display,
+        Display::TableRow
+            | Display::TableRowGroup
+            | Display::TableHeaderGroup
+            | Display::TableFooterGroup
+            | Display::TableColumn
+            | Display::TableColumnGroup
+    );
     let border = |side: usize| {
         if let Some((widths, _)) = used {
             widths[side]
         } else if is_text
+            || track
             || is_cut(side)
             || matches!(
                 style.border_style[side],
@@ -646,10 +689,17 @@ fn node_of(
     let image = element
         .filter(|element| element.tag == "img")
         .and_then(|element| element.attr("src"));
-    let (effects, effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    let (mut effects, mut effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    if is_box && let Some(table) = core.table_paint(node.node) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        effects_key.hash(&mut hasher);
+        format!("{table:?}").hash(&mut hasher);
+        effects |= SN_EFFECT_TABLE;
+        effects_key = hasher.finish();
+    }
     let border_colors: [(Rgba, Rgba); 4] = std::array::from_fn(|side| {
         let base = match used {
-            Some((_, colors)) => colors[side],
+            Some(_) => Rgba::TRANSPARENT,
             None => style.border_color[side].resolve(style.color),
         };
         let toward = |inset: bool| {
@@ -682,9 +732,15 @@ fn node_of(
         height: frame.height,
         visible: style.visible && !node.hidden,
         clips: is_box
-            && (style.overflow_x != taffy::style::Overflow::Visible
+            && (crate::container::clips(style)
                 || style.overflow_y != taffy::style::Overflow::Visible),
-        opacity: if is_text { text_opacity } else { style.opacity },
+        opacity: if slot.hidden {
+            0.0
+        } else if is_text {
+            text_opacity
+        } else {
+            style.opacity
+        },
         background: if is_text {
             transparent
         } else {
@@ -764,8 +820,11 @@ fn node_of(
             .into(),
         dark: style.dark,
         decoration: decoration.lines,
-        decoration_style: decoration.style,
-        decoration_color: decoration.color.into(),
+        decorations: decoration.applied.map(|item| SnDecoration {
+            lines: item.lines,
+            style: item.style,
+            color: item.color.into(),
+        }),
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
@@ -904,6 +963,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         layers: Vec::new(),
         stops: Vec::new(),
         filters: Vec::new(),
+        edges: Vec::new(),
         font_data: Vec::new(),
         bytes: Vec::new(),
         tracks: Vec::new(),
@@ -984,9 +1044,21 @@ pub unsafe extern "C" fn sn_core_changes(core: *mut SnCore) -> SnChanges {
 struct Sent {
     print: u64,
     index: u32,
-    parent: u32,
-    order: i32,
-    boundary: bool,
+    place: u64,
+}
+
+fn place_of(slot: &Slot, ordinal: u32) -> u64 {
+    let mut hasher = rustc_hash::FxHasher::default();
+    (
+        slot.parent,
+        ordinal,
+        slot.layer.order,
+        slot.hidden,
+        slot.offset.map(f32::to_bits),
+        slot.projection.map(|matrix| matrix.map(f32::to_bits)),
+    )
+        .hash(&mut hasher);
+    hasher.finish()
 }
 
 #[derive(Default)]
@@ -995,7 +1067,7 @@ pub struct Frames {
     pub removed: Vec<u32>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
-    hoisted: HashSet<u32>,
+    three_d: bool,
 }
 
 impl Frames {
@@ -1009,60 +1081,47 @@ impl Frames {
         known
     }
 
-    fn remember(
-        &mut self,
-        node: &crate::layout::RenderNode,
-        converted: &SnNode,
-        print: u64,
-        boundary: bool,
-    ) {
-        self.seen.insert(
-            converted.id,
-            Sent {
-                print,
-                index: converted.index,
-                parent: converted.parent,
-                order: converted.paint_order,
-                boundary,
-            },
-        );
-        if node.parent.unwrap_or(u32::MAX) == converted.parent {
-            self.hoisted.remove(&converted.id);
-        } else {
-            self.hoisted.insert(converted.id);
-        }
-    }
-
     pub fn collect(&mut self, core: &mut Core) {
         let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-        if changes.layout || self.seen.is_empty() {
-            self.collect_all(core, &forced);
+        let tree = core.paint_tree(0..core.rendered().len());
+        let three_d = tree.is_3d();
+        if changes.layout || self.seen.is_empty() || self.three_d || three_d {
+            self.collect_all(core, &tree, &forced);
         } else {
-            self.collect_changes(core, &changes, &forced);
+            self.collect_changes(core, &tree, &changes, &forced);
         }
+        self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
     }
 
-    fn collect_all(&mut self, core: &Core, forced: &HashSet<u32>) {
+    fn send(&mut self, converted: SnNode, place: u64, forced: bool) {
+        let print = fingerprint(&converted);
+        if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || forced {
+            self.nodes.push(converted);
+        }
+        self.seen.insert(
+            converted.id,
+            Sent {
+                print,
+                index: converted.index,
+                place,
+            },
+        );
+    }
+
+    fn collect_all(&mut self, core: &Core, tree: &PaintTree, forced: &HashSet<u32>) {
         let rendered = core.rendered();
-        let tree = core.paint_tree(0..rendered.len());
         let ordinals = tree.ordinals();
         let previous = std::mem::take(&mut self.seen);
         self.seen.reserve(previous.len());
-        self.hoisted.clear();
         for (position, node) in rendered.iter().enumerate() {
             let Some(style) = core.style(node.style_of) else {
                 continue;
             };
-            let layer = tree.layer(position);
-            let slot = Slot {
-                parent: tree.parent(position).map(|parent| rendered[parent].id),
-                offset: tree.offset(position),
-                layer,
-            };
+            let slot = tree.slot(core, position);
             let mut converted = node_of(core, node, style, position, slot);
             converted.index = ordinals[position];
             let print = fingerprint(&converted);
@@ -1071,27 +1130,35 @@ impl Frames {
             {
                 self.nodes.push(converted);
             }
-            self.remember(node, &converted, print, layer.boundary);
+            self.seen.insert(
+                converted.id,
+                Sent {
+                    print,
+                    index: converted.index,
+                    place: place_of(&slot, converted.index),
+                },
+            );
         }
         self.removed
             .extend(previous.keys().filter(|id| !self.seen.contains_key(id)));
     }
 
-    fn collect_changes(&mut self, core: &Core, changes: &crate::Changes, forced: &HashSet<u32>) {
+    fn collect_changes(
+        &mut self,
+        core: &Core,
+        paint: &PaintTree,
+        changes: &crate::Changes,
+        forced: &HashSet<u32>,
+    ) {
         let tree = core.tree();
-        let mut pass = Pass {
-            reindex: changes.reparented.iter().copied().collect(),
-            ..Pass::default()
-        };
+        let rendered = core.rendered();
+        let ordinals = paint.ordinals();
         for &id in &changes.removed {
-            if core.render_node(id).is_none()
-                && let Some(sent) = self.seen.remove(&id)
-            {
+            if core.render_node(id).is_none() && self.seen.remove(&id).is_some() {
                 self.removed.push(id);
-                self.hoisted.remove(&id);
-                pass.reindex.insert(sent.parent);
             }
         }
+        let mut pending: Vec<(usize, bool)> = Vec::new();
         let candidates =
             changes
                 .styles
@@ -1111,144 +1178,46 @@ impl Frames {
                 continue;
             };
             for offset in 0..core.fragments(id).len() {
-                pass.check(core, &self.seen, start + offset, forced.contains(&id));
+                pending.push((start + offset, forced.contains(&id)));
             }
         }
         for &id in changes.moved.iter().chain(&changes.inserted) {
             if let Some(position) = core.render_position(id) {
-                let node = &core.rendered()[position];
-                pass.check(core, &self.seen, position, forced.contains(&node.node));
+                let node = &rendered[position];
+                pending.push((position, forced.contains(&node.node)));
                 if core
                     .style(node.style_of)
                     .is_some_and(|style| style.paint.perspective.is_some())
                 {
                     for child in core.render_children(id) {
                         if let Some(position) = core.render_position(child) {
-                            pass.check(core, &self.seen, position, false);
+                            pending.push((position, false));
                         }
                     }
                 }
             }
         }
-        if !changes.moved.is_empty() || !changes.inserted.is_empty() || !self.removed.is_empty() {
-            let mut hoisted: Vec<u32> = self.hoisted.iter().copied().collect();
-            hoisted.sort_unstable();
-            for id in hoisted {
-                if let Some(position) = core.render_position(id) {
-                    pass.check(core, &self.seen, position, false);
-                }
+        let mut places: Vec<(Slot, u64)> = Vec::with_capacity(rendered.len());
+        for (position, node) in rendered.iter().enumerate() {
+            let slot = paint.slot(core, position);
+            let place = place_of(&slot, ordinals[position]);
+            if self.seen.get(&node.id).map(|sent| sent.place) != Some(place) {
+                pending.push((position, false));
             }
+            places.push((slot, place));
         }
-        while let Some(position) = pass.rescan.pop() {
-            for inner in core.render_subtree(position).skip(1) {
-                if core.layer(&core.rendered()[inner]).layered {
-                    pass.check(core, &self.seen, inner, false);
-                }
-            }
-        }
-        let mut ordinals: HashMap<u32, u32> = HashMap::default();
-        let mut parents: Vec<u32> = pass.reindex.iter().copied().collect();
-        parents.sort_unstable();
-        for parent in parents {
-            for (ordinal, child) in core.paint_children(parent).into_iter().enumerate() {
-                ordinals.insert(child, ordinal as u32);
-            }
-        }
-        let mut reordered: Vec<u32> = ordinals
-            .iter()
-            .filter(|(id, ordinal)| {
-                !pass.visited.contains(id)
-                    && self
-                        .seen
-                        .get(id)
-                        .is_some_and(|sent| sent.index != **ordinal)
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        reordered.sort_unstable();
-        for id in reordered {
-            if let Some(position) = core.render_position(id) {
-                pass.check(core, &self.seen, position, false);
-            }
-        }
-        let pending = pass.pending;
-        let mut order: Vec<(usize, u32)> = pending
-            .iter()
-            .enumerate()
-            .map(|(at, entry)| (entry.position, at as u32))
-            .collect();
-        order.sort_unstable();
-        for (position, at) in order {
-            let entry = &pending[at as usize];
-            let mut converted = entry.node;
-            if let Some(&ordinal) = ordinals.get(&converted.id) {
-                converted.index = ordinal;
-            }
-            if converted.index == u32::MAX {
+        pending.sort_unstable_by_key(|&(position, forced)| (position, !forced));
+        pending.dedup_by_key(|&mut (position, _)| position);
+        for (position, forced) in pending {
+            let node = &rendered[position];
+            let Some(style) = core.style(node.style_of) else {
                 continue;
-            }
-            let print = fingerprint(&converted);
-            if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || entry.forced {
-                self.nodes.push(converted);
-            }
-            self.remember(
-                &core.rendered()[position],
-                &converted,
-                print,
-                entry.boundary,
-            );
+            };
+            let (slot, place) = places[position];
+            let mut converted = node_of(core, node, style, position, slot);
+            converted.index = ordinals[position];
+            self.send(converted, place, forced);
         }
-    }
-}
-
-#[derive(Default)]
-struct Pass {
-    reindex: HashSet<u32>,
-    visited: HashSet<u32>,
-    rescan: Vec<usize>,
-    pending: Vec<Pending>,
-}
-
-struct Pending {
-    position: usize,
-    node: SnNode,
-    forced: bool,
-    boundary: bool,
-}
-
-impl Pass {
-    fn check(&mut self, core: &Core, seen: &HashMap<u32, Sent>, position: usize, forced: bool) {
-        let node = &core.rendered()[position];
-        if !self.visited.insert(node.id) {
-            return;
-        }
-        let Some(style) = core.style(node.style_of) else {
-            return;
-        };
-        let slot = core.slot(position);
-        let mut converted = node_of(core, node, style, position, slot);
-        match seen.get(&node.id) {
-            None => {
-                self.reindex.insert(converted.parent);
-                converted.index = u32::MAX;
-            }
-            Some(sent) => {
-                if sent.parent != converted.parent || sent.order != converted.paint_order {
-                    self.reindex.insert(sent.parent);
-                    self.reindex.insert(converted.parent);
-                }
-                if sent.boundary != slot.layer.boundary {
-                    self.rescan.push(position);
-                }
-                converted.index = sent.index;
-            }
-        }
-        self.pending.push(Pending {
-            position,
-            node: converted,
-            forced,
-            boundary: slot.layer.boundary,
-        });
     }
 }
 
@@ -1654,6 +1623,32 @@ pub unsafe extern "C" fn sn_core_decode_font(
 }
 
 /// # Safety
+/// `core` must be live and `data` must point to `len` readable bytes of an OpenType font. The
+/// result lists the covered code points as inclusive start and end pairs and stays valid until
+/// the next call on `core`; `valid` is false when the font has no usable `cmap`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_font_coverage(
+    core: *mut SnCore,
+    data: *const u8,
+    len: usize,
+) -> SnIds {
+    let core = unsafe { &mut *core };
+    let bytes = if data.is_null() || len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    let ranges = crate::font::coverage(bytes);
+    let valid = ranges.is_some();
+    core.ids = ranges.unwrap_or_default().into_iter().flatten().collect();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid,
+    }
+}
+
+/// # Safety
 /// `core` must be live. The result stays valid until the next call on `core`. Layers are
 /// listed topmost first; rects are relative to the node's border box.
 #[unsafe(no_mangle)]
@@ -1664,12 +1659,14 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         layers,
         stops,
         filters,
+        edges,
         ..
     } = unsafe { &mut *core };
     shadows.clear();
     layers.clear();
     stops.clear();
     filters.clear();
+    edges.clear();
     let empty = SnPaint {
         shadows: shadows.as_ptr(),
         shadow_count: 0,
@@ -1679,9 +1676,33 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         filter_count: 0,
         backdrop: filters.as_ptr(),
         backdrop_count: 0,
+        area: [0.0; 4],
+        edges: edges.as_ptr(),
+        edge_count: 0,
+        holes: std::ptr::null(),
+        hole_count: 0,
     };
-    let Some(frame) = core.frame(id) else {
+    let Some(mut frame) = core.frame(id) else {
         return empty;
+    };
+    let mut area = [0.0, 0.0, frame.width, frame.height];
+    let (holes, hole_count) = match core.table_paint(id) {
+        Some(table) => {
+            if let Some(grid) = table.area {
+                area = grid;
+                frame.width = grid[2];
+                frame.height = grid[3];
+            }
+            edges.extend(table.edges.iter().map(|edge| SnEdge {
+                kind: edge.kind,
+                rect: edge.rect,
+                width: edge.width,
+                intervals: edge.intervals,
+                color: edge.color.into(),
+            }));
+            (table.holes.as_ptr(), table.holes.len())
+        }
+        None => (std::ptr::null(), 0),
     };
     let Some(node) = core.render_node(id) else {
         return empty;
@@ -1838,6 +1859,11 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         filter_count,
         backdrop: filters[filter_count..].as_ptr(),
         backdrop_count: filters.len() - filter_count,
+        area,
+        edges: edges.as_ptr(),
+        edge_count: edges.len(),
+        holes,
+        hole_count,
     }
 }
 

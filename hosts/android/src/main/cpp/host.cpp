@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 89;
+constexpr int STRIDE = 91;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -293,6 +293,18 @@ std::vector<float> encodePaint(const SnPaint& paint) {
   }
   encodeFilters(out, paint.filters, paint.filter_count);
   encodeFilters(out, paint.backdrop, paint.backdrop_count);
+  out.insert(out.end(), paint.area, paint.area + 4);
+  out.push_back(static_cast<float>(paint.edge_count));
+  for (size_t i = 0; i < paint.edge_count; ++i) {
+    const SnEdge& edge = paint.edges[i];
+    out.push_back(edge.kind);
+    out.insert(out.end(), edge.rect, edge.rect + 4);
+    out.push_back(edge.width);
+    out.insert(out.end(), edge.intervals, edge.intervals + 2);
+    encodeColor(out, edge.color);
+  }
+  out.push_back(static_cast<float>(paint.hole_count));
+  for (size_t i = 0; i < paint.hole_count; ++i) out.insert(out.end(), paint.holes[i], paint.holes[i] + 4);
   return out;
 }
 
@@ -937,9 +949,12 @@ struct Host {
       out[35] = node.scroll;
       out[36] = bits(node.content_width);
       out[37] = bits(node.content_height);
-      out[38] = node.decoration;
-      out[39] = node.decoration_style;
-      out[40] = argb(node.decoration_color);
+      const SnDecoration* decorations = node.decorations;
+      out[38] = decorations[0].lines | decorations[0].style << 8 | decorations[1].lines << 16 | decorations[1].style << 24;
+      out[39] = decorations[2].lines | decorations[2].style << 8;
+      out[40] = argb(decorations[0].color);
+      out[89] = argb(decorations[1].color);
+      out[90] = argb(decorations[2].color);
       out[41] = static_cast<int32_t>(node.index);
       out[87] = bits(node.scroll_origin[0]);
       out[88] = bits(node.scroll_origin[1]);
@@ -1843,9 +1858,9 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   e->DeleteLocalRef(features);
-  float out[5] = {0, 0, 0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 5, out);
-  return {out[0], out[1], out[2], out[3], out[4]};
+  float out[7] = {0, 0, 0, 0, 0, 0, 0};
+  e->GetFloatArrayRegion(host->measured, 0, 7, out);
+  return {out[0], out[1], out[2], out[3], out[4], out[5], out[6]};
 }
 
 Host* from(jlong handle) {
@@ -2202,6 +2217,20 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeDecodeFont(J
   jbyteArray out = env->NewByteArray(static_cast<jsize>(decoded.len));
   if (decoded.len > 0) {
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(decoded.len), reinterpret_cast<const jbyte*>(decoded.ptr));
+  }
+  return out;
+}
+
+JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontCoverage(JNIEnv* env, jobject, jlong handle,
+                                                                               jbyteArray data) {
+  jsize length = env->GetArrayLength(data);
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
+  SnIds ranges = sn_core_font_coverage(from(handle)->core, bytes.data(), bytes.size());
+  if (!ranges.valid) return nullptr;
+  jintArray out = env->NewIntArray(static_cast<jsize>(ranges.len));
+  if (ranges.len > 0) {
+    env->SetIntArrayRegion(out, 0, static_cast<jsize>(ranges.len), reinterpret_cast<const jint*>(ranges.ptr));
   }
   return out;
 }

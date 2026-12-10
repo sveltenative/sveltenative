@@ -791,6 +791,26 @@ export class SubmitEvent extends Event {
   }
 }
 
+export class ToggleEvent extends Event {
+  readonly oldState: string;
+  readonly newState: string;
+  readonly source: EventTarget | null;
+
+  constructor(
+    type: string,
+    init: EventInit & {
+      oldState?: string;
+      newState?: string;
+      source?: EventTarget | null;
+    } = {},
+  ) {
+    super(type, init);
+    this.oldState = init.oldState ?? "";
+    this.newState = init.newState ?? "";
+    this.source = init.source ?? null;
+  }
+}
+
 export class PopStateEvent extends Event {
   readonly state: unknown;
   readonly hasUAVisualTransition = false;

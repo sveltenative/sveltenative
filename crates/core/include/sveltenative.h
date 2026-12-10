@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef struct Applied Applied;
+
 typedef struct SnCore SnCore;
 
 typedef struct SnPathSink SnPathSink;
@@ -15,6 +17,8 @@ typedef struct {
   float descent;
   float line_height;
   float x_height;
+  float avg_char_width;
+  float max_char_width;
 } SnMeasured;
 
 typedef struct {
@@ -55,6 +59,12 @@ typedef struct {
 } SnColor;
 
 typedef struct {
+  uint8_t lines;
+  uint8_t style;
+  SnColor color;
+} SnDecoration;
+
+typedef struct {
   uint32_t id;
   uint32_t parent;
   uint32_t index;
@@ -93,8 +103,7 @@ typedef struct {
   SnColor caret_color;
   bool dark;
   uint8_t decoration;
-  uint8_t decoration_style;
-  SnColor decoration_color;
+  SnDecoration decorations[3];
   uint8_t scroll;
   float content_width;
   float content_height;
@@ -229,6 +238,14 @@ typedef struct {
 } SnFilter;
 
 typedef struct {
+  uint8_t kind;
+  float rect[4];
+  float width;
+  float intervals[2];
+  SnColor color;
+} SnEdge;
+
+typedef struct {
   const SnShadow *shadows;
   size_t shadow_count;
   const SnLayer *layers;
@@ -237,6 +254,11 @@ typedef struct {
   size_t filter_count;
   const SnFilter *backdrop;
   size_t backdrop_count;
+  float area[4];
+  const SnEdge *edges;
+  size_t edge_count;
+  const float (*holes)[4];
+  size_t hole_count;
 } SnPaint;
 
 typedef struct {
@@ -394,6 +416,8 @@ void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
+
+SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
