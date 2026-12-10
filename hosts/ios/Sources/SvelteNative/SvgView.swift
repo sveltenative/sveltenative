@@ -215,6 +215,25 @@ extension SvgDrawing {
     }
     return out
   }
+
+  static func mask(_ mask: SnMask) -> (image: CGImage, rect: CGRect)? {
+    guard mask.width > 0, let alpha = mask.alpha else { return nil }
+    let (width, height) = (Int(mask.width), Int(mask.height))
+    var pixels = Data(count: width * height * 4)
+    pixels.withUnsafeMutableBytes { out in
+      for index in 0..<width * height { out[index * 4 + 3] = alpha[index] }
+    }
+    guard
+      let provider = CGDataProvider(data: pixels as CFData),
+      let image = CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    else { return nil }
+    let rect = CGRect(
+      x: CGFloat(mask.rect.0), y: CGFloat(mask.rect.1), width: CGFloat(mask.rect.2), height: CGFloat(mask.rect.3))
+    return (image, rect)
+  }
 }
 
 extension UnsafeBufferPointer<SnSvgPath> {

@@ -172,6 +172,7 @@ pub struct SnNode {
     pub proxies: u8,
     pub pieces: u64,
     pub clip: u64,
+    pub mask: u64,
 }
 
 #[repr(C)]
@@ -334,6 +335,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.proxies,
         node.pieces,
         node.clip,
+        node.mask,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -678,6 +680,40 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
 }
 
 #[repr(C)]
+pub struct SnMask {
+    pub alpha: *const u8,
+    pub width: u32,
+    pub height: u32,
+    pub rect: [f32; 4],
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the mask
+/// of a node whose `mask` field isn't 0: `alpha` holds `width` by `height` coverage bytes, row by
+/// row, stretched over `rect` (x, y, width, height in the node's border box). The node shows only
+/// inside `rect`, with each pixel's alpha multiplied by the coverage there. `width` is 0 when the
+/// node has no mask.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
+    let core = unsafe { &mut (*core).core };
+    core.update();
+    core.svg_mask(id).map_or(
+        SnMask {
+            alpha: std::ptr::null(),
+            width: 0,
+            height: 0,
+            rect: [0.0; 4],
+        },
+        |mask| SnMask {
+            alpha: mask.alpha.as_ptr(),
+            width: mask.width,
+            height: mask.height,
+            rect: mask.rect,
+        },
+    )
+}
+
+#[repr(C)]
 pub struct SnIds {
     pub ptr: *const u32,
     pub len: usize,
@@ -826,6 +862,7 @@ fn node_of(
         proxies: slot.proxies,
         pieces: 0,
         clip: 0,
+        mask: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -993,9 +1030,15 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
             out.tag = SnStr::EMPTY;
             *opacity
         }
-        crate::Role::Group { opacity, clip, .. } => {
+        crate::Role::Group {
+            opacity,
+            clip,
+            mask_key,
+            ..
+        } => {
             out.clips = false;
             out.clip = *clip;
+            out.mask = *mask_key;
             *opacity
         }
     };

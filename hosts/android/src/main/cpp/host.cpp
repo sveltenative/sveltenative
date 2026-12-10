@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 96;
+constexpr int STRIDE = 97;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -1046,6 +1046,7 @@ struct Host {
       out[93] = node.proxies;
       out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
       out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
+      out[96] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -2296,6 +2297,16 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv
   }
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnMask mask = sn_core_mask(from(handle)->core, static_cast<uint32_t>(id));
+  size_t pixels = static_cast<size_t>(mask.width) * mask.height;
+  float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(sizeof(header) + pixels));
+  env->SetByteArrayRegion(out, 0, sizeof(header), reinterpret_cast<const jbyte*>(header));
+  if (pixels > 0) env->SetByteArrayRegion(out, sizeof(header), static_cast<jsize>(pixels), reinterpret_cast<const jbyte*>(mask.alpha));
   return out;
 }
 

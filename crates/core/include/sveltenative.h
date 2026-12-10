@@ -33,6 +33,13 @@ typedef struct {
 } SnClip;
 
 typedef struct {
+  const uint8_t *alpha;
+  uint32_t width;
+  uint32_t height;
+  float rect[4];
+} SnMask;
+
+typedef struct {
   float width;
   float ascent;
   float descent;
@@ -153,6 +160,7 @@ typedef struct {
   uint8_t proxies;
   uint64_t pieces;
   uint64_t clip;
+  uint64_t mask;
 } SnNode;
 
 typedef struct {
@@ -384,6 +392,8 @@ extern "C" {
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
 
 SnClip sn_core_clip(SnCore *core, uint32_t id);
+
+SnMask sn_core_mask(SnCore *core, uint32_t id);
 
 SnCore *sn_core_new(void *context, SnMeasure measure);
 

@@ -349,6 +349,7 @@ export const PAINT_FIXTURES = [
   "IntersectingPlanes",
   "SvgForeignOrder",
   "SvgForeignClip",
+  "SvgForeignMask",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
   SvgForeignObject: "theme",

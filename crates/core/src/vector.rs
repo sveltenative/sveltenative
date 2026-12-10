@@ -697,6 +697,25 @@ pub struct Stroke {
 pub struct Effect {
     pub opacity: f32,
     pub clips: Vec<(usize, usize)>,
+    pub mask: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskImage {
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    pub alpha: Vec<u8>,
+}
+
+impl MaskImage {
+    pub fn key(&self) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        self.rect.map(f32::to_bits).hash(&mut hasher);
+        (self.width, self.height).hash(&mut hasher);
+        self.alpha.hash(&mut hasher);
+        hasher.finish().max(1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -767,6 +786,7 @@ pub struct DisplayList {
     pub pictures: Vec<Picture>,
     pub runs: Vec<crate::svg_text::Run>,
     pub foreign: Vec<(NodeId, Affine)>,
+    pub masks: Vec<MaskImage>,
 }
 
 impl DisplayList {
@@ -1209,11 +1229,15 @@ impl Flattener<'_> {
             clips.push((start, self.list.clips.len() - start));
             clip = path.clip_path();
         }
+        let split = self.split.contains(&std::ptr::from_ref(group));
         let effect = Effect {
             opacity: group.opacity().get(),
             clips,
+            mask: group
+                .mask()
+                .filter(|_| split)
+                .and_then(|mask| self.mask_image(mask, transform)),
         };
-        let split = self.split.contains(&std::ptr::from_ref(group));
         let layers = if split {
             self.list.commands.push(Command::Group {
                 node: self.markup.ids.get(group.id()).copied().unwrap_or(u32::MAX),
@@ -1237,6 +1261,9 @@ impl Flattener<'_> {
         };
         for child in group.children() {
             match child {
+                usvg::Node::Group(child) if self.split.contains(&std::ptr::from_ref(&**child)) => {
+                    self.group(child, transform);
+                }
                 _ if rasterized(child) => self.raster(child, transform),
                 usvg::Node::Group(child) => self.group(child, transform),
                 usvg::Node::Path(path) => self.path(path, transform),
@@ -1251,17 +1278,39 @@ impl Flattener<'_> {
         }
     }
 
+    fn mask_image(&mut self, mask: &usvg::Mask, transform: usvg::Transform) -> Option<usize> {
+        let bounds = mask.rect().transform(transform)?;
+        let scale = self
+            .scale
+            .min(MAX_BITMAP_SIDE / bounds.width())
+            .min(MAX_BITMAP_SIDE / bounds.height());
+        let width = (bounds.width() * scale).ceil().max(1.0);
+        let height = (bounds.height() * scale).ceil().max(1.0);
+        let placement =
+            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
+                .pre_translate(-bounds.x(), -bounds.y())
+                .pre_concat(transform);
+        let alpha = mask_alpha(mask, placement, width as u32, height as u32)?;
+        self.list.masks.push(MaskImage {
+            rect: [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+            width: width as u32,
+            height: height as u32,
+            alpha,
+        });
+        Some(self.list.masks.len() - 1)
+    }
+
     fn mark(&mut self, group: &usvg::Group) -> bool {
         let mut found = false;
         for child in group.children() {
             match child {
-                _ if rasterized(child) => {}
-                usvg::Node::Group(inner) => {
+                usvg::Node::Group(inner) if inner.filters().is_empty() => {
                     if self.mark(inner) {
                         self.split.insert(std::ptr::from_ref(inner));
                         found = true;
                     }
                 }
+                _ if rasterized(child) => {}
                 usvg::Node::Path(path) => {
                     found |= self
                         .markup
@@ -1274,6 +1323,37 @@ impl Flattener<'_> {
         }
         found
     }
+}
+
+fn mask_alpha(
+    mask: &usvg::Mask,
+    placement: usvg::Transform,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    for child in mask.root().children() {
+        if let Some(bounds) = child.abs_layer_bounding_box() {
+            resvg::render_node(
+                child,
+                placement.pre_translate(bounds.x(), bounds.y()),
+                &mut pixmap.as_mut(),
+            );
+        }
+    }
+    let mut region = resvg::tiny_skia::Mask::new(width, height)?;
+    region.fill_path(
+        &resvg::tiny_skia::PathBuilder::from_rect(mask.rect().to_rect()),
+        resvg::tiny_skia::FillRule::Winding,
+        true,
+        placement,
+    );
+    pixmap.apply_mask(&region);
+    let kind = match mask.kind() {
+        usvg::MaskType::Luminance => resvg::tiny_skia::MaskType::Luminance,
+        usvg::MaskType::Alpha => resvg::tiny_skia::MaskType::Alpha,
+    };
+    Some(resvg::tiny_skia::Mask::from_pixmap(pixmap.as_ref(), kind).take())
 }
 
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
@@ -1368,11 +1448,12 @@ pub fn split(list: &DisplayList) -> Vec<Segment> {
                     continue;
                 };
                 let inner = std::mem::replace(&mut children, parent);
-                if effect.clips.is_empty() && effect.opacity >= 1.0 {
+                let plain = effect.clips.is_empty() && effect.mask.is_none();
+                if plain && effect.opacity >= 1.0 {
                     for segment in inner {
                         add(&mut children, segment);
                     }
-                } else if effect.clips.is_empty() && inner.len() == 1 {
+                } else if plain && inner.len() == 1 {
                     for mut segment in inner {
                         segment.fade(effect.opacity);
                         add(&mut children, segment);

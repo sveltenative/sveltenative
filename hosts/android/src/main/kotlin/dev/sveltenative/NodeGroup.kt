@@ -1,8 +1,13 @@
 package dev.sveltenative
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
 
@@ -62,20 +67,28 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
   private fun drawNode(canvas: Canvas, node: NodeView, clip: Path?, drawingTime: Long): Boolean {
     val matrix = node.placedTransform()
     val levels = node.clipPaths
-    if (matrix == null && node.proxies == 0 && clip == null && levels == null) return super.drawChild(canvas, node, drawingTime)
+    val mask = node.mask
+    if (matrix == null && node.proxies == 0 && clip == null && levels == null && mask == null) return super.drawChild(canvas, node, drawingTime)
     val count = canvas.save()
     if (node.proxies > 0 && !node.clipProxies(canvas, this)) {
       canvas.restoreToCount(count)
       return false
     }
     matrix?.let(canvas::concat)
-    if (clip != null || levels != null) {
-      canvas.translate(node.left.toFloat(), node.top.toFloat())
+    val left = node.left.toFloat()
+    val top = node.top.toFloat()
+    if (clip != null || levels != null || mask != null) {
+      canvas.translate(left, top)
       clip?.let(canvas::clipPath)
       levels?.forEach(canvas::clipPath)
-      canvas.translate(-node.left.toFloat(), -node.top.toFloat())
+      mask?.let { canvas.saveLayer(it.rect, null) }
+      canvas.translate(-left, -top)
     }
     val more = super.drawChild(canvas, node, drawingTime)
+    if (mask != null) {
+      canvas.translate(left, top)
+      canvas.drawBitmap(mask.bitmap, null, mask.rect, MASK)
+    }
     canvas.restoreToCount(count)
     return more
   }
@@ -92,7 +105,10 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
 
   private companion object {
     val PARAMS = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+    val MASK = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
   }
 }
 
 internal class PlanePiece(val order: Float, val path: Path?)
+
+internal class NodeMask(val bitmap: Bitmap, val rect: RectF)

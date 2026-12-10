@@ -1,8 +1,8 @@
 use rustc_hash::FxHashMap as HashMap;
 use tiny_skia::{
     Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask,
-    Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader,
-    SpreadMode, Stroke, StrokeDash, Transform,
+    MaskType, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Rect,
+    Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 use crate::Core;
@@ -55,6 +55,11 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
             .collect();
         clips.insert(node.id, levels);
     }
+    let masks: HashMap<u32, vector::MaskImage> = nodes
+        .iter()
+        .filter(|node| node.mask != 0)
+        .filter_map(|node| Some((node.id, core.svg_mask(node.id)?.clone())))
+        .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -82,6 +87,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         size,
         drawings,
         clips,
+        masks,
         children,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
@@ -117,6 +123,7 @@ struct Painter<'a> {
     size: IntSize,
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
+    masks: HashMap<u32, vector::MaskImage>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -138,6 +145,13 @@ impl Painter<'_> {
                 .collect();
             let clip = self.mask(&shapes);
             self.push(1.0, clip);
+        }
+        let masked = self
+            .masks
+            .remove(&node.id)
+            .map(|image| self.alpha(&image, matrix));
+        if let Some(mask) = &masked {
+            self.push(1.0, mask.clone());
         }
         if node.visible {
             self.decoration(node, matrix);
@@ -175,7 +189,7 @@ impl Painter<'_> {
             self.node(child, matrix.pre_translate(child.x, child.y));
         }
         self.pop();
-        for _ in &levels {
+        for _ in 0..levels.len() + usize::from(masked.is_some()) {
             self.pop();
         }
         self.pop();
@@ -520,12 +534,40 @@ impl Painter<'_> {
         for (path, rule, transform) in shapes {
             union.fill_path(path, *rule, true, *transform);
         }
+        Some(self.within(union))
+    }
+
+    fn alpha(&self, image: &vector::MaskImage, matrix: Transform) -> Option<Mask> {
+        let mut pixels = Vec::with_capacity(image.alpha.len() * 4);
+        for &value in &image.alpha {
+            pixels.extend([0, 0, 0, value]);
+        }
+        let source = Pixmap::from_vec(pixels, IntSize::from_wh(image.width, image.height)?)?;
+        let mut target = Pixmap::new(self.size.width(), self.size.height())?;
+        let [x, y, width, height] = image.rect;
+        target.draw_pixmap(
+            0,
+            0,
+            source.as_ref(),
+            &PixmapPaint {
+                quality: FilterQuality::Bilinear,
+                ..PixmapPaint::default()
+            },
+            matrix
+                .pre_translate(x, y)
+                .pre_scale(width / image.width as f32, height / image.height as f32),
+            None,
+        );
+        Some(self.within(Mask::from_pixmap(target.as_ref(), MaskType::Alpha)))
+    }
+
+    fn within(&self, mut mask: Mask) -> Mask {
         if let Some(outer) = clip(&self.groups) {
-            for (value, other) in union.data_mut().iter_mut().zip(outer.data()) {
+            for (value, other) in mask.data_mut().iter_mut().zip(outer.data()) {
                 *value = ((u16::from(*value) * u16::from(*other) + 127) / 255) as u8;
             }
         }
-        Some(union)
+        mask
     }
 
     fn push(&mut self, opacity: f32, clip: Option<Mask>) {

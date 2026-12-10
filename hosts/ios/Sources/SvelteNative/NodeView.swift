@@ -63,6 +63,7 @@ struct Node {
   var proxies: Int
   var pieces: UInt64
   var clip: UInt64
+  var mask: UInt64
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -142,6 +143,7 @@ struct Node {
     proxies = Int(node.proxies)
     pieces = node.pieces
     clip = node.clip
+    mask = node.mask
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -337,6 +339,7 @@ final class NodeView: UIView {
   private var filterLayer: CALayer?
   var pieces: Array<Piece> = []
   var clipPath: CGPath?
+  var maskImage: (image: CGImage, rect: CGRect)?
   var pieceContext: UInt32 = 0
   private(set) var pieceLayers: Array<CALayer> = []
   private static let snapshotted = NSHashTable<NodeView>.weakObjects()
@@ -721,7 +724,7 @@ final class NodeView: UIView {
 
   private func applyMasks() {
     let split = pieces.count > 1
-    let live = Self.compose(shape: split ? pieces[0].path : nil, clip: clipPath)
+    let live = Self.compose(shape: split ? pieces[0].path : nil, clip: clipPath, mask: maskImage)
     if let filterLayer {
       filterLayer.mask = live
       layer.mask = blank
@@ -741,14 +744,16 @@ final class NodeView: UIView {
     }
     while pieceLayers.count > pieces.count - 1 { pieceLayers.removeLast().removeFromSuperlayer() }
     for (host, piece) in zip(pieceLayers, pieces.dropFirst()) {
-      host.mask = Self.compose(shape: piece.path, clip: clipPath)
+      host.mask = Self.compose(shape: piece.path, clip: clipPath, mask: maskImage)
     }
     placePieces()
     register()
     Self.invalidate(from: self)
   }
 
-  static func compose(shape: CGPath?, clip: CGPath? = nil) -> CALayer? {
+  static func compose(
+    shape: CGPath?, clip: CGPath? = nil, mask: (image: CGImage, rect: CGRect)? = nil
+  ) -> CALayer? {
     let path =
       switch (shape, clip) {
       case (let shape?, let clip?): shape.intersection(clip)
@@ -756,10 +761,34 @@ final class NodeView: UIView {
       case (nil, let clip?): clip
       case (nil, nil): nil as CGPath?
       }
-    guard let path else { return nil }
-    let mask = CAShapeLayer()
-    mask.path = path
-    return mask
+    guard let mask else {
+      guard let path else { return nil }
+      let layer = CAShapeLayer()
+      layer.path = path
+      return layer
+    }
+    let layer = CALayer()
+    layer.frame = mask.rect
+    layer.contents = path.flatMap { masked(mask, by: $0) } ?? mask.image
+    return layer
+  }
+
+  private static func masked(_ mask: (image: CGImage, rect: CGRect), by path: CGPath) -> CGImage? {
+    let (width, height) = (mask.image.width, mask.image.height)
+    guard
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let scale = CGSize(width: CGFloat(width) / mask.rect.width, height: CGFloat(height) / mask.rect.height)
+    var placement = CGAffineTransform(
+      a: scale.width, b: 0, c: 0, d: -scale.height, tx: -mask.rect.minX * scale.width,
+      ty: CGFloat(height) + mask.rect.minY * scale.height)
+    guard let placed = path.copy(using: &placement) else { return nil }
+    context.addPath(placed)
+    context.clip()
+    context.draw(mask.image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage()
   }
 
   private func register() {
@@ -771,6 +800,7 @@ final class NodeView: UIView {
   func clearPieces() {
     pieces = []
     clipPath = nil
+    maskImage = nil
     applyMasks()
   }
 

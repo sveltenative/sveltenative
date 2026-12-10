@@ -160,6 +160,8 @@ pub enum Role {
         opacity: f32,
         clips: Vec<(usize, usize)>,
         clip: u64,
+        mask: Option<usize>,
+        mask_key: u64,
     },
     Foreign {
         opacity: f32,
@@ -309,6 +311,8 @@ impl Planner<'_> {
                                 opacity: effect.opacity,
                                 clips: effect.clips.clone(),
                                 clip: self.list.clip_key(&effect.clips),
+                                mask: effect.mask,
+                                mask_key: effect.mask.map_or(0, |mask| self.list.masks[mask].key()),
                             },
                             svg: self.svg,
                             parent,
@@ -2352,6 +2356,17 @@ impl Core {
             return None;
         };
         Some((self.drawn(member.svg)?, clips))
+    }
+
+    pub fn svg_mask(&self, id: NodeId) -> Option<&vector::MaskImage> {
+        let member = self.members.get(&id)?;
+        let Role::Group {
+            mask: Some(mask), ..
+        } = &member.role
+        else {
+            return None;
+        };
+        self.drawn(member.svg)?.masks.get(*mask)
     }
 
     fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {
