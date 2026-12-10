@@ -4574,11 +4574,7 @@ impl Core {
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
         let placement = &placements[index - tree.start];
-        let probe = if tree.plane(index).is_some() {
-            Self::point_probe(lx, ly)
-        } else {
-            Self::probe(placement, x, y)
-        };
+        let probe = Self::probe(placement, x, y);
         if node.id == node.style_of
             && (self
                 .html_clips
@@ -4818,11 +4814,6 @@ impl Core {
             (device::round(x + width) - x).min(width),
             device::round(y + height) - y,
         ]
-    }
-
-    fn point_probe(lx: f32, ly: f32) -> [f32; 4] {
-        let unit = device::units().recip();
-        [lx, ly, lx + unit, ly + unit]
     }
 
     fn overlaps(probe: [f32; 4], rect: [f32; 4]) -> bool {
