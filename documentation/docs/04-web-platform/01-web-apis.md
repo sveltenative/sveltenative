@@ -58,6 +58,40 @@ When `accept` lists only image and video types, clicking a file input opens the 
 
 `reportValidity()` and a submit that an invalid field blocks show the field's `validationMessage` in a native bubble next to the field, as mobile Safari and Chrome do.
 
+## Frames
+
+On iOS and Android, an `<iframe>` is a native web view (`WKWebView` on iOS or Android's `WebView`). Because the core places it in the iframe's box, it scrolls with the page and follows the clipping, `border-radius`, transforms, and opacity of the elements around it. Inside it, the frame's page runs in the platform's real browser engine. Screen readers reach the content inside. A script that injects an iframe (a YouTube embed or a payment form, for example) works without changes when the rest of its code uses only the DOM APIs that the facade has. Cloudflare Turnstile doesn't work yet, because it draws its frame inside a shadow root.
+
+`src`, `srcdoc`, `name`, `sandbox`, `allow`, `referrerpolicy`, and `loading="lazy"` behave as they do in a browser. The iframe, which defaults to 300×150 until you give it another size, fires `load` when its page loads. `contentWindow` is the frame's cross-origin window, so `postMessage` works in both directions:
+
+```svelte
+<!--- file: Embed.svelte --->
+<script lang="ts">
+  const origin = "https://widgets.example.com";
+  let frame = $state<HTMLIFrameElement>();
+
+  function received(event: MessageEvent) {
+    if (event.source !== frame?.contentWindow) return;
+    console.log(event.origin, event.data);
+  }
+</script>
+
+<svelte:window onmessage={received} />
+
+<iframe
+  bind:this={frame}
+  src="{origin}/embed"
+  title="Widget"
+  onload={() => frame?.contentWindow?.postMessage("hello", origin)}
+></iframe>
+```
+
+Messages use the structured clone algorithm. The `event.origin` and `event.source` you get are what a browser would give you. A message that the frame posts to `window.parent` reaches the `message` listeners on your page. Links and `window.open` calls inside the frame that open a new window go to the system, as other links do. A frame that navigates the top-level page navigates your app.
+
+A frame keeps its cookies and storage per origin in the platform's web data store, as a browser does for third-party frames. It doesn't share the cookie store that `fetch` and `document.cookie` use. `contentDocument` is always `null`, even for a `srcdoc` frame, because the frame's document lives in another engine.
+
+In the headless host, an iframe takes up its box and fires `load`, but no page runs inside it.
+
 ## `fetch` and streams
 
 `fetch`, `Headers`, `Request`, `Response`, and `AbortController` follow the Fetch standard. They're written in JavaScript over a small transport in each host (URLSession on iOS and OkHttp on Android), with requests sharing the platform's cookie store and HTTP cache.

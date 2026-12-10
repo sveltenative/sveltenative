@@ -1546,4 +1546,128 @@ export const probes: Record<string, () => unknown> = {
     form.remove();
     return result;
   },
+  traversal() {
+    const root = document.createElement("section");
+    root.innerHTML =
+      "<p id=a>one<b id=b>two</b></p><!--note--><div id=c><i id=d>three</i><span id=e></span></div>tail";
+    document.body.append(root);
+    const label = (node: Node | null): string =>
+      node == null
+        ? "null"
+        : node instanceof Element
+          ? node.id
+          : `${node.nodeName}:${node.nodeValue ?? ""}`;
+    const iterator = document.createNodeIterator(
+      root,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    );
+    const forward: Array<string> = [];
+    for (
+      let node = iterator.nextNode();
+      node != null;
+      node = iterator.nextNode()
+    )
+      forward.push(label(node));
+    const backward = [
+      label(iterator.previousNode()),
+      label(iterator.previousNode()),
+    ];
+    const skipping = document.createTreeWalker(
+      root,
+      NodeFilter.SHOW_ELEMENT,
+      (node) =>
+        (node as Element).id === "c"
+          ? NodeFilter.FILTER_SKIP
+          : NodeFilter.FILTER_ACCEPT,
+    );
+    const walked: Array<string> = [];
+    for (
+      let node = skipping.nextNode();
+      node != null;
+      node = skipping.nextNode()
+    )
+      walked.push(label(node));
+    const rejecting = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (node) =>
+        (node as Element).id === "c"
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT,
+    });
+    const steps = [
+      label(rejecting.firstChild()),
+      label(rejecting.firstChild()),
+      label(rejecting.parentNode()),
+      label(rejecting.nextSibling()),
+      label(rejecting.lastChild()),
+      label(rejecting.previousNode()),
+      label(rejecting.currentNode),
+    ];
+    const reverse = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+    reverse.currentNode = root.lastChild ?? root;
+    const back: Array<string> = [];
+    for (
+      let node = reverse.previousNode();
+      node != null;
+      node = reverse.previousNode()
+    )
+      back.push(label(node));
+    root.remove();
+    return [forward, backward, walked, steps, back, NodeFilter.SHOW_COMMENT];
+  },
+  namedNodeMap() {
+    const element = document.createElement("div");
+    element.setAttribute("id", "x");
+    element.setAttribute("data-b", "2");
+    element.setAttribute("class", "c");
+    const { attributes } = element;
+    const first = attributes[0];
+    const names = [...attributes].map((attribute) => [
+      attribute.name,
+      attribute.value,
+    ]);
+    const indexed = Array.from(
+      { length: attributes.length },
+      (_, index) => attributes[index]?.name,
+    );
+    const item = attributes.item(1);
+    const named = attributes.getNamedItem("CLASS");
+    if (first != null) first.value = "y";
+    element.removeAttribute("data-b");
+    const removed = attributes.removeNamedItem("class");
+    return [
+      names,
+      indexed,
+      [item?.name, item?.ownerElement === element, named?.value],
+      [
+        element.id,
+        attributes.length,
+        attributes[1] ?? null,
+        attributes.item(5),
+      ],
+      [
+        removed.name,
+        removed.value,
+        removed.ownerElement,
+        element.hasAttribute("class"),
+      ],
+      [
+        first === attributes[0],
+        first instanceof Attr,
+        attributes instanceof NamedNodeMap,
+      ],
+      [first?.nodeType, first?.localName, first?.namespaceURI, first?.prefix],
+    ];
+  },
+  scripts() {
+    const script = document.createElement("script");
+    script.type = "text/x-inert";
+    document.head.append(script);
+    const result = [
+      [...document.scripts].includes(script),
+      document.scripts.length > 0,
+      document.scripts[document.scripts.length - 1] === script,
+    ];
+    script.remove();
+    return [...result, [...document.scripts].includes(script)];
+  },
 };

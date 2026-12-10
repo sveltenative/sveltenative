@@ -45,3 +45,5 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - `XMLHttpRequest` doesn't support synchronous requests
 - IndexedDB keeps each open database in memory and loads all of it on the first `open()` after the app starts, which makes it a poor fit for data that doesn't fit comfortably in RAM
 - there are no shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
+- an iframe's `contentDocument` is always `null`, even for a same-origin `srcdoc` frame. A frame's cookies are separate from the ones `fetch` uses
+- `document.styleSheets` doesn't exist, so a script that counts or reads the page's style sheets fails

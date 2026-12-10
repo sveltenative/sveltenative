@@ -1561,7 +1561,10 @@ impl Core {
             style::Display::None | style::Display::Contents
         ) && (style.display != style::Display::Inline
             || self.control(id).is_some()
-            || matches!(self.tag(id), Some("img" | "button" | "select" | "svg")))
+            || matches!(
+                self.tag(id),
+                Some("img" | "button" | "select" | "svg" | "iframe")
+            ))
             && let Some(node) = self.render_node(id)
         {
             let [start, end] = if vertical { [0, 2] } else { [3, 1] };
@@ -1598,7 +1601,10 @@ impl Core {
         {
             let atomic = style.display != style::Display::Inline
                 || self.control(id).is_some()
-                || matches!(self.tag(id), Some("img" | "button" | "select" | "svg"));
+                || matches!(
+                    self.tag(id),
+                    Some("img" | "button" | "select" | "svg" | "iframe")
+                );
             let snap = |value: f32| (value * 64.0).trunc() / 64.0;
             let frame = node.frame;
             let size = if atomic {

@@ -479,6 +479,11 @@ input {
   overflow: clip;
 }
 
+iframe {
+  border: 2px inset;
+  overflow: clip;
+}
+
 input[type="search" i] {
   box-sizing: border-box;
 }

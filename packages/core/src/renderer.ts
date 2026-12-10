@@ -6,6 +6,7 @@ import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import { AttributeMap } from "./dom/attributes.ts";
 import {
   keepObserving,
   queueAttribute,
@@ -112,6 +113,8 @@ const VALIDATED_TAGS = new Set([
 const validated = new Set<SNElement>();
 const validation = { isStale: false };
 
+const watched = new Map<string, Set<SNElement>>();
+
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -134,6 +137,7 @@ class Bridge {
     }
 
     this.elements.delete(node.nodeId);
+    watched.get(node.tag)?.delete(node);
     for (const child of node.nodes()) this.forget(child);
   }
 
@@ -827,7 +831,7 @@ export class SNElement extends SNContainer {
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
-  readonly attributes = new Map<string, string>();
+  readonly attributes = new AttributeMap(this);
   scrollPosition = { x: 0, y: 0 };
   naturalWidth = 0;
   naturalHeight = 0;
@@ -1762,7 +1766,7 @@ function serialize(node: SNChild): string {
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
   if (node instanceof SNComment) return `<!--${node.data}-->`;
-  const attributes = [...node.attributes]
+  const attributes = [...node.attributes.entries()]
     .map(
       ([name, value]) =>
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
@@ -2130,8 +2134,15 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
+export function watchElements(tag: string): Set<SNElement> {
+  const found = watched.get(tag) ?? new Set<SNElement>();
+  watched.set(tag, found);
+  return found;
+}
+
 function createElement(name: string): SNElement {
   const element = bridge.register(new SNElement(bridge.id(), name));
+  watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
     validated.add(element);
@@ -2177,6 +2188,7 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const element = createElement(node.tagName);
+  watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
   const parent = element.templateFragment() ?? element;
@@ -2200,7 +2212,7 @@ function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
     const copy = createElement(node.tag);
-    for (const [name, value] of node.attributes)
+    for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
     if (!isDeep) return copy;
     copyChildren(node, copy);
