@@ -25,6 +25,7 @@ process.stdin.on("end", async () => {
       method: request.method,
       headers: request.headers,
       body: request.body == null ? undefined : Buffer.from(request.body, "base64"),
+      redirect: "manual",
       signal: request.timeout > 0 ? AbortSignal.timeout(request.timeout) : undefined,
     });
     const body = Buffer.from(await response.arrayBuffer()).toString("base64");

@@ -97,6 +97,7 @@ web.connect(host);
 const fetch = createFetch(host);
 await new Promise<void>((resolve) => server.listen(0, resolve));
 const origin = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+host.baseURL = `http://${origin}/`;
 
 beforeAll(() => {
   vi.stubGlobal("fetch", fetch);

@@ -7,6 +7,7 @@ const calls: Array<[string, string, number]> = [];
 const replies: Array<string> = [];
 const host: Host = {
   apply: () => {},
+  baseURL: "https://app.test/",
   requestSync: (method, url, _headers, _body, timeout) => {
     calls.push([method, url, timeout]);
     const json =

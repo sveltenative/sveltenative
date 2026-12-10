@@ -18,7 +18,8 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
-internal class Network(private val client: OkHttpClient, private val host: () -> NativeHost) {
+internal class Network(shared: OkHttpClient, private val host: () -> NativeHost) {
+  private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
   private val main = Handler(Looper.getMainLooper())
   private val calls = HashMap<Int, Any>()
 
