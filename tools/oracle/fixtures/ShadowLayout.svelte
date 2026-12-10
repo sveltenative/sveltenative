@@ -5,7 +5,6 @@
     css: `
       :host { display: flex; gap: 6px; align-items: flex-start; width: 300px; }
       .edge { width: 20px; height: 30px; flex: none; }
-      ::slotted(*) { min-width: 0; min-height: 0; }
     `,
     html: `<div class="edge"></div><slot></slot><div class="edge"></div>`,
   });
@@ -25,7 +24,6 @@
     css: `
       :host { display: flex; flex-direction: column; width: 200px; }
       slot[name="end"] { display: block; padding: 3px; }
-      ::slotted(*) { display: block; min-width: 0; min-height: 0; }
     `,
     html: `<slot name="start"></slot><slot></slot><slot name="end"><p>End fallback</p></slot>`,
   });

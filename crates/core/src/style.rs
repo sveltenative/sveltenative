@@ -3135,6 +3135,23 @@ pub struct Dependencies {
     pub containers: bool,
 }
 
+fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
+    if parent.display != Display::Contents {
+        return parent.display;
+    }
+    let mut current = lookup.tree.node(id).parent;
+    while let Some(ancestor) = current {
+        match lookup.styles.get(ancestor).and_then(Option::as_ref) {
+            Some(style) if style.display == Display::Contents => {
+                current = lookup.tree.node(ancestor).parent;
+            }
+            Some(style) => return style.display,
+            None => break,
+        }
+    }
+    parent.display
+}
+
 #[derive(PartialEq)]
 struct Shared {
     declarations: Vec<(usize, u32)>,
@@ -3937,6 +3954,7 @@ impl Styler {
             || !hints.is_empty()
             || !inline.is_empty()
             || self.dependencies.containers
+            || parent.display == Display::Contents
         {
             return Some(self.resolve(
                 lookup,
@@ -4425,9 +4443,14 @@ impl Styler {
         {
             style.decoration = initial.decoration;
         }
+        let container = if is_pseudo {
+            parent.display
+        } else {
+            box_parent_display(lookup, id, parent)
+        };
         let blockifies = is_root
             || matches!(
-                parent.display,
+                container,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
             )
             || is_out_of_flow;

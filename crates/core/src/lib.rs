@@ -885,6 +885,22 @@ impl Core {
         Ok(())
     }
 
+    fn box_parent(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = self.tree.node(id).parent;
+        while let Some(parent) = current {
+            if self
+                .styles
+                .get(parent)
+                .and_then(Option::as_ref)
+                .is_none_or(|style| style.display != style::Display::Contents)
+            {
+                return Some(parent);
+            }
+            current = self.tree.node(parent).parent;
+        }
+        None
+    }
+
     fn reflow(&mut self) {
         for (slot, mut nodes) in std::mem::take(&mut self.slots) {
             if self.tree.get(slot).is_none() {
@@ -1680,9 +1696,7 @@ impl Core {
                 style.display,
                 style::Display::None | style::Display::Contents
             ) && self
-                .tree
-                .node(id)
-                .parent
+                .box_parent(id)
                 .and_then(|parent| self.style(parent))
                 .is_some_and(|parent| {
                     matches!(
