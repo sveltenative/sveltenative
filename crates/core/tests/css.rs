@@ -1928,7 +1928,7 @@ fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
 }
 
 #[test]
-fn crossing_planes_cut_the_later_plane_where_the_earlier_one_is_in_front() {
+fn crossing_planes_draw_as_interleaved_fragments() {
     let mut b = Builder::new();
     b.sheet(
         ".scene { width: 240px; height: 160px; perspective: 500px; }
@@ -1944,18 +1944,20 @@ fn crossing_planes_cut_the_later_plane_where_the_earlier_one_is_in_front() {
     let mut core = b.core();
     let mut frames = sveltenative_core::ffi::Frames::default();
     frames.collect(&mut core);
-    assert!(!frames.cuts.contains_key(&stage));
-    let cut: Vec<&Vec<f32>> = [first, second]
-        .iter()
-        .filter_map(|id| frames.cuts.get(id))
-        .collect();
-    assert_eq!(cut.len(), 1);
-    let xs: Vec<f32> = cut[0][1..].iter().step_by(2).copied().collect();
-    let low = xs.iter().copied().fold(f32::MAX, f32::min);
-    let high = xs.iter().copied().fold(f32::MIN, f32::max);
-    assert!(
-        (low < 0.0 && (high - 80.0).abs() < 0.5) || ((low - 80.0).abs() < 0.5 && high > 160.0),
-        "{:?}",
-        cut[0]
-    );
+    let order = |id: u32| {
+        let pieces = &frames.pieces[&id];
+        assert_eq!(pieces[0].to_bits(), stage);
+        let mut out = Vec::new();
+        let mut at = 1;
+        while at < pieces.len() {
+            out.push(pieces[at]);
+            at += 2 + 2 * pieces[at + 1] as usize;
+        }
+        out
+    };
+    let (a, b) = (order(first), order(second));
+    assert!(a.len() > 1 && b.len() > 1);
+    let low = |list: &[f32]| list.iter().copied().fold(f32::MAX, f32::min);
+    let high = |list: &[f32]| list.iter().copied().fold(f32::MIN, f32::max);
+    assert!(low(&a) < high(&b) && low(&b) < high(&a));
 }

@@ -482,6 +482,14 @@ function pick(args: Array<string>): unknown {
   return { picked: files.map((file) => file.name) };
 }
 
+async function screenshot(args: Array<string>): Promise<unknown> {
+  const native = host();
+  if (native.screenshot == null)
+    throw new Error("this host cannot take screenshots");
+  if (args.length > 0) scroll(args);
+  return { png: await native.screenshot() };
+}
+
 function scroll(args: Array<string>): unknown {
   const native = host();
   const [selector = "html", dx = "0", dy = "0"] = args;
@@ -625,9 +633,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       );
     }
     case "screenshot": {
-      if (native.screenshot == null)
-        throw new Error("this host cannot take screenshots");
-      return { png: await native.screenshot() };
+      return screenshot(args);
     }
     case "tap": {
       if (native.tap == null) throw new Error("this host cannot tap");

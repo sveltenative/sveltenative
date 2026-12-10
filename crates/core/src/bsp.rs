@@ -4,13 +4,14 @@ type Point = [f64; 3];
 type Flat = Vec<[f64; 2]>;
 
 const SPLIT: f64 = 0.05;
-const AREA: f64 = 0.01;
-const EDGE: f64 = 1.0;
+const REACH: f64 = 100_000.0;
+const OVERLAP: f64 = 0.35;
 
 #[derive(Clone)]
 struct Polygon {
     points: Vec<Point>,
     layer: usize,
+    sides: Vec<(Point, f64)>,
 }
 
 impl Polygon {
@@ -71,11 +72,19 @@ fn classify(polygon: &Polygon, (normal, offset): (Point, f64)) -> Side {
                     behind.push(cut);
                 }
             }
-            let piece = |points| Polygon {
-                points,
-                layer: polygon.layer,
+            let piece = |points, side| {
+                let mut sides = polygon.sides.clone();
+                sides.push(side);
+                Polygon {
+                    points,
+                    layer: polygon.layer,
+                    sides,
+                }
             };
-            Side::Split(piece(ahead), piece(behind))
+            Side::Split(
+                piece(ahead, (normal, offset)),
+                piece(behind, (normal.map(|value| -value), -offset)),
+            )
         }
     }
 }
@@ -129,22 +138,6 @@ fn walk(node: Option<&Node>, out: &mut Vec<Polygon>) {
     walk(near, out);
 }
 
-fn area(polygon: &[[f64; 2]]) -> f64 {
-    let mut total = 0.0;
-    for (at, a) in polygon.iter().enumerate() {
-        let b = polygon[(at + 1) % polygon.len()];
-        total += a[0] * b[1] - b[0] * a[1];
-    }
-    total / 2.0
-}
-
-fn counterclockwise(mut polygon: Flat) -> Flat {
-    if area(&polygon) < 0.0 {
-        polygon.reverse();
-    }
-    polygon
-}
-
 fn keep(polygon: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Flat {
     let mut out = Vec::new();
     for (at, &p) in polygon.iter().enumerate() {
@@ -159,30 +152,6 @@ fn keep(polygon: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Flat {
         }
     }
     out
-}
-
-fn intersect(subject: &[[f64; 2]], clip: &[[f64; 2]]) -> Flat {
-    let mut out = subject.to_vec();
-    for (at, &a) in clip.iter().enumerate() {
-        let b = clip[(at + 1) % clip.len()];
-        if out.len() < 3 {
-            break;
-        }
-        out = keep(&out, |p| {
-            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
-        });
-    }
-    out
-}
-
-fn outward(value: f64, size: f64) -> f64 {
-    if value.abs() < EDGE {
-        -EDGE
-    } else if (value - size).abs() < EDGE {
-        size + EDGE
-    } else {
-        value
-    }
 }
 
 pub struct Plane {
@@ -203,11 +172,46 @@ impl Plane {
             }
             points.push([0, 1, 2].map(|row| (m[row] * x + m[4 + row] * y + m[12 + row]) / w));
         }
-        Some(Polygon { points, layer })
+        Some(Polygon {
+            points,
+            layer,
+            sides: Vec::new(),
+        })
+    }
+
+    fn clip(&self, sides: &[(Point, f64)]) -> Flat {
+        let m = &self.matrix;
+        let mut out = vec![
+            [-REACH, -REACH],
+            [REACH, -REACH],
+            [REACH, REACH],
+            [-REACH, REACH],
+        ];
+        out = keep(&out, |[x, y]| m[3] * x + m[7] * y + m[15] - 1e-3);
+        for &(normal, offset) in sides {
+            let [a, b, c] = [0, 4, 12].map(|column| {
+                normal[0] * m[column]
+                    + normal[1] * m[column + 1]
+                    + normal[2] * m[column + 2]
+                    + offset * m[column + 3]
+            });
+            let reach = if self.opaque {
+                OVERLAP * a.hypot(b)
+            } else {
+                0.0
+            };
+            out = keep(&out, |[x, y]| a * x + b * y + c + reach);
+        }
+        out
     }
 }
 
-pub fn order(planes: &[Plane]) -> Option<Vec<usize>> {
+pub struct Sorted {
+    pub first: Vec<usize>,
+    pub pieces: Vec<Vec<f32>>,
+}
+
+pub fn sort(planes: &[Plane], context: u32) -> Option<Sorted> {
     let list = planes
         .iter()
         .enumerate()
@@ -215,76 +219,28 @@ pub fn order(planes: &[Plane]) -> Option<Vec<usize>> {
         .collect::<Option<Vec<_>>>()?;
     let mut fragments = Vec::new();
     walk(build(list).as_deref(), &mut fragments);
-    let mut last = vec![0; planes.len()];
+    let mut first = vec![usize::MAX; planes.len()];
     for (at, fragment) in fragments.iter().enumerate() {
-        last[fragment.layer] = at;
+        first[fragment.layer] = first[fragment.layer].min(at);
     }
-    Some(last)
-}
-
-pub fn holes(planes: &[Plane], drawn: &[usize]) -> Vec<Vec<f32>> {
-    let surfaces: Vec<Option<(Flat, [f64; 3])>> = planes
-        .iter()
-        .enumerate()
-        .map(|(layer, plane)| {
-            let polygon = plane.polygon(layer)?;
-            let (normal, offset) = polygon.plane();
-            if normal[2].abs() < 1e-9 {
-                return None;
-            }
-            let flat = polygon
-                .points
-                .iter()
-                .map(|point| [point[0], point[1]])
-                .collect();
-            Some((
-                counterclockwise(flat),
-                [
-                    -normal[0] / normal[2],
-                    -normal[1] / normal[2],
-                    -offset / normal[2],
-                ],
-            ))
-        })
-        .collect();
-    let mut out = vec![Vec::new(); planes.len()];
-    for (layer, surface) in surfaces.iter().enumerate() {
-        let Some((quad, depth)) = surface else {
-            continue;
-        };
-        let m = &planes[layer].matrix;
-        let flat =
-            [m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]].map(|value| value as f32);
-        let Some(inverse) = crate::paint::invert_exact(&flat) else {
-            continue;
-        };
-        let [width, height] = planes[layer].size.map(f64::from);
-        for (other, cover) in surfaces.iter().enumerate() {
-            let Some((front, nearer)) = cover
-                .as_ref()
-                .filter(|_| other != layer && planes[other].opaque && drawn[other] < drawn[layer])
-            else {
-                continue;
-            };
-            let shared = keep(&intersect(quad, front), |[x, y]| {
-                (nearer[0] - depth[0]) * x + (nearer[1] - depth[1]) * y + nearer[2] - depth[2]
-            });
-            if shared.len() < 3 || area(&shared) <= AREA {
+    let mut pieces = vec![Vec::new(); planes.len()];
+    if fragments.iter().any(|fragment| !fragment.sides.is_empty()) {
+        for list in &mut pieces {
+            list.push(f32::from_bits(context));
+        }
+        for (at, fragment) in fragments.iter().enumerate() {
+            let out = &mut pieces[fragment.layer];
+            out.push(at as f32);
+            if fragment.sides.is_empty() {
+                out.push(0.0);
                 continue;
             }
-            let local: Flat = shared
-                .iter()
-                .map(|&[x, y]| {
-                    let [u, v, w] = [0, 1, 2]
-                        .map(|row| inverse[row] * x + inverse[3 + row] * y + inverse[6 + row]);
-                    [outward(u / w, width), outward(v / w, height)]
-                })
-                .collect();
-            out[layer].push(local.len() as f32);
-            for [x, y] in counterclockwise(local) {
-                out[layer].extend([x as f32, y as f32]);
+            let polygon = planes[fragment.layer].clip(&fragment.sides);
+            out.push(polygon.len() as f32);
+            for [x, y] in polygon {
+                out.extend([x as f32, y as f32]);
             }
         }
     }
-    out
+    Some(Sorted { first, pieces })
 }
