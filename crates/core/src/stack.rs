@@ -117,7 +117,8 @@ impl Core {
             || paint.blend != 0
             || paint.isolate
             || paint.perspective.is_some()
-            || promised;
+            || promised
+            || crate::container::used_contain(style, false) & crate::container::CONTAIN_GROUPS != 0;
         let layered = positioned || stacking;
         let clips = node.id != BODY
             && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible);

@@ -129,22 +129,26 @@ struct Instance {
     value: i32,
     owner: NodeId,
     reversed: bool,
+    depth: usize,
 }
 
 #[derive(Default)]
 struct Counters {
     scopes: HashMap<Rc<str>, Vec<Instance>>,
     quotes: usize,
+    contained: Vec<(NodeId, usize)>,
 }
 
 impl Counters {
     fn innermost(&mut self, name: &Rc<str>, owner: NodeId) -> &mut Instance {
+        let depth = self.contained.len();
         let stack = self.scopes.entry(name.clone()).or_default();
-        if stack.is_empty() {
+        if stack.last().is_none_or(|top| top.depth < depth) {
             stack.push(Instance {
                 value: 0,
                 owner,
                 reversed: false,
+                depth,
             });
         }
         stack.last_mut().expect("instance")
@@ -161,6 +165,7 @@ impl Counters {
                 value,
                 owner,
                 reversed,
+                depth: self.contained.len(),
             }),
         }
     }
@@ -170,6 +175,12 @@ impl Counters {
             while stack.last().is_some_and(|top| top.owner == owner) {
                 stack.pop();
             }
+        }
+        if let Some(&(boundary, quotes)) = self.contained.last()
+            && boundary == owner
+        {
+            self.contained.pop();
+            self.quotes = quotes;
         }
     }
 
@@ -445,7 +456,16 @@ impl Core {
                 continue;
             }
             let owner = self.tree.node(id).parent.unwrap_or(id);
-            self.apply_counters(id, style, owner, counters);
+            let scoped = if crate::container::used_contain(style, false)
+                & crate::container::CONTAIN_STYLE
+                != 0
+            {
+                counters.contained.push((id, counters.quotes));
+                id
+            } else {
+                owner
+            };
+            self.apply_counters(id, style, [owner, scoped], counters);
             if is_pseudo(id) && self.is_ordered_node(id) {
                 found.push((id, texts(style, counters)));
             }
@@ -463,7 +483,7 @@ impl Core {
         &self,
         id: NodeId,
         style: &ComputedStyle,
-        owner: NodeId,
+        [owner, scoped]: [NodeId; 2],
         counters: &mut Counters,
     ) {
         let generated = &style.generated;
@@ -499,12 +519,12 @@ impl Core {
             .any(|counter| &*counter.name == "list-item");
         if generated.list_item && !is_pseudo(id) && !explicit_list_item {
             let name: Rc<str> = Rc::from("list-item");
-            let instance = counters.innermost(&name, owner);
+            let instance = counters.innermost(&name, scoped);
             let step = if instance.reversed { -1 } else { 1 };
             instance.value = instance.value.saturating_add(step);
         }
         for counter in &generated.counter_increment {
-            let instance = counters.innermost(&counter.name, owner);
+            let instance = counters.innermost(&counter.name, scoped);
             instance.value = instance.value.saturating_add(counter.value.unwrap_or(1));
         }
         if let Some(value) = element
@@ -512,10 +532,10 @@ impl Core {
             .and_then(|element| integer(element, "value"))
             .filter(|_| !names(&generated.counter_set))
         {
-            counters.innermost(&Rc::from("list-item"), owner).value = value;
+            counters.innermost(&Rc::from("list-item"), scoped).value = value;
         }
         for counter in &generated.counter_set {
-            counters.innermost(&counter.name, owner).value = counter.value.unwrap_or(0);
+            counters.innermost(&counter.name, scoped).value = counter.value.unwrap_or(0);
         }
     }
 

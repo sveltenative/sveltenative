@@ -140,20 +140,25 @@ These properties are not supported:
 
 ## CSS Box Sizing
 
-| Property       | Values                                                                     | Not supported |
-| -------------- | -------------------------------------------------------------------------- | ------------- |
-| `aspect-ratio` | `auto`, `<ratio>`                                                          |               |
-| `box-sizing`   | `content-box`, `border-box`                                                |               |
-| `height`       | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `max-height`   | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `max-width`    | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `min-height`   | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `min-width`    | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `width`        | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| Property                        | Values                                                                     | Not supported |
+| ------------------------------- | -------------------------------------------------------------------------- | ------------- |
+| `aspect-ratio`                  | `auto`, `<ratio>`                                                          |               |
+| `box-sizing`                    | `content-box`, `border-box`                                                |               |
+| `contain-intrinsic-block-size`  | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-height`      | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-inline-size` | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-size`        | Shorthand for `contain-intrinsic-width`, `contain-intrinsic-height`        |               |
+| `contain-intrinsic-width`       | `auto`, `none`, `<length>`                                                 |               |
+| `height`                        | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `max-height`                    | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `max-width`                     | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `min-height`                    | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `min-width`                     | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `width`                         | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
 
 These properties are not supported:
 
-`contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `frame-sizing`
+`frame-sizing`
 
 ## CSS Cascading and Inheritance
 
@@ -183,9 +188,13 @@ These properties are not supported:
 
 ## CSS Containment
 
+| Property  | Values                                                                         | Not supported |
+| --------- | ------------------------------------------------------------------------------ | ------------- |
+| `contain` | `none`, `strict`, `content`, `size`, `inline-size`, `layout`, `style`, `paint` |               |
+
 These properties are not supported:
 
-`contain`, `content-visibility`
+`content-visibility`
 
 ## CSS Display
 

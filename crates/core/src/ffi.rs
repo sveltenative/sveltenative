@@ -678,7 +678,7 @@ fn node_of(
         width: frame.width,
         height: frame.height,
         visible: style.visible && !node.hidden,
-        clips: is_box && style.overflow_x != taffy::style::Overflow::Visible,
+        clips: is_box && crate::container::clips(style),
         opacity: if is_text { text_opacity } else { style.opacity },
         background: if is_text {
             transparent

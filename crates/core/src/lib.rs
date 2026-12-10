@@ -1879,17 +1879,19 @@ impl Core {
                 Some(len.resolve(scrollport[2 + axis]))
             }
             _ => {
-                let block = if style.position == Position::Fixed {
-                    viewport
-                } else {
-                    self.ancestors(id)
-                        .find(|&ancestor| {
-                            self.style(ancestor)
-                                .is_some_and(|style| style.position != Position::Static)
+                let fixed = style.position == Position::Fixed;
+                let block = self
+                    .ancestors(id)
+                    .find(|&ancestor| {
+                        self.style(ancestor).is_some_and(|style| {
+                            container::used_contain(style, false)
+                                & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                                != 0
+                                || !fixed && style.position != Position::Static
                         })
-                        .and_then(|ancestor| self.padding_box(ancestor))
-                        .unwrap_or(viewport)
-                };
+                    })
+                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .unwrap_or(viewport);
                 if let Some(len) = style.inset[side] {
                     return Some(len.resolve(block[2 + axis]));
                 }
@@ -2449,11 +2451,13 @@ impl Core {
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| {
-                style.overflow_x != Overflow::Visible
-                    && !(lx >= style.border(3)
-                        && ly >= style.border(0)
-                        && lx < width - style.border(1)
-                        && ly < height - style.border(2))
+                if style.overflow_x == Overflow::Visible {
+                    return container::clips(style) && !inside;
+                }
+                !(lx >= style.border(3)
+                    && ly >= style.border(0)
+                    && lx < width - style.border(1)
+                    && ly < height - style.border(2))
             });
         let children = if clipped { &[] } else { tree.children(index) };
         let split = children.partition_point(|&child| tree.layer(child).order < 0);
