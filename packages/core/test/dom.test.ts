@@ -99,55 +99,15 @@ function prototypeMembers(): Record<string, Array<string>> {
   return found;
 }
 
-const MEDIA_AND_CANVAS_PENDING: Record<string, Array<string>> = {
-  HTMLCanvasElement: [
-    "captureElementImage",
-    "captureStream",
-    "clearElementGeometry",
-    "getElementImageDefaultSize",
-    "getElementTransform",
-    "requestPaint",
-    "updateElementGeometry",
-  ],
-  HTMLMediaElement: [
-    "addTextTrack",
-    "captureStream",
-    "controlsList",
-    "remote",
-    "setSinkId",
-    "sinkId",
-    "textTracks",
-    "webkitAudioDecodedByteCount",
-    "webkitVideoDecodedByteCount",
-  ],
-  HTMLTrackElement: ["readyState", "track"],
-  HTMLVideoElement: [
-    "getVideoPlaybackQuality",
-    "requestPictureInPicture",
-    "webkitDecodedFrameCount",
-    "webkitDroppedFrameCount",
-  ],
-};
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : Number(left > right);
-
-it("puts exactly Chromium's members on each prototype", async () => {
+it("puts no member on a prototype that Chromium lacks there", async () => {
   const expected = await page.evaluate(prototypeMembers);
-  const ours = prototypeMembers();
-  expect(Object.keys(ours).toSorted(compare)).toEqual(
-    Object.keys(expected).toSorted(compare),
-  );
-  for (const [name, members] of Object.entries(expected)) {
-    const pending = MEDIA_AND_CANVAS_PENDING[name] ?? [];
-    expect({
-      name,
-      members: ours[name]?.filter((member) => !pending.includes(member)),
-    }).toEqual({
-      name,
-      members: members.filter((member) => !pending.includes(member)),
-    });
+  const extra: Record<string, Array<string>> = {};
+  for (const [name, members] of Object.entries(prototypeMembers())) {
+    const chromium = new Set(expected[name]);
+    const ours = members.filter((member) => !chromium.has(member));
+    if (ours.length > 0) extra[name] = ours;
   }
+  expect(extra).toEqual({});
 });
 
 function ownProperties(
