@@ -3,8 +3,15 @@ import { parse, parseFragment, serialize } from "parse5";
 import type { HostDetail } from "./channel.ts";
 import type { EventInit } from "./events.ts";
 import { callHost, onHostEvent } from "./channel.ts";
-import { DOMException, Event, EventTarget, userActivation } from "./events.ts";
+import {
+  DOMException,
+  Event,
+  EventTarget,
+  family,
+  userActivation,
+} from "./events.ts";
 import { Blob, File, FileList, join } from "./form-data.ts";
+import { idl } from "./idl.ts";
 
 type ItemValue = string | Blob;
 type ItemInput = ItemValue | PromiseLike<ItemValue>;
@@ -124,11 +131,9 @@ export class ClipboardItem {
     const resolved = await value;
     return isBlob(resolved) ? resolved : new Blob([resolved], { type });
   }
-
-  get [Symbol.toStringTag](): string {
-    return "ClipboardItem";
-  }
 }
+
+idl(ClipboardItem);
 
 function isBlob(value: unknown): value is Blob {
   return (
@@ -442,11 +447,9 @@ class Clipboard extends EventTarget {
     this.#check("writeText");
     writeClipboard(textEntries(String(args[0]), ""));
   }
-
-  get [Symbol.toStringTag](): string {
-    return "Clipboard";
-  }
 }
+
+idl(Clipboard);
 
 function itemsToWrite(args: Array<unknown>): Array<ClipboardItem> {
   if (args.length === 0)
@@ -527,10 +530,16 @@ function normalized(format: string): string {
   return lower;
 }
 
+const ITEM = Symbol("DataTransferItem");
+
 export class DataTransferItem {
   readonly #entry: Entry;
 
-  constructor(entry: Entry) {
+  constructor(token?: symbol, entry?: Entry) {
+    if (token !== ITEM || entry == null)
+      throw new TypeError(
+        "Failed to construct 'DataTransferItem': Illegal constructor",
+      );
     this.#entry = entry;
   }
 
@@ -553,11 +562,9 @@ export class DataTransferItem {
   getAsFile(): File | null {
     return this.#entry.kind === "file" ? this.#entry.file : null;
   }
-
-  get [Symbol.toStringTag](): string {
-    return "DataTransferItem";
-  }
 }
+
+idl(DataTransferItem);
 
 const lists = new WeakMap<object, DataTransfer>();
 
@@ -570,12 +577,16 @@ function owner(list: object): DataTransfer {
 export class DataTransferItemList {
   [index: number]: DataTransferItem;
 
-  constructor(transfer: DataTransfer) {
+  constructor(token?: symbol, transfer?: DataTransfer) {
+    if (token !== ITEM || transfer == null)
+      throw new TypeError(
+        "Failed to construct 'DataTransferItemList': Illegal constructor",
+      );
     const list = new Proxy(this, {
       get: (target, key, receiver) => {
         if (typeof key === "string" && /^\d+$/u.test(key)) {
           const entry = entriesOf(transfer)[Number(key)];
-          return entry == null ? undefined : new DataTransferItem(entry);
+          return entry == null ? undefined : new DataTransferItem(ITEM, entry);
         }
         return Reflect.get(target, key, receiver) as unknown;
       },
@@ -594,7 +605,7 @@ export class DataTransferItemList {
     if (data instanceof File) {
       const entry: Entry = { kind: "file", type: data.type, file: data };
       entries.push(entry);
-      return new DataTransferItem(entry);
+      return new DataTransferItem(ITEM, entry);
     }
     const format = normalized(type);
     if (
@@ -606,7 +617,7 @@ export class DataTransferItemList {
       );
     const entry: Entry = { kind: "string", type: format, value: data };
     entries.push(entry);
-    return new DataTransferItem(entry);
+    return new DataTransferItem(ITEM, entry);
   }
 
   remove(index: number): void {
@@ -619,18 +630,45 @@ export class DataTransferItemList {
 
   *[Symbol.iterator](): IterableIterator<DataTransferItem> {
     const entries = entriesOf(owner(this));
-    for (const entry of entries) yield new DataTransferItem(entry);
-  }
-
-  get [Symbol.toStringTag](): string {
-    return "DataTransferItemList";
+    for (const entry of entries) yield new DataTransferItem(ITEM, entry);
   }
 }
 
+idl(DataTransferItemList);
+
+const DROP_EFFECTS = new Set(["none", "copy", "link", "move"]);
+const ALLOWED_EFFECTS = new Set([
+  "none",
+  "copy",
+  "copyLink",
+  "copyMove",
+  "link",
+  "linkMove",
+  "move",
+  "all",
+  "uninitialized",
+]);
+
 const transfers = new WeakMap<
   DataTransfer,
-  { entries: Array<Entry>; mode: Mode }
+  {
+    entries: Array<Entry>;
+    mode: Mode;
+    dropEffect: string;
+    effectAllowed: string;
+    items: DataTransferItemList;
+  }
 >();
+
+function transferOf(transfer: DataTransfer): {
+  dropEffect: string;
+  effectAllowed: string;
+  items: DataTransferItemList;
+} {
+  const found = transfers.get(transfer);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
+}
 
 function entriesOf(transfer: DataTransfer): Array<Entry> {
   return transfers.get(transfer)?.entries ?? [];
@@ -642,13 +680,38 @@ function writableEntries(transfer: DataTransfer): Array<Entry> | null {
 }
 
 export class DataTransfer {
-  dropEffect = "none";
-  effectAllowed = "uninitialized";
-  readonly items: DataTransferItemList;
-
   constructor() {
-    transfers.set(this, { entries: [], mode: "readwrite" });
-    this.items = new DataTransferItemList(this);
+    transfers.set(this, {
+      entries: [],
+      mode: "readwrite",
+      dropEffect: "none",
+      effectAllowed: "uninitialized",
+      items: new DataTransferItemList(ITEM, this),
+    });
+  }
+
+  get dropEffect(): string {
+    return transferOf(this).dropEffect;
+  }
+
+  set dropEffect(value: unknown) {
+    const slot = transferOf(this);
+    const effect = String(value);
+    if (DROP_EFFECTS.has(effect)) slot.dropEffect = effect;
+  }
+
+  get effectAllowed(): string {
+    return transferOf(this).effectAllowed;
+  }
+
+  set effectAllowed(value: unknown) {
+    const slot = transferOf(this);
+    const effect = String(value);
+    if (ALLOWED_EFFECTS.has(effect)) slot.effectAllowed = effect;
+  }
+
+  get items(): DataTransferItemList {
+    return transferOf(this).items;
   }
 
   get types(): ReadonlyArray<string> {
@@ -706,11 +769,9 @@ export class DataTransfer {
     );
     entries.splice(0, entries.length, ...kept);
   }
-
-  get [Symbol.toStringTag](): string {
-    return "DataTransfer";
-  }
 }
+
+idl(DataTransfer);
 
 export function pastedEntries(value: string): Array<ClipboardEntry> {
   const parsed = JSON.parse(value === "" ? "[]" : value) as Array<{
@@ -751,14 +812,22 @@ export function pastedData(entries: Array<ClipboardEntry>): DataTransfer {
   return transfer;
 }
 
-export class ClipboardEvent extends Event {
-  readonly clipboardData: DataTransfer | null;
+const clipboardEvents = family<{ clipboardData: DataTransfer | null }>(
+  "clipboardData",
+);
 
+export class ClipboardEvent extends Event {
   constructor(
     type: string,
     init: EventInit & { clipboardData?: DataTransfer | null } = {},
   ) {
     super(type, init);
-    this.clipboardData = init.clipboardData ?? null;
+    clipboardEvents.init(this, { clipboardData: init.clipboardData ?? null });
+  }
+
+  get clipboardData(): DataTransfer | null {
+    return clipboardEvents.of(this).clipboardData;
   }
 }
+
+idl(ClipboardEvent);
