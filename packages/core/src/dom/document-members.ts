@@ -138,7 +138,7 @@ function formatModified(date: Date): string {
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export class FragmentDirective {
+class FragmentDirective {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
   }

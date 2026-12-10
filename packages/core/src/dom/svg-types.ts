@@ -658,7 +658,7 @@ export function multiply(m: Matrix, n: Matrix): Matrix {
   ];
 }
 
-export function invert(m: Matrix): Matrix | null {
+function invert(m: Matrix): Matrix | null {
   const det = m[0] * m[3] - m[1] * m[2];
   if (det === 0 || !Number.isFinite(det)) return null;
   return [
@@ -686,7 +686,7 @@ function sinCos(degrees: number): [number, number] {
   return [Math.sin(radians), Math.cos(radians)];
 }
 
-export function rotation(angle: number, cx = 0, cy = 0): Matrix {
+function rotation(angle: number, cx = 0, cy = 0): Matrix {
   const [sin, cos] = sinCos(angle);
   return [
     cos,
@@ -1484,7 +1484,7 @@ const pointItem = tracked(
   pointValues,
   (value: PointValue, isReadOnly) => new SVGPoint(TOKEN, value, isReadOnly),
 );
-export const transform = tracked(
+const transform = tracked(
   transformValues,
   (value: TransformValue, isReadOnly) =>
     new SVGTransform(TOKEN, value, isReadOnly),

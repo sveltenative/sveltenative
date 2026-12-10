@@ -393,10 +393,7 @@ export function isReachable(source: SNElement, target: SNElement): boolean {
   return false;
 }
 
-export function referenced(
-  source: SNElement,
-  attribute: string,
-): SNElement | null {
+function referenced(source: SNElement, attribute: string): SNElement | null {
   const explicit = references.get(source)?.get(attribute)?.element.deref();
   if (explicit != null) return isReachable(source, explicit) ? explicit : null;
   const id = source.getAttribute(attribute);

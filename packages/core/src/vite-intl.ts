@@ -319,7 +319,7 @@ export async function intlSource(requested: Array<string>): Promise<string> {
   ].join("\n");
 }
 
-export const INTL_SCRIPT = "intl.js";
+const INTL_SCRIPT = "intl.js";
 const LAZY = "\0sveltenative:intl-lazy";
 
 async function lazyScript(

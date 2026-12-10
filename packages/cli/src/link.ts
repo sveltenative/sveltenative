@@ -1,21 +1,21 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-export type SwiftPackage = {
+type SwiftPackage = {
   url: string;
   version?: string;
   exact?: string;
   products: Array<string>;
 };
 
-export type LinkedIos = {
+type LinkedIos = {
   sources: Array<string>;
   modules: Array<string>;
   packages: Array<SwiftPackage>;
   info: Record<string, unknown>;
 };
 
-export type LinkedAndroid = {
+type LinkedAndroid = {
   sources: Array<string>;
   modules: Array<string>;
   dependencies: Array<string>;

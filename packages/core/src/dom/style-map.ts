@@ -695,7 +695,7 @@ function iterator(items: Array<unknown>): object {
   return result;
 }
 
-export class StylePropertyMapReadOnly {
+class StylePropertyMapReadOnly {
   constructor(...args: Array<unknown>) {
     const [token, element, style] = args;
     if (token !== TOKEN || !(element instanceof Object))
@@ -777,7 +777,7 @@ function appendable(
     throw failure(context, "Cannot append to something that is not a list");
 }
 
-export class StylePropertyMap extends StylePropertyMapReadOnly {
+class StylePropertyMap extends StylePropertyMapReadOnly {
   set(...args: Array<unknown>): void {
     const style = styleOf(this);
     const context = writing("set");

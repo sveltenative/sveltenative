@@ -68,7 +68,7 @@ function stateOf(range: object): RangeState {
   return state;
 }
 
-export class OpaqueRange extends AbstractRange {
+class OpaqueRange extends AbstractRange {
   disconnect(): void {
     const state = stateOf(this);
     state.control = null;
@@ -93,7 +93,7 @@ export class OpaqueRange extends AbstractRange {
   }
 }
 
-export function createValueRange(
+function createValueRange(
   control: SNElement,
   args: Array<unknown>,
   owner: string,

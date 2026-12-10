@@ -251,13 +251,13 @@ function hasStyleElement(node: Node): boolean {
   return false;
 }
 
-export function sanitizeHtml(markup: string, baseURL: string): string {
+function sanitizeHtml(markup: string, baseURL: string): string {
   const fragment = parseFragment(markup);
   clean(fragment, baseOf(fragment, baseURL));
   return serialize(fragment);
 }
 
-export function documentHtml(markup: string, baseURL: string): string {
+function documentHtml(markup: string, baseURL: string): string {
   const document = parse(markup);
   completeUrls(document, baseOf(document, baseURL));
   return serialize(document);

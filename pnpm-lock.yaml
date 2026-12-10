@@ -195,9 +195,6 @@ importers:
       '@sveltejs/package':
         specifier: 3.0.3
         version: 3.0.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)
-      '@sveltejs/vite-plugin-svelte':
-        specifier: ^7.3.3
-        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
       '@sveltenative/cli':
         specifier: workspace:*
         version: link:packages/cli
@@ -234,9 +231,6 @@ importers:
       knip:
         specifier: 6.55.0
         version: 6.55.0(@clack/prompts@1.9.0)
-      lightningcss:
-        specifier: ^1.33.0
-        version: 1.33.0
       lint-staged:
         specifier: ^17.7.0
         version: 17.7.0
@@ -476,6 +470,9 @@ importers:
       '@formatjs/intl-segmenter':
         specifier: 12.3.5
         version: 12.3.5
+      '@sveltejs/kit':
+        specifier: ^3.4.0
+        version: 3.4.0(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.3
         version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
@@ -653,9 +650,6 @@ importers:
       '@awesome.me/webawesome':
         specifier: 3.15.0
         version: 3.15.0(@floating-ui/utils@0.2.12)(@types/node@26.6.11)
-      lit:
-        specifier: 3.3.3
-        version: 3.3.3
 
 packages:
 

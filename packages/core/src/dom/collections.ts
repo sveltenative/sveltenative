@@ -32,7 +32,7 @@ function* tree(root: SNParent): Generator<SNElement> {
   }
 }
 
-export function Option(...args: Array<unknown>): SNElement {
+function Option(...args: Array<unknown>): SNElement {
   const target: unknown = new.target;
   if (target == null)
     throw new TypeError(
@@ -49,7 +49,7 @@ export function Option(...args: Array<unknown>): SNElement {
   return option;
 }
 
-export function liveCollection(
+function liveCollection(
   root: SNParent,
   isMember: (element: SNElement) => boolean,
 ): HTMLCollection {
@@ -124,7 +124,7 @@ function allSupportedNames(): Array<string> {
   return [...names];
 }
 
-export class HTMLAllCollection {
+class HTMLAllCollection {
   constructor(token?: symbol) {
     if (token !== TOKEN)
       throw new TypeError(

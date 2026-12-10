@@ -789,7 +789,7 @@ export class Range extends NodeRange<TreeNode> {
 
 idl(Range, COMPARISONS);
 
-export function doesRangeContain(range: Range, node: TreeNode): boolean {
+function doesRangeContain(range: Range, node: TreeNode): boolean {
   return isContained(slotOf(range), node);
 }
 
@@ -1037,7 +1037,7 @@ export function moveCaretToEnd(control: TextControl): void {
   syncs.push(control, state);
 }
 
-export function selectedText(control: TextControl): string {
+function selectedText(control: TextControl): string {
   const { start, end } = controlSelection(control);
   return control.value.slice(start, end);
 }

@@ -33,7 +33,7 @@ function setOf(target: object): Set<string> {
   return found;
 }
 
-export class ViewTransitionTypeSet {
+class ViewTransitionTypeSet {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
     typeSets.set(this, new Set());
@@ -91,7 +91,7 @@ function stateOf(transition: object): TransitionState {
   return found;
 }
 
-export class ViewTransition {
+class ViewTransition {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
   }

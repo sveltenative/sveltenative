@@ -442,6 +442,12 @@ pub struct Core {
     numbering: bool,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
+    hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
+}
+
+struct HitPlan {
+    tree: stack::PaintTree,
+    placements: Vec<paint::Projective>,
 }
 
 impl Core {
@@ -505,6 +511,7 @@ impl Core {
             numbering: false,
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
+            hits: std::cell::RefCell::default(),
         }
     }
 
@@ -1928,6 +1935,7 @@ impl Core {
             self.resplit();
         }
         self.tree.recycle();
+        self.hits.get_mut().clear();
         self.dirty = false;
     }
 
@@ -3643,8 +3651,11 @@ impl Core {
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        let moves = (self.animation.has_timelines() || !self.pins.is_empty())
-            && self.scroll_offset(id) != (x, y);
+        let changed = self.scroll_offset(id) != (x, y);
+        if changed {
+            self.hits.get_mut().clear();
+        }
+        let moves = changed && (self.animation.has_timelines() || !self.pins.is_empty());
         if moves {
             self.dirty = true;
         }
@@ -4531,6 +4542,24 @@ impl Core {
 
     fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
         let (x, y) = (device::layout_unit(x), device::layout_unit(y));
+        let cached = self.hits.borrow().get(&root).cloned();
+        let plan = match cached {
+            Some(plan) => plan,
+            None => {
+                let plan = Rc::new(self.hit_plan(root)?);
+                self.hits.borrow_mut().insert(root, Rc::clone(&plan));
+                plan
+            }
+        };
+        let HitPlan { tree, placements } = &*plan;
+        tree.roots
+            .iter()
+            .rev()
+            .find_map(|&root| self.hit_node(tree, root, x, y, placements))
+            .map(|id| self.tree.originating(id))
+    }
+
+    fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
         let range = self.range_of(root)?;
         let tree = self.paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
@@ -4553,11 +4582,7 @@ impl Core {
                 None => step,
             };
         }
-        tree.roots
-            .iter()
-            .rev()
-            .find_map(|&root| self.hit_node(&tree, root, x, y, &placements))
-            .map(|id| self.tree.originating(id))
+        Some(HitPlan { tree, placements })
     }
 
     fn hit_node(

@@ -39,7 +39,6 @@
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
     "@sveltejs/package": "3.0.3",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@sveltenative/cli": "workspace:*",
     "@sveltenative/ui": "workspace:*",
     "@types/node": "^26.6.11",
@@ -52,7 +51,6 @@
     "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-svelte": "^3.24.1",
     "knip": "6.55.0",
-    "lightningcss": "^1.33.0",
     "lint-staged": "^17.7.0",
     "mdn-data": "2.38.1",
     "opentype.js": "^2.0.0",

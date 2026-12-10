@@ -40,7 +40,7 @@ const FILTER_CONSTANTS = {
   SHOW_NOTATION: 0x8_00,
 };
 
-export const NodeFilter = Object.defineProperty(
+const NodeFilter = Object.defineProperty(
   (): never => {
     throw new TypeError("Illegal constructor");
   },
@@ -173,7 +173,7 @@ function traverse(slot: Slot, isNext: boolean): TraversalNode | null {
   return node;
 }
 
-export class NodeIterator {
+class NodeIterator {
   constructor(
     root: TraversalNode,
     whatToShow: number,
@@ -294,7 +294,7 @@ function after(slot: Slot, from: TraversalNode): TraversalNode | null {
   return null;
 }
 
-export class TreeWalker {
+class TreeWalker {
   constructor(
     root: TraversalNode,
     whatToShow: number,
