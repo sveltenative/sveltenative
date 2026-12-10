@@ -4,6 +4,7 @@ import {
   document,
   flush,
   nodesOf,
+  nodeTree,
   slots,
   SNComment,
   SNElement,
@@ -157,7 +158,7 @@ function asNode(value: unknown): Node | null {
 }
 
 function parentOf(node: Node): SNElement | null {
-  return node.parentElement;
+  return nodeTree.element(node);
 }
 
 function childrenOf(node: Node): Array<SNChild> {
@@ -170,14 +171,14 @@ function nextSkippingChildren(node: Node): Node | null {
     current != null;
     current = parentOf(current)
   ) {
-    const sibling = asNode(current.nextSibling);
+    const sibling = asNode(nodeTree.next(current));
     if (sibling != null) return sibling;
   }
   return null;
 }
 
 function next(node: Node): Node | null {
-  return asNode(node.firstChild) ?? nextSkippingChildren(node);
+  return asNode(nodeTree.first(node)) ?? nextSkippingChildren(node);
 }
 
 function isDescendantOf(node: Node, ancestor: Node): boolean {
@@ -470,9 +471,9 @@ function previousText(node: Node): SNText | null {
     current = parentOf(current)
   ) {
     for (
-      let sibling = asNode(current.previousSibling);
+      let sibling = asNode(nodeTree.previous(current));
       sibling != null;
-      sibling = asNode(sibling.previousSibling)
+      sibling = asNode(nodeTree.previous(sibling))
     ) {
       const found = lastText(sibling);
       if (found != null) return found;
@@ -640,7 +641,7 @@ class Styles {
 
   private differing(element: SNElement): PropertySet {
     const own = this.editingProperties(element, true);
-    const parent = element.parentElement;
+    const parent = nodeTree.element(element);
     if (parent == null) return own;
     const inherited = this.editingProperties(parent, true);
     const properties = [...own.list];
@@ -735,7 +736,7 @@ class Styles {
   }
 
   removeConflicting(style: PropertySet, element: SNElement): void {
-    if (element.parentElement == null || style.isEmpty) return;
+    if (nodeTree.element(element) == null || style.isEmpty) return;
     style.removeAll(this.differing(element).list.map(({ name }) => name));
   }
 
@@ -860,7 +861,7 @@ class Traverser {
     pastEnd: Node | null,
   ): boolean {
     this.appendStartMarkup(node);
-    if (node.firstChild == null) {
+    if (nodeTree.first(node) == null) {
       this.appendEndMarkup(node);
       this.closed = node;
       return false;
@@ -926,7 +927,7 @@ class Traverser {
       this.closeAncestors(null);
       return following;
     }
-    if (node.nextSibling != null) return following;
+    if (nodeTree.next(node) != null) return following;
     this.closeAncestors(following);
     this.wrapUnopened(node, following);
     return following;
@@ -1446,11 +1447,11 @@ class PlainText {
       node instanceof SNElement &&
       !this.layout.isInDisplayNone(node) &&
       this.layout.computed(node, "display") === "contents";
-    return hasLayout || isContents ? asNode(node.firstChild) : null;
+    return hasLayout || isContents ? asNode(nodeTree.first(node)) : null;
   }
 
   private climb(node: Node): Node | null | undefined {
-    let following = asNode(node.nextSibling);
+    let following = asNode(nodeTree.next(node));
     let current = node;
     let parent = parentOf(current);
     while (following == null && parent != null) {
@@ -1466,7 +1467,7 @@ class PlainText {
           this.layout.isBlock(parent))
       )
         this.exit(current);
-      following = asNode(current.nextSibling);
+      following = asNode(nodeTree.next(current));
     }
     return following;
   }

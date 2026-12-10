@@ -973,6 +973,13 @@ export const nodeTree = {
     kindOf(node) === "document" ? null : slots(node as SNNode).next,
   previous: (node: object): SNChild | null =>
     kindOf(node) === "document" ? null : slots(node as SNNode).prev,
+  element: (node: object): SNElement | null => {
+    if (kindOf(node) === "document") return null;
+    const { parent } = slots(node as SNNode);
+    return parent instanceof SNElement ? parent : null;
+  },
+  owner: (node: object): SNDocument | null =>
+    kindOf(node) === "document" ? null : ownerOf(node),
   children: (node: object): Array<SNChild> => [...nodesOf(node as SNNode)],
   type: (node: object): number => NODE_TYPES[kindOf(node)],
 };
@@ -1047,9 +1054,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   get parentElement(): SNElement | null {
-    if (kindOf(this) === "document") return null;
-    const { parent } = slots(this);
-    return parent instanceof SNElement ? parent : null;
+    return nodeTree.element(this);
   }
 
   get nextSibling(): SNChild | null {
@@ -1143,7 +1148,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   hasChildNodes(): boolean {
-    return this.firstChild != null;
+    return nodeTree.first(this) != null;
   }
 
   getRootNode(options?: { composed?: boolean }): SNNode | SNDocument {
@@ -5092,9 +5097,9 @@ const fixup = { isPending: false, isPosted: false };
 function canKeepFocus(element: SNElement): boolean {
   if (!isFocusable(element) || !isRendered(element)) return false;
   for (
-    let current: SNElement = element, parent = current.parentElement;
+    let current: SNElement = element, parent = nodeTree.element(current);
     parent != null;
-    current = parent, parent = parent.parentElement
+    current = parent, parent = nodeTree.element(parent)
   )
     if (
       slots(parent).tag === "details" &&
@@ -5671,7 +5676,7 @@ function isRendered(element: SNElement): boolean {
   for (
     let current: SNElement | null = element;
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   )
     if (computedOf(current, "display") === "none") return false;
   return true;

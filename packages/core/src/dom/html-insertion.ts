@@ -101,7 +101,7 @@ function place(
     }
     case "prepend": {
       const container = containerOf(target);
-      invoke(container, "insertBefore", fragment, container.firstChild);
+      invoke(container, "insertBefore", fragment, nodeTree.first(container));
       break;
     }
     case "before": {
@@ -110,7 +110,7 @@ function place(
     }
     case "after": {
       if (parent != null)
-        invoke(parent, "insertBefore", fragment, target.nextSibling);
+        invoke(parent, "insertBefore", fragment, nodeTree.next(target));
       break;
     }
     case "replaceWith": {

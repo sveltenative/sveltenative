@@ -8,7 +8,7 @@ export const probes: Record<string, () => unknown> = {
   shadowedTreeNames() {
     const box = document.createElement("div");
     box.innerHTML =
-      '<p>before</p><form><input name="parentNode"><input name="childNodes"><input name="nodeType"><input name="firstChild"><input name="nextSibling"><span>text</span></form><p>after</p>';
+      '<p>before</p><form><input name="parentNode"><input name="childNodes"><input name="nodeType"><input name="firstChild"><input name="nextSibling"><input name="parentElement"><input name="ownerDocument"><span>text</span></form><p>after</p>';
     document.body.append(box);
     const form = box.querySelector("form")!;
     const span = form.querySelector("span")!;
@@ -40,9 +40,22 @@ export const probes: Record<string, () => unknown> = {
     });
     span.dispatchEvent(new Event("ping", { bubbles: true, composed: true }));
     span.insertAdjacentHTML("afterend", "<b>new</b>");
+    form.insertAdjacentHTML("afterbegin", "<em>first</em>");
     const inserted = [...form.children].map((element) => element.tagName);
+    const hasChildren = form.hasChildNodes();
+    const closest = span.closest("div")?.nodeName;
+    const rendered = [Reflect.get(span, "innerText"), span.isContentEditable];
     box.remove();
-    return { shadowed: isShadowed, ranged, walked, path, inserted };
+    return {
+      shadowed: isShadowed,
+      ranged,
+      walked,
+      path,
+      inserted,
+      hasChildren,
+      closest,
+      rendered,
+    };
   },
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");

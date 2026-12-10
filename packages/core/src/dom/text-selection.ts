@@ -109,14 +109,22 @@ function userSelect(element: SNElement | null): string {
 }
 
 function isControl(element: SNElement | null): boolean {
-  for (let current = element; current != null; current = current.parentElement)
+  for (
+    let current = element;
+    current != null;
+    current = nodeTree.element(current)
+  )
     if (isTextControl(current) || slots(current).tag === "select") return true;
   return false;
 }
 
 function wholeOf(element: SNElement | null): SNElement | null {
   let found: SNElement | null = null;
-  for (let current = element; current != null; current = current.parentElement)
+  for (
+    let current = element;
+    current != null;
+    current = nodeTree.element(current)
+  )
     if (computedOf(current, "user-select") === "all") found = current;
   return found;
 }
@@ -148,9 +156,9 @@ function isBlock(element: SNElement): boolean {
 
 function blockOf(node: SNText): SNElement | null {
   for (
-    let current = node.parentElement;
+    let current = nodeTree.element(node);
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   )
     if (isBlock(current)) return current;
   return null;
@@ -162,7 +170,7 @@ function collectRun(
 ): void {
   for (const child of nodesOf(element)) {
     if (child instanceof SNText) {
-      const isSkipped = userSelect(child.parentElement) === "none";
+      const isSkipped = userSelect(nodeTree.element(child)) === "none";
       pieces.push(isSkipped ? [null, "\n"] : [child, child.data]);
     } else if (child instanceof SNElement) {
       if (isBlock(child) || slots(child).tag === "br")
@@ -230,7 +238,11 @@ function wordAround(node: SNText, offset: number): Range | null {
 }
 
 function isLink(element: SNElement | null): boolean {
-  for (let current = element; current != null; current = current.parentElement)
+  for (
+    let current = element;
+    current != null;
+    current = nodeTree.element(current)
+  )
     if (
       (slots(current).tag === "a" || slots(current).tag === "area") &&
       current.hasAttribute("href")
@@ -357,7 +369,7 @@ function highlightParts(
   if (root == null) return [];
   const parts: Array<{ part: Array<number>; element: SNElement }> = [];
   for (const text of textsIn(root)) {
-    const parent = text.parentElement;
+    const parent = nodeTree.element(text);
     if (
       parent == null ||
       !range.intersectsNode(asTree(text)) ||
