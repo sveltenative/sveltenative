@@ -240,15 +240,15 @@ const INVALID_AVERAGE_WIDTH: [&str; 34] = [
 ];
 
 pub(crate) fn snap(px: f32) -> f32 {
-    (px * 64.0).trunc() / 64.0
+    crate::device::trunc_unit(px)
 }
 
 fn ceil64(value: f64) -> f32 {
-    ((value * 64.0 - 1e-3).ceil() / 64.0) as f32
+    crate::device::ceil_unit(value)
 }
 
 fn floor64(value: f32) -> f32 {
-    (value * 64.0).floor() / 64.0
+    crate::device::floor_unit(value)
 }
 
 fn is_mixed(len: Len) -> bool {
@@ -1409,7 +1409,8 @@ impl<'a> Layout<'a> {
             Some(symbol) => {
                 let font = self.state.fonts.id(style, self.measurer);
                 let ascent = self.state.fonts.metrics(font).ascent;
-                -crate::generated::symbol_offset(symbol, style.font_size, ascent) - 8.0
+                -crate::generated::symbol_offset(symbol, style.font_size, ascent)
+                    - 8.0 / crate::device::scale()
             }
             None => -size.width,
         };
@@ -1954,7 +1955,11 @@ impl<'a> Layout<'a> {
             if style.min_height.is_none() {
                 let font = self.state.fonts.id(style, self.measurer);
                 let line = style.used_line_height(self.state.fonts.metrics(font).line_height);
-                let inner = if style.appearance { 2.0 } else { 0.0 };
+                let inner = if style.appearance {
+                    2.0 * crate::device::trunc(1.0)
+                } else {
+                    0.0
+                };
                 node.min_size.height =
                     LengthPercentageAuto::length(line + inner + edges(style, 0, 2));
             }
@@ -2028,7 +2033,7 @@ impl<'a> Layout<'a> {
             }
             widest = widest.max(self.state.fonts.width(font, &label, style, self.measurer));
         }
-        node.size.width = Dimension::length((widest - 1e-3).ceil().max(0.0));
+        node.size.width = Dimension::length(crate::device::ceil(widest).max(0.0));
     }
 
     fn size_labeled(
@@ -2084,7 +2089,7 @@ impl<'a> Layout<'a> {
             ) + inset(button_style, 1, 3)
                 + button_style.margin[end].map_or(0.0, |margin| margin.px);
         }
-        let width = ((34.0 * zero).max(content) - 1e-3).ceil();
+        let width = crate::device::ceil((34.0 * zero).max(content));
         let edges = if is_border_box {
             inset(style, 1, 3)
         } else {
@@ -2149,14 +2154,14 @@ impl<'a> Layout<'a> {
                     }
                 };
                 let line = style.used_line_height(metrics.line_height);
-                let whole = line.trunc();
+                let whole = crate::device::trunc(line);
                 let normal = !is_area
                     && (style.font_size >= whole
                         || style
                             .height
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: (sizing.columns * average + extra - 1e-3).ceil()
+                    width: crate::device::ceil(sizing.columns * average + extra)
                         + sizing.decoration
                         + gutter(style.overflow_y, true),
                     height: sizing.rows * if normal { metrics.line_height } else { line }

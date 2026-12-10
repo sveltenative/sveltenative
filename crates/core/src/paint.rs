@@ -426,7 +426,8 @@ pub fn tile(
             1 => {
                 let count = (area[axis] / length).floor();
                 if count > 1.0 {
-                    let gap = ((area[axis] - count * length) / (count - 1.0) * 64.0).round() / 64.0;
+                    let gap =
+                        crate::device::round_unit((area[axis] - count * length) / (count - 1.0));
                     rect[axis] = origin[axis];
                     step[axis] = length + gap;
                 }
@@ -1086,7 +1087,7 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             "thick" => Some(5.0),
             _ => px(value, units).filter(|width| *width >= 0.0),
         }
-        .map(|width| paint.outline_width = width)
+        .map(|width| paint.outline_width = crate::device::line_width(width))
         .is_some(),
         "outline-style" => keyword(&OUTLINE_STYLES, value)
             .map(|style| paint.outline_style = style)
@@ -1100,7 +1101,7 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             parsed.map(|color| paint.outline_color = color).is_some()
         }
         "outline-offset" => px(value, units)
-            .map(|offset| paint.outline_offset = offset)
+            .map(|offset| paint.outline_offset = crate::device::trunc(offset))
             .is_some(),
         "filter" | "backdrop-filter" => {
             let parsed = if value == "none" {
@@ -1569,7 +1570,7 @@ pub fn perspective_origin_css(paint: &Paint, size: [f32; 2]) -> String {
     let px = |value: f32| {
         format!(
             "{}px",
-            values::serialize_number((value * 64.0).trunc() / 64.0)
+            values::serialize_number(crate::device::trunc_unit(value))
         )
     };
     format!("{} {}", px(x.resolve(size[0])), px(y.resolve(size[1])))
@@ -1638,7 +1639,10 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
                 }
             }
         },
-        "outline-width" => format!("{}px", values::serialize_number(paint.outline_width)),
+        "outline-width" => format!(
+            "{}px",
+            values::serialize_number(crate::device::line_width(paint.outline_width))
+        ),
         "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
         "outline-color" => paint.outline_color.resolve(current).to_css(),
         "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
