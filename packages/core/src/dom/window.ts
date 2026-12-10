@@ -46,10 +46,13 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
+import { installFrames } from "./frame.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
+import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Entry = {
@@ -712,6 +715,8 @@ function installStorageManager(): { storage?: StorageManager } {
 export function installWindow(): void {
   const host = nativeHost();
   history.load(initialURL());
+  installFrames();
+  installScripts();
   const define = (name: string, value: unknown): void => {
     Object.defineProperty(globalThis, name, {
       value,
@@ -843,6 +848,7 @@ export function installWindow(): void {
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
+    ...installTraversal(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

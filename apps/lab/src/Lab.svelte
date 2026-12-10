@@ -11,6 +11,7 @@
   import * as Popover from "#ui/popover";
   import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
+  import Frames from "./Frames.svelte";
   import Workers from "./Workers.svelte";
 
   let name = $state("Ada Lovelace");
@@ -468,6 +469,8 @@
   </section>
 
   <Workers />
+
+  <Frames />
 
   <NotesCard />
 </main>

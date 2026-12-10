@@ -189,3 +189,20 @@ it("keeps notes in IndexedDB across launches", async () => {
     ).toEqual(["Call Ada"]);
   });
 });
+
+it("trades messages with the srcdoc frame", async () => {
+  const app = open();
+  const element = byClass(app, "message-frame");
+  const frame = app.natives.frame(element);
+  expect(frame.attributes.get("srcdoc")).toContain("Say hello");
+  await vi.waitFor(() => {
+    expect(frame.loads).toBe(1);
+  });
+  app.click(byClass(app, "ping"));
+  expect(frame.messages).toEqual([{ data: "ping", targetOrigin: "*" }]);
+  frame.reply("pong");
+  app.settle();
+  expect(text(app, byClass(app, "frame-messages"))).toBe(
+    `From the frame: pong (${frame.origin})`,
+  );
+});

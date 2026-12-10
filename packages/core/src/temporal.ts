@@ -201,7 +201,7 @@ export type TemporalRange = {
 
 export function temporalRange(
   type: string,
-  attributes: ReadonlyMap<string, string>,
+  attributes: Pick<ReadonlyMap<string, string>, "get">,
   defaultValue: string | null,
 ): TemporalRange {
   const stepping = STEPPING[type] ?? STEPPING.date!;
