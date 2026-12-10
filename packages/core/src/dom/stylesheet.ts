@@ -13,7 +13,7 @@ import {
   SNShadowRoot,
   watchSheetOwners,
 } from "#renderer";
-import { dispatch, DOMException, Event } from "#web/events";
+import { dispatch, DOMException, Event, trust } from "#web/events";
 import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
 
 type Scope = {
@@ -741,7 +741,7 @@ function release(element: SNElement, owner: Owner): void {
 
 function fire(element: SNElement, type: string): void {
   const event = new Event(type);
-  event.isTrusted = true;
+  trust(event);
   dispatch(element, event);
 }
 

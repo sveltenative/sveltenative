@@ -15,7 +15,7 @@ import {
   slots,
   SNElement,
 } from "#renderer";
-import { dispatch, DOMException, Event, ToggleEvent } from "#web/events";
+import { dispatch, DOMException, Event, ToggleEvent, trust } from "#web/events";
 
 type ToggleState = "open" | "closed";
 type PopoverState = "auto" | "manual" | "hint";
@@ -36,7 +36,7 @@ const CLOSED_BY = new Set<string>(["any", "closerequest", "none"]);
 const TARGET_ACTIONS = new Set<string>(["toggle", "show", "hide"]);
 
 function trusted(event: Event): Event {
-  event.isTrusted = true;
+  trust(event);
   return event;
 }
 

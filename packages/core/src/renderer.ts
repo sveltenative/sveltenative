@@ -9,7 +9,7 @@ import type {
   HTMLOptionsCollection,
   NodeList,
 } from "./dom/lists.ts";
-import type { TreeNode } from "./dom/selection.ts";
+import type { CaretPosition, TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
@@ -55,7 +55,7 @@ import { installObservable } from "./dom/observable.ts";
 import { installReflection, parserCreated } from "./dom/reflection.ts";
 import {
   attachRangeDocument,
-  CaretPosition,
+  caretPosition,
   controlSelection,
   directionOf,
   moveCaretToEnd,
@@ -104,6 +104,7 @@ import {
   DOMException,
   Event,
   EVENT_PARENT,
+  eventSlot,
   EventTarget,
   FocusEvent,
   FormDataEvent,
@@ -120,6 +121,7 @@ import {
   ToggleEvent,
   Touch,
   TouchEvent,
+  trust,
   userActivation,
   withEventHandlers,
 } from "./web/events.ts";
@@ -3058,7 +3060,7 @@ export class SNShadowRoot extends SNFragment {
   }
 
   override [EVENT_PARENT](event: Event): EventTarget | null {
-    const origin = event.dispatchTarget;
+    const origin = eventSlot(event).dispatchTarget;
     return !event.composed &&
       origin instanceof SNNode &&
       rootOf(origin) === this
@@ -3336,7 +3338,7 @@ function scheduleSlots(): void {
     slotting.signals.clear();
     for (const slot of signals) {
       const event = new Event("slotchange", { bubbles: true });
-      event.isTrusted = true;
+      trust(event);
       dispatch(slot, event);
     }
   });
@@ -4332,7 +4334,7 @@ export class SNDocument extends EventTarget {
 
   caretPositionFromPoint(x: number, y: number): CaretPosition | null {
     const point = caretPoint(x, y);
-    return point == null ? null : new CaretPosition(point[0], point[1]);
+    return point == null ? null : caretPosition(point[0], point[1]);
   }
 
   caretRangeFromPoint(x: number, y: number): Range | null {
@@ -4956,7 +4958,7 @@ function queueEvent(target: EventTarget, event: Event, at: number): void {
       queued.event.type === event.type,
   );
   if (isQueued) return;
-  event.isTrusted = true;
+  trust(event);
   frames.queue.push({ at, target, event });
   requestFrame();
 }
@@ -7091,7 +7093,7 @@ function queueDetailsToggle(details: SNElement, isOpen: boolean): void {
     detailsToggles.delete(slots(details).nodeId);
     if (state == null) return;
     const event = new ToggleEvent("toggle", state);
-    event.isTrusted = true;
+    trust(event);
     dispatch(details, event);
   }, 0);
 }
@@ -7205,7 +7207,7 @@ function createEvent(type: string, fired: FireInit): Event {
 
 function fire(target: SNElement, type: string, init: FireInit = {}): Event {
   const event = createEvent(type, init);
-  event.isTrusted = true;
+  trust(event);
   dispatch(target, event);
   return event;
 }
@@ -7553,7 +7555,7 @@ function click(
     detail: 1,
     ...at,
   });
-  event.isTrusted = isTrusted;
+  trust(event, isTrusted);
   dispatch(target, event);
   if (event.defaultPrevented) {
     toggled?.restore();
@@ -7657,7 +7659,7 @@ function fireTouch(target: SNElement, type: string, point: Point): Event {
     targetTouches: isDown ? [touch] : [],
     changedTouches: [touch],
   });
-  event.isTrusted = true;
+  trust(event);
   dispatch(target, event);
   return event;
 }
@@ -7861,7 +7863,7 @@ function didPaste(element: SNElement, value: string): boolean {
     composed: true,
     clipboardData: pastedData(entries),
   });
-  paste.isTrusted = true;
+  trust(paste);
   dispatch(target, paste);
   if (paste.defaultPrevented) return false;
   const plain = entries.find((entry) => entry.type === "text/plain");

@@ -61,6 +61,7 @@ import {
   Touch,
   TouchEvent,
   TouchList,
+  trust,
   UIEvent,
   uncaughtEvent,
   userActivation,
@@ -123,7 +124,7 @@ function withoutHash(url: URL): string {
 }
 
 function fireOnWindow(event: Event): void {
-  event.isTrusted = true;
+  trust(event);
   dispatch(windowTarget, event);
 }
 
@@ -661,14 +662,14 @@ export function keyboardChanged(inset: number): void {
   if (inset === visualViewport.keyboard) return;
   visualViewport.keyboard = inset;
   const event = new Event("resize");
-  event.isTrusted = true;
+  trust(event);
   dispatch(visualViewport, event);
 }
 
 export function viewportResized(): void {
   fireOnWindow(new Event("resize"));
   const event = new Event("resize");
-  event.isTrusted = true;
+  trust(event);
   dispatch(visualViewport, event);
 }
 
@@ -880,7 +881,7 @@ export function installWindow(): void {
   host.visibility = (isHidden) => {
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });
-    event.isTrusted = true;
+    trust(event);
     dispatch(document, event);
     fireOnWindow(
       new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {

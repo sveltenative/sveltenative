@@ -13,6 +13,7 @@ import {
   DOMException,
   Event,
   EventTarget,
+  trust,
   withEventHandlers,
 } from "#web/events";
 import {
@@ -1098,7 +1099,7 @@ function deliver(event: WireEvent): void {
     const dom = event.type.startsWith("transition")
       ? new TransitionEvent(event.type, { ...init, propertyName: event.name })
       : new AnimationEvent(event.type, { ...init, animationName: event.name });
-    dom.isTrusted = true;
+    trust(dom);
     dispatch(target, dom);
     return;
   }
@@ -1109,7 +1110,7 @@ function deliver(event: WireEvent): void {
       currentTime: decode(event.currentTime),
       timelineTime: event.timelineTime,
     });
-    out.isTrusted = true;
+    trust(out);
     return out;
   };
   switch (event.type) {

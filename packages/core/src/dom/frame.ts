@@ -11,7 +11,13 @@ import {
   watchElements,
 } from "#renderer";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
-import { dispatch, DOMException, Event, MessageEvent } from "#web/events";
+import {
+  dispatch,
+  DOMException,
+  Event,
+  MessageEvent,
+  trust,
+} from "#web/events";
 import { IntersectionObserver } from "#web/intersection";
 import type { DOMTokenList } from "./token-list.ts";
 import { shell } from "./frame-shell.ts";
@@ -279,7 +285,7 @@ class Frame {
       }
       case "load": {
         const event = new Event("load");
-        event.isTrusted = true;
+        trust(event);
         dispatch(this.element, event);
         break;
       }
@@ -293,7 +299,7 @@ class Frame {
           origin: shellEvent.origin,
           source: this.window,
         });
-        event.isTrusted = true;
+        trust(event);
         dispatch(windowTarget, event);
         break;
       }

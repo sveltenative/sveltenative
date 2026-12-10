@@ -1,6 +1,6 @@
 import type { SNElement } from "#renderer";
 import { onFlush, SNDocument, watchElements } from "#renderer";
-import { dispatch, Event, report } from "#web/events";
+import { dispatch, Event, report, trust } from "#web/events";
 
 const CLASSIC = new Set([
   "",
@@ -19,7 +19,7 @@ const state: { current: SNElement | null; isInstalled: boolean } = {
 
 function fire(element: SNElement, type: string): void {
   const event = new Event(type);
-  event.isTrusted = true;
+  trust(event);
   dispatch(element, event);
 }
 

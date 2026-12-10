@@ -2,9 +2,16 @@ import type { SNElement } from "#renderer";
 import type { DOMRectList } from "#web/geometry";
 import { DOMException } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
+import { idl } from "#web/idl";
+import {
+  AbstractRange,
+  NodeRange,
+  RANGE_TOKEN,
+  setBounds,
+  StaticRange,
+} from "./abstract-range.ts";
 import { method } from "./node-members.ts";
 
-const TOKEN = Symbol("OpaqueRange");
 const VALUE_TYPES = new Set(["text", "search", "url", "tel", "password"]);
 
 type RangeState = {
@@ -61,25 +68,6 @@ function stateOf(range: object): RangeState {
   return state;
 }
 
-export class AbstractRange {
-  constructor(token?: symbol) {
-    if (token !== TOKEN) throw new TypeError("Illegal constructor");
-  }
-
-  get collapsed(): boolean {
-    const { start, end } = stateOf(this);
-    return start === end;
-  }
-
-  get startOffset(): number {
-    return stateOf(this).start;
-  }
-
-  get endOffset(): number {
-    return stateOf(this).end;
-  }
-}
-
 export class OpaqueRange extends AbstractRange {
   disconnect(): void {
     const state = stateOf(this);
@@ -127,8 +115,18 @@ export function createValueRange(
       `${context}Start or end offset exceeds value length.`,
       "IndexSizeError",
     );
-  const range = new OpaqueRange(TOKEN);
+  const range = new OpaqueRange(RANGE_TOKEN);
   states.set(range, { control, start, end: Math.max(start, end), value });
+  setBounds(range, {
+    startContainer: null,
+    endContainer: null,
+    get startOffset() {
+      return stateOf(range).start;
+    },
+    get endOffset() {
+      return stateOf(range).end;
+    },
+  });
   return range;
 }
 
@@ -136,11 +134,6 @@ export function installOpaqueRanges(prototypes: {
   input: object;
   textarea: object;
 }): void {
-  for (const type of [AbstractRange, OpaqueRange])
-    Object.defineProperty(type.prototype, Symbol.toStringTag, {
-      configurable: true,
-      value: type.name,
-    });
   Object.defineProperty(prototypes.input, "createValueRange", {
     ...method(
       "HTMLInputElement",
@@ -161,4 +154,11 @@ export function installOpaqueRanges(prototypes: {
   });
 }
 
-export const rangeGlobals = { AbstractRange, OpaqueRange };
+idl(OpaqueRange);
+
+export const rangeGlobals = {
+  AbstractRange,
+  NodeRange,
+  StaticRange,
+  OpaqueRange,
+};

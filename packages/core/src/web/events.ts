@@ -1,3 +1,5 @@
+import { idl, illegal, slotted } from "./idl.ts";
+
 export const EVENT_PARENT = Symbol("eventParent");
 export const EVENT_OWNER = Symbol("eventOwner");
 export const LISTENER_CHANGED = Symbol("listenerChanged");
@@ -26,16 +28,94 @@ const CODES: Record<string, number> = {
   DataCloneError: 25,
 };
 
-export class DOMException extends Error {
-  override readonly name: string;
-  readonly code: number;
+const LEGACY_CODES = {
+  INDEX_SIZE_ERR: 1,
+  DOMSTRING_SIZE_ERR: 2,
+  HIERARCHY_REQUEST_ERR: 3,
+  WRONG_DOCUMENT_ERR: 4,
+  INVALID_CHARACTER_ERR: 5,
+  NO_DATA_ALLOWED_ERR: 6,
+  NO_MODIFICATION_ALLOWED_ERR: 7,
+  NOT_FOUND_ERR: 8,
+  NOT_SUPPORTED_ERR: 9,
+  INUSE_ATTRIBUTE_ERR: 10,
+  INVALID_STATE_ERR: 11,
+  SYNTAX_ERR: 12,
+  INVALID_MODIFICATION_ERR: 13,
+  NAMESPACE_ERR: 14,
+  INVALID_ACCESS_ERR: 15,
+  VALIDATION_ERR: 16,
+  TYPE_MISMATCH_ERR: 17,
+  SECURITY_ERR: 18,
+  NETWORK_ERR: 19,
+  ABORT_ERR: 20,
+  URL_MISMATCH_ERR: 21,
+  QUOTA_EXCEEDED_ERR: 22,
+  TIMEOUT_ERR: 23,
+  INVALID_NODE_TYPE_ERR: 24,
+  DATA_CLONE_ERR: 25,
+};
 
-  constructor(message = "", name = "Error") {
-    super(message);
-    this.name = name;
-    this.code = CODES[name] ?? 0;
+const exceptions = slotted<{ message: string; name: string }>();
+
+const captureStack = Reflect.get(Error, "captureStackTrace") as
+  | ((target: object, constructor: unknown) => void)
+  | undefined;
+
+export class DOMException {
+  declare readonly stack?: string;
+
+  constructor(message: unknown = "", name: unknown = "Error") {
+    exceptions.slots.set(this, {
+      message: String(message),
+      name: String(name),
+    });
+    captureStack?.(this, DOMException);
+  }
+
+  get code(): number {
+    return CODES[exceptions.slot(this).name] ?? 0;
+  }
+
+  get name(): string {
+    return exceptions.slot(this).name;
+  }
+
+  get message(): string {
+    return exceptions.slot(this).message;
   }
 }
+
+Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+idl(DOMException, LEGACY_CODES);
+
+export function ConstructedDOMException(
+  this: object | undefined,
+  message: unknown = "",
+  name: unknown = "Error",
+): void {
+  if (this === undefined)
+    throw new TypeError(
+      "Failed to construct 'DOMException': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
+    );
+  exceptions.slots.set(this, { message: String(message), name: String(name) });
+}
+
+Object.defineProperties(ConstructedDOMException, {
+  name: { value: "DOMException" },
+  length: { value: 0 },
+  prototype: { value: DOMException.prototype, writable: false },
+});
+for (const [key, value] of Object.entries(LEGACY_CODES))
+  Object.defineProperty(ConstructedDOMException, key, {
+    value,
+    enumerable: true,
+  });
+Object.defineProperty(DOMException.prototype, "constructor", {
+  value: ConstructedDOMException,
+  writable: true,
+  configurable: true,
+});
 
 export type EventInit = {
   bubbles?: boolean;
@@ -60,90 +140,183 @@ export function setShadows(next: Shadows): void {
   shadows.current = next;
 }
 
+type EventSlot = {
+  type: string;
+  bubbles: boolean;
+  cancelable: boolean;
+  composed: boolean;
+  timeStamp: number;
+  isTrusted: boolean;
+  target: object | null;
+  owner: object | null;
+  related: object | null;
+  phase: number;
+  isCanceled: boolean;
+  isStopped: boolean;
+  isImmediateStopped: boolean;
+  isDispatching: boolean;
+  isPassive: boolean;
+  dispatchTarget: EventTarget | null;
+  path: Array<EventTarget>;
+  current: EventTarget | null;
+};
+
+const { slots: eventSlots, slot: eventSlot } = slotted<EventSlot>();
+
+export { eventSlot };
+
+export function trust(event: Event, isTrusted = true): void {
+  eventSlot(event).isTrusted = isTrusted;
+}
+
+function isTrusted(this: Event): boolean {
+  return eventSlot(this).isTrusted;
+}
+
+Object.defineProperty(isTrusted, "name", { value: "get isTrusted" });
+const TRUSTED = { get: isTrusted, enumerable: true, configurable: false };
+
 export class Event {
-  static readonly NONE = NONE;
-  static readonly CAPTURING_PHASE = CAPTURING_PHASE;
-  static readonly AT_TARGET = AT_TARGET;
-  static readonly BUBBLING_PHASE = BUBBLING_PHASE;
-  readonly NONE = NONE;
-  readonly CAPTURING_PHASE = CAPTURING_PHASE;
-  readonly AT_TARGET = AT_TARGET;
-  readonly BUBBLING_PHASE = BUBBLING_PHASE;
-  readonly type: string;
-  readonly bubbles: boolean;
-  readonly cancelable: boolean;
-  readonly composed: boolean;
-  readonly timeStamp = performance.now();
-  isTrusted = false;
-  target: object | null = null;
-  listenerOwner: object | null = null;
-  eventPhase = NONE;
-  defaultPrevented = false;
-  isStopped = false;
-  isImmediateStopped = false;
-  isDispatching = false;
-  isInPassiveListener = false;
-  dispatchTarget: EventTarget | null = null;
-  path: Array<EventTarget> = [];
-  current: EventTarget | null = null;
+  declare static readonly NONE: number;
+  declare static readonly CAPTURING_PHASE: number;
+  declare static readonly AT_TARGET: number;
+  declare static readonly BUBBLING_PHASE: number;
+  declare readonly NONE: number;
+  declare readonly CAPTURING_PHASE: number;
+  declare readonly AT_TARGET: number;
+  declare readonly BUBBLING_PHASE: number;
+  declare readonly isTrusted: boolean;
 
   constructor(type: string, init: EventInit = {}) {
     if (arguments.length === 0)
       throw new TypeError(
         "Failed to construct 'Event': 1 argument required, but only 0 present.",
       );
-    this.type = type;
-    this.bubbles = init.bubbles ?? false;
-    this.cancelable = init.cancelable ?? false;
-    this.composed = init.composed ?? false;
+    eventSlots.set(this, {
+      type,
+      bubbles: init.bubbles ?? false,
+      cancelable: init.cancelable ?? false,
+      composed: init.composed ?? false,
+      timeStamp: performance.now(),
+      isTrusted: false,
+      target: null,
+      owner: null,
+      related: null,
+      phase: NONE,
+      isCanceled: false,
+      isStopped: false,
+      isImmediateStopped: false,
+      isDispatching: false,
+      isPassive: false,
+      dispatchTarget: null,
+      path: [],
+      current: null,
+    });
+    Object.defineProperty(this, "isTrusted", TRUSTED);
+  }
+
+  get type(): string {
+    return eventSlot(this).type;
+  }
+
+  get target(): object | null {
+    return eventSlot(this).target;
   }
 
   get currentTarget(): object | null {
-    return this.listenerOwner;
+    return eventSlot(this).owner;
+  }
+
+  get eventPhase(): number {
+    return eventSlot(this).phase;
+  }
+
+  get bubbles(): boolean {
+    return eventSlot(this).bubbles;
+  }
+
+  get cancelable(): boolean {
+    return eventSlot(this).cancelable;
+  }
+
+  get defaultPrevented(): boolean {
+    return eventSlot(this).isCanceled;
+  }
+
+  get composed(): boolean {
+    return eventSlot(this).composed;
+  }
+
+  get timeStamp(): number {
+    return eventSlot(this).timeStamp;
   }
 
   get srcElement(): object | null {
-    return this.target;
-  }
-
-  get cancelBubble(): boolean {
-    return this.isStopped;
-  }
-
-  set cancelBubble(value: boolean) {
-    if (value) this.isStopped = true;
+    return eventSlot(this).target;
   }
 
   get returnValue(): boolean {
-    return !this.defaultPrevented;
+    return !eventSlot(this).isCanceled;
   }
 
   set returnValue(value: boolean) {
     if (!value) this.preventDefault();
   }
 
-  preventDefault(): void {
-    if (this.cancelable && !this.isInPassiveListener)
-      this.defaultPrevented = true;
+  get cancelBubble(): boolean {
+    return eventSlot(this).isStopped;
   }
 
-  stopPropagation(): void {
-    this.isStopped = true;
-  }
-
-  stopImmediatePropagation(): void {
-    this.isStopped = true;
-    this.isImmediateStopped = true;
+  set cancelBubble(value: boolean) {
+    if (value) eventSlot(this).isStopped = true;
   }
 
   composedPath(): Array<object> {
-    const { current } = this;
-    if (current == null || !this.isDispatching) return [];
-    return this.path
+    const { current, isDispatching, path } = eventSlot(this);
+    if (current == null || !isDispatching) return [];
+    return path
       .filter((item) => shadows.current?.isHidden(item, current) !== true)
       .map((item) => item[EVENT_OWNER]());
   }
+
+  initEvent(
+    type: unknown,
+    isBubbling: unknown = false,
+    isCancelable: unknown = false,
+  ): void {
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present.",
+      );
+    const slot = eventSlot(this);
+    if (slot.isDispatching) return;
+    slot.type = String(type);
+    slot.bubbles = Boolean(isBubbling);
+    slot.cancelable = Boolean(isCancelable);
+    slot.isTrusted = false;
+    slot.isCanceled = false;
+    slot.isStopped = false;
+    slot.isImmediateStopped = false;
+    slot.target = null;
+  }
+
+  preventDefault(): void {
+    const slot = eventSlot(this);
+    if (slot.cancelable && !slot.isPassive) slot.isCanceled = true;
+  }
+
+  stopImmediatePropagation(): void {
+    const slot = eventSlot(this);
+    slot.isStopped = true;
+    slot.isImmediateStopped = true;
+  }
+
+  stopPropagation(): void {
+    eventSlot(this).isStopped = true;
+  }
 }
+
+idl(Event, { NONE, CAPTURING_PHASE, AT_TARGET, BUBBLING_PHASE });
 
 type Callback =
   | ((event: Event) => void)
@@ -213,36 +386,71 @@ function isInPhase(listener: Listener, phase: number): boolean {
   return phase !== BUBBLING_PHASE || !listener.capture;
 }
 
-function invoke(target: EventTarget, event: Event, phase: number): void {
-  const list = registry.get(target)?.get(event.type);
+function invoke(
+  target: EventTarget,
+  event: Event,
+  slot: EventSlot,
+  phase: number,
+): void {
+  const list = registry.get(target)?.get(slot.type);
   if (list == null || list.length === 0) return;
   const owner = target[EVENT_OWNER]();
-  event.current = target;
-  event.listenerOwner = owner;
+  slot.current = target;
+  slot.owner = owner;
   for (const listener of list) {
     if (!isInPhase(listener, phase)) continue;
     if (listener.once)
-      target.removeEventListener(event.type, listener.callback, listener);
-    event.isInPassiveListener = listener.passive;
+      target.removeEventListener(slot.type, listener.callback, listener);
+    slot.isPassive = listener.passive;
     call(listener.callback, owner, event);
-    event.isInPassiveListener = false;
-    if (event.isImmediateStopped) return;
+    slot.isPassive = false;
+    if (slot.isImmediateStopped) return;
   }
 }
 
 const HANDLERS = Symbol("event handlers");
+const handlerValues = new WeakMap<object, Map<string, unknown>>();
 
-export function withEventHandlers(type: { prototype: object }): void {
+export function withEventHandlers(
+  type: { prototype: object },
+  names: Array<string> = [],
+): void {
   Object.defineProperty(type.prototype, HANDLERS, { value: true });
+  for (const name of names)
+    Object.defineProperty(type.prototype, `on${name}`, {
+      get(this: object): unknown {
+        return handlerValues.get(this)?.get(name) ?? null;
+      },
+      set(this: object, value: unknown) {
+        let values = handlerValues.get(this);
+        if (values == null) {
+          values = new Map();
+          handlerValues.set(this, values);
+        }
+        values.set(
+          name,
+          typeof value === "function" ||
+            (typeof value === "object" && value != null)
+            ? value
+            : null,
+        );
+      },
+      enumerable: true,
+      configurable: true,
+    });
 }
 
-function invokeHandler(target: EventTarget, event: Event): void {
+function invokeHandler(
+  target: EventTarget,
+  event: Event,
+  slot: EventSlot,
+): void {
   if (Reflect.get(target, HANDLERS) !== true) return;
   const owner = target[EVENT_OWNER]();
-  const handler: unknown = Reflect.get(owner, `on${event.type}`);
-  if (typeof handler !== "function" || event.isImmediateStopped) return;
-  event.listenerOwner = owner;
-  event.current = target;
+  const handler: unknown = Reflect.get(owner, `on${slot.type}`);
+  if (typeof handler !== "function" || slot.isImmediateStopped) return;
+  slot.owner = owner;
+  slot.current = target;
   if (owner !== globalThis || !(event instanceof ErrorEvent)) {
     call(handler as (event: Event) => void, owner, event);
     return;
@@ -338,14 +546,15 @@ export class EventTarget {
       throw new TypeError(
         "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
       );
-    if (event.isDispatching)
+    const slot = eventSlot(event);
+    if (slot.isDispatching)
       throw new DOMException(
         "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.",
         "InvalidStateError",
       );
-    event.isTrusted = false;
+    slot.isTrusted = false;
     dispatch(this, event);
-    return !event.defaultPrevented;
+    return !slot.isCanceled;
   }
 }
 
@@ -355,9 +564,8 @@ type Step = {
   related: EventTarget | null;
 };
 
-function relatedOf(event: Event): EventTarget | null {
-  const related: unknown = Reflect.get(event, "relatedTarget");
-  return related instanceof EventTarget ? related : null;
+function relatedOf(slot: EventSlot): EventTarget | null {
+  return slot.related instanceof EventTarget ? slot.related : null;
 }
 
 function eventPath(
@@ -402,15 +610,15 @@ function activation(): { last: number; hasBeenActive: boolean } {
   return created;
 }
 
-function isActivating(event: Event): boolean {
-  if (!event.isTrusted) return false;
+function isActivating(event: Event, { isTrusted, type }: EventSlot): boolean {
+  if (!isTrusted) return false;
   if (event instanceof KeyboardEvent)
-    return event.type === "keydown" && event.key !== "Escape";
+    return type === "keydown" && event.key !== "Escape";
   if (event instanceof PointerEvent)
-    return event.pointerType === "mouse"
-      ? event.type === "pointerdown"
-      : event.type === "pointerup";
-  return event.type === "mousedown" || event.type === "touchend";
+    return (
+      type === (event.pointerType === "mouse" ? "pointerdown" : "pointerup")
+    );
+  return type === "mousedown" || type === "touchend";
 }
 
 export class UserActivation {
@@ -437,25 +645,27 @@ function invokeStep(
   step: Step,
   target: EventTarget,
   event: Event,
+  slot: EventSlot,
   phase: number,
 ): void {
-  if (event.isStopped) return;
-  event.target = target[EVENT_OWNER]();
-  if (step.related != null || relatedOf(event) != null)
-    Reflect.set(event, "relatedTarget", step.related?.[EVENT_OWNER]() ?? null);
-  event.eventPhase = step.target == null ? phase : AT_TARGET;
-  invoke(step.item, event, phase);
-  if (phase === BUBBLING_PHASE) invokeHandler(step.item, event);
+  if (slot.isStopped) return;
+  slot.target = target[EVENT_OWNER]();
+  if (step.related != null || relatedOf(slot) != null)
+    slot.related = step.related?.[EVENT_OWNER]() ?? null;
+  slot.phase = step.target == null ? phase : AT_TARGET;
+  invoke(step.item, event, slot, phase);
+  if (phase === BUBBLING_PHASE) invokeHandler(step.item, event, slot);
 }
 
 export function dispatch(target: EventTarget, event: Event): void {
-  if (isActivating(event)) {
+  const slot = eventSlot(event);
+  if (isActivating(event, slot)) {
     const state = activation();
     state.hasBeenActive = true;
     state.last = performance.now();
   }
-  const related = relatedOf(event);
-  event.dispatchTarget = target;
+  const related = relatedOf(slot);
+  slot.dispatchTarget = target;
   const steps = eventPath(target, event, related);
   const targets: Array<EventTarget> = [];
   let final: EventTarget = target;
@@ -463,52 +673,76 @@ export function dispatch(target: EventTarget, event: Event): void {
     final = step.target ?? final;
     targets.push(final);
   }
-  event.path = steps.map((step) => step.item);
-  event.target = target[EVENT_OWNER]();
-  event.isDispatching = true;
+  slot.path = steps.map((step) => step.item);
+  slot.target = target[EVENT_OWNER]();
+  slot.isDispatching = true;
   for (const [index, step] of [...steps.entries()].toReversed())
-    invokeStep(step, targets[index] ?? target, event, CAPTURING_PHASE);
+    invokeStep(step, targets[index] ?? target, event, slot, CAPTURING_PHASE);
   for (const [index, step] of steps.entries())
-    if (step.target != null || event.bubbles)
-      invokeStep(step, targets[index] ?? target, event, BUBBLING_PHASE);
-  event.target = final[EVENT_OWNER]();
+    if (step.target != null || slot.bubbles)
+      invokeStep(step, targets[index] ?? target, event, slot, BUBBLING_PHASE);
+  slot.target = final[EVENT_OWNER]();
   if (related != null)
-    Reflect.set(
-      event,
-      "relatedTarget",
-      (steps.at(-1)?.related ?? related)[EVENT_OWNER](),
-    );
-  event.eventPhase = NONE;
-  event.listenerOwner = null;
-  event.current = null;
-  event.isDispatching = false;
-  event.isStopped = false;
-  event.isImmediateStopped = false;
+    slot.related = (steps.at(-1)?.related ?? related)[EVENT_OWNER]();
+  slot.phase = NONE;
+  slot.owner = null;
+  slot.current = null;
+  slot.isDispatching = false;
+  slot.isStopped = false;
+  slot.isImmediateStopped = false;
+}
+
+function family<T extends object>(
+  key: keyof T & string,
+): {
+  init: (event: Event, data: T) => void;
+  of: (event: object) => EventSlot & T;
+} {
+  return {
+    init: (event, data) => {
+      Object.assign(eventSlot(event), data);
+    },
+    of: (event) => {
+      const slot = eventSlot(event);
+      if (!Object.hasOwn(slot, key)) throw illegal();
+      return slot as EventSlot & T;
+    },
+  };
 }
 
 type UIEventInit = EventInit & { detail?: number; view?: unknown };
 
-export class UIEvent extends Event {
-  readonly detail: number;
-  readonly view: unknown;
+const ui = family<{ detail: number; view: unknown }>("view");
 
+export class UIEvent extends Event {
   constructor(type: string, init: UIEventInit = {}) {
     super(type, init);
-    this.detail = init.detail ?? 0;
-    this.view = init.view ?? null;
+    ui.init(this, { detail: init.detail ?? 0, view: init.view ?? null });
+  }
+
+  get detail(): number {
+    return ui.of(this).detail;
+  }
+
+  get view(): unknown {
+    return ui.of(this).view;
   }
 }
 
-export class CustomEvent<T = unknown> extends Event {
-  readonly detail: T | null;
+const custom = family<{ customDetail: unknown }>("customDetail");
 
+export class CustomEvent<T = unknown> extends Event {
   constructor(type: string, init: EventInit & { detail?: T } = {}) {
     if (arguments.length === 0)
       throw new TypeError(
         "Failed to construct 'CustomEvent': 1 argument required, but only 0 present.",
       );
     super(type, init);
-    this.detail = init.detail ?? null;
+    custom.init(this, { customDetail: init.detail ?? null });
+  }
+
+  get detail(): T | null {
+    return custom.of(this).customDetail as T | null;
   }
 }
 
@@ -518,6 +752,44 @@ type ModifierInit = {
   altKey?: boolean;
   metaKey?: boolean;
 };
+
+type Modifiers = {
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+};
+
+const modifiers = family<Modifiers>("metaKey");
+
+function setModifiers(event: Event, init: ModifierInit): void {
+  const slot = eventSlot(event) as EventSlot & Modifiers;
+  slot.ctrlKey = init.ctrlKey ?? false;
+  slot.shiftKey = init.shiftKey ?? false;
+  slot.altKey = init.altKey ?? false;
+  slot.metaKey = init.metaKey ?? false;
+}
+
+function isModifierActive(event: object, key: string): boolean {
+  const slot = modifiers.of(event);
+  switch (key) {
+    case "Control": {
+      return slot.ctrlKey;
+    }
+    case "Shift": {
+      return slot.shiftKey;
+    }
+    case "Alt": {
+      return slot.altKey;
+    }
+    case "Meta": {
+      return slot.metaKey;
+    }
+    default: {
+      return false;
+    }
+  }
+}
 
 export function scroll(axis: "scrollX" | "scrollY"): number {
   const value: unknown = Reflect.get(globalThis, axis);
@@ -535,65 +807,99 @@ export type MouseEventInit = UIEventInit &
     relatedTarget?: EventTarget | null;
   };
 
+type MouseData = {
+  button: number;
+  buttons: number;
+  clientX: number;
+  clientY: number;
+  screenX: number;
+  screenY: number;
+  pageX: number;
+  pageY: number;
+};
+
+const mouse = family<MouseData & Modifiers>("buttons");
+
 export class MouseEvent extends UIEvent {
-  readonly button: number;
-  readonly buttons: number;
-  readonly clientX: number;
-  readonly clientY: number;
-  readonly screenX: number;
-  readonly screenY: number;
-  readonly ctrlKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly metaKey: boolean;
-  readonly relatedTarget: EventTarget | null;
-
-  readonly pageX: number;
-  readonly pageY: number;
-
   constructor(type: string, init: MouseEventInit = {}) {
     super(type, init);
-    this.pageX = (init.clientX ?? 0) + scroll("scrollX");
-    this.pageY = (init.clientY ?? 0) + scroll("scrollY");
-    this.button = init.button ?? 0;
-    this.buttons = init.buttons ?? 0;
-    this.clientX = init.clientX ?? 0;
-    this.clientY = init.clientY ?? 0;
-    this.screenX = init.screenX ?? 0;
-    this.screenY = init.screenY ?? 0;
-    this.ctrlKey = init.ctrlKey ?? false;
-    this.shiftKey = init.shiftKey ?? false;
-    this.altKey = init.altKey ?? false;
-    this.metaKey = init.metaKey ?? false;
-    this.relatedTarget = init.relatedTarget ?? null;
+    setModifiers(this, init);
+    const slot = eventSlot(this) as EventSlot & MouseData;
+    const clientX = init.clientX ?? 0;
+    const clientY = init.clientY ?? 0;
+    slot.button = init.button ?? 0;
+    slot.buttons = init.buttons ?? 0;
+    slot.clientX = clientX;
+    slot.clientY = clientY;
+    slot.screenX = init.screenX ?? 0;
+    slot.screenY = init.screenY ?? 0;
+    slot.pageX = clientX + scroll("scrollX");
+    slot.pageY = clientY + scroll("scrollY");
+    slot.related = init.relatedTarget ?? null;
+  }
+
+  get screenX(): number {
+    return mouse.of(this).screenX;
+  }
+
+  get screenY(): number {
+    return mouse.of(this).screenY;
+  }
+
+  get clientX(): number {
+    return mouse.of(this).clientX;
+  }
+
+  get clientY(): number {
+    return mouse.of(this).clientY;
+  }
+
+  get ctrlKey(): boolean {
+    return mouse.of(this).ctrlKey;
+  }
+
+  get shiftKey(): boolean {
+    return mouse.of(this).shiftKey;
+  }
+
+  get altKey(): boolean {
+    return mouse.of(this).altKey;
+  }
+
+  get metaKey(): boolean {
+    return mouse.of(this).metaKey;
+  }
+
+  get button(): number {
+    return mouse.of(this).button;
+  }
+
+  get buttons(): number {
+    return mouse.of(this).buttons;
+  }
+
+  get relatedTarget(): EventTarget | null {
+    return mouse.of(this).related as EventTarget | null;
+  }
+
+  get pageX(): number {
+    return mouse.of(this).pageX;
+  }
+
+  get pageY(): number {
+    return mouse.of(this).pageY;
   }
 
   get x(): number {
-    return this.clientX;
+    return mouse.of(this).clientX;
   }
 
   get y(): number {
-    return this.clientY;
+    return mouse.of(this).clientY;
   }
 
   getModifierState(key: string): boolean {
-    switch (key) {
-      case "Control": {
-        return this.ctrlKey;
-      }
-      case "Shift": {
-        return this.shiftKey;
-      }
-      case "Alt": {
-        return this.altKey;
-      }
-      case "Meta": {
-        return this.metaKey;
-      }
-      default: {
-        return false;
-      }
-    }
+    return isModifierActive(this, key);
   }
 }
 
@@ -606,22 +912,51 @@ export type PointerEventInit = MouseEventInit & {
   pressure?: number;
 };
 
-export class PointerEvent extends MouseEvent {
-  readonly pointerId: number;
-  readonly pointerType: string;
-  readonly isPrimary: boolean;
-  readonly width: number;
-  readonly height: number;
-  readonly pressure: number;
+type PointerData = {
+  pointerId: number;
+  pointerType: string;
+  isPrimary: boolean;
+  width: number;
+  height: number;
+  pressure: number;
+};
 
+const pointer = family<PointerData>("pointerType");
+
+export class PointerEvent extends MouseEvent {
   constructor(type: string, init: PointerEventInit = {}) {
     super(type, init);
-    this.pointerId = init.pointerId ?? 0;
-    this.pointerType = init.pointerType ?? "";
-    this.isPrimary = init.isPrimary ?? false;
-    this.width = init.width ?? 1;
-    this.height = init.height ?? 1;
-    this.pressure = init.pressure ?? 0;
+    const slot = eventSlot(this) as EventSlot & PointerData;
+    slot.pointerId = init.pointerId ?? 0;
+    slot.width = init.width ?? 1;
+    slot.height = init.height ?? 1;
+    slot.pressure = init.pressure ?? 0;
+    slot.pointerType = init.pointerType ?? "";
+    slot.isPrimary = init.isPrimary ?? false;
+  }
+
+  get pointerId(): number {
+    return pointer.of(this).pointerId;
+  }
+
+  get width(): number {
+    return pointer.of(this).width;
+  }
+
+  get height(): number {
+    return pointer.of(this).height;
+  }
+
+  get pressure(): number {
+    return pointer.of(this).pressure;
+  }
+
+  get pointerType(): string {
+    return pointer.of(this).pointerType;
+  }
+
+  get isPrimary(): boolean {
+    return pointer.of(this).isPrimary;
   }
 }
 
@@ -640,52 +975,100 @@ export type TouchInit = {
   force?: number;
 };
 
-export class Touch {
-  readonly identifier: number;
-  readonly target: EventTarget | object;
-  readonly clientX: number;
-  readonly clientY: number;
-  readonly screenX: number;
-  readonly screenY: number;
-  readonly pageX: number;
-  readonly pageY: number;
-  readonly radiusX: number;
-  readonly radiusY: number;
-  readonly rotationAngle: number;
-  readonly force: number;
+const touches = slotted<Required<TouchInit>>();
 
+export class Touch {
   constructor(init: TouchInit) {
-    this.identifier = init.identifier;
-    this.target = init.target;
-    this.clientX = init.clientX ?? 0;
-    this.clientY = init.clientY ?? 0;
-    this.screenX = init.screenX ?? 0;
-    this.screenY = init.screenY ?? 0;
-    this.pageX = init.pageX ?? 0;
-    this.pageY = init.pageY ?? 0;
-    this.radiusX = init.radiusX ?? 0;
-    this.radiusY = init.radiusY ?? 0;
-    this.rotationAngle = init.rotationAngle ?? 0;
-    this.force = init.force ?? 0;
+    touches.slots.set(this, {
+      identifier: init.identifier,
+      target: init.target,
+      clientX: init.clientX ?? 0,
+      clientY: init.clientY ?? 0,
+      screenX: init.screenX ?? 0,
+      screenY: init.screenY ?? 0,
+      pageX: init.pageX ?? 0,
+      pageY: init.pageY ?? 0,
+      radiusX: init.radiusX ?? 0,
+      radiusY: init.radiusY ?? 0,
+      rotationAngle: init.rotationAngle ?? 0,
+      force: init.force ?? 0,
+    });
+  }
+
+  get identifier(): number {
+    return touches.slot(this).identifier;
+  }
+
+  get target(): EventTarget | object {
+    return touches.slot(this).target;
+  }
+
+  get screenX(): number {
+    return touches.slot(this).screenX;
+  }
+
+  get screenY(): number {
+    return touches.slot(this).screenY;
+  }
+
+  get clientX(): number {
+    return touches.slot(this).clientX;
+  }
+
+  get clientY(): number {
+    return touches.slot(this).clientY;
+  }
+
+  get pageX(): number {
+    return touches.slot(this).pageX;
+  }
+
+  get pageY(): number {
+    return touches.slot(this).pageY;
+  }
+
+  get radiusX(): number {
+    return touches.slot(this).radiusX;
+  }
+
+  get radiusY(): number {
+    return touches.slot(this).radiusY;
+  }
+
+  get rotationAngle(): number {
+    return touches.slot(this).rotationAngle;
+  }
+
+  get force(): number {
+    return touches.slot(this).force;
   }
 }
 
+const touchLists = slotted<Array<Touch>>();
+
 export class TouchList {
   readonly [index: number]: Touch;
-  readonly length: number;
 
-  constructor(touches: Array<Touch> = []) {
-    this.length = touches.length;
-    for (const [index, touch] of touches.entries())
-      Object.defineProperty(this, index, { value: touch, enumerable: true });
+  constructor(list: Array<Touch> = []) {
+    touchLists.slots.set(this, list);
+    for (const [index, touch] of list.entries())
+      Object.defineProperty(this, index, {
+        value: touch,
+        enumerable: true,
+        configurable: true,
+      });
+  }
+
+  get length(): number {
+    return touchLists.slot(this).length;
   }
 
   item(index: number): Touch | null {
-    return this[index] ?? null;
+    return touchLists.slot(this)[index] ?? null;
   }
 
   *[Symbol.iterator](): Generator<Touch> {
-    for (let index = 0; index < this.length; index++) yield this[index]!;
+    yield* touchLists.slot(this);
   }
 }
 
@@ -696,28 +1079,54 @@ export type TouchEventInit = UIEventInit &
     changedTouches?: Array<Touch>;
   };
 
-export class TouchEvent extends UIEvent {
-  readonly touches: TouchList;
-  readonly targetTouches: TouchList;
-  readonly changedTouches: TouchList;
-  readonly ctrlKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly metaKey: boolean;
+type TouchData = {
+  touches: TouchList;
+  targetTouches: TouchList;
+  changedTouches: TouchList;
+};
 
+const touch = family<TouchData & Modifiers>("changedTouches");
+
+export class TouchEvent extends UIEvent {
   constructor(type: string, init: TouchEventInit = {}) {
     super(type, init);
-    this.touches = new TouchList(init.touches);
-    this.targetTouches = new TouchList(init.targetTouches);
-    this.changedTouches = new TouchList(init.changedTouches);
-    this.ctrlKey = init.ctrlKey ?? false;
-    this.shiftKey = init.shiftKey ?? false;
-    this.altKey = init.altKey ?? false;
-    this.metaKey = init.metaKey ?? false;
+    setModifiers(this, init);
+    const slot = eventSlot(this) as EventSlot & TouchData;
+    slot.touches = new TouchList(init.touches);
+    slot.targetTouches = new TouchList(init.targetTouches);
+    slot.changedTouches = new TouchList(init.changedTouches);
+  }
+
+  get touches(): TouchList {
+    return touch.of(this).touches;
+  }
+
+  get targetTouches(): TouchList {
+    return touch.of(this).targetTouches;
+  }
+
+  get changedTouches(): TouchList {
+    return touch.of(this).changedTouches;
+  }
+
+  get altKey(): boolean {
+    return touch.of(this).altKey;
+  }
+
+  get metaKey(): boolean {
+    return touch.of(this).metaKey;
+  }
+
+  get ctrlKey(): boolean {
+    return touch.of(this).ctrlKey;
+  }
+
+  get shiftKey(): boolean {
+    return touch.of(this).shiftKey;
   }
 
   getModifierState(key: string): boolean {
-    return MouseEvent.prototype.getModifierState.call(this, key);
+    return isModifierActive(this, key);
   }
 }
 
@@ -733,50 +1142,101 @@ export type KeyboardEventInit = UIEventInit &
     which?: number;
   };
 
-export class KeyboardEvent extends UIEvent {
-  readonly key: string;
-  readonly code: string;
-  readonly repeat: boolean;
-  readonly isComposing: boolean;
-  readonly location: number;
-  readonly keyCode: number;
-  readonly charCode: number;
-  readonly which: number;
-  readonly ctrlKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly metaKey: boolean;
+type KeyboardData = {
+  key: string;
+  code: string;
+  location: number;
+  repeat: boolean;
+  keyComposing: boolean;
+  charCode: number;
+  keyCode: number;
+  which: number;
+};
 
+const keyboard = family<KeyboardData & Modifiers>("keyComposing");
+
+export class KeyboardEvent extends UIEvent {
   constructor(type: string, init: KeyboardEventInit = {}) {
     super(type, init);
-    this.key = init.key ?? "";
-    this.code = init.code ?? "";
-    this.repeat = init.repeat ?? false;
-    this.isComposing = init.isComposing ?? false;
-    this.location = init.location ?? 0;
-    this.keyCode = init.keyCode ?? 0;
-    this.charCode = init.charCode ?? 0;
-    this.which = init.which ?? this.keyCode;
-    this.ctrlKey = init.ctrlKey ?? false;
-    this.shiftKey = init.shiftKey ?? false;
-    this.altKey = init.altKey ?? false;
-    this.metaKey = init.metaKey ?? false;
+    setModifiers(this, init);
+    const slot = eventSlot(this) as EventSlot & KeyboardData;
+    slot.key = init.key ?? "";
+    slot.code = init.code ?? "";
+    slot.location = init.location ?? 0;
+    slot.repeat = init.repeat ?? false;
+    slot.keyComposing = init.isComposing ?? false;
+    slot.charCode = init.charCode ?? 0;
+    slot.keyCode = init.keyCode ?? 0;
+    slot.which = init.which ?? slot.keyCode;
+  }
+
+  get key(): string {
+    return keyboard.of(this).key;
+  }
+
+  get code(): string {
+    return keyboard.of(this).code;
+  }
+
+  get location(): number {
+    return keyboard.of(this).location;
+  }
+
+  get ctrlKey(): boolean {
+    return keyboard.of(this).ctrlKey;
+  }
+
+  get shiftKey(): boolean {
+    return keyboard.of(this).shiftKey;
+  }
+
+  get altKey(): boolean {
+    return keyboard.of(this).altKey;
+  }
+
+  get metaKey(): boolean {
+    return keyboard.of(this).metaKey;
+  }
+
+  get repeat(): boolean {
+    return keyboard.of(this).repeat;
+  }
+
+  get isComposing(): boolean {
+    return keyboard.of(this).keyComposing;
+  }
+
+  get charCode(): number {
+    return keyboard.of(this).charCode;
+  }
+
+  get keyCode(): number {
+    return keyboard.of(this).keyCode;
+  }
+
+  get which(): number {
+    return keyboard.of(this).which;
   }
 
   getModifierState(key: string): boolean {
-    return MouseEvent.prototype.getModifierState.call(this, key);
+    return isModifierActive(this, key);
   }
 }
 
-export class FocusEvent extends UIEvent {
-  readonly relatedTarget: EventTarget | null;
+const focus = family<{ isFocus: true }>("isFocus");
 
+export class FocusEvent extends UIEvent {
   constructor(
     type: string,
     init: UIEventInit & { relatedTarget?: EventTarget | null } = {},
   ) {
     super(type, init);
-    this.relatedTarget = init.relatedTarget ?? null;
+    focus.init(this, { isFocus: true });
+    eventSlot(this).related = init.relatedTarget ?? null;
+  }
+
+  get relatedTarget(): EventTarget | null {
+    return focus.of(this).related as EventTarget | null;
   }
 }
 
@@ -787,25 +1247,47 @@ export type InputEventInit = UIEventInit & {
   isComposing?: boolean;
 };
 
-export class InputEvent extends UIEvent {
-  readonly data: string | null;
-  readonly inputType: string;
-  readonly isComposing: boolean;
-  readonly dataTransfer: object | null;
+const input = family<{
+  inputData: string | null;
+  inputType: string;
+  inputComposing: boolean;
+  dataTransfer: object | null;
+}>("inputType");
 
+export class InputEvent extends UIEvent {
   constructor(type: string, init: InputEventInit = {}) {
     super(type, init);
-    this.data = init.data ?? null;
-    this.dataTransfer = init.dataTransfer ?? null;
-    this.inputType = init.inputType ?? "";
-    this.isComposing = init.isComposing ?? false;
+    input.init(this, {
+      inputData: init.data ?? null,
+      inputType: init.inputType ?? "",
+      inputComposing: init.isComposing ?? false,
+      dataTransfer: init.dataTransfer ?? null,
+    });
+  }
+
+  get data(): string | null {
+    return input.of(this).inputData;
+  }
+
+  get isComposing(): boolean {
+    return input.of(this).inputComposing;
+  }
+
+  get inputType(): string {
+    return input.of(this).inputType;
+  }
+
+  get dataTransfer(): object | null {
+    return input.of(this).dataTransfer;
   }
 }
 
-export class SnapEvent extends Event {
-  readonly snapTargetBlock: EventTarget | null;
-  readonly snapTargetInline: EventTarget | null;
+const snap = family<{
+  snapTargetBlock: EventTarget | null;
+  snapTargetInline: EventTarget | null;
+}>("snapTargetBlock");
 
+export class SnapEvent extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -814,37 +1296,57 @@ export class SnapEvent extends Event {
     } = {},
   ) {
     super(type, init);
-    this.snapTargetBlock = init.snapTargetBlock ?? null;
-    this.snapTargetInline = init.snapTargetInline ?? null;
+    snap.init(this, {
+      snapTargetBlock: init.snapTargetBlock ?? null,
+      snapTargetInline: init.snapTargetInline ?? null,
+    });
+  }
+
+  get snapTargetBlock(): EventTarget | null {
+    return snap.of(this).snapTargetBlock;
+  }
+
+  get snapTargetInline(): EventTarget | null {
+    return snap.of(this).snapTargetInline;
   }
 }
 
-export class SubmitEvent extends Event {
-  readonly submitter: EventTarget | null;
+const submit = family<{ submitter: EventTarget | null }>("submitter");
 
+export class SubmitEvent extends Event {
   constructor(
     type: string,
     init: EventInit & { submitter?: EventTarget | null } = {},
   ) {
     super(type, init);
-    this.submitter = init.submitter ?? null;
+    submit.init(this, { submitter: init.submitter ?? null });
+  }
+
+  get submitter(): EventTarget | null {
+    return submit.of(this).submitter;
   }
 }
+
+const formData = family<{ formData: object }>("formData");
 
 export class FormDataEvent extends Event {
-  readonly formData: object;
-
   constructor(type: string, init: EventInit & { formData: object }) {
     super(type, init);
-    this.formData = init.formData;
+    formData.init(this, { formData: init.formData });
+  }
+
+  get formData(): object {
+    return formData.of(this).formData;
   }
 }
 
-export class ToggleEvent extends Event {
-  readonly oldState: string;
-  readonly newState: string;
-  readonly source: EventTarget | null;
+const toggle = family<{
+  oldState: string;
+  newState: string;
+  source: EventTarget | null;
+}>("oldState");
 
+export class ToggleEvent extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -854,52 +1356,89 @@ export class ToggleEvent extends Event {
     } = {},
   ) {
     super(type, init);
-    this.oldState = init.oldState ?? "";
-    this.newState = init.newState ?? "";
-    this.source = init.source ?? null;
+    toggle.init(this, {
+      oldState: init.oldState ?? "",
+      newState: init.newState ?? "",
+      source: init.source ?? null,
+    });
+  }
+
+  get oldState(): string {
+    return toggle.of(this).oldState;
+  }
+
+  get newState(): string {
+    return toggle.of(this).newState;
+  }
+
+  get source(): EventTarget | null {
+    return toggle.of(this).source;
   }
 }
+
+const popState = family<{ state: unknown }>("state");
 
 export class PopStateEvent extends Event {
-  readonly state: unknown;
-  readonly hasUAVisualTransition = false;
-
   constructor(type: string, init: EventInit & { state?: unknown } = {}) {
     super(type, init);
-    this.state = init.state ?? null;
+    popState.init(this, { state: init.state ?? null });
+  }
+
+  get state(): unknown {
+    return popState.of(this).state;
+  }
+
+  get hasUAVisualTransition(): boolean {
+    popState.of(this);
+    return false;
   }
 }
 
-export class HashChangeEvent extends Event {
-  readonly oldURL: string;
-  readonly newURL: string;
+const hashChange = family<{ oldURL: string; newURL: string }>("oldURL");
 
+export class HashChangeEvent extends Event {
   constructor(
     type: string,
     init: EventInit & { oldURL?: string; newURL?: string } = {},
   ) {
     super(type, init);
-    this.oldURL = init.oldURL ?? "";
-    this.newURL = init.newURL ?? "";
+    hashChange.init(this, {
+      oldURL: init.oldURL ?? "",
+      newURL: init.newURL ?? "",
+    });
+  }
+
+  get oldURL(): string {
+    return hashChange.of(this).oldURL;
+  }
+
+  get newURL(): string {
+    return hashChange.of(this).newURL;
   }
 }
+
+const pageTransition = family<{ persisted: boolean }>("persisted");
 
 export class PageTransitionEvent extends Event {
-  readonly persisted: boolean;
-
   constructor(type: string, init: EventInit & { persisted?: boolean } = {}) {
     super(type, init);
-    this.persisted = init.persisted ?? false;
+    pageTransition.init(this, { persisted: init.persisted ?? false });
+  }
+
+  get persisted(): boolean {
+    return pageTransition.of(this).persisted;
   }
 }
 
-export class ErrorEvent extends Event {
-  readonly message: string;
-  readonly filename: string;
-  readonly lineno: number;
-  readonly colno: number;
-  readonly error: unknown;
+const errorEvent = family<{
+  message: string;
+  filename: string;
+  lineno: number;
+  colno: number;
+  error: unknown;
+}>("lineno");
 
+export class ErrorEvent extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -911,11 +1450,33 @@ export class ErrorEvent extends Event {
     } = {},
   ) {
     super(type, init);
-    this.message = init.message ?? "";
-    this.filename = init.filename ?? "";
-    this.lineno = init.lineno ?? 0;
-    this.colno = init.colno ?? 0;
-    this.error = init.error;
+    errorEvent.init(this, {
+      message: init.message ?? "",
+      filename: init.filename ?? "",
+      lineno: init.lineno ?? 0,
+      colno: init.colno ?? 0,
+      error: init.error,
+    });
+  }
+
+  get message(): string {
+    return errorEvent.of(this).message;
+  }
+
+  get filename(): string {
+    return errorEvent.of(this).filename;
+  }
+
+  get lineno(): number {
+    return errorEvent.of(this).lineno;
+  }
+
+  get colno(): number {
+    return errorEvent.of(this).colno;
+  }
+
+  get error(): unknown {
+    return errorEvent.of(this).error;
   }
 }
 
@@ -932,13 +1493,15 @@ export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
   });
 }
 
-export class MessageEvent<T = unknown> extends Event {
-  readonly data: T;
-  readonly origin: string;
-  readonly lastEventId: string;
-  readonly source: unknown;
-  readonly ports: ReadonlyArray<unknown>;
+const message = family<{
+  data: unknown;
+  origin: string;
+  lastEventId: string;
+  source: unknown;
+  ports: ReadonlyArray<unknown>;
+}>("lastEventId");
 
+export class MessageEvent<T = unknown> extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -950,19 +1513,41 @@ export class MessageEvent<T = unknown> extends Event {
     } = {},
   ) {
     super(type, init);
-    this.data = init.data as T;
-    this.origin = init.origin ?? "";
-    this.lastEventId = init.lastEventId ?? "";
-    this.source = init.source ?? null;
-    this.ports = Object.freeze([...(init.ports ?? [])]);
+    message.init(this, {
+      data: init.data,
+      origin: init.origin ?? "",
+      lastEventId: init.lastEventId ?? "",
+      source: init.source ?? null,
+      ports: Object.freeze([...(init.ports ?? [])]),
+    });
+  }
+
+  get data(): T {
+    return message.of(this).data as T;
+  }
+
+  get origin(): string {
+    return message.of(this).origin;
+  }
+
+  get lastEventId(): string {
+    return message.of(this).lastEventId;
+  }
+
+  get source(): unknown {
+    return message.of(this).source;
+  }
+
+  get ports(): ReadonlyArray<unknown> {
+    return message.of(this).ports;
   }
 }
 
-export class CloseEvent extends Event {
-  readonly code: number;
-  readonly reason: string;
-  readonly wasClean: boolean;
+const close = family<{ code: number; reason: string; wasClean: boolean }>(
+  "wasClean",
+);
 
+export class CloseEvent extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -972,17 +1557,33 @@ export class CloseEvent extends Event {
     } = {},
   ) {
     super(type, init);
-    this.code = init.code ?? 0;
-    this.reason = init.reason ?? "";
-    this.wasClean = init.wasClean ?? false;
+    close.init(this, {
+      code: init.code ?? 0,
+      reason: init.reason ?? "",
+      wasClean: init.wasClean ?? false,
+    });
+  }
+
+  get wasClean(): boolean {
+    return close.of(this).wasClean;
+  }
+
+  get code(): number {
+    return close.of(this).code;
+  }
+
+  get reason(): string {
+    return close.of(this).reason;
   }
 }
 
-export class ProgressEvent extends Event {
-  readonly lengthComputable: boolean;
-  readonly loaded: number;
-  readonly total: number;
+const progress = family<{
+  lengthComputable: boolean;
+  loaded: number;
+  total: number;
+}>("lengthComputable");
 
+export class ProgressEvent extends Event {
   constructor(
     type: string,
     init: EventInit & {
@@ -992,11 +1593,53 @@ export class ProgressEvent extends Event {
     } = {},
   ) {
     super(type, init);
-    this.lengthComputable = init.lengthComputable ?? false;
-    this.loaded = init.loaded ?? 0;
-    this.total = init.total ?? 0;
+    progress.init(this, {
+      lengthComputable: init.lengthComputable ?? false,
+      loaded: init.loaded ?? 0,
+      total: init.total ?? 0,
+    });
+  }
+
+  get lengthComputable(): boolean {
+    return progress.of(this).lengthComputable;
+  }
+
+  get loaded(): number {
+    return progress.of(this).loaded;
+  }
+
+  get total(): number {
+    return progress.of(this).total;
   }
 }
+
+for (const type of [
+  UIEvent,
+  CustomEvent,
+  MouseEvent,
+  PointerEvent,
+  Touch,
+  TouchList,
+  TouchEvent,
+  KeyboardEvent,
+  FocusEvent,
+  InputEvent,
+  SnapEvent,
+  SubmitEvent,
+  FormDataEvent,
+  ToggleEvent,
+  PopStateEvent,
+  HashChangeEvent,
+  PageTransitionEvent,
+  ErrorEvent,
+  MessageEvent,
+  CloseEvent,
+  ProgressEvent,
+])
+  idl(type);
+
+const signals = slotted<{ aborted: boolean; reason: unknown }>();
+const SIGNAL = Symbol("AbortSignal");
 
 export class AbortSignal extends EventTarget {
   static abort(reason?: unknown): AbortSignal {
@@ -1031,27 +1674,51 @@ export class AbortSignal extends EventTarget {
     return controller.signal;
   }
 
-  aborted = false;
-  reason: unknown = undefined;
-  onabort: ((event: Event) => void) | null = null;
+  declare onabort: ((event: Event) => void) | null;
+
+  constructor(token?: symbol) {
+    super();
+    if (token !== SIGNAL) throw new TypeError("Illegal constructor");
+    signals.slots.set(this, { aborted: false, reason: undefined });
+  }
+
+  get aborted(): boolean {
+    return signals.slot(this).aborted;
+  }
+
+  get reason(): unknown {
+    return signals.slot(this).reason;
+  }
 
   throwIfAborted(): void {
-    if (this.aborted) throw this.reason;
+    const { aborted, reason } = signals.slot(this);
+    if (aborted) throw reason;
   }
 }
 
-withEventHandlers(AbortSignal);
+withEventHandlers(AbortSignal, ["abort"]);
+const controllers = slotted<AbortSignal>();
 
 export class AbortController {
-  readonly signal = new AbortSignal();
+  constructor() {
+    controllers.slots.set(this, new AbortSignal(SIGNAL));
+  }
+
+  get signal(): AbortSignal {
+    return controllers.slot(this);
+  }
 
   abort(reason?: unknown): void {
-    const { signal } = this;
-    if (signal.aborted) return;
-    signal.aborted = true;
-    signal.reason =
+    const signal = controllers.slot(this);
+    const slot = signals.slot(signal);
+    if (slot.aborted) return;
+    slot.aborted = true;
+    slot.reason =
       reason ??
       new DOMException("signal is aborted without reason", "AbortError");
     signal.dispatchEvent(new Event("abort"));
   }
 }
+
+idl(AbortSignal);
+idl(AbortController);
