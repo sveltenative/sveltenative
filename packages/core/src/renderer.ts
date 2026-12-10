@@ -2882,8 +2882,6 @@ reflect(SNElement.prototype, {
   formTarget: "string",
   rel: "string",
   download: "string",
-  autocomplete: "string",
-  inputMode: "string",
   min: "string",
   max: "string",
   step: "string",

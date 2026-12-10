@@ -43,7 +43,7 @@ describe("hTMLMediaElement", () => {
       clip.playsInline,
     ]).toEqual([true, true, true, true, true]);
     expect(clip.poster).toMatch(/poster\.jpg$/);
-    expect(clip.preload).toBe("auto");
+    expect(clip.preload).toBe("metadata");
     expect([clip.networkState, clip.readyState, clip.paused]).toEqual([
       clip.NETWORK_EMPTY,
       clip.HAVE_NOTHING,
