@@ -84,6 +84,13 @@ export type Host = Backend & {
     body: ArrayBuffer | null,
   ) => void;
   cancelRequest?: (id: number) => void;
+  requestSync?: (
+    method: string,
+    url: string,
+    headers: Array<[string, string]>,
+    body: ArrayBuffer | null,
+    timeout: number,
+  ) => [string, ArrayBuffer];
   web?: (
     op: string,
     id: number,

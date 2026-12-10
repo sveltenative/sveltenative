@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -303,6 +304,124 @@ describe("workers", () => {
     worker.postMessage({ op: "fetch", value: `http://localhost:${port}/` });
     expect(await reply(worker)).toBe("from server");
     worker.terminate();
+    server.close();
+  });
+
+  it("sends synchronous XMLHttpRequests as Chromium does in a worker", async () => {
+    const server = createServer((request, response) => {
+      const chunks: Array<Buffer> = [];
+      request.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      request.on("end", () => {
+        if (request.url === "/slow") {
+          setTimeout(() => response.end("late"), 2000);
+          return;
+        }
+        if (request.url === "/redirect") {
+          response.writeHead(302, { location: "/echo" });
+          response.end();
+          return;
+        }
+        if (request.url === "/missing") {
+          response.writeHead(404, "Nope");
+          response.write("missing");
+          response.end();
+          return;
+        }
+        const body = JSON.stringify({
+          method: request.method,
+          body: Buffer.concat(chunks).toString("utf8"),
+          type: request.headers["content-type"] ?? null,
+          custom: request.headers["x-custom"] ?? null,
+        });
+        response.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(body)),
+          "x-test": "a",
+        });
+        response.end(body);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const address = server.address();
+    const port =
+      typeof address === "object" && address != null ? address.port : 0;
+    const base = `http://localhost:${port}`;
+    const worker = lab();
+    worker.postMessage({ op: "sync", value: base });
+    const echo = (method: string, body: string, type: string | null) =>
+      JSON.stringify({
+        method,
+        body,
+        type,
+        custom: method === "POST" ? "1" : null,
+      });
+    expect(await reply(worker)).toEqual([
+      [
+        "get",
+        [
+          200,
+          "OK",
+          echo("GET", "", null),
+          "a",
+          "/echo",
+          [
+            "readystatechange:1",
+            "readystatechange:4",
+            "load:4:52/52/true",
+            "loadend:4:52/52/true",
+          ],
+        ],
+      ],
+      [
+        "post",
+        [
+          200,
+          echo("POST", "hello", "text/plain;charset=UTF-8"),
+          [
+            "readystatechange:1",
+            "readystatechange:4",
+            "load:4:79/79/true",
+            "loadend:4:79/79/true",
+          ],
+        ],
+      ],
+      ["redirect", [200, "/echo"]],
+      [
+        "missing",
+        [
+          404,
+          "Nope",
+          "missing",
+          [
+            "readystatechange:1",
+            "readystatechange:4",
+            "load:4:7/0/false",
+            "loadend:4:7/0/false",
+          ],
+        ],
+      ],
+      [
+        "unreachable",
+        "NetworkError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'http://127.0.0.1:1/x'.",
+      ],
+      [
+        "timeout",
+        `TimeoutError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${base}/slow'.`,
+      ],
+      ["json", JSON.parse(echo("GET", "", null)) as unknown],
+      [
+        "abort",
+        `NetworkError: Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${base}/echo'.`,
+      ],
+      [
+        "twice",
+        "InvalidStateError: Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.",
+      ],
+    ]);
+    worker.terminate();
+    server.closeAllConnections();
     server.close();
   });
 

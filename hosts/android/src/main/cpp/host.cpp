@@ -387,19 +387,20 @@ class Chunk : public jsi::MutableBuffer {
   std::vector<uint8_t> bytes_;
 };
 
-class WorkerScripts {
+class BlockingFetch {
  public:
-  WorkerScripts(JNIEnv* env, jobject owner) {
+  BlockingFetch(JNIEnv* env, jobject owner) {
     env->GetJavaVM(&vm_);
     owner_ = env->NewGlobalRef(owner);
     jclass type = env->GetObjectClass(owner);
     method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
+    request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BD)[Ljava/lang/Object;");
     env->DeleteLocalRef(type);
   }
-  WorkerScripts(const WorkerScripts&) = delete;
-  WorkerScripts& operator=(const WorkerScripts&) = delete;
+  BlockingFetch(const BlockingFetch&) = delete;
+  BlockingFetch& operator=(const BlockingFetch&) = delete;
 
-  ~WorkerScripts() {
+  ~BlockingFetch() {
     JNIEnv* env = nullptr;
     bool attached = false;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
@@ -434,17 +435,66 @@ class WorkerScripts {
     return out;
   }
 
+  sveltenative::SyncReply request(const sveltenative::SyncRequest& request) const {
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return {R"({"error":"no JNI environment"})", {}};
+    auto text = [env](const std::string& value) {
+      return javaString(env, reinterpret_cast<const uint8_t*>(value.data()), value.size());
+    };
+    jstring method = text(request.method);
+    jstring url = text(request.url);
+    jclass stringType = env->FindClass("java/lang/String");
+    jobjectArray headers = env->NewObjectArray(static_cast<jsize>(request.headers.size() * 2), stringType, nullptr);
+    env->DeleteLocalRef(stringType);
+    jsize index = 0;
+    for (const auto& [name, value] : request.headers) {
+      for (const std::string* part : {&name, &value}) {
+        jstring item = text(*part);
+        env->SetObjectArrayElement(headers, index++, item);
+        env->DeleteLocalRef(item);
+      }
+    }
+    jbyteArray body = nullptr;
+    if (request.body) {
+      body = env->NewByteArray(static_cast<jsize>(request.body->size()));
+      env->SetByteArrayRegion(body, 0, static_cast<jsize>(request.body->size()), reinterpret_cast<const jbyte*>(request.body->data()));
+    }
+    auto reply = static_cast<jobjectArray>(env->CallObjectMethod(owner_, request_, method, url, headers, body, request.timeout));
+    for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers), static_cast<jobject>(body)}) {
+      if (ref != nullptr) env->DeleteLocalRef(ref);
+    }
+    if (env->ExceptionCheck() || reply == nullptr) {
+      env->ExceptionClear();
+      return {R"({"error":"the request failed"})", {}};
+    }
+    auto json = static_cast<jstring>(env->GetObjectArrayElement(reply, 0));
+    auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(reply, 1));
+    sveltenative::SyncReply out;
+    const char* chars = env->GetStringUTFChars(json, nullptr);
+    out.json = chars;
+    env->ReleaseStringUTFChars(json, chars);
+    if (bytes != nullptr) {
+      out.body.resize(static_cast<size_t>(env->GetArrayLength(bytes)));
+      env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.body.size()), reinterpret_cast<jbyte*>(out.body.data()));
+      env->DeleteLocalRef(bytes);
+    }
+    env->DeleteLocalRef(json);
+    env->DeleteLocalRef(reply);
+    return out;
+  }
+
  private:
   JavaVM* vm_ = nullptr;
   jobject owner_ = nullptr;
   jmethodID method_ = nullptr;
+  jmethodID request_ = nullptr;
 };
 
-std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(JNIEnv* env, jobject owner) {
-  auto scripts = std::make_shared<WorkerScripts>(env, owner);
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "android";
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->request = [scripts](const sveltenative::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](sveltenative::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
                                      ANDROID_LOG_ERROR};
@@ -514,6 +564,7 @@ struct Host {
   ALooper* looper = nullptr;
   int portsFd = -1;
   uint32_t ports = 0;
+  std::shared_ptr<BlockingFetch> fetches;
   std::unique_ptr<sveltenative::Workers> workers;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
@@ -1283,6 +1334,9 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [fetches = fetches](const sveltenative::SyncRequest& request) {
+      return fetches->request(request);
+    }));
     bridge.setProperty(rt, "cancelRequest", function("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
@@ -1934,7 +1988,8 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
-  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
+  host->fetches = std::make_shared<BlockingFetch>(env, owner);
+  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = sveltenative::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);

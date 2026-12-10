@@ -123,7 +123,7 @@ A request body can be a `ReadableStream` (with `duplex: "half"`), which the host
 
 `EventSource` comes from the `eventsource` package, which runs over the facade's `fetch`. It reconnects after a dropped connection, sends `Last-Event-ID`, and follows the server's `retry`.
 
-`XMLHttpRequest` is also built on `fetch`, with progress and upload events, `timeout`, `abort()`, and every `responseType` except `"document"` (which gives `null`). A synchronous request throws an `InvalidAccessError`.
+`XMLHttpRequest` is also built on `fetch`, with progress and upload events, `timeout`, `abort()`, and every `responseType` except `"document"` (which gives `null`).
 
 ## Storage
 

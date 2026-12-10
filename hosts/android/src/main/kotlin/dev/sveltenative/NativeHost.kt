@@ -159,6 +159,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
     view.network.request(id, method, url, headers, body)
 
+  fun requestSync(method: String, url: String, headers: Array<String>, body: ByteArray?, timeout: Double): Array<Any?> =
+    view.network.requestSync(method, url, headers, body, timeout)
+
   fun cancelRequest(id: Int) = view.network.cancel(id)
 
   fun scheduleTimer(id: Int, delay: Long) {

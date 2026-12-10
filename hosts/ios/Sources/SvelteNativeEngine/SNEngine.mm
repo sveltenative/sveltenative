@@ -136,12 +136,32 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
   }
 }
 
-std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files) {
+sveltenative::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, const sveltenative::SyncRequest &request) {
+  @autoreleasepool {
+    if (delegate == nil) return {"{\"error\":\"The app is gone.\"}", {}};
+    NSMutableArray<NSArray<NSString *> *> *headers = [NSMutableArray array];
+    for (const auto &[name, value] : request.headers)
+      [headers addObject:@[ [NSString stringWithUTF8String:name.c_str()] ?: @"", [NSString stringWithUTF8String:value.c_str()] ?: @"" ]];
+    NSData *body = request.body ? [NSData dataWithBytes:request.body->data() length:request.body->size()] : nil;
+    NSArray *reply = [delegate engineRequestSync:[NSString stringWithUTF8String:request.method.c_str()] ?: @"GET"
+                                             url:[NSString stringWithUTF8String:request.url.c_str()] ?: @""
+                                         headers:headers
+                                            body:body
+                                         timeout:request.timeout];
+    NSString *json = [reply.firstObject isKindOfClass:NSString.class] ? reply.firstObject : @"{\"error\":\"No reply\"}";
+    NSData *data = reply.count > 1 && [reply[1] isKindOfClass:NSData.class] ? reply[1] : nil;
+    return {json.UTF8String, bytesOf(data).value_or(std::vector<uint8_t>{})};
+  }
+}
+
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
   auto platform = std::make_shared<sveltenative::WorkerPlatform>();
   platform->name = "ios";
   NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
   NSString *root = [files copy];
   platform->fetch = [base, root](const std::string &url) { return fetchScript(url, base, root); };
+  __weak id<SNEngineDelegate> owner = delegate;
+  platform->request = [owner](const sveltenative::SyncRequest &request) { return requestThrough(owner, request); };
   platform->log = [](sveltenative::LogLevel level, const std::string &message) {
     static const os_log_type_t types[] = {OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_ERROR,
                                           OS_LOG_TYPE_FAULT};
@@ -370,7 +390,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _delegate = delegate;
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
-    _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files), _ports);
+    _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files, delegate), _ports);
     _runtime = sveltenative::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -457,6 +477,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                                 body:count >= 5 ? bodyData(rt, args[4]) : nil];
     return jsi::Value::undefined();
   });
+  __weak id<SNEngineDelegate> delegate = _delegate;
+  host.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [delegate](const sveltenative::SyncRequest &request) {
+    return requestThrough(delegate, request);
+  }));
   method(host, "cancelRequest", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineCancelRequest:target(rt, args[0])];
     return jsi::Value::undefined();

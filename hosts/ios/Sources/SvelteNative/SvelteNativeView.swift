@@ -145,7 +145,7 @@ private let measure: SnMeasure = { context, text, font in
     return engine
   }
 
-  func bundled(_ url: URL) -> URL? {
+  nonisolated func bundled(_ url: URL) -> URL? {
     guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
     else { return nil }
     let file = files.appending(path: String(url.path.drop { $0 == "/" }))
@@ -616,6 +616,13 @@ private let measure: SnMeasure = { context, text, font in
     _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
   ) {
     transport.start(request, method: method, url: url, headers: headers, body: body)
+  }
+
+  nonisolated public func engineRequestSync(
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double
+  ) -> Array<Any> {
+    Transport.requestSync(
+      method, url: url, headers: headers, body: body, timeout: timeout, file: URL(string: url).flatMap(bundled))
   }
 
   public func engineCancelRequest(_ request: UInt32) {

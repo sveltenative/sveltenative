@@ -9,6 +9,117 @@ type Scope = {
 const scope = globalThis as unknown as Scope;
 const held: Array<unknown> = [];
 
+function synchronous(base: string): Array<unknown> {
+  const out: Array<unknown> = [];
+  const run = (label: string, body: () => unknown): void => {
+    try {
+      out.push([label, body()]);
+    } catch (error) {
+      out.push([
+        label,
+        `${(error as Error).name}: ${(error as Error).message}`,
+      ]);
+    }
+  };
+  const trace = (xhr: XMLHttpRequest): Array<string> => {
+    const events: Array<string> = [];
+    for (const type of [
+      "readystatechange",
+      "loadstart",
+      "progress",
+      "load",
+      "loadend",
+      "error",
+      "timeout",
+    ])
+      xhr.addEventListener(type, (event) => {
+        events.push(
+          event instanceof ProgressEvent
+            ? `${type}:${xhr.readyState}:${event.loaded}/${event.total}/${event.lengthComputable}`
+            : `${type}:${xhr.readyState}`,
+        );
+      });
+    for (const type of ["loadstart", "progress", "load", "loadend"])
+      xhr.upload.addEventListener(type, () => {
+        events.push(`upload.${type}`);
+      });
+    return events;
+  };
+  run("get", () => {
+    const xhr = new XMLHttpRequest();
+    const events = trace(xhr);
+    xhr.open("GET", `${base}/echo`, false);
+    xhr.send();
+    return [
+      xhr.status,
+      xhr.statusText,
+      xhr.responseText,
+      xhr.getResponseHeader("x-test"),
+      xhr.responseURL.replace(base, ""),
+      events,
+    ];
+  });
+  run("post", () => {
+    const xhr = new XMLHttpRequest();
+    const events = trace(xhr);
+    xhr.open("POST", `${base}/echo`, false);
+    xhr.setRequestHeader("x-custom", "1");
+    xhr.send("hello");
+    return [xhr.status, xhr.responseText, events];
+  });
+  run("redirect", () => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${base}/redirect`, false);
+    xhr.send();
+    return [xhr.status, xhr.responseURL.replace(base, "")];
+  });
+  run("missing", () => {
+    const xhr = new XMLHttpRequest();
+    const events = trace(xhr);
+    xhr.open("GET", `${base}/missing`, false);
+    xhr.send();
+    return [xhr.status, xhr.statusText, xhr.responseText, events];
+  });
+  run("unreachable", () => {
+    const xhr = new XMLHttpRequest();
+    const events = trace(xhr);
+    xhr.open("GET", "http://127.0.0.1:1/x", false);
+    xhr.send();
+    return [xhr.readyState, events];
+  });
+  run("timeout", () => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${base}/slow`, false);
+    xhr.timeout = 100;
+    xhr.send();
+    return "sent";
+  });
+  run("json", () => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${base}/echo`, false);
+    xhr.responseType = "json";
+    xhr.send();
+    return xhr.response;
+  });
+  run("abort", () => {
+    const xhr = new XMLHttpRequest();
+    xhr.addEventListener("readystatechange", () => {
+      if (xhr.readyState === 4) xhr.abort();
+    });
+    xhr.open("GET", `${base}/echo`, false);
+    xhr.send();
+    return xhr.readyState;
+  });
+  run("twice", () => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${base}/echo`, false);
+    xhr.send();
+    xhr.send();
+    return "sent";
+  });
+  return out;
+}
+
 function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
   const { op, value } = event.data;
   switch (op) {
@@ -76,6 +187,10 @@ function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
         .then((text) => {
           scope.postMessage(text);
         });
+      break;
+    }
+    case "sync": {
+      scope.postMessage(synchronous(String(value)));
       break;
     }
     case "scope": {
