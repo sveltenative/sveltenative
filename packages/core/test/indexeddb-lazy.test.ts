@@ -283,3 +283,46 @@ it("answers reads, writes, aborts, and a reopen across cache misses as an in-mem
   ];
   expect(actual).toEqual(expected);
 }, 60_000);
+
+it("fails every request still waiting on a cache miss when its transaction aborts", async () => {
+  const data = new HeadlessData();
+  await populate(launch(data, 0, CACHE).indexedDB);
+  const db = await open(launch(data, 0, CACHE).indexedDB);
+  const aborted: Array<number> = [];
+  for (let wait = 0; wait < 8; wait++) {
+    const late = db.transaction("items", "readwrite");
+    const items = late.objectStore("items");
+    const settled: Array<string> = [];
+    const requests = [
+      items.get(2700 + wait),
+      items.put({ ...item(2800 + wait), body: "lost" }),
+      items.count(IDBKeyRange.bound(2300, 2600)),
+    ];
+    const outcomes = requests.map(async (request) => {
+      const outcome = await failure(request);
+      settled.push(outcome);
+      return outcome;
+    });
+    const ended = finished(late);
+    for (let tick = 0; tick < wait; tick++)
+      await (wait < 4
+        ? Promise.resolve()
+        : new Promise((resolve) => setTimeout(resolve, 0)));
+    const before = settled.length;
+    if (before === 3) continue;
+    late.abort();
+    aborted.push(2800 + wait);
+    const after = await Promise.all(outcomes);
+    expect(after.slice(before)).toEqual(
+      ["AbortError", "AbortError", "AbortError"].slice(before),
+    );
+    expect(await ended).toBe("abort");
+  }
+  const check = db.transaction("items").objectStore("items");
+  const bodies = await Promise.all(
+    aborted.map(async (id) => ((await done(check.get(id))) as Item).body),
+  );
+  expect(aborted.length).toBeGreaterThanOrEqual(4);
+  expect(bodies.every((body) => body !== "lost")).toBe(true);
+  db.close();
+}, 30_000);

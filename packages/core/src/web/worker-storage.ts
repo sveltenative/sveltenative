@@ -419,7 +419,13 @@ function makeRequest(
   const request = new IDBRequest(TOKEN, source, transaction.target);
   transaction.pending += 1;
   transaction.track(handle, (type, rest) => {
-    if (type === "done" && rest[0] === true) {
+    if (type === "done" && rest[0] === true && transaction.isAborting)
+      failRequest(
+        transaction,
+        request,
+        idbError("requestAborted") as DOMException,
+      );
+    else if (type === "done" && rest[0] === true) {
       const [, payload] = rest as [boolean, Array<unknown>];
       succeed(
         transaction,
