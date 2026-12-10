@@ -1,3 +1,4 @@
+import { once } from "#once";
 import {
   BIDI_CLASSES,
   DISALLOWED,
@@ -20,12 +21,12 @@ function bitmap([full, pages, bits]: [Array<number>, string, string]): Bitmap {
   };
 }
 
-const lookups = {
+const lookups = once(() => ({
   disallowed: bitmap(DISALLOWED),
   before: bitmap(JOINING_BEFORE),
   after: bitmap(JOINING_AFTER),
   transparent: bitmap(JOINING_TRANSPARENT),
-};
+}));
 
 const BIDI_NAMES = [
   "R",
@@ -42,8 +43,8 @@ const BIDI_NAMES = [
 ] as const;
 type BidiClass = (typeof BIDI_NAMES)[number] | "L";
 
-const bidiRanges: Array<[number, number, BidiClass]> = [];
-{
+const bidiRanges = once(() => {
+  const ranges: Array<[number, number, BidiClass]> = [];
   let previous = 0;
   for (const part of BIDI_CLASSES.split(",")) {
     const [gap = 0, length = 0, kind = 10] = part
@@ -51,16 +52,18 @@ const bidiRanges: Array<[number, number, BidiClass]> = [];
       .map((value) => Number.parseInt(value, 36));
     const start = previous + gap;
     previous = start + length;
-    bidiRanges.push([start, previous, BIDI_NAMES[kind] ?? "other"]);
+    ranges.push([start, previous, BIDI_NAMES[kind] ?? "other"]);
   }
-}
+  return ranges;
+});
 
 function bidiClass(codePoint: number): BidiClass {
+  const ranges = bidiRanges();
   let low = 0;
-  let high = bidiRanges.length - 1;
+  let high = ranges.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const [start, end, kind] = bidiRanges[middle] ?? [0, 0, "L"];
+    const [start, end, kind] = ranges[middle] ?? [0, 0, "L"];
     if (codePoint < start) high = middle - 1;
     else if (codePoint > end) low = middle + 1;
     else return kind;
@@ -89,14 +92,14 @@ function isInBitmap(map: Bitmap, codePoint: number): boolean {
   );
 }
 
-const UNASSIGNED = /[\p{Cn}\p{Co}\p{Cs}]/u;
-const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
-const LEADING_MARK = /^\p{Mark}/u;
+const unassigned = once(() => /[\p{Cn}\p{Co}\p{Cs}]/u);
+const ignorable = once(() => /\p{Default_Ignorable_Code_Point}/u);
+const leadingMark = once(() => /^\p{Mark}/u);
 
 function isDisallowed(char: string, codePoint: number): boolean {
   return (
-    (UNASSIGNED.test(char) && !isInRanges(UNASSIGNED_VALID, codePoint)) ||
-    isInBitmap(lookups.disallowed, codePoint)
+    (unassigned().test(char) && !isInRanges(UNASSIGNED_VALID, codePoint)) ||
+    isInBitmap(lookups().disallowed, codePoint)
   );
 }
 
@@ -146,19 +149,22 @@ function hasValidJoiners(points: Array<number>): boolean {
     if (index > 0 && isInRanges(VIRAMAS, points[index - 1] ?? 0)) continue;
     if (point === 0x20_0d) return false;
     let before = index - 1;
-    while (before >= 0 && isInBitmap(lookups.transparent, points[before] ?? 0))
+    while (
+      before >= 0 &&
+      isInBitmap(lookups().transparent, points[before] ?? 0)
+    )
       before -= 1;
     let after = index + 1;
     while (
       after < points.length &&
-      isInBitmap(lookups.transparent, points[after] ?? 0)
+      isInBitmap(lookups().transparent, points[after] ?? 0)
     )
       after += 1;
     if (
       before < 0 ||
       after >= points.length ||
-      !isInBitmap(lookups.before, points[before] ?? 0) ||
-      !isInBitmap(lookups.after, points[after] ?? 0)
+      !isInBitmap(lookups().before, points[before] ?? 0) ||
+      !isInBitmap(lookups().after, points[after] ?? 0)
     )
       return false;
   }
@@ -322,7 +328,7 @@ function decodePunycode(input: string): Array<number> | null {
 
 function isValidLabel(points: Array<number>): boolean {
   const label = String.fromCodePoint(...points);
-  if (label.normalize("NFC") !== label || LEADING_MARK.test(label))
+  if (label.normalize("NFC") !== label || leadingMark().test(label))
     return false;
   for (const point of points)
     if (
@@ -340,7 +346,7 @@ function domainToASCII(input: string): string | null {
   let mapped = "";
   for (const char of input) {
     const point = char.codePointAt(0) ?? 0;
-    if (point !== 0x20_0c && point !== 0x20_0d && IGNORABLE.test(char))
+    if (point !== 0x20_0c && point !== 0x20_0d && ignorable().test(char))
       continue;
     mapped += mapCodePoint(char, point);
   }
