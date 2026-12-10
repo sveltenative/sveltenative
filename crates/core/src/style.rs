@@ -4624,7 +4624,9 @@ impl Styler {
             let name = m.declaration.name.as_str();
             m.origin == Origin::Author
                 && (name.starts_with("background")
-                    || (name.starts_with("border") && !name.contains("radius")))
+                    && !matches!(name, "background-repeat" | "background-blend-mode")
+                    || name.starts_with("border")
+                        && !matches!(name, "border-collapse" | "border-spacing"))
         });
         let [cqw, cqh] = if self.dependencies.containers
             || lookup
@@ -4744,6 +4746,10 @@ impl Styler {
                 Display::InlineGrid => Display::Grid,
                 other => other,
             };
+        } else if style.display == Display::Inline
+            && style.svg.writing_mode != parent.svg.writing_mode
+        {
+            style.display = Display::InlineBlock;
         }
         if is_out_of_flow
             || matches!(

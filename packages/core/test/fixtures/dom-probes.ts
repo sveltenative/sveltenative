@@ -2891,6 +2891,782 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  controlValues() {
+    const types = [
+      "text",
+      "search",
+      "email",
+      "url",
+      "tel",
+      "password",
+      "number",
+      "range",
+      "color",
+      "date",
+      "time",
+      "datetime-local",
+      "month",
+      "week",
+      "checkbox",
+      "radio",
+      "hidden",
+      "submit",
+      "reset",
+      "button",
+      "image",
+      "bogus",
+    ];
+    const samples = [
+      " a\nb\r ",
+      "#ABCDEF",
+      "#abc",
+      "red",
+      "12",
+      " 12 ",
+      "1e2",
+      "-5",
+      "150",
+      "2020-01-02",
+      "13:45:30.500",
+      "2020-01-02T03:04",
+      "2020-02",
+      "2020-W07",
+      "",
+    ];
+    const out: Array<unknown> = types.map((type) => {
+      const input = document.createElement("input");
+      input.type = type;
+      return [
+        type,
+        input.type,
+        input.value,
+        ...samples.map((sample) => {
+          input.value = sample;
+          return input.value;
+        }),
+      ];
+    });
+    const ranges: Array<Record<string, string>> = [
+      {},
+      { min: "10", max: "20" },
+      { min: "0", max: "10", step: "3", value: "10" },
+      { min: "0", max: "10", step: "3", value: "x" },
+      { min: "5", max: "1" },
+      { min: "5", max: "1", value: "8" },
+      { min: "0", max: "1", step: "0.1", value: "0.25" },
+      { min: "-10", max: "-2" },
+      { step: "any", value: "33.3" },
+      { min: "2", step: "5", value: "100" },
+    ];
+    const parser = document.createElement("div");
+    for (const attributes of ranges) {
+      parser.innerHTML = `<input type="range" ${Object.entries(attributes)
+        .map(([name, value]) => `${name}="${value}"`)
+        .join(" ")}>`;
+      const input = parser.firstChild as HTMLInputElement;
+      out.push([input.value, input.valueAsNumber]);
+    }
+    const change = document.createElement("input");
+    change.value = " x@y.z\n";
+    const seen: Array<unknown> = [change.value];
+    for (const type of ["email", "number", "text", "color", "text"]) {
+      change.type = type;
+      seen.push(change.value);
+    }
+    out.push(seen);
+    const area = document.createElement("textarea");
+    area.value = "a\r\nb\rc";
+    out.push([area.value, area.value.length, area.textLength, area.type]);
+    return out;
+  },
+  controlDefaults() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input name=a value="start"><input name=b type=checkbox checked><input name=c type=checkbox><input name=d type=radio value=1 checked><input name=d type=radio value=2><input name=e type=hidden value=h><textarea name=f>area</textarea><input name=g type=range value=30><input name=h type=color value="#00FF00"><output name=i>out</output>';
+    document.body.append(form);
+    type Control = HTMLInputElement & HTMLOutputElement;
+    const [a, b, c, d1, d2, e, f, g, h, i] = [...form.elements] as [
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+      Control,
+    ];
+    const snapshot = (): Array<unknown> =>
+      [a, b, c, d1, d2, e, f, g, h, i].map((element) => [
+        element.value,
+        element.defaultValue,
+        element.getAttribute("value"),
+        element.checked,
+        element.defaultChecked,
+        element.hasAttribute("checked"),
+      ]);
+    const out: Array<unknown> = [snapshot()];
+    a.value = "typed";
+    b.checked = false;
+    c.checked = true;
+    d2.checked = true;
+    e.value = "hidden2";
+    f.value = "changed";
+    g.value = "70";
+    h.value = "#123456";
+    i.value = "new";
+    out.push(snapshot(), i.textContent);
+    a.defaultValue = "default2";
+    b.defaultChecked = true;
+    f.defaultValue = "area2";
+    i.defaultValue = "def";
+    out.push(snapshot(), i.textContent);
+    const events: Array<string> = [];
+    form.addEventListener("reset", (event) => {
+      events.push(`${event.type}:${String(event.cancelable)}`);
+    });
+    form.reset();
+    out.push(snapshot(), events, i.textContent);
+    const fresh = document.createElement("input");
+    fresh.type = "checkbox";
+    fresh.defaultChecked = true;
+    const freshText = document.createElement("input");
+    freshText.defaultValue = "v";
+    const clone = a.cloneNode() as HTMLInputElement;
+    a.value = "dirty";
+    const dirtyClone = a.cloneNode() as HTMLInputElement;
+    out.push([
+      fresh.checked,
+      freshText.value,
+      clone.value,
+      dirtyClone.value,
+      dirtyClone.defaultValue,
+    ]);
+    form.remove();
+    return out;
+  },
+  numericControls() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const types = [
+      "text",
+      "number",
+      "range",
+      "date",
+      "time",
+      "datetime-local",
+      "month",
+      "week",
+      "color",
+      "checkbox",
+    ];
+    const out: Array<unknown> = [];
+    for (const type of types) {
+      const input = document.createElement("input");
+      input.type = type;
+      const row: Array<unknown> = [
+        type,
+        input.valueAsNumber,
+        attempt(() => {
+          input.valueAsNumber = 86_400_000 * 3 + 3_600_000;
+          return input.value;
+        }),
+        attempt(() => {
+          input.valueAsDate = new Date(Date.UTC(2021, 4, 6, 7, 8, 9));
+          return input.value;
+        }),
+        attempt(() => input.valueAsDate?.toISOString() ?? null),
+        attempt(() => {
+          input.valueAsNumber = NaN;
+          return input.value;
+        }),
+        attempt(() => {
+          input.value = "";
+          input.stepUp();
+          return input.value;
+        }),
+        attempt(() => {
+          input.stepUp(3);
+          return input.value;
+        }),
+        attempt(() => {
+          input.stepDown(2);
+          return input.value;
+        }),
+      ];
+      out.push(row);
+    }
+    const stepCases: Array<[string, Record<string, string>, number]> = [
+      ["number", { min: "5" }, 1],
+      ["number", { max: "-5" }, 1],
+      ["number", { min: "0", max: "10", step: "3", value: "9" }, 1],
+      ["number", { min: "0", max: "10", step: "3", value: "9" }, -4],
+      ["number", { step: "0.1", value: "0.2" }, 1],
+      ["number", { min: "1", step: "2", value: "4" }, 1],
+      ["number", { min: "1", step: "2", value: "4" }, -1],
+      ["number", { step: "any", value: "1" }, 1],
+      ["number", { value: "1", max: "1" }, 1],
+      ["number", { value: "5", max: "3" }, 1],
+      ["number", { value: "5", min: "8" }, -1],
+      ["range", { value: "50" }, 5],
+      ["range", { min: "0", max: "10", value: "9" }, 5],
+      ["date", { value: "2020-01-31" }, 1],
+      ["date", { value: "2020-01-31", step: "7" }, 1],
+      ["month", { value: "2020-12" }, 1],
+      ["week", { value: "2020-W52" }, 2],
+      ["time", { value: "23:59" }, 1],
+      ["time", { value: "10:00", step: "900" }, -1],
+      ["datetime-local", { value: "2020-01-01T00:00" }, -1],
+    ];
+    for (const [type, attributes, count] of stepCases) {
+      const input = document.createElement("input");
+      input.type = type;
+      for (const [name, value] of Object.entries(attributes))
+        input.setAttribute(name, value);
+      out.push([
+        type,
+        attributes,
+        count,
+        attempt(() => {
+          if (count > 0) input.stepUp(count);
+          else input.stepDown(-count);
+          return input.value;
+        }),
+      ]);
+    }
+    return out;
+  },
+  selectionSupport() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const types = [
+      "text",
+      "search",
+      "url",
+      "tel",
+      "password",
+      "email",
+      "number",
+      "range",
+      "color",
+      "date",
+      "checkbox",
+      "hidden",
+      "submit",
+      "file",
+    ];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const out = types.map((type) => {
+      const input = document.createElement("input");
+      input.type = type;
+      if (type !== "file") input.value = "hello";
+      host.append(input);
+      const row = [
+        type,
+        input.selectionStart,
+        input.selectionEnd,
+        input.selectionDirection,
+        attempt(() => {
+          input.setSelectionRange(1, 2);
+          return [input.selectionStart, input.selectionEnd];
+        }),
+        attempt(() => {
+          input.selectionStart = 0;
+          return input.selectionStart;
+        }),
+        attempt(() => {
+          input.setRangeText("X", 0, 1);
+          return input.value;
+        }),
+        attempt(() => {
+          input.select();
+          return [input.selectionStart, input.selectionEnd];
+        }),
+      ];
+      input.blur();
+      input.remove();
+      return row;
+    });
+    host.remove();
+    return out;
+  },
+  controlLists() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<input id="l1" list="dl"><input id="l2" type="range" list="dl"><input id="l3" type="checkbox" list="dl"><input id="l4" list="missing"><input id="l5" list="notalist"><input id="l6" type="hidden" list="dl"><datalist id="dl"><option value="a">A</option><option>b</option><p><option value="c" disabled></option></p></datalist><div id="notalist"></div>';
+    document.body.append(host);
+    const datalist = host.querySelector("datalist")!;
+    const out: Array<unknown> = [...host.querySelectorAll("input")].map(
+      (input) => input.list?.id ?? null,
+    );
+    out.push(
+      datalist.options.length,
+      [...datalist.options].map((option) => [
+        option.value,
+        option.label,
+        option.text,
+        option.disabled,
+      ]),
+      getComputedStyle(datalist).display,
+      datalist instanceof HTMLDataListElement,
+    );
+    const input = host.querySelector<HTMLInputElement>("#l1")!;
+    input.setAttribute("list", "missing");
+    out.push(input.list);
+    const late = document.createElement("datalist");
+    late.id = "missing";
+    host.append(late);
+    out.push(input.list === late);
+    host.remove();
+    return out;
+  },
+  labelActivation() {
+    const host = document.createElement("form");
+    host.innerHTML =
+      '<label id="wrap">Wrap <input id="box" type="checkbox"></label><label id="for" for="radio">For</label><input id="radio" type="radio" name="r"><label id="text" for="field">Text</label><input id="field"><label id="multi">A <input id="first" type="checkbox"><input id="second" type="checkbox"></label><label id="off" for="dis">Off</label><input id="dis" type="checkbox" disabled><label id="btn">Go <button type="button" id="b">B</button></label><label id="nested">N <span id="inner">inner</span><input id="nc" type="checkbox"></label>';
+    document.body.append(host);
+    const log: Array<string> = [];
+    for (const type of ["click", "input", "change", "focus", "focusin"])
+      host.addEventListener(
+        type,
+        (event) => {
+          log.push(
+            `${type}:${(event.target as Element).id}:${String(event.isTrusted)}`,
+          );
+        },
+        { capture: true },
+      );
+    const out: Array<unknown> = [];
+    for (const id of ["wrap", "for", "text", "multi", "off", "btn", "inner"]) {
+      host.querySelector<HTMLElement>(`#${id}`)!.click();
+      out.push([id, log.splice(0)]);
+    }
+    const isChecked = (id: string): boolean =>
+      host.querySelector<HTMLInputElement>(`#${id}`)!.checked;
+    out.push(
+      ["box", "radio", "first", "second", "dis", "nc"].map((id) =>
+        isChecked(id),
+      ),
+      document.activeElement?.id ?? null,
+    );
+    const labels = (id: string): Array<string> =>
+      [...(host.querySelector<HTMLInputElement>(`#${id}`)!.labels ?? [])].map(
+        (label) => label.id,
+      );
+    out.push(
+      labels("box"),
+      labels("radio"),
+      labels("second"),
+      host.querySelector<HTMLLabelElement>("#multi")!.control?.id,
+      host.querySelector<HTMLLabelElement>("#for")!.htmlFor,
+      host.querySelector<HTMLLabelElement>("#for")!.form === host,
+      Object.hasOwn(document.createElement("div"), "labels"),
+      document.createElement("input").labels?.length,
+    );
+    const hidden = document.createElement("input");
+    hidden.type = "hidden";
+    host.append(hidden);
+    out.push(hidden.labels);
+    const box = host.querySelector<HTMLInputElement>("#box")!;
+    const prevent = (event: Event): void => {
+      event.preventDefault();
+    };
+    box.addEventListener("click", prevent, { once: true });
+    box.click();
+    out.push(box.checked, log.splice(0));
+    host
+      .querySelector<HTMLElement>("#wrap")!
+      .addEventListener("click", prevent, { once: true });
+    host.querySelector<HTMLElement>("#wrap")!.click();
+    out.push(box.checked, log.splice(0));
+    (document.activeElement as HTMLElement | null)?.blur();
+    host.remove();
+    return out;
+  },
+  checkableEvents() {
+    const host = document.createElement("form");
+    host.innerHTML =
+      '<input id="c" type="checkbox"><input id="r1" type="radio" name="g" checked><input id="r2" type="radio" name="g"><input id="r3" type="radio" name="other">';
+    document.body.append(host);
+    const log: Array<string> = [];
+    for (const type of ["click", "input", "change"])
+      host.addEventListener(type, (event) => {
+        const target = event.target as HTMLInputElement;
+        log.push(
+          `${type}:${target.id}:${String(target.checked)}:${String(event.bubbles)}:${String(event.cancelable)}:${String(event.composed)}`,
+        );
+      });
+    const [c, r1, r2, r3] = [...host.querySelectorAll("input")];
+    const out: Array<unknown> = [];
+    c!.click();
+    out.push(log.splice(0));
+    c!.checked = false;
+    out.push(log.splice(0));
+    c!.indeterminate = true;
+    out.push(
+      c!.indeterminate,
+      c!.matches(":indeterminate"),
+      c!.hasAttribute("indeterminate"),
+    );
+    c!.click();
+    out.push(c!.indeterminate, c!.checked, log.splice(0));
+    c!.indeterminate = true;
+    c!.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    c!.click();
+    out.push(c!.indeterminate, c!.checked, log.splice(0));
+    r2!.click();
+    out.push(r1!.checked, r2!.checked, log.splice(0));
+    r2!.click();
+    out.push(log.splice(0));
+    r3!.click();
+    out.push(r2!.checked, r3!.checked, log.splice(0));
+    r1!.checked = true;
+    out.push(r2!.checked, host.querySelectorAll(":checked").length);
+    const loose = document.createElement("input");
+    loose.type = "radio";
+    loose.name = "g";
+    loose.checked = true;
+    out.push(r1!.checked, loose.checked);
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.indeterminate = true;
+    out.push(
+      radio.matches(":indeterminate"),
+      document.createElement("progress").matches(":indeterminate"),
+    );
+    host.remove();
+    return out;
+  },
+  submitControls() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<form id="f" action="/act" method="post"><input name="t" value="v"><button id="b1" name="go" value="1" formaction="/other" formmethod="DIALOG" formenctype="text/plain" formtarget="_blank" formnovalidate>Go</button><input id="s" type="submit" name="sub" value="Send"><input id="img" type="image" name="pic" alt="Pic"><input id="img2" type="image" alt="Nameless"><input id="rs" type="reset"><button id="plain" type="button" name="x" value="y">Plain</button><button id="weird" type="bogus">W</button></form><button id="outside" form="f" name="out" value="o">Out</button><input id="ext" form="f" name="ext" value="e">';
+    document.body.append(host);
+    const form = host.querySelector<HTMLFormElement>("#f")!;
+    const byId = <T extends HTMLElement>(id: string): T =>
+      host.querySelector<T>(`#${id}`)!;
+    const b1 = byId<HTMLButtonElement>("b1");
+    const s = byId<HTMLInputElement>("s");
+    const out: Array<unknown> = [
+      [
+        new URL(b1.formAction).pathname,
+        b1.formMethod,
+        b1.formEnctype,
+        b1.formTarget,
+        b1.formNoValidate,
+        b1.type,
+      ],
+      [
+        s.formAction === document.URL,
+        s.formMethod,
+        s.formEnctype,
+        s.formNoValidate,
+        s.type,
+      ],
+      [
+        byId<HTMLButtonElement>("weird").type,
+        byId<HTMLButtonElement>("outside").form === form,
+        byId<HTMLInputElement>("ext").form === form,
+        form.elements.length,
+        [...form.elements].map((element) => element.id || element.tagName),
+      ],
+    ];
+    const entries = (submitter?: HTMLElement): Array<string> =>
+      [...new FormData(form, submitter)].map(
+        ([name, value]) => `${name}=${String(value)}`,
+      );
+    out.push(entries(), entries(b1), entries(s), entries(byId("img")));
+    out.push(entries(byId("img2")), entries(byId("outside")));
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    out.push(
+      attempt(() => entries(byId("plain"))),
+      attempt(() => entries(byId("rs"))),
+    );
+    const log: Array<unknown> = [];
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const submitter = event.submitter;
+      log.push([
+        event.type,
+        submitter?.id ?? null,
+        event instanceof SubmitEvent,
+        event.bubbles,
+        event.cancelable,
+        event.composed,
+        event.isTrusted,
+        entries(submitter ?? undefined),
+      ]);
+    });
+    form.addEventListener("formdata", (event) => {
+      log.push(["formdata", event.formData.has("t")]);
+    });
+    form.addEventListener("reset", (event) => {
+      log.push(["reset", event.isTrusted]);
+    });
+    b1.click();
+    s.click();
+    byId<HTMLInputElement>("img").click();
+    byId<HTMLButtonElement>("outside").click();
+    byId<HTMLButtonElement>("plain").click();
+    byId<HTMLButtonElement>("weird").click();
+    byId<HTMLInputElement>("rs").click();
+    form.requestSubmit();
+    form.requestSubmit(s);
+    out.push(log.splice(0));
+    out.push(
+      attempt(() => {
+        form.requestSubmit(byId("plain"));
+      }),
+      attempt(() => {
+        form.requestSubmit(byId("t"));
+      }),
+    );
+    host.remove();
+    return out;
+  },
+  outputElement() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<output id="o" for="a  b a" name="res">1<b>2</b></output><input id="a" name="a">';
+    document.body.append(form);
+    const output = form.querySelector("output")!;
+    const out: Array<unknown> = [
+      output.value,
+      output.defaultValue,
+      String(output.htmlFor),
+      output.htmlFor.length,
+      output.type,
+      output.name,
+      output.form === form,
+      output.willValidate,
+      output.labels.length,
+      [...new FormData(form).keys()],
+    ];
+    output.value = "x";
+    out.push(output.value, output.defaultValue, output.getHTML());
+    output.htmlFor.add("c");
+    out.push(output.getAttribute("for"));
+    output.defaultValue = "d";
+    out.push(output.value, output.defaultValue, output.textContent);
+    form.reset();
+    out.push(output.value, output.defaultValue, output.textContent);
+    output.defaultValue = "e";
+    out.push(output.value, output.textContent);
+    output.textContent = "t";
+    out.push(output.value, output.defaultValue);
+    Reflect.set(output, "htmlFor", "z");
+    out.push(output.getAttribute("for"));
+    form.remove();
+    return out;
+  },
+  meterProgress() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<progress id="p1"></progress><progress id="p2" value="3" max="4"></progress><progress id="p3" value="9" max="4"></progress><progress id="p4" value="-2"></progress><progress id="p5" value="x" max="0"></progress><meter id="m1"></meter><meter id="m2" value="5" min="2" max="8" low="3" high="7" optimum="9"></meter><meter id="m3" value="-1" min="10" max="2"></meter><meter id="m4" value="0.5" low="0.8" high="0.2"></meter>';
+    document.body.append(host);
+    const out: Array<unknown> = Array.from(
+      host.querySelectorAll("progress"),
+      (progress) => [
+        progress.value,
+        progress.max,
+        progress.position,
+        progress.matches(":indeterminate"),
+        progress.labels.length,
+      ],
+    );
+    for (const meter of host.querySelectorAll("meter"))
+      out.push([
+        meter.value,
+        meter.min,
+        meter.max,
+        meter.low,
+        meter.high,
+        meter.optimum,
+        meter.labels.length,
+      ]);
+    const progress = host.querySelector<HTMLProgressElement>("#p1")!;
+    progress.value = 0.5;
+    out.push(progress.getAttribute("value"), progress.position);
+    progress.max = 0;
+    out.push(progress.max, progress.getAttribute("max"));
+    progress.max = -1;
+    out.push(progress.max, progress.getAttribute("max"));
+    progress.removeAttribute("value");
+    out.push(progress.value, progress.position);
+    const meter = host.querySelector<HTMLMeterElement>("#m1")!;
+    meter.value = 2;
+    meter.min = 1;
+    meter.optimum = 0.5;
+    out.push(
+      meter.getAttribute("value"),
+      meter.getAttribute("min"),
+      meter.value,
+      meter.optimum,
+    );
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return [(error as Error).name, (error as Error).message];
+      }
+    };
+    out.push(
+      attempt(() => {
+        progress.value = NaN;
+      }),
+      attempt(() => {
+        meter.value = Infinity;
+      }),
+    );
+    host.remove();
+    return out;
+  },
+  async detailsToggle() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<details id="d"><summary id="s">More <b id="sb">bold</b></summary><p id="body">Body</p></details><details id="n"><p>No summary</p></details><details id="g1" name="grp" open><summary>1</summary></details><details id="g2" name="grp"><summary>2</summary></details>';
+    document.body.append(host);
+    const log: Array<unknown> = [];
+    for (const details of host.querySelectorAll("details"))
+      details.addEventListener("toggle", (event) => {
+        const toggle = event;
+        log.push([
+          details.id,
+          toggle.oldState,
+          toggle.newState,
+          event instanceof ToggleEvent,
+          event.bubbles,
+          event.cancelable,
+          details.open,
+        ]);
+      });
+    const settle = async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const details = host.querySelector<HTMLDetailsElement>("#d")!;
+    const out: Array<unknown> = [details.open];
+    host.querySelector<HTMLElement>("#s")!.click();
+    out.push(details.open, log.splice(0));
+    await settle();
+    out.push(log.splice(0));
+    host.querySelector<HTMLElement>("#sb")!.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    host.querySelector<HTMLElement>("#body")!.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    details.open = true;
+    details.open = false;
+    await settle();
+    out.push(log.splice(0));
+    details.open = true;
+    details.open = false;
+    details.open = true;
+    await settle();
+    out.push(log.splice(0));
+    const summary = host.querySelector<HTMLElement>("#s")!;
+    summary.addEventListener("click", (event) => event.preventDefault(), {
+      once: true,
+    });
+    summary.click();
+    await settle();
+    out.push(details.open, log.splice(0));
+    const g2 = host.querySelector<HTMLDetailsElement>("#g2")!;
+    g2.open = true;
+    await settle();
+    out.push(
+      host.querySelector<HTMLDetailsElement>("#g1")!.open,
+      g2.open,
+      log.splice(0),
+      g2.name,
+    );
+    host.querySelector<HTMLElement>("#n")!.click();
+    await settle();
+    out.push(log.splice(0));
+    host.remove();
+    return out;
+  },
+  fieldsetDisabled() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<fieldset id="outer" disabled name="fs"><legend id="lg"><input id="inLegend"><fieldset id="legendSet"><input id="deep"></fieldset></legend><legend id="lg2"><input id="second"></legend><input id="plain"><button id="btn">B</button><textarea id="ta"></textarea><select id="sel"><option>a</option></select><output id="out"></output><object id="obj"></object><fieldset id="inner"><input id="innerInput"></fieldset><a id="link" href="#">a</a></fieldset><input id="after">';
+    document.body.append(form);
+    const outer = form.querySelector<HTMLFieldSetElement>("#outer")!;
+    const ids = [
+      "inLegend",
+      "deep",
+      "second",
+      "plain",
+      "btn",
+      "ta",
+      "sel",
+      "out",
+      "inner",
+      "innerInput",
+      "after",
+    ];
+    const state = (): Array<unknown> =>
+      ids.map((id) => {
+        const element = form.querySelector<HTMLInputElement>(`#${id}`)!;
+        return [
+          id,
+          element.disabled,
+          element.matches(":disabled"),
+          element.matches(":enabled"),
+          element.willValidate,
+        ];
+      });
+    const out: Array<unknown> = [
+      state(),
+      [...outer.elements].map((element) => element.id),
+      outer.type,
+      outer.name,
+      outer.form === form,
+      outer.willValidate,
+      outer.validity.valid,
+      outer.validationMessage,
+      outer.checkValidity(),
+      [...new FormData(form).keys()],
+    ];
+    form.querySelector<HTMLInputElement>("#plain")!.name = "p";
+    form.querySelector<HTMLInputElement>("#inLegend")!.name = "l";
+    out.push([...new FormData(form).keys()]);
+    const log: Array<string> = [];
+    form.addEventListener("click", (event) => {
+      log.push((event.target as Element).id);
+    });
+    form.querySelector<HTMLElement>("#btn")!.click();
+    form.querySelector<HTMLElement>("#plain")!.click();
+    out.push(log.splice(0));
+    outer.disabled = false;
+    out.push(state());
+    const inner = form.querySelector<HTMLFieldSetElement>("#inner")!;
+    inner.disabled = true;
+    form.querySelector<HTMLInputElement>("#innerInput")!.required = true;
+    out.push(state(), inner.checkValidity(), form.checkValidity());
+    form.remove();
+    return out;
+  },
   interfaceChains() {
     const svg = "http://www.w3.org/2000/svg";
     const nameOf = (value: object): string =>

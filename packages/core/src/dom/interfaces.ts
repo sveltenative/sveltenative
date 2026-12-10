@@ -189,7 +189,7 @@ const MEMBERS: Record<string, string> = {
     "allow allowFullscreen contentDocument contentWindow loading name referrerPolicy sandbox src srcdoc",
   HTMLImageElement:
     "alt complete currentSrc name naturalHeight naturalWidth referrerPolicy src",
-  HTMLInputElement: `${LISTED} ${TEXT_FIELD} ${SUBMITTER} accept alt checked defaultChecked files max min multiple pattern src step valueAsDate valueAsNumber`,
+  HTMLInputElement: `${LISTED} ${TEXT_FIELD} ${SUBMITTER} accept alt checked defaultChecked files indeterminate list max min multiple pattern showPicker src step stepDown stepUp valueAsDate valueAsNumber`,
   HTMLLabelElement: "control form htmlFor",
   HTMLLegendElement: "form",
   HTMLLIElement: "type value",
@@ -213,7 +213,7 @@ const MEMBERS: Record<string, string> = {
   HTMLSourceElement: "media src type",
   HTMLStyleElement: "disabled media sheet type",
   HTMLTemplateElement: "content",
-  HTMLTextAreaElement: `${LISTED} ${TEXT_FIELD}`,
+  HTMLTextAreaElement: `${LISTED} ${TEXT_FIELD} textLength`,
   HTMLTrackElement: "label src",
   HTMLUListElement: "type",
   HTMLVideoElement:

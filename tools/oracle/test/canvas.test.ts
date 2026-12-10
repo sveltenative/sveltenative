@@ -4,8 +4,7 @@ import { chromium } from "playwright-core";
 import { afterAll, describe, expect, it } from "vitest";
 import { ahem } from "#ahem";
 import { DRAWINGS, measure } from "#canvas";
-
-type Image = { data: Array<number>; width: number; height: number };
+import { mismatch } from "#pixels";
 
 installWindow();
 
@@ -43,59 +42,6 @@ async function chromiumContext(width: number, height: number) {
   );
 }
 
-function channelDifference(
-  expected: Image,
-  actual: Image,
-  from: number,
-  to: number,
-): number {
-  let difference = 0;
-  for (let channel = 0; channel < 4; channel++)
-    difference = Math.max(
-      difference,
-      Math.abs(
-        (expected.data[from + channel] ?? 0) - (actual.data[to + channel] ?? 0),
-      ),
-    );
-  return difference;
-}
-
-function nearest(expected: Image, actual: Image, x: number, y: number): number {
-  const { width, height } = expected;
-  let best = 255;
-  for (let dy = -1; dy <= 1; dy++)
-    for (let dx = -1; dx <= 1; dx++) {
-      const [nx, ny] = [x + dx, y + dy];
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      best = Math.min(
-        best,
-        channelDifference(
-          expected,
-          actual,
-          (ny * width + nx) * 4,
-          (y * width + x) * 4,
-        ),
-      );
-    }
-  return best;
-}
-
-function compare(
-  expected: Image,
-  actual: Image,
-  tolerance: number,
-): { share: number; wrong: number } {
-  let off = 0;
-  let wrong = 0;
-  for (let y = 0; y < expected.height; y++)
-    for (let x = 0; x < expected.width; x++) {
-      const difference = nearest(expected, actual, x, y);
-      if (difference > tolerance) off++;
-      if (difference > 64) wrong++;
-    }
-  return { share: off / (expected.width * expected.height), wrong };
-}
-
 describe("canvas against Chromium", () => {
   for (const {
     name,
@@ -122,11 +68,10 @@ describe("canvas against Chromium", () => {
         height,
         data: [...local.getImageData(0, 0, width, height).data],
       };
-      const { share, wrong } = compare(expected, actual, tolerance);
-      expect({
-        share: share > 0.02 ? share : 0,
-        wrong: wrong > 20 ? wrong : 0,
-      }).toEqual({ share: 0, wrong: 0 });
+      expect(mismatch(expected, actual, tolerance)).toEqual({
+        share: 0,
+        wrong: 0,
+      });
     });
   }
 

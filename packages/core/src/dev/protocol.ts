@@ -108,6 +108,11 @@ export const OPERATIONS = {
     summary:
       "Completes a file picker that is already open with these files, the same way the host handles a user's own pick.",
   },
+  choose: {
+    args: "<value>",
+    summary:
+      "Completes a date, time, or color picker that is already open with this value, the same way the host handles a user's own choice.",
+  },
   goto: {
     args: "<url>",
     summary:

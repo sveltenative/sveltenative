@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { scrollState } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Form from "./fixtures/Form.svelte";
+import Toggles from "./fixtures/Toggles.svelte";
 
 function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
@@ -118,4 +119,20 @@ it("resolves system colors and form controls from the used color-scheme", async 
     "rgb(255, 255, 255)",
   );
   await day.destroy();
+});
+
+it("binds indeterminate and open both ways", async () => {
+  const app = render(Toggles);
+  const mixed = field(app, "mixed");
+  const state = byClass(app, "state");
+  expect(mixed.indeterminate).toBe(true);
+  app.tap(mixed);
+  expect(mixed.indeterminate).toBe(false);
+  expect(app.text(state)).toBe("false|false");
+  app.tap(byClass(app, "reset"));
+  expect(mixed.indeterminate).toBe(true);
+  app.tap(byClass(app, "summary"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(app.text(state)).toBe("true|true");
+  await app.destroy();
 });

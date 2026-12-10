@@ -976,4 +976,110 @@ export const errorProbes: Record<
       caught(() => Reflect.apply(list.item, list, [])),
     ];
   },
+  async formControlErrors() {
+    const caught = (run: Run): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const input = (type: string): HTMLInputElement => {
+      const element = document.createElement("input");
+      element.type = type;
+      return element;
+    };
+    const form = document.createElement("form");
+    const other = document.createElement("form");
+    const plain = document.createElement("button");
+    plain.type = "button";
+    const outsider = document.createElement("button");
+    form.append(plain);
+    document.body.append(form, other);
+    other.append(outsider);
+    const spent = input("text");
+    caught(() => {
+      spent.showPicker();
+    });
+    const results = [
+      caught(() => {
+        input("text").valueAsNumber = 1;
+      }),
+      caught(() => {
+        input("number").valueAsNumber = Infinity;
+      }),
+      caught(() => {
+        input("number").valueAsDate = new Date(0);
+      }),
+      caught(() => {
+        input("datetime-local").valueAsDate = new Date(0);
+      }),
+      caught(() => {
+        input("date").valueAsDate = 5 as unknown as Date;
+      }),
+      caught(() => {
+        input("text").stepUp();
+      }),
+      caught(() => {
+        input("number").stepDown();
+      }),
+      caught(() => {
+        const element = input("number");
+        element.step = "any";
+        element.stepUp();
+      }),
+      caught(() => {
+        input("number").setSelectionRange(0, 1);
+      }),
+      caught(() => {
+        input("email").selectionStart = 1;
+      }),
+      caught(() => {
+        input("color").setRangeText("x");
+      }),
+      caught(() => {
+        input("checkbox").selectionDirection = "forward";
+      }),
+      caught(() => {
+        form.requestSubmit(plain);
+      }),
+      caught(() => {
+        form.requestSubmit(outsider);
+      }),
+      caught(() => {
+        form.requestSubmit(document.createElement("div"));
+      }),
+      caught(() => new FormData(form, plain)),
+      caught(() => new FormData(form, outsider)),
+      caught(() => {
+        document.createElement("progress").max = NaN;
+      }),
+      caught(() => {
+        document.createElement("meter").min = NaN;
+      }),
+      caught(() => {
+        spent.showPicker();
+      }),
+      caught(() => {
+        const element = input("time");
+        element.disabled = true;
+        element.showPicker();
+      }),
+      caught(() => {
+        const element = input("text");
+        element.readOnly = true;
+        element.showPicker();
+      }),
+      caught(() => {
+        const element = input("color");
+        element.readOnly = true;
+        element.showPicker();
+      }),
+    ];
+    form.remove();
+    other.remove();
+    return results;
+  },
 };

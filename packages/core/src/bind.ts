@@ -7,7 +7,19 @@ type Expression = AST.BindDirective["expression"];
 type Rewrite = { event: string; attribute: string; write: string };
 type Located = { start: number; end: number };
 
-const BINDABLE = new Set(["value", "checked", "group"]);
+const BINDABLE = new Set([
+  "value",
+  "checked",
+  "group",
+  "indeterminate",
+  "files",
+  "open",
+]);
+const PROPERTIES = new Map([
+  ["indeterminate", { tag: "input", event: "change" }],
+  ["files", { tag: "input", event: "change" }],
+  ["open", { tag: "details", event: "toggle" }],
+]);
 const DIMENSIONS = new Map([
   ["clientWidth", "node.clientWidth"],
   ["clientHeight", "node.clientHeight"],
@@ -123,6 +135,15 @@ function rewrite(
       ),
     };
   }
+  const property = PROPERTIES.get(directive.name);
+  if (property != null)
+    return element.name === property.tag
+      ? {
+          event: property.event,
+          attribute: `{@attach (node) => { const next = ${read}; if (next != null && node.${directive.name} !== next) node.${directive.name} = next; }}`,
+          write: write(`${current}.${directive.name}`),
+        }
+      : null;
   if (element.name !== "input") return null;
   if (directive.name === "checked")
     return {

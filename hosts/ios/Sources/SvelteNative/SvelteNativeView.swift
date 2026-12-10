@@ -821,10 +821,12 @@ private let measure: SnMeasure = { context, text, font in
     switch key.keyCode {
     case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
     case .keyboardSpacebar: name = " "
-    case .keyboardUpArrow: name = "ArrowUp"
-    case .keyboardDownArrow: name = "ArrowDown"
     case .keyboardLeftArrow: name = "ArrowLeft"
     case .keyboardRightArrow: name = "ArrowRight"
+    case .keyboardUpArrow: name = "ArrowUp"
+    case .keyboardDownArrow: name = "ArrowDown"
+    case .keyboardPageUp: name = "PageUp"
+    case .keyboardPageDown: name = "PageDown"
     case .keyboardHome: name = "Home"
     case .keyboardEnd: name = "End"
     default: return false

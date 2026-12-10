@@ -110,7 +110,17 @@ fn svg_command(
             out.clips = u32::try_from(clips.1).unwrap_or(u32::MAX);
             return out;
         }
-        Command::Pop => return out,
+        Command::Group { effect, .. } => {
+            out.kind = "push".to_owned();
+            out.opacity = Some(f64::from(effect.opacity));
+            out.clips = u32::try_from(effect.clips.len()).unwrap_or(u32::MAX);
+            return out;
+        }
+        Command::Foreign { .. } => {
+            out.kind = "foreign".to_owned();
+            return out;
+        }
+        Command::Pop | Command::End => return out,
         Command::Image { node, rect, .. } => {
             out.kind = "image".to_owned();
             out.node = Some(*node);
@@ -142,7 +152,7 @@ fn svg_command(
             out.paint = run.fill.map(|fill| fill.to_css());
             return out;
         }
-        Command::Shape { node, shape } => {
+        Command::Shape { node, shape, .. } => {
             out.kind = "shape".to_owned();
             out.node = Some(*node);
             out.transform = floats(&shape.transform);
@@ -311,7 +321,9 @@ impl Core {
 
     #[napi]
     pub fn attribute(&self, id: u32, name: String) -> Option<String> {
-        self.inner.attribute(id, &name).map(str::to_owned)
+        self.inner
+            .attribute(id, &name)
+            .map(std::borrow::Cow::into_owned)
     }
 
     #[napi]
@@ -427,6 +439,13 @@ impl Core {
                 .map(|command| svg_command(&list, command))
                 .collect(),
         })
+    }
+
+    #[napi]
+    pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Buffer> {
+        let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
+        let pixmap = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
+        Some(pixmap.take().into())
     }
 
     #[napi]

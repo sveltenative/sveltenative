@@ -93,26 +93,28 @@ impl<T: Clone> std::ops::IndexMut<NodeId> for NodeVec<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct State(pub u16);
+pub struct State(pub u32);
 
 impl State {
-    pub const HOVER: u16 = 1;
-    pub const ACTIVE: u16 = 2;
-    pub const FOCUS: u16 = 4;
-    pub const FOCUS_VISIBLE: u16 = 8;
-    pub const VALID: u16 = 16;
-    pub const INVALID: u16 = 32;
-    pub const USER_VALIDITY: u16 = 64;
-    pub const IN_RANGE: u16 = 128;
-    pub const OUT_OF_RANGE: u16 = 256;
-    pub const CONTEXT_MENU: u16 = 512;
-    pub const UNDEFINED: u16 = 1024;
-    pub const MODAL: u16 = 2048;
-    pub const POPOVER_OPEN: u16 = 4096;
-    pub const SELECTED: u16 = 8192;
-    pub const EXPANDED: u16 = 16384;
+    pub const HOVER: u32 = 1;
+    pub const ACTIVE: u32 = 2;
+    pub const FOCUS: u32 = 4;
+    pub const FOCUS_VISIBLE: u32 = 8;
+    pub const VALID: u32 = 16;
+    pub const INVALID: u32 = 32;
+    pub const USER_VALIDITY: u32 = 64;
+    pub const IN_RANGE: u32 = 128;
+    pub const OUT_OF_RANGE: u32 = 256;
+    pub const CONTEXT_MENU: u32 = 512;
+    pub const UNDEFINED: u32 = 1024;
+    pub const MODAL: u32 = 2048;
+    pub const POPOVER_OPEN: u32 = 4096;
+    pub const INDETERMINATE: u32 = 8192;
+    pub const REPORTED_INVALID: u32 = 16384;
+    pub const SELECTED: u32 = 32768;
+    pub const EXPANDED: u32 = 65536;
 
-    pub fn has(self, flag: u16) -> bool {
+    pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
     }
 }
@@ -143,7 +145,12 @@ pub enum LabeledInput {
     Reset,
     Button,
     File,
+    Calendar,
+    Clock,
 }
+
+pub const PICKER_SEGMENT: char = '\u{1f}';
+pub const PICKER_FIELD: char = '\u{1e}';
 
 pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
@@ -213,6 +220,8 @@ impl Element {
             "reset" => Some(LabeledInput::Reset),
             "button" => Some(LabeledInput::Button),
             "file" => Some(LabeledInput::File),
+            "date" | "datetime-local" | "month" | "week" => Some(LabeledInput::Calendar),
+            "time" => Some(LabeledInput::Clock),
             _ => None,
         }
     }
@@ -283,6 +292,7 @@ impl Element {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum Kind {
     Element(Element),
     Text(String),
@@ -929,6 +939,16 @@ impl Tree {
             tree: self,
             next: self.node(id).first_child,
         }
+    }
+
+    pub fn child_text(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        for child in self.children(id) {
+            if let Kind::Text(text) = &self.node(child).kind {
+                out.push_str(text);
+            }
+        }
+        out
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

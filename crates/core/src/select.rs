@@ -79,6 +79,7 @@ pub enum PseudoClass {
     Open,
     Modal,
     PopoverOpen,
+    Indeterminate,
     ListBox,
     Dir(bool),
     State(Name),
@@ -133,7 +134,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
     "visited",
     "target",
     "target-within",
-    "indeterminate",
     "default",
     "autofill",
     "-webkit-autofill",
@@ -185,6 +185,7 @@ impl ToCss for PseudoClass {
             Self::Open => ":open",
             Self::Modal => ":modal",
             Self::PopoverOpen => ":popover-open",
+            Self::Indeterminate => ":indeterminate",
             Self::ListBox => ":-sn-list-box",
             Self::Dir(rtl) => {
                 if *rtl {
@@ -361,6 +362,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "open" => PseudoClass::Open,
             "modal" => PseudoClass::Modal,
             "popover-open" => PseudoClass::PopoverOpen,
+            "indeterminate" => PseudoClass::Indeterminate,
             "-sn-list-box" => PseudoClass::ListBox,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
@@ -688,7 +690,9 @@ impl selectors::Element for El<'_> {
                 ) && !self.tree.is_disabled(self.id)
             }
             PseudoClass::Checked if data.tag == "option" => self.tree.is_selected(self.id),
-            PseudoClass::Checked => data.attr("checked").is_some(),
+            PseudoClass::Checked => {
+                data.attr("checked").is_some() && !data.state.has(State::INDETERMINATE)
+            }
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)
             }
@@ -719,6 +723,10 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::Modal => data.state.has(State::MODAL),
             PseudoClass::PopoverOpen => data.state.has(State::POPOVER_OPEN),
+            PseudoClass::Indeterminate => {
+                data.state.has(State::INDETERMINATE)
+                    || data.tag == "progress" && data.attr("value").is_none()
+            }
             PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::State(name) => data.states.contains(&name.0),

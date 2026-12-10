@@ -1,0 +1,130 @@
+import "#window";
+import type { SNElement } from "@sveltenative/core/internal/renderer";
+import { render } from "@sveltenative/core/headless";
+import { internals, own } from "@sveltenative/core/internal/headless";
+import { Buffer } from "node:buffer";
+import { afterAll, describe, expect, it } from "vitest";
+import type { Image } from "#pixels";
+import { fixtures } from "#fixtures";
+import { mismatch } from "#pixels";
+import { SVG_PIXEL_SKIPPED } from "#properties";
+import { startOracle, VIEWPORT } from "./harness.ts";
+
+const SCALE = 3;
+const oracle = await startOracle("svg", SCALE);
+const { page } = oracle;
+
+afterAll(async () => {
+  await oracle.close();
+});
+
+type Crop = { id: number; rect: Array<number> };
+
+function isOuterSvg(element: SNElement): boolean {
+  if (element.tag !== "svg") return false;
+  for (let parent = element.parent; parent != null; parent = parent.parent)
+    if (parent.kind === "element" && parent.tag === "svg") return false;
+  return true;
+}
+
+function cropOf(rect: Array<number>): Array<number> {
+  const [x = 0, y = 0, width = 0, height = 0] = rect.map(
+    (value) => value * SCALE,
+  );
+  const [left, top] = [Math.floor(x), Math.floor(y)];
+  return [left, top, Math.ceil(x + width) - left, Math.ceil(y + height) - top];
+}
+
+async function chromium(
+  name: string,
+  crops: Array<Crop>,
+): Promise<Array<Image>> {
+  await oracle.open(name);
+  await page.addStyleTag({ content: "html, body { background: white; }" });
+  const png = await page.screenshot({ fullPage: true });
+  const encoded = await page.evaluate(
+    async ([base64, rects]) => {
+      const bytes = Uint8Array.from(
+        atob(base64),
+        (char) => char.codePointAt(0) ?? 0,
+      );
+      const bitmap = await createImageBitmap(
+        new Blob([bytes], { type: "image/png" }),
+      );
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      if (context == null) throw new Error("no 2d context");
+      context.drawImage(bitmap, 0, 0);
+      return rects.map(([x = 0, y = 0, width = 0, height = 0]) => {
+        const { data } = context.getImageData(x, y, width, height);
+        let binary = "";
+        for (const byte of data) binary += String.fromCodePoint(byte);
+        return btoa(binary);
+      });
+    },
+    [png.toString("base64"), crops.map(({ rect }) => rect)] as const,
+  );
+  return crops.map(({ rect }, index) => ({
+    width: rect[2] ?? 0,
+    height: rect[3] ?? 0,
+    data: Buffer.from(encoded[index] ?? "", "base64"),
+  }));
+}
+
+function overWhite(premultiplied: Uint8Array): Array<number> {
+  const out: Array<number> = [];
+  for (let index = 0; index < premultiplied.length; index += 4) {
+    const alpha = premultiplied[index + 3] ?? 0;
+    for (let channel = 0; channel < 3; channel++)
+      out.push((premultiplied[index + channel] ?? 0) + 255 - alpha);
+    out.push(255);
+  }
+  return out;
+}
+
+const names = [...fixtures.keys()].filter(
+  (name) => name.startsWith("Svg") && SVG_PIXEL_SKIPPED[name] == null,
+);
+
+describe("svg pixels against Chromium", () => {
+  for (const name of names) {
+    it(name, async () => {
+      const component = fixtures.get(name);
+      if (component == null) throw new Error(`unknown fixture ${name}`);
+      const app = render(component, { viewport: VIEWPORT });
+      const { core } = internals(app);
+      const crops: Array<Crop> = [];
+      for (const element of app.elements()) {
+        const node = own(element);
+        const rect = core.rect(node.nodeId);
+        if (rect == null || !isOuterSvg(node)) continue;
+        const crop = cropOf(rect);
+        if ((crop[2] ?? 0) > 0 && (crop[3] ?? 0) > 0)
+          crops.push({ id: node.nodeId, rect: crop });
+      }
+      const painted = crops.map(({ id, rect }) =>
+        core.paint(
+          id,
+          rect.map((value) => value / SCALE),
+          SCALE,
+        ),
+      );
+      await app.destroy();
+      const expected = await chromium(name, crops);
+      const out: Array<string> = [];
+      for (const [index, image] of expected.entries()) {
+        const pixels = painted[index];
+        if (pixels == null) {
+          out.push(`svg #${index}: not painted`);
+          continue;
+        }
+        const actual = { ...image, data: overWhite(pixels) };
+        const { share, wrong } = mismatch(image, actual);
+        if (share > 0 || wrong > 0)
+          out.push(`svg #${index}: ${share} off, ${wrong} wrong`);
+      }
+      expect(crops.length).toBeGreaterThan(0);
+      expect(out).toEqual([]);
+    });
+  }
+});
