@@ -248,7 +248,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       transform[k] = value
     }
     transformed = !transform.contentEquals(IDENTITY)
-    if (moved || wasTransformed != transformed) (parent as? View)?.invalidate()
+    if (moved || wasTransformed != transformed) (this.parent as? View)?.invalidate()
     outlineWidth = Float.fromBits(frame[at + 61])
     outlineStyle = frame[at + 62]
     outlineColor = frame[at + 63]
