@@ -484,7 +484,8 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
 
 pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
     let mut sheet = Sheet::default();
-    let mut parser = Parser::new(css);
+    let css = crate::select::rewrite_host_context(css);
+    let mut parser = Parser::new(&css);
     let mut sheet_parser = SheetParser {
         sheet: &mut sheet,
         supports,

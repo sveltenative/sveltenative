@@ -49,6 +49,10 @@ pub mod op {
     pub const SET_BASE_URL: u32 = 15;
     pub const SET_TITLE: u32 = 16;
     pub const SET_LABEL: u32 = 17;
+    pub const ADD_SCOPED_SHEET: u32 = 18;
+    pub const ATTACH_SHADOW: u32 = 19;
+    pub const ASSIGN_SLOT: u32 = 20;
+    pub const SET_CUSTOM_STATES: u32 = 21;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -133,6 +137,7 @@ pub struct Core {
     restyle: tree::NodeVec<u8>,
     full_restyle: bool,
     touched: Vec<NodeId>,
+    slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -171,6 +176,7 @@ impl Core {
             styles: tree::NodeVec::new(),
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
+            slots: rustc_hash::FxHashMap::default(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -491,8 +497,8 @@ impl Core {
 
     fn element_siblings(&self, id: NodeId, reach: Reach, forward: bool) -> Vec<NodeId> {
         let step = |id: NodeId| {
-            let node = self.tree.node(id);
-            if forward { node.next } else { node.prev }
+            let links = self.tree.node(id).dom;
+            if forward { links.next } else { links.prev }
         };
         let siblings = std::iter::successors(step(id), |&id| step(id))
             .filter(|&id| self.tree.element(id).is_some());
@@ -594,8 +600,11 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_LABEL
-                | op::ADD_SHEET => 2,
-                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE => 3,
+                | op::ADD_SHEET
+                | op::ATTACH_SHADOW
+                | op::ASSIGN_SLOT
+                | op::SET_CUSTOM_STATES => 2,
+                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE | op::ADD_SCOPED_SHEET => 3,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -607,6 +616,8 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_NATURAL_SIZE
+                | op::SET_CUSTOM_STATES
+                | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
                     stale(code, args[0]);
@@ -627,21 +638,25 @@ impl Core {
                         }
                     }
                     let is_cycle = std::iter::successors(Some(args[0]), |&id| {
-                        self.tree.get(id).and_then(|node| node.parent)
+                        self.tree
+                            .get(id)
+                            .and_then(|_| self.tree.composed_parent(id))
                     })
                     .any(|id| id == args[1]);
                     if is_cycle
+                        || self.tree.is_shadow_root(args[1])
                         || anchor.is_some_and(|anchor| {
-                            anchor == args[1] || self.tree.node(anchor).parent != Some(args[0])
+                            anchor == args[1] || self.tree.dom_parent(anchor) != Some(args[0])
                         })
                     {
                         return Err(OpError::Hierarchy(at));
                     }
                     self.vector_changed(args[0]);
                     self.vector_changed(args[1]);
-                    let moved: Vec<NodeId> = match self.tree.node(args[1]).kind {
-                        Kind::Fragment => self.tree.children(args[1]).collect(),
-                        _ => vec![args[1]],
+                    let moved: Vec<NodeId> = if self.tree.is_fragment(args[1]) {
+                        self.tree.dom_children(args[1]).collect()
+                    } else {
+                        vec![args[1]]
                     };
                     for &id in &moved {
                         if let Some(parent) = self.tree.node(id).parent {
@@ -658,7 +673,10 @@ impl Core {
                     }
                     self.focus_moved(&moved);
                     self.tree.insert(args[0], args[1], anchor);
-                    self.layout.invalidate(&self.tree, args[0]);
+                    let target = self.tree.flat_target(args[0]);
+                    if let Some(target) = target {
+                        self.layout.invalidate(&self.tree, target);
+                    }
                     for &id in &moved {
                         self.invalidate(id, RESTYLE_SUBTREE);
                         self.position_changed(id);
@@ -667,7 +685,9 @@ impl Core {
                     }
                     self.focus_moved(&moved);
                     self.children_changed(args[0]);
-                    self.a11y.siblings_changed(&self.tree, args[0]);
+                    if let Some(target) = target {
+                        self.a11y.siblings_changed(&self.tree, target);
+                    }
                 }
                 op::REMOVE if self.tree.get(args[0]).is_none() => {
                     return Err(OpError::MissingNode(args[0], at));
@@ -679,6 +699,7 @@ impl Core {
                     }
                     self.vector_changed(args[0]);
                     let parent = self.tree.node(args[0]).parent;
+                    let dom_parent = self.tree.dom_parent(args[0]);
                     if let Some(parent) = parent {
                         self.layout.invalidate(&self.tree, parent);
                     }
@@ -687,6 +708,9 @@ impl Core {
                     self.a11y.detach(&self.tree, args[0]);
                     self.layout.forget(self.subtree(args[0]));
                     self.tree.detach(args[0]);
+                    if let Some(dom_parent) = dom_parent {
+                        self.children_changed(dom_parent);
+                    }
                     if let Some(parent) = parent {
                         self.children_changed(parent);
                         self.a11y.mark(&self.tree, parent, false);
@@ -777,6 +801,42 @@ impl Core {
                     self.full_restyle = true;
                     self.a11y.invalidate();
                 }
+                op::ADD_SCOPED_SHEET => {
+                    let sheet = text(args[1])?;
+                    let resolved = self
+                        .base_url
+                        .as_ref()
+                        .and_then(|base| css::absolutize(sheet, base));
+                    self.styler.add_scoped_sheet(
+                        args[0],
+                        resolved.as_deref().unwrap_or(sheet),
+                        (args[2] != op::NONE).then_some(args[2]),
+                    );
+                    self.full_restyle = true;
+                    self.a11y.invalidate();
+                }
+                op::ATTACH_SHADOW => {
+                    if self.tree.get(args[0]).is_none() {
+                        return Err(OpError::MissingNode(args[0], at));
+                    }
+                    self.tree.attach_shadow(args[0], args[1]);
+                }
+                op::ASSIGN_SLOT => {
+                    let nodes = self.slots.entry(args[0]).or_default();
+                    if args[1] != op::NONE {
+                        nodes.push(args[1]);
+                    }
+                }
+                op::SET_CUSTOM_STATES => {
+                    let states = text(args[1])?
+                        .split_ascii_whitespace()
+                        .map(str::to_owned)
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.states = states;
+                    }
+                    self.state_changed(args[0]);
+                }
                 op::REMOVE_SHEET => {
                     self.styler.remove_sheet(args[0]);
                     self.full_restyle = true;
@@ -819,9 +879,35 @@ impl Core {
             }
             at += 1 + arity;
         }
+        self.reflow();
         self.relative_changed();
         self.dirty = true;
         Ok(())
+    }
+
+    fn reflow(&mut self) {
+        for (slot, mut nodes) in std::mem::take(&mut self.slots) {
+            if self.tree.get(slot).is_none() {
+                continue;
+            }
+            nodes.retain(|&node| self.tree.get(node).is_some());
+            self.tree.assign(slot, nodes);
+        }
+        for id in self.tree.take_reflow() {
+            let touched = self.tree.reflat(id);
+            for changed in std::iter::once(id).chain(touched) {
+                self.flat_changed(changed);
+            }
+        }
+    }
+
+    fn flat_changed(&mut self, id: NodeId) {
+        self.vector_changed(id);
+        self.layout.restructure();
+        self.layout.invalidate(&self.tree, id);
+        self.invalidate(id, RESTYLE_SUBTREE);
+        self.children_changed(id);
+        self.a11y.invalidate();
     }
 
     fn relative_changed(&mut self) {
@@ -840,7 +926,7 @@ impl Core {
                 if !seen.insert(node) {
                     break;
                 }
-                current = entry.parent;
+                current = entry.dom.parent;
                 let mut sibling = Some(node);
                 while let Some(candidate) = sibling {
                     let Some(entry) = self.tree.get(candidate) else {
@@ -850,7 +936,7 @@ impl Core {
                     if flags != 0 {
                         anchors.push((candidate, flags));
                     }
-                    sibling = entry.prev;
+                    sibling = entry.dom.prev;
                 }
             }
         }

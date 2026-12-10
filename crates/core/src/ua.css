@@ -665,3 +665,7 @@ svg|a:any-link {
   border-radius: 0 !important;
   box-shadow: none !important;
 }
+
+slot {
+  display: contents;
+}

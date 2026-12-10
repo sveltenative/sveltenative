@@ -355,7 +355,7 @@ impl Core {
             },
             Pseudo::After => None,
         };
-        self.tree.insert(id, node, anchor);
+        self.tree.insert_flat(id, node, anchor);
         self.layout.restructure();
         self.pseudo_changed(node);
         self.pseudo_changed(id);
@@ -383,7 +383,7 @@ impl Core {
         }
         while children.len() < texts.len() {
             let child = self.tree.create_pseudo(Kind::Text(String::new()));
-            self.tree.insert(node, child, None);
+            self.tree.insert_flat(node, child, None);
             children.push(child);
             is_changed = true;
         }
