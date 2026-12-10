@@ -1134,6 +1134,65 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
 }
 
 #[test]
+fn svg_text_shifts_and_realigns_runs_like_chromium() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "100")]);
+    let text = b.element(
+        svg,
+        "text",
+        &[("x", "10"), ("y", "50"), ("font-size", "20")],
+    );
+    b.text(text, "A");
+    let sub = b.element(text, "tspan", &[("baseline-shift", "sub")]);
+    b.text(sub, "B");
+    let outer = b.element(text, "tspan", &[("baseline-shift", "25%")]);
+    let inner = b.element(outer, "tspan", &[("baseline-shift", "super")]);
+    b.text(inner, "C");
+    let hanging = b.element(text, "tspan", &[("alignment-baseline", "hanging")]);
+    let plain = b.element(hanging, "tspan", &[]);
+    b.text(plain, "D");
+    b.text(hanging, "E");
+    let kept = b.element(text, "tspan", &[("dominant-baseline", "no-change")]);
+    b.text(kept, "F");
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let lines: Vec<(String, f32)> = list
+        .runs
+        .iter()
+        .map(|run| (run.text.clone(), run.y))
+        .collect();
+    let texts: Vec<&str> = lines.iter().map(|line| line.0.as_str()).collect();
+    assert_eq!(texts, ["A", "B", "C", "D", "E", "F"]);
+    let rises: Vec<f32> = lines.iter().map(|line| 50.0 - line.1).collect();
+    assert_eq!(rises, [0.0, -10.0, 15.0, 0.0, -12.796875, 0.0]);
+    assert_eq!(
+        core.css_value(sub, "baseline-shift").as_deref(),
+        Some("sub")
+    );
+    assert_eq!(
+        core.css_value(outer, "baseline-shift").as_deref(),
+        Some("25%")
+    );
+    assert_eq!(
+        core.css_value(plain, "baseline-shift").as_deref(),
+        Some("0px")
+    );
+    assert_eq!(
+        core.css_value(hanging, "alignment-baseline").as_deref(),
+        Some("hanging")
+    );
+    assert_eq!(
+        core.css_value(plain, "alignment-baseline").as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        core.css_value(kept, "dominant-baseline").as_deref(),
+        Some("no-change")
+    );
+}
+
+#[test]
 fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "100")]);
