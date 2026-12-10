@@ -63,7 +63,7 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
   private var refreshPosted = false
   internal val network = Network(http) { host }
-  private val storage = Storage.of(context, origin)
+  private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
   private val unordered = LinkedHashSet<NodeGroup>()
@@ -169,7 +169,7 @@ class SvelteNativeView @JvmOverloads constructor(
     overlays.destroy()
     natives.destroy()
     host.destroy()
-    storage.flush()
+    for (store in stores) store.flush()
   }
 
   private fun prepare() {
@@ -325,11 +325,11 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun nativeEvent(handle: Int, type: String, detail: String): String = host.event(handle, type, detail)
 
-  internal fun storageLoad(): String = storage.load()
+  internal fun storageLoad(scope: Int): String = stores[scope].load()
 
-  internal fun storageSet(key: String, value: String?) = storage.set(key, value)
+  internal fun storageSet(key: String, value: String?, scope: Int) = stores[scope].set(key, value)
 
-  internal fun storageClear() = storage.clear()
+  internal fun storageClear(scope: Int) = stores[scope].clear()
 
   internal fun createScroll(id: Int) = ScrollBox(context, id, ::scrolled)
 
@@ -744,7 +744,7 @@ class SvelteNativeView @JvmOverloads constructor(
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    if (visibility != VISIBLE) storage.flush()
+    if (visibility != VISIBLE) for (store in stores) store.flush()
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
     host.visibility(hidden)

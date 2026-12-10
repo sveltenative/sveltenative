@@ -2304,6 +2304,21 @@ function formTarget(
   };
 }
 
+export type FormPost = {
+  form: SNElement;
+  action: URL;
+  enctype: string;
+  body: BodyInit;
+};
+
+const formPosts: { didHandle: ((post: FormPost) => boolean) | null } = {
+  didHandle: null,
+};
+
+export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
+  formPosts.didHandle = didHandle;
+}
+
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
   const params = new URLSearchParams(formEntries(form, submitter));
@@ -2314,15 +2329,19 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
     return;
   }
   if (method !== "post") return;
-  const body: unknown =
-    form.enctype === "multipart/form-data"
+  const enctype = submitter?.attributes.has("formenctype")
+    ? formEnctype(submitter.attributes.get("formenctype") ?? "")
+    : form.enctype;
+  const body = (
+    enctype === "multipart/form-data"
       ? new FormData(form, submitter ?? undefined)
-      : params;
-  void fetch(action, { method: "POST", body: body as BodyInit }).then(
-    (response) => {
-      navigateTo(response.url === "" ? action : response.url);
-    },
-  );
+      : params
+  ) as BodyInit;
+  if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
+    return;
+  void fetch(action, { method: "POST", body }).then((response) => {
+    navigateTo(response.url === "" ? action : response.url);
+  });
 }
 
 function navigateTo(url: string): void {
