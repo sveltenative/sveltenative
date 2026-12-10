@@ -29,8 +29,10 @@ import {
   rangesRemoving,
   selectControl,
   Selection,
+  selectionHooks,
 } from "./dom/selection.ts";
 import { inlineStyle } from "./dom/style.ts";
+import { installTextSelection } from "./dom/text-selection.ts";
 import { DOMTokenList } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
 import {
@@ -1832,20 +1834,27 @@ function childrenHTML(node: SNParent): string {
   return [...node.nodes()].map((child) => serialize(child)).join("");
 }
 
-function serialize(node: SNChild): string {
-  if (node instanceof SNText)
-    return node.data
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-  if (node instanceof SNComment) return `<!--${node.data}-->`;
-  const attributes = [...node.attributes.entries()]
+function escapeText(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function openTag(element: SNElement): string {
+  const attributes = [...element.attributes.entries()]
     .map(
       ([name, value]) =>
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
     )
     .join("");
-  const open = `<${node.tag}${attributes}>`;
+  return `<${element.tag}${attributes}>`;
+}
+
+function serialize(node: SNChild): string {
+  if (node instanceof SNText) return escapeText(node.data);
+  if (node instanceof SNComment) return `<!--${node.data}-->`;
+  const open = openTag(node);
   if (VOID_TAGS.has(node.tag)) return open;
   return `${open}${childrenHTML(node.templateFragment() ?? node)}</${node.tag}>`;
 }
@@ -1931,38 +1940,87 @@ function treeNode(node: object): TreeNode {
   return node as TreeNode;
 }
 
-function caretPoint(x: number, y: number): [TreeNode, number] | null {
-  bridge.flush();
-  const result = nativeHost()?.text?.(JSON.stringify({ op: "caret", x, y }));
-  if (result == null) return null;
-  const found = JSON.parse(result) as
-    | [number, number, number | null, number]
-    | null;
-  if (found == null) return null;
-  const [id, offset, parentId, placement] = found;
+function snNode(node: object): SNNode {
+  return node as SNNode;
+}
+
+function nodeAt(id: number, parentId: number | null): SNNode | null {
   const element = id === html.nodeId ? html : bridge.element(id);
-  if (element != null) {
-    if (placement === 2)
-      return [treeNode(element), [...element.nodes()].length];
-    if (placement === 0) return [treeNode(element), offset];
-    const parent = element.parent;
-    return parent == null
-      ? null
-      : [treeNode(parent), [...parent.nodes()].indexOf(element)];
-  }
+  if (element != null) return element;
   const parent =
     parentId === html.nodeId ? html : bridge.element(parentId ?? -1);
   if (parent == null) return null;
-  for (const child of parent.nodes())
-    if (child.nodeId === id) return [treeNode(child), offset];
+  for (const child of parent.nodes()) if (child.nodeId === id) return child;
   return null;
 }
 
-onRangeGeometry((parts) => {
+function textQuery<Result>(request: Record<string, unknown>): Result | null {
   bridge.flush();
-  const result = nativeHost()?.text?.(JSON.stringify({ op: "rects", parts }));
-  return result == null ? [] : (JSON.parse(result) as Array<Array<number>>);
-});
+  const result = nativeHost()?.text?.(JSON.stringify(request));
+  return result == null ? null : (JSON.parse(result) as Result | null);
+}
+
+export function caretPoint(x: number, y: number): [TreeNode, number] | null {
+  const found = textQuery<[number, number, number | null, number]>({
+    op: "caret",
+    x,
+    y,
+  });
+  if (found == null) return null;
+  const [id, offset, parentId, placement] = found;
+  const node = nodeAt(id, parentId);
+  if (node == null) return null;
+  if (placement === 0 || !(node instanceof SNElement))
+    return [treeNode(node), offset];
+  if (placement === 2) return [treeNode(node), [...node.nodes()].length];
+  const parent = node.parent;
+  return parent == null
+    ? null
+    : [treeNode(parent), [...parent.nodes()].indexOf(node)];
+}
+
+export function letterPoint(x: number, y: number): [SNText, number] | null {
+  const found = textQuery<[number, number, number | null]>({
+    op: "letter",
+    x,
+    y,
+  });
+  if (found == null) return null;
+  const node = nodeAt(found[0], found[2]);
+  return node instanceof SNText ? [node, found[1]] : null;
+}
+
+export function wordBounds(text: string): Array<number> {
+  return textQuery<Array<number>>({ op: "words", text }) ?? [];
+}
+
+export function highlightRects(
+  parts: Array<Array<number>>,
+): Array<Array<number>> {
+  return (
+    textQuery<Array<Array<number>>>({ op: "rects", parts, clip: true }) ?? []
+  );
+}
+
+export function highlightColor(element: SNElement): string | null {
+  const colors = textQuery<Array<string>>({
+    op: "highlight",
+    node: element.nodeId,
+  });
+  const background = colors?.[1];
+  return background == null || background === "rgba(0, 0, 0, 0)"
+    ? null
+    : background;
+}
+
+export const textHooks: {
+  tap: (x: number, y: number) => void;
+  command: (command: string) => boolean;
+} = { tap: () => {}, command: () => false };
+
+onRangeGeometry(
+  (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
+);
 
 onControlSelection((control, { start, end, direction }) => {
   callHost("selection.set", control.nodeId, { start, end, direction });
@@ -2224,6 +2282,10 @@ export class SNDocument extends EventTarget {
     bridge.flush();
     const id = nativeHost()?.hitTest?.(x, y);
     return id == null ? null : (bridge.element(id) ?? null);
+  }
+
+  execCommand(command: string): boolean {
+    return textHooks.command(command.toLowerCase());
   }
 
   getSelection(): Selection {
@@ -2630,7 +2692,7 @@ function borderOf(
   return Number.isNaN(width) ? 0 : width;
 }
 
-function computedOf(element: SNElement, property: string): string {
+export function computedOf(element: SNElement, property: string): string {
   return nativeHost()?.computed?.(element.nodeId, property) ?? "";
 }
 
@@ -2649,7 +2711,12 @@ class TextBuilder {
   private breaks = 0;
   private space = false;
   private isLineStart = true;
+  readonly isOriginal: boolean;
   text = "";
+
+  constructor(isOriginal = false) {
+    this.isOriginal = isOriginal;
+  }
 
   private flush(): void {
     if (this.text !== "" && this.breaks > 0) {
@@ -2658,6 +2725,10 @@ class TextBuilder {
     } else if (this.space && !this.isLineStart) this.text += " ";
     this.breaks = 0;
     this.space = false;
+  }
+
+  continueLine(): void {
+    this.isLineStart = false;
   }
 
   lineBreaks(count: number): void {
@@ -2695,29 +2766,73 @@ class TextBuilder {
   }
 }
 
+function transformed(data: string, transform: string): string {
+  if (transform === "uppercase") return data.toUpperCase();
+  if (transform === "lowercase") return data.toLowerCase();
+  if (transform === "capitalize")
+    return data.replaceAll(
+      /(^|[^\p{L}\p{N}])(\p{L})/gu,
+      (_, before: string, letter: string) => `${before}${letter.toUpperCase()}`,
+    );
+  return data;
+}
+
 function collectTextNode(
-  node: SNText,
+  raw: string,
   out: TextBuilder,
   parent: SNElement,
 ): void {
+  const data = out.isOriginal
+    ? raw
+    : transformed(raw, computedOf(parent, "text-transform"));
   if (computedOf(parent, "visibility") !== "visible") {
-    out.invisible(node.data);
+    out.invisible(data);
     return;
   }
   const whitespace = computedOf(parent, "white-space");
   if (whitespace === "pre-line")
-    for (const [index, line] of node.data.split("\n").entries()) {
+    for (const [index, line] of data.split("\n").entries()) {
       if (index > 0) out.endLine("\n");
       out.collapsed(line);
     }
   else if (whitespace === "break-spaces" || whitespace.startsWith("pre"))
-    out.preserved(node.data);
-  else out.collapsed(node.data);
+    out.preserved(data);
+  else out.collapsed(data);
 }
 
-function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
+function rangeSlice(node: SNText, range: Range): string | null {
+  const parent = node.parent;
+  if (
+    parent instanceof SNElement &&
+    computedOf(parent, "user-select") === "none"
+  )
+    return null;
+  const start = Object.is(range.startContainer, node) ? range.startOffset : 0;
+  const end = Object.is(range.endContainer, node)
+    ? range.endOffset
+    : node.data.length;
+  return node.data.slice(start, end);
+}
+
+function collectTextData(
+  node: SNText,
+  out: TextBuilder,
+  parent: SNElement,
+  range?: Range,
+): void {
+  const data = range == null ? node.data : rangeSlice(node, range);
+  if (data != null) collectTextNode(data, out, parent);
+}
+
+function collectText(
+  node: SNNode,
+  out: TextBuilder,
+  parent: SNElement,
+  range?: Range,
+): void {
+  if (range != null && !range.intersectsNode(treeNode(node))) return;
   if (node instanceof SNText) {
-    collectTextNode(node, out, parent);
+    collectTextData(node, out, parent, range);
     return;
   }
   if (!(node instanceof SNElement)) return;
@@ -2729,7 +2844,7 @@ function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
   }
   const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
   out.lineBreaks(breaks);
-  for (const child of node.nodes()) collectText(child, out, node);
+  for (const child of node.nodes()) collectText(child, out, node, range);
   if (display === "table-cell" && node.nextElementSibling != null)
     out.endLine("\t");
   out.lineBreaks(breaks);
@@ -2745,6 +2860,58 @@ function isRendered(element: SNElement): boolean {
   )
     if (computedOf(current, "display") === "none") return false;
   return true;
+}
+
+export function rangeText(range: Range, isOriginal = false): string {
+  const root = snNode(range.commonAncestorContainer);
+  const parent = root instanceof SNElement ? root : root.parent;
+  if (!(parent instanceof SNElement) || !isRendered(parent))
+    return range.toString();
+  const out = new TextBuilder(isOriginal);
+  const start = snNode(range.startContainer);
+  if (
+    start instanceof SNText &&
+    start.data.slice(0, range.startOffset).trim() !== ""
+  )
+    out.continueLine();
+  if (root instanceof SNElement)
+    for (const child of root.nodes()) collectText(child, out, root, range);
+  else collectText(root, out, parent, range);
+  return out.text;
+}
+
+selectionHooks.text = (range) => rangeText(range);
+
+function isCollapsedAway(node: SNText): boolean {
+  if (node.data.trim() !== "") return false;
+  const found = textQuery<Array<Array<number>>>({
+    op: "rects",
+    parts: [[node.nodeId, 0, node.data.length]],
+  });
+  return (found?.[0]?.length ?? 0) === 0;
+}
+
+function rangeMarkup(node: SNNode, range: Range): string {
+  if (!range.intersectsNode(treeNode(node))) return "";
+  if (node instanceof SNText) {
+    const data = rangeSlice(node, range);
+    return data == null || isCollapsedAway(node) ? "" : escapeText(data);
+  }
+  if (!(node instanceof SNElement) || computedOf(node, "display") === "none")
+    return "";
+  const open = openTag(node);
+  if (VOID_TAGS.has(node.tag)) return open;
+  const inner = [...node.nodes()]
+    .map((child) => rangeMarkup(child, range))
+    .join("");
+  if (inner === "" && computedOf(node, "user-select") === "none") return "";
+  return `${open}${inner}</${node.tag}>`;
+}
+
+export function rangeHtml(range: Range): string {
+  const root = snNode(range.commonAncestorContainer);
+  if (!(root instanceof SNElement)) return rangeMarkup(root, range);
+  return [...root.nodes()].map((child) => rangeMarkup(child, range)).join("");
 }
 
 function renderedText(element: SNElement): string {
@@ -3911,6 +4078,10 @@ const pointer: {
   isClickSuppressed: false,
 };
 
+export function suppressClick(): void {
+  pointer.isClickSuppressed = true;
+}
+
 function centerOf(target: SNElement): Point {
   const rect = target.getBoundingClientRect();
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -4002,7 +4173,10 @@ export function activate(
         cancelable: true,
         buttons: 1,
       });
-  if (mousedown != null && !mousedown.defaultPrevented) moveFocus(target);
+  if (mousedown != null && !mousedown.defaultPrevented) {
+    textHooks.tap(at.clientX ?? 0, at.clientY ?? 0);
+    moveFocus(target);
+  }
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
   return click(target, true, at);
@@ -4461,3 +4635,5 @@ export default createRenderer<{
     );
   },
 });
+
+installTextSelection();

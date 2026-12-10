@@ -60,6 +60,11 @@ export function onRangeGeometry(
   geometry.rects = rects;
 }
 
+export const selectionHooks: {
+  text: (range: Range) => string;
+  changed: () => void;
+} = { text: (range) => range.toString(), changed: () => {} };
+
 const context: { document: TreeDocument | null } = { document: null };
 const liveRanges = new Set<WeakRef<Range>>();
 
@@ -915,6 +920,7 @@ export class Selection {
     this.range = range;
     this.isBackward = isBackward;
     if (context.document != null) queueSelectionChange(context.document);
+    selectionHooks.changed();
   }
 
   get rangeCount(): number {
@@ -1055,7 +1061,7 @@ export class Selection {
   toString(): string {
     const control = this.focused();
     if (control != null) return selectedText(control);
-    return this.range?.toString() ?? "";
+    return this.range == null ? "" : selectionHooks.text(this.range);
   }
 
   get [Symbol.toStringTag](): string {

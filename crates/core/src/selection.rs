@@ -382,6 +382,59 @@ impl Core {
         }
     }
 
+    pub fn letter_at(&mut self, x: f32, y: f32) -> Option<(NodeId, u32)> {
+        let hit = self.hit_test(x, y)?;
+        for index in 0..self.main_len.min(self.render.len()) {
+            if self.render[index].hidden || !self.is_inside(self.render[index].node, hit) {
+                continue;
+            }
+            let Some(run) = self.run(index) else {
+                continue;
+            };
+            let Some(matrix) = self.matrix(index) else {
+                continue;
+            };
+            let Some((local_x, local_y)) = paint::unproject(&matrix, x, y) else {
+                continue;
+            };
+            if local_y < 0.0
+                || local_y >= self.render[index].frame.height
+                || local_x < 0.0
+                || local_x >= run.width
+            {
+                continue;
+            }
+            let position = if run.rtl {
+                run.width - local_x
+            } else {
+                local_x
+            };
+            let count = run.source.len() - 1;
+            let k = (0..count).find(|&k| self.advance(&run, k + 1) > position)?;
+            return Some((self.render[index].node, run.source[k]));
+        }
+        None
+    }
+
+    fn clip_of(&mut self, node: NodeId) -> Option<Frame> {
+        let mut clip: Option<Frame> = None;
+        let mut current = self.tree.get(node).and_then(|node| node.parent);
+        while let Some(id) = current {
+            let clips = self.style(id).is_some_and(|style| {
+                style.overflow_x != taffy::Overflow::Visible
+                    || style.overflow_y != taffy::Overflow::Visible
+            });
+            if clips && let Some(frame) = self.absolute_frame(id) {
+                clip = Some(match clip {
+                    None => frame,
+                    Some(inner) => intersect(inner, frame),
+                });
+            }
+            current = self.tree.get(id).and_then(|node| node.parent);
+        }
+        clip
+    }
+
     pub fn text_request(&mut self, request: &str) -> String {
         let parsed: Value = serde_json::from_str(request).unwrap_or_default();
         let number = |key: &str| parsed.get(key).and_then(Value::as_f64).unwrap_or(0.0);
@@ -401,6 +454,7 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                let is_clipped = parsed.get("clip").and_then(Value::as_bool) == Some(true);
                 let mut out = Vec::with_capacity(parts.len());
                 for part in parts {
                     let frames = match part[..] {
@@ -412,6 +466,17 @@ impl Core {
                             frames
                         }
                         _ => Vec::new(),
+                    };
+                    let frames = match (is_clipped, part.first()) {
+                        (true, Some(&id)) => match self.clip_of(id as NodeId) {
+                            Some(clip) => frames
+                                .into_iter()
+                                .map(|frame| intersect(frame, clip))
+                                .filter(|frame| frame.width > 0.0 && frame.height > 0.0)
+                                .collect(),
+                            None => frames,
+                        },
+                        _ => frames,
                     };
                     let flat: Vec<f32> = frames
                         .iter()
@@ -428,6 +493,30 @@ impl Core {
                         let parent = self.tree.get(node).and_then(|node| node.parent);
                         json!([node, offset, parent, placement])
                     })
+            }
+            Some("letter") => {
+                let (x, y) = (number("x") as f32, number("y") as f32);
+                self.letter_at(x, y).map_or(Value::Null, |(node, offset)| {
+                    let parent = self.tree.get(node).and_then(|node| node.parent);
+                    json!([node, offset, parent])
+                })
+            }
+            Some("words") => {
+                let text = parsed
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let mut out = Vec::new();
+                let mut at = 0usize;
+                for segment in unicode_segmentation::UnicodeSegmentation::split_word_bounds(text) {
+                    let length: usize = segment.chars().map(char::len_utf16).sum();
+                    if !segment.chars().all(char::is_whitespace) {
+                        out.push(at);
+                        out.push(at + length);
+                    }
+                    at += length;
+                }
+                json!(out)
             }
             Some("highlight") => {
                 self.update();
@@ -446,5 +535,18 @@ impl Core {
             _ => Value::Null,
         };
         result.to_string()
+    }
+}
+
+fn intersect(a: Frame, b: Frame) -> Frame {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Frame {
+        x,
+        y,
+        width: (right - x).max(0.0),
+        height: (bottom - y).max(0.0),
     }
 }

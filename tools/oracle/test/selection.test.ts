@@ -247,3 +247,174 @@ describe("selection styles and hit testing match Chromium", () => {
       expect(ours).toEqual(theirs);
     });
 });
+
+type Step = ["long" | "tap", string, number, number];
+
+const GESTURES: Record<string, Array<Step>> = {
+  "long press selects a word": [["long", "mixed", 22, 7]],
+  "long press inside nested inline elements": [["long", "mixed", 133, 7]],
+  "long press on a space places a caret": [["long", "mixed", 47, 7]],
+  "long press on a wrapped line": [["long", "wrap", 25, 21]],
+  "long press after a line ends": [["long", "second", 300, 7]],
+  "long press on user-select none": [
+    ["tap", "second", 22, 7],
+    ["long", "none", 22, 7],
+  ],
+  "long press on user-select all": [["long", "all", 5, 7]],
+  "long press on user-select text inside none": [["long", "text", 75, 7]],
+  "long press on transformed text": [["long", "upper", 25, 7]],
+  "tap places a caret": [
+    ["long", "second", 22, 7],
+    ["tap", "wrap", 32, 7],
+  ],
+  "tap on user-select all": [["tap", "all", 5, 7]],
+};
+
+function selectionState(document: Document): unknown {
+  const selection = document.getSelection();
+  const [anchor, focus] = [selection?.anchorNode, selection?.focusNode].map(
+    (node) =>
+      node == null
+        ? "null"
+        : `${node.nodeName}:${(node.textContent ?? "").trim().slice(0, 8)}`,
+  );
+  return [
+    selection?.type,
+    anchor,
+    selection?.anchorOffset,
+    focus,
+    selection?.focusOffset,
+    selection?.toString(),
+  ];
+}
+
+function pointOf(
+  document: Document,
+  [, id, dx, dy]: Step,
+): { x: number; y: number } {
+  const box = document
+    .querySelector(`[data-id="${CSS.escape(id)}"]`)
+    ?.getBoundingClientRect();
+  return { x: (box?.x ?? 0) + dx, y: (box?.y ?? 0) + dy };
+}
+
+async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
+  await oracle.open(FIXTURE);
+  const session = await page.context().newCDPSession(page);
+  for (const step of steps) {
+    const { x, y } = await page.evaluate<{ x: number; y: number }>(
+      `(${pointOf.toString()})(document, ${JSON.stringify(step)})`,
+    );
+    await session.send("Input.synthesizeTapGesture", {
+      x,
+      y,
+      duration: step[0] === "long" ? 1200 : 50,
+      tapCount: 1,
+      gestureSourceType: "touch",
+    });
+    await page.waitForTimeout(400);
+  }
+  await session.detach();
+  return page.evaluate(`(${selectionState.toString()})(document)`);
+}
+
+async function headlessGestures(steps: Array<Step>): Promise<unknown> {
+  const component = fixtures.get(FIXTURE);
+  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const app = render(component, { viewport: VIEWPORT });
+  app.settle();
+  for (const step of steps) {
+    const { x, y } = pointOf(document, step);
+    if (step[0] === "long") app.longPressAt(x, y);
+    else app.tapAt(x, y);
+  }
+  const result = selectionState(document);
+  await app.destroy();
+  return result;
+}
+
+describe("touch selection matches Chromium", () => {
+  for (const [name, steps] of Object.entries(GESTURES))
+    it(name, async () => {
+      const ours = await headlessGestures(steps);
+      const theirs = await chromiumGestures(steps);
+      expect(ours).toEqual(theirs);
+    });
+});
+
+const STYLED: Set<string> = new Set(["a partial paragraph"]);
+
+function unscoped(html: string): string {
+  return html.replaceAll(/ ?svelte-\w+/g, "").replaceAll(' class=""', "");
+}
+
+const COPIES: Record<string, (document: Document) => void> = {
+  "a partial paragraph": (document) => {
+    const text = document.querySelector("[data-id='mixed']")?.firstChild;
+    const italic = document.querySelector("[data-id='mixed'] i")?.firstChild;
+    if (text == null || italic == null) return;
+    document.getSelection()?.setBaseAndExtent(text, 5, italic, 4);
+  },
+  "across blocks, a list, and unselectable text": (document) => {
+    const from = document.querySelector("[data-id='second']")?.firstChild;
+    const to = document.querySelector("[data-id='all'] b")?.firstChild;
+    if (from == null || to == null) return;
+    document.getSelection()?.setBaseAndExtent(from, 3, to, 2);
+  },
+  "preserved and transformed text": (document) => {
+    const from = document.querySelector("[data-id='pre']")?.firstChild;
+    const to = document.querySelector("[data-id='upper']")?.firstChild;
+    if (from == null || to == null) return;
+    document.getSelection()?.setBaseAndExtent(from, 0, to, 8);
+  },
+};
+
+function copy(document: Document): void {
+  const legacy: { execCommand: (command: string) => boolean } = document;
+  legacy.execCommand("copy");
+}
+
+async function chromiumCopy(
+  setup: (document: Document) => void,
+): Promise<{ text: string; html: string }> {
+  await oracle.open(FIXTURE);
+  await page.evaluate(
+    `(${setup.toString()})(document); (${copy.toString()})(document)`,
+  );
+  return page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const read = async (type: string): Promise<string> => {
+      if (item?.types.includes(type) !== true) return "";
+      const blob = await item.getType(type);
+      return blob.text();
+    };
+    return { text: await read("text/plain"), html: await read("text/html") };
+  });
+}
+
+async function headlessCopy(
+  setup: (document: Document) => void,
+): Promise<{ text: string; html: string }> {
+  const component = fixtures.get(FIXTURE);
+  if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
+  const app = render(component, { viewport: VIEWPORT });
+  app.settle();
+  setup(document);
+  copy(document);
+  const result = app.copied() ?? { text: "", html: "" };
+  await app.destroy();
+  return result;
+}
+
+describe("copying a selection matches Chromium", () => {
+  for (const [name, setup] of Object.entries(COPIES))
+    it(name, async () => {
+      const ours = await headlessCopy(setup);
+      const theirs = await chromiumCopy(setup);
+      expect(ours.text).toBe(theirs.text);
+      if (!STYLED.has(name))
+        expect(unscoped(ours.html)).toBe(
+          unscoped(theirs.html.replaceAll(/ style="[^"]*"/g, "")),
+        );
+    });
+});

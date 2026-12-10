@@ -55,6 +55,7 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { ClipboardEvent, DataTransfer } from "./text-selection.ts";
 import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -871,6 +872,8 @@ export function installWindow(): void {
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    ClipboardEvent,
+    DataTransfer,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
