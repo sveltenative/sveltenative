@@ -110,6 +110,7 @@ impl State {
     pub const MODAL: u16 = 2048;
     pub const POPOVER_OPEN: u16 = 4096;
     pub const SELECTED: u16 = 8192;
+    pub const EXPANDED: u16 = 16384;
 
     pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0

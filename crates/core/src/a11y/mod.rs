@@ -1952,7 +1952,7 @@ impl Accessibility {
                 _ => {}
             }
         } else if role == Role::ComboBox && tag == "select" {
-            node.set_expanded(false);
+            node.set_expanded(element.state.has(crate::tree::State::EXPANDED));
         } else if role == Role::DisclosureTriangle && tag == "summary" {
             let open = tree
                 .node(id)

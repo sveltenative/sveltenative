@@ -6,6 +6,7 @@ import type { FontFaceSet } from "./dom/fonts.ts";
 import type { TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
+import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
@@ -43,6 +44,7 @@ import {
   LINK_RELATIONS,
 } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import { NativeView } from "./native-bridge.ts";
 import {
   rangeState,
   sanitizeValue,
@@ -111,6 +113,7 @@ const UNDEFINED_STATE = 1024;
 const MODAL_STATE = 2048;
 const POPOVER_OPEN_STATE = 4096;
 const SELECTED_STATE = 8192;
+const EXPANDED_STATE = 16_384;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -462,7 +465,8 @@ function emitState(element: SNElement): void {
       element.listenerState |
       element.definedState |
       element.layerState |
-      element.selectedState,
+      element.selectedState |
+      element.expandedState,
   );
 }
 
@@ -1157,6 +1161,7 @@ export class SNElement extends SNContainer {
   definedState = 0;
   layerState = 0;
   selectedState = 0;
+  expandedState = 0;
   isSelectednessDirty = false;
   optionsCollection: HTMLCollection | null = null;
   selectedCollection: HTMLCollection | null = null;
@@ -5495,7 +5500,8 @@ function hasActivation(element: SNElement): boolean {
       );
     }
     case "button":
-    case "label": {
+    case "label":
+    case "select": {
       return true;
     }
     case "a": {
@@ -5613,8 +5619,13 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
   if (activator.tag === "label") {
     const control = labeledControl(activator);
     if (control == null || isInside(control, target)) return;
-    if (control.isTextControl) focusElement(control, false);
+    if (control.isTextControl || control.tag === "select")
+      focusElement(control, false);
     else click(control);
+    return;
+  }
+  if (activator.tag === "select") {
+    openPicker(activator);
     return;
   }
   if (activator.tag === "input" && activator.type === "file") {
@@ -5879,6 +5890,21 @@ const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
   Tab: { code: "Tab", keyCode: 9 },
   Enter: { code: "Enter", keyCode: 13 },
   " ": { code: "Space", keyCode: 32 },
+  ArrowUp: { code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { code: "ArrowRight", keyCode: 39 },
+  Home: { code: "Home", keyCode: 36 },
+  End: { code: "End", keyCode: 35 },
+};
+
+const SELECT_STEPS: Record<string, number> = {
+  ArrowUp: -1,
+  ArrowLeft: -1,
+  ArrowDown: 1,
+  ArrowRight: 1,
+  Home: -Infinity,
+  End: Infinity,
 };
 
 export function shouldInsertKey(id: number, key: string): boolean {
@@ -6225,6 +6251,150 @@ function pressKey(
   }
 }
 
+function didSelectKey(
+  select: SNElement,
+  key: string,
+  isDown: boolean,
+  codes: { code: string; keyCode: number },
+  isShift: boolean,
+  isRepeat: boolean,
+): boolean {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key,
+    ...codes,
+    shiftKey: isShift,
+    repeat: isRepeat,
+  };
+  if (!isDown) {
+    fire(select, "keyup", init);
+    return true;
+  }
+  if (
+    fire(select, "keydown", init).defaultPrevented ||
+    isDisabledControl(select)
+  )
+    return true;
+  if (key === " " || key === "Enter") {
+    openPicker(select);
+    return true;
+  }
+  const step = SELECT_STEPS[key];
+  if (step == null) return true;
+  const options = optionsOf(select);
+  const enabled = options.filter((option) => !isDisabledControl(option));
+  const current = selectedOptionsOf(select).at(-1);
+  const at = current == null ? -1 : options.indexOf(current);
+  const next = Number.isFinite(step)
+    ? step > 0
+      ? enabled.find((option) => options.indexOf(option) > at)
+      : enabled.findLast((option) => options.indexOf(option) < at)
+    : step > 0
+      ? enabled.at(-1)
+      : enabled[0];
+  if (next != null && next !== current) pickOptions(select, [next]);
+  return true;
+}
+
+function pickOptions(select: SNElement, picked: Array<SNElement>): void {
+  let isChanged = false;
+  for (const option of optionsOf(select)) {
+    const isPicked = picked.includes(option);
+    if (option.selected !== isPicked) isChanged = true;
+    if (isPicked) option.isSelectednessDirty = true;
+    setSelectedness(option, isPicked);
+  }
+  if (!isChanged) return;
+  fire(select, "input", { bubbles: true, composed: true });
+  fireChange(select);
+}
+
+const pickers = new WeakMap<SNElement, NativeView>();
+
+function pickerEntries(select: SNElement): Array<MenuEntry> {
+  const kind = select.attributes.has("multiple") ? "checkbox" : "radio";
+  const top: Array<MenuEntry> = [];
+  const sections = new Map<SNElement, Array<MenuEntry>>();
+  for (const [index, option] of optionsOf(select).entries()) {
+    const group = closest(option, (element) => element.tag === "optgroup");
+    const item: MenuEntry = {
+      kind,
+      id: String(index),
+      title: option.label,
+      checked: option.selected,
+      disabled: isDisabledControl(option),
+    };
+    if (group == null || ownerSelect(group) !== select) {
+      top.push(item);
+      continue;
+    }
+    let children = sections.get(group);
+    if (children == null) {
+      children = [];
+      sections.set(group, children);
+      top.push({ kind: "section", title: group.label, children });
+    }
+    children.push(item);
+  }
+  return top;
+}
+
+function setExpanded(select: SNElement, isExpanded: boolean): void {
+  const state = isExpanded ? EXPANDED_STATE : 0;
+  if (select.expandedState === state) return;
+  select.expandedState = state;
+  emitState(select);
+}
+
+function openPicker(select: SNElement): void {
+  if (isDisabledControl(select) || nativeHost()?.native == null) return;
+  focusElement(select, false);
+  let view = pickers.get(select);
+  if (view == null) {
+    view = new NativeView(
+      "menu",
+      { anchor: select.nodeId, mode: "select", open: false },
+      (type, detail) => {
+        switch (type) {
+          case "menu-request": {
+            setExpanded(select, true);
+            return pickerEntries(select);
+          }
+          case "select": {
+            const option = optionsOf(select)[Number(detail.id)];
+            const isMultiple = select.attributes.has("multiple");
+            if (option != null && !isDisabledControl(option))
+              pickOptions(
+                select,
+                isMultiple
+                  ? option.selected
+                    ? selectedOptionsOf(select).filter(
+                        (other) => other !== option,
+                      )
+                    : [...selectedOptionsOf(select), option]
+                  : [option],
+              );
+            if (isMultiple) return { keep: true, items: pickerEntries(select) };
+            setExpanded(select, false);
+            return { keep: false };
+          }
+          case "dismissed": {
+            setExpanded(select, false);
+            return null;
+          }
+          default: {
+            return null;
+          }
+        }
+      },
+    );
+    pickers.set(select, view);
+  }
+  setExpanded(select, true);
+  view.call("present", { items: pickerEntries(select) });
+}
+
 export function didHostKey(
   key: string,
   isDown: boolean,
@@ -6234,7 +6404,9 @@ export function didHostKey(
   const codes = HARDWARE_KEYS[key];
   if (codes == null) return false;
   const target = focus.element ?? body;
-  if (key !== "Tab" && (target.isTextControl || target.tag === "select"))
+  if (key !== "Tab" && target.tag === "select")
+    return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
+  if (key !== "Tab" && (target.isTextControl || codes.keyCode >= 35))
     return false;
   const init = {
     bubbles: true,
