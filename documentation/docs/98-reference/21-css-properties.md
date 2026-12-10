@@ -29,6 +29,7 @@ These properties are not supported:
 | Property                    | Values                                                                                                                                                                                                  | Not supported |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
 | `animation`                 | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-direction`, `animation-iteration-count`, `animation-fill-mode`, `animation-play-state` |               |
+| `animation-composition`     | `replace`, `add`, `accumulate`                                                                                                                                                                          |               |
 | `animation-delay`           | `<time>`                                                                                                                                                                                                |               |
 | `animation-direction`       | `normal`, `reverse`, `alternate`, `alternate-reverse`                                                                                                                                                   |               |
 | `animation-duration`        | `<time>`                                                                                                                                                                                                | `auto`        |
@@ -40,7 +41,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`animation-composition`, `animation-timeline`, `animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
+`animation-timeline`, `animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
 
 ## CSS Backgrounds and Borders
 

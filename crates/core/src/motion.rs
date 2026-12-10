@@ -3,7 +3,7 @@ use cssparser::{Delimiter, ParseError, Parser, Token};
 use crate::css::{Declaration, parse_declarations};
 use crate::values::{self, serialize_number};
 
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "transition-property",
     "transition-duration",
     "transition-timing-function",
@@ -17,21 +17,23 @@ pub const NAMES: [&str; 13] = [
     "animation-direction",
     "animation-fill-mode",
     "animation-play-state",
+    "animation-composition",
 ];
 
-const INITIAL: [&str; 13] = [
+const INITIAL: [&str; 14] = [
     "all", "0s", "ease", "0s", "normal", "none", "0s", "ease", "0s", "1", "normal", "none",
-    "running",
+    "running", "replace",
 ];
 
 const DIRECTIONS: [&str; 4] = ["normal", "reverse", "alternate", "alternate-reverse"];
 const FILL_MODES: [&str; 4] = ["none", "forwards", "backwards", "both"];
 const PLAY_STATES: [&str; 2] = ["running", "paused"];
 const BEHAVIORS: [&str; 2] = ["normal", "allow-discrete"];
+const COMPOSITIONS: [&str; 3] = ["replace", "add", "accumulate"];
 const EASINGS: [&str; 5] = ["ease", "linear", "ease-in", "ease-out", "ease-in-out"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Motion(pub [Vec<String>; 13]);
+pub struct Motion(pub [Vec<String>; 14]);
 
 impl Default for Motion {
     fn default() -> Self {
@@ -221,6 +223,7 @@ fn normalize(kind: usize, item: &str) -> Option<String> {
         10 => keyword(&DIRECTIONS),
         11 => keyword(&FILL_MODES),
         12 => keyword(&PLAY_STATES),
+        13 => keyword(&COMPOSITIONS),
         _ => None,
     }
 }

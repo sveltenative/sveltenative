@@ -41,7 +41,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("alignment-baseline", "auto"),
     ("anchor-name", "none"),
     ("anchor-scope", "none"),
-    ("animation-composition", "replace"),
     ("animation-range-end", "normal"),
     ("animation-range-start", "normal"),
     ("animation-timeline", "auto"),

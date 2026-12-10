@@ -1,9 +1,49 @@
+<script lang="ts">
+  const frames: Array<Keyframe> = [
+    {
+      transform: "translateX(20px) rotate(10deg)",
+      opacity: 0.2,
+      filter: "blur(3px)",
+      boxShadow: "2px 2px 4px blue",
+      scale: "1.5",
+    },
+    {
+      transform: "translateX(40px) rotate(20deg)",
+      opacity: 0.4,
+      filter: "blur(5px)",
+      boxShadow: "4px 4px 6px blue",
+      scale: "3",
+    },
+  ];
+
+  function accumulate(element: HTMLElement): void {
+    element.animate(frames, {
+      duration: 1000,
+      fill: "both",
+      composite: "accumulate",
+    });
+  }
+
+  function mixed(element: HTMLElement): void {
+    element.animate(
+      [
+        { transform: "scale(2)", composite: "accumulate" },
+        { transform: "scale(3)" },
+      ],
+      { duration: 1000, fill: "both" },
+    );
+  }
+</script>
+
 <div class="enter">enter</div>
 <div class="appear" data-seek>appear</div>
 <div class="layers">layers</div>
 <div class="stops">stops</div>
 <div class="registered" data-seek>registered</div>
 <div class="keyed">keyed</div>
+<div class="under add">add</div>
+<div class="under" {@attach accumulate}>accumulate</div>
+<div class="under" {@attach mixed}>mixed</div>
 
 <style>
   div {
@@ -103,6 +143,43 @@
       --size: 60px;
       --count: 3;
       --plain: 100px;
+    }
+  }
+
+  .under {
+    opacity: 0.5;
+    transform: translateX(10px);
+    color: rgb(100, 50, 0);
+    filter: blur(2px);
+    box-shadow: 1px 1px 2px red;
+  }
+
+  .under:not(.plain) {
+    scale: 2;
+  }
+
+  .add {
+    animation: added 1s linear both;
+    animation-composition: add;
+  }
+
+  @keyframes added {
+    from {
+      transform: translateX(20px) rotate(10deg);
+      opacity: 0.2;
+      color: rgb(50, 50, 50);
+      filter: blur(3px);
+      box-shadow: 2px 2px 4px blue;
+      width: 10px;
+    }
+
+    to {
+      transform: translateX(40px) rotate(20deg);
+      opacity: 0.4;
+      color: rgb(200, 100, 50);
+      filter: blur(5px);
+      box-shadow: 4px 4px 6px blue;
+      width: 50px;
     }
   }
 

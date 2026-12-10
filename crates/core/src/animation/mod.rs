@@ -11,7 +11,7 @@ use crate::style::{self, ComputedStyle, Display};
 use crate::tree::NodeId;
 use crate::values::Units;
 use easing::Easing;
-use timing::{Direction, Fill, Phase, Timing};
+use timing::{Composite, Direction, Fill, Phase, Timing};
 use value::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,7 @@ struct Stop {
     offset: f64,
     value: Option<Value>,
     easing: Easing,
+    composite: Composite,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +91,7 @@ pub struct Animation {
     pub target: Option<NodeId>,
     pub timing: Timing,
     pub frames: Vec<Frame>,
+    pub composite: Composite,
     tracks: Vec<Track>,
     resolved: bool,
     pub start_time: Option<f64>,
@@ -198,7 +200,14 @@ fn sample_track(
     p: f64,
     underlying: &dyn Fn() -> Option<Value>,
 ) -> Option<Value> {
-    let value = |stop: &Stop| stop.value.clone().or_else(underlying);
+    let value = |stop: &Stop| match (&stop.value, stop.composite) {
+        (None, _) => underlying(),
+        (Some(value), Composite::Replace) => Some(value.clone()),
+        (Some(value), composite) => Some(underlying().map_or_else(
+            || value.clone(),
+            |under| value::composite(&under, value, composite == Composite::Accumulate),
+        )),
+    };
     let first = stops.first()?;
     if stops.len() == 1 {
         return value(first);
@@ -283,6 +292,7 @@ impl Animation {
             target,
             timing,
             frames,
+            composite: Composite::Replace,
             tracks: Vec::new(),
             resolved: false,
             start_time: None,
@@ -369,11 +379,13 @@ impl Animation {
                         offset: 0.0,
                         value: Some(transition.from.clone()),
                         easing: transition.easing.clone(),
+                        composite: Composite::Replace,
                     },
                     Stop {
                         offset: 1.0,
                         value: Some(transition.to.clone()),
                         easing: Easing::Linear,
+                        composite: Composite::Replace,
                     },
                 ],
             }];
@@ -410,6 +422,7 @@ impl Animation {
                         offset,
                         value: Some(parsed),
                         easing: frame.easing.clone(),
+                        composite: Composite::parse(&frame.composite).unwrap_or(self.composite),
                     };
                     match tracks.iter_mut().find(|track| track.name == longhand) {
                         Some(track) => match track.stops.last_mut() {
@@ -436,6 +449,7 @@ impl Animation {
                         offset: 0.0,
                         value: None,
                         easing: implicit.clone(),
+                        composite: Composite::Replace,
                     },
                 );
             }
@@ -444,6 +458,7 @@ impl Animation {
                     offset: 1.0,
                     value: None,
                     easing: Easing::Linear,
+                    composite: Composite::Replace,
                 });
             }
         }
@@ -946,6 +961,13 @@ impl Engine {
         self.update_finished(i, false);
     }
 
+    pub fn set_composite(&mut self, i: usize, composite: Composite) {
+        let a = &mut self.animations[i];
+        a.composite = composite;
+        a.resolved = false;
+        self.touch(i);
+    }
+
     pub fn set_frames(&mut self, i: usize, frames: Vec<Frame>) {
         let a = &mut self.animations[i];
         a.frames = frames;
@@ -1067,6 +1089,8 @@ impl Engine {
             let (timing, easing, paused) = css_timing(motion, index);
             let easing_css = column(motion, "animation-timing-function", index).to_owned();
             let frames = css_frames(&rule, &easing, &easing_css);
+            let composite = Composite::parse(column(motion, "animation-composition", index))
+                .unwrap_or_default();
             let found = existing.iter().enumerate().position(|(slot, &i)| {
                 !used[slot]
                     && matches!(&self.animations[i].kind, Kind::Css { name: n, .. } if n == name)
@@ -1083,8 +1107,9 @@ impl Engine {
                     };
                     let mut timing = timing;
                     timing.easing = Easing::Linear;
-                    if a.frames != frames {
+                    if a.frames != frames || a.composite != composite {
                         a.frames = frames;
+                        a.composite = composite;
                         a.resolved = false;
                     }
                     let timing_changed = !a.overridden && a.timing != timing;
@@ -1125,6 +1150,7 @@ impl Engine {
                     let a = &mut self.animations[i];
                     a.css_paused = paused;
                     a.overridden = false;
+                    a.composite = composite;
                 }
             }
         }
@@ -1594,6 +1620,7 @@ mod tests {
             offset,
             value: value.map(Value::Number),
             easing: Easing::Linear,
+            composite: Composite::Replace,
         };
         let stops = vec![stop(0.0, None), stop(0.5, Some(1.0)), stop(1.0, Some(0.0))];
         let underlying = || Some(Value::Number(0.5));
