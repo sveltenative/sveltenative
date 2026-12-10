@@ -341,6 +341,7 @@ internal class Accessibility(
         into.add(id)
         out.parents[id] = parent
         out.leaves.add(id)
+        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent)
         return
       }
       if (id != start && isGroup(item)) {
