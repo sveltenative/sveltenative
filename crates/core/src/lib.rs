@@ -136,6 +136,7 @@ pub struct Core {
     base_url: Option<url::Url>,
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
+    foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
@@ -177,6 +178,7 @@ impl Core {
             base_url: None,
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
+            foreign: rustc_hash::FxHashMap::default(),
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
@@ -1272,6 +1274,22 @@ impl Core {
             std::hash::Hash::hash(&offset.map(f32::to_bits), &mut hasher);
             std::hash::Hash::hash(&self.env.scale.to_bits(), &mut hasher);
             let key = std::hash::Hasher::finish(&hasher).max(1);
+            let list = (!markup.foreign.is_empty())
+                .then(|| vector::build(&markup, offset, self.env.scale));
+            let tree = &self.tree;
+            self.foreign.retain(|&object, _| {
+                tree.get(object).is_some() && tree.svg_root(object) != Some(id)
+            });
+            for &object in &markup.foreign {
+                let placed = list.as_ref().and_then(|list| {
+                    list.foreign
+                        .iter()
+                        .find(|(node, _)| *node == object)
+                        .map(|(_, transform)| *transform)
+                });
+                self.foreign.insert(object, placed.unwrap_or([0.0; 6]));
+                self.changes.styles.push(object);
+            }
             self.drawings.insert(
                 id,
                 Drawing {
@@ -1279,7 +1297,7 @@ impl Core {
                     offset,
                     size,
                     markup,
-                    list: None,
+                    list,
                 },
             );
             self.changes.styles.push(id);
@@ -2208,6 +2226,13 @@ impl Core {
         if node.id != node.style_of || node.paint != layout::Paint::Box {
             return None;
         }
+        if let Some(&[a, b, c, d, e, f]) = self.foreign.get(&node.id) {
+            let mut matrix = paint::IDENTITY;
+            [
+                matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13],
+            ] = [a, b, c, d, e, f].map(f64::from);
+            return Some(matrix);
+        }
         let style = self.style(node.id)?;
         if !style.paint.has_transform() || style.display == style::Display::Inline {
             return None;
@@ -2341,6 +2366,10 @@ impl Core {
         }
         if inside
             && !node.hidden
+            && !self
+                .tree
+                .element(node.style_of)
+                .is_some_and(|element| element.svg && element.tag == "foreignObject")
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events

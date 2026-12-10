@@ -1075,3 +1075,56 @@ fn font_axes_reach_the_host_settings() {
     assert_eq!(settings(&mut core, p), "liga=0,opsz:none,wdth:80,GRAD:50");
     assert_eq!(settings(&mut core, span), "liga=0,wdth:75");
 }
+
+#[test]
+fn foreign_objects_lay_out_html_inside_the_svg_and_follow_changes() {
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("width", "200"),
+            ("height", "100"),
+            ("viewBox", "0 0 100 50"),
+        ],
+    );
+    let group = b.element(svg, "g", &[("transform", "translate(5 0)")]);
+    let object = b.element(
+        group,
+        "foreignObject",
+        &[("x", "10"), ("y", "5"), ("width", "50"), ("height", "20")],
+    );
+    let div = b.element(object, "div", &[("style", "height: 10px")]);
+    b.text(div, "hi");
+    let mut core = b.core();
+    core.update();
+    let origin = core.absolute_frame(svg).expect("svg");
+    let placed = core.absolute_frame(div).expect("div");
+    assert_eq!(
+        [
+            placed.x - origin.x,
+            placed.y - origin.y,
+            placed.width,
+            placed.height
+        ],
+        [30.0, 10.0, 100.0, 20.0]
+    );
+    assert_eq!(core.hit_test(origin.x + 40.0, origin.y + 15.0), Some(div));
+    assert_eq!(core.hit_test(origin.x + 40.0, origin.y + 45.0), Some(svg));
+
+    let mut change = Builder::new();
+    let (name, value) = (change.string("x"), change.string("20"));
+    change.words.extend([op::SET_ATTR, object, name, value]);
+    core.apply(&change.words, &change.strings)
+        .expect("ops apply");
+    core.update();
+    let placed = core.absolute_frame(div).expect("div");
+    assert_eq!(placed.x - origin.x, 50.0);
+
+    let mut hide = Builder::new();
+    let (name, value) = (hide.string("display"), hide.string("none"));
+    hide.words.extend([op::SET_ATTR, group, name, value]);
+    core.apply(&hide.words, &hide.strings).expect("ops apply");
+    core.update();
+    assert_eq!(core.absolute_frame(div), None);
+}

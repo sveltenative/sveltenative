@@ -169,7 +169,7 @@ function union(
 function outerSvg(element: SNElement): SNElement | null {
   let found: SNElement | null = null;
   let current = element.parent;
-  while (current?.kind === "element") {
+  while (current?.kind === "element" && current.tag !== "foreignObject") {
     if (current.tag === "svg") found = current;
     current = current.parent;
   }

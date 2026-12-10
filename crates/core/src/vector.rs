@@ -116,14 +116,7 @@ const PASSTHROUGH: &[&str] = &[
     "z",
 ];
 
-const SKIPPED: [&str; 6] = [
-    "style",
-    "title",
-    "desc",
-    "metadata",
-    "script",
-    "foreignObject",
-];
+const SKIPPED: [&str; 5] = ["style", "title", "desc", "metadata", "script"];
 
 const GENERATED: &str = "__sn";
 
@@ -137,6 +130,7 @@ pub struct Markup {
     pub viewports: HashMap<NodeId, [f32; 2]>,
     pub images: HashMap<NodeId, Picture>,
     pub runs: HashMap<String, crate::svg_text::Run>,
+    pub foreign: HashSet<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,8 +288,12 @@ impl Writer<'_> {
             self.markup.images.insert(id, picture(element));
         }
         let is_text = element.tag == "text";
+        let is_foreign = element.tag == "foreignObject";
+        if is_foreign {
+            self.markup.foreign.insert(id);
+        }
         let written = match element.tag.as_str() {
-            "image" => "rect",
+            "image" | "foreignObject" => "rect",
             "text" => "g",
             tag => tag,
         };
@@ -372,7 +370,7 @@ impl Writer<'_> {
         if !style.visible {
             attribute(out, "visibility", "hidden");
         }
-        if is_image {
+        if is_image || is_foreign {
             attribute(out, "fill", "#000000");
             attribute(out, "fill-opacity", "0");
             attribute(out, "stroke", "none");
@@ -463,6 +461,10 @@ impl Writer<'_> {
         if is_text {
             self.runs(id);
             self.markup.text.push_str("</g>");
+            return;
+        }
+        if is_foreign {
+            self.markup.text.push_str("</rect>");
             return;
         }
         let children: Vec<NodeId> = self
@@ -674,6 +676,7 @@ pub struct DisplayList {
     pub bitmaps: Vec<Bitmap>,
     pub pictures: Vec<Picture>,
     pub runs: Vec<crate::svg_text::Run>,
+    pub foreign: Vec<(NodeId, Affine)>,
 }
 
 impl DisplayList {
@@ -899,6 +902,14 @@ impl Flattener<'_> {
                     transform: affine(ctm.unwrap_or(transform)),
                 });
             }
+            return;
+        }
+        if self.markup.foreign.contains(&node) {
+            let bounds = path.data().bounds();
+            self.list.foreign.push((
+                node,
+                affine(transform.pre_translate(bounds.x(), bounds.y())),
+            ));
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {

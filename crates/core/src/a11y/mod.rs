@@ -413,7 +413,8 @@ fn svg_exposes_children(tree: &Tree, id: NodeId) -> bool {
         if svg_hidden(element) {
             return false;
         }
-        matches!(role::explicit(element), Some(role::Explicit::Role(_)))
+        element.tag == "foreignObject" && tree.children(child).next().is_some()
+            || matches!(role::explicit(element), Some(role::Explicit::Role(_)))
             || svg_implicit(tree, child, element).is_some()
             || svg_exposes_children(tree, child)
     })
@@ -1621,7 +1622,7 @@ impl Accessibility {
                         | "::marker"
                 )
                 || tag == "svg" && !exposes,
-            in_svg: ctx.in_svg || tag == "svg",
+            in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
