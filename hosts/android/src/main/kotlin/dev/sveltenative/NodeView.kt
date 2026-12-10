@@ -41,7 +41,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var piecesKey = 0
   var pieceContext = 0
     private set
-  var pieces: List<Piece>? = null
+  var pieces: List<PlanePiece>? = null
     private set
   var index = 0
     private set
@@ -301,10 +301,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     invalidate()
   }
 
-  private fun readPieces(values: FloatArray): List<Piece> {
+  private fun readPieces(values: FloatArray): List<PlanePiece> {
     pieceContext = values[0].toRawBits()
     val d = root.density
-    val list = ArrayList<Piece>()
+    val list = ArrayList<PlanePiece>()
     var at = 1
     while (at < values.size) {
       val count = values[at + 1].toInt()
@@ -321,7 +321,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
             close()
           }
         }
-      list.add(Piece(values[at], path))
+      list.add(PlanePiece(values[at], path))
       at += 2 + count * 2
     }
     return list
