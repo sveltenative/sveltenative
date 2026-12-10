@@ -509,5 +509,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
 - Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
 - `document.images` is missing on native, so code that reads it gets `undefined`.
+- Below Android 10 (API 29), `mix-blend-mode` supports only multiply, screen, overlay, darken, lighten, and plus-lighter; the other modes blend as normal.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

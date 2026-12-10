@@ -335,6 +335,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val isolates = flags and STACKING != 0 && container.nodes().any { it.blend != 0 }
     val filter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || effects.needsSoftware) null else effects.colorFilter()
     blender = blendPaint(blend)?.apply { colorFilter = filter }
+    underlay =
+      if (blend == 1 && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        Paint().apply {
+          xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OVER)
+          colorFilter = filter
+        }
+      } else {
+        null
+      }
     if (blender != null || filter == null && !isolates) {
       if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
       return
@@ -343,19 +352,29 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   private var blender: Paint? = null
+  private var underlay: Paint? = null
 
   override fun draw(canvas: Canvas) {
     if (rendering) return super.draw(canvas)
     if (Backdrop.skips(this)) return
-    val w = width.toFloat()
-    val h = height.toFloat()
     val reach = overflow()
-    val faded = groupAlpha < 1f && alpha == 1f
-    val blended = blender?.let { canvas.saveLayer(-reach, -reach, w + reach, h + reach, it) } ?: -1
-    val count = if (faded) canvas.saveLayerAlpha(-reach, -reach, w + reach, h + reach, (groupAlpha * 255).roundToInt()) else -1
+    val bounds = RectF(-reach, -reach, width + reach, height + reach)
+    val blender = blender ?: return drawFaded(canvas, bounds)
+    val blended = canvas.saveLayer(bounds, blender)
+    drawFaded(canvas, bounds)
+    val underlay = underlay
+    if (underlay != null) canvas.drawColor(Color.WHITE, PorterDuff.Mode.DST_OVER)
+    canvas.restoreToCount(blended)
+    if (underlay == null) return
+    val under = canvas.saveLayer(bounds, underlay)
+    drawFaded(canvas, bounds)
+    canvas.restoreToCount(under)
+  }
+
+  private fun drawFaded(canvas: Canvas, bounds: RectF) {
+    val count = if (groupAlpha < 1f && alpha == 1f) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
     if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
     if (count >= 0) canvas.restoreToCount(count)
-    if (blended >= 0) canvas.restoreToCount(blended)
   }
 
   private fun overflow(): Float {
