@@ -1,4 +1,5 @@
 -keep class dev.sveltenative.NativeHost { *; }
+-keep class dev.sveltenative.CanvasBridge { *; }
 -keep,allowobfuscation @interface com.facebook.proguard.annotations.DoNotStrip
 -keep,allowobfuscation @interface com.facebook.jni.annotations.DoNotStrip
 -keep @com.facebook.proguard.annotations.DoNotStrip class *
