@@ -76,17 +76,8 @@ impl Core {
         }
     }
 
-    fn matrix(&self, mut index: usize) -> Option<paint::Projective> {
-        let mut matrix = self.step(index, true);
-        while let Some(parent) = self.render[index].parent {
-            index = *self.render_index.get(&parent)?;
-            matrix = paint::project(&self.step(index, true), &matrix);
-        }
-        Some(matrix)
-    }
-
     fn part(&self, run: &Run, from: f32, to: f32) -> Option<Frame> {
-        let matrix = self.matrix(run.index)?;
+        let matrix = self.matrix(run.index, true)?;
         let (left, right) = (from.min(to), from.max(to));
         let height = self.render[run.index].frame.height;
         let moved = paint::project(&matrix, &paint::shift(left, 0.0));
@@ -305,7 +296,7 @@ impl Core {
             if !self.is_inside(node, hit) {
                 continue;
             }
-            let Some(matrix) = self.matrix(index) else {
+            let Some(matrix) = self.matrix(index, true) else {
                 continue;
             };
             let frame = paint::extent(&matrix, run.width, self.render[index].frame.height);
@@ -443,7 +434,7 @@ impl Core {
             let Some(run) = self.run(index) else {
                 continue;
             };
-            let Some(matrix) = self.matrix(index) else {
+            let Some(matrix) = self.matrix(index, true) else {
                 continue;
             };
             let Some((local_x, local_y)) = paint::unproject(&matrix, x, y) else {
@@ -548,6 +539,7 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("svgChars") => json!(self.svg_chars(number("node") as NodeId)),
             Some("caret") => {
                 let (x, y) = (number("x") as f32, number("y") as f32);
                 self.caret_at(x, y)

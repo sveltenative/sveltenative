@@ -1,24 +1,92 @@
 import ImageIO
 import Nuke
+import SvelteNativeCore
 import UIKit
+
+final class Vector: Sendable {
+  let data: Data
+  let natural: CGSize
+  let width: Float
+  let height: Float
+  let ratio: Float
+
+  init?(_ data: Data) {
+    var size = SnImageSize(natural_width: 0, natural_height: 0, width: 0, height: 0, ratio: 0)
+    let isVector = data.withUnsafeBytes { bytes in
+      sn_svg_size(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count, &size)
+    }
+    guard isVector else { return nil }
+    self.data = data
+    natural = CGSize(width: CGFloat(size.natural_width), height: CGFloat(size.natural_height))
+    width = size.width
+    height = size.height
+    ratio = size.ratio
+  }
+
+  static func pixels(_ length: CGFloat) -> Int {
+    Int(min(4096, max(0, length.rounded(.up))))
+  }
+
+  func render(_ size: CGSize, scale: CGFloat) -> CGImage? {
+    let pixelWidth = Self.pixels(size.width * scale)
+    let pixelHeight = Self.pixels(size.height * scale)
+    guard pixelWidth > 0, pixelHeight > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    var pixels = Data(count: pixelWidth * pixelHeight * 4)
+    let isDrawn = pixels.withUnsafeMutableBytes { target in
+      data.withUnsafeBytes { source in
+        sn_svg_render(
+          source.baseAddress?.assumingMemoryBound(to: UInt8.self), source.count, Float(size.width),
+          Float(size.height), UInt32(pixelWidth), UInt32(pixelHeight),
+          target.baseAddress?.assumingMemoryBound(to: UInt8.self))
+      }
+    }
+    guard isDrawn, let provider = CGDataProvider(data: pixels as CFData) else { return nil }
+    return CGImage(
+      width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: pixelWidth * 4,
+      space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+      provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+}
+
+enum Picture {
+  case bitmap(CGImage)
+  case vector(Vector)
+}
 
 @MainActor
 final class Images {
   private struct Source {
     var url: URL?
     var natural: CGSize?
+    var vector: Vector?
     var load: Task<Void, Never>?
     var display: Task<Void, Never>?
     var isStarted = false
   }
 
+  nonisolated static let broken: CGImage? = {
+    guard let url = URL(string: String(sn_broken_image())), let data = try? Data(contentsOf: url),
+      let source = CGImageSourceCreateWithData(data as CFData, nil)
+    else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+  }()
+
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
   private var loading: Set<URL> = []
+  private var failed: Set<URL> = []
+  private var rendering: Set<String> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
   private var isScheduled = false
   private let pipeline = ImagePipeline.shared
+  private let vectors = NSCache<NSURL, Vector>()
+  private let rasters: NSCache<NSString, CGImage> = {
+    let cache = NSCache<NSString, CGImage>()
+    cache.totalCostLimit = 64 * 1024 * 1024
+    return cache
+  }()
+  private let latest = NSCache<NSURL, CGImage>()
 
   var count: Int { sources.count }
 
@@ -28,6 +96,10 @@ final class Images {
       guard let entry = Blobs.read(url) else { throw URLError(.fileDoesNotExist) }
       return entry.data
     }
+  }
+
+  private static func key(_ url: URL, _ size: CGSize, _ scale: CGFloat) -> String {
+    "\(url.absoluteString)#\(Vector.pixels(size.width * scale))x\(Vector.pixels(size.height * scale))@\(scale)"
   }
 
   var cacheBytes: Int { (pipeline.configuration.imageCache as? ImageCache)?.totalCost ?? 0 }
@@ -56,6 +128,10 @@ final class Images {
     if !source.isStarted { start(id) }
     source = sources[id] ?? source
     guard let url = source.url, let natural = source.natural, rect.width > 0, rect.height > 0 else { return }
+    if let vector = source.vector {
+      showVector(vector, id: id, url: url, in: view, size: rect.size, scale: scale)
+      return
+    }
     let factor = max(rect.width * scale / natural.width, rect.height * scale / natural.height)
     let longest = max(natural.width, natural.height)
     let pixels = min(longest, (longest * factor / 32).rounded(.up) * 32)
@@ -80,18 +156,71 @@ final class Images {
     sources[id] = source
   }
 
-  func background(_ url: URL) -> CGImage? {
+  private func showVector(_ vector: Vector, id: UInt32, url: URL, in view: NodeView, size: CGSize, scale: CGFloat) {
+    let key = Self.key(url, size, scale)
+    guard view.imageKey != key else { return }
+    view.imageKey = key
+    sources[id]?.display?.cancel()
+    sources[id]?.display = nil
+    if let cached = rasters.object(forKey: key as NSString) {
+      view.showImage(cached)
+      return
+    }
+    sources[id]?.display = Task { [weak self, weak view] in
+      guard let image = await Self.render(vector, size, scale), !Task.isCancelled else { return }
+      self?.store(image, key: key, url: url)
+      guard let view, view.imageKey == key else { return }
+      view.showImage(image)
+    }
+  }
+
+  func background(_ url: URL) -> Picture? {
+    if let vector = vectors.object(forKey: url as NSURL) { return .vector(vector) }
     let request = Self.request(url)
-    if let cached = pipeline.cache[request]?.image.cgImage { return cached }
-    guard !loading.contains(url) else { return nil }
+    if let cached = pipeline.cache[request]?.image.cgImage { return .bitmap(cached) }
+    guard !loading.contains(url), !failed.contains(url) else { return nil }
     loading.insert(url)
     Task { [weak self, pipeline] in
-      let image = try? await pipeline.image(for: request)
+      var vector: Vector?
+      var isLoaded = (try? await pipeline.image(for: request)) != nil
+      if !isLoaded, let response = try? await pipeline.data(for: request) {
+        vector = await Self.vector(of: response.0)
+        isLoaded = vector != nil
+      }
       guard let self else { return }
       self.loading.remove(url)
-      if image != nil { self.backgroundLoaded?(url) }
+      if let vector { self.vectors.setObject(vector, forKey: url as NSURL) }
+      if !isLoaded { self.failed.insert(url) }
+      self.backgroundLoaded?(url)
     }
     return nil
+  }
+
+  func didFail(_ url: URL) -> Bool {
+    failed.contains(url)
+  }
+
+  func raster(_ vector: Vector, url: URL, size: CGSize, scale: CGFloat) -> (image: CGImage?, isReady: Bool) {
+    let key = Self.key(url, size, scale)
+    if let cached = rasters.object(forKey: key as NSString) { return (cached, true) }
+    let fallback = latest.object(forKey: url as NSURL)
+    guard size.width > 0, size.height > 0 else { return (nil, true) }
+    guard !rendering.contains(key) else { return (fallback, false) }
+    rendering.insert(key)
+    Task { [weak self] in
+      let image = await Self.render(vector, size, scale)
+      guard let self else { return }
+      self.rendering.remove(key)
+      guard let image else { return }
+      self.store(image, key: key, url: url)
+      self.backgroundLoaded?(url)
+    }
+    return (fallback, false)
+  }
+
+  private func store(_ image: CGImage, key: String, url: URL) {
+    rasters.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+    latest.setObject(image, forKey: url as NSURL)
   }
 
   func hide(_ id: UInt32) {
@@ -104,27 +233,30 @@ final class Images {
     source.isStarted = true
     guard let url = source.url else {
       sources[id] = source
-      finish(id, nil)
+      finish(id, nil, vector: nil)
       return
     }
     source.load = Task { [weak self, pipeline] in
-      let size: CGSize?
+      let measured: (size: CGSize, vector: Vector?)?
       do {
         let (data, _) = try await pipeline.data(for: Self.request(url))
-        size = await Self.naturalSize(of: data)
+        measured = await Self.measure(data)
       } catch {
-        size = nil
+        measured = nil
       }
       guard !Task.isCancelled, let self, self.sources[id]?.url == url else { return }
-      self.sources[id]?.natural = size
-      self.finish(id, size)
+      self.sources[id]?.natural = measured?.size
+      self.sources[id]?.vector = measured?.vector
+      if let vector = measured?.vector { self.vectors.setObject(vector, forKey: url as NSURL) }
+      self.finish(id, measured?.size, vector: measured?.vector)
     }
     sources[id] = source
   }
 
-  private func finish(_ id: UInt32, _ size: CGSize?) {
+  private func finish(_ id: UInt32, _ size: CGSize?, vector: Vector?) {
     pending.append(contentsOf: [
       NSNumber(value: id), NSNumber(value: Double(size?.width ?? -1)), NSNumber(value: Double(size?.height ?? -1)),
+      NSNumber(value: vector?.width ?? -1), NSNumber(value: vector?.height ?? -1), NSNumber(value: vector?.ratio ?? -1),
     ])
     guard !isScheduled else { return }
     isScheduled = true
@@ -140,7 +272,22 @@ final class Images {
   }
 
   @concurrent
-  private nonisolated static func naturalSize(of data: Data) async -> CGSize? {
+  private nonisolated static func render(_ vector: Vector, _ size: CGSize, _ scale: CGFloat) async -> CGImage? {
+    vector.render(size, scale: scale)
+  }
+
+  @concurrent
+  private nonisolated static func vector(of data: Data) async -> Vector? {
+    Vector(data)
+  }
+
+  @concurrent
+  private nonisolated static func measure(_ data: Data) async -> (size: CGSize, vector: Vector?)? {
+    if let vector = Vector(data) { return (vector.natural, vector) }
+    return naturalSize(of: data).map { ($0, nil) }
+  }
+
+  private nonisolated static func naturalSize(of data: Data) -> CGSize? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? Dictionary<CFString, Any>,
       let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,

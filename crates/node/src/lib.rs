@@ -110,7 +110,17 @@ fn svg_command(
             out.clips = u32::try_from(clips.1).unwrap_or(u32::MAX);
             return out;
         }
-        Command::Pop => return out,
+        Command::Group { effect, .. } => {
+            out.kind = "push".to_owned();
+            out.opacity = Some(f64::from(effect.opacity));
+            out.clips = u32::try_from(effect.clips.len()).unwrap_or(u32::MAX);
+            return out;
+        }
+        Command::Foreign { .. } => {
+            out.kind = "foreign".to_owned();
+            return out;
+        }
+        Command::Pop | Command::End => return out,
         Command::Image { node, rect, .. } => {
             out.kind = "image".to_owned();
             out.node = Some(*node);
@@ -138,11 +148,11 @@ fn svg_command(
             out.kind = "text".to_owned();
             out.node = Some(*node);
             out.transform = floats(transform);
-            out.bounds = Some(floats(&run.bounds()));
+            out.bounds = Some(floats(&run.cells()));
             out.paint = run.fill.map(|fill| fill.to_css());
             return out;
         }
-        Command::Shape { node, shape } => {
+        Command::Shape { node, shape, .. } => {
             out.kind = "shape".to_owned();
             out.node = Some(*node);
             out.transform = floats(&shape.transform);
@@ -160,6 +170,12 @@ fn svg_command(
         Paint::Radial { .. } => "radial-gradient".to_owned(),
     });
     out
+}
+
+#[napi(object)]
+pub struct Painted {
+    pub pixels: Buffer,
+    pub glyph_edges: Buffer,
 }
 
 #[napi(object)]
@@ -386,6 +402,19 @@ impl Core {
     }
 
     #[napi]
+    pub fn resize_begin(&mut self, x: f64, y: f64, surface: Option<u32>) -> Option<u32> {
+        self.inner.resize_begin(surface, x as f32, y as f32)
+    }
+
+    #[napi]
+    pub fn resize_move(&mut self, x: f64, y: f64) -> Vec<f64> {
+        self.inner
+            .resize_move(x as f32, y as f32)
+            .map(|size| size.map_or(f64::NAN, f64::from))
+            .to_vec()
+    }
+
+    #[napi]
     pub fn set_surface(&mut self, id: u32, width: Option<f64>, insets: Option<Vec<f64>>) {
         let insets = insets.map_or([0.0; 4], |sides| {
             std::array::from_fn(|i| sides.get(i).copied().unwrap_or(0.0) as f32)
@@ -426,8 +455,24 @@ impl Core {
             commands: list
                 .commands
                 .iter()
+                .filter(|command| {
+                    !matches!(
+                        command,
+                        sveltenative_core::vector::Command::Shape { painted: true, .. }
+                    )
+                })
                 .map(|command| svg_command(&list, command))
                 .collect(),
+        })
+    }
+
+    #[napi]
+    pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Painted> {
+        let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
+        let painted = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
+        Some(Painted {
+            pixels: painted.pixmap.take().into(),
+            glyph_edges: painted.glyph_edges.take().into(),
         })
     }
 
@@ -650,6 +695,23 @@ pub fn blobs_read(url: String) -> Option<StoredBlob> {
         kind: blob.kind,
         data: Buffer::from(blob.bytes.to_vec()),
     })
+}
+
+#[napi]
+pub fn svg_size(data: Buffer) -> Option<Vec<f64>> {
+    let intrinsic = sveltenative_core::svg_image::intrinsic(&data)?;
+    let [natural_width, natural_height] = intrinsic.natural();
+    Some(
+        [
+            natural_width,
+            natural_height,
+            intrinsic.width.unwrap_or(-1.0),
+            intrinsic.height.unwrap_or(-1.0),
+            intrinsic.ratio.unwrap_or(0.0),
+        ]
+        .map(f64::from)
+        .to_vec(),
+    )
 }
 
 #[napi]

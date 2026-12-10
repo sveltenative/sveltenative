@@ -29,6 +29,7 @@ private let measure: SnMeasure = { context, text, font in
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
+  private let grip = ResizeGrip()
   private let longPress = UILongPressGestureRecognizer()
   private let selectionOverlay = TextSelectionOverlay()
   private let edge = UIScreenEdgePanGestureRecognizer()
@@ -100,6 +101,7 @@ private let measure: SnMeasure = { context, text, font in
       release(target, at: point)
     }
     addGestureRecognizer(touches)
+    grip.owner = self
     addSubview(selectionOverlay)
     selectionOverlay.emit = { [unowned self] op, detail in
       let json = (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -249,6 +251,7 @@ private let measure: SnMeasure = { context, text, font in
       scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
+    textEngine.scale = max(traitCollection.displayScale, 1)
     env = next
     sn_core_set_env(core, next)
     web.scaleChanged(next.scale)
@@ -279,6 +282,14 @@ private let measure: SnMeasure = { context, text, font in
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
   }
 
+  func clip(_ id: UInt32) -> CGPath? {
+    SvgDrawing.clip(sn_core_clip(core, id))
+  }
+
+  func mask(_ id: UInt32) -> (image: CGImage, rect: CGRect)? {
+    SvgDrawing.mask(sn_core_mask(core, id))
+  }
+
   func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
     let list = sn_core_pieces(core, id)
     guard list.len > 0, let base = list.ptr else { return (0, []) }
@@ -304,7 +315,37 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key)
+    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
+      guard let self, !rect.isNull else { return }
+      pixels.withBytes { bytes, width, height in
+        _ = sn_core_svg_filter(
+          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
+          width, height, bytes)
+      }
+    }
+  }
+
+  func setImage(_ source: String, _ image: CGImage) {
+    let (width, height) = (image.width, image.height)
+    var pixels = Array<UInt8>(repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(
+          data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    var source = source
+    source.withUTF8 { url in
+      pixels.withUnsafeBufferPointer { data in
+        sn_core_set_image(
+          core, SnStr(ptr: url.baseAddress, len: url.count), UInt32(width), UInt32(height),
+          drawn ? data.baseAddress : nil)
+      }
+    }
+    scheduleRender()
   }
 
   private func decodeFont(_ data: Data) -> Data {
@@ -356,9 +397,11 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     let canvas = renderer.apply(changes)
+    if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)
@@ -451,6 +494,13 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
+    if !grip.isDragging, isResizer(at: point, surface: surface),
+      let space = surface == noNode ? self : overlays.container(surface)
+    {
+      grip.surface = surface
+      if grip.superview !== space { space.addSubview(grip) }
+      return grip
+    }
     let target = hit(at: point, surface: surface)
     var id = target
     while id != noNode {
@@ -500,6 +550,32 @@ private let measure: SnMeasure = { context, text, font in
       hit(at: point, surface: surface) == target
     else { return }
     _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
+  }
+
+  func isResizer(at point: CGPoint, surface: UInt32) -> Bool {
+    sn_core_resizer_at(core, surface, Float(point.x), Float(point.y)) != noNode
+  }
+
+  func beginResize(at point: CGPoint, surface: UInt32) -> UInt32 {
+    sn_core_resize_begin(core, surface, Float(point.x), Float(point.y))
+  }
+
+  func resize(_ target: UInt32, to point: CGPoint) {
+    var size: Array<Float> = [0, 0]
+    guard sn_core_resize_move(core, Float(point.x), Float(point.y), &size) else { return }
+    let value = size.map { $0.isNaN ? "" : String(Int($0)) }.joined(separator: " ")
+    _ = engine?.action(target, name: "resize", value: value)
+    render()
+  }
+
+  func tapResizer(at point: CGPoint, surface: UInt32) {
+    let target = hit(at: point, surface: surface)
+    guard target != noNode else { return }
+    _ = engine?.dispatch(target, type: "click", x: point.x, y: point.y)
+    render()
+    if let control = renderer.view(target)?.control, control.isUsable, !control.isFirstResponder {
+      _ = control.becomeFirstResponder()
+    }
   }
 
   func resign(_ control: any TextControl) {
@@ -744,6 +820,10 @@ private let measure: SnMeasure = { context, text, font in
     gestureRecognizer === longPress
   }
 
+  public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    !(touch.view is ResizeGrip)
+  }
+
   public func engineLoadFont(_ index: UInt32) {
     syncFonts()
     guard Int(index) < textEngine.all.count else { return }
@@ -788,6 +868,10 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   override public var canBecomeFirstResponder: Bool { true }
+
+  private let noKeyboard = UIView()
+
+  override public var inputView: UIView? { noKeyboard }
 
   override public var keyCommands: Array<UIKeyCommand>? {
     [UIKeyModifierFlags(), .shift].map { flags in
@@ -1053,6 +1137,44 @@ private let measure: SnMeasure = { context, text, font in
 
 private let tapSlop: CGFloat = 10
 
+final class ResizeGrip: UIView {
+  weak var owner: SvelteNativeView?
+  var surface = noNode
+  private var target = noNode
+  private var start = CGPoint.zero
+  private var isTap = false
+
+  var isDragging: Bool { target != noNode }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard target == noNode, let owner, let point = touches.first?.location(in: superview) else { return }
+    target = owner.beginResize(at: point, surface: surface)
+    start = point
+    isTap = true
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard target != noNode, let point = touches.first?.location(in: superview) else { return }
+    if hypot(point.x - start.x, point.y - start.y) > tapSlop { isTap = false }
+    owner?.resize(target, to: point)
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    guard target != noNode else { return }
+    let resized = target
+    target = noNode
+    if isTap {
+      owner?.tapResizer(at: start, surface: surface)
+    } else if let point = touches.first?.location(in: superview) {
+      owner?.resize(resized, to: point)
+    }
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    target = noNode
+  }
+}
+
 final class TouchRecognizer: UIGestureRecognizer {
   var ignores: ((UITouch) -> Bool)?
   var onBegan: ((CGPoint) -> Void)?
@@ -1069,7 +1191,7 @@ final class TouchRecognizer: UIGestureRecognizer {
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     for touch in touches {
-      if tracked == nil, ignores?(touch) != true {
+      if tracked == nil, !(touch.view is ResizeGrip), ignores?(touch) != true {
         tracked = touch
         onBegan?(touch.location(in: view))
       } else {
@@ -1133,6 +1255,7 @@ private final class Drag {
   let scroller: Scroller?
   let offset: CGPoint
   var target = noNode
+  var resizing = noNode
   var step = 0
   var timer: Timer?
   var samples: Array<(CFTimeInterval, CGPoint)> = []
@@ -1145,7 +1268,8 @@ private final class Drag {
     self.surface = surface
     window = SNTouches.isAvailable && surface == noNode ? view.window : nil
     let delta = CGPoint(x: to.x - from.x, y: to.y - from.y)
-    scroller = view.allowsPan(at: from, along: delta) ? view.scroller(at: from, along: delta) : nil
+    let grips = view.isResizer(at: from, surface: surface)
+    scroller = !grips && view.allowsPan(at: from, along: delta) ? view.scroller(at: from, along: delta) : nil
     offset = scroller?.contentOffset ?? .zero
   }
 
@@ -1160,7 +1284,11 @@ private final class Drag {
       return
     }
     switch phase {
-    case .began: target = view.press(at: point, surface: surface)
+    case .began:
+      resizing = view.beginResize(at: point, surface: surface)
+      if resizing == noNode { target = view.press(at: point, surface: surface) }
+    case _ where resizing != noNode:
+      view.resize(resizing, to: point)
     case .ended: view.release(target, at: point, surface: surface)
     default: view.move(target, to: point)
     }

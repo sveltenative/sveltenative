@@ -88,20 +88,26 @@ start(App);
 
 Utilities, theme variables, `dark:`, responsive variants, and arbitrary values all reach the core as plain CSS. That includes values like `pt-[calc(env(safe-area-inset-top)+1rem)]`, which [safe areas](units-and-safe-areas#safe-areas) explains.
 
+## Scroll snap
+
+`scroll-snap-type`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-padding`, and `scroll-margin` work the same way they do in Chrome. The core picks snap positions with Chromium's own rules, so a scroll container rests at the same position on iOS and Android that it does in Chrome.
+
+When the user lifts their finger, the platform's scroll view asks the core where to stop: a fling goes to the snap position closest to where it would have stopped, and a drag that ends without one settles on the nearest position. `scrollTo`, `scrollBy`, `scrollIntoView`, and the `scrollTop` and `scrollLeft` setters land on snap positions too. When the layout changes, the container stays on the element it snapped to. The container fires `scrollsnapchanging` and `scrollsnapchange` with `snapTargetBlock` and `snapTargetInline`.
+
 ## Unsupported CSS
 
-The core supports a large subset of CSS, and the gaps show up while you build rather than on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
+The core supports a large subset of CSS, and you find the gaps while you build, not on a device. When a component uses a declaration the core can't apply, the Vite plugin prints a [compiler warning](compiler-warnings):
 
 ```svelte
 <style>
-  .badge {
-    mask-image: url(/fade.svg);
+  .title {
+    text-shadow: 0 1px 2px black;
   }
 </style>
 ```
 
 ```
-mask-image: url(/fade.svg) is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
+text-shadow: 0 1px 2px black is not supported on iOS and Android yet, so the native app ignores it, while the web build still applies it.
 ```
 
 The build carries on. On the web the declaration stays, but the native app drops it, just as a browser drops a property it doesn't know.

@@ -33,6 +33,8 @@ export type Host = Backend & {
   reload?: (url?: string) => void;
   url?: string;
   languages?: Array<string>;
+  dateFormats?: () => string;
+  intlData?: (kind: string, locale: string, request: string) => string;
   cookie?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
@@ -73,7 +75,14 @@ export type Host = Backend & {
   reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
   scrollEnded?: (id: number) => void;
-  loaded?: (id: number, width: number, height: number) => void;
+  loaded?: (
+    id: number,
+    width: number,
+    height: number,
+    intrinsicWidth?: number,
+    intrinsicHeight?: number,
+    ratio?: number,
+  ) => void;
   failed?: (id: number) => void;
   baseURL?: string;
   viewport?: () => Array<number>;

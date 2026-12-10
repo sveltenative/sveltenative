@@ -4,7 +4,7 @@ import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -273,7 +273,7 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   document.title = "";
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   for (let round = 0; round < 10; round++) await Promise.resolve();
   app.settle();
   const tree: Array<string> = [];

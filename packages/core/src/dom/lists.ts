@@ -1,4 +1,5 @@
 import type { SNElement, SNNode } from "#renderer";
+import { setOptionAt, setOptionCount } from "#renderer";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("list");
@@ -283,26 +284,7 @@ type Select = SNElement & {
 };
 
 function setOption(list: object, index: number, value: unknown): void {
-  const select = ownerOf(list) as Select;
-  const options = itemsOf<SNElement>(list);
-  if (value == null) {
-    if (index < options.length) select.remove(index);
-    return;
-  }
-  const current = options[index];
-  if (current != null) {
-    current.replaceWith(value as SNElement);
-    return;
-  }
-  for (let count = options.length; count < index; count++)
-    select.add(newOption(select));
-  select.add(value);
-}
-
-function newOption(select: Select): SNElement {
-  const owner = select.ownerDocument;
-  if (owner == null) throw new TypeError("Illegal invocation");
-  return owner.createElement("option");
+  setOptionAt(ownerOf(list), index, value);
 }
 
 export class HTMLOptionsCollection extends HTMLCollection {
@@ -311,14 +293,7 @@ export class HTMLOptionsCollection extends HTMLCollection {
   }
 
   override set length(value: number) {
-    const select = ownerOf(this) as Select;
-    const target = value >>> 0;
-    const options = itemsOf<SNElement>(this);
-    if (target < options.length)
-      for (const option of options.slice(target)) option.remove();
-    else
-      for (let count = options.length; count < target; count++)
-        select.add(newOption(select));
+    setOptionCount(ownerOf(this), value);
   }
 
   get selectedIndex(): number {

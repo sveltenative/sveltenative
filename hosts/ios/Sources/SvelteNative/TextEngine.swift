@@ -29,6 +29,7 @@ private struct WebKey: Hashable {
 
 final class TextEngine {
   var want: (WebFace) -> Void = { _ in }
+  var scale: CGFloat = 1
   private var fonts: Dictionary<TextStyle, CTFont> = [:]
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
@@ -56,17 +57,33 @@ final class TextEngine {
   func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {
     let style = TextStyle(font)
     let resolved = self.font(for: style)
-    let ascent = CTFontGetAscent(resolved).rounded()
-    let descent = CTFontGetDescent(resolved).rounded()
+    let ascent = (CTFontGetAscent(resolved) * scale).rounded() / scale
+    let descent = (CTFontGetDescent(resolved) * scale).rounded() / scale
     let string = String(text)
-    let width = string.isEmpty ? 0 : CTLineGetTypographicBounds(line(string, style: style), nil, nil, nil)
+    let built = string.isEmpty ? nil : line(string, style: style)
+    let width = built.map { CTLineGetTypographicBounds($0, nil, nil, nil) } ?? 0
     let xHeight = CTFontGetXHeight(resolved)
+    let isVertical = style.features.split(separator: ",").contains("vert=1")
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
-      line_height: Float(ascent + descent + CTFontGetLeading(resolved).rounded()),
+      line_height: Float(ascent + descent + (CTFontGetLeading(resolved) * scale).rounded() / scale),
       x_height: Float(xHeight),
       avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
-      max_char_width: Float(ascent))
+      max_char_width: Float(ascent),
+      vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0))
+  }
+
+  private func verticalAdvance(_ line: CTLine, fallback: CTFont) -> CGFloat {
+    var total: CGFloat = 0
+    for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
+      let attributes = CTRunGetAttributes(run) as NSDictionary
+      let font = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? fallback
+      let count = CTRunGetGlyphCount(run)
+      var glyphs = Array(repeating: CGGlyph(0), count: count)
+      CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+      total += CTFontGetAdvancesForGlyphs(font, .vertical, &glyphs, nil, count)
+    }
+    return total
   }
 
   private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {

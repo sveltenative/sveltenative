@@ -7,6 +7,7 @@ import {
   nativeHost,
   slots,
   SNElement,
+  textQuery,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import { executing, setting } from "#web/idb-errors";
@@ -92,7 +93,6 @@ import { DOMTokenList } from "./token-list.ts";
 
 const OP = {
   transform: 0,
-  text: 1,
   length: 2,
   point: 3,
   fill: 4,
@@ -1086,27 +1086,90 @@ function localTransform(element: SNElement): Matrix {
   return result == null ? IDENTITY : (result.slice(0, 6) as Matrix);
 }
 
+type Frame = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 type Char = {
+  frame: Frame | null;
   start: [number, number];
   end: [number, number];
   rotation: number;
   box: Box;
 };
 
+function onFrame(frame: Frame, u: number, v: number): [number, number] {
+  const [a, b, c, d, e, f] = frame;
+  return [a * u + c * v + e, b * u + d * v + f];
+}
+
+function charOf(frame: Frame | null): Char {
+  if (frame == null)
+    return {
+      frame,
+      start: [0, 0],
+      end: [0, 0],
+      rotation: 0,
+      box: [0, 0, 0, 0],
+    };
+  const [u0 = 0, u1 = 0, v0 = 0, v1 = 0, rotation = 0] = frame.slice(6);
+  const xs: Array<number> = [];
+  const ys: Array<number> = [];
+  for (const u of [u0, u1])
+    for (const v of [v0, v1]) {
+      const [x, y] = onFrame(frame, u, v);
+      xs.push(x);
+      ys.push(y);
+    }
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return {
+    frame,
+    start: onFrame(frame, u0, 0),
+    end: onFrame(frame, u1, 0),
+    rotation,
+    box: [left, top, Math.max(...xs) - left, Math.max(...ys) - top],
+  };
+}
+
 function chars(element: SNElement): Array<Char> {
-  const values = isRendered(element) ? query(element, OP.text) : null;
-  const out: Array<Char> = [];
-  if (values == null) return out;
-  for (let index = 0; index + 9 <= values.length; index += 9) {
-    const at = (offset: number): number => values[index + offset] ?? 0;
-    out.push({
-      start: [at(0), at(1)],
-      end: [at(2), at(3)],
-      rotation: at(4),
-      box: [at(5), at(6), at(7), at(8)],
-    });
+  if (!isRendered(element)) return [];
+  const frames = textQuery<Array<Frame | null>>({
+    op: "svgChars",
+    node: slots(element).nodeId,
+  });
+  return (frames ?? []).map((frame) => charOf(frame));
+}
+
+const EPSILON = 1e-3;
+
+function charAtPoint(list: Array<Char>, x: number, y: number): number {
+  for (const [index, { frame }] of list.entries()) {
+    if (frame == null) continue;
+    const [a, b, c, d, e, f, u0, u1, v0, v1] = frame;
+    const det = a * d - b * c;
+    if (det === 0) continue;
+    const u = (d * (x - e) - c * (y - f)) / det;
+    const v = (a * (y - f) - b * (x - e)) / det;
+    if (
+      u >= u0 - EPSILON &&
+      u <= u1 + EPSILON &&
+      v >= v0 - EPSILON &&
+      v <= v1 + EPSILON
+    )
+      return u >= u1 - EPSILON ? index + 1 : index;
   }
-  return out;
+  return -1;
 }
 
 function objectBox(element: SNElement): Box | null {
@@ -1201,15 +1264,9 @@ function pointInit(value: unknown, context: string): [number, number] {
   return [Number(source.x ?? 0), Number(source.y ?? 0)];
 }
 
-function charBound(
-  context: string,
-  charnum: unknown,
-  count: number,
-  isInclusive: boolean,
-): number {
+function charBound(context: string, charnum: unknown, count: number): number {
   const index = Number(charnum) >>> 0;
-  if (isInclusive ? index > count : index >= count)
-    throw indexError(context, index, count, "charnum");
+  if (index >= count) throw indexError(context, index, count, "charnum");
   return index;
 }
 
@@ -1590,7 +1647,7 @@ const TEXT_CONTENT: PropertyDescriptorMap = {
     "getSubStringLength",
     2,
     (list, [charnum, nchars], where) => {
-      const start = charBound(where, charnum, list.length, true);
+      const start = charBound(where, charnum, list.length);
       const end = Math.min(list.length, start + (Number(nchars) >>> 0));
       return Math.fround(totalAdvance(list.slice(start, end)));
     },
@@ -1599,8 +1656,9 @@ const TEXT_CONTENT: PropertyDescriptorMap = {
     "getStartPositionOfChar",
     1,
     (list, [charnum], where) => {
-      const [x, y] = list[charBound(where, charnum, list.length, false)]
-        ?.start ?? [0, 0];
+      const [x, y] = list[charBound(where, charnum, list.length)]?.start ?? [
+        0, 0,
+      ];
       return point(x, y);
     },
   ),
@@ -1608,8 +1666,9 @@ const TEXT_CONTENT: PropertyDescriptorMap = {
     "getEndPositionOfChar",
     1,
     (list, [charnum], where) => {
-      const [x, y] = list[charBound(where, charnum, list.length, false)]
-        ?.end ?? [0, 0];
+      const [x, y] = list[charBound(where, charnum, list.length)]?.end ?? [
+        0, 0,
+      ];
       return point(x, y);
     },
   ),
@@ -1617,9 +1676,8 @@ const TEXT_CONTENT: PropertyDescriptorMap = {
     "getExtentOfChar",
     1,
     (list, [charnum], where) => {
-      const [x, y, width, height] = list[
-        charBound(where, charnum, list.length, false)
-      ]?.box ?? [0, 0, 0, 0];
+      const [x, y, width, height] = list[charBound(where, charnum, list.length)]
+        ?.box ?? [0, 0, 0, 0];
       return rect(x, y, width, height);
     },
   ),
@@ -1627,29 +1685,21 @@ const TEXT_CONTENT: PropertyDescriptorMap = {
     "getRotationOfChar",
     1,
     (list, [charnum], where) =>
-      Math.fround(
-        list[charBound(where, charnum, list.length, false)]?.rotation ?? 0,
-      ),
+      Math.fround(list[charBound(where, charnum, list.length)]?.rotation ?? 0),
   ),
   getCharNumAtPosition: charMethod(
     "getCharNumAtPosition",
     0,
     (list, [init], where) => {
       const [x, y] = pointInit(init, where);
-      return list.findIndex(
-        ({ box }) =>
-          x >= box[0] &&
-          x <= box[0] + box[2] &&
-          y >= box[1] &&
-          y <= box[1] + box[3],
-      );
+      return charAtPoint(list, x, y);
     },
   ),
   selectSubString: charMethod(
     "selectSubString",
     2,
     (list, [charnum], where) => {
-      charBound(where, charnum, list.length, true);
+      charBound(where, charnum, list.length);
     },
   ),
 };

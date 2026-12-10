@@ -5,7 +5,8 @@ use crate::generated::{self, Content, Item, ListStyle, Marker};
 use crate::select::PseudoElement;
 use crate::style::{ComputedStyle, Display, WhiteSpace};
 use crate::tree::{
-    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_SEGMENT, Pseudo, is_pseudo,
+    Element, Kind, LabeledInput, NodeId, PICKER_FIELD, PICKER_RTL, PICKER_SEGMENT, Pseudo,
+    is_pseudo,
 };
 use crate::values::Len;
 use crate::{Core, container};
@@ -14,8 +15,6 @@ const NO_GENERATED: [&str; 12] = [
     "img", "input", "textarea", "select", "br", "iframe", "video", "audio", "canvas", "embed",
     "object", "wbr",
 ];
-
-pub const MENU_LIST_ARROW: f32 = 11.0;
 
 const MARKER_PROPERTIES: [&str; 14] = [
     "color",
@@ -62,10 +61,11 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
         ascent,
     )));
     if is_inside {
+        let scale = crate::device::scale();
         let (start, end) = if generated::is_disclosure(symbol) {
-            (0.0, generated::snap(0.4 * style.font_size))
+            (0.0, (0.4 * style.font_size * 64.0).floor() / 64.0 / scale)
         } else {
-            (-1.0, style.font_size)
+            (-1.0 / scale, style.font_size)
         };
         let (start_side, end_side) = if style.rtl { (1, 3) } else { (3, 1) };
         style.margin[start_side] = Some(Len::px(start));
@@ -83,23 +83,31 @@ fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
 fn picker_text(label: &str, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
     let mut text = String::new();
     let mut width = 0.0f32;
-    for segment in label.split(PICKER_SEGMENT) {
+    let mut visible = |text: &str| {
+        measure(&text.replace(
+            [
+                '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+            ],
+            "",
+        ))
+    };
+    for segment in label.trim_start_matches(PICKER_RTL).split(PICKER_SEGMENT) {
         match segment.strip_prefix(PICKER_FIELD) {
             Some(field) => {
                 text.push_str(field.split(PICKER_FIELD).next().unwrap_or_default());
                 let widest = field
                     .split(PICKER_FIELD)
-                    .map(&mut measure)
+                    .map(&mut visible)
                     .fold(0.0, f32::max);
-                width += widest + 2.0;
+                width += widest + 2.0 / crate::device::scale();
             }
             None => {
                 text.push_str(segment);
-                width += measure(segment);
+                width += visible(segment);
             }
         }
     }
-    (text, width.ceil())
+    (text, crate::device::ceil(width))
 }
 
 fn wants_box(style: &ComputedStyle) -> bool {
@@ -266,10 +274,11 @@ impl Core {
             inner.flex_grow = 1.0;
             if style.appearance {
                 let [start, end] = if style.rtl { [1, 3] } else { [3, 1] };
-                inner.padding[0] = Len::px(1.0);
-                inner.padding[2] = Len::px(1.0);
-                inner.padding[start] = Len::px(4.0);
-                inner.padding[end] = Len::px(1.0 + MENU_LIST_ARROW);
+                let internal = |px: f32| Len::px(crate::device::trunc(px));
+                inner.padding[0] = internal(1.0);
+                inner.padding[2] = internal(1.0);
+                inner.padding[start] = internal(4.0);
+                inner.padding[end] = internal(1.0 + self.measurer.menu_list_arrow());
             }
             return Some(inner);
         }
@@ -414,8 +423,9 @@ impl Core {
                 let is_clock = input == LabeledInput::Clock;
                 let mut icon = ComputedStyle::inheriting(style, initial);
                 icon.display = Display::Block;
-                let side =
-                    Len::px((icon.font_size * if is_clock { 67.2 } else { 64.0 }).round() / 64.0);
+                let side = Len::px(crate::device::round_unit(
+                    icon.font_size * if is_clock { 1.05 } else { 1.0 },
+                ));
                 icon.width = Some(side);
                 icon.height = Some(side);
                 icon.padding = [Len::px(if is_clock { 3.0 } else { 2.0 }); 4];

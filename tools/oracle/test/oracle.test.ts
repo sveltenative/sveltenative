@@ -35,7 +35,7 @@ import {
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -53,7 +53,9 @@ const SIZE_SCROLL_FIXTURES = new Set(["ScrollSize"]);
 
 const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
 
-const oracle = await startOracle("oracle");
+const SCALE = Number(process.env.SN_ORACLE_SCALE ?? 1);
+const STYLE_TOLERANCE = SCALE === 1 ? 0 : 1 / (64 * SCALE) + 1e-3;
+const oracle = await startOracle("oracle", { scale: SCALE });
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
@@ -233,11 +235,28 @@ async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
   app.settle();
 }
 
-async function headlessMeasure(name: string): Promise<Measurement> {
+function headlessHit(
+  app: ReturnType<typeof render>,
+  elements: Array<Element>,
+  ids: Array<number>,
+  x: number,
+  y: number,
+): number {
+  const target = internals(app).core.hitTest(x, y);
+  const found = target == null ? -1 : ids.indexOf(target);
+  const struck = elements[found];
+  const svg = struck == null ? null : outerSvg(own(struck));
+  return svg == null ? found : ids.indexOf(nodeIdOf(svg));
+}
+
+async function headlessMeasure(
+  name: string,
+  expected: Array<Measured> = [],
+): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   vi.stubGlobal("location", new URL(page.url()));
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   vi.unstubAllGlobals();
   await settleMicrotasks(app);
   const out: Array<Measured> = [];
@@ -262,8 +281,8 @@ async function headlessMeasure(name: string): Promise<Measurement> {
         rect.height,
       ],
     );
-    const target = internals(app).core.hitTest(x + width / 2, y + height / 2);
-    const hit = target == null ? -1 : ids.indexOf(target);
+    const [hx, hy, hw, hh] = expected[index]?.rect ?? [x, y, width, height];
+    const hit = headlessHit(app, elements, ids, hx + hw / 2, hy + hh / 2);
     const owner = outerSvg(node);
     const commands =
       owner == null || !SHAPES.includes(node.localName)
@@ -290,7 +309,9 @@ async function headlessMeasure(name: string): Promise<Measurement> {
       geometry:
         command == null
           ? null
-          : { bbox: [bx, by, bw, bh], ctm: [a, b, c, d, e, f] },
+          : commands.every((item) => item.kind === "image")
+            ? "raster"
+            : { bbox: [bx, by, bw, bh], ctm: [a, b, c, d, e, f] },
     });
   }
   await app.destroy();
@@ -332,7 +353,12 @@ function geometryValues(geometry: Geometry): Array<number> {
 }
 
 function geometryDifference(want: Measured, got: Measured): string | null {
-  if (want.geometry == null) return null;
+  if (
+    want.geometry == null ||
+    want.geometry === "raster" ||
+    got.geometry === "raster"
+  )
+    return null;
   const expected = geometryValues(want.geometry);
   const actual = got.geometry == null ? null : geometryValues(got.geometry);
   const isWrong =
@@ -387,7 +413,13 @@ function styleDifferences(want: Measured, got: Measured): Array<string> {
             got.styles[property],
             TEXT_GEOMETRY_TOLERANCE,
           )
-        : isSameStyle(want.styles[property], got.styles[property])),
+        : isSameStyle(want.styles[property], got.styles[property]) ||
+          (STYLE_TOLERANCE > 0 &&
+            isNearStyle(
+              want.styles[property],
+              got.styles[property],
+              STYLE_TOLERANCE,
+            ))),
   ).map(
     (property) =>
       `${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
@@ -468,7 +500,7 @@ async function chromiumSeek(name: string, time: number): Promise<Seeked> {
 async function headlessSeek(name: string, time: number): Promise<Seeked> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   for (const element of app.elements())
     if (Object.hasOwn(element.dataset, "seek")) element.classList.add("on");
   for (const animation of nativeDocument.getAnimations() as Array<Animation>) {
@@ -516,7 +548,7 @@ async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
 async function headlessScroll(name: string, offset: number): Promise<Seeked> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   for (const element of app.elements())
     if (Object.hasOwn(element.dataset, "scroll")) element.scrollTop = offset;
@@ -560,7 +592,7 @@ describe("chromium oracle", () => {
       continue;
     it(name, async () => {
       const expected = await chromiumMeasure(name);
-      const actual = await headlessMeasure(name);
+      const actual = await headlessMeasure(name, expected.boxes);
       expect([
         ...differences(expected.boxes, actual.boxes),
         ...pseudoDifferences(expected.pseudos, actual.pseudos),
@@ -613,7 +645,7 @@ async function chromiumPaint(name: string): Promise<Painted> {
     includePaintOrder: true,
   })) as Snapshot;
   const [captured] = snapshot.documents;
-  const layers: Array<number> = [];
+  const layers: Array<number | undefined> = [];
   const indices = captured?.layout.nodeIndex ?? [];
   for (const [at, node] of indices.entries()) {
     const attributes = captured?.nodes.attributes[node] ?? [];
@@ -623,13 +655,17 @@ async function chromiumPaint(name: string): Promise<Painted> {
       layers[element] ??= captured?.layout.paintOrders[at] ?? -1;
     }
   }
-  return { layers: ranks(layers), hits, sorted };
+  return {
+    layers: ranks(Array.from(layers, (layer = -1) => layer)),
+    hits,
+    sorted,
+  };
 }
 
 async function headlessPaint(name: string): Promise<Painted> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   const ids = [...app.elements()].map((element) => nodeIdOf(element));
   const pairs = internals(app).core.paintLayers();
   const byId = new Map<number, number>();
@@ -769,7 +805,7 @@ async function headlessScrolled(
 ): Promise<Scrolled> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   const html = dom(nativeDocument.documentElement);
   html.setAttribute("dir", dir);
   app.settle();

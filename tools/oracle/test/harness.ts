@@ -8,15 +8,22 @@ import { vi } from "vitest";
 import { ahem } from "#ahem";
 import { fixtures } from "#fixtures";
 
-export const VIEWPORT = { width: 390, height: 844 };
+const VIEWPORT = { width: 390, height: 844 };
 
 export type Oracle = {
   page: Page;
+  viewport: { width: number; height: number; scale: number };
   open: (name: string) => Promise<void>;
   close: () => Promise<void>;
 };
 
-export async function startOracle(name: string): Promise<Oracle> {
+export async function startOracle(
+  name: string,
+  {
+    emulatedScale = 1,
+    scale = 1,
+  }: { emulatedScale?: number; scale?: number } = {},
+): Promise<Oracle> {
   const server = await createServer({
     root: new URL("..", import.meta.url).pathname,
     cacheDir: new URL(`../node_modules/.vite/${name}`, import.meta.url)
@@ -32,10 +39,12 @@ export async function startOracle(name: string): Promise<Oracle> {
     },
   });
   await server.listen();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(
+    scale === 1 ? {} : { args: [`--force-device-scale-factor=${scale}`] },
+  );
   const page = await browser.newPage({
     viewport: VIEWPORT,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: scale === 1 ? emulatedScale : 0,
   });
   const font = Buffer.from(ahem());
   await page.route("**/ahem.ttf", async (route) =>
@@ -56,6 +65,11 @@ export async function startOracle(name: string): Promise<Oracle> {
   await open(first);
   return {
     page,
+    viewport: {
+      width: Math.round(VIEWPORT.width * scale) / scale,
+      height: Math.round(VIEWPORT.height * scale) / scale,
+      scale,
+    },
     open,
     close: async () => {
       await browser.close();

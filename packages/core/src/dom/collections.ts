@@ -1,5 +1,12 @@
 import type { SNParent } from "#renderer";
-import { html, nodesOf, slots, SNDocument, SNElement } from "#renderer";
+import {
+  document,
+  html,
+  nodesOf,
+  slots,
+  SNDocument,
+  SNElement,
+} from "#renderer";
 import {
   elementCollection,
   HTMLCollection,
@@ -23,6 +30,26 @@ function* tree(root: SNParent): Generator<SNElement> {
     yield* tree(child);
   }
 }
+
+export function Option(
+  text?: unknown,
+  value?: unknown,
+  defaultSelected?: unknown,
+  selected?: unknown,
+): SNElement {
+  const option = document.createElement("option");
+  if (text !== undefined && String(text) !== "")
+    option.textContent = String(text);
+  if (value !== undefined) option.setAttribute("value", String(value));
+  if (defaultSelected === true) option.setAttribute("selected", "");
+  option.selected = selected === true;
+  return option;
+}
+
+Object.defineProperty(Option, Symbol.hasInstance, {
+  value: (value: unknown) =>
+    value instanceof SNElement && slots(value).tag === "option",
+});
 
 export function liveCollection(
   root: SNParent,
@@ -238,6 +265,7 @@ export function installCollections(): Record<string, unknown> {
     HTMLFormControlsCollection,
     HTMLOptionsCollection,
     NodeList,
+    Option,
     RadioNodeList,
   };
 }

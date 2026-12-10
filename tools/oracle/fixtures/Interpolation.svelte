@@ -44,6 +44,13 @@
 <div class="under add">add</div>
 <div class="under" {@attach accumulate}>accumulate</div>
 <div class="under" {@attach mixed}>mixed</div>
+<svg width="200" height="40">
+  <text x="10" y="30"
+    >A<tspan class="rising">B</tspan><tspan class="growing">C</tspan><tspan
+      class="flipping">D</tspan
+    ></text
+  >
+</svg>
 
 <style>
   div {
@@ -199,6 +206,48 @@
         30px 30px,
         40px 40px,
         50px 50px;
+    }
+  }
+
+  .rising {
+    animation: rising 1s linear both;
+  }
+
+  .growing {
+    animation: growing 1s linear both;
+  }
+
+  .flipping {
+    animation: flipping 1s linear both;
+  }
+
+  @keyframes rising {
+    from {
+      baseline-shift: -4px;
+    }
+
+    to {
+      baseline-shift: 12px;
+    }
+  }
+
+  @keyframes growing {
+    from {
+      baseline-shift: 10%;
+    }
+
+    to {
+      baseline-shift: 50%;
+    }
+  }
+
+  @keyframes flipping {
+    from {
+      baseline-shift: sub;
+    }
+
+    to {
+      baseline-shift: 10px;
     }
   }
 

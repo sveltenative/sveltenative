@@ -20,25 +20,35 @@ struct Shadow {
   var reach: CGFloat { max(abs(offset.width), abs(offset.height)) + spread + blur * 1.5 }
 }
 
+typealias SvgFilter = (_ index: Int, _ rect: CGRect, _ pixels: inout Pixels) -> Void
+
 enum FilterStep {
   case blur(CGFloat)
   case matrix(Array<Float>)
   case drop(Shadow)
+  case svg(CGFloat, (CGRect, inout Pixels) -> Void)
 
   var reach: CGFloat {
     switch self {
     case .blur(let sigma): sigma * 3
     case .matrix: 0
     case .drop(let shadow): max(abs(shadow.offset.width), abs(shadow.offset.height)) + shadow.blur * 1.5
+    case .svg(let reach, _): reach
     }
   }
 
-  static func steps(_ filters: UnsafeBufferPointer<SnFilter>) -> Array<FilterStep> {
-    filters.compactMap { filter in
+  static func steps(_ filters: UnsafeBufferPointer<SnFilter>, svg: SvgFilter? = nil) -> Array<FilterStep> {
+    var index = 0
+    return filters.compactMap { filter in
       switch filter.kind {
-      case 0: filter.amount > 0 ? .blur(CGFloat(filter.amount)) : nil
-      case 9: .drop(Shadow(filter.shadow))
-      default: .matrix(withUnsafeBytes(of: filter.matrix) { Array($0.bindMemory(to: Float.self)) })
+      case 0: return filter.amount > 0 ? .blur(CGFloat(filter.amount)) : nil
+      case 9: return .drop(Shadow(filter.shadow))
+      case 10:
+        defer { index += 1 }
+        guard let svg else { return nil }
+        let at = index
+        return .svg(CGFloat(filter.amount)) { rect, pixels in svg(at, rect, &pixels) }
+      default: return .matrix(withUnsafeBytes(of: filter.matrix) { Array($0.bindMemory(to: Float.self)) })
       }
     }
   }
@@ -84,8 +94,16 @@ struct Background {
   mutating func place(_ image: CGImage?) {
     self.image = image
     guard let image else { return }
+    fit(Float(image.width), Float(image.height), Float(image.width) / Float(image.height))
+  }
+
+  mutating func place(_ vector: Vector) {
+    fit(vector.width, vector.height, vector.ratio)
+  }
+
+  private mutating func fit(_ width: Float, _ height: Float, _ ratio: Float) {
     var out = Array(repeating: Float(0), count: 6)
-    withUnsafePointer(to: raw) { sn_layer_tile($0, Float(image.width), Float(image.height), &out) }
+    withUnsafePointer(to: raw) { sn_layer_tile($0, width, height, ratio, &out) }
     tile = CGRect(x: CGFloat(out[0]), y: CGFloat(out[1]), width: CGFloat(out[2]), height: CGFloat(out[3]))
     step = CGSize(width: CGFloat(out[4]), height: CGFloat(out[5]))
   }
@@ -150,7 +168,7 @@ struct Effects {
     dropShadow = nil
   }
 
-  init(_ paint: SnPaint, key: UInt64) {
+  init(_ paint: SnPaint, key: UInt64, svg: SvgFilter? = nil) {
     self.key = key
     let (x, y, width, height) = paint.area
     area = width > 0 || height > 0 ? CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height)) : nil
@@ -173,7 +191,7 @@ struct Effects {
     } else {
       opacity = 1
       dropShadow = nil
-      self.filters = FilterStep.steps(filters)
+      self.filters = FilterStep.steps(filters, svg: svg)
     }
   }
 
@@ -189,10 +207,12 @@ enum Effecter {
     steps.map(\.reach).reduce(0, +)
   }
 
-  static func apply(_ steps: Array<FilterStep>, to input: CGImage, scale: CGFloat) -> CGImage? {
+  static func apply(_ steps: Array<FilterStep>, to input: CGImage, scale: CGFloat, rect: CGRect = .null) -> CGImage? {
     guard var image = Pixels(input) else { return nil }
     for step in steps {
       switch step {
+      case .svg(_, let filter):
+        filter(rect, &image)
       case .blur(let sigma):
         image.blur(sigma * scale)
       case .matrix(let m):
@@ -669,6 +689,14 @@ struct Pixels {
       buffer.data = bytes.baseAddress
       body(&buffer)
       buffer.data = nil
+    }
+  }
+
+  mutating func withBytes(_ body: (UnsafeMutablePointer<UInt8>, UInt32, UInt32) -> Void) {
+    let (width, height) = (UInt32(buffer.width), UInt32(buffer.height))
+    data.withUnsafeMutableBytes { bytes in
+      guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+      body(base, width, height)
     }
   }
 

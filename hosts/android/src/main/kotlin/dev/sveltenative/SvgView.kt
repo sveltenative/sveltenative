@@ -45,12 +45,15 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     val weight: Int,
     val italic: Boolean,
     val letterSpacing: Float,
+    val features: String,
     val fill: Int?,
     val stroke: Int?,
     val width: Float,
   ) : Command
 
   val pictures = HashMap<String, Bitmap>()
+
+  val broken = HashSet<String>()
 
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
 
@@ -100,7 +103,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val size = width * height * 4
           if (pixels != null && width > 0 && height > 0 && offset + size <= pixels.size) {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels, offset, size))
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels.copyOfRange(offset, offset + size)))
             commands.add(Picture(bitmap, rect))
           }
           offset += size
@@ -128,7 +131,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val width = reader.float()
           val family = reader.string()
           val text = reader.string()
-          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, fill, stroke, width))
+          val features = reader.string()
+          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, features, fill, stroke, width))
         }
         else -> commands.add(Pop)
       }
@@ -153,14 +157,15 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
         }
         Pop -> stack.removeLastOrNull()?.let(canvas::restoreToCount)
         is Picture -> canvas.drawBitmap(command.bitmap, null, command.rect, bitmapPaint)
-        is Href -> pictures[command.href]?.let { drawHref(canvas, command, it) }
+        is Href -> if (command.align != 0 || command.href !in broken) pictures[command.href]?.let { drawHref(canvas, command, it) }
         is Text -> if (typesetter != null) drawText(canvas, command, typesetter, density)
       }
     }
   }
 
   private fun drawText(canvas: Canvas, command: Text, typesetter: Typesetter, density: Float) {
-    val paint = typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing)
+    val paint =
+      typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing, features = command.features)
     val count = canvas.save()
     canvas.concat(command.transform)
     canvas.translate(command.x, 0f)

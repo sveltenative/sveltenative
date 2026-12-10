@@ -73,6 +73,7 @@ pub const ANIMATABLE: &[&str] = &[
     "stop-opacity",
     "stroke-width",
     "stroke-dashoffset",
+    "baseline-shift",
     "cx",
     "cy",
     "r",
@@ -81,6 +82,7 @@ pub const ANIMATABLE: &[&str] = &[
     "x",
     "y",
     "d",
+    "clip-path",
     "transform",
     "translate",
     "scale",
@@ -297,6 +299,10 @@ pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
         "background-size" => Value::Sizes(paint.sizes.clone()),
         "object-position" => Value::Positions(vec![style.object_position]),
         "visibility" if !style.collapse => Value::Visible(style.visible),
+        "baseline-shift" => match style.svg.baseline_shift {
+            crate::svg::BaselineShift::Len(len) => Value::Length(len),
+            _ => Value::Keyword(style.css_value(name)?),
+        },
         _ => Value::Keyword(style.css_value(name)?),
     })
 }
@@ -357,7 +363,7 @@ pub fn write(
             } else if let Some(i) = side(name, "", "") {
                 style.inset[i] = Some(len);
             } else if let Some(i) = side(name, "border-", "-width") {
-                style.border_width[i] = len.px;
+                style.border_width[i] = crate::device::line_width(len.px);
             } else if let Some(i) = style::corner_index(name) {
                 style.border_radius[i] = [len, len];
             } else {
@@ -367,8 +373,14 @@ pub fn write(
                     "word-spacing" => style.word_spacing = len.px,
                     "text-indent" => style.text_indent = len,
                     "line-height" => style.line_height = LineHeight::Px(len.px),
-                    "outline-width" => Rc::make_mut(&mut style.paint).outline_width = len.px,
-                    "outline-offset" => Rc::make_mut(&mut style.paint).outline_offset = len.px,
+                    "outline-width" => {
+                        Rc::make_mut(&mut style.paint).outline_width =
+                            crate::device::line_width(len.px);
+                    }
+                    "outline-offset" => {
+                        Rc::make_mut(&mut style.paint).outline_offset =
+                            crate::device::trunc(len.px);
+                    }
                     "width" => style.width = Some(len),
                     "height" => style.height = Some(len),
                     "min-width" => style.min_width = Some(len),
@@ -517,16 +529,20 @@ fn neutral_filter(like: &Filter) -> Filter {
         kind: like.kind,
         amount,
         shadow: like.shadow.map(|shadow| neutral_shadow(&shadow)),
+        url: like.url.clone(),
     }
 }
 
 fn mix_filters(a: &[Filter], b: &[Filter], p: f64) -> Option<Vec<Filter>> {
+    if a.iter().chain(b).any(|filter| filter.url.is_some()) {
+        return None;
+    }
     (0..a.len().max(b.len()))
         .map(|i| {
             let (x, y) = match (a.get(i), b.get(i)) {
-                (Some(x), Some(y)) if x.kind == y.kind => (*x, *y),
-                (Some(x), None) => (*x, neutral_filter(x)),
-                (None, Some(y)) => (neutral_filter(y), *y),
+                (Some(x), Some(y)) if x.kind == y.kind => (x.clone(), y.clone()),
+                (Some(x), None) => (x.clone(), neutral_filter(x)),
+                (None, Some(y)) => (neutral_filter(y), y.clone()),
                 _ => return None,
             };
             let shadow = match (x.shadow, y.shadow) {
@@ -537,6 +553,7 @@ fn mix_filters(a: &[Filter], b: &[Filter], p: f64) -> Option<Vec<Filter>> {
                 kind: x.kind,
                 amount: mix(x.amount, y.amount, p).max(0.0),
                 shadow,
+                url: None,
             })
         })
         .collect()
@@ -882,7 +899,7 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                         .flatten()
                 })
                 .flatten()
-                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+                .unwrap_or_else(|| x.iter().chain(y).cloned().collect()),
         ),
         (Value::Filters(x), Value::Filters(y)) => Value::Filters(
             accumulate
@@ -892,8 +909,9 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                             x.iter()
                                 .zip(y)
                                 .map(|(a, b)| {
-                                    (a.kind == b.kind).then(|| Filter {
+                                    (a.kind == b.kind && a.url.is_none()).then(|| Filter {
                                         kind: a.kind,
+                                        url: None,
                                         amount: a.amount + b.amount - neutral_filter(a).amount,
                                         shadow: match (a.shadow, b.shadow) {
                                             (Some(s), Some(t)) => accumulate_shadow(&s, &t),
@@ -906,7 +924,7 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                         .flatten()
                 })
                 .flatten()
-                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+                .unwrap_or_else(|| x.iter().chain(y).cloned().collect()),
         ),
         _ => value.clone(),
     }
@@ -1042,6 +1060,7 @@ mod tests {
             kind: 0,
             amount: 10.0,
             shadow: None,
+            url: None,
         };
         let Some(Value::Filters(filters)) = interpolate(
             "filter",

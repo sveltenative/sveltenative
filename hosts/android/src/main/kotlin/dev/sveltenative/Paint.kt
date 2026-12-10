@@ -68,10 +68,21 @@ internal class Layer(reader: SvgDrawing.Reader) {
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null
   }
 
-  fun place(image: Bitmap?, tiles: (FloatArray, Float, Float) -> FloatArray) {
+  fun place(image: Bitmap?, tiles: (FloatArray, Float, Float, Float) -> FloatArray) {
     bitmap = image
     if (image == null) return
-    val out = tiles(raw, image.width.toFloat(), image.height.toFloat())
+    fit(tiles(raw, image.width.toFloat(), image.height.toFloat(), image.width.toFloat() / image.height))
+  }
+
+  fun place(vector: Vector, tiles: (FloatArray, Float, Float, Float) -> FloatArray) {
+    fit(tiles(raw, vector.intrinsic[0], vector.intrinsic[1], vector.intrinsic[2]))
+  }
+
+  fun show(image: Bitmap) {
+    bitmap = image
+  }
+
+  private fun fit(out: FloatArray) {
     for (index in 0 until 4) tile[index] = out[index]
     step[0] = out[4]
     step[1] = out[5]
@@ -114,6 +125,7 @@ internal class Filter(reader: SvgDrawing.Reader) {
       when (kind) {
         Effects.BLUR -> amount * 3
         Effects.DROP_SHADOW -> max(abs(shadow.x), abs(shadow.y)) + shadow.blur * 1.5f
+        Effects.SVG -> amount
         else -> 0f
       }
 }
@@ -153,7 +165,9 @@ internal class Effects(val key: Long, values: FloatArray) {
   val opacity: Float get() = filters.filter { it.kind == OPACITY }.fold(1f) { alpha, filter -> alpha * min(1f, filter.amount) }
 
   val needsSoftware: Boolean
-    get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && filters.any { it.kind == BLUR || it.kind == DROP_SHADOW }
+    get() =
+      filters.any { it.kind == SVG } ||
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S && filters.any { it.kind == BLUR || it.kind == DROP_SHADOW }
 
   fun reach(density: Float): Float = filters.sumOf { it.reach.toDouble() }.toFloat() * density
 
@@ -161,7 +175,7 @@ internal class Effects(val key: Long, values: FloatArray) {
     shadows.filter { !it.inset }.maxOfOrNull { max(abs(it.x), abs(it.y)) + it.blur + max(0f, it.spread) }?.times(density) ?: 0f
 
   fun colorFilter(): ColorMatrixColorFilter? {
-    val matrices = filters.filter { it.kind !in setOf(BLUR, OPACITY, DROP_SHADOW) }
+    val matrices = filters.filter { it.kind !in setOf(BLUR, OPACITY, DROP_SHADOW, SVG) }
     if (matrices.isEmpty()) return null
     val combined = ColorMatrix()
     for (filter in matrices) combined.postConcat(ColorMatrix(filter.matrix))
@@ -206,15 +220,18 @@ internal class Effects(val key: Long, values: FloatArray) {
     const val BLUR = 0
     const val OPACITY = 6
     const val DROP_SHADOW = 9
+    const val SVG = 10
   }
 }
 
 internal object Software {
-  fun apply(source: Bitmap, filters: List<Filter>, density: Float): Bitmap {
+  fun apply(source: Bitmap, filters: List<Filter>, density: Float, svg: (Int, Bitmap) -> Unit = { _, _ -> }): Bitmap {
     var image = source
+    var index = 0
     for (filter in filters) {
       image =
         when (filter.kind) {
+          Effects.SVG -> image.also { svg(index++, it) }
           Effects.BLUR -> image.also { blur(it, filter.amount * density) }
           Effects.DROP_SHADOW -> dropShadow(image, filter.shadow, density)
           Effects.OPACITY -> image

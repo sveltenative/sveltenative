@@ -58,6 +58,8 @@ The host answers `GET` and `HEAD` requests to the origin from the files bundled 
 
 These files load offline. A request to the origin for a path with no bundled file goes to the network. With the default `https://localhost`, nothing answers it. If your app calls its own API with relative URLs (`fetch("/api/posts")`), set `origin` to the server that hosts that API.
 
+Because the app has a page origin, a server on another origin sees the app as a cross-origin client, just as it would see a web page. An API that the app calls on another origin must send CORS headers that allow the app's origin (`https://localhost` by default).
+
 ## SvelteKit apps
 
 A SvelteKit release app sets `origin` to its deployed server:

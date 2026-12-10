@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import coil3.Extras
 import coil3.Image
 import coil3.ImageLoader
+import coil3.asImage
 import coil3.decode.DecodeResult
 import coil3.decode.Decoder
 import coil3.fetch.SourceFetchResult
@@ -17,11 +19,17 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.allowHardware
+import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Size
 import coil3.toBitmap
 import java.net.URI
+import java.nio.ByteBuffer
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
 
 internal class Images(
   private val context: Context,
@@ -34,11 +42,36 @@ internal class Images(
   private val waiting = LinkedHashMap<Int, String>()
   private val urgent = LinkedHashSet<Int>()
   private val flying = HashSet<Int>()
+  private val vectors = HashSet<String>()
+  private val density = context.resources.displayMetrics.density
 
   fun resolve(source: String): String {
     val trimmed = source.trim()
+    if (trimmed.startsWith("data:", ignoreCase = true)) return base64Data(trimmed)
     return baseURL.toHttpUrlOrNull()?.resolve(trimmed)?.toString()
       ?: runCatching { URI(baseURL).resolve(trimmed).toString() }.getOrDefault(trimmed)
+  }
+
+  private fun base64Data(source: String): String {
+    val comma = source.indexOf(',')
+    if (comma < 0) return source
+    val meta = source.substring(5, comma)
+    if (meta.endsWith(";base64", ignoreCase = true)) return source
+    val payload = source.substring(comma + 1)
+    val bytes = java.io.ByteArrayOutputStream()
+    var index = 0
+    while (index < payload.length) {
+      val char = payload[index]
+      val code = if (char == '%' && index + 2 < payload.length) payload.substring(index + 1, index + 3).toIntOrNull(16) else null
+      if (code != null) {
+        bytes.write(code)
+        index += 3
+      } else {
+        bytes.write(char.toString().toByteArray())
+        index++
+      }
+    }
+    return "data:$meta;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
   }
 
   fun load(id: Int, source: String, urgent: Boolean) {
@@ -76,13 +109,22 @@ internal class Images(
   }
 
   private fun probe(id: Int, source: String) {
+    val data = local(resolve(source))
     val request =
       ImageRequest.Builder(context)
-        .data(local(resolve(source)))
+        .data(data)
         .memoryCachePolicy(CachePolicy.DISABLED)
         .apply { extras[PROBE] = true }
         .listener(
-          onSuccess = { _, result -> settle(id) { host().loaded(id, result.image.width, result.image.height) } },
+          onSuccess = { _, result ->
+            val image = result.image
+            val intrinsic = (image as? Natural)?.intrinsic
+            if (intrinsic != null) vectors.add(data)
+            settle(id) {
+              if (intrinsic == null) host().loaded(id, image.width, image.height)
+              else host().loaded(id, image.width, image.height, intrinsic)
+            }
+          },
           onError = { _, _ -> settle(id) { host().failed(id) } },
         )
         .build()
@@ -98,38 +140,104 @@ internal class Images(
     pump()
   }
 
-  fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Disposable =
+  fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Disposable {
+    val data = local(url)
+    return sized(data, width, height, data in vectors, onBitmap)
+  }
+
+  private fun sized(data: String, width: Int, height: Int, isExact: Boolean, onBitmap: (Bitmap) -> Unit): Disposable =
     loader.enqueue(
       ImageRequest.Builder(context)
-        .data(local(url))
+        .data(data)
         .size(width, height)
         .precision(Precision.INEXACT)
         .allowHardware(false)
+        .apply { if (isExact) memoryCacheKeyExtra(SIZE, "$width $height") }
         .target(onSuccess = { onBitmap(it.toBitmap()) })
         .build(),
     )
 
-  fun background(url: String, onBitmap: (Bitmap) -> Unit): Disposable =
-    loader.enqueue(
+  val broken: Bitmap? by lazy {
+    val bytes = Base64.decode(host().brokenImage().substringAfter(','), Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+  }
+
+  private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Disposable {
+    val data = local(resolve(url))
+    return loader.enqueue(
       ImageRequest.Builder(context)
-        .data(local(resolve(url)))
+        .data(data)
         .size(Size.ORIGINAL)
         .allowHardware(false)
-        .target(onSuccess = { onBitmap(it.toBitmap()) })
+        .target(onError = { onError() }, onSuccess = { onImage(data, it) })
         .build(),
     )
+  }
 
-  private class Natural(override val width: Int, override val height: Int) : Image {
+  private fun pixels(length: Float): Int = ceil(length * density).toInt().coerceIn(0, MAX_PIXELS)
+
+  fun background(url: String, onError: () -> Unit = {}, onBitmap: (Bitmap) -> Unit): Disposable =
+    original(url, onError) { data, image ->
+      if (image is Vector) {
+        sized(data, pixels(image.naturalWidth), pixels(image.naturalHeight), true, onBitmap)
+      } else {
+        onBitmap(image.toBitmap())
+      }
+    }
+
+  fun layer(url: String, layer: Layer, done: () -> Unit): Disposable =
+    original(url) { data, image ->
+      if (image is Vector) {
+        layer.place(image, host()::layerTile)
+        val width = pixels(layer.tile[2])
+        val height = pixels(layer.tile[3])
+        if (width > 0 && height > 0) {
+          sized(data, width, height, true) { bitmap ->
+            layer.show(bitmap)
+            done()
+          }
+        }
+      } else {
+        layer.place(image.toBitmap(), host()::layerTile)
+        done()
+      }
+    }
+
+  private class Natural(override val width: Int, override val height: Int, val intrinsic: FloatArray? = null) : Image {
     override val size = 0L
     override val shareable = false
 
     override fun draw(canvas: Canvas) = Unit
   }
 
+  object Vectors : Decoder.Factory {
+    override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
+      if (!isVector(result)) return null
+      return Decoder {
+        val vector = Vector.of(result.source.source().readByteArray()) ?: error("the image could not be decoded")
+        val width = (options.size.width as? Dimension.Pixels)?.px
+        val height = (options.size.height as? Dimension.Pixels)?.px
+        if (width == null || height == null) return@Decoder DecodeResult(image = vector, isSampled = false)
+        val density = options.context.resources.displayMetrics.density
+        val bitmap =
+          vector.render(width / density, height / density, width.coerceIn(1, MAX_PIXELS), height.coerceIn(1, MAX_PIXELS))
+            ?: error("the image could not be drawn")
+        DecodeResult(image = bitmap.asImage(), isSampled = true)
+      }
+    }
+  }
+
   object Probe : Decoder.Factory {
     override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
       if (!options.getExtra(PROBE)) return null
       return Decoder {
+        if (isVector(result)) {
+          val vector = Vector.of(result.source.source().readByteArray()) ?: error("the image could not be decoded")
+          return@Decoder DecodeResult(
+            image = Natural(vector.naturalWidth.roundToInt(), vector.naturalHeight.roundToInt(), vector.intrinsic),
+            isSampled = false,
+          )
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         result.source.source().peek().inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
         check(bounds.outWidth > 0 && bounds.outHeight > 0) { "the image could not be decoded" }
@@ -147,6 +255,52 @@ internal class Images(
 
   private companion object {
     const val CONCURRENCY = 8
+    const val MAX_PIXELS = 4096
+    const val SIZE = "sveltenative.size"
     val PROBE = Extras.Key(default = false)
+    val SVG_TAG = "<svg".encodeUtf8()
+
+    fun isVector(result: SourceFetchResult): Boolean {
+      if (result.mimeType == "image/svg+xml") return true
+      val source: BufferedSource = result.source.source().peek()
+      return source.request(1) && source.indexOf(SVG_TAG, 0, 1024) != -1L
+    }
   }
+}
+
+internal class Vector private constructor(private val data: ByteArray, size: FloatArray) : Image {
+  val naturalWidth = size[0]
+  val naturalHeight = size[1]
+  val intrinsic = floatArrayOf(size[2], size[3], size[4])
+  override val width = naturalWidth.roundToInt()
+  override val height = naturalHeight.roundToInt()
+  override val size = data.size.toLong()
+  override val shareable = true
+
+  override fun draw(canvas: Canvas) {
+    val bitmap = render(naturalWidth, naturalHeight, canvas.width, canvas.height) ?: return
+    canvas.drawBitmap(bitmap, 0f, 0f, null)
+  }
+
+  fun render(width: Float, height: Float, pixelWidth: Int, pixelHeight: Int): Bitmap? {
+    if (pixelWidth <= 0 || pixelHeight <= 0) return null
+    val pixels = ByteBuffer.allocateDirect(pixelWidth * pixelHeight * 4)
+    if (!SvgImages.render(data, width, height, pixelWidth, pixelHeight, pixels)) return null
+    pixels.rewind()
+    return Bitmap.createBitmap(pixelWidth, pixelHeight, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels) }
+  }
+
+  companion object {
+    fun of(data: ByteArray): Vector? {
+      val size = FloatArray(5)
+      return if (SvgImages.size(data, size)) Vector(data, size) else null
+    }
+  }
+}
+
+internal object SvgImages {
+  @JvmStatic external fun size(data: ByteArray, out: FloatArray): Boolean
+
+  @JvmStatic
+  external fun render(data: ByteArray, width: Float, height: Float, pixelWidth: Int, pixelHeight: Int, target: ByteBuffer): Boolean
 }

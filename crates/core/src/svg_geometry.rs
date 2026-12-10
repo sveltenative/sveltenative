@@ -8,7 +8,6 @@ use crate::tree::NodeId;
 use crate::vector::concat;
 
 pub const TRANSFORM: u32 = 0;
-pub const TEXT: u32 = 1;
 pub const LENGTH: u32 = 2;
 pub const POINT: u32 = 3;
 pub const FILL: u32 = 4;
@@ -25,10 +24,6 @@ impl Core {
                 let mut out = transform.to_vec();
                 out.extend(offset);
                 Some(out)
-            }
-            TEXT => {
-                self.update();
-                self.svg_chars(id)
             }
             VIEWPORT => {
                 self.update();
@@ -172,61 +167,6 @@ impl Core {
             }
         }
         Some((transform, drawing.offset))
-    }
-
-    fn svg_chars(&self, id: NodeId) -> Option<Vec<f32>> {
-        let root = self.tree.svg_root(id)?;
-        let drawing = self.drawings.get(&root)?;
-        let mut runs: Vec<(usize, &crate::svg_text::Run)> = drawing
-            .markup
-            .runs
-            .iter()
-            .filter_map(|(name, run)| {
-                let index = name.strip_prefix(crate::vector::RUN_PREFIX)?.parse().ok()?;
-                Some((index, run))
-            })
-            .collect();
-        runs.sort_unstable_by_key(|&(index, _)| index);
-        let mut out = Vec::new();
-        for (_, run) in runs {
-            let within =
-                std::iter::successors(Some(run.owner), |&node| self.tree.node(node).parent)
-                    .any(|node| node == id);
-            if !within {
-                continue;
-            }
-            let Some(style) = self.style(run.owner) else {
-                continue;
-            };
-            let local = run.local.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-            let rotation = ((f64::from(local[1]).atan2(f64::from(local[0])).to_degrees() * 1e4)
-                .round()
-                / 1e4) as f32;
-            let height = run.ascent + run.descent;
-            let mut start = 0.0;
-            for (index, ch) in run.text.char_indices() {
-                let end = self
-                    .measurer
-                    .measure(&run.text[..index + ch.len_utf8()], style)
-                    .width;
-                let x0 = run.x + start;
-                let x1 = run.x + end;
-                let (sx, sy) = paint::apply(&local, x0, run.y);
-                let (ex, ey) = paint::apply(&local, x1, run.y);
-                let top = run.y - run.ascent;
-                let corners = [(x0, top), (x1, top), (x0, top + height), (x1, top + height)]
-                    .map(|(x, y)| paint::apply(&local, x, y));
-                let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                for (x, y) in corners {
-                    (bx0, by0, bx1, by1) = (bx0.min(x), by0.min(y), bx1.max(x), by1.max(y));
-                }
-                for _ in 0..ch.len_utf16() {
-                    out.extend([sx, sy, ex, ey, rotation, bx0, by0, bx1 - bx0, by1 - by0]);
-                }
-                start = end;
-            }
-        }
-        Some(out)
     }
 }
 

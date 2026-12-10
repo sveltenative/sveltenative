@@ -12,14 +12,17 @@ pub struct Shadow {
     pub inset: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     pub kind: u8,
     pub amount: f32,
     pub shadow: Option<Shadow>,
+    pub url: Option<std::sync::Arc<str>>,
 }
 
-pub const FILTERS: [&str; 10] = [
+pub const FILTER_URL: u8 = 10;
+
+pub const FILTERS: [&str; 11] = [
     "blur",
     "brightness",
     "contrast",
@@ -30,6 +33,7 @@ pub const FILTERS: [&str; 10] = [
     "saturate",
     "sepia",
     "drop-shadow",
+    "url",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +141,7 @@ pub const OUTLINE_STYLES: [&str; 10] = [
     "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
 ];
 const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
+const RESIZE: [&str; 6] = ["none", "both", "horizontal", "vertical", "block", "inline"];
 pub const BLEND_MODES: [&str; 18] = [
     "normal",
     "multiply",
@@ -183,6 +188,7 @@ pub struct Paint {
     pub blend: u8,
     pub will_change: Rc<str>,
     pub overscroll: [u8; 2],
+    pub resize: u8,
     pub isolate: bool,
     pub animated: bool,
     pub preserve_3d: bool,
@@ -216,6 +222,7 @@ impl Default for Paint {
             blend: 0,
             will_change: Rc::from("auto"),
             overscroll: [0, 0],
+            resize: 0,
             isolate: false,
             animated: false,
             preserve_3d: false,
@@ -269,7 +276,7 @@ impl Paint {
     }
 }
 
-fn words(value: &str) -> Vec<&str> {
+pub(crate) fn words(value: &str) -> Vec<&str> {
     values::split_top_level(value, ' ')
 }
 
@@ -371,6 +378,7 @@ fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
         kind,
         amount,
         shadow,
+        url: None,
     })
 }
 
@@ -380,22 +388,14 @@ pub fn tile(
     size: [Option<f32>; 2],
     fit: Option<bool>,
     repeat: [u8; 2],
-    natural: Option<[f32; 2]>,
+    intrinsic: Option<crate::svg_image::Intrinsic>,
 ) -> ([f32; 4], [f32; 2]) {
     let area = [origin[2], origin[3]];
-    let natural = natural.filter(|[w, h]| *w > 0.0 && *h > 0.0);
-    let mut extent = match (fit, size, natural) {
-        (Some(cover), _, Some([w, h])) => {
-            let (x, y) = (area[0] / w, area[1] / h);
-            let scale = if cover { x.max(y) } else { x.min(y) };
-            [w * scale, h * scale]
-        }
-        (Some(_), _, None) => area,
-        (None, [Some(x), Some(y)], _) => [x, y],
-        (None, [Some(x), None], Some([w, h])) => [x, x * h / w],
-        (None, [None, Some(y)], Some([w, h])) => [y * w / h, y],
-        (None, [None, None], Some(natural)) => natural,
-        (None, [x, y], None) => [x.unwrap_or(area[0]), y.unwrap_or(area[1])],
+    let mut extent = match (fit, intrinsic) {
+        (Some(cover), Some(intrinsic)) => intrinsic.fit(area, cover),
+        (Some(_), None) => area,
+        (None, Some(intrinsic)) => intrinsic.concrete(size, area),
+        (None, None) => [size[0].unwrap_or(area[0]), size[1].unwrap_or(area[1])],
     };
     let auto = [
         fit.is_none() && size[0].is_none(),
@@ -426,7 +426,8 @@ pub fn tile(
             1 => {
                 let count = (area[axis] / length).floor();
                 if count > 1.0 {
-                    let gap = ((area[axis] - count * length) / (count - 1.0) * 64.0).round() / 64.0;
+                    let gap =
+                        crate::device::round_unit((area[axis] - count * length) / (count - 1.0));
                     rect[axis] = origin[axis];
                     step[axis] = length + gap;
                 }
@@ -635,7 +636,7 @@ fn offset(word: &str, units: &Units) -> Option<Len> {
     })
 }
 
-fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
+pub(crate) fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
     let center = Len { px: 0.0, pct: 50.0 };
     let parts = words(value);
     let component = |word: &str| edge(word).or_else(|| offset(word, units).map(|len| (None, len)));
@@ -878,7 +879,7 @@ fn gradient(value: &str, units: &Units, dark: bool) -> Option<Gradient> {
     })
 }
 
-fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
+pub(crate) fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
     if value == "none" {
         return Some(Image::None);
     }
@@ -891,7 +892,7 @@ fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
     gradient(value, units, dark).map(|gradient| Image::Gradient(Rc::new(gradient)))
 }
 
-fn size(value: &str, units: &Units) -> Option<Size> {
+pub(crate) fn size(value: &str, units: &Units) -> Option<Size> {
     let auto = |word: &str| {
         if word == "auto" {
             Some(None)
@@ -910,7 +911,7 @@ fn size(value: &str, units: &Units) -> Option<Size> {
     }
 }
 
-fn repeat(value: &str) -> Option<[u8; 2]> {
+pub(crate) fn repeat(value: &str) -> Option<[u8; 2]> {
     let index = |word: &str| {
         REPEATS
             .iter()
@@ -926,13 +927,13 @@ fn repeat(value: &str) -> Option<[u8; 2]> {
     }
 }
 
-fn keyword(list: &[&str], value: &str) -> Option<u8> {
+pub(crate) fn keyword(list: &[&str], value: &str) -> Option<u8> {
     list.iter()
         .position(|known| *known == value)
         .and_then(|index| u8::try_from(index).ok())
 }
 
-fn list<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+pub(crate) fn list<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
     values::split_top_level(value, ',')
         .into_iter()
         .map(parse)
@@ -966,6 +967,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "will-change"
             | "overscroll-behavior-x"
             | "overscroll-behavior-y"
+            | "resize"
             | "isolation"
             | "transform-style"
             | "backface-visibility"
@@ -1085,7 +1087,7 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             "thick" => Some(5.0),
             _ => px(value, units).filter(|width| *width >= 0.0),
         }
-        .map(|width| paint.outline_width = width)
+        .map(|width| paint.outline_width = crate::device::line_width(width))
         .is_some(),
         "outline-style" => keyword(&OUTLINE_STYLES, value)
             .map(|style| paint.outline_style = style)
@@ -1099,7 +1101,7 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             parsed.map(|color| paint.outline_color = color).is_some()
         }
         "outline-offset" => px(value, units)
-            .map(|offset| paint.outline_offset = offset)
+            .map(|offset| paint.outline_offset = crate::device::trunc(offset))
             .is_some(),
         "filter" | "backdrop-filter" => {
             let parsed = if value == "none" {
@@ -1107,7 +1109,19 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             } else {
                 functions(value).and_then(|list| {
                     list.into_iter()
-                        .map(|(name, args)| filter(&name, args, units, dark))
+                        .map(|(function, args)| match function.as_str() {
+                            "url" if name == "filter" => {
+                                let url = args.trim_matches(|c| c == '"' || c == '\'');
+                                Some(Filter {
+                                    kind: FILTER_URL,
+                                    amount: 0.0,
+                                    shadow: None,
+                                    url: Some(std::sync::Arc::from(url)),
+                                })
+                            }
+                            "url" => None,
+                            _ => filter(&function, args, units, dark),
+                        })
                         .collect::<Option<Vec<Filter>>>()
                 })
             };
@@ -1141,6 +1155,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         }
         "overscroll-behavior-x" | "overscroll-behavior-y" => keyword(&OVERSCROLL, value)
             .map(|behavior| paint.overscroll[usize::from(name.ends_with('y'))] = behavior)
+            .is_some(),
+        "resize" => keyword(&RESIZE, if value == "auto" { "both" } else { value })
+            .map(|resize| paint.resize = resize)
             .is_some(),
         "isolation" => {
             paint.isolate = match value {
@@ -1196,6 +1213,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "will-change" => paint.will_change = from.will_change.clone(),
         "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
         "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
+        "resize" => paint.resize = from.resize,
         "isolation" => paint.isolate = from.isolate,
         "transform-style" => paint.preserve_3d = from.preserve_3d,
         "backface-visibility" => paint.backface_hidden = from.backface_hidden,
@@ -1207,7 +1225,7 @@ fn is_box(word: &str) -> bool {
     BOXES[..3].contains(&word)
 }
 
-fn is_position_word(word: &str, units: &Units) -> bool {
+pub(crate) fn is_position_word(word: &str, units: &Units) -> bool {
     matches!(word, "left" | "right" | "top" | "bottom" | "center")
         || values::length(word, units).is_some()
 }
@@ -1332,12 +1350,20 @@ pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
     parts.join(" ")
 }
 
-fn position_css(at: [Len; 2]) -> String {
+pub(crate) fn position_css(at: [Len; 2]) -> String {
     format!("{} {}", Len::css(at[0]), Len::css(at[1]))
 }
 
 fn is_center(at: [Len; 2]) -> bool {
     at.iter().all(|len| len.px == 0.0 && len.pct == 50.0)
+}
+
+pub(crate) fn image_css(image: &Image, current: Rgba) -> String {
+    match image {
+        Image::None => "none".to_owned(),
+        Image::Url(url) => format!("url(\"{url}\")"),
+        Image::Gradient(gradient) => gradient_css(gradient, current),
+    }
 }
 
 fn gradient_css(gradient: &Gradient, current: Rgba) -> String {
@@ -1444,7 +1470,7 @@ fn gradient_css(gradient: &Gradient, current: Rgba) -> String {
     format!("{prefix}{name}({})", head.join(", "))
 }
 
-fn size_css(size: Size) -> String {
+pub(crate) fn size_css(size: Size) -> String {
     match size {
         Size::Cover => "cover".to_owned(),
         Size::Contain => "contain".to_owned(),
@@ -1456,7 +1482,7 @@ fn size_css(size: Size) -> String {
     }
 }
 
-fn repeat_css(repeat: [u8; 2]) -> String {
+pub(crate) fn repeat_css(repeat: [u8; 2]) -> String {
     let name = |index: u8| REPEATS[usize::from(index.min(3))];
     match repeat {
         [0, 3] => "repeat-x".to_owned(),
@@ -1466,7 +1492,7 @@ fn repeat_css(repeat: [u8; 2]) -> String {
     }
 }
 
-fn joined<T>(items: &[T], each: impl Fn(&T) -> String) -> String {
+pub(crate) fn joined<T>(items: &[T], each: impl Fn(&T) -> String) -> String {
     items.iter().map(each).collect::<Vec<String>>().join(", ")
 }
 
@@ -1544,7 +1570,7 @@ pub fn perspective_origin_css(paint: &Paint, size: [f32; 2]) -> String {
     let px = |value: f32| {
         format!(
             "{}px",
-            values::serialize_number((value * 64.0).trunc() / 64.0)
+            values::serialize_number(crate::device::trunc_unit(value))
         )
     };
     format!("{} {}", px(x.resolve(size[0])), px(y.resolve(size[1])))
@@ -1567,11 +1593,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
     Some(match name {
         "box-shadow" if paint.shadows.is_empty() => "none".to_owned(),
         "box-shadow" => joined(&paint.shadows, |shadow| shadow_css(shadow, current, false)),
-        "background-image" => joined(&paint.images, |image| match image {
-            Image::None => "none".to_owned(),
-            Image::Url(url) => format!("url(\"{url}\")"),
-            Image::Gradient(gradient) => gradient_css(gradient, current),
-        }),
+        "background-image" => joined(&paint.images, |image| image_css(image, current)),
         "background-size" => joined(&paint.sizes, |size| size_css(*size)),
         "background-position" => joined(&paint.positions, |at| position_css(*at)),
         "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
@@ -1617,7 +1639,10 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
                 }
             }
         },
-        "outline-width" => format!("{}px", values::serialize_number(paint.outline_width)),
+        "outline-width" => format!(
+            "{}px",
+            values::serialize_number(crate::device::line_width(paint.outline_width))
+        ),
         "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
         "outline-color" => paint.outline_color.resolve(current).to_css(),
         "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
@@ -1634,6 +1659,9 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
             list.iter()
                 .map(|filter| {
                     let name = FILTERS[usize::from(filter.kind)];
+                    if let Some(url) = &filter.url {
+                        return format!("url(\"{url}\")");
+                    }
                     let amount = match (name, filter.shadow) {
                         (_, Some(shadow)) => shadow_css(&shadow, current, true),
                         ("blur", _) => format!("{}px", values::serialize_number(filter.amount)),
@@ -1659,6 +1687,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "will-change" => paint.will_change.to_string(),
         "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
         "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
+        "resize" => RESIZE[usize::from(paint.resize)].to_owned(),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
         "transform-style" => if paint.preserve_3d {
             "preserve-3d"
@@ -1825,6 +1854,59 @@ pub struct Geometry {
     pub radius: [f32; 2],
     pub angle: f32,
     pub length: f32,
+}
+
+pub struct Placed {
+    pub kind: u8,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub center: [f32; 2],
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub stops: Vec<(Rgba, f32)>,
+}
+
+pub fn place_gradient(gradient: &Gradient, [width, height]: [f32; 2], current: Rgba) -> Placed {
+    let geometry = geometry(gradient, width, height);
+    let kind = match gradient.shape {
+        Shape::Linear(_) => 2,
+        Shape::Radial { .. } => 3,
+        Shape::Conic { .. } => 4,
+    };
+    let resolved = resolve_stops(gradient, geometry.length, current);
+    let mut radius = geometry.radius;
+    let [cx, cy] = geometry.center;
+    let [rx, ry] = radius;
+    let extent = if kind == 3 && rx > 0.0 && ry > 0.0 {
+        [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)]
+            .into_iter()
+            .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
+            .fold(0.0, f32::max)
+            .max(1e-3)
+    } else {
+        1.0
+    };
+    let spread = if kind == 3 && (rx <= 0.0 || ry <= 0.0) {
+        let last = resolved
+            .last()
+            .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
+        radius = [1.0, 1.0];
+        vec![(last, 0.0), (last, 1.0)]
+    } else {
+        spread_stops(gradient, resolved, extent)
+    };
+    Placed {
+        kind,
+        start: geometry.start,
+        end: geometry.end,
+        center: geometry.center,
+        radius: radius.map(|r| r * extent),
+        angle: geometry.angle,
+        stops: spread
+            .into_iter()
+            .map(|(color, offset)| (color, offset / extent))
+            .collect(),
+    }
 }
 
 pub fn geometry(gradient: &Gradient, width: f32, height: f32) -> Geometry {

@@ -240,15 +240,15 @@ const INVALID_AVERAGE_WIDTH: [&str; 34] = [
 ];
 
 pub(crate) fn snap(px: f32) -> f32 {
-    (px * 64.0).trunc() / 64.0
+    crate::device::trunc_unit(px)
 }
 
 fn ceil64(value: f64) -> f32 {
-    ((value * 64.0 - 1e-3).ceil() / 64.0) as f32
+    crate::device::ceil_unit(value)
 }
 
 fn floor64(value: f32) -> f32 {
-    (value * 64.0).floor() / 64.0
+    crate::device::floor_unit(value)
 }
 
 fn is_mixed(len: Len) -> bool {
@@ -493,7 +493,7 @@ enum Content {
     Flow,
     Inline,
     Table,
-    Image,
+    Image(Option<f32>),
     Vector(Option<f32>),
     Control(Sizing),
 }
@@ -682,6 +682,11 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn synthetic(&mut self) -> NodeId {
+        self.next_synthetic = (self.next_synthetic + 1) & !SYNTHETIC;
+        SYNTHETIC | self.next_synthetic
+    }
+
     pub(crate) fn ascent(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
         let font = self.fonts.id(style, measurer);
         self.fonts.metrics(font).ascent
@@ -1046,6 +1051,10 @@ impl<'a> Layout<'a> {
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
             crate::parts::size(widget, style, &mut node_style);
         }
+        let fallback = element.and_then(|element| crate::parts::fallback(element, style));
+        if fallback.is_some() {
+            node_style.display = TaffyDisplay::FlowRoot;
+        }
         if let Some(element) = element.filter(|element| element.tag == "select" && !element.svg) {
             self.size_select(id, element.is_menu_list(), style, &mut node_style);
         } else if is_pseudo(id)
@@ -1095,23 +1104,41 @@ impl<'a> Layout<'a> {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
         } else if let Some(element) = element.filter(|element| {
-            !element.svg && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
+            fallback.is_none()
+                && !element.svg
+                && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
                 || element.natural.is_some()
                     && crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
         }) {
-            let image =
-                replaced_natural(element).filter(|&(width, height)| width > 0.0 && height > 0.0);
-            natural = Some(image.unwrap_or((0.0, 0.0)));
+            let intrinsic = element.intrinsic().or_else(|| {
+                replaced_natural(element)
+                    .filter(|&(width, height)| width > 0.0 && height > 0.0)
+                    .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
+            });
+            let ratio = intrinsic.and_then(|intrinsic| intrinsic.ratio);
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
-                node_style.aspect_ratio =
-                    image.map(|(width, height)| width / height).or_else(|| {
-                        style
-                            .ratio()
-                            .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
-                    });
+                node_style.aspect_ratio = ratio.or_else(|| {
+                    style
+                        .ratio()
+                        .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+                });
             }
-            Content::Image
+            match intrinsic {
+                Some(intrinsic) if intrinsic.is_ratio_only() => {
+                    if style.width.is_none() && style.height.is_none() {
+                        node_style.size.width = Dimension::percent(1.0);
+                    }
+                    Content::Vector(ratio)
+                }
+                _ => {
+                    natural = Some(intrinsic.map_or((0.0, 0.0), |intrinsic| {
+                        let [width, height] = intrinsic.concrete([None, None], [300.0, 150.0]);
+                        (width, height)
+                    }));
+                    Content::Image(ratio)
+                }
+            }
         } else if element.is_some_and(|element| !element.svg && element.tag == "iframe") {
             node_style.item_is_replaced = true;
             Content::Vector(None)
@@ -1140,7 +1167,7 @@ impl<'a> Layout<'a> {
                 if children.is_empty() {
                     natural = element
                         .filter(|element| element.attr(crate::NATIVE_VIEW).is_some())
-                        .and_then(|element| element.natural);
+                        .and_then(crate::tree::Element::natural_size);
                 }
                 Content::Flow
             }
@@ -1382,7 +1409,8 @@ impl<'a> Layout<'a> {
             Some(symbol) => {
                 let font = self.state.fonts.id(style, self.measurer);
                 let ascent = self.state.fonts.metrics(font).ascent;
-                -crate::generated::symbol_offset(symbol, style.font_size, ascent) - 8.0
+                -crate::generated::symbol_offset(symbol, style.font_size, ascent)
+                    - 8.0 / crate::device::scale()
             }
             None => -size.width,
         };
@@ -1809,14 +1837,33 @@ impl<'a> Layout<'a> {
             .element
             .and_then(|element| self.style(element));
         let mut inputs = inputs;
-        if content == Content::Image
-            && inputs.known_dimensions.width.is_none()
-            && inputs.known_dimensions.height.is_none()
+        let known = inputs.known_dimensions;
+        let preferred = match content {
+            Content::Image(ratio)
+                if known.width.is_none()
+                    && known.height.is_none()
+                    && natural.0 > 0.0
+                    && natural.1 > 0.0 =>
+            {
+                Some((natural, ratio))
+            }
+            Content::Vector(Some(ratio))
+                if self.state.boxes[b]
+                    .element
+                    .and_then(|element| self.tree.element(element))
+                    .is_some_and(|element| !element.svg) =>
+            {
+                known
+                    .width
+                    .or(inputs.parent_size.width)
+                    .map(|width| ((width, width / ratio), Some(ratio)))
+            }
+            _ => None,
+        };
+        if let Some((natural, ratio)) = preferred
             && let Some(element_style) = element_style
             && element_style.width.is_none()
             && element_style.height.is_none()
-            && natural.0 > 0.0
-            && natural.1 > 0.0
         {
             let resolve = |value: Option<Len>, basis: Option<f32>| {
                 value.and_then(|len| {
@@ -1836,8 +1883,15 @@ impl<'a> Layout<'a> {
                 resolve(element_style.max_width, parent.width).map(|max| max.max(min.0)),
                 resolve(element_style.max_height, parent.height).map(|max| max.max(min.1)),
             );
-            let (width, height) = constrain(natural, min, max);
-            if (width, height) != natural {
+            let (width, height) = if ratio.is_some() {
+                constrain(natural, min, max)
+            } else {
+                (
+                    natural.0.clamp(min.0, max.0.unwrap_or(f32::INFINITY)),
+                    natural.1.clamp(min.1, max.1.unwrap_or(f32::INFINITY)),
+                )
+            };
+            if (width, height) != natural || matches!(content, Content::Vector(_)) {
                 inputs.known_dimensions = Size {
                     width: Some(width),
                     height: Some(height),
@@ -1864,7 +1918,8 @@ impl<'a> Layout<'a> {
                         }
                     }
                     (Content::Vector(ratio), _) => vector(ratio, known, available.width),
-                    _ => replaced(natural, known),
+                    (Content::Image(ratio), _) => replaced(natural, ratio, known),
+                    _ => replaced(natural, None, known),
                 }
             });
         output.scrollable_overflow_rect = taffy::ScrollableOverflow::ZERO;
@@ -1900,7 +1955,11 @@ impl<'a> Layout<'a> {
             if style.min_height.is_none() {
                 let font = self.state.fonts.id(style, self.measurer);
                 let line = style.used_line_height(self.state.fonts.metrics(font).line_height);
-                let inner = if style.appearance { 2.0 } else { 0.0 };
+                let inner = if style.appearance {
+                    2.0 * crate::device::trunc(1.0)
+                } else {
+                    0.0
+                };
                 node.min_size.height =
                     LengthPercentageAuto::length(line + inner + edges(style, 0, 2));
             }
@@ -1974,7 +2033,7 @@ impl<'a> Layout<'a> {
             }
             widest = widest.max(self.state.fonts.width(font, &label, style, self.measurer));
         }
-        node.size.width = Dimension::length((widest - 1e-3).ceil().max(0.0));
+        node.size.width = Dimension::length(crate::device::ceil(widest).max(0.0));
     }
 
     fn size_labeled(
@@ -2030,7 +2089,7 @@ impl<'a> Layout<'a> {
             ) + inset(button_style, 1, 3)
                 + button_style.margin[end].map_or(0.0, |margin| margin.px);
         }
-        let width = ((34.0 * zero).max(content) - 1e-3).ceil();
+        let width = crate::device::ceil((34.0 * zero).max(content));
         let edges = if is_border_box {
             inset(style, 1, 3)
         } else {
@@ -2095,14 +2154,14 @@ impl<'a> Layout<'a> {
                     }
                 };
                 let line = style.used_line_height(metrics.line_height);
-                let whole = line.trunc();
+                let whole = crate::device::trunc(line);
                 let normal = !is_area
                     && (style.font_size >= whole
                         || style
                             .height
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: (sizing.columns * average + extra - 1e-3).ceil()
+                    width: crate::device::ceil(sizing.columns * average + extra)
                         + sizing.decoration
                         + gutter(style.overflow_y, true),
                     height: sizing.rows * if normal { metrics.line_height } else { line }
@@ -2169,7 +2228,7 @@ impl<'a> Layout<'a> {
         let node = &self.state.boxes[b];
         let replaced = matches!(
             node.content,
-            Content::Image | Content::Vector(_) | Content::Control(_)
+            Content::Image(_) | Content::Vector(_) | Content::Control(_)
         );
         let Some(style) = node
             .element
@@ -2234,7 +2293,7 @@ impl<'a> Layout<'a> {
         match self.state.boxes[b].content {
             Content::Inline => self.compute_inline(b, inputs),
             Content::Table => self.compute_table(b, inputs),
-            Content::Image | Content::Vector(_) | Content::Control(_) => {
+            Content::Image(_) | Content::Vector(_) | Content::Control(_) => {
                 self.compute_replaced(b, inputs)
             }
             Content::Flow if self.state.boxes[b].children.is_empty() => {
@@ -3456,10 +3515,8 @@ fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32, hidden: bool) -> R
     }
 }
 
-fn replaced(natural: (f32, f32), known: Size<Option<f32>>) -> Size<f32> {
+fn replaced(natural: (f32, f32), ratio: Option<f32>, known: Size<Option<f32>>) -> Size<f32> {
     let (natural_width, natural_height) = natural;
-    let ratio =
-        (natural_width > 0.0 && natural_height > 0.0).then(|| natural_width / natural_height);
     let (width, height) = match (known.width, known.height) {
         (Some(width), Some(height)) => (width, height),
         (Some(width), None) => (width, ratio.map_or(natural_height, |ratio| width / ratio)),
@@ -3484,13 +3541,13 @@ fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
             .map_or(fallback, |value| value as f32)
     };
     let loaded = element
-        .natural
+        .natural_size()
         .filter(|&(width, height)| width > 0.0 && height > 0.0);
     match element.tag.as_str() {
         "canvas" => Some((attribute("width", 300.0), attribute("height", 150.0))),
         "video" => loaded.or(Some((300.0, 150.0))),
         "audio" => Some((300.0, 54.0)),
-        _ => element.natural,
+        _ => element.natural_size(),
     }
 }
 

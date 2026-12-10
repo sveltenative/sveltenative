@@ -2,6 +2,8 @@ import {
   cachedList,
   document,
   interfaces,
+  optionsOf,
+  ownerSelect,
   slots,
   SNElement,
   SNShadowRoot,
@@ -366,10 +368,8 @@ function cellIndex(cell: SNElement): number {
 }
 
 function optionIndex(option: SNElement): number {
-  const select = ancestorOf(option, "select", "optgroup");
-  if (select == null) return 0;
-  const options = Reflect.get(select, "options") as ArrayLike<unknown>;
-  return Math.max(0, Array.prototype.indexOf.call(options, option));
+  const select = ownerSelect(option);
+  return select == null ? 0 : Math.max(optionsOf(select).indexOf(option), 0);
 }
 
 type Reference = { element: WeakRef<SNElement> };

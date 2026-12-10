@@ -169,6 +169,9 @@ pub fn creates_stacking(name: &str) -> bool {
             | "mix-blend-mode"
             | "perspective"
             | "isolation"
+            | "clip-path"
+            | "mask"
+            | "mask-image"
             | "transform-style"
     )
 }
@@ -243,6 +246,14 @@ fn faces_away(matrix: &Matrix) -> bool {
 
 impl Core {
     pub fn layer(&self, node: &RenderNode) -> Layer {
+        if let Some(member) = self.member(node.id)
+            && !matches!(member.role, crate::Role::Foreign { .. })
+        {
+            return Layer {
+                stacking: matches!(member.role, crate::Role::Group { .. }),
+                ..Layer::default()
+            };
+        }
         let primary =
             node.id == node.node && node.node == node.style_of && node.paint == Paint::Box;
         let Some(style) = primary.then(|| self.style(node.node)).flatten() else {
@@ -277,6 +288,10 @@ impl Core {
             && !matches!(style.display, Display::Inline | Display::None);
         let stacking = node.id == HTML
             || z.is_some()
+            || self
+                .tree()
+                .element(node.id)
+                .is_some_and(|element| element.svg && element.tag == "foreignObject")
             || matches!(style.position, Position::Fixed | Position::Sticky)
             || style.opacity < 1.0
             || paint.has_transform()
@@ -284,6 +299,9 @@ impl Core {
             || !paint.backdrop.is_empty()
             || paint.blend != 0
             || paint.isolate
+            || style.svg.clip_path.is_some()
+            || style.svg.clip_shape.is_some()
+            || style.svg.mask.as_ref().is_some_and(|mask| mask.is_active())
             || paint.perspective.is_some()
             || preserves
             || container::used_contain(style, false)
@@ -591,6 +609,13 @@ impl Core {
                     }
                 }
             };
+            let member = self.member(node.id).is_some();
+            if member && let Some(parent) = parent {
+                layer.order = 0;
+                (paint_parent, offset, reference, step) =
+                    (Some(parent), frame, Some(parent), frame);
+            }
+            let clip = clip.filter(|_| !member);
             let depth = match matrix {
                 Some(matrix) if layer.layered => {
                     depth_of(&matrix, [node.frame.width, node.frame.height])
@@ -620,7 +645,8 @@ impl Core {
             let mut lifts = parent.is_some_and(|parent| {
                 lifting[local(parent)] && flow_roots[local(parent)].or(Some(parent)) == flow_root
             });
-            if let Some(root) = flow_root.filter(|_| !layer.layered && parent.is_some()) {
+            if let Some(root) = flow_root.filter(|_| !layer.layered && !member && parent.is_some())
+            {
                 let top = flow_reach[1];
                 let bottom = top + node.frame.height;
                 let rect = [flow_reach[0], top, flow_reach[0] + node.frame.width, bottom];
@@ -920,8 +946,11 @@ impl Core {
             let mut layer_of: Vec<u32> = vec![0; range.len()];
             for index in tree.painted() {
                 let layer = tree.layer(index);
-                let starts =
-                    tree.parent(index).is_none() || layer.layered || layer.stacking || layer.clips;
+                let starts = (tree.parent(index).is_none()
+                    || layer.layered
+                    || layer.stacking
+                    || layer.clips)
+                    && !self.is_svg_part(self.render[index].id);
                 layer_of[index - range.start] = if starts {
                     counter += 1;
                     counter
@@ -933,8 +962,40 @@ impl Core {
                 if node.id == node.node && !matches!(node.paint, Paint::Text { .. }) {
                     out.push((node.node, layer_of[index - range.start]));
                 }
+                if node.id == node.style_of
+                    && self
+                        .tree()
+                        .element(node.id)
+                        .is_some_and(|element| element.svg && element.tag == "svg")
+                {
+                    self.svg_layers(node.id, layer_of[index - range.start], &mut out);
+                }
             }
         }
         out
+    }
+
+    fn svg_layers(&self, id: NodeId, layer: u32, out: &mut Vec<(NodeId, u32)>) {
+        for child in self.tree().element_children(id) {
+            if self.tree().element(child).is_none_or(|element| {
+                !element.svg
+                    || matches!(
+                        element.tag.as_str(),
+                        "foreignObject"
+                            | "stop"
+                            | "title"
+                            | "desc"
+                            | "metadata"
+                            | "style"
+                            | "script"
+                    )
+            }) {
+                continue;
+            }
+            if self.render_position(child).is_none() {
+                out.push((child, layer));
+            }
+            self.svg_layers(child, layer, out);
+        }
     }
 }

@@ -11,7 +11,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
+import android.widget.ListPopupWindow
 import android.widget.PopupWindow
+import android.widget.SimpleAdapter
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
@@ -57,6 +59,7 @@ internal class WebBridge(
   private var pickCount = 0
   private var picking: ((List<Uri>) -> Unit)? = null
   private var valuePicker: ValuePicker? = null
+  private var suggestions: ListPopupWindow? = null
   private var generation = 0
 
   fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
@@ -76,6 +79,8 @@ internal class WebBridge(
       "clipboard.read" -> readClipboard(id)
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
+      "datalist.show" -> showSuggestions(id, detail)
+      "datalist.hide" -> hideSuggestions()
       "picker.open" -> openPicker(id, detail)
       "picker.complete" -> {
         val open = valuePicker ?: return "false"
@@ -115,6 +120,7 @@ internal class WebBridge(
     for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
     uploads.clear()
     hideBubble()
+    hideSuggestions()
   }
 
   private fun readStore(id: Double, range: ByteArray, limit: Int?, isReverse: Boolean) {
@@ -193,7 +199,8 @@ internal class WebBridge(
     val bottom = top + (detail.optDouble("height", 0.0) * density).roundToInt()
     val gap = (6 * density).roundToInt()
     val x = min(max(gap, left), max(gap, view.width - label.measuredWidth - gap))
-    val y = if (bottom + gap + label.measuredHeight > view.height) top - gap - label.measuredHeight else bottom + gap
+    val limit = if (detail.has("limit")) min(view.height, (detail.optDouble("limit") * density).roundToInt()) else view.height
+    val y = if (bottom + gap + label.measuredHeight > limit) top - gap - label.measuredHeight else bottom + gap
     val popup = PopupWindow(label, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false)
     popup.isTouchable = false
     popup.showAtLocation(view, Gravity.NO_GRAVITY, origin[0] + x, origin[1] + y)
@@ -205,6 +212,38 @@ internal class WebBridge(
   private fun hideBubble() {
     bubble?.dismiss()
     bubble = null
+  }
+
+  private fun showSuggestions(id: Double, detail: JSONObject) {
+    val field = view.field(id.toInt()) ?: return
+    val options = detail.optJSONArray("options") ?: JSONArray()
+    val rows =
+      (0 until options.length()).mapNotNull { index ->
+        val option = options.optJSONObject(index) ?: return@mapNotNull null
+        mapOf("value" to option.optString("value"), "label" to option.optString("label"))
+      }
+    val popup =
+      suggestions
+        ?: ListPopupWindow(view.context).apply {
+          inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+          isModal = false
+          suggestions = this
+        }
+    popup.anchorView = field
+    popup.width = max(field.width, (200 * view.resources.displayMetrics.density).roundToInt())
+    popup.setAdapter(
+      SimpleAdapter(view.context, rows, android.R.layout.simple_list_item_2, arrayOf("value", "label"), intArrayOf(android.R.id.text1, android.R.id.text2)),
+    )
+    popup.setOnItemClickListener { _, _, position, _ ->
+      val value = rows.getOrNull(position)?.get("value") ?: return@setOnItemClickListener
+      emit("datalist.picked", id, JSONObject().put("value", value))
+    }
+    popup.show()
+  }
+
+  private fun hideSuggestions() {
+    suggestions?.dismiss()
+    suggestions = null
   }
 
   private fun openPicker(id: Double, detail: JSONObject) {

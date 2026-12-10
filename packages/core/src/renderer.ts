@@ -6,15 +6,16 @@ import type { FontFaceSet } from "./dom/fonts.ts";
 import type {
   HTMLCollection,
   HTMLFormControlsCollection,
-  HTMLOptionsCollection,
   NodeList,
 } from "./dom/lists.ts";
 import type { CaretPosition, TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
+import type { MenuEntry } from "./native-types.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import { hostDateLocale } from "./date-locale.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import { installDocumentMembers } from "./dom/document-members.ts";
 import { installDocuments } from "./dom/documents.ts";
@@ -81,6 +82,7 @@ import {
 import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
 import { installXPath } from "./dom/xpath.ts";
+import { NativeView } from "./native-bridge.ts";
 import {
   dateTemporal,
   isTemporal,
@@ -163,6 +165,7 @@ const OP = {
   setDefaultAria: 22,
   setTopLayer: 23,
   createElementNS: 24,
+  setIntrinsicSize: 25,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -173,6 +176,8 @@ const MODAL_STATE = 2048;
 const POPOVER_OPEN_STATE = 4096;
 const INDETERMINATE_STATE = 8192;
 const REPORTED_INVALID = 16_384;
+const SELECTED_STATE = 32_768;
+const EXPANDED_STATE = 65_536;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -528,7 +533,9 @@ function emitState(element: SNElement): void {
       slots(element).validityState |
       listenerState(element) |
       slots(element).definedState |
-      slots(element).layerState,
+      slots(element).layerState |
+      slots(element).selectedState |
+      slots(element).expandedState,
   );
 }
 
@@ -779,6 +786,9 @@ class ElementSlots extends NodeSlots {
   checkedness = false;
   isIndeterminate = false;
   selectedCoordinate = { x: 0, y: 0 };
+  selectedState = 0;
+  expandedState = 0;
+  isSelectednessDirty = false;
   forTokens: DOMTokenList | null = null;
   prefix: string | null = null;
   shadow: SNShadowRoot | null = null;
@@ -1610,6 +1620,8 @@ const FORM_CONTROLS = new Set([
   "fieldset",
 ]);
 
+const suggesting = { id: 0 };
+
 const focus: {
   element: SNElement | null;
   isEdited: boolean;
@@ -2110,9 +2122,12 @@ export class SNElement extends SNNode {
   }
 
   get length(): number {
-    return slots(this).tag === "select"
-      ? optionsOf(this).length
-      : listedControls(this).length;
+    if (slots(this).tag === "select") return optionsOf(this).length;
+    return listedControls(this).length;
+  }
+
+  set length(next: number) {
+    if (slots(this).tag === "select") setOptionCount(this, next);
   }
 
   submit(): void {
@@ -2175,27 +2190,6 @@ export class SNElement extends SNNode {
     writeAttribute(this, "for", value);
   }
 
-  get text(): string {
-    return textOf(this)
-      .replaceAll(/[\t\n\f\r ]+/g, " ")
-      .trim();
-  }
-
-  set text(value: string) {
-    this.textContent = value;
-  }
-
-  get label(): string {
-    const label = slots(this).attributes.get("label");
-    if (slots(this).tag === "option")
-      return label == null || label === "" ? this.text : label;
-    return label ?? "";
-  }
-
-  set label(value: string) {
-    writeAttribute(this, "label", value);
-  }
-
   get list(): SNElement | null {
     const id = slots(this).attributes.get("list");
     if (id == null || !LIST_TYPES.has(this.type)) return null;
@@ -2244,12 +2238,10 @@ export class SNElement extends SNNode {
   }
 
   get value(): string {
-    if (slots(this).tag === "select") {
-      const [selected] = selectedOptionsOf(this);
-      return selected?.value ?? "";
-    }
+    if (slots(this).tag === "select")
+      return selectedOptionsOf(this)[0]?.value ?? "";
     if (slots(this).tag === "option" && !slots(this).attributes.has("value"))
-      return textOf(this).trim();
+      return this.text;
     if (slots(this).tag === "textarea")
       return rawValueOf(this).replaceAll(/\r\n?/g, "\n");
     if (slots(this).tag === "output") return textOf(this);
@@ -2266,8 +2258,7 @@ export class SNElement extends SNNode {
 
   set value(next: string) {
     if (slots(this).tag === "select") {
-      for (const option of optionsOf(this))
-        option.selected = option.value === next;
+      selectByValue(this, next);
       return;
     }
     if (slots(this).tag === "input" && this.type === "file") {
@@ -2390,9 +2381,15 @@ export class SNElement extends SNNode {
     return date;
   }
 
-  get options(): HTMLOptionsCollection {
+  get options(): HTMLCollection {
     return cachedList(this, "options", () =>
-      optionsCollection(this, () => optionsOf(this)),
+      slots(this).tag === "select"
+        ? optionsCollection(this, () => optionsOf(this))
+        : elementCollection(() =>
+            [...descendants(this)].filter(
+              (element) => slots(element).tag === "option",
+            ),
+          ),
     );
   }
 
@@ -2403,21 +2400,54 @@ export class SNElement extends SNNode {
   }
 
   get selectedIndex(): number {
+    if (slots(this).tag !== "select") return -1;
     const [selected] = selectedOptionsOf(this);
     return selected == null ? -1 : optionsOf(this).indexOf(selected);
   }
 
   set selectedIndex(index: number) {
-    for (const [position, option] of optionsOf(this).entries())
-      option.selected = position === index;
+    if (slots(this).tag !== "select") return;
+    for (const [position, option] of optionsOf(this).entries()) {
+      const isMatch = position === index;
+      if (isMatch) slots(option).isSelectednessDirty = true;
+      setSelectedness(option, isMatch);
+    }
   }
 
   get selected(): boolean {
-    return slots(this).attributes.has("selected");
+    return slots(this).selectedState !== 0;
   }
 
   set selected(next: boolean) {
-    writeAttribute(this, "selected", next ? "" : null, false);
+    const isSelected = next;
+    const select = ownerSelect(this);
+    const wasSelected = this.selected;
+    slots(this).isSelectednessDirty = true;
+    setSelectedness(this, isSelected);
+    if (select == null || slots(select).attributes.has("multiple")) return;
+    if (isSelected) deselectOthers(select, this);
+    else if (wasSelected && displaySize(select) === 1) askForReset(select);
+  }
+
+  get text(): string {
+    const text = textOf(this);
+    return slots(this).tag === "option"
+      ? text.replaceAll(/[\t\n\f\r ]+/g, " ").trim()
+      : text;
+  }
+
+  set text(next: string) {
+    this.textContent = next;
+  }
+
+  get label(): string {
+    const label = slots(this).attributes.get("label");
+    if (slots(this).tag === "option") return label ?? this.text;
+    return label ?? "";
+  }
+
+  set label(next: string) {
+    writeAttribute(this, "label", next);
   }
 
   get checked(): boolean {
@@ -2629,21 +2659,25 @@ export class SNElement extends SNNode {
   }
 
   get clientWidth(): number {
-    if (this === roots().html) return nativeHost()?.viewport?.()[0] ?? 0;
-    return this.offsetWidth - borderOf(this, "left") - borderOf(this, "right");
+    return Math.round(clientSize(this)[0]);
   }
 
   get clientHeight(): number {
-    if (this === roots().html) return nativeHost()?.viewport?.()[1] ?? 0;
-    return this.offsetHeight - borderOf(this, "top") - borderOf(this, "bottom");
+    return Math.round(clientSize(this)[1]);
   }
 
   get scrollWidth(): number {
-    return Math.max(this.clientWidth, Math.round(contentSize(this)[0]));
+    return Math.max(
+      this.clientWidth,
+      zoomedInt(contentSize(this)[0], this === roots().html),
+    );
   }
 
   get scrollHeight(): number {
-    return Math.max(this.clientHeight, Math.round(contentSize(this)[1]));
+    return Math.max(
+      this.clientHeight,
+      zoomedInt(contentSize(this)[1], this === roots().html),
+    );
   }
 
   get scrollTop(): number {
@@ -5026,6 +5060,41 @@ function snapChange(scroller: SNElement, landing: Targets, at: number): void {
   queueSnap(scroller, "scrollsnapchange", landing, at);
 }
 
+function deviceScale(): number {
+  return Number(Reflect.get(globalThis, "devicePixelRatio")) || 1;
+}
+
+function zoomedInt(value: number, isViewport: boolean): number {
+  const scale = deviceScale();
+  if (scale === 1) return Math.round(value);
+  if (isViewport) return Math.trunc(Math.ceil(value * scale - 1e-3) / scale);
+  const device = Math.round(value * scale);
+  return Math.trunc((device + Math.sign(device)) / scale);
+}
+
+function floorDevicePixel(value: number): number {
+  const scale = deviceScale();
+  return Math.floor(value * scale + 1e-3) / scale;
+}
+
+function devicePixel(value: number): number {
+  const scale = deviceScale();
+  return Math.round(value * scale) / scale;
+}
+
+function clientSize(element: SNElement): [width: number, height: number] {
+  const viewport = nativeHost()?.viewport?.();
+  if (viewport != null && element === roots().html) {
+    const [width = 0, height = 0] = viewport;
+    return [width, height];
+  }
+  const { width, height } = element.getBoundingClientRect();
+  return [
+    width - borderOf(element, "left") - borderOf(element, "right"),
+    height - borderOf(element, "top") - borderOf(element, "bottom"),
+  ];
+}
+
 function scrollWith(
   scroller: SNElement,
   target: { x: number; y: number },
@@ -5042,16 +5111,27 @@ function scrollWith(
   const end =
     landing?.x == null || landing.y == null
       ? target
-      : { x: Math.round(landing.x), y: Math.round(landing.y) };
-  const [width, height, originX, originY] = contentSize(scroller);
+      : { x: landing.x, y: landing.y };
+  const [width, height, exactX, exactY] = contentSize(scroller);
+  const [clientWidth, clientHeight] = clientSize(scroller);
+  const [originX, originY] = [
+    floorDevicePixel(exactX),
+    floorDevicePixel(exactY),
+  ];
   const position = {
     x: Math.max(
       0 - originX,
-      Math.min(end.x, Math.round(width) - scroller.clientWidth - originX),
+      Math.min(
+        devicePixel(end.x),
+        devicePixel(width) - devicePixel(clientWidth) - originX,
+      ),
     ),
     y: Math.max(
       0 - originY,
-      Math.min(end.y, Math.round(height) - scroller.clientHeight - originY),
+      Math.min(
+        devicePixel(end.y),
+        devicePixel(height) - devicePixel(clientHeight) - originY,
+      ),
     ),
   };
   const isMoving =
@@ -5069,8 +5149,8 @@ function scrollWith(
 
 function didSnapTo(scroller: SNElement, landing: Landing): boolean {
   const { x, y } = slots(scroller).scrollPosition;
-  const left = landing.x == null ? x : Math.round(landing.x);
-  const top = landing.y == null ? y : Math.round(landing.y);
+  const left = landing.x == null ? x : devicePixel(landing.x);
+  const top = landing.y == null ? y : devicePixel(landing.y);
   if (left === x && top === y) return false;
   slots(scroller).scrollPosition = { x: left, y: top };
   nativeHost()?.scrollTo?.(slots(scroller).nodeId, left, top);
@@ -5933,21 +6013,6 @@ function labelsOf(control: SNElement): Array<SNElement> {
   );
 }
 
-export function optionsOf(select: SNElement): Array<SNElement> {
-  return [...descendants(select)].filter(
-    (element) => slots(element).tag === "option",
-  );
-}
-
-function selectedOptionsOf(select: SNElement): Array<SNElement> {
-  const options = optionsOf(select);
-  const selected = options.filter((option) => option.selected);
-  if (selected.length > 0 || slots(select).attributes.has("multiple"))
-    return selected;
-  const fallback = options.find((option) => !option.disabled);
-  return fallback == null ? [] : [fallback];
-}
-
 function isPropertyBacked(element: SNElement, name: string): boolean {
   const { tag } = slots(element);
   if (name === "value") return tag === "input" || tag === "textarea";
@@ -6029,6 +6094,8 @@ function placeNode(
   }
   if (foreign.isPresent) adoptNode(node, ownerOf(parent));
   attach(parent, node, anchor);
+  if (previous != null) optionsRemoved(previous, node);
+  optionsInserted(node);
   rangesInserted(node, parent);
   bridge.emit(
     OP.insert,
@@ -6136,6 +6203,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   const wasConnected = hooks != null && isConnectedNode(node);
   detach(node);
+  if (parent != null) optionsRemoved(parent, node);
   bridge.emit(OP.remove, slots(node).nodeId);
   markValidity();
   sheetTextChanged(parent);
@@ -6259,7 +6327,9 @@ function controlEntries(
       ? [[name, control.value]]
       : [];
   if (slots(control).tag === "select")
-    return selectedOptionsOf(control).map((option) => [name, option.value]);
+    return selectedOptionsOf(control)
+      .filter((option) => !isDisabledControl(option))
+      .map((option) => [name, option.value]);
   if (slots(control).tag === "textarea")
     return [[name, control.value.replaceAll(/\r\n?/g, "\n")]];
   switch (control.type) {
@@ -6651,6 +6721,7 @@ flushStarting.add(() => {
       element.type,
       element.value,
       slots(element).attributes,
+      hostDateLocale(nativeHost()),
     );
     if (pickerLabels.get(element) === label) continue;
     pickerLabels.set(element, label);
@@ -6735,6 +6806,7 @@ function attributeChanged(
   )
     typeChanged(element);
   attributeWatchers.get(slots(element).tag)?.(element, name);
+  optionAttributeChanged(element, name);
   if (PICKER_ATTRIBUTES.has(name)) markPicker(element);
   if (
     VALIDATED_TAGS.has(slots(element).tag) ||
@@ -6753,6 +6825,14 @@ function hasDisabledFlag(element: SNElement): boolean {
 
 export function isDisabledControl(element: SNElement): boolean {
   if (slots(element).attributes.has("disabled")) return true;
+  if (slots(element).tag === "option") {
+    const parent = slots(element).parent;
+    return (
+      parent instanceof SNElement &&
+      slots(parent).tag === "optgroup" &&
+      slots(parent).attributes.has("disabled")
+    );
+  }
   let child: SNElement = element;
   for (
     let parent = slots(element).parent;
@@ -6807,11 +6887,185 @@ function willValidate(element: SNElement): boolean {
   );
 }
 
+export function ownerSelect(option: SNElement): SNElement | null {
+  for (
+    let parent = slots(option).parent;
+    parent instanceof SNElement;
+    parent = slots(parent).parent
+  ) {
+    if (slots(parent).tag === "select") return parent;
+    if (slots(parent).tag === "datalist" || slots(parent).tag === "option")
+      return null;
+  }
+  return null;
+}
+
+export function optionsOf(select: SNElement): Array<SNElement> {
+  const out: Array<SNElement> = [];
+  const visit = (parent: SNElement): void => {
+    for (const child of nodesOf(parent)) {
+      if (!(child instanceof SNElement)) continue;
+      if (slots(child).tag === "option") out.push(child);
+      else if (slots(child).tag !== "select" && slots(child).tag !== "datalist")
+        visit(child);
+    }
+  };
+  if (slots(select).tag === "select") visit(select);
+  return out;
+}
+
+function selectedOptionsOf(select: SNElement): Array<SNElement> {
+  return optionsOf(select).filter((option) => option.selected);
+}
+
+function displaySize(select: SNElement): number {
+  const size = Number(
+    /^\s*\d+/.exec(slots(select).attributes.get("size") ?? "")?.[0] ?? 0,
+  );
+  if (size > 0) return size;
+  return slots(select).attributes.has("multiple") ? 4 : 1;
+}
+
+function isMenuList(select: SNElement): boolean {
+  return !slots(select).attributes.has("multiple") && displaySize(select) <= 1;
+}
+
+function setSelectedness(option: SNElement, isSelected: boolean): void {
+  const state = isSelected ? SELECTED_STATE : 0;
+  if (slots(option).selectedState === state) return;
+  slots(option).selectedState = state;
+  emitState(option);
+  markValidity();
+}
+
+function deselectOthers(select: SNElement, kept: SNElement): void {
+  for (const option of optionsOf(select))
+    if (option !== kept) setSelectedness(option, false);
+}
+
+function askForReset(select: SNElement): void {
+  if (slots(select).attributes.has("multiple")) return;
+  const options = optionsOf(select);
+  const selected = options.filter((option) => option.selected);
+  const extra = selected.slice(0, -1);
+  for (const option of extra) setSelectedness(option, false);
+  if (selected.length > 0 || displaySize(select) !== 1) return;
+  const first = options.find((option) => !isDisabledControl(option));
+  if (first != null) setSelectedness(first, true);
+}
+
+function optionsInserted(node: SNChild): void {
+  if (!(node instanceof SNElement)) return;
+  const select = slots(node).tag === "select" ? null : ownerSelect(node);
+  if (select == null) return;
+  if (!slots(select).attributes.has("multiple")) {
+    const inserted =
+      slots(node).tag === "option"
+        ? [node]
+        : optionsOf(select).filter((option) =>
+            isInclusiveAncestor(node, option),
+          );
+    const last = inserted.findLast((option) => option.selected);
+    if (last != null) deselectOthers(select, last);
+  }
+  askForReset(select);
+}
+
+function isInclusiveAncestor(ancestor: SNElement, node: SNElement): boolean {
+  for (
+    let current: SNNode | null = node;
+    current != null;
+    current = slots(current).parent
+  )
+    if (current === ancestor) return true;
+  return false;
+}
+
+function optionsRemoved(parent: SNParent, node: SNChild): void {
+  if (!(node instanceof SNElement) || !(parent instanceof SNElement)) return;
+  const select = slots(parent).tag === "select" ? parent : ownerSelect(parent);
+  if (select != null && (slots(node).tag === "option" || hasOption(node)))
+    askForReset(select);
+}
+
+function hasOption(element: SNElement): boolean {
+  for (const child of nodesOf(element))
+    if (
+      child instanceof SNElement &&
+      (slots(child).tag === "option" || hasOption(child))
+    )
+      return true;
+  return false;
+}
+
+function optionAttributeChanged(element: SNElement, name: string): void {
+  if (name === "selected" && slots(element).tag === "option") {
+    if (slots(element).isSelectednessDirty) return;
+    const isSelected = slots(element).attributes.has("selected");
+    setSelectedness(element, isSelected);
+    const select = ownerSelect(element);
+    if (select == null) return;
+    if (isSelected && !slots(select).attributes.has("multiple"))
+      deselectOthers(select, element);
+    askForReset(select);
+  } else if (
+    slots(element).tag === "select" &&
+    (name === "multiple" || name === "size")
+  )
+    askForReset(element);
+}
+
+function resetSelect(select: SNElement): void {
+  for (const option of optionsOf(select)) {
+    slots(option).isSelectednessDirty = false;
+    setSelectedness(option, slots(option).attributes.has("selected"));
+  }
+  askForReset(select);
+}
+
+export function setOptionAt(
+  select: SNElement,
+  index: number,
+  option: unknown,
+): void {
+  if (
+    option != null &&
+    !(option instanceof SNElement && slots(option).tag === "option")
+  )
+    throw new TypeError(
+      `Failed to set an indexed property [${index}] on 'HTMLOptionsCollection': parameter 2 is not of type 'HTMLOptionElement'.`,
+    );
+  const options = optionsOf(select);
+  if (option == null) {
+    options[index]?.remove();
+    return;
+  }
+  for (let count = options.length; count < index; count++)
+    insertNode(select, ownerOf(select).createElement("option"), null);
+  const old = optionsOf(select)[index];
+  if (old == null) {
+    insertNode(select, option, null);
+    return;
+  }
+  const parent = slots(old).parent;
+  const anchor = slots(old).next;
+  old.remove();
+  if (parent != null) insertNode(parent, option, anchor);
+}
+
+export function setOptionCount(select: SNElement, next: number): void {
+  const count = next >>> 0;
+  const options = optionsOf(select);
+  for (const option of options.slice(count)) option.remove();
+  for (let index = options.length; index < count; index++)
+    insertNode(select, ownerOf(select).createElement("option"), null);
+}
+
 function isPlaceholderSelected(select: SNElement): boolean {
   const [selected] = selectedOptionsOf(select);
   if (selected == null) return true;
-  const size = Number(slots(select).attributes.get("size") ?? 1);
-  if (size > 1 || select.hasAttribute("multiple")) return false;
+  if (displaySize(select) > 1 || slots(select).attributes.has("multiple"))
+    return false;
   const [first] = optionsOf(select);
   return (
     selected === first && slots(first).parent === select && first.value === ""
@@ -6970,7 +7224,10 @@ function invalidControls(form: SNElement): Array<[SNElement, Check]> {
   return invalid;
 }
 
-const bubble: { id: number | null } = { id: null };
+const bubble: { id: number | null; keyboard: number } = {
+  id: null,
+  keyboard: 0,
+};
 
 function hideBubble(): void {
   if (bubble.id == null) return;
@@ -6978,13 +7235,11 @@ function hideBubble(): void {
   bubble.id = null;
 }
 
-function reveal(element: SNElement): void {
-  focusElement(element, false);
-  if (!element.isConnected) return;
+function showBubble(element: SNElement, isRevealed = true): void {
+  const visible = (nativeHost()?.viewport?.()[1] ?? 0) - bubble.keyboard;
   const rect = element.getBoundingClientRect();
-  const height = nativeHost()?.viewport?.()[1] ?? 0;
-  if (rect.top < 0 || rect.bottom > height) element.scrollIntoView();
-  hideBubble();
+  if (isRevealed && (rect.top < 0 || rect.bottom > visible))
+    element.scrollIntoView();
   bubble.id = slots(element).nodeId;
   const anchor = element.getBoundingClientRect();
   callHost("bubble.show", slots(element).nodeId, {
@@ -6993,7 +7248,25 @@ function reveal(element: SNElement): void {
     y: anchor.y,
     width: anchor.width,
     height: anchor.height,
+    limit: visible,
   });
+}
+
+export function keyboardMoved(inset: number): void {
+  bubble.keyboard = inset;
+  moveBubble(true);
+}
+
+function moveBubble(isRevealed: boolean): void {
+  const shown = bubble.id == null ? null : bridge.element(bubble.id);
+  if (shown?.isConnected === true) showBubble(shown, isRevealed);
+}
+
+function reveal(element: SNElement): void {
+  focusElement(element, false);
+  if (!element.isConnected) return;
+  hideBubble();
+  showBubble(element);
 }
 
 function isValidAfterReport(form: SNElement): boolean {
@@ -7317,7 +7590,7 @@ function focusElement(
   const previous = focus.element;
   const host = nativeHost();
   if (previous != null) {
-    if (bubble.id === slots(previous).nodeId) hideBubble();
+    hideFieldPopups(previous);
     commitChange(previous);
     focus.element = null;
     setFocusState(previous, 0);
@@ -7343,6 +7616,7 @@ function focusElement(
   if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
+  suggest(next);
 }
 
 function isLabelable(element: SNElement): boolean {
@@ -7373,7 +7647,8 @@ function hasActivation(element: SNElement): boolean {
       );
     }
     case "button":
-    case "label": {
+    case "label":
+    case "select": {
       return true;
     }
     case "a": {
@@ -7440,6 +7715,27 @@ function submit(form: SNElement, submitter: SNElement | null): void {
   if (!event.defaultPrevented) formSubmitted(form, submitter);
 }
 
+function resetControl(element: SNElement): void {
+  switch (slots(element).tag) {
+    case "output": {
+      const text = element.defaultValue;
+      slots(element).isValueDirty = false;
+      element.textContent = text;
+      break;
+    }
+    case "input":
+    case "textarea": {
+      cleanControl(element);
+      if (element.type === "file") element.value = "";
+      break;
+    }
+    case "select": {
+      resetSelect(element);
+      break;
+    }
+  }
+}
+
 function reset(form: SNElement): void {
   if (fire(form, "reset", { bubbles: true, cancelable: true }).defaultPrevented)
     return;
@@ -7449,17 +7745,7 @@ function reset(form: SNElement): void {
       custom.hooks?.formReset(element);
       continue;
     }
-    if (slots(element).tag === "output") {
-      const text = element.defaultValue;
-      slots(element).isValueDirty = false;
-      element.textContent = text;
-    } else if (
-      slots(element).tag === "input" ||
-      slots(element).tag === "textarea"
-    ) {
-      cleanControl(element);
-      if (element.type === "file") element.value = "";
-    }
+    resetControl(element);
     slots(element).isUserEdited = false;
     slots(element).hasUserValidity = false;
   }
@@ -7509,10 +7795,11 @@ function activateAfterClick(
     return;
   }
   if (slots(activator).tag === "label") {
-    const control = labeledControl(activator);
-    if (control == null || isInside(control, target)) return;
-    focusElement(control, false);
-    click(control, event.isTrusted);
+    activateLabel(activator, target, event);
+    return;
+  }
+  if (slots(activator).tag === "select") {
+    activateSelect(activator, target, event);
     return;
   }
   if (
@@ -7532,6 +7819,37 @@ function activateAfterClick(
   if (dialogs.hooks?.didInvoke(activator) !== true) activateForm(activator);
 }
 
+function activateLabel(
+  label: SNElement,
+  target: SNElement,
+  event: MouseEvent,
+): void {
+  const control = labeledControl(label);
+  if (control == null || isInside(control, target)) return;
+  focusElement(control, false);
+  click(control, event.isTrusted, {}, slots(control).tag !== "select");
+}
+
+function selectByValue(select: SNElement, value: string): void {
+  let isFound = false;
+  for (const option of optionsOf(select)) {
+    const isMatch: boolean = !isFound && option.value === value;
+    isFound ||= isMatch;
+    if (isMatch) slots(option).isSelectednessDirty = true;
+    setSelectedness(option, isMatch);
+  }
+}
+
+function activateSelect(
+  select: SNElement,
+  target: SNElement,
+  event: MouseEvent,
+): void {
+  if (!event.isTrusted) return;
+  if (isMenuList(select)) openSelectPicker(select);
+  else pickFromList(select, target);
+}
+
 function activateForm(activator: SNElement): void {
   const form = activator.form;
   if (form == null || isDisabledFormControl(activator)) return;
@@ -7544,6 +7862,7 @@ function click(
   target: SNElement,
   isTrusted = true,
   at: FireInit = {},
+  canActivate = true,
 ): Event | null {
   if (isDisabledFormControl(target)) return null;
   const activator = closest(target, hasActivation);
@@ -7565,7 +7884,7 @@ function click(
   if (toggled?.isChanged === true) {
     fire(activator, "input", { bubbles: true });
     fireChange(activator);
-  } else if (toggled == null) {
+  } else if (toggled == null && canActivate) {
     activateAfterClick(activator, target, event);
   }
   return event;
@@ -7915,7 +8234,63 @@ export function hostInput(id: number, value: string): void {
     data: pasted,
   });
   if (pasted == null) fire(element, "keyup", key);
+  suggest(element);
 }
+
+function suggestions(
+  input: SNElement,
+): Array<{ value: string; label: string }> {
+  const list = input.list;
+  if (list == null || !isTextControl(input) || !isMutable(input)) return [];
+  const typed = input.value.toLowerCase();
+  const found: Array<{ value: string; label: string }> = [];
+  for (const option of list.options) {
+    const { value, label } = option;
+    if (value === "" || option.disabled) continue;
+    if (
+      value.toLowerCase().includes(typed) ||
+      label.toLowerCase().includes(typed)
+    )
+      found.push({ value, label: label === value ? "" : label });
+  }
+  return found.length === 1 && found[0]?.value === input.value ? [] : found;
+}
+
+function hideFieldPopups(field: SNElement): void {
+  if (bubble.id === slots(field).nodeId) hideBubble();
+  if (suggesting.id === slots(field).nodeId) hideSuggestions();
+}
+
+function hideSuggestions(): void {
+  if (suggesting.id === 0) return;
+  callHost("datalist.hide", suggesting.id);
+  suggesting.id = 0;
+}
+
+function suggest(input: SNElement): void {
+  if (input !== focus.element) return;
+  const options = suggestions(input);
+  if (options.length === 0) {
+    hideSuggestions();
+    return;
+  }
+  const anchor = input.getBoundingClientRect();
+  suggesting.id = slots(input).nodeId;
+  callHost("datalist.show", slots(input).nodeId, {
+    options,
+    x: anchor.x,
+    y: anchor.y,
+    width: anchor.width,
+    height: anchor.height,
+  });
+}
+
+onHostEvent("datalist.picked", (id, { value }) => {
+  const input = bridge.element(id);
+  if (input == null || typeof value !== "string" || !isMutable(input)) return;
+  setControlValue(input, value);
+  suggest(input);
+});
 
 const RANGE_KEYS = new Map<string, number>([
   ["PageUp", 33],
@@ -7981,6 +8356,21 @@ const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
   Tab: { code: "Tab", keyCode: 9 },
   Enter: { code: "Enter", keyCode: 13 },
   " ": { code: "Space", keyCode: 32 },
+  ArrowUp: { code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { code: "ArrowRight", keyCode: 39 },
+  Home: { code: "Home", keyCode: 36 },
+  End: { code: "End", keyCode: 35 },
+};
+
+const SELECT_STEPS: Record<string, number> = {
+  ArrowUp: -1,
+  ArrowLeft: -1,
+  ArrowDown: 1,
+  ArrowRight: 1,
+  Home: -Infinity,
+  End: Infinity,
 };
 
 export function shouldInsertKey(id: number, key: string): boolean {
@@ -8202,6 +8592,12 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       element.scrollIntoView();
       return true;
     },
+    resize: (element, value) => {
+      const [width = "", height = ""] = value.split(" ", 2);
+      if (width !== "") element.style.setProperty("width", `${width}px`);
+      if (height !== "") element.style.setProperty("height", `${height}px`);
+      return true;
+    },
     showContextMenu: (element) => {
       if (listenerState(element) === 0) return false;
       fire(element, "contextmenu", {
@@ -8337,6 +8733,164 @@ function pressKey(
   }
 }
 
+function didSelectKey(
+  select: SNElement,
+  key: string,
+  isDown: boolean,
+  codes: { code: string; keyCode: number },
+  isShift: boolean,
+  isRepeat: boolean,
+): boolean {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key,
+    ...codes,
+    shiftKey: isShift,
+    repeat: isRepeat,
+  };
+  if (!isDown) {
+    fire(select, "keyup", init);
+    return true;
+  }
+  if (
+    fire(select, "keydown", init).defaultPrevented ||
+    isDisabledControl(select)
+  )
+    return true;
+  if ((key === " " || key === "Enter") && isMenuList(select)) {
+    openSelectPicker(select);
+    return true;
+  }
+  const step = SELECT_STEPS[key];
+  if (step == null) return true;
+  const options = optionsOf(select);
+  const enabled = options.filter((option) => !isDisabledControl(option));
+  const current = selectedOptionsOf(select).at(-1);
+  const at = current == null ? -1 : options.indexOf(current);
+  const next = Number.isFinite(step)
+    ? step > 0
+      ? enabled.find((option) => options.indexOf(option) > at)
+      : enabled.findLast((option) => options.indexOf(option) < at)
+    : step > 0
+      ? enabled.at(-1)
+      : enabled[0];
+  if (next != null && next !== current) pickOptions(select, [next]);
+  return true;
+}
+
+function pickOptions(select: SNElement, picked: Array<SNElement>): void {
+  let isChanged = false;
+  for (const option of optionsOf(select)) {
+    const isPicked = picked.includes(option);
+    if (option.selected !== isPicked) isChanged = true;
+    if (isPicked) slots(option).isSelectednessDirty = true;
+    setSelectedness(option, isPicked);
+  }
+  if (!isChanged) return;
+  fire(select, "input", { bubbles: true, composed: true });
+  fireChange(select);
+}
+
+function pickFromList(select: SNElement, target: SNElement): void {
+  if (isDisabledControl(select)) return;
+  const option = closest(target, (element) => slots(element).tag === "option");
+  if (
+    option == null ||
+    ownerSelect(option) !== select ||
+    isDisabledControl(option)
+  )
+    return;
+  if (!slots(select).attributes.has("multiple")) {
+    pickOptions(select, [option]);
+    return;
+  }
+  const selected = selectedOptionsOf(select);
+  pickOptions(
+    select,
+    option.selected
+      ? selected.filter((other) => other !== option)
+      : [...selected, option],
+  );
+}
+
+const pickers = new WeakMap<SNElement, NativeView>();
+
+function pickerEntries(select: SNElement): Array<MenuEntry> {
+  const top: Array<MenuEntry> = [];
+  const sections = new Map<SNElement, Array<MenuEntry>>();
+  for (const [index, option] of optionsOf(select).entries()) {
+    const group = closest(
+      option,
+      (element) => slots(element).tag === "optgroup",
+    );
+    const item: MenuEntry = {
+      kind: "radio",
+      id: String(index),
+      title: option.label,
+      checked: option.selected,
+      disabled: isDisabledControl(option),
+    };
+    if (group == null || ownerSelect(group) !== select) {
+      top.push(item);
+      continue;
+    }
+    let children = sections.get(group);
+    if (children == null) {
+      children = [];
+      sections.set(group, children);
+      top.push({ kind: "section", title: group.label, children });
+    }
+    children.push(item);
+  }
+  return top;
+}
+
+function setExpanded(select: SNElement, isExpanded: boolean): void {
+  const state = isExpanded ? EXPANDED_STATE : 0;
+  if (slots(select).expandedState === state) return;
+  slots(select).expandedState = state;
+  emitState(select);
+  pickers.get(select)?.update({ open: isExpanded });
+}
+
+function openSelectPicker(select: SNElement): void {
+  if (isDisabledControl(select) || nativeHost()?.native == null) return;
+  focusElement(select, false);
+  let view = pickers.get(select);
+  if (view == null) {
+    view = new NativeView(
+      "menu",
+      { anchor: slots(select).nodeId, mode: "picker", open: false },
+      (type, detail) => {
+        switch (type) {
+          case "menu-request": {
+            setExpanded(select, true);
+            return pickerEntries(select);
+          }
+          case "select": {
+            const option = optionsOf(select)[Number(detail.id)];
+            if (option != null && !isDisabledControl(option))
+              pickOptions(select, [option]);
+            setExpanded(select, false);
+            return { keep: false };
+          }
+          case "dismissed": {
+            setExpanded(select, false);
+            return null;
+          }
+          default: {
+            return null;
+          }
+        }
+      },
+    );
+    pickers.set(select, view);
+  }
+  setExpanded(select, true);
+  view.call("present", { items: pickerEntries(select) });
+}
+
 export function didHostKey(
   key: string,
   isDown: boolean,
@@ -8349,10 +8903,9 @@ export function didHostKey(
   const codes = HARDWARE_KEYS[key];
   if (codes == null) return false;
   const target = focus.element ?? body;
-  if (
-    key !== "Tab" &&
-    (isTextControl(target) || slots(target).tag === "select")
-  )
+  if (key !== "Tab" && slots(target).tag === "select")
+    return didSelectKey(target, key, isDown, codes, isShift, isRepeat);
+  if (key !== "Tab" && (isTextControl(target) || codes.keyCode >= 35))
     return false;
   const init = {
     bubbles: true,
@@ -8398,7 +8951,12 @@ function sourceOf(element: SNElement): string {
   return src === "" ? "" : resolveURL(src);
 }
 
-export function hostLoaded(id: number, width: number, height: number): void {
+export function hostLoaded(
+  id: number,
+  width: number,
+  height: number,
+  intrinsic?: [width: number, height: number, ratio: number],
+): void {
   const element = bridge.element(id);
   if (element == null) return;
   slots(element).imageWidth = width;
@@ -8406,6 +8964,14 @@ export function hostLoaded(id: number, width: number, height: number): void {
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
+  if (intrinsic != null) {
+    const floats = Float32Array.from(intrinsic);
+    bridge.emit(
+      OP.setIntrinsicSize,
+      id,
+      ...new Uint32Array(floats.buffer, floats.byteOffset, floats.length),
+    );
+  }
   fire(element, "load");
 }
 
@@ -8416,7 +8982,7 @@ export function hostFailed(id: number): void {
   slots(element).imageHeight = 0;
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
-  bridge.emit(OP.setNaturalSize, id, 0, 0);
+  bridge.emit(OP.setNaturalSize, id, NONE, NONE);
   fire(element, "error");
 }
 
@@ -8443,6 +9009,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
     }) as Targets | null;
     if (pending != null) snapChanging(element, pending, frames.index);
     beginFrame();
+    moveBubble(false);
   }
   for (const listener of layoutListeners) listener();
 }

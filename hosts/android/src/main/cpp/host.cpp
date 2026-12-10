@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 95;
+constexpr int STRIDE = 98;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -50,6 +50,7 @@ enum Flag : int32_t {
   DARK = 1 << 9,
   STACKING = 1 << 10,
   INDETERMINATE = 1 << 11,
+  CLIP_CONTENT = 1 << 12,
 };
 
 class Copied : public jsi::MutableBuffer {
@@ -375,7 +376,8 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       encodePaint(out, command.paint);
       encodeColor(out, command.stroke_color);
       out.push_back(command.width);
-      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len)}) {
+      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len),
+                                   utf16(command.font.features.ptr, command.font.features.len)}) {
         out.push_back(static_cast<float>(value.size()));
         for (char16_t unit : value) out.push_back(static_cast<float>(unit));
       }
@@ -552,6 +554,7 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID wantImages;
   jmethodID share;
   jmethodID wordBreaks;
   jmethodID focus;
@@ -570,6 +573,8 @@ struct Host {
   jmethodID loadFont;
   jmethodID overlay;
   jmethodID reader;
+  jmethodID dateFormats;
+  jmethodID intlData;
   uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
@@ -738,6 +743,7 @@ struct Host {
         const SnFilter& filter = paint.filters[i];
         if (filter.kind == 0) spill += filter.amount * 3;
         if (filter.kind == 9) spill += std::fmax(std::fabs(filter.shadow.x), std::fabs(filter.shadow.y)) + filter.shadow.blur * 1.5f;
+        if (filter.kind == 10) spill += filter.amount;
       }
       node.reach += spill;
     }
@@ -794,6 +800,13 @@ struct Host {
       node.lazy = value.len == 4 && std::equal(value.ptr, value.ptr + 4, "lazy",
                                                [](uint8_t a, char b) { return std::tolower(a) == b; });
       if (!node.lazy) ask(node);
+    }
+    SnStr wanted = sn_core_wanted_images(core);
+    if (wanted.len > 0) {
+      JNIEnv* e = env();
+      jstring text = javaString(e, wanted.ptr, wanted.len);
+      e->CallVoidMethod(owner, wantImages, text);
+      e->DeleteLocalRef(text);
     }
   }
 
@@ -972,7 +985,8 @@ struct Host {
       int32_t flags = (node.visible ? VISIBLE : 0) | (node.clips ? CLIPS : 0) | (node.font.italic ? ITALIC : 0) |
                       (node.disabled ? DISABLED : 0) | (node.rtl ? RTL : 0) | (node.checked ? CHECKED : 0) | (node.indeterminate ? INDETERMINATE : 0) |
                       (node.pressed ? PRESSED : 0) | (node.readonly ? READONLY : 0) |
-                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0);
+                      (node.appearance ? APPEARANCE : 0) | (node.dark ? DARK : 0) | (node.stacking ? STACKING : 0) |
+                      (node.clip_content ? CLIP_CONTENT : 0);
       out[0] = static_cast<int32_t>(node.id);
       out[1] = static_cast<int32_t>(node.parent);
       out[2] = bits(node.x);
@@ -1044,6 +1058,9 @@ struct Host {
       out[92] = static_cast<int32_t>(node.chain);
       out[93] = node.proxies;
       out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
+      out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
+      out[96] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
+      out[97] = node.resizer;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -1505,6 +1522,28 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "dateFormats", hostFunction("dateFormats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, dateFormats));
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
+    bridge.setProperty(rt, "intlData", hostFunction("intlData", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      jstring kind = javaString(e, args[0].asString(rt).utf16(rt));
+      jstring tag = javaString(e, args[1].asString(rt).utf16(rt));
+      jstring request = javaString(e, args[2].asString(rt).utf16(rt));
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, intlData, kind, tag, request));
+      e->DeleteLocalRef(kind);
+      e->DeleteLocalRef(tag);
+      e->DeleteLocalRef(request);
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "native", hostFunction("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring name = javaString(e, args[1].asString(rt).utf16(rt));
@@ -1895,8 +1934,15 @@ struct Host {
     enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
   }
 
-  void loaded(uint32_t id, int32_t width, int32_t height) {
-    enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
+  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio) {
+    enter([&] {
+      if (ratio < 0) {
+        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height));
+      } else {
+        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
+                   static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio));
+      }
+    });
   }
 
   void failed(uint32_t id) {
@@ -2023,6 +2069,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
@@ -2039,6 +2086,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->overlay = env->GetMethodID(type, "overlay",
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
+  host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
+  host->intlData = env->GetMethodID(type, "intlData",
+                                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->looper = ALooper_forThread();
@@ -2137,6 +2187,11 @@ JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeRoleName(JNIEnv
   return javaString(env, name.ptr, name.len);
 }
 
+JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeBrokenImage(JNIEnv* env, jobject) {
+  SnStr url = sn_broken_image();
+  return javaString(env, url.ptr, url.len);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jstring name, jstring value) {
   const char* chars = env->GetStringUTFChars(name, nullptr);
@@ -2211,8 +2266,9 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSync(JNIEnv*, jobj
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
-                                                                     jint height) {
-  from(handle)->loaded(static_cast<uint32_t>(id), width, height);
+                                                                     jint height, jfloat intrinsicWidth,
+                                                                     jfloat intrinsicHeight, jfloat ratio) {
+  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
@@ -2286,6 +2342,43 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePieces(JNIE
   return out;
 }
 
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnClip clip = sn_core_clip(from(handle)->core, static_cast<uint32_t>(id));
+  std::vector<float> values{static_cast<float>(clip.level_count)};
+  size_t at = 0;
+  for (size_t level = 0; level < clip.level_count; ++level) {
+    values.push_back(static_cast<float>(clip.levels[level]));
+    for (size_t i = 0; i < clip.levels[level] && at < clip.count; ++i) encodePath(values, clip.paths[at++]);
+  }
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnMask mask = sn_core_mask(from(handle)->core, static_cast<uint32_t>(id));
+  size_t pixels = static_cast<size_t>(mask.width) * mask.height;
+  float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(sizeof(header) + pixels));
+  env->SetByteArrayRegion(out, 0, sizeof(header), reinterpret_cast<const jbyte*>(header));
+  if (pixels > 0) env->SetByteArrayRegion(out, sizeof(header), static_cast<jsize>(pixels), reinterpret_cast<const jbyte*>(mask.alpha));
+  return out;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeSvgFilter(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                         jint index, jfloat x, jfloat y, jfloat width,
+                                                                         jfloat height, jint pixelWidth, jint pixelHeight,
+                                                                         jbyteArray pixels) {
+  size_t size = static_cast<size_t>(pixelWidth) * static_cast<size_t>(pixelHeight) * 4;
+  if (pixelWidth <= 0 || pixelHeight <= 0 || static_cast<size_t>(env->GetArrayLength(pixels)) != size) return JNI_FALSE;
+  jbyte* bytes = env->GetByteArrayElements(pixels, nullptr);
+  bool done = sn_core_svg_filter(from(handle)->core, static_cast<uint32_t>(id), static_cast<uint32_t>(index), x, y, width,
+                                 height, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight),
+                                 reinterpret_cast<uint8_t*>(bytes));
+  env->ReleaseByteArrayElements(pixels, bytes, done ? 0 : JNI_ABORT);
+  return done ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
                                                                             jfloat width, jfloat height) {
   std::vector<float> values =
@@ -2303,7 +2396,8 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEn
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
-                                                                                jfloat width, jfloat height) {
+                                                                                jfloat width, jfloat height,
+                                                                                jfloat ratio) {
   float values[13];
   env->GetFloatArrayRegion(raw, 0, 13, values);
   SnLayer layer{};
@@ -2315,7 +2409,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(J
   layer.repeat[0] = static_cast<uint8_t>(values[11]);
   layer.repeat[1] = static_cast<uint8_t>(values[12]);
   float tile[6];
-  sn_layer_tile(&layer, width, height, tile);
+  sn_layer_tile(&layer, width, height, ratio, tile);
   jfloatArray out = env->NewFloatArray(6);
   env->SetFloatArrayRegion(out, 0, 6, tile);
   return out;
@@ -2360,6 +2454,23 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*
   sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
 }
 
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,
+                                                                      jint width, jint height, jbyteArray pixels) {
+  Host* host = from(handle);
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string source(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  std::vector<uint8_t> bytes;
+  if (pixels != nullptr) {
+    bytes.resize(static_cast<size_t>(env->GetArrayLength(pixels)));
+    env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  }
+  bool valid = pixels != nullptr && bytes.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+  sn_core_set_image(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()},
+                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), valid ? bytes.data() : nullptr);
+  host->sync(true);
+}
+
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
   host->enter([&] { host->callBridge("fontsChanged"); });
@@ -2368,6 +2479,20 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEn
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeResizeBegin(JNIEnv*, jobject, jlong handle, jint surface,
+                                                                          jfloat x, jfloat y) {
+  return static_cast<jint>(sn_core_resize_begin(from(handle)->core, static_cast<uint32_t>(surface), x, y));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeResizeMove(JNIEnv* env, jobject, jlong handle,
+                                                                               jfloat x, jfloat y) {
+  float out[2] = {0, 0};
+  if (!sn_core_resize_move(from(handle)->core, x, y, out)) return nullptr;
+  jfloatArray result = env->NewFloatArray(2);
+  env->SetFloatArrayRegion(result, 0, 2, out);
+  return result;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {

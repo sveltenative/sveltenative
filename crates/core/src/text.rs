@@ -12,10 +12,15 @@ pub struct Measured {
     pub x_height: f32,
     pub avg_char_width: f32,
     pub max_char_width: f32,
+    pub vertical: f32,
 }
 
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
+
+    fn menu_list_arrow(&self) -> f32 {
+        15.0
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -95,11 +100,15 @@ pub struct Ahem;
 
 impl Ahem {
     pub fn advance(size: f32, letter_spacing: f32) -> f64 {
-        (f64::from(size) * 100.0 + 1e-3).floor() / 100.0 + f64::from(letter_spacing)
+        let scale = f64::from(crate::device::scale());
+        (f64::from(size) * scale * 100.0 + 1e-3).floor() / 100.0 / scale + f64::from(letter_spacing)
     }
 
     pub fn ascent_descent(size: f32) -> (f32, f32) {
-        ((size * 0.8).round(), (size * 0.2).round())
+        (
+            crate::device::round(size * 0.8),
+            crate::device::round(size * 0.2),
+        )
     }
 }
 
@@ -116,9 +125,14 @@ impl TextMeasurer for Ahem {
             x_height: size * 0.8,
             avg_char_width: {
                 let average = Self::advance(size, 0.0) as f32;
-                average.max(average.round())
+                average.max(crate::device::round(average))
             },
             max_char_width: ascent,
+            vertical: 0.0,
         }
+    }
+
+    fn menu_list_arrow(&self) -> f32 {
+        11.0
     }
 }
