@@ -395,6 +395,30 @@ export const errorProbes: Record<
       ),
     ];
   },
+  async workerOriginErrors({ Worker }: typeof globalThis) {
+    const out: Array<string> = [];
+    for (const url of [
+      "https://other.example/w.js",
+      "http://app.test:81/w.js",
+      "//other.example/w.js",
+      "blob:https://other.example/1234",
+      "javascript:1",
+      "about:blank",
+      "ftp://app.test/w.js",
+      "file:///w.js",
+    ])
+      try {
+        out.push(String(new Worker(url, { type: "module" })));
+      } catch (error) {
+        const { name, message } = error as DOMException;
+        out.push(`${name}: ${message}`);
+      }
+    out.push(
+      typeof navigator.hardwareConcurrency,
+      String(navigator.hardwareConcurrency > 0),
+    );
+    return out;
+  },
   async networkErrors({ WebSocket, XMLHttpRequest }: typeof globalThis) {
     const caught = async (run: Run): Promise<string> => {
       try {

@@ -16,6 +16,7 @@ import {
 } from "web-streams-polyfill";
 import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
+import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
 import { markPlatform, structuredClone } from "./clone.ts";
@@ -54,6 +55,7 @@ if (randomBytes != null)
     createCrypto((length) => randomBytes(length)),
   );
 
+installObjectURLs(URL);
 define("URL", URL);
 define("URLSearchParams", URLSearchParams);
 define("structuredClone", structuredClone);

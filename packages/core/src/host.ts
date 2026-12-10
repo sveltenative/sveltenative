@@ -166,6 +166,10 @@ export type Host = Backend & {
     data: ArrayBuffer | null,
     ports: Array<number>,
   ) => void;
+  blobRegister?: (url: string, type: string, data: ArrayBuffer) => boolean;
+  blobRevoke?: (url: string) => void;
+  blobRead?: (url: string) => [type: string, data: ArrayBuffer] | null;
+  hardwareConcurrency?: number;
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;

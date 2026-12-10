@@ -321,6 +321,23 @@ function scriptURL(url: unknown, prefix: string): string {
   }
 }
 
+function checkOrigin(href: string, prefix: string): void {
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  const url = new URL(href);
+  if (location == null || url.protocol === "data:") return;
+  const here = new URL(location.href);
+  if (url.protocol === "file:" && here.protocol === "file:") return;
+  if (
+    url.origin === here.origin &&
+    (here.origin !== "null" || url.protocol === "blob:")
+  )
+    return;
+  throw new DOMException(
+    `${prefix}Script at '${href}' cannot be accessed from origin '${here.origin}'.`,
+    "SecurityError",
+  );
+}
+
 export function setRuntimeURL(url: string): void {
   state.runtime = url;
 }
@@ -348,12 +365,13 @@ export class Worker extends EventTarget {
     const prefix = "Failed to construct 'Worker': ";
     if (arguments.length === 0)
       throw new TypeError(`${prefix}1 argument required, but only 0 present.`);
-    const href = scriptURL(url, prefix);
     const type = options.type ?? "classic";
     if (type !== "classic" && type !== "module")
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
+    const href = scriptURL(url, prefix);
+    checkOrigin(href, prefix);
     const native = host();
     if (native.workerStart == null)
       throw new DOMException(

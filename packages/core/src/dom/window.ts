@@ -900,6 +900,7 @@ export function installWindow(): void {
     onLine: true,
     cookieEnabled: true,
     maxTouchPoints: 5,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
