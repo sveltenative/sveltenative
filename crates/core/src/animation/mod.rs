@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use crate::motion::{self, Keyframes};
 use crate::style::{self, ComputedStyle, Display};
-use crate::timeline::{self, Edge, Source};
+use crate::timeline::{self, Edge, Progress, Source};
 use crate::tree::NodeId;
 use crate::values::Units;
 use easing::Easing;
@@ -70,7 +70,36 @@ pub struct Scroll {
     pub source: Source,
     pub start: Edge,
     pub end: Edge,
-    pub time: Option<f64>,
+    pub progress: Option<Progress>,
+    pub specified: Option<(Timing, bool)>,
+}
+
+pub fn progress_timing(specified: &Timing, is_auto: bool) -> Timing {
+    if is_auto {
+        let iterations = if specified.iterations.is_finite() && specified.iterations > 0.0 {
+            specified.iterations
+        } else {
+            1.0
+        };
+        return Timing {
+            delay: 0.0,
+            end_delay: 0.0,
+            duration: 100.0 / iterations,
+            ..specified.clone()
+        };
+    }
+    let total = specified.delay + specified.duration * specified.iterations + specified.end_delay;
+    let scale = if total.is_finite() && total > 0.0 {
+        100.0 / total
+    } else {
+        0.0
+    };
+    Timing {
+        delay: specified.delay * scale,
+        end_delay: specified.end_delay * scale,
+        duration: specified.duration * scale,
+        ..specified.clone()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -338,7 +367,7 @@ impl Animation {
         if let Some(scroll) = &self.scroll {
             return self
                 .start_time
-                .and(scroll.time)
+                .and(scroll.progress.map(Progress::local))
                 .map(|time| if self.rate < 0.0 { 100.0 - time } else { time });
         }
         self.start_time.map(|start| (now - start) * self.rate)
@@ -983,7 +1012,17 @@ impl Engine {
         if matches!(a.kind, Kind::Css { .. }) {
             a.overridden = true;
         }
-        a.timing = timing;
+        a.timing = match a
+            .scroll
+            .as_mut()
+            .and_then(|scroll| scroll.specified.as_mut())
+        {
+            Some((specified, is_auto)) => {
+                *specified = timing;
+                progress_timing(specified, *is_auto)
+            }
+            None => timing,
+        };
         self.update_finished(i, false);
     }
 
@@ -1131,7 +1170,8 @@ impl Engine {
                             range: None,
                             offset: None,
                         }),
-                    time: None,
+                    progress: None,
+                    specified: None,
                 });
             let timing = if scroll.is_some() {
                 let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
@@ -1471,16 +1511,38 @@ impl Engine {
             .collect()
     }
 
-    pub fn set_scroll_time(&mut self, i: usize, time: Option<f64>) -> bool {
+    pub fn set_scroll_time(&mut self, i: usize, progress: Option<Progress>) -> bool {
         let Some(scroll) = self.animations[i].scroll.as_mut() else {
             return false;
         };
-        if scroll.time == time {
+        if scroll.progress == progress {
             return false;
         }
-        scroll.time = time;
+        scroll.progress = progress;
         self.touch(i);
         true
+    }
+
+    pub fn attach_timeline(
+        &mut self,
+        i: usize,
+        source: Source,
+        start: Edge,
+        end: Edge,
+        specified: Timing,
+        is_auto: bool,
+    ) {
+        let a = &mut self.animations[i];
+        a.timing = progress_timing(&specified, is_auto);
+        a.scroll = Some(Scroll {
+            source,
+            start,
+            end,
+            progress: None,
+            specified: Some((specified, is_auto)),
+        });
+        self.touch(i);
+        self.update_finished(i, false);
     }
 
     pub fn register(&mut self, registered: &HashMap<String, crate::css::Registration>) {

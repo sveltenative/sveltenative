@@ -1,6 +1,8 @@
 import type { Host } from "./host.ts";
+import type { Entry } from "./web/data-store.ts";
+import { directionOf } from "./dom/selection.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
-import { decodeRange, decodeWrite, encodeEntries } from "./web/data-store.ts";
+import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string };
 export type HeadlessFile = {
@@ -83,6 +85,30 @@ export class HeadlessWeb {
     return items;
   }
 
+  private readStore(
+    id: number,
+    detail: Detail,
+    data: ArrayBuffer | null,
+  ): void {
+    const entries: Array<Entry> = [];
+    const ranges = decodeEntries(new Uint8Array(data ?? []));
+    for (const [index, [lower, upper]] of ranges.entries()) {
+      if (index > 0) entries.push([new Uint8Array(0), new Uint8Array(0)]);
+      const rows = dataStore(this.data).read(
+        String(detail.origin),
+        lower,
+        upper,
+        typeof detail.limit === "number" ? detail.limit : -1,
+        detail.reverse === true,
+      );
+      for (const row of rows) entries.push(row);
+    }
+    setTimeout(
+      () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
+      this.storeLatency,
+    );
+  }
+
   private handle(
     op: string,
     id: number,
@@ -108,16 +134,7 @@ export class HeadlessWeb {
         return undefined;
       }
       case "store.read": {
-        const [lower, upper] = decodeRange(new Uint8Array(data ?? []));
-        const entries = dataStore(this.data).read(
-          String(detail.origin),
-          lower,
-          upper,
-        );
-        setTimeout(
-          () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
-          this.storeLatency,
-        );
+        this.readStore(id, detail, data);
         return undefined;
       }
       case "store.write": {
@@ -309,14 +326,13 @@ export class HeadlessWeb {
     this.emit("scale", 0, { scale });
   }
 
-  selectRange(
-    id: number,
-    start: number,
-    end: number,
-    direction = "none",
-  ): void {
-    this.selections.set(id, { start, end, direction });
-    this.emit("selection", id, { start, end, direction });
+  selectRange(id: number, anchor: number, focus: number): void {
+    this.selections.set(id, {
+      start: Math.min(anchor, focus),
+      end: Math.max(anchor, focus),
+      direction: directionOf(anchor, focus),
+    });
+    this.emit("selection", id, { anchor, focus });
   }
 
   choose(files: Array<HeadlessFile>): void {

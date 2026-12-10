@@ -731,6 +731,11 @@ export function controlSelection(control: TextControl): ControlSelection {
   return state;
 }
 
+export function directionOf(anchor: number, focus: number): string {
+  if (anchor === focus) return "none";
+  return anchor < focus ? "forward" : "backward";
+}
+
 export function selectControl(
   control: TextControl,
   start: number,

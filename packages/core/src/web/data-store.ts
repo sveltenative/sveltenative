@@ -7,8 +7,21 @@ export type StoreOp =
   | { type: "delete"; key: Uint8Array }
   | { type: "range"; lower: Uint8Array; upper: Uint8Array };
 export type Estimate = { usage: number; quota: number };
+export type ReadOptions = {
+  limit?: number | undefined;
+  isReverse?: boolean | undefined;
+};
+export type Range = [Uint8Array, Uint8Array];
 export type DataStore = {
-  read: (lower: Uint8Array, upper: Uint8Array) => Promise<Array<Entry>>;
+  readRanges: (
+    ranges: Array<Range>,
+    options?: ReadOptions,
+  ) => Promise<Array<Array<Entry>>>;
+  read: (
+    lower: Uint8Array,
+    upper: Uint8Array,
+    options?: ReadOptions,
+  ) => Promise<Array<Entry>>;
   write: (ops: Array<StoreOp>) => Promise<void>;
   estimate: () => Estimate;
 };
@@ -96,16 +109,13 @@ export function decodeEntries(bytes: Uint8Array): Array<Entry> {
   return entries;
 }
 
-export function encodeRange(
-  lower: Uint8Array,
-  upper: Uint8Array,
-): Uint8Array<ArrayBuffer> {
-  return frame([lower, upper]);
-}
-
-export function decodeRange(bytes: Uint8Array): [Uint8Array, Uint8Array] {
-  const [range] = decodeEntries(bytes);
-  return range ?? [new Uint8Array(0), new Uint8Array(0)];
+export function splitEntries(entries: Array<Entry>): Array<Array<Entry>> {
+  const groups: Array<Array<Entry>> = [[]];
+  for (const entry of entries) {
+    if (entry[0].byteLength === 0) groups.push([]);
+    else groups.at(-1)?.push(entry);
+  }
+  return groups;
 }
 
 export function successor(prefix: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -149,14 +159,14 @@ class HostRequests {
 
   async send(
     op: string,
-    origin: string,
+    detail: Record<string, unknown>,
     data: Uint8Array<ArrayBuffer>,
   ): Promise<ArrayBuffer | null> {
     this.listen();
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      callHost(op, id, { origin }, data.buffer);
+      callHost(op, id, detail, data.buffer);
     });
   }
 }
@@ -165,18 +175,28 @@ const requests = new HostRequests();
 
 export function hostDataStore(origin: string): DataStore | null {
   if (!hasHostChannel()) return null;
+  const readRanges = async (
+    ranges: Array<Range>,
+    options?: ReadOptions,
+  ): Promise<Array<Array<Entry>>> => {
+    const reply = await requests.send(
+      "store.read",
+      { origin, limit: options?.limit, reverse: options?.isReverse === true },
+      frame(ranges.flat()),
+    );
+    return reply == null
+      ? ranges.map(() => [])
+      : splitEntries(decodeEntries(new Uint8Array(reply)));
+  };
   return {
-    read: async (lower, upper) => {
-      const reply = await requests.send(
-        "store.read",
-        origin,
-        encodeRange(lower, upper),
-      );
-      return reply == null ? [] : decodeEntries(new Uint8Array(reply));
+    readRanges,
+    read: async (lower, upper, options) => {
+      const [entries] = await readRanges([[lower, upper]], options);
+      return entries ?? [];
     },
     write: async (ops) => {
       if (ops.length === 0) return;
-      await requests.send("store.write", origin, encodeWrite(ops));
+      await requests.send("store.write", { origin }, encodeWrite(ops));
     },
     estimate: () => {
       const reply = callHost("store.estimate", 0, {

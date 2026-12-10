@@ -104,7 +104,19 @@ An animation with `animation-timeline` follows a scroll position instead of the 
 </style>
 ```
 
-Whenever the host reports a scroll, the core samples these timelines, so they stay in step with the scroll view.
+Whenever the host reports a scroll, the core samples these timelines, so that they stay in step with the scroll view.
+
+`ScrollTimeline` and `ViewTimeline` work from JavaScript as they do in Chromium. Pass one as the `timeline` option of `animate()`, with `rangeStart` and `rangeEnd` if you need them:
+
+```ts
+const timeline = new ViewTimeline({ subject: card, inset: "20px auto" });
+card.animate(
+  { opacity: [0, 1] },
+  { timeline, fill: "both", rangeStart: "entry", rangeEnd: "cover 50%" },
+);
+```
+
+A scroll-driven animation reports `currentTime`, `startTime`, and its computed timing as percentages of its timeline (a `CSSUnitValue`, such as `CSS.percent(25)`). Setting `currentTime` to a plain number throws a `TypeError`, as in Chromium. The app has the `CSS` namespace for this, with `CSS.px()`, `CSS.percent()`, and the other unit functions, plus `CSS.supports()` and `CSS.escape()`. From the CSS Typed OM, the app has only `CSSUnitValue` and its base classes.
 
 ## Svelte transitions
 
@@ -150,6 +162,5 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 ## Limits
 
 - view transitions aren't supported
-- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 
 The [CSS properties](css-properties#css-animations) reference lists exactly which animation and transition values the core accepts.

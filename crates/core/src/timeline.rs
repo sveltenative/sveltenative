@@ -1,3 +1,4 @@
+use crate::tree::NodeId;
 use crate::values::{self, Len, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,7 +10,7 @@ pub enum Axis {
 }
 
 impl Axis {
-    fn parse(word: &str) -> Option<Self> {
+    pub fn parse(word: &str) -> Option<Self> {
         Some(match word {
             "block" => Self::Block,
             "inline" => Self::Inline,
@@ -38,6 +39,7 @@ pub enum Scroller {
     Nearest,
     Root,
     Own,
+    Node(NodeId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,7 @@ pub enum Source {
     None,
     Scroll(Scroller, Axis),
     View(Axis, [Option<Len>; 2]),
+    ViewOf(NodeId, Axis, [Option<Len>; 2]),
     Named(String),
 }
 
@@ -194,7 +197,7 @@ pub fn source_css(source: &Source) -> String {
         Source::Scroll(scroller, axis) => {
             let mut parts: Vec<&str> = Vec::new();
             match scroller {
-                Scroller::Nearest => {}
+                Scroller::Nearest | Scroller::Node(_) => {}
                 Scroller::Root => parts.push("root"),
                 Scroller::Own => parts.push("self"),
             }
@@ -203,7 +206,7 @@ pub fn source_css(source: &Source) -> String {
             }
             format!("scroll({})", parts.join(" "))
         }
-        Source::View(axis, inset) => {
+        Source::View(axis, inset) | Source::ViewOf(_, axis, inset) => {
             let mut parts: Vec<String> = Vec::new();
             if *axis != Axis::Block {
                 parts.push(axis.css().to_owned());
@@ -323,6 +326,10 @@ pub fn parse_inset(item: &str) -> [Option<Len>; 2] {
     inset_pair(&words(item)).unwrap_or([None, None])
 }
 
+pub fn read_inset(item: &str) -> Option<[Option<Len>; 2]> {
+    inset_pair(&words(item))
+}
+
 pub struct Port {
     pub offset: f32,
     pub max: f32,
@@ -356,17 +363,34 @@ fn view_range(range: Range, subject: &Subject, port: &Port, inset: [Option<Len>;
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub time: f64,
+    pub start: f64,
+    pub span: f64,
+}
+
+impl Progress {
+    pub fn local(self) -> f64 {
+        (self.time - self.start) / self.span * 100.0
+    }
+}
+
+pub fn full_range(port: &Port, view: Option<(&Subject, [Option<Len>; 2])>) -> Option<[f32; 2]> {
+    match view {
+        Some((subject, inset)) => Some(view_range(Range::Cover, subject, port, inset)),
+        None if port.max > 0.0 => Some([0.0, port.max]),
+        None => None,
+    }
+}
+
 pub fn progress(
     port: &Port,
     view: Option<(&Subject, [Option<Len>; 2])>,
     start: Edge,
     end: Edge,
-) -> Option<f64> {
-    let full = match view {
-        Some((subject, inset)) => view_range(Range::Cover, subject, port, inset),
-        None if port.max > 0.0 => [0.0, port.max],
-        None => return None,
-    };
+) -> Option<Progress> {
+    let full = full_range(port, view)?;
     let place = |edge: Edge, end: bool| -> f32 {
         let span = match (edge.range, view) {
             (Some(range), Some((subject, inset))) => view_range(range, subject, port, inset),
@@ -377,8 +401,14 @@ pub fn progress(
         span[0] + offset.resolve(span[1] - span[0])
     };
     let (from, to) = (place(start, false), place(end, true));
-    if to <= from {
+    let length = f64::from(full[1] - full[0]);
+    if to <= from || length <= 0.0 {
         return None;
     }
-    Some(f64::from((port.offset - from) / (to - from)) * 100.0)
+    let percent = |value: f32| f64::from(value - full[0]) / length * 100.0;
+    Some(Progress {
+        time: percent(port.offset),
+        start: percent(from),
+        span: f64::from(to - from) / length * 100.0,
+    })
 }

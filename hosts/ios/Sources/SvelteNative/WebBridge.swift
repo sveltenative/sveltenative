@@ -87,6 +87,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private let control: (UInt32) -> (any TextControl)?
   private let bottomInset: () -> CGFloat
   private var uploads: Dictionary<UInt32, Upload> = [:]
+  private var selections: Dictionary<UInt32, (start: Int, end: Int, anchor: Int)> = [:]
   private var sockets: Dictionary<Double, URLSessionWebSocketTask> = [:]
   private var socketIDs: Dictionary<Int, Double> = [:]
   private var socketSession: URLSession?
@@ -116,7 +117,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
     case "session.set": storeSession(detail)
     case "session.clear": Self.sessions[origin(detail)] = nil
-    case "store.read": readStore(id, data ?? Data())
+    case "store.read": readStore(id, data ?? Data(), detail["limit"] as? Int, detail["reverse"] as? Bool ?? false)
     case "store.write": writeStore(id, data ?? Data())
     case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
@@ -146,11 +147,18 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     guard let range = control.selectedTextRange else { return }
     let start = control.offset(from: control.beginningOfDocument, to: range.start)
     let end = control.offset(from: control.beginningOfDocument, to: range.end)
-    emit("selection", Double(control.nodeID), ["start": start, "end": end, "direction": "none"])
+    var anchor = start
+    if let last = selections[control.nodeID], start != end {
+      if start == last.start, end == last.end { anchor = last.anchor }
+      else if end == last.end { anchor = end }
+    }
+    selections[control.nodeID] = (start, end, anchor)
+    emit("selection", Double(control.nodeID), ["anchor": anchor, "focus": anchor == start ? end : start])
   }
 
   func reset() {
     generation += 1
+    selections.removeAll()
     for task in sockets.values { task.cancel(with: .goingAway, reason: nil) }
     sockets.removeAll()
     socketIDs.removeAll()
@@ -165,9 +173,9 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     _ = engine()?.webEvent(op, id: id, json: encode(detail), data: data)
   }
 
-  private func readStore(_ id: Double, _ range: Data) {
+  private func readStore(_ id: Double, _ range: Data, _ limit: Int?, _ isReverse: Bool) {
     let generation = generation
-    store.read(range) { [weak self] result in
+    store.read(range, limit: limit, isReverse: isReverse) { [weak self] result in
       Task { @MainActor [weak self] in
         guard let self, self.generation == generation else { return }
         switch result {
@@ -211,7 +219,9 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private func select(_ id: UInt32, _ detail: Dictionary<String, Any>) {
     guard let control = control(id) else { return }
     let start = detail["start"] as? Int ?? 0
-    let range = NSRange(location: start, length: max(0, (detail["end"] as? Int ?? start) - start))
+    let end = detail["end"] as? Int ?? start
+    selections[id] = (start, end, detail["direction"] as? String == "backward" ? end : start)
+    let range = NSRange(location: start, length: max(0, end - start))
     control.requestedSelection = range
     control.select(range)
   }

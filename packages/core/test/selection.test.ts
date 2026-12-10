@@ -31,10 +31,18 @@ it("keeps a text field's selection in sync with the native field both ways", asy
     name.selectionStart,
     name.selectionEnd,
     name.selectionDirection,
-  ]).toEqual([0, 4, "none"]);
+  ]).toEqual([0, 4, "forward"]);
   expect(document.getSelection().toString()).toBe("hell");
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(events).toEqual(["selectionchange", "select"]);
+  internals(app).web.selectRange(own(name).nodeId, 4, 1);
+  expect([
+    name.selectionStart,
+    name.selectionEnd,
+    name.selectionDirection,
+  ]).toEqual([1, 4, "backward"]);
+  internals(app).web.selectRange(own(name).nodeId, 3, 3);
+  expect(name.selectionDirection).toBe("none");
   internals(app).web.selectRange(own(name).nodeId, 2, 2);
   app.type(name, "!");
   expect([name.value, name.selectionStart]).toEqual(["hello!", 6]);
@@ -73,7 +81,7 @@ it("keeps the native caret where the user typed in the middle of a field", async
   expect(internals(app).web.selections.get(nodeId)).toEqual({
     start: 1,
     end: 4,
-    direction: "none",
+    direction: "forward",
   });
   expect([name.value, name.selectionStart, name.selectionEnd]).toEqual([
     "hXo",

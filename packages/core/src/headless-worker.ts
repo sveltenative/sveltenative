@@ -22,6 +22,7 @@ const { runtime, options, source } = workerData as {
 };
 const settings = JSON.parse(options) as { runtime: string };
 const keepAlive = setInterval(() => {}, 1 << 30);
+const state = { isClosed: false };
 
 process.on("unhandledRejection", () => {});
 
@@ -44,7 +45,6 @@ const host: Host = {
   platform: "headless",
   canvas: canvasRun,
 };
-const state = { isClosed: false };
 const report = (error: unknown): void => {
   host.uncaught?.(error);
 };
