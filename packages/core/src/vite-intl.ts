@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build, normalizePath } from "vite";
+import { GAP_DIRECTORY, gapFiles, numberingSystems } from "./vite-intl-gaps.ts";
 
 export type IntlOptions = false | { locales?: Array<string> };
 
@@ -23,6 +24,12 @@ const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
   fileURLToPath(new URL(`intl${EXT}`, import.meta.url)),
 );
+const HOSTED = new Set([
+  "NumberFormat",
+  "RelativeTimeFormat",
+  "ListFormat",
+  "DisplayNames",
+]);
 const SPECS: Array<Spec> = [
   {
     name: "Locale",
@@ -203,6 +210,14 @@ function dayPeriodTable(directory: string): string {
   return `{ entries: [${entries.join(",")}], locales: ${JSON.stringify(locales)} }`;
 }
 
+const gapCache = new Map<string, string>();
+
+function gaps(): Map<string, string> {
+  if (gapCache.size === 0)
+    for (const [locale, source] of gapFiles()) gapCache.set(locale, source);
+  return gapCache;
+}
+
 type Sources = { specs: string; imports: Array<string>; payload: string };
 
 const cache = new Map<string, Promise<Sources>>();
@@ -234,6 +249,16 @@ function zoneNames(directory: string): Array<string> {
   return zones.map((zone) => zone.split("|", 1)[0] ?? zone);
 }
 
+function dataLocalesOf(
+  name: string,
+  locales: Array<string>,
+  isHosted: boolean,
+): Array<string> {
+  const isDates = name === "DateTimeFormat";
+  if (isHosted && (isDates || HOSTED.has(name))) return [];
+  return isDates ? ["en"] : locales;
+}
+
 async function collect(
   requested: Array<string>,
   isHosted: boolean,
@@ -255,7 +280,7 @@ async function collect(
           : await standalone(polyfill),
       ];
       const isDates = spec.name === "DateTimeFormat";
-      const dataLocales = isDates ? (isHosted ? [] : ["en"]) : locales;
+      const dataLocales = dataLocalesOf(spec.name, locales, isHosted);
       if (spec.hasData)
         for (const locale of dataLocales) {
           const file = dataFile(directory, locale);
@@ -303,7 +328,7 @@ async function collect(
   return {
     specs: `[\n${specs.join(",\n")}\n]`,
     imports,
-    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
+    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, gaps: ${JSON.stringify([...gaps().keys()])}, numberingSystems: ${JSON.stringify(numberingSystems())}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
   };
 }
 
@@ -397,6 +422,21 @@ export function intlPolyfills(
       isLoaded = true;
       return isBuild ? stubSource(locales()) : intlSource(locales());
     },
+    configureServer(server) {
+      server.middlewares.use(
+        `/${GAP_DIRECTORY}/`,
+        (request, response, next) => {
+          const locale = /^\/([\w-]+)\.js$/u.exec(request.url ?? "")?.[1];
+          const source = locale == null ? undefined : gaps().get(locale);
+          if (source == null) {
+            next();
+            return;
+          }
+          response.setHeader("content-type", "text/javascript; charset=utf-8");
+          response.end(source);
+        },
+      );
+    },
     async generateBundle() {
       if (!isBuild || !isLoaded) return;
       this.emitFile({
@@ -404,6 +444,12 @@ export function intlPolyfills(
         fileName: INTL_SCRIPT,
         source: await lazyScript(locales(), target),
       });
+      for (const [locale, source] of gaps())
+        this.emitFile({
+          type: "asset",
+          fileName: `${GAP_DIRECTORY}/${locale}.js`,
+          source,
+        });
     },
   };
 }
