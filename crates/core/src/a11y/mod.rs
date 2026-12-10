@@ -1932,9 +1932,19 @@ impl Accessibility {
             );
         } else if input.as_deref() == Some("file") {
             node.set_value(element.file_status());
+        } else if input.as_deref() == Some("color") {
+            let value = element.attr("value").unwrap_or_default();
+            let is_color = value.len() == 7
+                && value.starts_with('#')
+                && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+            node.set_value(if is_color {
+                value.to_ascii_lowercase()
+            } else {
+                "#000000".to_owned()
+            });
         } else if matches!(
             input.as_deref(),
-            Some("color" | "date" | "datetime-local" | "month" | "week" | "time")
+            Some("date" | "datetime-local" | "month" | "week" | "time")
         ) {
             node.set_value(element.attr("value").unwrap_or_default());
         } else if is_editable_root(tree, id) {
@@ -2114,7 +2124,9 @@ impl Accessibility {
                 _ => None,
             },
             None if role == Role::ComboBox && tag == "select" => Some(HasPopup::Menu),
-            None if role == Role::ComboBox && tag != "select" => Some(HasPopup::Listbox),
+            None if matches!(role, Role::ComboBox | Role::EditableComboBox) && tag != "select" => {
+                Some(HasPopup::Listbox)
+            }
             None => None,
         };
         if let Some(popup) = popup {

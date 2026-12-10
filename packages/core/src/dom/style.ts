@@ -54,7 +54,7 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   outline-offset outline-style outline-width overflow-wrap overflow-x
   overflow-y overscroll-behavior-x overscroll-behavior-y padding-block-end
   padding-block-start padding-bottom padding-inline-end padding-inline-start
-  padding-left padding-right padding-top pointer-events position r right
+  padding-left padding-right padding-top pointer-events position r resize right
   rotate row-gap rx ry scale stop-color stop-opacity stroke stroke-dasharray
   stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit
   stroke-opacity stroke-width text-align text-anchor text-decoration

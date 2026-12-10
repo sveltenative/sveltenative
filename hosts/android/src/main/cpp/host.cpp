@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 97;
+constexpr int STRIDE = 98;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -571,6 +571,7 @@ struct Host {
   jmethodID loadFont;
   jmethodID overlay;
   jmethodID reader;
+  jmethodID dateFormats;
   uint32_t fontGeneration = 0;
   std::string name;
   std::string baseURL;
@@ -1047,6 +1048,7 @@ struct Host {
       out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
       out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       out[96] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
+      out[97] = node.resizer;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -1497,6 +1499,14 @@ struct Host {
       if (text != nullptr) e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "dateFormats", function("dateFormats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, dateFormats));
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "native", function("native", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 4) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
       JNIEnv* e = env();
@@ -1896,8 +1906,15 @@ struct Host {
     enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
   }
 
-  void loaded(uint32_t id, int32_t width, int32_t height) {
-    enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
+  void loaded(uint32_t id, int32_t width, int32_t height, float intrinsicWidth, float intrinsicHeight, float ratio) {
+    enter([&] {
+      if (ratio < 0) {
+        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height));
+      } else {
+        callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height),
+                   static_cast<double>(intrinsicWidth), static_cast<double>(intrinsicHeight), static_cast<double>(ratio));
+      }
+    });
   }
 
   void failed(uint32_t id) {
@@ -2040,6 +2057,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->overlay = env->GetMethodID(type, "overlay",
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
+  host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
   host->looper = ALooper_forThread();
@@ -2212,8 +2230,9 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSync(JNIEnv*, jobj
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
-                                                                     jint height) {
-  from(handle)->loaded(static_cast<uint32_t>(id), width, height);
+                                                                     jint height, jfloat intrinsicWidth,
+                                                                     jfloat intrinsicHeight, jfloat ratio) {
+  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
@@ -2327,7 +2346,8 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEn
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
-                                                                                jfloat width, jfloat height) {
+                                                                                jfloat width, jfloat height,
+                                                                                jfloat ratio) {
   float values[13];
   env->GetFloatArrayRegion(raw, 0, 13, values);
   SnLayer layer{};
@@ -2339,7 +2359,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(J
   layer.repeat[0] = static_cast<uint8_t>(values[11]);
   layer.repeat[1] = static_cast<uint8_t>(values[12]);
   float tile[6];
-  sn_layer_tile(&layer, width, height, tile);
+  sn_layer_tile(&layer, width, height, ratio, tile);
   jfloatArray out = env->NewFloatArray(6);
   env->SetFloatArrayRegion(out, 0, 6, tile);
   return out;
@@ -2392,6 +2412,20 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEn
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeResizeBegin(JNIEnv*, jobject, jlong handle, jint surface,
+                                                                          jfloat x, jfloat y) {
+  return static_cast<jint>(sn_core_resize_begin(from(handle)->core, static_cast<uint32_t>(surface), x, y));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeResizeMove(JNIEnv* env, jobject, jlong handle,
+                                                                               jfloat x, jfloat y) {
+  float out[2] = {0, 0};
+  if (!sn_core_resize_move(from(handle)->core, x, y, out)) return nullptr;
+  jfloatArray result = env->NewFloatArray(2);
+  env->SetFloatArrayRegion(result, 0, 2, out);
+  return result;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {

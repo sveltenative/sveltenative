@@ -68,10 +68,21 @@ internal class Layer(reader: SvgDrawing.Reader) {
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null
   }
 
-  fun place(image: Bitmap?, tiles: (FloatArray, Float, Float) -> FloatArray) {
+  fun place(image: Bitmap?, tiles: (FloatArray, Float, Float, Float) -> FloatArray) {
     bitmap = image
     if (image == null) return
-    val out = tiles(raw, image.width.toFloat(), image.height.toFloat())
+    fit(tiles(raw, image.width.toFloat(), image.height.toFloat(), image.width.toFloat() / image.height))
+  }
+
+  fun place(vector: Vector, tiles: (FloatArray, Float, Float, Float) -> FloatArray) {
+    fit(tiles(raw, vector.intrinsic[0], vector.intrinsic[1], vector.intrinsic[2]))
+  }
+
+  fun show(image: Bitmap) {
+    bitmap = image
+  }
+
+  private fun fit(out: FloatArray) {
     for (index in 0 until 4) tile[index] = out[index]
     step[0] = out[4]
     step[1] = out[5]

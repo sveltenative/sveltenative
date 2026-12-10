@@ -89,6 +89,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineColor = 0
   private var outlineOffset = 0f
   private val outlineShades = IntArray(2)
+  private var resizer = 0
   var blend = 0
     private set
   private var groupAlpha = 1f
@@ -294,6 +295,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineColor = frame[at + 63]
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
+    resizer = frame[at + 97]
     pointerEvents = frame[at + 60] != 0
     outlineShades[0] = frame[at + 84]
     outlineShades[1] = frame[at + 85]
@@ -401,10 +403,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       backgroundJobs =
         next.layers.mapNotNull { layer ->
           layer.url?.let { url ->
-            root.images.background(url) { bitmap ->
-              layer.place(bitmap, root::layerTile)
-              invalidate()
-            }
+            root.images.layer(url, layer, ::invalidate)
           }
         }
     }
@@ -963,11 +962,38 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   override fun onDrawForeground(canvas: Canvas) {
     super.onDrawForeground(canvas)
+    if (flags and VISIBLE != 0 && resizer != 0) drawResizer(canvas)
     if (flags and VISIBLE == 0 || outlineStyle == 0 || outlineColor ushr 24 == 0) return
     if (outlineWidth <= 0f && outlineStyle != 1) return
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     canvas.drawOutline(outlineWidth, outlineStyle, outlineColor, outlineShades, outlineOffset, w, h, outerRadii(), root.density, fill)
+  }
+
+  private fun drawResizer(canvas: Canvas) {
+    val density = root.density
+    val border = borders()
+    val side = (15 * density).roundToInt().toFloat()
+    val isLeft = resizer and RESIZER_LEFT != 0
+    val left = if (isLeft) border[3] else frameRight - frameLeft - border[1] - side
+    val top = frameBottom - frameTop - border[2] - side
+    val spacing = max(1f, min((2 * density).roundToInt().toFloat(), floor(side / 4)))
+    val large = max(1f, min((7 * density).roundToInt().toFloat(), side - spacing))
+    val small = max(1f, floor(large / 2))
+    val stroke = ceil(density)
+    val edge = side - spacing
+    val anchor = if (isLeft) spacing else edge
+    val direction = if (isLeft) 1f else -1f
+    resizerPaint.strokeWidth = stroke
+    for ((shift, color) in listOf(0f to RESIZER_DARK, stroke to RESIZER_LIGHT)) {
+      resizerPaint.color = color
+      for (length in floatArrayOf(large, small)) {
+        canvas.drawLine(
+          left + anchor, top + edge - length + shift, left + anchor + direction * (length - shift), top + edge,
+          resizerPaint,
+        )
+      }
+    }
   }
 
   private fun clipContent(canvas: Canvas, w: Float, h: Float) {
@@ -1175,7 +1201,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 97
+    private const val RESIZER_LEFT = 4
+    private const val RESIZER_DARK = 0x99000000.toInt()
+    private const val RESIZER_LIGHT = 0x99ffffff.toInt()
+    private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
+    const val STRIDE = 98
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0
