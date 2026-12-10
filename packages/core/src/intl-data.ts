@@ -190,48 +190,248 @@ function intervalFields(skeleton: string): Array<string> {
   return fields;
 }
 
-function combined(facts: DateFacts): Record<string, string> {
-  const entries: Array<[key: string, pattern: string]> = [
-    ...SKELETONS.flatMap((skeleton): Array<[string, string]> => {
+const FIELD_BITS: Record<string, number> = {
+  G: 1,
+  y: 2,
+  Y: 2,
+  u: 2,
+  U: 2,
+  r: 2,
+  M: 4,
+  L: 4,
+  d: 8,
+  E: 16,
+  c: 16,
+  e: 16,
+  B: 32,
+  b: 32,
+  h: 64,
+  H: 64,
+  K: 64,
+  k: 64,
+  j: 64,
+  m: 128,
+  s: 256,
+  S: 512,
+  z: 1024,
+  Z: 1024,
+  O: 1024,
+  v: 1024,
+  V: 1024,
+  X: 1024,
+  x: 1024,
+};
+
+const OPTION_BITS: Record<string, number> = {
+  era: 1,
+  year: 2,
+  month: 4,
+  day: 8,
+  weekday: 16,
+  dayPeriod: 32,
+  hour: 64,
+  minute: 128,
+  second: 256,
+  fractionalSecondDigits: 512,
+  timeZoneName: 1024,
+};
+
+const DATE_BITS = 31;
+const LOOSE_BITS = 512 | 1024;
+
+function maskOf(key: string): number {
+  let mask = 0;
+  for (const letter of skeletonOf(key)) mask |= FIELD_BITS[letter] ?? 0;
+  return mask;
+}
+
+type Entry = [key: string, pattern: string, mask: number];
+
+export type FormatSource = {
+  entries: Array<Entry>;
+  dates: Array<
+    [key: string, pattern: string, mask: number, glue: string, atTime: string]
+  >;
+  times: Array<Entry>;
+  timeStyles: Styles;
+};
+
+export type FormatRequest =
+  | { mask: number }
+  | { timeStyle: string | undefined; hasHourCycle: boolean };
+
+function entry(key: string, pattern: string): Entry {
+  return [key, pattern, maskOf(key)];
+}
+
+function formatSource(facts: DateFacts): FormatSource {
+  const entries = [
+    ...SKELETONS.flatMap((skeleton): Array<Entry> => {
       const pattern = facts.formats[skeleton];
       return pattern == null
         ? []
-        : [[skeleton, matchHourLength(skeleton, pattern)]];
+        : [entry(skeleton, matchHourLength(skeleton, pattern))];
     }),
-    ...STYLES.map((style): [string, string] => [
-      facts.dateStyles[style],
-      facts.dateStyles[style],
-    ]),
-    ...STYLES.map((style): [string, string] => [
-      facts.timeStyles[style],
-      facts.timeStyles[style],
-    ]),
+    ...STYLES.map((style) =>
+      entry(facts.dateStyles[style], facts.dateStyles[style]),
+    ),
+    ...STYLES.map((style) =>
+      entry(facts.timeStyles[style], facts.timeStyles[style]),
+    ),
   ];
-  const formats: Record<string, string> = Object.fromEntries(entries);
-  const dates: typeof entries = [];
-  const times: typeof entries = [];
-  for (const entry of entries) {
-    const fields = skeletonOf(entry[0]);
+  const source: FormatSource = {
+    entries,
+    dates: [],
+    times: [],
+    timeStyles: facts.timeStyles,
+  };
+  for (const [key, pattern, mask] of entries) {
+    const fields = skeletonOf(key);
     const hasDate = /[GyYuMLdEcDQqUW]/u.test(fields);
     const hasTime = /[hHkKjmsaBbzvVOX]/u.test(fields);
-    if (hasDate && !hasTime) dates.push(entry);
-    else if (
+    if (hasDate && !hasTime) {
+      const width = widthOfDate(fields);
+      source.dates.push([
+        key,
+        pattern,
+        mask,
+        facts.glue[width],
+        facts.atTime[width],
+      ]);
+    } else if (
       hasTime &&
       !hasDate &&
       (/[hHkK]/u.test(fields) || new Set(fields).size > 1)
     )
-      times.push(entry);
+      source.times.push([key, pattern, mask]);
   }
-  for (const [dateKey, datePattern] of dates) {
-    const width = widthOfDate(skeletonOf(dateKey));
-    const glue = facts.glue[width];
-    const atTime = facts.atTime[width];
-    for (const [timeKey, timePattern] of times)
-      formats[fill(glue, timeKey, dateKey)] = fill(
-        atTime,
-        timePattern,
-        datePattern,
-      );
+  return source;
+}
+
+export function requestOf(
+  options: unknown,
+  required: "any" | "date" | "time",
+  defaults: "all" | "date" | "time",
+): FormatRequest {
+  const value = (name: string): unknown =>
+    typeof options === "object" && options != null
+      ? Reflect.get(options, name)
+      : undefined;
+  const timeStyle = value("timeStyle");
+  if (timeStyle !== undefined || value("dateStyle") !== undefined)
+    return {
+      timeStyle: typeof timeStyle === "string" ? timeStyle : undefined,
+      hasHourCycle:
+        value("hour12") !== undefined || value("hourCycle") !== undefined,
+    };
+  let mask = 0;
+  for (const [name, bit] of Object.entries(OPTION_BITS))
+    if (value(name) !== undefined) mask |= bit;
+  const hasDate = required !== "time" && (mask & 30) !== 0;
+  const hasTime = required !== "date" && (mask & 992) !== 0;
+  if (!hasDate && !hasTime) {
+    if (defaults !== "time") mask |= 14;
+    if (defaults !== "date") mask |= 448;
+  }
+  return { mask };
+}
+
+function candidateCount(source: FormatSource): number {
+  return source.entries.length + source.dates.length * source.times.length;
+}
+
+function maskAt(source: FormatSource, rank: number): number {
+  const direct = source.entries[rank];
+  if (direct != null) return direct[2];
+  const combo = rank - source.entries.length;
+  const date = source.dates[Math.floor(combo / source.times.length)];
+  const time = source.times[combo % source.times.length];
+  return (date?.[2] ?? 0) | (time?.[2] ?? 0);
+}
+
+function candidate(source: FormatSource, rank: number): Entry {
+  const direct = source.entries[rank];
+  if (direct != null) return direct;
+  const combo = rank - source.entries.length;
+  const date = source.dates[Math.floor(combo / source.times.length)];
+  const time = source.times[combo % source.times.length];
+  if (date == null || time == null) return ["", "", 0];
+  const [dateKey, datePattern, dateMask, glue, atTime] = date;
+  const [timeKey, timePattern, timeMask] = time;
+  return [
+    fill(glue, timeKey, dateKey),
+    fill(atTime, timePattern, datePattern),
+    dateMask | timeMask,
+  ];
+}
+
+function extraBits(mask: number, allowed: number): number {
+  let extra = mask & ~allowed;
+  let count = 0;
+  while (extra !== 0) {
+    extra &= extra - 1;
+    count += 1;
+  }
+  return count;
+}
+
+function styleMask(
+  source: FormatSource,
+  request: FormatRequest,
+): number | null {
+  if ("mask" in request) return request.mask;
+  if (request.timeStyle == null || !request.hasHourCycle) return null;
+  return maskOf(source.timeStyles[request.timeStyle as keyof Styles]);
+}
+
+function isSameFields(left: number, right: number): boolean {
+  return (left & ~LOOSE_BITS) === (right & ~LOOSE_BITS);
+}
+
+function comboRanks(source: FormatSource, mask: number): Array<number> {
+  const dateMask = mask & DATE_BITS;
+  const timeMask = mask & ~DATE_BITS;
+  const ranks: Array<number> = [];
+  if (dateMask === 0 || (timeMask & ~LOOSE_BITS) === 0) return ranks;
+  const { dates, entries, times } = source;
+  for (const [dateIndex, date] of dates.entries()) {
+    if ((date[2] & ~dateMask) !== 0) continue;
+    for (const [timeIndex, time] of times.entries())
+      if ((time[2] & ~timeMask) === 0)
+        ranks.push(entries.length + dateIndex * times.length + timeIndex);
+  }
+  return ranks;
+}
+
+export function ranksFor(
+  source: FormatSource,
+  request: FormatRequest,
+): Array<number> {
+  const mask = styleMask(source, request);
+  const { entries } = source;
+  if (mask == null)
+    return entries.flatMap(([key], rank) => (key === "yMd" ? rank : []));
+  const ranks: Array<number> = [];
+  for (const [rank, found] of entries.entries())
+    if (extraBits(found[2], mask) <= 1) ranks.push(rank);
+  ranks.push(...comboRanks(source, mask));
+  const isExact = ranks.some((rank) =>
+    isSameFields(maskAt(source, rank), mask),
+  );
+  return isExact
+    ? ranks
+    : Array.from({ length: candidateCount(source) }, (_, rank) => rank);
+}
+
+export function formatsOf(
+  source: FormatSource,
+  ranks: Iterable<number>,
+): Record<string, string> {
+  const formats: Record<string, string> = {};
+  const sorted = [...ranks].toSorted((left, right) => left - right);
+  for (const rank of sorted) {
+    const [key, pattern] = candidate(source, rank);
+    formats[key] = pattern;
   }
   return formats;
 }
@@ -739,7 +939,7 @@ function dateData(raw: DateFacts, context: Context): unknown {
     hc: [null, "h11", "h12", "h23", "h24"],
     monthStandalone: named(facts.standaloneMonths),
     formats: {
-      gregory: combined(facts),
+      gregory: formatSource(facts),
       ...(patch != null && { [key]: patch.formats }),
     },
     ...(patch != null && { calendarData: { [key]: patch.data } }),
@@ -749,9 +949,9 @@ function dateData(raw: DateFacts, context: Context): unknown {
 export function calendarPatch(
   raw: unknown,
   register: (table: DayTable) => number,
-): { formats: Record<string, string>; data: Record<string, unknown> } {
+): { formats: FormatSource; data: Record<string, unknown> } {
   const facts = markedDays(spacedFacts(raw as DateFacts), register);
-  return { formats: combined(facts), data: calendarFields(facts) };
+  return { formats: formatSource(facts), data: calendarFields(facts) };
 }
 
 export const HOSTED = new Set(["DateTimeFormat"]);

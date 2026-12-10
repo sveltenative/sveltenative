@@ -1,4 +1,10 @@
-import type { DayTable, LocaleEntry, Tables } from "./intl-data.ts";
+import type {
+  DayTable,
+  FormatRequest,
+  FormatSource,
+  LocaleEntry,
+  Tables,
+} from "./intl-data.ts";
 import {
   assemble,
   calendarKey,
@@ -6,9 +12,12 @@ import {
   calendarType,
   DAY_MARK,
   factsRequest,
+  formatsOf,
   HOSTED,
   isCyclic,
   pluralData,
+  ranksFor,
+  requestOf,
   SYNTHESIZED,
 } from "./intl-data.ts";
 
@@ -37,6 +46,21 @@ type CalendarDay = {
 type Call = (kind: string, locale: string, request: string) => string;
 
 type Part = { type: string; value: string };
+
+type DateEntry = {
+  data: Record<string, unknown>;
+  sources: Map<string, FormatSource>;
+  patches: Map<string, Record<string, unknown>>;
+  ranks: Map<string, Set<number>>;
+};
+
+type DateKind = ["any" | "date" | "time", "all" | "date" | "time"];
+
+function dateKind(trigger: string): DateKind {
+  if (trigger === "toLocaleDateString") return ["date", "date"];
+  if (trigger === "toLocaleTimeString") return ["time", "time"];
+  return ["any", "all"];
+}
 
 type Polyfilled = {
   __addLocaleData: (...entries: Array<LocaleEntry>) => void;
@@ -326,11 +350,77 @@ export function installIntl(
     });
   };
 
+  const dates = new Map<string, DateEntry>();
+
+  const registerDates = (
+    tag: string,
+    entry: DateEntry,
+    changed: Set<string>,
+  ): void => {
+    const formats = (calendar: string): Record<string, string> => {
+      const source = entry.sources.get(calendar);
+      return source == null
+        ? {}
+        : formatsOf(source, entry.ranks.get(calendar) ?? []);
+    };
+    const installed = constructorOf("DateTimeFormat");
+    const base = Object.keys(entry.data.formats as object);
+    if (base.some((calendar) => changed.has(calendar)))
+      installed.__addLocaleData({
+        locale: tag,
+        data: {
+          ...entry.data,
+          formats: Object.fromEntries(
+            base.map((calendar) => [calendar, formats(calendar)]),
+          ),
+        },
+      });
+    for (const [calendar, data] of entry.patches)
+      if (changed.has(calendar))
+        installed.__addCalendarLocaleData?.({
+          locale: tag,
+          calendar,
+          formats: formats(calendar),
+          data,
+        });
+  };
+
+  const prepareFormats = (tag: string, request: FormatRequest): void => {
+    const entry = dates.get(tag);
+    if (entry == null) return;
+    const changed = new Set<string>();
+    for (const [calendar, source] of entry.sources) {
+      const known = entry.ranks.get(calendar) ?? new Set<number>();
+      entry.ranks.set(calendar, known);
+      for (const rank of ranksFor(source, request))
+        if (!known.has(rank)) {
+          known.add(rank);
+          changed.add(calendar);
+        }
+    }
+    if (changed.size > 0) registerDates(tag, entry, changed);
+  };
+
   const isSynthesized = (name: string, tag: string): boolean => {
     const data =
       name === "PluralRules" ? pluralData(tables, tag) : fromHost(name, tag);
     if (data == null) return false;
-    constructorOf(name).__addLocaleData({ data, locale: tag });
+    if (name !== "DateTimeFormat") {
+      constructorOf(name).__addLocaleData({ data, locale: tag });
+      return true;
+    }
+    const record = data as Record<string, unknown>;
+    const sources = new Map(
+      Object.entries(record.formats as Record<string, FormatSource>),
+    );
+    const entry: DateEntry = {
+      data: record,
+      sources,
+      patches: new Map(),
+      ranks: new Map(),
+    };
+    dates.set(tag, entry);
+    registerDates(tag, entry, new Set(sources.keys()));
     return true;
   };
 
@@ -358,13 +448,23 @@ export function installIntl(
     for (const tag of candidates) {
       if (name !== "PluralRules" && name !== "DisplayNames")
         isPrepared("PluralRules", tag);
-      if (!isEvery && isPrepared(name, tag)) return locales;
+      const isReady = isPrepared(name, tag);
+      if (isReady && !isEvery) return locales;
     }
     if (isEvery || isPrepared(name, device)) return locales;
     return tags.length === 0 ? ["en-US"] : [...tags, "en-US"];
   };
 
   const requested = new Set<string>();
+
+  const dateTag = (locales: unknown): string => {
+    const known = ready.get("DateTimeFormat") ?? new Map<string, boolean>();
+    return (
+      [...requestedTags(locales), device].find(
+        (candidate) => known.get(candidate) === true,
+      ) ?? "en-US"
+    );
+  };
 
   const withCalendar = (locales: unknown, options: unknown): void => {
     const option: unknown =
@@ -383,31 +483,34 @@ export function installIntl(
     const call = host()?.intlData;
     if (key == null || key === "gregory" || key === "iso8601" || call == null)
       return;
-    const known = ready.get("DateTimeFormat") ?? new Map<string, boolean>();
-    const tags = requestedTags(locales);
-    const tag =
-      [...tags, device].find((candidate) => known.get(candidate) === true) ??
-      "en-US";
-    const data = constructorOf("DateTimeFormat").localeData?.[tag] as
-      | { ca?: Array<string> }
-      | undefined;
-    if (data?.ca?.includes(key) === true || requested.has(`${tag} ${key}`))
+    const tag = dateTag(locales);
+    const entry = dates.get(tag);
+    if (
+      entry == null ||
+      entry.sources.has(key) ||
+      requested.has(`${tag} ${key}`)
+    )
       return;
     requested.add(`${tag} ${key}`);
     const type = calendarType(key);
     const facts = hostFacts(call, "DateTimeFormat", tag, type);
     if (facts == null) return;
     addCalendar(call, type);
-    constructorOf("DateTimeFormat").__addCalendarLocaleData?.({
-      locale: tag,
-      calendar: key,
-      ...calendarPatch(facts, registerDays),
-    });
+    const patch = calendarPatch(facts, registerDays);
+    entry.sources.set(key, patch.formats);
+    entry.patches.set(key, patch.data);
   };
 
-  const withLocales = (name: string, args: Array<unknown>): Array<unknown> => {
+  const withLocales = (
+    name: string,
+    args: Array<unknown>,
+    kind: DateKind = ["any", "date"],
+  ): Array<unknown> => {
     const locales = ensure(name, args[0]);
-    if (name === "DateTimeFormat") withCalendar(args[0], args[1]);
+    if (name === "DateTimeFormat") {
+      withCalendar(args[0], args[1]);
+      prepareFormats(dateTag(args[0]), requestOf(args[1], ...kind));
+    }
     if (locales === args[0]) return args;
     const copy = [...args];
     copy[0] = locales;
@@ -459,7 +562,11 @@ export function installIntl(
       writable: true,
       enumerable: false,
       value(this: unknown, ...args: Array<unknown>): unknown {
-        const result = Reflect.apply(original, this, withLocales(name, args));
+        const result = Reflect.apply(
+          original,
+          this,
+          withLocales(name, args, dateKind(key)),
+        );
         return typeof result === "string" ? unmarked(result) : result;
       },
     });
