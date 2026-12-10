@@ -692,7 +692,7 @@ export function dispatch(target: EventTarget, event: Event): void {
   slot.isImmediateStopped = false;
 }
 
-function family<T extends object>(
+export function family<T extends object>(
   key: keyof T & string,
 ): {
   init: (event: Event, data: T) => void;
