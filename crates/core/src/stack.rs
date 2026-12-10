@@ -368,6 +368,17 @@ impl Core {
                     ) => Flow::Inline,
                     Some(Display::TableColumn | Display::TableColumnGroup | Display::None)
                     | None => Flow::Other,
+                    Some(display)
+                        if display.is_table_part()
+                            && self
+                                .tree()
+                                .get(node.node)
+                                .and_then(|item| item.parent)
+                                .and_then(|parent| self.style(parent))
+                                .is_some_and(|parent| parent.display == Display::Inline) =>
+                    {
+                        Flow::Inline
+                    }
                     Some(_) => Flow::Block,
                 }
             }

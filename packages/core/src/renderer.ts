@@ -3533,11 +3533,11 @@ function scrollWith(
   const position = {
     x: Math.max(
       0 - originX,
-      Math.min(end.x, width - scroller.clientWidth - originX),
+      Math.min(end.x, Math.round(width) - scroller.clientWidth - originX),
     ),
     y: Math.max(
       0 - originY,
-      Math.min(end.y, height - scroller.clientHeight - originY),
+      Math.min(end.y, Math.round(height) - scroller.clientHeight - originY),
     ),
   };
   const isMoving =

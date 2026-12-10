@@ -104,14 +104,22 @@ fn blank_needs_layout(core: &Core, id: NodeId, parent: NodeId) -> bool {
     };
     match &tree.node(previous).kind {
         Kind::Text(text) => !ends_blank(text),
-        Kind::Element(element) => {
-            element.tag != "br"
-                && core
-                    .style(previous)
-                    .is_some_and(|style| style.display.is_inline_level())
-        }
+        Kind::Element(element) => element.tag != "br" && inline_level(core, previous),
         _ => false,
     }
+}
+
+fn inline_level(core: &Core, id: NodeId) -> bool {
+    core.style(id).is_some_and(|style| {
+        style.display.is_inline_level()
+            || style.display.is_table_part()
+                && core
+                    .tree()
+                    .node(id)
+                    .parent
+                    .and_then(|parent| core.style(parent))
+                    .is_some_and(|parent| parent.display == Display::Inline)
+    })
 }
 
 fn ends_blank(text: &str) -> bool {
@@ -434,10 +442,7 @@ fn neighbor(core: &Core, id: NodeId, forward: bool) -> Option<Neighbor> {
                     if element.tag == "br" {
                         return Some(Neighbor::Break);
                     }
-                    return core
-                        .style(candidate)
-                        .is_some_and(|style| style.display.is_inline_level())
-                        .then_some(Neighbor::Atomic);
+                    return inline_level(core, candidate).then_some(Neighbor::Atomic);
                 }
             }
             _ => {}

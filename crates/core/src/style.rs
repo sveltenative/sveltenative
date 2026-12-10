@@ -179,6 +179,8 @@ pub enum TextAlign {
     Right,
     Center,
     WebkitCenter,
+    WebkitLeft,
+    WebkitRight,
     Justify,
 }
 
@@ -2222,6 +2224,8 @@ impl ComputedStyle {
                     "right" => TextAlign::Right,
                     "center" | "-internal-center" => TextAlign::Center,
                     "-webkit-center" => TextAlign::WebkitCenter,
+                    "-webkit-left" => TextAlign::WebkitLeft,
+                    "-webkit-right" => TextAlign::WebkitRight,
                     "justify" => TextAlign::Justify,
                     _ => return false,
                 };
@@ -4682,6 +4686,24 @@ impl Styler {
                         Some(value) => vars.insert(name, value),
                         None => vars.remove(&name),
                     };
+                }
+            }
+        }
+        if !is_pseudo
+            && lookup
+                .tree
+                .element(id)
+                .is_some_and(|element| element.tag == "textarea")
+        {
+            for axis in 0..2 {
+                let overflow = if axis == 0 {
+                    &mut style.overflow_x
+                } else {
+                    &mut style.overflow_y
+                };
+                if *overflow == Overflow::Visible {
+                    *overflow = Overflow::Scroll;
+                    style.overflow_auto[axis] = true;
                 }
             }
         }
