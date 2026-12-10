@@ -91,19 +91,20 @@ impl Core {
             });
         let z = style.z_index.filter(|_| positioned || item);
         let paint = &style.paint;
-        let promised = paint.will_change.split(", ").any(|name| {
-            matches!(
-                name,
-                "transform"
-                    | "translate"
-                    | "scale"
-                    | "rotate"
-                    | "opacity"
-                    | "filter"
-                    | "perspective"
-                    | "isolation"
-            )
-        });
+        let promised = &*paint.will_change != "auto"
+            && paint.will_change.split(", ").any(|name| {
+                matches!(
+                    name,
+                    "transform"
+                        | "translate"
+                        | "scale"
+                        | "rotate"
+                        | "opacity"
+                        | "filter"
+                        | "perspective"
+                        | "isolation"
+                )
+            });
         let stacking = node.id == HTML
             || z.is_some()
             || matches!(style.position, Position::Fixed | Position::Sticky)

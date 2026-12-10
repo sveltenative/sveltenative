@@ -924,8 +924,13 @@ impl Frames {
         known
     }
 
-    fn remember(&mut self, node: &crate::layout::RenderNode, converted: &SnNode, boundary: bool) {
-        let print = fingerprint(converted);
+    fn remember(
+        &mut self,
+        node: &crate::layout::RenderNode,
+        converted: &SnNode,
+        print: u64,
+        boundary: bool,
+    ) {
         self.seen.insert(
             converted.id,
             Sent {
@@ -981,7 +986,7 @@ impl Frames {
             {
                 self.nodes.push(converted);
             }
-            self.remember(node, &converted, layer.boundary);
+            self.remember(node, &converted, print, layer.boundary);
         }
         self.removed
             .extend(previous.keys().filter(|id| !self.seen.contains_key(id)));
@@ -1081,9 +1086,16 @@ impl Frames {
                 pass.check(core, &self.seen, position, false);
             }
         }
-        let mut pending = pass.pending;
-        pending.sort_unstable_by_key(|(position, _, _)| *position);
-        for (position, mut converted, forced) in pending {
+        let pending = pass.pending;
+        let mut order: Vec<(usize, u32)> = pending
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| (entry.position, at as u32))
+            .collect();
+        order.sort_unstable();
+        for (position, at) in order {
+            let entry = &pending[at as usize];
+            let mut converted = entry.node;
             if let Some(&ordinal) = ordinals.get(&converted.id) {
                 converted.index = ordinal;
             }
@@ -1091,11 +1103,15 @@ impl Frames {
                 continue;
             }
             let print = fingerprint(&converted);
-            let node = &core.rendered()[position];
-            if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || forced {
+            if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || entry.forced {
                 self.nodes.push(converted);
             }
-            self.remember(node, &converted, core.layer(node).boundary);
+            self.remember(
+                &core.rendered()[position],
+                &converted,
+                print,
+                entry.boundary,
+            );
         }
     }
 }
@@ -1105,7 +1121,14 @@ struct Pass {
     reindex: HashSet<u32>,
     visited: HashSet<u32>,
     rescan: Vec<usize>,
-    pending: Vec<(usize, SnNode, bool)>,
+    pending: Vec<Pending>,
+}
+
+struct Pending {
+    position: usize,
+    node: SnNode,
+    forced: bool,
+    boundary: bool,
 }
 
 impl Pass {
@@ -1135,7 +1158,12 @@ impl Pass {
                 converted.index = sent.index;
             }
         }
-        self.pending.push((position, converted, forced));
+        self.pending.push(Pending {
+            position,
+            node: converted,
+            forced,
+            boundary: slot.layer.boundary,
+        });
     }
 }
 

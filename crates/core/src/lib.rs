@@ -64,6 +64,12 @@ fn stale(code: u32, id: NodeId) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Exact {
+    above: [f64; 2],
+    top: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct Changes {
     pub layout: bool,
@@ -110,7 +116,6 @@ pub struct Core {
     surface_nodes: Vec<(NodeId, Vec<RenderNode>)>,
     surfaces: rustc_hash::FxHashMap<NodeId, Surface>,
     font_status: rustc_hash::FxHashMap<String, u8>,
-    placements: std::cell::OnceCell<Vec<paint::Projective>>,
     dirty: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
@@ -145,7 +150,6 @@ impl Core {
             surface_nodes: Vec::new(),
             surfaces: rustc_hash::FxHashMap::default(),
             font_status: rustc_hash::FxHashMap::default(),
-            placements: std::cell::OnceCell::new(),
             dirty: true,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
@@ -717,7 +721,7 @@ impl Core {
                 self.a11y.moved.clear();
                 self.a11y.geometry = true;
             } else {
-                self.a11y.moved.push((id, true));
+                self.a11y.moved.push((id, a11y::Move::Subtree));
             }
         }
     }
@@ -922,7 +926,6 @@ impl Core {
         if !self.dirty {
             return;
         }
-        self.placements.take();
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
@@ -983,12 +986,16 @@ impl Core {
                             }
                             if let Some(node) = self.render_node(id) {
                                 let node = node.node;
-                                let subtree = shifted.contains(&node)
-                                    || self.style(node).is_some_and(|style| {
-                                        style.paint.has_transform()
-                                            || style.paint.perspective.is_some()
-                                    });
-                                self.a11y.moved.push((node, subtree));
+                                let kind = if self.style(node).is_some_and(|style| {
+                                    style.paint.has_transform() || style.paint.perspective.is_some()
+                                }) {
+                                    a11y::Move::Subtree
+                                } else if shifted.contains(&node) {
+                                    a11y::Move::Shift
+                                } else {
+                                    a11y::Move::Own
+                                };
+                                self.a11y.moved.push((node, kind));
                             }
                         }
                     }
@@ -1731,10 +1738,6 @@ impl Core {
             .filter(|&parent| parent < index)
     }
 
-    pub(crate) fn prime_placements(&self) {
-        self.placements.get_or_init(|| self.placements_of(false));
-    }
-
     fn placement_at(&self, index: usize) -> paint::Projective {
         let mut chain = vec![index];
         let mut current = index;
@@ -1747,17 +1750,6 @@ impl Core {
             placement = paint::project(&placement, &self.step(link, false));
         }
         placement
-    }
-
-    fn placements_of(&self, scrolled: bool) -> Vec<paint::Projective> {
-        let mut placements: Vec<paint::Projective> = Vec::with_capacity(self.render.len());
-        for index in 0..self.render.len() {
-            let base = self
-                .parent_index(index)
-                .map_or(paint::IDENTITY_PROJECTIVE, |parent| placements[parent]);
-            placements.push(paint::project(&base, &self.step(index, scrolled)));
-        }
-        placements
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [values::Rgba; 4])> {
@@ -1884,19 +1876,124 @@ impl Core {
         self.fragments(id).first().map(|node| node.content)
     }
 
+    pub(crate) fn exact_offsets(&self) -> Vec<Exact> {
+        let mut out: Vec<Exact> = Vec::with_capacity(self.render.len());
+        for index in 0..self.render.len() {
+            let inherited = self.parent_index(index).map_or(
+                Exact {
+                    above: [0.0, 0.0],
+                    top: None,
+                },
+                |parent| out[parent],
+            );
+            out.push(self.exact_step(index, inherited));
+        }
+        out
+    }
+
+    fn exact_step(&self, index: usize, inherited: Exact) -> Exact {
+        if inherited.top.is_some() {
+            return inherited;
+        }
+        let node = &self.render[index];
+        if self.local_transform(node).is_some() {
+            return Exact {
+                above: inherited.above,
+                top: Some(index),
+            };
+        }
+        Exact {
+            above: [
+                inherited.above[0] + f64::from(node.frame.x),
+                inherited.above[1] + f64::from(node.frame.y),
+            ],
+            top: None,
+        }
+    }
+
+    fn exact_at(&self, index: usize) -> Exact {
+        let mut chain = vec![index];
+        while let Some(parent) = self.parent_index(chain[chain.len() - 1]) {
+            chain.push(parent);
+        }
+        let mut exact = Exact {
+            above: [0.0, 0.0],
+            top: None,
+        };
+        for &link in chain.iter().rev() {
+            exact = self.exact_step(link, exact);
+        }
+        exact
+    }
+
+    pub(crate) fn exact_frame(
+        &self,
+        id: NodeId,
+        cache: Option<&[Exact]>,
+    ) -> Option<([f64; 4], bool)> {
+        let fragments = self.fragments(id);
+        let class = fragments.first()?.paint.class();
+        let start = self.render_index[&id];
+        let mut out: Option<[f64; 4]> = None;
+        let mut rigid = true;
+        for index in (start..start + fragments.len())
+            .filter(|&index| self.render[index].paint.class() == class)
+        {
+            let exact = cache.map_or_else(|| self.exact_at(index), |cache| cache[index]);
+            let frame = self.render[index].frame;
+            let [x, y] = exact.above;
+            let rect = match exact.top {
+                None => [
+                    x,
+                    y,
+                    x + f64::from(frame.width),
+                    y + f64::from(frame.height),
+                ],
+                Some(top) => {
+                    rigid = false;
+                    let mut chain = vec![index];
+                    while chain[chain.len() - 1] != top {
+                        let Some(parent) = self.parent_index(chain[chain.len() - 1]) else {
+                            break;
+                        };
+                        chain.push(parent);
+                    }
+                    let mut matrix = paint::IDENTITY_PROJECTIVE;
+                    for &link in chain.iter().rev() {
+                        matrix = paint::project(&matrix, &self.step(link, false));
+                    }
+                    let [left, upper, width, height] =
+                        paint::extent(&matrix, frame.width, frame.height);
+                    let [left, upper] = [x + f64::from(left), y + f64::from(upper)];
+                    [
+                        left,
+                        upper,
+                        left + f64::from(width),
+                        upper + f64::from(height),
+                    ]
+                }
+            };
+            out = Some(out.map_or(rect, |other| {
+                [
+                    other[0].min(rect[0]),
+                    other[1].min(rect[1]),
+                    other[2].max(rect[2]),
+                    other[3].max(rect[3]),
+                ]
+            }));
+        }
+        out.map(|rect| (rect, rigid))
+    }
+
     pub fn layout_frame(&self, id: NodeId) -> Option<Frame> {
         let fragments = self.fragments(id);
         let class = fragments.first()?.paint.class();
         let start = self.render_index[&id];
-        let placements = self.placements.get();
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
             .map(|index| {
                 let frame = &self.render[index].frame;
-                let placement = match placements {
-                    Some(placements) => placements[index],
-                    None => self.placement_at(index),
-                };
+                let placement = self.placement_at(index);
                 let [x, y, width, height] = paint::extent(&placement, frame.width, frame.height);
                 Frame {
                     x,
