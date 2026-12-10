@@ -515,17 +515,19 @@ These properties are not supported:
 
 ## CSS Transforms
 
-| Property           | Values                                                                        | Not supported             |
-| ------------------ | ----------------------------------------------------------------------------- | ------------------------- |
-| `rotate`           | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
-| `scale`            | `none`, `<number>`, `<percentage>`                                            |                           |
-| `transform`        | `none`, `<transform-list>`                                                    |                           |
-| `transform-origin` | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
-| `translate`        | `none`, `<length-percentage>`, `<length>`                                     |                           |
+| Property             | Values                                                                        | Not supported             |
+| -------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| `perspective`        | `none`, `<length>`                                                            |                           |
+| `perspective-origin` | `<position>`                                                                  |                           |
+| `rotate`             | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
+| `scale`              | `none`, `<number>`, `<percentage>`                                            |                           |
+| `transform`          | `none`, `<transform-list>`                                                    |                           |
+| `transform-origin`   | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
+| `translate`          | `none`, `<length-percentage>`, `<length>`                                     |                           |
 
 These properties are not supported:
 
-`backface-visibility`, `perspective`, `perspective-origin`, `transform-box`, `transform-style`
+`backface-visibility`, `transform-box`, `transform-style`
 
 ## CSS Transitions
 

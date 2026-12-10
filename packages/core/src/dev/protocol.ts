@@ -99,7 +99,7 @@ export const OPERATIONS = {
   pick: {
     args: "<file>...",
     summary:
-      "Completes the open file picker with these files, through the same host path a user's pick takes.",
+      "Completes a file picker that is already open with these files, the same way the host handles a user's own pick.",
   },
   goto: {
     args: "<url>",
