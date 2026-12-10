@@ -59,6 +59,7 @@ async function until(isReady: () => Promise<boolean>): Promise<void> {
 const server = await createServer({
   root,
   configFile: config,
+  cacheDir: `${root}/.vite`,
   mode: "development",
   logLevel: "error",
   server: { port: 0 },
