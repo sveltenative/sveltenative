@@ -992,7 +992,7 @@ fn node_of(
         perspective: [transform[2], transform[5], transform[8]],
         paint_order: slot.layer.order,
         stacking: slot.layer.stacking,
-        pointer_events: style.pointer_events,
+        pointer_events: style.pointer_events != 1,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
         } else {
@@ -2494,6 +2494,11 @@ pub(crate) fn export_svg(
                 out.pixel_height = bitmap.height;
             }
             Command::Shape { .. } | Command::Foreign { .. } => continue,
+            Command::Text { run, .. }
+                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
+            {
+                continue;
+            }
             Command::Text {
                 node,
                 run,
@@ -2504,7 +2509,8 @@ pub(crate) fn export_svg(
                 out.node = *node;
                 out.rect = [run.x, run.y, run.width, run.ascent + run.descent];
                 out.path.transform = moved(
-                    &run.local
+                    &run.paint
+                        .or(run.local)
                         .map_or(*transform, |local| concat(transform, &local)),
                 );
                 out.text = run.text.as_ptr();

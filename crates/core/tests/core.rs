@@ -894,7 +894,7 @@ fn svg_drawings_change_only_with_their_subtree() {
     core.update();
     let key = core.drawing_key(svg);
     assert_ne!(key, 0);
-    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(2));
+    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(3));
 
     let mut more = Builder::new();
     more.next = 100;
@@ -992,7 +992,10 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     core.update();
     assert_eq!(core.drawing_key(svg), 0);
     let list = core.svg_image(svg, [48.0, 48.0]).expect("an svg");
-    let [sveltenative_core::vector::Command::Stroke { shape, .. }] = list.commands.as_slice()
+    let [
+        sveltenative_core::vector::Command::Stroke { shape, .. },
+        sveltenative_core::vector::Command::Shape { .. },
+    ] = list.commands.as_slice()
     else {
         panic!("one stroke: {:?}", list.commands);
     };
@@ -1163,13 +1166,13 @@ fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
         .map(|run| (run.text.clone(), run.x, run.letter_spacing, run.local))
         .collect();
     let texts: Vec<&str> = runs.iter().map(|run| run.0.as_str()).collect();
-    assert_eq!(texts, ["AB", "C", "D", "EF", "ABCD"]);
+    assert_eq!(texts, ["A", "B", "C", "D", "E", "F", "ABCD"]);
     let starts: Vec<f32> = runs.iter().map(|run| run.1).collect();
-    assert_eq!(starts, [10.0, 76.0, 177.0, 261.0, 10.0]);
+    assert_eq!(starts, [10.0, 43.0, 76.0, 177.0, 261.0, 294.0, 10.0]);
     assert_eq!(runs[0].2, 17.0);
-    assert_eq!(runs[3].2, 17.0);
-    assert_eq!(runs[4].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
-    assert_eq!(list.runs[4].bounds()[2], 200.0);
+    assert_eq!(runs[5].2, 17.0);
+    assert_eq!(runs[6].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
+    assert_eq!(list.runs[6].bounds()[2], 200.0);
 }
 
 #[test]
