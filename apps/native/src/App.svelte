@@ -3,6 +3,7 @@
   import Slider from "./Slider.svelte";
 
   const model = Device.model();
+  let slider: ReturnType<typeof Slider>;
   let volume = $state(40);
   let battery = $state<number | null>(null);
   let isTicking = $state(false);
@@ -18,7 +19,7 @@
 
 <main>
   <h1>Native code on {model}</h1>
-  <Slider bind:value={volume} label="Volume" />
+  <Slider bind:this={slider} bind:value={volume} label="Volume" />
   <p class="volume">Volume {volume}</p>
   <div class="actions">
     <button onclick={() => Device.haptic("medium")}>Tap</button>
@@ -30,6 +31,7 @@
     <button onclick={() => (isTicking = !isTicking)}
       >{isTicking ? "Stop" : "Tick"}</button
     >
+    <button onclick={() => slider.reset()}>Reset</button>
   </div>
   <p class="battery">
     Battery {battery == null ? "unknown" : `${Math.round(battery * 100)}%`}

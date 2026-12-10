@@ -624,7 +624,7 @@ impl Core {
                 op::SET_NATURAL_SIZE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.natural =
-                            (args[1] > 0 && args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
+                            (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
                     }
                     self.layout.invalidate(&self.tree, args[0]);
                 }

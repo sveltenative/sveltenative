@@ -52,8 +52,17 @@ final class SliderView: UIView {
     fatalError("init(coder:) is not supported")
   }
 
+  override var intrinsicContentSize: CGSize {
+    hosting.intrinsicContentSize
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     hosting.frame = bounds
+  }
+
+  func reset() {
+    model.value = model.min
+    model.onChange(model.min)
   }
 }

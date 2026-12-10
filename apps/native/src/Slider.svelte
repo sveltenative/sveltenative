@@ -14,25 +14,33 @@
     step?: number;
     label: string;
   } = $props();
+
+  const ref = slider.ref();
+
+  export function reset(): void {
+    ref.reset();
+  }
 </script>
 
 <div
   class="slider"
-  {@attach slider(() => ({
-    value,
-    min,
-    max,
-    step,
-    label,
-    onchange: (detail) => {
-      value = detail.value;
-    },
-  }))}
+  {@attach slider(
+    () => ({
+      value,
+      min,
+      max,
+      step,
+      label,
+      onchange: (detail) => {
+        value = detail.value;
+      },
+    }),
+    ref,
+  )}
 ></div>
 
 <style>
   .slider {
     align-self: stretch;
-    height: 44px;
   }
 </style>
