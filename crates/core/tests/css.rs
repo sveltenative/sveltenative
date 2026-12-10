@@ -940,3 +940,37 @@ fn predefined_color_spaces_convert_to_srgb() {
     assert_eq!(bytes("color(rec2020 0.2 0.3 0.4)"), [36, 94, 118]);
     assert_eq!(bytes("color(prophoto-rgb 0.9 0.1 0.1)"), [255, 0, 24]);
 }
+
+#[test]
+fn form_controls_take_the_user_agent_font() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { font: italic 700 20px/3 Georgia; letter-spacing: 2px; word-spacing: 3px;
+                text-indent: 5px; text-transform: uppercase; }",
+    );
+    let controls = ["button", "input", "select", "textarea"].map(|tag| b.element(BODY, tag, &[]));
+    let mut core = b.core();
+    core.update();
+    for (control, family) in controls
+        .into_iter()
+        .zip(["Arial", "Arial", "Arial", "monospace"])
+    {
+        for (name, expected) in [
+            ("font-family", family),
+            ("font-size", "13.3333px"),
+            ("font-weight", "400"),
+            ("font-style", "normal"),
+            ("line-height", "normal"),
+            ("letter-spacing", "normal"),
+            ("word-spacing", "0px"),
+            ("text-indent", "0px"),
+            ("text-transform", "none"),
+        ] {
+            assert_eq!(
+                value(&mut core, control, name),
+                expected,
+                "{name} of {control}"
+            );
+        }
+    }
+}
