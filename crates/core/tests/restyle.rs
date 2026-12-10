@@ -1,0 +1,254 @@
+use std::time::Instant;
+use sveltenative_core::style::Env;
+use sveltenative_core::text::Ahem;
+use sveltenative_core::tree::BODY;
+use sveltenative_core::{Core, op};
+
+const TAILWIND: &str = include_str!("fixtures/tailwind.css");
+
+struct Page {
+    words: Vec<u32>,
+    strings: Vec<String>,
+    next: u32,
+    nodes: u32,
+}
+
+impl Page {
+    fn string(&mut self, value: &str) -> u32 {
+        self.strings.push(value.to_owned());
+        (self.strings.len() - 1) as u32
+    }
+
+    fn element(&mut self, parent: u32, tag: &str, class: &str) -> u32 {
+        let id = self.next;
+        self.next += 1;
+        self.nodes += 1;
+        let tag = self.string(tag);
+        self.words.extend([op::CREATE_ELEMENT, id, tag]);
+        if !class.is_empty() {
+            let (name, value) = (self.string("class"), self.string(class));
+            self.words.extend([op::SET_ATTR, id, name, value]);
+        }
+        self.words.extend([op::INSERT, parent, id, op::NONE]);
+        id
+    }
+
+    fn text(&mut self, parent: u32, value: &str) {
+        let id = self.next;
+        self.next += 1;
+        self.nodes += 1;
+        let text = self.string(value);
+        self.words
+            .extend([op::CREATE_TEXT, id, text, op::INSERT, parent, id, op::NONE]);
+    }
+}
+
+fn page() -> (Core, Vec<u32>, u32) {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let css = page.string(TAILWIND);
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let main = page.element(BODY, "main", "mx-auto flex max-w-lg flex-col gap-6 p-4");
+    let mut paragraphs = Vec::new();
+    for section in 0..30 {
+        let card = page.element(
+            main,
+            "section",
+            "flex flex-col gap-3 rounded-lg border border-border p-4",
+        );
+        let heading = page.element(card, "h2", "font-medium");
+        page.text(heading, &format!("Section {section}"));
+        let paragraph = page.element(card, "p", "text-sm text-muted-foreground");
+        page.text(paragraph, "A paragraph that describes the section.");
+        paragraphs.push(paragraph);
+        if section == 12 {
+            for word in 0..70 {
+                let link = page.element(paragraph, "a", "underline");
+                page.text(link, &format!("word {word}"));
+                let note = page.element(paragraph, "span", "text-xs");
+                let emphasis = page.element(note, "i", "");
+                page.text(emphasis, "note");
+            }
+        }
+        let list = page.element(card, "ol", "flex flex-col text-sm");
+        for item in 0..8 {
+            let row = page.element(
+                list,
+                "li",
+                "flex justify-between border-b border-border py-2",
+            );
+            let name = page.element(row, "span", "");
+            page.text(name, &format!("Item {item}"));
+            let score = page.element(row, "span", "text-muted-foreground");
+            page.text(score, &format!("{}", item * 7));
+        }
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    (core, paragraphs, page.nodes)
+}
+
+fn set_class(core: &mut Core, id: u32, class: &str) {
+    let strings = vec!["class".to_owned(), class.to_owned()];
+    core.apply(&[op::SET_ATTR, id, 0, 1], &strings)
+        .expect("set class");
+}
+
+fn set_attribute(core: &mut Core, id: u32, name: &str, value: &str) {
+    let strings = vec![name.to_owned(), value.to_owned()];
+    core.apply(&[op::SET_ATTR, id, 0, 1], &strings)
+        .expect("set attribute");
+}
+
+fn restyled(core: &mut Core) -> u32 {
+    core.update();
+    core.take_stats().restyled
+}
+
+#[test]
+fn a_class_or_attribute_change_restyles_only_what_its_selectors_reach() {
+    let (mut core, paragraphs, nodes) = page();
+    assert!(nodes > 1_600);
+    set_class(
+        &mut core,
+        paragraphs[11],
+        "text-sm text-muted-foreground rounded",
+    );
+    assert_eq!(restyled(&mut core), 1);
+    let paragraph = paragraphs[12];
+    set_class(
+        &mut core,
+        paragraph,
+        "text-sm text-muted-foreground rounded",
+    );
+    assert_eq!(restyled(&mut core), 71);
+    set_attribute(&mut core, paragraph, "data-state", "open");
+    assert_eq!(restyled(&mut core), 1);
+    set_attribute(&mut core, paragraph, "title", "Section");
+    assert_eq!(restyled(&mut core), 1);
+    set_class(&mut core, paragraph, "text-sm text-destructive rounded");
+    assert_eq!(restyled(&mut core), 211);
+}
+
+fn family(css: &str) -> (Core, [u32; 6]) {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(css);
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let first = page.element(BODY, "div", "");
+    let target = page.element(BODY, "div", "");
+    let child = page.element(target, "p", "");
+    let grandchild = page.element(child, "span", "");
+    let next = page.element(BODY, "div", "");
+    let last = page.element(BODY, "div", "");
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    (core, [first, target, child, grandchild, next, last])
+}
+
+#[test]
+fn invalidation_follows_the_combinators_after_a_changed_class() {
+    let cases = [
+        (".on { width: 1px }", 1),
+        (".on { color: red }", 3),
+        (".on > p { width: 1px }", 2),
+        (".on span { width: 1px }", 3),
+        (".on + div { width: 1px }", 2),
+        (".on ~ div { width: 1px }", 3),
+        (".on + div p { width: 1px }", 2),
+        (".on ~ div span { width: 1px }", 3),
+        (":is(.on, .off) span { width: 1px }", 3),
+        ("div:not(.on) > p { width: 1px }", 2),
+        (".other { width: 1px }", 1),
+    ];
+    for (css, expected) in cases {
+        let (mut core, [_, target, ..]) = family(css);
+        set_class(&mut core, target, "on");
+        assert_eq!(restyled(&mut core), expected, "{css}");
+    }
+}
+
+#[test]
+fn invalidation_follows_attribute_and_id_selectors() {
+    let (mut core, [first, target, _, grandchild, ..]) =
+        family("[data-open] span { margin-left: 4px } #hero ~ div { width: 3px }");
+    set_attribute(&mut core, target, "data-open", "");
+    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(
+        core.css_value(grandchild, "margin-left").as_deref(),
+        Some("4px")
+    );
+    set_attribute(&mut core, target, "data-closed", "");
+    assert_eq!(restyled(&mut core), 1);
+    set_attribute(&mut core, first, "id", "hero");
+    assert_eq!(restyled(&mut core), 4);
+    assert_eq!(core.frame(target).map(|frame| frame.width), Some(3.0));
+}
+
+#[test]
+fn children_that_inherit_a_reset_property_follow_their_parent() {
+    let (mut core, [_, target, child, grandchild, ..]) =
+        family(".pad { padding-left: 9px } p { padding-left: inherit }");
+    set_class(&mut core, target, "pad");
+    assert_eq!(restyled(&mut core), 2);
+    assert_eq!(
+        core.css_value(child, "padding-left").as_deref(),
+        Some("9px")
+    );
+    assert_eq!(
+        core.css_value(grandchild, "padding-left").as_deref(),
+        Some("0px")
+    );
+}
+
+#[test]
+#[ignore = "benchmark: cargo test --release --test restyle -- --ignored --nocapture"]
+fn class_toggle_benchmark() {
+    let (mut core, paragraphs, nodes) = page();
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(200);
+    let mut restyled = 0;
+    let start = Instant::now();
+    for run in 0..runs {
+        let paragraph = paragraphs[12];
+        let class = if run % 2 == 0 {
+            "text-sm text-destructive"
+        } else {
+            "text-sm text-muted-foreground"
+        };
+        set_class(&mut core, paragraph, class);
+        core.update();
+        restyled += core.take_stats().restyled;
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+    println!(
+        "{nodes} nodes: {elapsed:.3} ms per class toggle, {} restyled",
+        restyled as f64 / runs as f64
+    );
+    let start = Instant::now();
+    for run in 0..runs {
+        set_attribute(&mut core, paragraphs[12], "data-run", &run.to_string());
+        core.update();
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+    println!("{elapsed:.3} ms per attribute change");
+}

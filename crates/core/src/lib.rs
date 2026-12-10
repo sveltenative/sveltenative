@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod font;
 pub mod generated;
 pub mod grid;
+mod invalidation;
 pub mod layout;
 pub mod motion;
 pub mod paint;
@@ -62,6 +63,23 @@ const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
+
+const STATE_ATTRIBUTES: &[&str] = &[
+    "disabled",
+    "checked",
+    "placeholder",
+    "value",
+    "href",
+    "type",
+    "readonly",
+    "contenteditable",
+    "required",
+    "open",
+    "dir",
+    "lang",
+    "cellpadding",
+    "border",
+];
 
 fn stale(code: u32, id: NodeId) {
     if cfg!(debug_assertions) {
@@ -463,6 +481,49 @@ impl Core {
         }
     }
 
+    fn attribute_restyle(&mut self, id: NodeId, name: &str, before: &[String]) {
+        let map = self.styler.invalidation();
+        let mut scope = map.attribute(name).unwrap_or_default();
+        let after = self.keys(id, name);
+        let lookup = |key: &str| match name {
+            "class" => map.class(key),
+            "id" => map.id(key),
+            _ => None,
+        };
+        for key in before.iter().filter(|key| !after.contains(key)) {
+            scope.merge(lookup(key).unwrap_or_default());
+        }
+        for key in after.iter().filter(|key| !before.contains(key)) {
+            scope.merge(lookup(key).unwrap_or_default());
+        }
+        self.invalidate(
+            id,
+            if scope.descendants {
+                RESTYLE_SUBTREE
+            } else {
+                RESTYLE_SELF
+            },
+        );
+        if scope.children && !scope.descendants {
+            let children: Vec<NodeId> = self.tree.element_children(id).collect();
+            for child in children {
+                self.invalidate(child, RESTYLE_SELF);
+            }
+        }
+        let bits = if scope.sibling_descendants {
+            RESTYLE_SUBTREE
+        } else {
+            RESTYLE_SELF
+        };
+        let mut siblings = self.element_siblings(id, scope.siblings, true);
+        if scope.preceding {
+            siblings.extend(self.element_siblings(id, Reach::All, false));
+        }
+        for sibling in siblings {
+            self.invalidate(sibling, bits);
+        }
+    }
+
     fn element_changed(&mut self, id: NodeId) {
         self.invalidate(id, RESTYLE_SUBTREE);
         let bits = self.sibling_bits();
@@ -616,23 +677,25 @@ impl Core {
                         .as_ref()
                         .filter(|_| name == "style")
                         .and_then(|base| css::absolutize(value, base));
+                    let before = self.keys(args[0], name);
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.set_attr(name, resolved.as_deref().unwrap_or(value));
                     }
                     if name == SURFACE {
                         self.surface_changed(args[0]);
                     }
-                    self.attribute_changed(args[0], name);
+                    self.attribute_changed(args[0], name, &before);
                 }
                 op::REMOVE_ATTR => {
                     let name = text(args[1])?;
+                    let before = self.keys(args[0], name);
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.remove_attr(name);
                     }
                     if name == SURFACE {
                         self.surface_changed(args[0]);
                     }
-                    self.attribute_changed(args[0], name);
+                    self.attribute_changed(args[0], name, &before);
                 }
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
@@ -769,8 +832,23 @@ impl Core {
         self.touched.clear();
     }
 
-    fn attribute_changed(&mut self, id: NodeId, name: &str) {
-        self.element_changed(id);
+    fn keys(&self, id: NodeId, name: &str) -> Vec<String> {
+        let Some(element) = self.tree.element(id) else {
+            return Vec::new();
+        };
+        match name {
+            "class" => element.classes.clone(),
+            "id" => element.id.iter().cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
+        if STATE_ATTRIBUTES.contains(&name) {
+            self.element_changed(id);
+        } else {
+            self.attribute_restyle(id, name, before);
+        }
         if matches!(name, "id" | "for") {
             self.a11y.relink();
         }
@@ -844,14 +922,15 @@ impl Core {
         if full {
             self.styler.prepare(&self.env);
         }
+        self.styler.begin_restyle();
         let initial = ComputedStyle::initial(&self.env);
         let mut rem = self.styles[HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let viewport = [self.env.width, self.env.height];
         let has_surfaces = !self.layout.surfaces.is_empty();
-        let mut stack = vec![(HTML, full, false, op::NONE)];
-        while let Some((id, forced, parent_hidden, surface)) = stack.pop() {
+        let mut stack = vec![(HTML, full, false, false, op::NONE)];
+        while let Some((id, forced, reset, parent_hidden, surface)) = stack.pop() {
             let surface = if has_surfaces && self.layout.surfaces.contains(&id) {
                 id
             } else {
@@ -859,8 +938,12 @@ impl Core {
             };
             let flags = std::mem::take(&mut self.restyle[id]);
             let mut force_children = forced || flags & RESTYLE_SUBTREE != 0;
-            let needs_compute =
-                force_children || flags & RESTYLE_SELF != 0 || self.styles[id].is_none();
+            let mut reset_children = false;
+            let needs_compute = force_children
+                || flags & RESTYLE_SELF != 0
+                || self.styles[id]
+                    .as_ref()
+                    .is_none_or(|style| reset && style.explicit_inherit);
             if needs_compute || flags & RESTYLE_ANIMATION != 0 {
                 self.layout.stats.restyled += 1;
                 let parent = self.tree.node(id).parent.filter(|_| id != HTML);
@@ -952,7 +1035,11 @@ impl Core {
                 if let Some(previous) = &self.styles[id] {
                     if *previous != style {
                         if !is_resample || self.animation.inherits(id) {
-                            force_children = true;
+                            if self.children_inherit(previous, &style, &initial) {
+                                force_children = true;
+                            } else {
+                                reset_children = true;
+                            }
                         }
                         self.changes.styles.push(id);
                         if previous.display != style.display
@@ -1003,15 +1090,28 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
-            if force_children || flags & RESTYLE_DESCENDANTS != 0 {
+            if force_children || reset_children || flags & RESTYLE_DESCENDANTS != 0 {
                 stack.extend(
                     self.tree
                         .element_children(id)
-                        .map(|child| (child, force_children, hidden, surface)),
+                        .map(|child| (child, force_children, reset_children, hidden, surface)),
                 );
             }
         }
         self.number();
+    }
+
+    fn children_inherit(
+        &self,
+        previous: &ComputedStyle,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+    ) -> bool {
+        self.animation.has_any()
+            || self.styler.dependencies().containers
+            || previous.display != style.display
+            || ComputedStyle::inheriting(previous, initial)
+                != ComputedStyle::inheriting(style, initial)
     }
 
     pub fn update(&mut self) {
