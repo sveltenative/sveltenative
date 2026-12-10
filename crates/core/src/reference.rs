@@ -8,9 +8,9 @@ use tiny_skia::{
 use crate::Core;
 use crate::canvas::text::{self as glyphs, FontSpec, TextRequest};
 use crate::ffi::{
-    self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_RADIAL,
-    SN_SVG_PICTURE, SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT, SnColor, SnFont, SnNode,
-    SnSvgCommand, SnSvgPaint, SnSvgPath,
+    self, SN_SVG_FILL, SN_SVG_IMAGE, SN_SVG_PAINT_COLOR, SN_SVG_PAINT_LINEAR, SN_SVG_PAINT_PATTERN,
+    SN_SVG_PAINT_RADIAL, SN_SVG_PICTURE, SN_SVG_POP, SN_SVG_PUSH, SN_SVG_STROKE, SN_SVG_TEXT,
+    SnColor, SnFont, SnNode, SnSvgCommand, SnSvgPaint, SnSvgPath,
 };
 use crate::paint;
 use crate::tree::NodeId;
@@ -442,9 +442,10 @@ impl Painter<'_> {
     }
 
     fn shape(&mut self, command: &SnSvgCommand, matrix: Transform) {
+        let tile = tile(&command.paint);
         let (Some(path), Some(shader)) = (
             path(&command.path),
-            shader(&command.paint, Transform::identity()),
+            shader(&command.paint, Transform::identity(), tile.as_ref()),
         ) else {
             return;
         };
@@ -557,15 +558,17 @@ impl Painter<'_> {
             .pre_concat(affine(command.path.transform))
             .pre_translate(command.rect[0], command.rect[1]);
         let origin = Transform::from_translate(-command.rect[0], -command.rect[1]);
-        let paint = |source: &SnSvgPaint| {
+        let sources = [&command.paint, &command.stroke_paint];
+        let tiles = sources.map(tile);
+        let paint = |index: usize| {
             Some(Paint {
-                shader: shader(source, origin)?,
+                shader: shader(sources[index], origin, tiles[index].as_ref())?,
                 anti_alias: true,
                 ..Paint::default()
             })
         };
-        let fill = paint(&command.paint);
-        let stroke = paint(&command.stroke_paint)
+        let fill = paint(0);
+        let stroke = paint(1)
             .filter(|_| command.width > 0.0)
             .map(|outline| (outline, command.width));
         let request = TextRequest {
@@ -908,7 +911,20 @@ fn solid(value: SnColor) -> Paint<'static> {
     }
 }
 
-fn shader(paint: &SnSvgPaint, origin: Transform) -> Option<Shader<'static>> {
+fn tile(paint: &SnSvgPaint) -> Option<Pixmap> {
+    if paint.kind != SN_SVG_PAINT_PATTERN {
+        return None;
+    }
+    let (width, height) = (paint.pixel_width, paint.pixel_height);
+    let pixels = unsafe { slice(paint.pixels, width as usize * height as usize * 4) };
+    Pixmap::from_vec(pixels.to_vec(), IntSize::from_wh(width, height)?)
+}
+
+fn shader<'a>(
+    paint: &SnSvgPaint,
+    origin: Transform,
+    tile: Option<&'a Pixmap>,
+) -> Option<Shader<'a>> {
     let stops = || {
         unsafe { slice(paint.stops, paint.stop_count) }
             .iter()
@@ -939,6 +955,13 @@ fn shader(paint: &SnSvgPaint, origin: Transform) -> Option<Shader<'static>> {
             spread,
             origin.pre_concat(affine(paint.transform)),
         ),
+        SN_SVG_PAINT_PATTERN => Some(Pattern::new(
+            tile?.as_ref(),
+            SpreadMode::Repeat,
+            FilterQuality::Bilinear,
+            1.0,
+            origin.pre_concat(affine(paint.transform)),
+        )),
         _ => None,
     }
 }

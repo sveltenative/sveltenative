@@ -175,6 +175,7 @@ fn css(paint: &sveltenative_core::vector::Paint) -> String {
         Paint::Color(color) => color.to_css(),
         Paint::Linear { .. } => "linear-gradient".to_owned(),
         Paint::Radial { .. } => "radial-gradient".to_owned(),
+        Paint::Pattern { .. } => "pattern".to_owned(),
     }
 }
 

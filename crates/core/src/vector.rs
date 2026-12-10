@@ -1042,6 +1042,10 @@ pub enum Paint {
         spread: u8,
         stops: (usize, usize),
     },
+    Pattern {
+        tile: usize,
+        transform: Affine,
+    },
 }
 
 impl Paint {
@@ -1077,6 +1081,10 @@ impl Paint {
                 transform: concat(by, &transform),
                 spread,
                 stops,
+            },
+            Self::Pattern { tile, transform } => Self::Pattern {
+                tile,
+                transform: concat(by, &transform),
             },
         }
     }
@@ -1482,13 +1490,9 @@ struct Flattener<'a> {
 const MAX_BITMAP_SIDE: f32 = 4096.0;
 
 fn rasterized(node: &usvg::Node) -> bool {
-    let pattern = |paint: Option<&usvg::Paint>| matches!(paint, Some(usvg::Paint::Pattern(_)));
     match node {
         usvg::Node::Group(group) => group.mask().is_some() || !group.filters().is_empty(),
-        usvg::Node::Path(path) => {
-            pattern(path.fill().map(usvg::Fill::paint))
-                || pattern(path.stroke().map(usvg::Stroke::paint))
-        }
+        usvg::Node::Path(_) => false,
         usvg::Node::Image(_) | usvg::Node::Text(_) => true,
     }
 }
@@ -1522,6 +1526,7 @@ impl Flattener<'_> {
         paint: &usvg::Paint,
         opacity: f32,
         transform: usvg::Transform,
+        device: usvg::Transform,
     ) -> Option<Paint> {
         let stops = |list: &mut DisplayList, base: &usvg::BaseGradient| {
             let start = list.stops.len();
@@ -1563,8 +1568,57 @@ impl Flattener<'_> {
                 spread: spread(gradient),
                 stops: stops(&mut self.list, gradient),
             },
-            usvg::Paint::Pattern(_) => return None,
+            usvg::Paint::Pattern(pattern) => {
+                let (tile, placement) = self.tile(pattern, opacity, device)?;
+                Paint::Pattern {
+                    tile,
+                    transform: affine(transform.pre_concat(placement)),
+                }
+            }
         })
+    }
+
+    fn tile(
+        &mut self,
+        pattern: &usvg::Pattern,
+        opacity: f32,
+        device: usvg::Transform,
+    ) -> Option<(usize, usvg::Transform)> {
+        let (sx, sy) = usvg::Transform::from_scale(self.scale, self.scale)
+            .pre_concat(device)
+            .pre_concat(pattern.transform())
+            .get_scale();
+        let rect = pattern.rect();
+        let side = |length: f32, scale: f32| (length * scale).round().clamp(1.0, MAX_BITMAP_SIDE);
+        let (width, height) = (side(rect.width(), sx), side(rect.height(), sy));
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)?;
+        let (sx, sy) = (width / rect.width(), height / rect.height());
+        let placement = usvg::Transform::from_scale(sx, sy);
+        for child in pattern.root().children() {
+            if let Some(bounds) = child.abs_layer_bounding_box() {
+                resvg::render_node(
+                    child,
+                    placement.pre_translate(bounds.x(), bounds.y()),
+                    &mut pixmap.as_mut(),
+                );
+            }
+        }
+        let mut pixels = pixmap.take();
+        if opacity < 1.0 {
+            for channel in &mut pixels {
+                *channel = (f32::from(*channel) * opacity).round() as u8;
+            }
+        }
+        self.list.bitmaps.push(Bitmap {
+            width: width as u32,
+            height: height as u32,
+            pixels,
+        });
+        let placement = pattern
+            .transform()
+            .pre_translate(rect.x(), rect.y())
+            .pre_scale(1.0 / sx, 1.0 / sy);
+        Some((self.list.bitmaps.len() - 1, placement))
     }
 
     fn wide(&self, node: NodeId, is_stroke: bool, paint: Paint) -> Paint {
@@ -1594,9 +1648,9 @@ impl Flattener<'_> {
             let user = usvg::Transform::identity();
             let fill = path
                 .fill()
-                .and_then(|fill| self.paint(fill.paint(), fill.opacity().get(), user));
+                .and_then(|fill| self.paint(fill.paint(), fill.opacity().get(), user, transform));
             let stroke = path.stroke().and_then(|stroke| {
-                let paint = self.paint(stroke.paint(), stroke.opacity().get(), user)?;
+                let paint = self.paint(stroke.paint(), stroke.opacity().get(), user, transform)?;
                 Some((paint, stroke.width().get()))
             });
             self.carried.insert(owner, (fill, stroke));
@@ -1648,7 +1702,12 @@ impl Flattener<'_> {
         let shape = self.shape(&data, affine(shape_transform), rule);
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
-            if let Some(paint) = this.paint(fill.paint(), fill.opacity().get(), paint_transform) {
+            if let Some(paint) = this.paint(
+                fill.paint(),
+                fill.opacity().get(),
+                paint_transform,
+                transform,
+            ) {
                 let paint = this.wide(node, false, paint);
                 this.list
                     .commands
@@ -1657,8 +1716,12 @@ impl Flattener<'_> {
         };
         let stroke = |this: &mut Self| {
             let Some(stroke) = path.stroke() else { return };
-            let Some(paint) = this.paint(stroke.paint(), stroke.opacity().get(), paint_transform)
-            else {
+            let Some(paint) = this.paint(
+                stroke.paint(),
+                stroke.opacity().get(),
+                paint_transform,
+                transform,
+            ) else {
                 return;
             };
             let paint = this.wide(node, true, paint);
@@ -2471,7 +2534,7 @@ mod tests {
     }
 
     #[test]
-    fn masks_filters_and_patterns_draw_as_bitmaps() {
+    fn masks_and_filters_draw_as_bitmaps_and_patterns_as_tiles() {
         let mut markup = tree_of(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><defs><mask id="m"><rect width="5" height="10" fill="#ffffff"/><rect x="5" width="5" height="10" fill="#808080"/></mask><filter id="f"><feFlood flood-color="#0000ff"/></filter><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#00ff00"/></pattern></defs><g mask="url(#m)"><rect id="masked" width="10" height="10" fill="#ff0000"/></g><g filter="url(#f)"><rect x="20" width="5" height="5" fill="#ff0000"/></g><rect x="30" width="8" height="8" fill="url(#p)"/></svg>"##,
         );
@@ -2482,7 +2545,7 @@ mod tests {
             .iter()
             .filter(|command| matches!(command, Command::Image { .. }))
             .count();
-        assert_eq!(images, 3);
+        assert_eq!(images, 2);
         assert!(list.commands.iter().any(
             |command| matches!(command, Command::Shape { node: 9, shape, painted: true, .. } if list.bounds(shape) == Some([0.0, 0.0, 10.0, 10.0]))
         ));
@@ -2494,11 +2557,23 @@ mod tests {
             .commands
             .retain(|command| !matches!(command, Command::Image { bitmap: 0, .. }));
         assert_eq!(sample(&filtered, 21.0, 1.0), [0, 0, 255, 255]);
-        filtered
-            .commands
-            .retain(|command| !matches!(command, Command::Image { bitmap: 1, .. }));
-        assert_eq!(sample(&filtered, 32.5, 1.0), [0, 255, 0, 255]);
-        assert_eq!(sample(&filtered, 31.0, 1.0)[3], 0);
+        let Some(Paint::Pattern { tile, transform }) =
+            list.commands.iter().find_map(|command| match command {
+                Command::Fill { paint, .. } => Some(paint.clone()),
+                _ => None,
+            })
+        else {
+            panic!("expected a pattern fill");
+        };
+        let tile = &list.bitmaps[tile];
+        assert_eq!((tile.width, tile.height), (8, 8));
+        assert_eq!(transform, [0.5, 0.0, 0.0, 0.5, 0.0, 0.0]);
+        let pixel = |x: usize, y: usize| {
+            let at = (y * 8 + x) * 4;
+            [0, 1, 2, 3].map(|channel| tile.pixels[at + channel])
+        };
+        assert_eq!(pixel(1, 1), [0, 255, 0, 255]);
+        assert_eq!(pixel(5, 1)[3], 0);
     }
 
     #[test]

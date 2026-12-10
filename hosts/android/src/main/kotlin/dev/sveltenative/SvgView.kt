@@ -64,8 +64,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   val isEmpty get() = commands.isEmpty()
 
   init {
-    val reader = Reader(values)
-    var offset = 0
+    val reader = Reader(values, pixels)
     repeat(reader.int()) {
       when (val kind = reader.int()) {
         FILL, STROKE -> {
@@ -98,15 +97,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val x = reader.float()
           val y = reader.float()
           val rect = RectF(x, y, x + reader.float(), y + reader.float())
-          val width = reader.int()
-          val height = reader.int()
-          val size = width * height * 4
-          if (pixels != null && width > 0 && height > 0 && offset + size <= pixels.size) {
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels.copyOfRange(offset, offset + size)))
-            commands.add(Picture(bitmap, rect))
-          }
-          offset += size
+          reader.bitmap()?.let { commands.add(Picture(it, rect)) }
         }
         PICTURE -> {
           val x = reader.float()
@@ -212,8 +203,21 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     canvas.restoreToCount(count)
   }
 
-  class Reader(private val values: FloatArray) {
+  class Reader(private val values: FloatArray, private val pixels: ByteArray? = null) {
     private var position = 0
+    private var offset = 0
+
+    fun bitmap(): Bitmap? {
+      val width = int()
+      val height = int()
+      val size = width * height * 4
+      val start = offset
+      offset += size
+      if (pixels == null || width <= 0 || height <= 0 || start + size > pixels.size) return null
+      return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+        copyPixelsFromBuffer(ByteBuffer.wrap(pixels, start, size))
+      }
+    }
 
     fun float(): Float = values.getOrElse(position++) { 0f }
 
@@ -291,6 +295,16 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           shader.setLocalMatrix(Matrix().also { shader.getLocalMatrix(it) }.apply { postConcat(transform) })
           paint.shader = shader
         }
+        PATTERN -> {
+          val transform = matrix()
+          val tile =
+            bitmap() ?: run {
+              paint.color = Color.TRANSPARENT
+              return
+            }
+          paint.isFilterBitmap = true
+          paint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply { setLocalMatrix(transform) }
+        }
         else -> paint.color = Color.TRANSPARENT
       }
     }
@@ -306,6 +320,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3
+    const val PATTERN = 4
   }
 }
 

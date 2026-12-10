@@ -1,4 +1,4 @@
-<svg width="390" height="560" viewBox="0 0 390 560">
+<svg width="390" height="700" viewBox="0 0 390 700">
   <defs>
     <linearGradient id="across">
       <stop offset="0" stop-color="#d00" />
@@ -31,6 +31,13 @@
       <stop offset="0" stop-color="#fff" />
       <stop offset="1" stop-color="#606" />
     </radialGradient>
+    <pattern id="checks" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect width="4" height="4" fill="#c00" />
+      <rect x="4" y="4" width="4" height="4" fill="#06c" />
+    </pattern>
+    <pattern id="halves" width="0.5" height="1">
+      <rect width="40" height="50" fill="#0a6" />
+    </pattern>
   </defs>
   <text x="10" y="40" font-size="36" fill="url(#across)">ABCDEFG</text>
   <text x="10" y="85" font-size="36" fill="url(#down)">ABCDEFG</text>
@@ -79,5 +86,27 @@
   </text>
   <text x="10" y="540" font-size="30" fill="#888">
     AB<tspan fill="url(#across)" dy="-4">CDEF</tspan>GH
+  </text>
+  <text x="10" y="590" font-size="40" fill="url(#checks)">ABCDE</text>
+  <text x="200" y="590" font-size="40" fill="url(#halves)">ABCD</text>
+  <text
+    x="10"
+    y="640"
+    font-size="36"
+    fill="none"
+    stroke="url(#checks)"
+    stroke-width="5"
+  >
+    ABCDE
+  </text>
+  <text
+    x="0"
+    y="0"
+    font-size="30"
+    transform="translate(220 690) rotate(-10)"
+    fill="url(#checks)"
+    rotate="0 20 0 -20"
+  >
+    ABCD
   </text>
 </svg>

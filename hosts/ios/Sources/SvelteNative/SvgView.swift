@@ -58,6 +58,7 @@ enum SvgPaint {
   case none
   case color(CGColor?)
   case gradient(SvgGradient)
+  case pattern(CGImage, CGAffineTransform)
 }
 
 enum SvgCommand {
@@ -138,6 +139,9 @@ struct SvgDrawing {
           end: CGPoint(x: CGFloat(paint.end.0), y: CGFloat(paint.end.1)), startRadius: CGFloat(paint.start_radius),
           radius: CGFloat(paint.radius), transform: affine(paint.transform), gradient: gradient, spread: paint.spread,
           colors: colors, locations: locations))
+    case 4:
+      guard let tile = image(paint.pixels, width: paint.pixel_width, height: paint.pixel_height) else { return .none }
+      return .pattern(tile, affine(paint.transform))
     default: return .none
     }
   }
@@ -185,9 +189,13 @@ struct SvgDrawing {
 
 extension SvgDrawing {
   fileprivate static func bitmap(_ command: SnSvgCommand) -> CGImage? {
-    let width = Int(command.pixel_width)
-    let height = Int(command.pixel_height)
-    guard width > 0, height > 0, let pixels = command.pixels,
+    image(command.pixels, width: command.pixel_width, height: command.pixel_height)
+  }
+
+  fileprivate static func image(_ pixels: UnsafePointer<UInt8>?, width: UInt32, height: UInt32) -> CGImage? {
+    let width = Int(width)
+    let height = Int(height)
+    guard width > 0, height > 0, let pixels,
       let space = CGColorSpace(name: CGColorSpace.sRGB),
       let provider = CGDataProvider(data: Data(bytes: pixels, count: width * height * 4) as CFData)
     else { return nil }
@@ -344,10 +352,10 @@ extension SvgDrawing {
             context.setStrokeColor(color)
             context.setTextDrawingMode(mode)
             CTLineDraw(line, context)
-          case .gradient(let gradient):
+          case .gradient, .pattern:
             context.setTextDrawingMode(mode == .fill ? .clip : .strokeClip)
             CTLineDraw(line, context)
-            Self.shade(context, gradient)
+            Self.cover(context, paint)
           }
           context.restoreGState()
         }
@@ -397,9 +405,23 @@ extension SvgDrawing {
       guard let color else { return }
       context.setFillColor(color)
       context.fillPath(using: rule)
-    case .gradient(let gradient):
+    case .gradient, .pattern:
       context.clip(using: rule)
-      shade(context, gradient)
+      cover(context, paint)
+    }
+  }
+
+  private static func cover(_ context: CGContext, _ paint: SvgPaint) {
+    switch paint {
+    case .gradient(let gradient): shade(context, gradient)
+    case .pattern(let tile, let transform):
+      let height = CGFloat(tile.height)
+      context.concatenate(transform)
+      context.translateBy(x: 0, y: height)
+      context.scaleBy(x: 1, y: -1)
+      context.interpolationQuality = .high
+      context.draw(tile, in: CGRect(x: 0, y: 0, width: CGFloat(tile.width), height: height), byTiling: true)
+    default: break
     }
   }
 
