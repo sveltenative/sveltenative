@@ -5,6 +5,143 @@ import { svgProbes } from "./svg-probes.ts";
 
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
+  enumeratedReflection() {
+    const pairs = [
+      ["div", "inputMode"],
+      ["a", "referrerPolicy"],
+      ["area", "referrerPolicy"],
+      ["iframe", "referrerPolicy"],
+      ["img", "referrerPolicy"],
+      ["link", "referrerPolicy"],
+      ["script", "referrerPolicy"],
+      ["audio", "crossOrigin"],
+      ["video", "crossOrigin"],
+      ["img", "crossOrigin"],
+      ["link", "crossOrigin"],
+      ["script", "crossOrigin"],
+      ["audio", "preload"],
+      ["video", "preload"],
+      ["form", "autocomplete"],
+      ["iframe", "loading"],
+      ["img", "loading"],
+      ["video", "loading"],
+      ["input", "autocomplete"],
+      ["select", "autocomplete"],
+      ["textarea", "autocomplete"],
+      ["button", "autocomplete"],
+    ];
+    const values = [
+      null,
+      "",
+      "zz-invalid",
+      "NO-REFERRER",
+      "Anonymous",
+      "use-credentials",
+      "NONE",
+      "Auto",
+      "metadata",
+      "OFF",
+      "on",
+      "Lazy",
+      "eager",
+      "Numeric",
+      "  email ",
+      "EMAIL",
+      "Kanonymous",
+      "Search",
+    ];
+    const reads = pairs.map(([tag = "", property = ""]) => [
+      tag,
+      property,
+      Object.hasOwn(
+        Reflect.getPrototypeOf(document.createElement(tag)) ?? {},
+        property,
+      ),
+      ...values.map((value) => {
+        const element = document.createElement(tag);
+        if (value != null) element.setAttribute(property.toLowerCase(), value);
+        return Reflect.get(element, property) as unknown;
+      }),
+      ...[null, undefined, "", "X", 5].map((value) => {
+        const element = document.createElement(tag);
+        element.setAttribute(property.toLowerCase(), "origin");
+        Reflect.set(element, property, value);
+        return [
+          element.getAttribute(property.toLowerCase()),
+          Reflect.get(element, property) as unknown,
+        ];
+      }),
+    ]);
+    const tokens = [
+      "on",
+      "off",
+      "ON",
+      "email",
+      "home email",
+      "pager email",
+      "home name",
+      "section-a shipping home tel",
+      "section-a home tel",
+      "shipping home tel",
+      "billing section-a tel",
+      "section- tel",
+      "section-A Shipping Tel",
+      "a b c d e",
+      "section-a shipping home tel webauthn",
+      "shipping home tel webauthn",
+      "home tel webauthn",
+      "name webauthn",
+      "on webauthn",
+      "webauthn",
+      "webauthn webauthn",
+      "tel webauthn email",
+      "email  \t\n webauthn",
+      "impp",
+      "home impp",
+      "pager tel-extension",
+      "fax name",
+      "section-a section-b tel",
+      "shipping shipping tel",
+      "email email",
+      "billing email",
+      "username",
+      "new-password webauthn",
+      "home url",
+      "tel tel",
+      "webauthn email",
+      "section-a",
+      "shipping",
+      "home",
+      "bogus email",
+      "\u{A0}email",
+      "EMAİL",
+      "section-K tel",
+      "section-a billing work tel-national",
+      "section-a billing work tel-national webauthn",
+      "x section-a billing work tel-national",
+      "given-name family-name",
+    ];
+    const autofill = ["text", "hidden", "checkbox"].map((type) =>
+      tokens.map((value) => {
+        const input = document.createElement("input");
+        input.type = type;
+        input.setAttribute("autocomplete", value);
+        return input.autocomplete;
+      }),
+    );
+    const svg = "http://www.w3.org/2000/svg";
+    const link = document.createElementNS(svg, "a");
+    const referrer = ["zz", "ORIGIN", ""].map((value) => {
+      link.setAttribute("referrerpolicy", value);
+      return link.referrerPolicy;
+    });
+    return {
+      reads,
+      autofill,
+      referrer,
+      svg: "inputMode" in document.createElementNS(svg, "g"),
+    };
+  },
   pointHits() {
     const box = document.createElement("div");
     box.style.cssText =

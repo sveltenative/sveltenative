@@ -29,8 +29,10 @@ interface Numeric {
 
 interface Enumerated {
   keywords: string;
-  missing: string;
+  missing: string | null;
   invalid: string;
+  empty?: string;
+  isNullable?: boolean;
   isCustom?: boolean;
 }
 
@@ -298,6 +300,20 @@ const FETCH_PRIORITY: Enumerated = {
   invalid: "auto",
 };
 
+const REFERRER_POLICY: Enumerated = {
+  keywords:
+    "no-referrer no-referrer-when-downgrade same-origin origin strict-origin origin-when-cross-origin strict-origin-when-cross-origin unsafe-url",
+  missing: "",
+  invalid: "",
+};
+
+const CROSS_ORIGIN: Enumerated = {
+  keywords: "anonymous use-credentials",
+  missing: null,
+  invalid: "anonymous",
+  isNullable: true,
+};
+
 const ENUMERATED: Record<string, Record<string, Enumerated>> = {
   HTMLElement: {
     enterKeyHint: {
@@ -311,6 +327,20 @@ const ENUMERATED: Record<string, Record<string, Enumerated>> = {
       missing: "",
       invalid: "",
     },
+    inputMode: {
+      keywords: "none text tel url email numeric decimal search",
+      missing: "",
+      invalid: "",
+    },
+  },
+  HTMLAnchorElement: { referrerPolicy: REFERRER_POLICY },
+  HTMLAreaElement: { referrerPolicy: REFERRER_POLICY },
+  HTMLFormElement: {
+    autocomplete: { keywords: "on off", missing: "on", invalid: "on" },
+  },
+  HTMLIFrameElement: {
+    loading: { keywords: "lazy eager", missing: "auto", invalid: "auto" },
+    referrerPolicy: REFERRER_POLICY,
   },
   HTMLButtonElement: {
     command: {
@@ -325,6 +355,8 @@ const ENUMERATED: Record<string, Record<string, Enumerated>> = {
     decoding: { keywords: "sync async auto", missing: "auto", invalid: "auto" },
     fetchPriority: FETCH_PRIORITY,
     loading: { keywords: "lazy eager", missing: "auto", invalid: "auto" },
+    crossOrigin: CROSS_ORIGIN,
+    referrerPolicy: REFERRER_POLICY,
   },
   HTMLLinkElement: {
     as: {
@@ -333,10 +365,23 @@ const ENUMERATED: Record<string, Record<string, Enumerated>> = {
       invalid: "",
     },
     fetchPriority: FETCH_PRIORITY,
+    crossOrigin: CROSS_ORIGIN,
+    referrerPolicy: REFERRER_POLICY,
   },
-  HTMLScriptElement: { fetchPriority: FETCH_PRIORITY },
+  HTMLScriptElement: {
+    fetchPriority: FETCH_PRIORITY,
+    crossOrigin: CROSS_ORIGIN,
+    referrerPolicy: { ...REFERRER_POLICY, isNullable: true },
+  },
   HTMLMediaElement: {
     loading: { keywords: "lazy eager", missing: "eager", invalid: "eager" },
+    crossOrigin: CROSS_ORIGIN,
+    preload: {
+      keywords: "none metadata auto",
+      missing: "metadata",
+      invalid: "metadata",
+      empty: "auto",
+    },
   },
   HTMLTrackElement: {
     kind: {
@@ -351,6 +396,7 @@ const ENUMERATED: Record<string, Record<string, Enumerated>> = {
   HTMLTableCellElement: {
     scope: { keywords: "row col rowgroup colgroup", missing: "", invalid: "" },
   },
+  SVGAElement: { referrerPolicy: REFERRER_POLICY },
   HTMLTemplateElement: {
     shadowRootMode: { keywords: "open closed", missing: "", invalid: "" },
     shadowRootSlotAssignment: {
@@ -482,11 +528,17 @@ function enumerated(spec: Enumerated, attribute: string): PropertyDescriptor {
     (element) => {
       const value = read(element, attribute);
       if (value == null) return spec.missing;
+      if (value === "" && spec.empty != null) return spec.empty;
       if (spec.isCustom === true && value.startsWith("--")) return value;
-      const lowered = value.toLowerCase();
+      const lowered = asciiLower(value);
       return keywords.has(lowered) ? lowered : spec.invalid;
     },
-    (element, value) => writeAttribute(element, attribute, String(value)),
+    (element, value) =>
+      writeAttribute(
+        element,
+        attribute,
+        value == null && spec.isNullable === true ? null : String(value),
+      ),
   );
 }
 
@@ -744,6 +796,72 @@ function urlCredential(part: "username" | "password"): PropertyDescriptor {
   );
 }
 
+function asciiLower(value: string): string {
+  return value.replaceAll(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+const AUTOFILL_FIELDS = new Map<string, number>([
+  ["off", 1],
+  ["on", 1],
+  ..."name honorific-prefix given-name additional-name family-name honorific-suffix nickname organization-title username new-password current-password one-time-code organization street-address address-line1 address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo"
+    .split(" ")
+    .map((field): [string, number] => [field, 3]),
+  ..."tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp"
+    .split(" ")
+    .map((field): [string, number] => [field, 4]),
+  ["webauthn", 5],
+]);
+const CONTACT_KINDS = new Set(["home", "work", "mobile", "fax", "pager"]);
+
+function autofillPrefix(
+  rest: Array<string>,
+  isContact: boolean,
+): Array<string> | null {
+  const prefix: Array<string> = [];
+  let at = rest.length - 1;
+  if (isContact && CONTACT_KINDS.has(rest[at] ?? ""))
+    prefix.unshift(rest[at--] ?? "");
+  if (rest[at] === "shipping" || rest[at] === "billing")
+    prefix.unshift(rest[at--] ?? "");
+  if (at > 0) return null;
+  const section = rest[at];
+  if (section == null) return prefix;
+  return section.startsWith("section-") ? [section, ...prefix] : null;
+}
+
+function autofillValue(element: SNElement): string {
+  const value = read(element, "autocomplete");
+  const tokens = [
+    ...new Set(
+      asciiLower(value ?? "")
+        .split(/[\t\n\f\r ]+/)
+        .filter((token) => token !== ""),
+    ),
+  ];
+  const field = tokens.at(-1);
+  const limit = field == null ? undefined : AUTOFILL_FIELDS.get(field);
+  if (field == null || limit == null || tokens.length > limit) return "";
+  if (limit === 1)
+    return asciiLower(read(element, "type") ?? "") === "hidden" ? "" : field;
+  let names = [field];
+  let rest = tokens.slice(0, -1);
+  let kind = limit;
+  if (limit === 5) {
+    const named = rest.at(-1);
+    if (named == null) return field;
+    kind = AUTOFILL_FIELDS.get(named) ?? 0;
+    if ((kind !== 3 && kind !== 4) || rest.length > kind) return "";
+    names = [named, field];
+    rest = rest.slice(0, -1);
+  }
+  const prefix = autofillPrefix(rest, kind === 4);
+  return prefix == null ? "" : [...prefix, ...names].join(" ");
+}
+
+const AUTOFILL = accessor(autofillValue, (element, value) =>
+  writeAttribute(element, "autocomplete", String(value)),
+);
+
 const SPECIAL: Record<string, PropertyDescriptorMap> = {
   HTMLAnchorElement: {
     username: urlCredential("username"),
@@ -767,7 +885,10 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
   HTMLInputElement: {
     width: imageDimension("width"),
     height: imageDimension("height"),
+    autocomplete: AUTOFILL,
   },
+  HTMLSelectElement: { autocomplete: AUTOFILL },
+  HTMLTextAreaElement: { autocomplete: AUTOFILL },
   HTMLMarqueeElement: { loop: marqueeLoop() },
   HTMLMediaElement: {
     preservesPitch: accessor(

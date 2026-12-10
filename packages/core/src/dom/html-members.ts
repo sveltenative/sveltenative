@@ -441,24 +441,6 @@ export function reference(
   };
 }
 
-function crossOrigin(): PropertyDescriptor {
-  return {
-    configurable: true,
-    enumerable: true,
-    get(this: SNElement): string | null {
-      const value = this.getAttribute("crossorigin");
-      if (value == null) return null;
-      return value.toLowerCase() === "use-credentials"
-        ? "use-credentials"
-        : "anonymous";
-    },
-    set(this: SNElement, value: unknown): void {
-      if (value == null) this.removeAttribute("crossorigin");
-      else this.setAttribute("crossorigin", String(value));
-    },
-  };
-}
-
 function tokens(
   attribute: string,
   supported: ReadonlySet<string> | null,
@@ -663,7 +645,6 @@ export function installHTMLMembers(): void {
     ),
   });
   define("HTMLImageElement", {
-    crossOrigin: crossOrigin(),
     x: getter((self: SNElement) => position(self, "x")),
     y: getter((self: SNElement) => position(self, "y")),
     decode: method("HTMLImageElement", "decode", 0, async (self: SNElement) =>
@@ -671,12 +652,10 @@ export function installHTMLMembers(): void {
     ),
   });
   define("HTMLLinkElement", {
-    crossOrigin: crossOrigin(),
     blocking: tokens("blocking", BLOCKING_TOKENS),
     sizes: tokens("sizes", null),
   });
   define("HTMLScriptElement", {
-    crossOrigin: crossOrigin(),
     blocking: tokens("blocking", BLOCKING_TOKENS),
   });
   define("HTMLStyleElement", { blocking: tokens("blocking", BLOCKING_TOKENS) });
