@@ -430,6 +430,13 @@ impl Core {
     }
 
     #[napi]
+    pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Buffer> {
+        let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
+        let pixmap = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
+        Some(pixmap.take().into())
+    }
+
+    #[napi]
     pub fn frame(&mut self) -> u32 {
         self.frames.collect(&mut self.inner);
         self.inner.accessibility_changes();

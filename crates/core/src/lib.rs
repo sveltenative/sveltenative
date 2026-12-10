@@ -18,6 +18,7 @@ pub mod motion;
 pub mod paint;
 pub mod ports;
 mod pseudo;
+pub mod reference;
 pub mod select;
 mod selection;
 pub mod snap;
