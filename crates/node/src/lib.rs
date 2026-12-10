@@ -247,6 +247,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn text(&mut self, request: String) -> String {
+        self.inner.text_request(&request)
+    }
+
+    #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
         self.inner.css_value(id, &property)
     }
@@ -330,6 +335,13 @@ impl Core {
     #[napi]
     pub fn set_scroll(&mut self, id: u32, x: f64, y: f64) {
         self.inner.set_scroll(id, x as f32, y as f32);
+    }
+
+    #[napi]
+    pub fn snap(&mut self, id: u32, x: f64, y: f64, dx: f64, dy: f64) -> Option<Vec<f64>> {
+        self.inner
+            .snap_release(id, [x as f32, y as f32], [dx as f32, dy as f32])
+            .map(|position| position.map(f64::from).to_vec())
     }
 
     #[napi]
@@ -594,6 +606,32 @@ pub fn ports_next(runtime: u32) -> Option<Delivery> {
         json: message.json,
         data: (!message.data.is_empty()).then(|| Buffer::from(message.data)),
         ports: message.ports,
+    })
+}
+
+#[napi(object)]
+pub struct StoredBlob {
+    pub kind: String,
+    pub data: Buffer,
+}
+
+#[napi]
+pub fn blobs_register(runtime: u32, url: String, kind: String, data: Option<Buffer>) -> bool {
+    let data = data.map(|data| data.to_vec()).unwrap_or_default();
+    ports::with(|router| router.register_blob(runtime, &url, kind, data))
+}
+
+#[napi]
+pub fn blobs_revoke(url: String) {
+    ports::with(|router| router.revoke_blob(&url));
+}
+
+#[napi]
+pub fn blobs_read(url: String) -> Option<StoredBlob> {
+    let blob = ports::with(|router| router.blob(&url))?;
+    Some(StoredBlob {
+        kind: blob.kind,
+        data: Buffer::from(blob.bytes.to_vec()),
     })
 }
 

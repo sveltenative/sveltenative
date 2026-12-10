@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
 import android.widget.HorizontalScrollView
+import android.widget.OverScroller
 import android.widget.ScrollView
 import kotlin.math.max
 import kotlin.math.min
@@ -21,6 +22,12 @@ private fun View.allowsPan(axis: Int): Boolean {
   return ((current as? SvelteNativeView)?.touchAction ?: TOUCH_AUTO) and axis != 0
 }
 
+private fun View.flingDistance(start: Int, velocity: Int): Int {
+  val scroller = OverScroller(context)
+  scroller.fling(0, start, 0, velocity, 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
+  return scroller.finalY - start
+}
+
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
     allowsPan(TOUCH_PAN_X) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
@@ -29,6 +36,7 @@ private class Horizontal(context: Context) : HorizontalScrollView(context) {
   override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(TOUCH_PAN_X) || super.onTouchEvent(event)
 
   override fun fling(velocityX: Int) {
+    if ((parent as? ScrollBox)?.snap(flingDistance(scrollX, velocityX), 0) == true) return
     val focusability = descendantFocusability
     descendantFocusability = FOCUS_BLOCK_DESCENDANTS
     super.fling(velocityX)
@@ -139,7 +147,35 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     scrollBy(0, dy)
   }
 
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean = isTouchable && super.dispatchTouchEvent(event)
+  private var dragX = 0
+  private var dragY = 0
+  private var isFlung = false
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      dragX = offsetX
+      dragY = offsetY
+      isFlung = false
+    }
+    val isHandled = isTouchable && super.dispatchTouchEvent(event)
+    val isEnd = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+    if (isEnd && !isFlung && (offsetX != dragX || offsetY != dragY)) snap(0, 0)
+    return isHandled
+  }
+
+  override fun fling(velocityY: Int) {
+    if (!snap(0, flingDistance(scrollY, velocityY))) super.fling(velocityY)
+  }
+
+  fun snap(dx: Int, dy: Int): Boolean {
+    isFlung = true
+    var current = parent
+    while (current != null && current !is SvelteNativeView) current = current.parent
+    val target = (current as? SvelteNativeView)?.snap(this, dx, dy) ?: return false
+    horizontal.smoothScrollTo(target[0] + originX, 0)
+    smoothScrollTo(0, target[1] + originY)
+    return true
+  }
 
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(TOUCH_PAN_Y) && super.onInterceptTouchEvent(event)
 

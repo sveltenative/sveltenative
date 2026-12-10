@@ -3,6 +3,11 @@ package dev.sveltenative
 import android.os.Handler
 import android.os.Looper
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType
@@ -18,20 +23,70 @@ internal class Network(private val client: OkHttpClient, private val host: () ->
   private val calls = HashMap<Int, Any>()
 
   fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
-    start(id, method, url, headers) { type ->
-      (body ?: if (method.uppercase() in BODY_METHODS) ByteArray(0) else null)?.toRequestBody(type)
+    start(id, method, url, headers) { type -> payload(method, body, type) }
+
+  fun requestSync(method: String, url: String, headers: Array<String>, body: ByteArray?, timeout: Double): Array<Any?> {
+    val request =
+      try {
+        build(method, url, headers) { type -> payload(method, body, type) }
+      } catch (error: IllegalArgumentException) {
+        return failure(error.message ?: error.toString(), false)
+      }
+    val timed = if (timeout > 0) client.newBuilder().callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).build() else client
+    val done = CountDownLatch(1)
+    var reply = failure("no response", false)
+    timed.newCall(request).enqueue(
+      object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          reply = failure(e.message ?: e.toString(), timeout > 0 && e is InterruptedIOException)
+          done.countDown()
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          reply =
+            try {
+              response.use {
+                val headerList = JSONArray()
+                for ((name, value) in response.headers) headerList.put(JSONArray().put(name.lowercase()).put(value))
+                val fields =
+                  JSONObject()
+                    .put("status", response.code)
+                    .put("statusText", response.message)
+                    .put("url", response.request.url.toString())
+                    .put("headers", headerList)
+                arrayOf(fields.toString(), response.body.bytes())
+              }
+            } catch (e: IOException) {
+              failure(e.message ?: e.toString(), timeout > 0 && e is InterruptedIOException)
+            }
+          done.countDown()
+        }
+      },
+    )
+    done.await()
+    return reply
+  }
+
+  private fun failure(message: String, isTimeout: Boolean): Array<Any?> =
+    arrayOf(JSONObject().put("error", message).put("isTimeout", isTimeout).toString(), null)
+
+  private fun payload(method: String, body: ByteArray?, type: MediaType?): RequestBody? =
+    (body ?: if (method.uppercase() in BODY_METHODS) ByteArray(0) else null)?.toRequestBody(type)
+
+  private fun build(method: String, url: String, headers: Array<String>, body: (MediaType?) -> RequestBody?): Request {
+    val builder = Request.Builder().url(url)
+    var type: MediaType? = null
+    for (index in 0 until headers.size - 1 step 2) {
+      builder.addHeader(headers[index], headers[index + 1])
+      if (headers[index].equals("content-type", ignoreCase = true)) type = headers[index + 1].toMediaTypeOrNull()
     }
+    return builder.method(method, body(type)).build()
+  }
 
   fun start(id: Int, method: String, url: String, headers: Array<String>, body: (MediaType?) -> RequestBody?) {
     val call =
       try {
-        val builder = Request.Builder().url(url)
-        var type: MediaType? = null
-        for (index in 0 until headers.size - 1 step 2) {
-          builder.addHeader(headers[index], headers[index + 1])
-          if (headers[index].equals("content-type", ignoreCase = true)) type = headers[index + 1].toMediaTypeOrNull()
-        }
-        client.newCall(builder.method(method, body(type)).build())
+        client.newCall(build(method, url, headers, body))
       } catch (error: IllegalArgumentException) {
         val token = Any()
         calls[id] = token

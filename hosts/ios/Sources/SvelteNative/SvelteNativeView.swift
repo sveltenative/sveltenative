@@ -12,7 +12,9 @@ private let measure: SnMeasure = { context, text, font in
 }
 
 @MainActor
-@_spi(Dev) public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
+@_spi(Dev) public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
+  UIGestureRecognizerDelegate
+{
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
@@ -27,6 +29,8 @@ private let measure: SnMeasure = { context, text, font in
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
+  private let longPress = UILongPressGestureRecognizer()
+  private let selectionOverlay = TextSelectionOverlay()
   private let edge = UIScreenEdgePanGestureRecognizer()
   private let transport = Transport()
   private var renderer: Renderer!
@@ -95,6 +99,19 @@ private let measure: SnMeasure = { context, text, font in
       release(target, at: point)
     }
     addGestureRecognizer(touches)
+    addSubview(selectionOverlay)
+    selectionOverlay.emit = { [unowned self] op, detail in
+      let json = (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+      let result = engine?.webEvent(op, id: 0, json: json, data: nil) ?? ""
+      render()
+      return result
+    }
+    selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
+    longPress.cancelsTouchesInView = false
+    longPress.delegate = self
+    longPress.addTarget(self, action: #selector(longPressed(_:)))
+    addGestureRecognizer(longPress)
     edge.edges = .left
     edge.addTarget(self, action: #selector(edgeSwiped(_:)))
     addGestureRecognizer(edge)
@@ -145,7 +162,7 @@ private let measure: SnMeasure = { context, text, font in
     return engine
   }
 
-  func bundled(_ url: URL) -> URL? {
+  nonisolated func bundled(_ url: URL) -> URL? {
     guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
     else { return nil }
     let file = files.appending(path: String(url.path.drop { $0 == "/" }))
@@ -194,6 +211,7 @@ private let measure: SnMeasure = { context, text, font in
   override public func layoutSubviews() {
     super.layoutSubviews()
     if root.frame != bounds { root.frame = bounds }
+    if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
     syncEnv()
     evaluateIfReady()
   }
@@ -423,6 +441,7 @@ private let measure: SnMeasure = { context, text, font in
 
   override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     guard isEvaluated, self.point(inside: point, with: event) else { return super.hitTest(point, with: event) }
+    if let handle = selectionOverlay.handle(at: point) { return handle }
     return hitView(at: point, surface: noNode) ?? root
   }
 
@@ -581,6 +600,28 @@ private let measure: SnMeasure = { context, text, font in
     engine?.scrolled(scroller.nodeID, x: position.x, y: position.y)
   }
 
+  public func scrollViewWillEndDragging(
+    _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
+  ) {
+    guard let scroller = scrollView as? Scroller else { return }
+    let position = scroller.position
+    let fling = CGPoint(
+      x: targetContentOffset.pointee.x - scroller.contentOffset.x,
+      y: targetContentOffset.pointee.y - scroller.contentOffset.y)
+    var snapped: [Float] = [0, 0]
+    guard
+      sn_core_snap(
+        core, scroller.nodeID, Float(position.x), Float(position.y), Float(fling.x), Float(fling.y), &snapped)
+    else { return }
+    let target = scroller.offset(for: CGPoint(x: CGFloat(snapped[0]), y: CGFloat(snapped[1])))
+    guard velocity == .zero else {
+      targetContentOffset.pointee = target
+      return
+    }
+    targetContentOffset.pointee = scroller.contentOffset
+    DispatchQueue.main.async { scroller.setContentOffset(target, animated: true) }
+  }
+
   private func reportable(_ scroller: Scroller) -> CGPoint {
     let offset = scroller.contentOffset
     let limit = CGPoint(
@@ -618,12 +659,35 @@ private let measure: SnMeasure = { context, text, font in
     transport.start(request, method: method, url: url, headers: headers, body: body)
   }
 
+  nonisolated public func engineRequestSync(
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double
+  ) -> Array<Any> {
+    Transport.requestSync(
+      method, url: url, headers: headers, body: body, timeout: timeout, file: URL(string: url).flatMap(bundled))
+  }
+
   public func engineCancelRequest(_ request: UInt32) {
     transport.cancel(request)
   }
 
   public func engineWeb(_ op: String, id: Double, json: String, data: Data?) -> String {
-    web.handle(op, id: id, json: json, data: data)
+    guard op != "text.selection" else {
+      selectionOverlay.update(json)
+      return ""
+    }
+    return web.handle(op, id: id, json: json, data: data)
+  }
+
+  @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began else { return }
+    let point = gesture.location(in: self)
+    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y])
+  }
+
+  public func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool {
+    gestureRecognizer === longPress
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -936,6 +1000,7 @@ private let measure: SnMeasure = { context, text, font in
 private let tapSlop: CGFloat = 10
 
 final class TouchRecognizer: UIGestureRecognizer {
+  var ignores: ((UITouch) -> Bool)?
   var onBegan: ((CGPoint) -> Void)?
   var onEnded: ((CGPoint?) -> Void)?
   var onMoved: ((CGPoint) -> Void)?
@@ -950,7 +1015,7 @@ final class TouchRecognizer: UIGestureRecognizer {
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     for touch in touches {
-      if tracked == nil {
+      if tracked == nil, ignores?(touch) != true {
         tracked = touch
         onBegan?(touch.location(in: view))
       } else {

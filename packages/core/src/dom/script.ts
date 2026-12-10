@@ -67,10 +67,6 @@ export function installScripts(): void {
   state.isInstalled = true;
   Object.defineProperties(document, {
     currentScript: { configurable: true, get: () => state.current },
-    scripts: {
-      configurable: true,
-      get: () => document.querySelectorAll("script"),
-    },
   });
   onFlush(syncScripts);
 }

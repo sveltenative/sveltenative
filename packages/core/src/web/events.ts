@@ -782,6 +782,23 @@ export class InputEvent extends UIEvent {
   }
 }
 
+export class SnapEvent extends Event {
+  readonly snapTargetBlock: EventTarget | null;
+  readonly snapTargetInline: EventTarget | null;
+
+  constructor(
+    type: string,
+    init: EventInit & {
+      snapTargetBlock?: EventTarget | null;
+      snapTargetInline?: EventTarget | null;
+    } = {},
+  ) {
+    super(type, init);
+    this.snapTargetBlock = init.snapTargetBlock ?? null;
+    this.snapTargetInline = init.snapTargetInline ?? null;
+  }
+}
+
 export class SubmitEvent extends Event {
   readonly submitter: EventTarget | null;
 

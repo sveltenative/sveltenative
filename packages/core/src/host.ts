@@ -89,6 +89,13 @@ export type Host = Backend & {
     body: ArrayBuffer | null,
   ) => void;
   cancelRequest?: (id: number) => void;
+  requestSync?: (
+    method: string,
+    url: string,
+    headers: Array<[string, string]>,
+    body: ArrayBuffer | null,
+    timeout: number,
+  ) => [string, ArrayBuffer];
   web?: (
     op: string,
     id: number,
@@ -142,6 +149,7 @@ export type Host = Backend & {
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
+  text?: (request: string) => string;
   animationEvents?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;
@@ -164,6 +172,10 @@ export type Host = Backend & {
     data: ArrayBuffer | null,
     ports: Array<number>,
   ) => void;
+  blobRegister?: (url: string, type: string, data: ArrayBuffer) => boolean;
+  blobRevoke?: (url: string) => void;
+  blobRead?: (url: string) => [type: string, data: ArrayBuffer] | null;
+  hardwareConcurrency?: number;
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;

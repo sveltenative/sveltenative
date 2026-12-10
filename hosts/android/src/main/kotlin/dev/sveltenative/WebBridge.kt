@@ -70,9 +70,12 @@ internal class WebBridge(
       "store.write" -> writeStore(id, data ?: ByteArray(0))
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
+      "text.selection" -> view.selection.update(json)
+      "clipboard.write" -> TextSelectionOverlay.write(view.context, detail.optString("text"), detail.optString("html"))
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
       "file.pick" -> pick(id, detail)
+      "download.save" -> save(detail, data ?: ByteArray(0))
       "file.complete" -> return complete(detail, data ?: ByteArray(0)).toString()
       "upload.start" -> startUpload(id.toInt(), detail)
       "upload.chunk" -> uploads[id.toInt()]?.let { upload -> data?.let { bytes -> write(upload, bytes) } }
@@ -231,6 +234,18 @@ internal class WebBridge(
       launcher = registered
       registered.launch(types)
     }
+  }
+
+  private fun save(detail: JSONObject, data: ByteArray) {
+    val activity = view.context as? ComponentActivity ?: return
+    val type = detail.optString("type").substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+    var launcher: ActivityResultLauncher<String>? = null
+    launcher =
+      activity.activityResultRegistry.register("sveltenative.download.${pickCount++}", ActivityResultContracts.CreateDocument(type)) { uri ->
+        launcher?.unregister()
+        if (uri != null) writer.execute { runCatching { activity.contentResolver.openOutputStream(uri)?.use { it.write(data) } } }
+      }
+    launcher.launch(detail.optString("name").ifEmpty { "download" })
   }
 
   private fun complete(detail: JSONObject, data: ByteArray): Boolean {

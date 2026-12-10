@@ -331,6 +331,11 @@ typedef struct {
   size_t count;
 } SnDelivery;
 
+typedef struct {
+  SnStr kind;
+  SnBytes data;
+} SnBlob;
+
 typedef SnMeasured (*SnTextPath)(void *context,
                                  SnStr text,
                                  const SnFont *font,
@@ -395,6 +400,8 @@ bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
 
+SnStr sn_core_text(SnCore *core, SnStr request);
+
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
@@ -402,6 +409,8 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
+
+bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
 
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
@@ -459,6 +468,12 @@ void sn_ports_close(uint32_t runtime, uint32_t port);
 bool sn_ports_transfer(uint32_t from, uint32_t port, uint32_t to);
 
 bool sn_ports_next(uint32_t runtime, SnDelivery *out);
+
+bool sn_blobs_register(uint32_t runtime, SnStr url, SnStr kind, SnBytes data);
+
+void sn_blobs_revoke(SnStr url);
+
+bool sn_blobs_read(SnStr url, SnBlob *out);
 
 void sn_canvas_set_text(SnTextPath callback, void *context);
 

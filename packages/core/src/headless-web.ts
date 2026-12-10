@@ -65,6 +65,10 @@ export class HeadlessWeb {
   >();
 
   readonly bubbles: Array<HeadlessBubble> = [];
+  readonly downloads: Array<{ name: string; type: string; data: Uint8Array }> =
+    [];
+  textSelection: Detail | null = null;
+  clipboard: { text: string; html: string } | null = null;
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   scale = 3;
@@ -116,6 +120,14 @@ export class HeadlessWeb {
     data: ArrayBuffer | null,
   ): unknown {
     switch (op) {
+      case "download.save": {
+        this.downloads.push({
+          name: String(detail.name),
+          type: String(detail.type),
+          data: new Uint8Array(data ?? new ArrayBuffer(0)),
+        });
+        return undefined;
+      }
       case "scale": {
         return this.scale;
       }
@@ -159,6 +171,17 @@ export class HeadlessWeb {
           end: Number(detail.end),
           direction: String(detail.direction),
         });
+        return undefined;
+      }
+      case "text.selection": {
+        this.textSelection = Object.keys(detail).length === 0 ? null : detail;
+        return undefined;
+      }
+      case "clipboard.write": {
+        this.clipboard = {
+          text: String(detail.text),
+          html: String(detail.html),
+        };
         return undefined;
       }
       case "bubble.show": {
