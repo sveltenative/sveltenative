@@ -60,6 +60,17 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+  internal val selection = TextSelectionOverlay(context) { op, detail ->
+    host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
+  }
+  private var isHandleDrag = false
+  private var pressX = 0f
+  private var pressY = 0f
+  private val longPress = Runnable {
+    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density}}")
+    host.sync()
+    if (result.contains("true")) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+  }
 
   init {
     CanvasBridge.typesetter = typesetter
@@ -156,6 +167,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     isFocusableInTouchMode = true
     defaultFocusHighlightEnabled = false
     addView(viewport)
+    addView(selection)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
       insets
@@ -525,7 +537,25 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean = track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) isHandleDrag = selection.handleAt(event.x, event.y) != null
+    if (isHandleDrag) return selection.onTouchEvent(event)
+    watchLongPress(event)
+    return track(this, event, NodeView.NONE) { super.dispatchTouchEvent(it) }
+  }
+
+  private fun watchLongPress(event: MotionEvent) {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        pressX = event.x
+        pressY = event.y
+        postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+      }
+      MotionEvent.ACTION_MOVE ->
+        if (hypot(event.x - pressX, event.y - pressY) > touchSlop) removeCallbacks(longPress)
+      else -> removeCallbacks(longPress)
+    }
+  }
 
   internal fun track(view: ViewGroup, event: MotionEvent, surface: Int, deliver: (MotionEvent) -> Unit): Boolean {
     val x = event.x / density
@@ -812,14 +842,17 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    viewport.measure(
-      MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-    )
+    for (child in listOf(viewport, selection)) {
+      child.measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+      )
+    }
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
+    selection.layout(0, 0, r - l, b - t)
   }
 
   private fun updateEnv(width: Int, height: Int) {
