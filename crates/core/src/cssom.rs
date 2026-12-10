@@ -269,7 +269,9 @@ fn function(name: &str, inner: &[Node], style: Style) -> String {
         return color;
     }
     match name {
-        "calc" | "min" | "max" => calc(name, inner).unwrap_or(plain),
+        "calc" | "min" | "max" | "clamp" => calc(name, inner)
+            .or_else(|| math_tree(name, inner, style))
+            .unwrap_or(plain),
         "color-mix" => color_mix(inner, style).unwrap_or(plain),
         "drop-shadow" => format!("drop-shadow({})", shadow(inner, style)),
         _ => transform_function(name, inner, style).unwrap_or(plain),
@@ -538,6 +540,130 @@ fn scalar(sum: &Sum) -> Option<f64> {
         [(unit, value)] if unit.is_empty() => Some(*value),
         _ => None,
     }
+}
+
+enum Expr {
+    Leaf(Node),
+    Op(char, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+fn expr_value(nodes: &[Node], at: &mut usize) -> Option<Expr> {
+    let node = nodes.get(*at)?.clone();
+    *at += 1;
+    match node {
+        Node::Block('(', inner) => expr_sum(&strip(&inner)),
+        Node::Func(name, inner) if name == "calc" => expr_sum(&strip(&inner)),
+        Node::Func(name, inner) if matches!(name.as_str(), "min" | "max" | "clamp") => {
+            let args = split(&inner, &Node::Comma)
+                .iter()
+                .map(|arg| expr_sum(&strip(arg)))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Expr::Call(name, args))
+        }
+        Node::Number(_) | Node::Percent(_) | Node::Dim(..) | Node::Func(..) | Node::Ident(_) => {
+            Some(Expr::Leaf(node))
+        }
+        _ => None,
+    }
+}
+
+fn scaled(node: &Node, factor: f32) -> Option<Node> {
+    match node {
+        Node::Number(value) => Some(Node::Number(value * factor)),
+        Node::Percent(value) => Some(Node::Percent(value * factor)),
+        Node::Dim(value, unit) => Some(Node::Dim(value * factor, unit.clone())),
+        _ => None,
+    }
+}
+
+fn combine(op: char, left: Expr, right: Expr) -> Expr {
+    match (op, &left, &right) {
+        ('*', Expr::Leaf(a), Expr::Leaf(Node::Number(b))) => {
+            if let Some(node) = scaled(a, *b) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('*', Expr::Leaf(Node::Number(a)), Expr::Leaf(b)) => {
+            if let Some(node) = scaled(b, *a) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('/', Expr::Leaf(a), Expr::Leaf(Node::Number(b))) if *b != 0.0 => {
+            if let Some(node) = scaled(a, 1.0 / b) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('*', _, Expr::Leaf(Node::Number(_))) => {
+            return Expr::Op(op, Box::new(right), Box::new(left));
+        }
+        _ => {}
+    }
+    Expr::Op(op, Box::new(left), Box::new(right))
+}
+
+fn expr_product(nodes: &[Node], at: &mut usize) -> Option<Expr> {
+    let mut left = expr_value(nodes, at)?;
+    while let Some(node) = nodes.get(*at) {
+        let op = match node {
+            Node::Delim('*') => '*',
+            Node::Slash => '/',
+            _ => break,
+        };
+        *at += 1;
+        left = combine(op, left, expr_value(nodes, at)?);
+    }
+    Some(left)
+}
+
+fn expr_sum(nodes: &[Node]) -> Option<Expr> {
+    let mut at = 0;
+    let mut left = expr_product(nodes, &mut at)?;
+    while let Some(node) = nodes.get(at) {
+        let op = match node {
+            Node::Delim('+') => '+',
+            Node::Delim('-') => '-',
+            _ => return None,
+        };
+        at += 1;
+        left = Expr::Op(op, Box::new(left), Box::new(expr_product(nodes, &mut at)?));
+    }
+    Some(left)
+}
+
+fn expr_text(expr: &Expr, style: Style) -> String {
+    match expr {
+        Expr::Leaf(node) => item(node, style),
+        Expr::Call(name, args) => {
+            let parts: Vec<String> = args.iter().map(|arg| expr_text(arg, style)).collect();
+            format!("{name}({})", parts.join(", "))
+        }
+        Expr::Op(op, left, right) => {
+            let is_sum = |e: &Expr| matches!(e, Expr::Op('+' | '-', ..));
+            let left_text = expr_text(left, style);
+            let left_text =
+                if matches!(**left, Expr::Op(..)) && !(is_sum(left) && matches!(op, '+' | '-')) {
+                    format!("({left_text})")
+                } else {
+                    left_text
+                };
+            let right_text = expr_text(right, style);
+            let right_text = if matches!(**right, Expr::Op(..)) {
+                format!("({right_text})")
+            } else {
+                right_text
+            };
+            format!("{left_text} {op} {right_text}")
+        }
+    }
+}
+
+fn math_tree(name: &str, inner: &[Node], style: Style) -> Option<String> {
+    let tree = expr_value(&[Node::Func(name.to_owned(), inner.to_vec())], &mut 0)?;
+    Some(match tree {
+        Expr::Call(..) => expr_text(&tree, style),
+        _ => format!("calc({})", expr_text(&tree, style)),
+    })
 }
 
 fn calc(name: &str, inner: &[Node]) -> Option<String> {

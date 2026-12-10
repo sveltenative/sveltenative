@@ -197,7 +197,11 @@ pub struct Paint {
 
 impl Default for Paint {
     fn default() -> Self {
-        let center = Len { px: 0.0, pct: 50.0 };
+        let center = Len {
+            px: 0.0,
+            pct: 50.0,
+            expr: 0,
+        };
         Self {
             shadows: Vec::new(),
             images: vec![Image::None],
@@ -616,7 +620,11 @@ fn transform_origin(value: &str, units: &Units) -> Option<([Len; 2], f32)> {
 }
 
 fn edge(word: &str) -> Option<(Option<bool>, Len)> {
-    let percent = |pct: f32| Len { px: 0.0, pct };
+    let percent = |pct: f32| Len {
+        px: 0.0,
+        pct,
+        expr: 0,
+    };
     Some(match word {
         "left" => (Some(true), Len::ZERO_PERCENT),
         "right" => (Some(true), percent(100.0)),
@@ -637,7 +645,11 @@ fn offset(word: &str, units: &Units) -> Option<Len> {
 }
 
 pub(crate) fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
-    let center = Len { px: 0.0, pct: 50.0 };
+    let center = Len {
+        px: 0.0,
+        pct: 50.0,
+        expr: 0,
+    };
     let parts = words(value);
     let component = |word: &str| edge(word).or_else(|| offset(word, units).map(|len| (None, len)));
     match parts.as_slice() {
@@ -675,6 +687,7 @@ pub(crate) fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
                     Len {
                         px: -shift.px,
                         pct: 100.0 - shift.pct,
+                        expr: 0,
                     }
                 } else {
                     shift
@@ -1910,7 +1923,11 @@ pub fn place_gradient(gradient: &Gradient, [width, height]: [f32; 2], current: R
 }
 
 pub fn geometry(gradient: &Gradient, width: f32, height: f32) -> Geometry {
-    let middle = Len { px: 0.0, pct: 50.0 };
+    let middle = Len {
+        px: 0.0,
+        pct: 50.0,
+        expr: 0,
+    };
     let center_of = |at: Option<[Len; 2]>| {
         let [x, y] = at.unwrap_or([middle, middle]);
         [x.resolve(width), y.resolve(height)]

@@ -118,6 +118,7 @@ fn from_edges(words: &[&str], units: &Units, xywh: bool) -> Option<Shape> {
     let rest = |len: Len| Len {
         px: -len.px,
         pct: 100.0 - len.pct,
+        expr: 0,
     };
     let sides = if xywh {
         let [x, y] = [len(a, units)?, len(b, units)?];
@@ -129,6 +130,7 @@ fn from_edges(words: &[&str], units: &Units, xywh: bool) -> Option<Shape> {
             rest(Len {
                 px: start.px + size.px,
                 pct: start.pct + size.pct,
+                expr: 0,
             })
         };
         [y, far(x, width), far(y, height), x]
@@ -177,6 +179,7 @@ fn position(words: &[&str], units: &Units) -> Option<[Len; 2]> {
                     Len {
                         px: -len.px,
                         pct: 100.0 - len.pct,
+                        expr: 0,
                     },
                 )),
                 "top" => Some((false, len)),
@@ -185,6 +188,7 @@ fn position(words: &[&str], units: &Units) -> Option<[Len; 2]> {
                     Len {
                         px: -len.px,
                         pct: 100.0 - len.pct,
+                        expr: 0,
                     },
                 )),
                 _ => None,
@@ -409,7 +413,13 @@ impl Shape {
     pub fn element(&self, [x, y, width, height]: [f32; 4]) -> String {
         let number = |value: f32| serialize_number(value);
         let center = |at: &Option<[Len; 2]>| {
-            let [cx, cy] = at.unwrap_or([Len { px: 0.0, pct: 50.0 }; 2]);
+            let [cx, cy] = at.unwrap_or(
+                [Len {
+                    px: 0.0,
+                    pct: 50.0,
+                    expr: 0,
+                }; 2],
+            );
             [cx.resolve(width), cy.resolve(height)]
         };
         let side = |radius: Radius, near: f32, far: f32, diagonal: f32| match radius {

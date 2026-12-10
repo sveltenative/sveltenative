@@ -513,7 +513,11 @@ impl ComputedStyle {
             aspect_ratio: None,
             aspect_auto: false,
             object_fit: ObjectFit::Fill,
-            object_position: [Len { px: 0.0, pct: 50.0 }; 2],
+            object_position: [Len {
+                px: 0.0,
+                pct: 50.0,
+                expr: 0,
+            }; 2],
             placeholder: None,
             highlight: None,
             z_index: None,
@@ -2324,6 +2328,7 @@ impl ComputedStyle {
                         VerticalAlign::Length(Len {
                             px: l.px,
                             pct: l.pct,
+                            expr: 0,
                         })
                     })
                 })
