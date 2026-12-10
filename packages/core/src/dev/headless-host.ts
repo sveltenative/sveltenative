@@ -126,8 +126,10 @@ export class HeadlessHost {
   private readonly storage: HostStorage;
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
+  private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  private clipboard = "";
 
   latency = 0;
 
@@ -385,6 +387,13 @@ export class HeadlessHost {
           host.resized?.();
       },
       send: (text) => socket?.send(text),
+      share: (id) => {
+        setTimeout(() => host.shared?.(id, true), 0);
+      },
+      readClipboard: () => this.clipboard,
+      writeClipboard: (text) => {
+        this.clipboard = text;
+      },
       reload: (url) => {
         if (!isCurrent()) return;
         this.page = url ?? this.page;
@@ -408,9 +417,11 @@ export class HeadlessHost {
       "Promise",
       context,
     ) as PromiseConstructor;
+    this.realms.add(ContextPromise);
     this.onRejection = (reason, promise) => {
-      if (!(promise instanceof ContextPromise)) throw reason;
-      report(reason);
+      if (promise instanceof ContextPromise) report(reason);
+      else if (!this.realms.has((promise as Promise<unknown>).constructor))
+        throw reason;
     };
     process.on("unhandledRejection", this.onRejection);
     this.context = context;

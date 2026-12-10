@@ -739,6 +739,32 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     UIApplication.shared.open(target)
   }
 
+  public func engineShare(_ identifier: Double, title: String, text: String, url: String) {
+    var items: [Any] = []
+    if !text.isEmpty { items.append(text) }
+    if let link = URL(string: url), !url.isEmpty { items.append(link) }
+    if items.isEmpty { items.append(title) }
+    guard let presenter = overlays.presenter() else {
+      engine?.shared(identifier, done: false)
+      return
+    }
+    let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    controller.popoverPresentationController?.sourceView = self
+    controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
+    controller.completionWithItemsHandler = { [weak self] _, completed, _, _ in
+      self?.engine?.shared(identifier, done: completed)
+    }
+    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  public func engineReadClipboard() -> String {
+    UIPasteboard.general.string ?? ""
+  }
+
+  public func engineWriteClipboard(_ text: String) {
+    UIPasteboard.general.string = text
+  }
+
   public func engineFocus(_ target: UInt32) {
     if renderer.view(target) == nil, renderer.node(target) != nil { renderer.reveal(target) }
     guard let control = renderer.view(target)?.control else {
