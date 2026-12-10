@@ -33,6 +33,8 @@ class ViewContext internal constructor(
 ) {
   val context: Context get() = natives.context
 
+  fun invalidateSize() = natives.resize(handle)
+
   fun emit(event: String, detail: Map<String, Any?> = emptyMap()): Any? {
     if (event !in events) {
       Log.e(TAG, "$viewName emitted $event without declaring it in Events")
@@ -49,8 +51,14 @@ internal class FunctionDefinition(
   val async: (suspend (JSONArray) -> String)?,
 )
 
+internal class ViewFunction(
+  val sync: ((View, JSONArray) -> String)?,
+  val async: (suspend (View, JSONArray) -> String)?,
+)
+
 class ViewDefinition internal constructor(val name: String, internal val create: (ViewContext) -> View) {
   internal val props = HashMap<String, (View, Any?) -> Unit>()
+  internal val functions = HashMap<String, ViewFunction>()
   internal val events = HashSet<String>()
   internal val destroys = ArrayList<(View) -> Unit>()
 }
@@ -75,6 +83,34 @@ class ViewDefinitionBuilder<V : View> internal constructor(private val definitio
     @Suppress("UNCHECKED_CAST")
     definition.destroys.add { body(it as V) }
   }
+
+  @PublishedApi
+  internal fun function(name: String, types: List<KType>, body: (V, List<Any?>) -> Any?) {
+    @Suppress("UNCHECKED_CAST")
+    definition.functions[name] = ViewFunction({ view, args -> encode(body(view as V, decode(args, types))) }, null)
+  }
+
+  @PublishedApi
+  internal fun asyncFunction(name: String, types: List<KType>, body: suspend (V, List<Any?>) -> Any?) {
+    @Suppress("UNCHECKED_CAST")
+    definition.functions[name] = ViewFunction(null) { view, args -> encode(body(view as V, decode(args, types))) }
+  }
+
+  fun <R> Function(name: String, body: (V) -> R) = function(name, emptyList()) { view, _ -> body(view) }
+
+  inline fun <reified A, R> Function(name: String, noinline body: (V, A) -> R) =
+    function(name, listOf(typeOf<A>())) { view, args -> body(view, args[0] as A) }
+
+  inline fun <reified A, reified B, R> Function(name: String, noinline body: (V, A, B) -> R) =
+    function(name, listOf(typeOf<A>(), typeOf<B>())) { view, args -> body(view, args[0] as A, args[1] as B) }
+
+  fun <R> AsyncFunction(name: String, body: suspend (V) -> R) = asyncFunction(name, emptyList()) { view, _ -> body(view) }
+
+  inline fun <reified A, R> AsyncFunction(name: String, noinline body: suspend (V, A) -> R) =
+    asyncFunction(name, listOf(typeOf<A>())) { view, args -> body(view, args[0] as A) }
+
+  inline fun <reified A, reified B, R> AsyncFunction(name: String, noinline body: suspend (V, A, B) -> R) =
+    asyncFunction(name, listOf(typeOf<A>(), typeOf<B>())) { view, args -> body(view, args[0] as A, args[1] as B) }
 }
 
 class ModuleDefinition internal constructor() {

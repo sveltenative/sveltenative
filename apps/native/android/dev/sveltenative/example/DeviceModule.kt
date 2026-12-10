@@ -61,6 +61,7 @@ class DeviceModule : Module() {
         Prop("max") { view: SliderView, value: Double -> view.max = value.toFloat() }
         Prop("step") { view: SliderView, value: Double -> view.step = value.toFloat() }
         Prop("label") { view: SliderView, value: String -> view.label = value }
+        Function("reset") { view: SliderView -> view.reset() }
       }
     }
 }

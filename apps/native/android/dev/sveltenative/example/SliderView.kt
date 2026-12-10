@@ -20,6 +20,11 @@ class SliderView(private val events: ViewContext) : AbstractComposeView(events.c
   var step by mutableFloatStateOf(1f)
   var label by mutableStateOf("")
 
+  fun reset() {
+    value = min
+    events.emit("change", mapOf("value" to min.toDouble()))
+  }
+
   @Composable
   override fun Content() {
     val upper = maxOf(min, max)

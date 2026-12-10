@@ -68,6 +68,14 @@ Taps the center of the matched element, or a point, through the host's own touch
 sveltenative drive tap <selector | x,y>
 ```
 
+## drag
+
+Drags one finger in a straight line from one point to another over `ms` milliseconds (300 by default). The drag goes through the platform's own touch handling, so that native views receive it the way they would a real touch.
+
+```sh
+sveltenative drive drag <x1> <y1> <x2> <y2> [ms]
+```
+
 ## type
 
 Types text into the matched input or textarea, where `\n` starts a new line.

@@ -17,6 +17,7 @@ let package = Package(
     .target(
       name: "SvelteNativeEngine",
       dependencies: ["SvelteNativeCore", "hermesvm"],
+      cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
       cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
       linkerSettings: [.linkedFramework("Security")]
     ),

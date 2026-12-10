@@ -43,6 +43,18 @@ function slug(name: string): string {
   return name.replace(/^@[^/]+\//, "").replaceAll(/[^a-z0-9]/gi, "");
 }
 
+const JAVA_KEYWORDS = new Set(
+  "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package private protected public return short static strictfp super switch synchronized this throw throws transient true try void volatile while".split(
+    " ",
+  ),
+);
+
+export function idSegment(name: string): string {
+  const segment = name.toLowerCase();
+  if (/^\d/.test(segment)) return `app${segment}`;
+  return JAVA_KEYWORDS.has(segment) ? `${segment}app` : segment;
+}
+
 function buildNumber(version: string): number {
   const [major = 0, minor = 0, patch = 0] = version
     .split(/[.+-]/, 3)
@@ -96,7 +108,7 @@ export function devShell(root: string, platform: NativePlatform): Shell {
     root,
     name: "Svelte Native",
     product: "DevApp",
-    id: hasNative ? `${DEV_APP}.${own}` : DEV_APP,
+    id: hasNative ? `${DEV_APP}.${idSegment(own)}` : DEV_APP,
     version: "1.0",
     build: 1,
     icon: ICON,
@@ -133,7 +145,7 @@ export async function bundleApp(root: string, hasDriver = false): Promise<App> {
     root,
     name,
     product,
-    id: options.id ?? `com.example.${product.toLowerCase()}`,
+    id: options.id ?? `com.example.${idSegment(product)}`,
     origin: (options.origin ?? "https://localhost").replace(/\/+$/, ""),
     version,
     build: buildNumber(version),

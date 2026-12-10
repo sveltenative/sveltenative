@@ -1,3 +1,4 @@
+import type { Attachment } from "svelte/attachments";
 import { mount, unmount } from "svelte";
 import type {
   NativeDetail,
@@ -10,7 +11,9 @@ import type {
   NativeViewFactory,
   NativeViewOptions,
   NativeViewProps,
+  NativeViewRef,
 } from "./native-types.ts";
+import { bindRef, createRef } from "./native-types.ts";
 
 export type * from "./native-types.ts";
 
@@ -28,6 +31,7 @@ export function nativeViews(): Array<NativeView> {
 
 export class NativeView {
   readonly handle = 0;
+  readonly created = null;
   readonly name: string;
   props: NativeDetail;
 
@@ -40,8 +44,9 @@ export class NativeView {
     return null;
   }
 
-  update(props: NativeDetail): void {
+  update(props: NativeDetail): unknown {
     this.props = { ...this.props, ...props };
+    return null;
   }
 
   destroy(): void {}
@@ -68,19 +73,33 @@ function live<Props extends object>(props: () => Props): Props {
 export function nativeView<
   Props extends NativeProps,
   Events extends NativeEvents = Record<never, never>,
+  Methods extends NativeFunctions = Record<never, never>,
 >(
-  _name: string,
-  { web }: NativeViewOptions<Props, Events>,
-): NativeViewFactory<Props, Events> {
-  return (props) => (element) => {
-    const instance = mount(web, {
-      target: element,
-      props: live<NativeViewProps<Props, Events>>(props),
-    });
-    return () => {
-      void unmount(instance);
+  name: string,
+  { web }: NativeViewOptions<Props, Events, Methods>,
+): NativeViewFactory<Props, Events, Methods> {
+  const attach =
+    (
+      props: () => NativeViewProps<Props, Events>,
+      ref?: NativeViewRef<Methods>,
+    ): Attachment<HTMLElement> =>
+    (element) => {
+      const instance = mount(web, {
+        target: element,
+        props: live<NativeViewProps<Props, Events>>(props),
+      });
+      bindRef(ref, (fn, args) => {
+        const method: unknown = Reflect.get(instance, fn);
+        if (typeof method !== "function")
+          throw new TypeError(`${name}'s web component doesn't export ${fn}`);
+        return Reflect.apply(method, instance, args) as unknown;
+      });
+      return () => {
+        bindRef(ref, null);
+        void unmount(instance);
+      };
     };
-  };
+  return Object.assign(attach, { ref: () => createRef<Methods>(name) });
 }
 
 export function nativeModule<

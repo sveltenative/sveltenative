@@ -246,6 +246,21 @@ function userAction(
   return result;
 }
 
+async function drag(args: Array<string>): Promise<unknown> {
+  const native = host();
+  if (native.drag == null) throw new Error("this host cannot drag");
+  const [x, y, toX, toY, duration = 300] = args.map(Number);
+  if (x == null || y == null || toX == null || toY == null)
+    throw new Error("drag needs <x1> <y1> <x2> <y2>");
+  for (const value of [x, y, toX, toY, duration])
+    if (!Number.isFinite(value))
+      throw new TypeError(`drag needs numbers, not ${args.join(" ")}`);
+  native.drag(x, y, toX, toY, duration);
+  await new Promise((resolve) => setTimeout(resolve, duration + 100));
+  settle();
+  return { from: [x, y], to: [toX, toY], duration };
+}
+
 async function longpress(args: Array<string>): Promise<unknown> {
   const element = find(args.join(" "));
   const menu = nativeViews().find(
@@ -480,6 +495,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       native.tap(x, y, surface);
       settle();
       return { x, y, surface };
+    }
+    case "drag": {
+      return drag(args);
     }
     case "type": {
       return type(args);

@@ -435,6 +435,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineTapAtX:args[0].asNumber() y:args[1].asNumber() surface:surface];
     return jsi::Value::undefined();
   });
+  method(host, "drag", 5, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t surface = count >= 6 && args[5].isNumber() ? static_cast<uint32_t>(args[5].getNumber()) : UINT32_MAX;
+    [engine->_delegate engineDragFromX:args[0].asNumber()
+                                     y:args[1].asNumber()
+                                   toX:args[2].asNumber()
+                                     y:args[3].asNumber()
+                              duration:args[4].asNumber()
+                               surface:surface];
+    return jsi::Value::undefined();
+  });
   method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     NSString *result = [engine->_delegate engineNative:args[0].asNumber()
                                                   name:string(rt, args[1])

@@ -349,6 +349,7 @@ struct Host {
   jmethodID screenshot;
   jmethodID sweep;
   jmethodID tap;
+  jmethodID drag;
   jmethodID prefer;
   jmethodID send;
   jmethodID reload;
@@ -1160,6 +1161,16 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "drag", function("drag", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 5) return jsi::Value::undefined();
+      jint surface = count > 5 && args[5].isNumber() ? static_cast<jint>(args[5].asNumber()) : -1;
+      JNIEnv* e = env();
+      e->CallVoidMethod(owner, drag, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
+                        static_cast<jfloat>(args[2].asNumber()), static_cast<jfloat>(args[3].asNumber()),
+                        static_cast<jdouble>(args[4].asNumber()), surface);
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "a11y", function("a11y", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnBytes bytes = sn_core_a11y_tree(core);
       return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Copied>(bytes.ptr, bytes.len)));
@@ -1634,6 +1645,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
   host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
   host->tap = env->GetMethodID(type, "tap", "(FFI)V");
+  host->drag = env->GetMethodID(type, "drag", "(FFFFDI)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
   host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");

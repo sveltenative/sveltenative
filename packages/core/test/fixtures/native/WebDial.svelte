@@ -8,6 +8,15 @@
     label: string;
     onchange?: (detail: { value: number }) => unknown;
   } = $props();
+
+  export function peek(): number {
+    return value;
+  }
+
+  export async function reset(to: number): Promise<string> {
+    onchange?.({ value: to });
+    return `reset to ${to}`;
+  }
 </script>
 
 <input
