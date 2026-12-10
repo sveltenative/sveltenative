@@ -630,7 +630,7 @@ fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
                 let Some(style) = core.style(child) else {
                     continue;
                 };
-                if style.display == Display::None {
+                if style.display == Display::None || tree.is_out_of_context(child) {
                     continue;
                 }
                 if matches!(
@@ -1493,6 +1493,7 @@ impl Accessibility {
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
             || element.attr("inert").is_some()
             || element.svg && tag != "svg" && (!ctx.in_svg || svg_hidden(element))
+            || tree.is_out_of_context(id)
             || tag == "input" && role::input_type(element) == "hidden"
             || in_closed_details(tree, id)
             || tag == "::marker"

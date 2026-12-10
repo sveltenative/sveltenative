@@ -6,8 +6,10 @@ import {
   flush,
   highlightPieces,
   highlightStyle,
+  isTextControl,
   letterPoint,
   nativeHost,
+  nodesOf,
   onLayout,
   selection,
   SNElement,
@@ -17,6 +19,12 @@ import {
   wordBreaks,
 } from "#renderer";
 import { callHost, onHostEvent } from "#web/channel";
+import {
+  ClipboardEvent,
+  DataTransfer,
+  textEntries,
+  writeClipboard,
+} from "#web/clipboard";
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
@@ -78,39 +86,6 @@ const state: {
   shown: "null",
 };
 
-export class DataTransfer {
-  private readonly items = new Map<string, string>();
-
-  get types(): Array<string> {
-    return [...this.items.keys()];
-  }
-
-  getData(format: string): string {
-    return this.items.get(format.toLowerCase()) ?? "";
-  }
-
-  setData(format: string, data: string): void {
-    this.items.set(format.toLowerCase(), data);
-  }
-
-  clearData(format?: string): void {
-    if (format == null) this.items.clear();
-    else this.items.delete(format.toLowerCase());
-  }
-}
-
-export class ClipboardEvent extends Event {
-  readonly clipboardData: DataTransfer | null;
-
-  constructor(
-    type: string,
-    init: EventInit & { clipboardData?: DataTransfer | null } = {},
-  ) {
-    super(type, init);
-    this.clipboardData = init.clipboardData ?? null;
-  }
-}
-
 function asTree(node: object): TreeNode {
   return node as TreeNode;
 }
@@ -128,7 +103,7 @@ function userSelect(element: SNElement | null): string {
 
 function isControl(element: SNElement | null): boolean {
   for (let current = element; current != null; current = current.parentElement)
-    if (current.isTextControl || current.tag === "select") return true;
+    if (isTextControl(current) || current.tag === "select") return true;
   return false;
 }
 
@@ -140,7 +115,7 @@ function wholeOf(element: SNElement | null): SNElement | null {
 }
 
 function* textsIn(node: SNElement): Generator<SNText> {
-  for (const child of node.nodes()) {
+  for (const child of nodesOf(node)) {
     if (child instanceof SNText) yield child;
     else if (child instanceof SNElement) yield* textsIn(child);
   }
@@ -178,7 +153,7 @@ function collectRun(
   element: SNElement,
   pieces: Array<[SNText | null, string]>,
 ): void {
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNText) {
       const isSkipped = userSelect(child.parentElement) === "none";
       pieces.push(isSkipped ? [null, "\n"] : [child, child.data]);
@@ -363,7 +338,7 @@ function current(): Range | null {
   if (selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   const owner = elementOf(range.startContainer);
-  if (owner?.isTextControl === true || range.collapsed) return null;
+  if ((owner != null && isTextControl(owner)) || range.collapsed) return null;
   return range;
 }
 
@@ -725,8 +700,7 @@ function didCopy(): boolean {
   const html = event.defaultPrevented
     ? data.getData("text/html")
     : clipboardHtml(range);
-  if (text !== "" || html !== "")
-    callHost("clipboard.write", 0, { text, html });
+  if (text !== "" || html !== "") writeClipboard(textEntries(text, html));
   return true;
 }
 

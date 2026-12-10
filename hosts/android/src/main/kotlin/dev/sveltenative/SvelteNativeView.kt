@@ -394,6 +394,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
+  internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
+
   internal fun nodeView(id: Int): NodeView? = views[id]
 
   internal fun embed(id: Int) {

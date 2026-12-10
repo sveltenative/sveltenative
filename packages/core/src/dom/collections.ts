@@ -1,5 +1,12 @@
 import type { SNParent } from "#renderer";
-import { document, html, optionsOf, SNElement } from "#renderer";
+import {
+  document,
+  html,
+  nodesOf,
+  optionsOf,
+  setOptionAt,
+  SNElement,
+} from "#renderer";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("HTMLCollection");
@@ -142,7 +149,7 @@ export class HTMLCollection {
 }
 
 function* tree(root: SNParent): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* tree(child);
@@ -172,7 +179,7 @@ export class HTMLOptionsCollection extends HTMLCollection {
     super(TOKEN, () => optionsOf(select));
     selects.set(this, select);
     setters.set(this, (index, value) => {
-      select.setOptionAt(index, value);
+      setOptionAt(select, index, value);
     });
   }
 

@@ -61,6 +61,7 @@ pub mod op {
     pub const SET_CUSTOM_STATES: u32 = 21;
     pub const SET_DEFAULT_ARIA: u32 = 22;
     pub const SET_TOP_LAYER: u32 = 23;
+    pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -734,7 +735,11 @@ impl Core {
                 | op::ASSIGN_SLOT
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA => 2,
-                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE | op::ADD_SCOPED_SHEET => 3,
+                op::INSERT
+                | op::SET_ATTR
+                | op::SET_NATURAL_SIZE
+                | op::ADD_SCOPED_SHEET
+                | op::CREATE_ELEMENT_NS => 3,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -757,6 +762,13 @@ impl Core {
                 op::CREATE_ELEMENT => self
                     .tree
                     .create(args[0], Kind::Element(Element::new(text(args[1])?))),
+                op::CREATE_ELEMENT_NS => {
+                    let namespace = self.tree.namespace(text(args[2])?);
+                    self.tree.create(
+                        args[0],
+                        Kind::Element(Element::in_namespace(text(args[1])?, namespace)),
+                    );
+                }
                 op::CREATE_TEXT => self
                     .tree
                     .create(args[0], Kind::Text(text(args[1])?.clone())),
@@ -911,7 +923,7 @@ impl Core {
                 op::SET_LABEL => {
                     let label = text(args[1])?;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.label = (!label.is_empty()).then(|| label.clone());
+                        element.label = (!label.is_empty()).then(|| label.as_str().into());
                     }
                     self.invalidate(args[0], RESTYLE_SELF);
                     self.a11y.mark(&self.tree, args[0], false);

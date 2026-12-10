@@ -88,7 +88,6 @@ export type HeadlessInternals = {
   web: HeadlessWeb;
   workers: HeadlessWorkers;
   shares: Array<{ id: number; title: string; text: string; url: string }>;
-  clipboard: string;
 };
 
 type App = { settle: () => void };

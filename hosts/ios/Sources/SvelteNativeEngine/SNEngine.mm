@@ -170,7 +170,8 @@ sveltenative::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, 
                                              url:[NSString stringWithUTF8String:request.url.c_str()] ?: @""
                                          headers:headers
                                             body:body
-                                         timeout:request.timeout];
+                                         timeout:request.timeout
+                                     credentials:request.credentials];
     NSString *json = [reply.firstObject isKindOfClass:NSString.class] ? reply.firstObject : @"{\"error\":\"No reply\"}";
     NSData *data = reply.count > 1 && [reply[1] isKindOfClass:NSData.class] ? reply[1] : nil;
     return {json.UTF8String, bytesOf(data).value_or(std::vector<uint8_t>{})};
@@ -512,12 +513,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     out.setValueAtIndex(rt, 1, engine->_viewport[1]);
     return out;
   });
-  method(host, "request", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  method(host, "request", 6, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     [engine->_delegate engineRequest:target(rt, args[0])
                               method:string(rt, args[1])
                                  url:string(rt, args[2])
                              headers:headerList(rt, args[3])
-                                body:count >= 5 ? bodyData(rt, args[4]) : nil];
+                                body:count >= 5 ? bodyData(rt, args[4]) : nil
+                         credentials:count < 6 || !args[5].isBool() || args[5].getBool()];
     return jsi::Value::undefined();
   });
   __weak id<SNEngineDelegate> delegate = _delegate;
@@ -676,13 +678,6 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return wordBreaks(rt, string(rt, args[0]));
-  });
-  method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
-    return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));
-  });
-  method(host, "writeClipboard", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineWriteClipboard:string(rt, args[0])];
-    return jsi::Value::undefined();
   });
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineFocus:target(rt, args[0])];

@@ -1,3 +1,7 @@
+export const EVENT_PARENT = Symbol("eventParent");
+export const EVENT_OWNER = Symbol("eventOwner");
+export const LISTENER_CHANGED = Symbol("listenerChanged");
+
 const CODES: Record<string, number> = {
   IndexSizeError: 1,
   HierarchyRequestError: 3,
@@ -137,7 +141,7 @@ export class Event {
     if (current == null || !this.isDispatching) return [];
     return this.path
       .filter((item) => shadows.current?.isHidden(item, current) !== true)
-      .map((item) => item.eventOwner());
+      .map((item) => item[EVENT_OWNER]());
   }
 }
 
@@ -212,7 +216,7 @@ function isInPhase(listener: Listener, phase: number): boolean {
 function invoke(target: EventTarget, event: Event, phase: number): void {
   const list = registry.get(target)?.get(event.type);
   if (list == null || list.length === 0) return;
-  const owner = target.eventOwner();
+  const owner = target[EVENT_OWNER]();
   event.current = target;
   event.listenerOwner = owner;
   for (const listener of list) {
@@ -234,7 +238,7 @@ export function withEventHandlers(type: { prototype: object }): void {
 
 function invokeHandler(target: EventTarget, event: Event): void {
   if (Reflect.get(target, HANDLERS) !== true) return;
-  const owner = target.eventOwner();
+  const owner = target[EVENT_OWNER]();
   const handler: unknown = Reflect.get(owner, `on${event.type}`);
   if (typeof handler !== "function" || event.isImmediateStopped) return;
   event.listenerOwner = owner;
@@ -261,11 +265,11 @@ function invokeHandler(target: EventTarget, event: Event): void {
 }
 
 export class EventTarget {
-  eventParent(_event: Event): EventTarget | null {
+  [EVENT_PARENT](_event: Event): EventTarget | null {
     return null;
   }
 
-  eventOwner(): object {
+  [EVENT_OWNER](): object {
     return this;
   }
 
@@ -296,7 +300,15 @@ export class EventTarget {
     signal?.addEventListener("abort", () => {
       this.removeEventListener(type, callback, { capture });
     });
+    this[LISTENER_CHANGED](type, callback, capture, true);
   }
+
+  [LISTENER_CHANGED](
+    _type: string,
+    _callback: Callback,
+    _isCapture: boolean,
+    _isAdded: boolean,
+  ): void {}
 
   removeEventListener(
     type: string,
@@ -318,6 +330,7 @@ export class EventTarget {
       type,
       list.filter((listener) => listener !== removed),
     );
+    this[LISTENER_CHANGED](type, removed.callback, isCapture, false);
   }
 
   dispatchEvent(event: Event): boolean {
@@ -362,7 +375,7 @@ function eventPath(
   const own = retarget(target);
   if (current !== own || target === related)
     steps.push({ item: target, target, related: own });
-  let parent = target.eventParent(event);
+  let parent = target[EVENT_PARENT](event);
   while (parent != null) {
     const adjusted = retarget(parent);
     if (shadow == null || shadow.isInScope(current, parent))
@@ -372,7 +385,7 @@ function eventPath(
       current = parent;
       steps.push({ item: parent, target: parent, related: adjusted });
     }
-    parent = parent.eventParent(event);
+    parent = parent[EVENT_PARENT](event);
   }
   return steps;
 }
@@ -423,9 +436,9 @@ function invokeStep(
   phase: number,
 ): void {
   if (event.isStopped) return;
-  event.target = target.eventOwner();
+  event.target = target[EVENT_OWNER]();
   if (step.related != null || relatedOf(event) != null)
-    Reflect.set(event, "relatedTarget", step.related?.eventOwner() ?? null);
+    Reflect.set(event, "relatedTarget", step.related?.[EVENT_OWNER]() ?? null);
   event.eventPhase = step.target == null ? phase : AT_TARGET;
   invoke(step.item, event, phase);
   if (phase === BUBBLING_PHASE) invokeHandler(step.item, event);
@@ -447,19 +460,19 @@ export function dispatch(target: EventTarget, event: Event): void {
     targets.push(final);
   }
   event.path = steps.map((step) => step.item);
-  event.target = target.eventOwner();
+  event.target = target[EVENT_OWNER]();
   event.isDispatching = true;
   for (const [index, step] of [...steps.entries()].toReversed())
     invokeStep(step, targets[index] ?? target, event, CAPTURING_PHASE);
   for (const [index, step] of steps.entries())
     if (step.target != null || event.bubbles)
       invokeStep(step, targets[index] ?? target, event, BUBBLING_PHASE);
-  event.target = final.eventOwner();
+  event.target = final[EVENT_OWNER]();
   if (related != null)
     Reflect.set(
       event,
       "relatedTarget",
-      (steps.at(-1)?.related ?? related).eventOwner(),
+      (steps.at(-1)?.related ?? related)[EVENT_OWNER](),
     );
   event.eventPhase = NONE;
   event.listenerOwner = null;
@@ -765,6 +778,7 @@ export class FocusEvent extends UIEvent {
 
 export type InputEventInit = UIEventInit & {
   data?: string | null;
+  dataTransfer?: object | null;
   inputType?: string;
   isComposing?: boolean;
 };
@@ -773,10 +787,12 @@ export class InputEvent extends UIEvent {
   readonly data: string | null;
   readonly inputType: string;
   readonly isComposing: boolean;
+  readonly dataTransfer: object | null;
 
   constructor(type: string, init: InputEventInit = {}) {
     super(type, init);
     this.data = init.data ?? null;
+    this.dataTransfer = init.dataTransfer ?? null;
     this.inputType = init.inputType ?? "";
     this.isComposing = init.isComposing ?? false;
   }

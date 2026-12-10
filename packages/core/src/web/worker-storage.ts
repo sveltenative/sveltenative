@@ -10,6 +10,7 @@ import {
   dispatch,
   DOMException,
   Event,
+  EVENT_PARENT,
   EventTarget,
   listenerFailures,
   withEventHandlers,
@@ -350,7 +351,7 @@ class IDBRequest extends EventTarget {
     return coreOf(requests, this).isDone ? "done" : "pending";
   }
 
-  override eventParent(): EventTarget | null {
+  override [EVENT_PARENT](): EventTarget | null {
     return coreOf(requests, this).transaction;
   }
 
@@ -690,7 +691,7 @@ class IDBTransaction extends EventTarget {
     send(["release", core.handle]);
   }
 
-  override eventParent(): EventTarget | null {
+  override [EVENT_PARENT](): EventTarget | null {
     return this.db;
   }
 

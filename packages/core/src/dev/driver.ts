@@ -16,6 +16,8 @@ import {
   emulateTyping,
   flush,
   html,
+  isTextControl,
+  nodesOf,
   onFlush,
   scrollports,
   SNElement,
@@ -89,7 +91,7 @@ function rects(): Map<number, Rect> {
 }
 
 function* elements(root: SNParent): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* elements(child);
@@ -98,7 +100,7 @@ function* elements(root: SNParent): Generator<SNElement> {
 
 function textOf(element: SNElement): string {
   let out = "";
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
     else if (child.kind === "text") out += child.data;
   }
@@ -107,7 +109,7 @@ function textOf(element: SNElement): string {
 
 function ownText(element: SNElement): string {
   let out = "";
-  for (const child of element.nodes()) {
+  for (const child of nodesOf(element)) {
     if (child.kind === "text") out += child.data;
   }
   return out.replaceAll(/\s+/g, " ").trim();
@@ -149,12 +151,12 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
   if (label != null) node.label = label;
   if (text !== "") node.text = text;
   if (isControl) {
-    if (element.isTextControl) node.value = element.value;
+    if (isTextControl(element)) node.value = element.value;
     else node.checked = element.checked;
     if (activeElement() === element) node.focused = true;
   }
   if (rect != null) node.rect = rect;
-  const children = [...element.nodes()]
+  const children = [...nodesOf(element)]
     .filter((child) => child instanceof SNElement)
     .map((child) => tree(child, layout));
   if (children.length > 0) node.children = children;
@@ -419,7 +421,7 @@ function type(args: Array<string>): unknown {
     native.type(element.nodeId, text);
     return null;
   }
-  if (!element.isTextControl)
+  if (!isTextControl(element))
     throw new Error(`<${element.tag}> does not take text`);
   if (native.type == null) emulateTyping(element, text, settle);
   else native.type(element.nodeId, text);

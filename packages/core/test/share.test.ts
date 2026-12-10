@@ -5,7 +5,7 @@ import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
-it("shares through the host's share sheet and reads and writes the clipboard", async () => {
+it("shares through the host's share sheet", async () => {
   const app = render(Counter);
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
@@ -31,9 +31,4 @@ it("shares through the host's share sheet and reads and writes the clipboard", a
   const canceled = navigator.share({ text: "hello" });
   finishShare(app, false);
   await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
-
-  await navigator.clipboard.writeText("hello");
-  expect(internals(app).clipboard).toBe("hello");
-  internals(app).clipboard = "world";
-  await expect(navigator.clipboard.readText()).resolves.toBe("world");
 });

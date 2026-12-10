@@ -29,8 +29,6 @@ NS_SWIFT_UI_ACTOR
               title:(NSString *)title
                text:(NSString *)text
                 url:(NSString *)url NS_SWIFT_NAME(engineShare(_:title:text:url:));
-- (NSString *)engineReadClipboard;
-- (void)engineWriteClipboard:(NSString *)text;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -43,13 +41,15 @@ NS_SWIFT_UI_ACTOR
                method:(NSString *)method
                   url:(NSString *)url
               headers:(NSArray<NSArray<NSString *> *> *)headers
-                 body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
+                 body:(nullable NSData *)body
+          credentials:(BOOL)credentials NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:credentials:));
 - (void)engineCancelRequest:(uint32_t)request;
 - (NSArray *)engineRequestSync:(NSString *)method
                            url:(NSString *)url
                        headers:(NSArray<NSArray<NSString *> *> *)headers
                           body:(nullable NSData *)body
-                       timeout:(double)timeout NS_SWIFT_NONISOLATED NS_SWIFT_NAME(engineRequestSync(_:url:headers:body:timeout:));
+                       timeout:(double)timeout
+                   credentials:(BOOL)credentials NS_SWIFT_NONISOLATED NS_SWIFT_NAME(engineRequestSync(_:url:headers:body:timeout:credentials:));
 - (NSString *)engineWeb:(NSString *)op
                      id:(double)target
                    json:(NSString *)json

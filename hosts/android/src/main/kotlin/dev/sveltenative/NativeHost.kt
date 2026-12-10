@@ -1,7 +1,5 @@
 package dev.sveltenative
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.AssetManager
 import android.icu.text.BreakIterator
@@ -168,11 +166,17 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     cancels: IntArray,
   ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
-    view.network.request(id, method, url, headers, body)
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
+    view.network.request(id, method, url, headers, body, credentials)
 
-  fun requestSync(method: String, url: String, headers: Array<String>, body: ByteArray?, timeout: Double): Array<Any?> =
-    view.network.requestSync(method, url, headers, body, timeout)
+  fun requestSync(
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    timeout: Double,
+    credentials: Boolean,
+  ): Array<Any?> = view.network.requestSync(method, url, headers, body, timeout, credentials)
 
   fun cancelRequest(id: Int) = view.network.cancel(id)
 
@@ -240,14 +244,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     handler.post { if (handle != 0L) nativeShared(handle, id, isStarted) }
   }
 
-  fun readClipboard(): String {
-    val clip = clipboard.primaryClip ?: return ""
-    if (clip.itemCount == 0) return ""
-    return clip.getItemAt(0).coerceToText(view.context).toString()
-  }
-
-  fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
-
   fun wordBreaks(text: String): IntArray {
     if (text.isEmpty()) return IntArray(0)
     val words = BreakIterator.getWordInstance(ULocale.getDefault())
@@ -260,9 +256,6 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
     return breaks.toIntArray()
   }
-
-  private val clipboard: ClipboardManager
-    get() = view.context.getSystemService(ClipboardManager::class.java)
 
   fun focus(id: Int) = view.focus(id)
 

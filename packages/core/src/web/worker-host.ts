@@ -22,8 +22,8 @@ function send(event: Array<unknown>): void {
 }
 
 native.baseURL = settings.url;
-native.request = (id, method, url, headers, body) => {
-  send(["request", id, method, url, headers, body]);
+native.request = (id, method, url, headers, body, hasCredentials) => {
+  send(["request", id, method, url, headers, body, hasCredentials]);
 };
 native.cancelRequest = (id) => {
   send(["cancel", id]);

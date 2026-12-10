@@ -3,8 +3,10 @@ import {
   computedOf,
   document,
   flush,
+  nodesOf,
   SNComment,
   SNElement,
+  SNFragment,
   SNText,
   textQuery,
 } from "#renderer";
@@ -158,7 +160,7 @@ function parentOf(node: Node): SNElement | null {
 }
 
 function childrenOf(node: Node): Array<SNChild> {
-  return node instanceof SNElement ? [...node.nodes()] : [];
+  return node instanceof SNElement ? [...nodesOf(node)] : [];
 }
 
 function nextSkippingChildren(node: Node): Node | null {
@@ -241,6 +243,12 @@ class Layout {
   private readonly declaredCache = new Map<SNElement, Array<Declared>>();
   private texts: Array<SNText> | null = null;
   private readonly textIndex = new Map<SNText, number>();
+  private readonly root: SNElement | SNFragment;
+
+  constructor(node: Node) {
+    const root = node.getRootNode();
+    this.root = root instanceof SNFragment ? root : document.documentElement;
+  }
 
   private runs(text: SNText): Array<Run> {
     const known = this.runsCache.get(text);
@@ -254,15 +262,15 @@ class Layout {
   private allTexts(): Array<SNText> {
     if (this.texts != null) return this.texts;
     const out: Array<SNText> = [];
-    const walk = (parent: SNElement): void => {
-      for (const child of parent.nodes()) {
+    const walk = (parent: SNElement | SNFragment): void => {
+      for (const child of nodesOf(parent)) {
         if (child instanceof SNText) {
           this.textIndex.set(child, out.length);
           out.push(child);
         } else if (child instanceof SNElement) walk(child);
       }
     };
-    walk(document.documentElement);
+    walk(this.root);
     this.texts = out;
     return out;
   }
@@ -775,6 +783,8 @@ class Traverser {
       accumulator == null || parent == null
         ? null
         : markup.styles.wrapping(parent);
+    if (this.wrappingStyle?.value("font-family") === markup.defaultFont)
+      this.wrappingStyle.remove("font-family");
   }
 
   private shouldApplyWrappingStyle(node: Node): boolean {
@@ -1069,12 +1079,19 @@ class Markup {
   private readonly end: Position;
   readonly layout: Layout;
   readonly styles: Styles;
+  readonly defaultFont: string | null;
 
-  constructor(layout: Layout, start: Position, end: Position) {
+  constructor(
+    layout: Layout,
+    start: Position,
+    end: Position,
+    defaultFont: string | null = null,
+  ) {
     this.layout = layout;
     this.styles = new Styles(layout);
     this.start = start;
     this.end = end;
+    this.defaultFont = defaultFont;
   }
 
   private isSameRange(node: Node): boolean {
@@ -1475,7 +1492,7 @@ function serializationRange(
   const startNode = asNode(range.startContainer);
   const endNode = asNode(range.endContainer);
   if (startNode == null || endNode == null || range.collapsed) return null;
-  const layout = new Layout();
+  const layout = new Layout(startNode);
   const start = normalizeStart(layout, {
     node: startNode,
     offset: range.startOffset,
@@ -1501,4 +1518,28 @@ export function clipboardText(range: Range): string {
     : new PlainText(found.layout, found.start, found.end)
         .create()
         .replaceAll("\u{A0}", " ");
+}
+
+export function stagedHtml(markup: string): string {
+  const host = document.createElement("div");
+  host.setAttribute(
+    "style",
+    "all: initial; display: block; position: absolute; left: -100000px; top: 0",
+  );
+  const root = host.attachShadow({ mode: "closed" });
+  const body = document.createElement("body");
+  body.innerHTML = markup;
+  root.append(body);
+  document.body.append(host);
+  try {
+    flush();
+    return new Markup(
+      new Layout(body),
+      { node: body, offset: 0 },
+      { node: body, offset: childrenOf(body).length },
+      computedOf(host, "font-family"),
+    ).create();
+  } finally {
+    host.remove();
+  }
 }

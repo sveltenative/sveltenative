@@ -41,6 +41,7 @@ installWindow();
 const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const RTL_SCROLL_FIXTURES = new Map([
   ["RtlScroll", "ltr"],
   ["RtlRoot", "rtl"],
@@ -182,9 +183,14 @@ function union(
 }
 
 function outerSvg(element: SNElement): SNElement | null {
+  if (element.namespaceURI !== SVG_NAMESPACE) return null;
   let found: SNElement | null = null;
   let current = element.parent;
-  while (current?.kind === "element" && current.tag !== "foreignObject") {
+  while (
+    current?.kind === "element" &&
+    current.namespaceURI === SVG_NAMESPACE &&
+    current.tag !== "foreignObject"
+  ) {
     if (current.tag === "svg") found = current;
     current = current.parent;
   }

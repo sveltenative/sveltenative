@@ -1375,6 +1375,7 @@ impl<'a> Layout<'a> {
                     && (!menu || is_pseudo(child))
                     && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
                     && !self.state.is_lifted(self.tree, child)
+                    && !self.tree.is_out_of_context(child)
             })
             .chain(lifted)
     }

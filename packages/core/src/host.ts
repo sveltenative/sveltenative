@@ -38,9 +38,7 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
-  readClipboard?: () => string;
   wordBreaks?: (text: string) => Array<number>;
-  writeClipboard?: (text: string) => void;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
@@ -89,6 +87,7 @@ export type Host = Backend & {
     url: string,
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
+    hasCredentials: boolean,
   ) => void;
   cancelRequest?: (id: number) => void;
   requestSync?: (
@@ -97,6 +96,7 @@ export type Host = Backend & {
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
     timeout: number,
+    hasCredentials: boolean,
   ) => [string, ArrayBuffer];
   web?: (
     op: string,

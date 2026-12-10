@@ -1,1 +1,13 @@
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <provider
+      android:name="dev.sveltenative.ClipboardProvider"
+      android:authorities="${applicationId}.sveltenative.clipboard"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/sveltenative_clipboard_paths" />
+    </provider>
+  </application>
+</manifest>

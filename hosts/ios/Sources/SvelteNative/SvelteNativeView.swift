@@ -595,6 +595,10 @@ private let measure: SnMeasure = { context, text, font in
     engine?.key(control.nodeID, key: "Enter") ?? true
   }
 
+  func textControlShouldPaste(_ control: any TextControl) -> Bool {
+    engine?.action(control.nodeID, name: "paste", value: Clipboard.pasteValue()) ?? true
+  }
+
   func textControlDidChangeSelection(_ control: any TextControl) {
     web.selectionChanged(control)
   }
@@ -703,16 +707,17 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineRequest(
-    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
   ) {
-    transport.start(request, method: method, url: url, headers: headers, body: body)
+    transport.start(request, method: method, url: url, headers: headers, body: body, credentials: credentials)
   }
 
   nonisolated public func engineRequestSync(
-    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool
   ) -> Array<Any> {
     Transport.requestSync(
-      method, url: url, headers: headers, body: body, timeout: timeout, file: URL(string: url).flatMap(bundled))
+      method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
+      file: URL(string: url).flatMap(bundled))
   }
 
   public func engineCancelRequest(_ request: UInt32) {
@@ -981,14 +986,6 @@ private let measure: SnMeasure = { context, text, font in
       self?.engine?.shared(identifier, done: completed)
     }
     presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
-  }
-
-  public func engineReadClipboard() -> String {
-    UIPasteboard.general.string ?? ""
-  }
-
-  public func engineWriteClipboard(_ text: String) {
-    UIPasteboard.general.string = text
   }
 
   public func engineFocus(_ target: UInt32) {

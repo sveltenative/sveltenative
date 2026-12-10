@@ -1,15 +1,15 @@
 import * as cssom from "@acemir/cssom";
-import type { SNNode } from "#renderer";
+import type { SNElement, SNNode } from "#renderer";
 import {
   addStyle,
   beforeFlush,
   document,
+  interfaces,
   onShadowRoot,
   removeStyle,
   scheduleFlush,
   sheetScope,
   SNDocument,
-  SNElement,
   watchSheetOwners,
 } from "#renderer";
 import { dispatch, DOMException, Event } from "#web/events";
@@ -888,7 +888,7 @@ export function installStyleSheets(): Record<string, unknown> {
     installed.isDone = true;
     installAdoptedStyleSheets(SNDocument.prototype, undefined);
     installStyleSheetList(SNDocument.prototype, undefined);
-    Object.defineProperties(SNElement.prototype, {
+    interfaces.define({
       media: {
         configurable: true,
         get(this: SNElement) {
@@ -901,7 +901,6 @@ export function installStyleSheets(): Record<string, unknown> {
       sheet: {
         configurable: true,
         get(this: SNElement) {
-          if (this.tag !== "style" && this.tag !== "link") return;
           return owners.get(this)?.sheet ?? null;
         },
       },

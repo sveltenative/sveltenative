@@ -4,6 +4,7 @@ import {
   flush,
   hostFailed,
   hostLoaded,
+  interfaces,
   nativeHost,
   onFlush,
   SNElement,
@@ -190,7 +191,7 @@ function decodeElement(element: SNElement): Decoded {
 
 function loadDetached(element: SNElement): void {
   if (element.isConnected) return;
-  element.complete = false;
+  element.isImageComplete = false;
   decodeElement(element);
 }
 
@@ -201,26 +202,15 @@ export function Image(width?: number, height?: number): SNElement {
   return element;
 }
 
-Object.defineProperty(Image, Symbol.hasInstance, {
-  value: (value: unknown) => value instanceof SNElement && value.tag === "img",
-});
+Image.prototype = interfaces.named("HTMLImageElement").prototype;
 
 function reflectDimension(name: "width" | "height"): PropertyDescriptor {
   return {
     configurable: true,
     get(this: SNElement) {
-      if (this.tag === "canvas") return dimension(this, name);
+      return dimension(this, name);
     },
     set(this: SNElement, value: unknown) {
-      if (this.tag !== "canvas") {
-        Object.defineProperty(this, name, {
-          value,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        });
-        return;
-      }
       const number = Math.trunc(Number(value));
       this.setAttribute(
         name,
@@ -263,7 +253,7 @@ export function installCanvas(): void {
   commands.onFlush((touched) => {
     for (const id of touched) byId.get(id)?.draw();
   });
-  Object.defineProperties(SNElement.prototype, {
+  interfaces.define({
     width: reflectDimension("width"),
     height: reflectDimension("height"),
     getContext: {
