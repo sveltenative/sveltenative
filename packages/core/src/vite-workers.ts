@@ -323,7 +323,7 @@ export function serveWorkers(
   const bundles = new Map<string, Promise<Bundle>>();
   const watched = new Map<string, Set<string>>();
   server.watcher.on("change", (file) => {
-    const entries = watched.get(path.resolve(file));
+    const entries = watched.get(normalizePath(path.resolve(file)));
     if (entries == null) return;
     for (const entry of entries) bundles.delete(entry);
     server.environments.native?.hot.send({ type: "full-reload" });
@@ -349,9 +349,10 @@ export function serveWorkers(
     try {
       const result = await bundle;
       for (const file of result.files) {
-        const set = watched.get(file) ?? new Set<string>();
+        const key = normalizePath(file);
+        const set = watched.get(key) ?? new Set<string>();
         set.add(entry);
-        watched.set(file, set);
+        watched.set(key, set);
         server.watcher.add(file);
       }
       return result;
