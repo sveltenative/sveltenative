@@ -841,6 +841,8 @@ fn user_agent_svg_rules_match_only_svg_elements() {
     assert_eq!(value(text, "display"), "block");
     assert_eq!(value(text, "white-space"), "nowrap");
     assert_eq!(value(tspan, "white-space"), "nowrap");
+    assert_eq!(value(text, "text-wrap-mode"), "nowrap");
+    assert_eq!(value(tspan, "text-wrap-mode"), "nowrap");
 }
 
 #[test]

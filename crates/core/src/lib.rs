@@ -1577,9 +1577,16 @@ impl Core {
             )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
         {
-            return Some(paint::perspective_origin_css(&style.paint, [0.0, 0.0]));
+            let size = self.svg_layout_size(id).unwrap_or_default();
+            return Some(paint::perspective_origin_css(&style.paint, size));
         }
         style.css_value(name)
+    }
+
+    fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {
+        self.render_node(id)
+            .filter(|_| self.tag(id) == Some("text"))
+            .map(|node| [node.frame.width, node.frame.height])
     }
 
     fn layout_origin(&self, id: NodeId) -> Option<[f32; 2]> {
