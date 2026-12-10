@@ -230,7 +230,7 @@ fn incremental_updates_match_a_full_update() {
         ".a ~ .d { width: 50px } li:nth-child(2n) { height: 12px } div:nth-last-child(3n) { padding-top: 2px }",
         ".b + .d .c { margin-right: 6px } li:first-child .c { width: 9px }",
         "div:has(> .x) { padding-left: 7px } .a:has(.e) .c { width: 13px } li:has(+ .b) { height: 15px } :has(> input:last-child) ~ p { margin-left: 3px } p:has(span:empty) { padding-top: 5px }",
-        "[data-on] .c { margin-left: 4px } .a > [data-on=y] { width: 21px } [data-on] + .b { height: 17px } :is(.e, [data-on]) .d { padding-top: 3px } li:not(.a) > .c { opacity: 0.7 } .d:where(:not([data-on])) ~ .e .c { width: 8px } #i .c { margin-top: 5px } .d { padding-left: inherit }",
+        "[data-on] .c { margin-left: 4px } .a > [data-on=y] { width: 21px } [data-on] + .b { height: 17px } :is(.e, [data-on]) .d { padding-top: 3px } li:not(.a) > .c { opacity: 0.7 } .d:where(:not([data-on])) ~ .e .c { width: 8px } #i .c { margin-top: 5px } .d { padding-left: inherit } :nth-child(odd of [data-on], .b) { padding-bottom: 6px } .e:nth-last-child(1 of .d) .c { height: 11px }",
     ];
     let mut patched = 0;
     let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);
