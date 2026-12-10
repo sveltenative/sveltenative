@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -9,6 +8,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { run } from "#cli/hosts";
 import { prepareFrameworks } from "./ios-frameworks.ts";
 
 type Manifest = {
@@ -29,7 +29,10 @@ const BINDINGS = [
   "linux-arm64-musl",
   "linux-x64-gnu",
   "linux-x64-musl",
+  "win32-arm64-msvc",
+  "win32-x64-msvc",
 ];
+const PREBUILT = new Set(["win32-arm64-msvc", "win32-x64-msvc"]);
 const SOURCES = ["core", "ui", "cli", "create"].map((name) =>
   path.join(root, "packages", name),
 );
@@ -51,10 +54,6 @@ const DROPPED = new Set([
   "exports",
   "bin",
 ]);
-
-function run(command: string, args: Array<string>, cwd = root): void {
-  execFileSync(command, args, { cwd, stdio: "inherit" });
-}
 
 function read(directory: string): Manifest {
   return JSON.parse(
@@ -144,17 +143,38 @@ function pack(directory: string): void {
   }
 }
 
-run("node", ["scripts/build-node.ts", "--release", ...BINDINGS]);
+run(
+  "node",
+  [
+    "scripts/build-node.ts",
+    "--release",
+    ...BINDINGS.filter((name) => !PREBUILT.has(name)),
+  ],
+  root,
+);
+for (const name of PREBUILT)
+  if (
+    !existsSync(
+      path.join(root, "crates", "node", "npm", name, "sveltenative.node"),
+    )
+  )
+    throw new Error(
+      `crates/node/npm/${name}/sveltenative.node is missing; download it from the windows workflow artifacts`,
+    );
 await prepareFrameworks();
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
-run(path.join(android, "gradlew"), [
-  "-p",
-  android,
-  "publishReleasePublicationToPackageRepository",
-  "--no-daemon",
-  "--quiet",
-]);
+run(
+  path.join(android, process.platform === "win32" ? "gradlew.bat" : "gradlew"),
+  [
+    "-p",
+    android,
+    "publishReleasePublicationToPackageRepository",
+    "--no-daemon",
+    "--quiet",
+  ],
+  root,
+);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const directory of [
