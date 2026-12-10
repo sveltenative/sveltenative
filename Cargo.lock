@@ -921,6 +921,7 @@ dependencies = [
  "idna_adapter",
  "image-webp",
  "jpeg-encoder",
+ "kurbo",
  "precomputed-hash",
  "resvg",
  "rustc-hash",

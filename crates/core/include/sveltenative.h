@@ -416,6 +416,13 @@ SnStr sn_core_animations(SnCore *core, SnStr request);
 
 SnStr sn_core_text(SnCore *core, SnStr request);
 
+SnFloats sn_core_svg_query(SnCore *core,
+                           uint32_t id,
+                           uint32_t op,
+                           SnStr text,
+                           const float *args,
+                           size_t arg_count);
+
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);

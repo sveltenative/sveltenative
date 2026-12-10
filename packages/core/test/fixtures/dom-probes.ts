@@ -1,3 +1,6 @@
+import { styleMapProbes } from "./style-map-probes.ts";
+import { svgProbes } from "./svg-probes.ts";
+
 export const probes: Record<string, () => unknown> = {
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
@@ -3997,4 +4000,6 @@ export const probes: Record<string, () => unknown> = {
     form.remove();
     return out;
   },
+  ...styleMapProbes,
+  ...svgProbes,
 };

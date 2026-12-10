@@ -261,6 +261,7 @@ export class HeadlessHost {
       },
       rect: (id) => core.rect(id),
       scrollSize: (id) => core.scrollSize(id),
+      svgQuery: (id, op, text, args) => core.svgQuery(id, op, text, args),
       hitTest: (x, y) => core.hitTest(x, y),
       layout: () => core.layout(),
       a11y: () => {

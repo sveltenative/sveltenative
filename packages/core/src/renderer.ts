@@ -1225,7 +1225,9 @@ export class SVGAnimatedString {
 
   constructor(token?: symbol, element?: SNElement, name?: string) {
     if (token !== ANIMATED || element == null || name == null)
-      throw new TypeError("Illegal constructor");
+      throw new TypeError(
+        "Failed to construct 'SVGAnimatedString': Illegal constructor",
+      );
     this.#element = element;
     this.#name = name;
   }
@@ -1249,7 +1251,7 @@ export class SVGAnimatedString {
   }
 }
 
-function animated(element: SNElement, name: string): SVGAnimatedString {
+export function animated(element: SNElement, name: string): SVGAnimatedString {
   const map =
     animatedStrings.get(element) ?? new Map<string, SVGAnimatedString>();
   animatedStrings.set(element, map);
@@ -3323,7 +3325,7 @@ for (const prototype of [
 
 const eventHandlers = new WeakMap<object, Map<string, unknown>>();
 
-function handlerDescriptors(events: string): PropertyDescriptorMap {
+export function handlerDescriptors(events: string): PropertyDescriptorMap {
   const descriptors: PropertyDescriptorMap = {};
   for (const event of events.split(" "))
     descriptors[`on${event}`] = {

@@ -26,6 +26,8 @@ pub mod snap;
 pub mod stack;
 pub mod style;
 pub mod svg;
+mod svg_geometry;
+mod svg_path;
 pub mod svg_text;
 pub mod text;
 pub mod theme;

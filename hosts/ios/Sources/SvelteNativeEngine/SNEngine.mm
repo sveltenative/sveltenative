@@ -358,6 +358,24 @@ static jsi::Value scrollSize(SNEngine *engine, jsi::Runtime &rt, const jsi::Valu
   return out;
 }
 
+static jsi::Value svgQuery(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args) {
+  std::string text = args[2].isString() ? args[2].asString(rt).utf8(rt) : std::string();
+  std::vector<float> values;
+  if (args[3].isObject()) {
+    jsi::Array list = args[3].getObject(rt).asArray(rt);
+    size_t count = list.size(rt);
+    for (size_t i = 0; i < count; i++) values.push_back(static_cast<float>(list.getValueAtIndex(rt, i).asNumber()));
+  }
+  SnFloats result = sn_core_svg_query(engine->_core, static_cast<uint32_t>(args[0].asNumber()),
+                                      static_cast<uint32_t>(args[1].asNumber()),
+                                      {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, values.data(),
+                                      values.size());
+  if (result.ptr == nullptr) return jsi::Value::null();
+  jsi::Array out(rt, result.len);
+  for (size_t i = 0; i < result.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(result.ptr[i]));
+  return out;
+}
+
 static NSArray<NSArray<NSString *> *> *headerList(jsi::Runtime &rt, const jsi::Value &value) {
   NSMutableArray<NSArray<NSString *> *> *out = [NSMutableArray array];
   if (!value.isObject()) return out;
@@ -502,6 +520,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "scrollSize", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return scrollSize(engine, rt, args[0]);
+  });
+  method(host, "svgQuery", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return svgQuery(engine, rt, args);
   });
   method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));

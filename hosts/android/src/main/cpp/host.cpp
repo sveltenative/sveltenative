@@ -1166,6 +1166,22 @@ struct Host {
     return out;
   }
 
+  jsi::Value svgQuery(jsi::Runtime& rt, const jsi::Value* args) {
+    std::string text = args[2].isString() ? args[2].asString(rt).utf8(rt) : std::string();
+    std::vector<float> values;
+    if (args[3].isObject()) {
+      jsi::Array list = args[3].getObject(rt).asArray(rt);
+      size_t count = list.size(rt);
+      for (size_t i = 0; i < count; ++i) values.push_back(static_cast<float>(list.getValueAtIndex(rt, i).asNumber()));
+    }
+    SnFloats result = sn_core_svg_query(core, static_cast<uint32_t>(args[0].asNumber()), static_cast<uint32_t>(args[1].asNumber()),
+                                        {reinterpret_cast<const uint8_t*>(text.data()), text.size()}, values.data(), values.size());
+    if (result.ptr == nullptr) return jsi::Value::null();
+    jsi::Array out(rt, result.len);
+    for (size_t i = 0; i < result.len; ++i) out.setValueAtIndex(rt, i, static_cast<double>(result.ptr[i]));
+    return out;
+  }
+
   void setEnv(SnEnv next) {
     bool resized = hasEnv && (next.width != viewportWidth || next.height != viewportHeight);
     hasEnv = true;
@@ -1313,6 +1329,10 @@ struct Host {
     bridge.setProperty(rt, "scrollSize", hostFunction("scrollSize", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (!args[0].isNumber()) return jsi::Value::null();
       return scrollSize(rt, static_cast<uint32_t>(args[0].asNumber()));
+    }));
+    bridge.setProperty(rt, "svgQuery", hostFunction("svgQuery", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 4 || !args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
+      return svgQuery(rt, args);
     }));
     bridge.setProperty(rt, "hitTest", hostFunction("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (!args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();

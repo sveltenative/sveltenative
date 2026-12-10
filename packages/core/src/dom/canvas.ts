@@ -159,6 +159,17 @@ async function bytesOf(src: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+export async function canDecode(src: string): Promise<boolean> {
+  try {
+    const image = decodeImage(await bytesOf(src));
+    if (image == null) return false;
+    commands.push(OP.release, image.id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function decodeElement(element: SNElement): Decoded {
   const { src } = element;
   const known = decoded.get(element);
