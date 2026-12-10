@@ -526,6 +526,39 @@ function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
   return nodes;
 }
 
+function interfaceOf(node: SNNode): string {
+  if (node instanceof SNElement) return "Element";
+  if (node instanceof SNFragment) return "DocumentFragment";
+  return "CharacterData";
+}
+
+function assertInsertable(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  context: string,
+): void {
+  for (const item of items)
+    if (isShadowIncluding(item, parent))
+      throw new DOMException(
+        `${context}The new child element contains the parent.`,
+        "HierarchyRequestError",
+      );
+}
+
+function insertChecked(
+  parent: SNParent,
+  items: Array<SNChild | SNFragment>,
+  anchor: SNChild | null,
+  context: string,
+): void {
+  assertInsertable(parent, items, context);
+  insertNodes(parent, items, anchor);
+}
+
+function executing(method: string, owner: string): string {
+  return `Failed to execute '${method}' on '${owner}': `;
+}
+
 function asChild(node: SNNode): SNChild {
   if (
     node instanceof SNElement ||
@@ -705,7 +738,8 @@ export abstract class SNNode extends EventTarget {
   }
 
   appendChild<T extends SNChild | SNFragment>(node: T): T {
-    insertNode(asParent(this, "appendChild"), node, null);
+    const parent = asParent(this, "appendChild");
+    insertChecked(parent, [node], null, executing("appendChild", "Node"));
     return node;
   }
 
@@ -719,7 +753,7 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
         "NotFoundError",
       );
-    insertNode(parent, node, reference);
+    insertChecked(parent, [node], reference, executing("insertBefore", "Node"));
     return node;
   }
 
@@ -739,13 +773,14 @@ export abstract class SNNode extends EventTarget {
   }
 
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
-    asParent(this, "replaceChild");
+    const parent = asParent(this, "replaceChild");
+    assertInsertable(parent, [node], executing("replaceChild", "Node"));
     if (!Object.is(old.parent, this))
       throw new DOMException(
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
       );
-    replaceNode(asParent(this, "replaceChild"), [node], old);
+    replaceNode(parent, [node], old);
     return old;
   }
 
@@ -756,19 +791,27 @@ export abstract class SNNode extends EventTarget {
   before(...nodes: Array<NodeLike>): void {
     const { parent } = this;
     if (parent == null) return;
-    insertNodes(parent, convertNodes(nodes), asChild(this));
+    const context = executing("before", interfaceOf(this));
+    insertChecked(parent, convertNodes(nodes), asChild(this), context);
   }
 
   after(...nodes: Array<NodeLike>): void {
     const { parent, next } = this;
     if (parent == null) return;
-    insertNodes(parent, convertNodes(nodes), next);
+    const context = executing("after", interfaceOf(this));
+    insertChecked(parent, convertNodes(nodes), next, context);
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
     const { parent } = this;
     if (parent == null) return;
-    replaceNode(parent, convertNodes(nodes), asChild(this));
+    const items = convertNodes(nodes);
+    assertInsertable(
+      parent,
+      items,
+      executing("replaceWith", interfaceOf(this)),
+    );
+    replaceNode(parent, items, asChild(this));
   }
 
   override eventParent(_event: Event): EventTarget | null {
@@ -806,15 +849,20 @@ abstract class SNContainer extends SNNode {
   }
 
   append(...nodes: Array<NodeLike>): void {
-    insertNodes(this as SNParent, convertNodes(nodes), null);
+    const context = executing("append", interfaceOf(this));
+    insertChecked(this as SNParent, convertNodes(nodes), null, context);
   }
 
   prepend(...nodes: Array<NodeLike>): void {
-    insertNodes(this as SNParent, convertNodes(nodes), this.first);
+    const context = executing("prepend", interfaceOf(this));
+    insertChecked(this as SNParent, convertNodes(nodes), this.first, context);
   }
 
   replaceChildren(...nodes: Array<NodeLike>): void {
-    replaceAll(this as SNParent, convertNodes(nodes));
+    const items = convertNodes(nodes);
+    const context = executing("replaceChildren", interfaceOf(this));
+    assertInsertable(this as SNParent, items, context);
+    replaceAll(this as SNParent, items);
   }
 
   querySelector(selector: string): SNElement | null {
@@ -1055,6 +1103,36 @@ export class SNElement extends SNContainer {
       bridge.emit(OP.setLabel, this.nodeId, bridge.string(next));
   }
 
+  private adjacent(
+    position: string,
+    method: string,
+  ): { parent: SNParent; anchor: SNChild | null } | null {
+    switch (position.toLowerCase()) {
+      case "beforebegin": {
+        return this.parent == null
+          ? null
+          : { parent: this.parent, anchor: this };
+      }
+      case "afterbegin": {
+        return { parent: this, anchor: this.first };
+      }
+      case "beforeend": {
+        return { parent: this, anchor: null };
+      }
+      case "afterend": {
+        return this.parent == null
+          ? null
+          : { parent: this.parent, anchor: this.next };
+      }
+      default: {
+        throw new DOMException(
+          `${executing(method, "Element")}The value provided ('${position}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
+          "SyntaxError",
+        );
+      }
+    }
+  }
+
   private trackContextMenu(
     listener: object,
     options: boolean | { capture?: boolean } | undefined,
@@ -1253,12 +1331,13 @@ export class SNElement extends SNContainer {
   }
 
   set outerHTML(value: string) {
-    const { parent } = this;
-    if (parent == null)
+    if (this === roots().html)
       throw new DOMException(
-        "This element has no parent.",
+        "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.",
         "NoModificationAllowedError",
       );
+    const { parent } = this;
+    if (parent == null) return;
     replaceNode(
       parent,
       [parseHTML(parent instanceof SNElement ? parent : null, value)],
@@ -1267,31 +1346,34 @@ export class SNElement extends SNContainer {
   }
 
   insertAdjacentHTML(position: string, value: string): void {
-    const where = position.toLowerCase();
-    if (where === "afterbegin" || where === "beforeend") {
-      insertNode(
-        this,
-        parseHTML(this, value),
-        where === "afterbegin" ? this.first : null,
-      );
-      return;
-    }
-    if (where !== "beforebegin" && where !== "afterend")
+    const place = this.adjacent(position, "insertAdjacentHTML");
+    if (place == null)
       throw new DOMException(
-        `"${position}" is not a valid position.`,
-        "SyntaxError",
-      );
-    const { parent } = this;
-    if (parent == null)
-      throw new DOMException(
-        "This element has no parent.",
+        `${executing("insertAdjacentHTML", "Element")}The element has no parent.`,
         "NoModificationAllowedError",
       );
+    const { parent, anchor } = place;
     insertNode(
       parent,
       parseHTML(parent instanceof SNElement ? parent : null, value),
-      where === "beforebegin" ? this : this.next,
+      anchor,
     );
+  }
+
+  insertAdjacentElement(position: string, element: unknown): SNElement | null {
+    const context = executing("insertAdjacentElement", "Element");
+    if (!(element instanceof SNElement))
+      throw new TypeError(`${context}parameter 2 is not of type 'Element'.`);
+    const place = this.adjacent(position, "insertAdjacentElement");
+    if (place == null) return null;
+    insertChecked(place.parent, [element], place.anchor, context);
+    return element;
+  }
+
+  insertAdjacentText(position: string, data: unknown): void {
+    const place = this.adjacent(position, "insertAdjacentText");
+    if (place != null)
+      insertNode(place.parent, createText(String(data)), place.anchor);
   }
 
   getAttribute(name: string): string | null {

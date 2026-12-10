@@ -14,7 +14,7 @@ const reference = path.join(root, "documentation", "docs", "98-reference");
 const GENERATED =
   /<!-- generated: ([\w-]+) -->\n([\s\S]*?)<!-- end generated -->/g;
 const PROPER_NOUNS = new Set(["Hermes"]);
-const WEB_API = /^packages\/core\/src\/(?:web|dom)\//;
+const WEB_API = /^packages\/core\/src\/(?:web\/|dom\/|renderer\.ts$)/;
 
 function byName(left: string, right: string): number {
   return left.localeCompare(right);

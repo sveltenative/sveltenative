@@ -149,6 +149,21 @@ function serialize(declarations: Array<Declaration>): string {
     .join(" ");
 }
 
+const computedStyles = new WeakSet<object>();
+
+function readOnly(context: string, property: string | null): DOMException {
+  const what =
+    property == null ? "read-only" : `the '${property}' property is read-only`;
+  return new DOMException(
+    `${context}These styles are computed, and therefore ${what}.`,
+    "NoModificationAllowedError",
+  );
+}
+
+function executing(method: string): string {
+  return `Failed to execute '${method}' on 'CSSStyleDeclaration': `;
+}
+
 export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
   return new Proxy(style, {
     get(object, key, receiver) {
@@ -171,6 +186,11 @@ export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
         Reflect.has(object, key)
       )
         return Reflect.set(object, key, value, receiver);
+      if (computedStyles.has(object))
+        throw readOnly(
+          `Failed to set a named property '${key}' on 'CSSStyleDeclaration': `,
+          kebab(key),
+        );
       object.setProperty(kebab(key), value == null ? "" : String(value));
       return true;
     },
@@ -195,11 +215,6 @@ export class CSSStyleDeclaration {
   }
 
   private write(declarations: Array<Declaration>): void {
-    if (this.computed != null)
-      throw new DOMException(
-        "Failed to set a property on 'CSSStyleDeclaration': These styles are computed, and therefore read-only.",
-        "NoModificationAllowedError",
-      );
     this.writeText(serialize(declarations));
   }
 
@@ -216,6 +231,11 @@ export class CSSStyleDeclaration {
   }
 
   set cssText(text: string) {
+    if (this.computed != null)
+      throw readOnly(
+        "Failed to set the 'cssText' property on 'CSSStyleDeclaration': ",
+        null,
+      );
     this.write(parseDeclarations(text));
   }
 
@@ -230,6 +250,11 @@ export class CSSStyleDeclaration {
   }
 
   set cssFloat(value: string) {
+    if (this.computed != null)
+      throw readOnly(
+        "Failed to set the 'cssFloat' property on 'CSSStyleDeclaration': ",
+        "float",
+      );
     this.setProperty("float", value);
   }
 
@@ -258,6 +283,7 @@ export class CSSStyleDeclaration {
   }
 
   setProperty(name: string, value: string | null, priority = ""): void {
+    if (this.computed != null) throw readOnly(executing("setProperty"), name);
     const key = normalizeName(name);
     const text = value == null ? "" : value.trim();
     if (text === "") {
@@ -281,6 +307,8 @@ export class CSSStyleDeclaration {
   }
 
   removeProperty(name: string): string {
+    if (this.computed != null)
+      throw readOnly(executing("removeProperty"), name);
     const key = normalizeName(name);
     const declarations = this.declarations();
     const index = declarations.findIndex((item) => item.name === key);
@@ -302,5 +330,7 @@ export function inlineStyle(owner: Owner): CSSStyleDeclaration {
 export function computedStyle(
   read: (name: string) => string | null,
 ): CSSStyleDeclaration {
-  return withProperties(new CSSStyleDeclaration(null, read));
+  const style = new CSSStyleDeclaration(null, read);
+  computedStyles.add(style);
+  return withProperties(style);
 }

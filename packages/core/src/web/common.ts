@@ -18,7 +18,7 @@ import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
 import { canvasGlobals } from "./canvas.ts";
 import { attachChannel } from "./channel.ts";
-import { structuredClone } from "./clone.ts";
+import { markPlatform, structuredClone } from "./clone.ts";
 import { createCrypto } from "./crypto.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { Blob, File, FormData } from "./form-data.ts";
@@ -36,6 +36,7 @@ export const native = (
 ).__sveltenative;
 
 export function define(name: string, value: unknown): void {
+  markPlatform(name, value);
   if (Reflect.has(globalThis, name)) return;
   Object.defineProperty(globalThis, name, {
     value,
