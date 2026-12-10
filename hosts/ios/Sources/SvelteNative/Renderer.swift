@@ -38,6 +38,7 @@ final class Renderer {
   private var regions: Dictionary<UInt32, CGRect> = [:]
   private var origins: Dictionary<UInt32, CGPoint> = [:]
   private var waiting: Dictionary<URL, Set<UInt32>> = [:]
+  private var masks: Dictionary<URL, Array<String>> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
@@ -57,7 +58,21 @@ final class Renderer {
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
   }
 
+  func want(_ sources: String) {
+    for source in sources.split(separator: "\n").map(String.init) {
+      guard let url = resolve(source) else { continue }
+      if let image = images.background(url) {
+        owner.setImage(source, image)
+      } else {
+        masks[url, default: []].append(source)
+      }
+    }
+  }
+
   private func loaded(_ url: URL) {
+    if let sources = masks.removeValue(forKey: url), let image = images.background(url) {
+      for source in sources { owner.setImage(source, image) }
+    }
     guard let ids = waiting.removeValue(forKey: url) else { return }
     begin()
     defer { isBusy = false }
@@ -505,9 +520,12 @@ final class Renderer {
     NodeView.invalidate(from: view)
   }
 
+  private func resolve(_ source: String) -> URL? {
+    URL(string: source, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
+  }
+
   private func backgroundImage(_ source: String, for id: UInt32) -> CGImage? {
-    guard let url = URL(string: source, relativeTo: owner.baseURL).map({ owner.bundled($0.absoluteURL) ?? $0.absoluteURL })
-    else { return nil }
+    guard let url = resolve(source) else { return nil }
     if let image = images.background(url) { return image }
     waiting[url, default: []].insert(id)
     return nil

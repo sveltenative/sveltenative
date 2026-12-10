@@ -105,6 +105,7 @@ typedef struct {
   float height;
   bool visible;
   bool clips;
+  bool clip_content;
   float opacity;
   SnColor background;
   float border_width[4];
@@ -456,6 +457,14 @@ SnFontFaces sn_core_font_faces(SnCore *core);
 SnStr sn_core_fonts(SnCore *core);
 
 void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
+
+SnStr sn_core_wanted_images(SnCore *core);
+
+void sn_core_set_image(SnCore *core,
+                       SnStr url,
+                       uint32_t width,
+                       uint32_t height,
+                       const uint8_t *pixels);
 
 void sn_core_invalidate_fonts(SnCore *core);
 

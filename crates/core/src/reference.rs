@@ -182,8 +182,14 @@ impl Painter<'_> {
                 None,
             );
         }
-        let clip =
-            (node.clips && node.svg == 0).then(|| self.mask(&rect(padding_box(node), matrix)));
+        let clip = (node.clips && node.svg == 0).then(|| {
+            let area = if node.clip_content {
+                content_box(node)
+            } else {
+                padding_box(node)
+            };
+            self.mask(&rect(area, matrix))
+        });
         self.push(1.0, clip.flatten());
         for child in self.children.get(&node.id).cloned().unwrap_or_default() {
             self.node(child, matrix.pre_translate(child.x, child.y));
@@ -710,7 +716,7 @@ fn perimeter([_, _, width, height]: [f32; 4], radii: [f32; 8]) -> f32 {
     length
 }
 
-fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {
+pub(crate) fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {
     if radii.iter().all(|&radius| radius <= 0.0) {
         return Rect::from_xywh(x, y, width, height).map(PathBuilder::from_rect);
     }

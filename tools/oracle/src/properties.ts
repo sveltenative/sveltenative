@@ -216,6 +216,13 @@ export const PROPERTIES = [
   "text-shadow",
   "text-decoration-thickness",
   "mask-image",
+  "mask-mode",
+  "mask-position",
+  "mask-size",
+  "mask-repeat",
+  "mask-origin",
+  "mask-clip",
+  "mask-composite",
   "backdrop-filter",
   "order",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
@@ -353,6 +360,8 @@ export const PAINT_FIXTURES = [
   "SvgTextOrientation",
   "SvgForeignClip",
   "SvgForeignMask",
+  "ClipPathHtml",
+  "MaskHtml",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
   SvgGeometry: "broken",

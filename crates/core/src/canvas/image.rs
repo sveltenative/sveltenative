@@ -90,6 +90,12 @@ fn decode_svg(data: &[u8]) -> Option<Pixmap> {
     Some(pixmap)
 }
 
+pub fn is_svg(data: &[u8]) -> bool {
+    std::str::from_utf8(&data[..data.len().min(1024)])
+        .is_ok_and(|head| head.trim_start().starts_with('<') && head.contains("<svg"))
+        || data.windows(4).take(1024).any(|window| window == b"<svg")
+}
+
 pub fn decode(data: &[u8]) -> Option<Pixmap> {
     if data.starts_with(b"\x89PNG") {
         Pixmap::decode_png(data).ok()
@@ -99,10 +105,7 @@ pub fn decode(data: &[u8]) -> Option<Pixmap> {
         decode_gif(data)
     } else if data.len() > 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
         decode_webp(data)
-    } else if std::str::from_utf8(&data[..data.len().min(1024)])
-        .is_ok_and(|head| head.trim_start().starts_with('<') && head.contains("<svg"))
-        || data.windows(4).take(1024).any(|window| window == b"<svg")
-    {
+    } else if is_svg(data) {
         decode_svg(data)
     } else {
         None
@@ -324,4 +327,52 @@ pub fn apply_filters(pixmap: &mut Pixmap, filters: &[Filter]) {
             }
         }
     }
+}
+
+pub fn data_url(url: &str) -> Option<Vec<u8>> {
+    let (head, body) = url
+        .get(..5)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        .and_then(|_| url[5..].split_once(','))?;
+    let mut bytes = Vec::with_capacity(body.len());
+    let raw = body.as_bytes();
+    let mut at = 0;
+    while at < raw.len() {
+        let hex = |byte: u8| char::from(byte).to_digit(16);
+        if raw[at] == b'%'
+            && let (Some(high), Some(low)) = (
+                raw.get(at + 1).and_then(|&b| hex(b)),
+                raw.get(at + 2).and_then(|&b| hex(b)),
+            )
+        {
+            bytes.push((high * 16 + low) as u8);
+            at += 3;
+        } else {
+            bytes.push(raw[at]);
+            at += 1;
+        }
+    }
+    if !head.to_ascii_lowercase().ends_with(";base64") {
+        return Some(bytes);
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0u32, 0);
+    for byte in bytes {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buffer = ((buffer << 6) | u32::from(value)) & 0xFFFF;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Some(out)
 }

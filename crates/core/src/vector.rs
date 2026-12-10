@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -9,7 +10,7 @@ use crate::style::{ComputedStyle, Display};
 use crate::svg::{Fallback, SvgPaint};
 use crate::text::TextMeasurer;
 use crate::tree::{Kind, NodeId, Tree};
-use crate::values::{Len, Rgba};
+use crate::values::{Len, Rgba, serialize_number};
 
 pub const MOVE: u8 = 0;
 pub const LINE: u8 = 1;
@@ -417,7 +418,10 @@ impl Writer<'_> {
         {
             attribute(out, "filter", &filters);
         }
-        for (key, url) in [("clip-path", &svg.clip_path), ("mask", &svg.mask)] {
+        for (key, url) in [
+            ("clip-path", svg.clip_path.as_deref()),
+            ("mask", svg.mask.as_deref().and_then(crate::mask::Mask::url)),
+        ] {
             if let Some(url) = url {
                 attribute(out, key, &format!("url({url})"));
             }
@@ -607,6 +611,154 @@ pub fn markup(
     };
     writer.element(root, Some(size));
     writer.markup
+}
+
+pub struct Clip {
+    pub list: DisplayList,
+    pub levels: Vec<(usize, usize)>,
+}
+
+pub enum ClipSource<'a> {
+    Shape(String),
+    Url { owner: NodeId, id: &'a str },
+}
+
+pub fn clip(
+    tree: &Tree,
+    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    measurer: &dyn TextMeasurer,
+    source: &ClipSource,
+    [width, height]: [f32; 2],
+    scale: f32,
+) -> (String, Option<Clip>) {
+    let (width, height) = (serialize_number(width), serialize_number(height));
+    let open =
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
+    let (markup, target) = match source {
+        ClipSource::Shape(element) => (
+            Markup {
+                text: format!("{open}<clipPath id=\"{GENERATED}clip\">{element}</clipPath>"),
+                ..Markup::default()
+            },
+            format!("{GENERATED}clip"),
+        ),
+        ClipSource::Url { owner, id } => {
+            (defs(tree, styles, measurer, *owner, open), (*id).to_owned())
+        }
+    };
+    let mut markup = markup;
+    let _ = write!(
+        markup.text,
+        "<rect width=\"{width}\" height=\"{height}\" clip-path=\"url(#{target})\"/></svg>"
+    );
+    let list = build(&markup, [0.0, 0.0], scale);
+    let levels: Vec<(usize, usize)> = list
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Push { opacity, clips } if *opacity >= 1.0 => Some(*clips),
+            _ => None,
+        })
+        .collect();
+    let text = markup.text;
+    if !levels.is_empty() {
+        return (text, Some(Clip { list, levels }));
+    }
+    let empty = list.commands.is_empty();
+    let found = match source {
+        ClipSource::Shape(_) => true,
+        ClipSource::Url { owner, id } => clip_path_exists(tree, *owner, id),
+    };
+    let levels = vec![(list.clips.len(), 0)];
+    (text, (empty && found).then_some(Clip { list, levels }))
+}
+
+fn defs(
+    tree: &Tree,
+    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    measurer: &dyn TextMeasurer,
+    owner: NodeId,
+    open: String,
+) -> Markup {
+    let reference = tree
+        .element(owner)
+        .and_then(|element| element.attr("viewBox"))
+        .and_then(crate::svg::view_box)
+        .map_or([1.0, 1.0], |[_, _, width, height]| [width, height]);
+    let mut writer = Writer {
+        tree,
+        styles,
+        measurer,
+        root: owner,
+        reference,
+        objects: None,
+        pending: false,
+        clipping: false,
+        markup: Markup {
+            text: format!("{open}<defs>"),
+            ..Markup::default()
+        },
+    };
+    writer.element(owner, None);
+    writer.markup.text.push_str("</defs>");
+    writer.markup
+}
+
+pub fn mask_markup(
+    tree: &Tree,
+    styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
+    measurer: &dyn TextMeasurer,
+    owner: NodeId,
+    id: &str,
+    [width, height]: [f32; 2],
+) -> String {
+    let (width, height) = (serialize_number(width), serialize_number(height));
+    let open =
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
+    let mut text = defs(tree, styles, measurer, owner, open).text;
+    let _ = write!(
+        text,
+        "<rect width=\"{width}\" height=\"{height}\" mask=\"url(#{id})\"/></svg>"
+    );
+    text
+}
+
+pub fn mask_content(
+    markup: &str,
+    width: u32,
+    height: u32,
+    placement: usvg::Transform,
+) -> Option<(resvg::tiny_skia::Pixmap, resvg::tiny_skia::MaskType)> {
+    fn find(group: &usvg::Group) -> Option<&usvg::Mask> {
+        group.mask().or_else(|| {
+            group.children().iter().find_map(|child| match child {
+                usvg::Node::Group(child) => find(child),
+                _ => None,
+            })
+        })
+    }
+    let tree = usvg::Tree::from_str(
+        markup,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
+    let mask = find(tree.root())?;
+    Some((content(mask, placement, width, height)?, kind(mask)))
+}
+
+fn clip_path_exists(tree: &Tree, owner: NodeId, id: &str) -> bool {
+    let mut stack = vec![owner];
+    while let Some(node) = stack.pop() {
+        if tree
+            .element(node)
+            .is_some_and(|element| element.tag == "clipPath" && element.id.as_deref() == Some(id))
+        {
+            return true;
+        }
+        stack.extend(tree.element_children(node));
+    }
+    false
 }
 
 fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
@@ -1378,6 +1530,23 @@ fn mask_alpha(
     width: u32,
     height: u32,
 ) -> Option<Vec<u8>> {
+    let pixmap = content(mask, placement, width, height)?;
+    Some(resvg::tiny_skia::Mask::from_pixmap(pixmap.as_ref(), kind(mask)).take())
+}
+
+fn kind(mask: &usvg::Mask) -> resvg::tiny_skia::MaskType {
+    match mask.kind() {
+        usvg::MaskType::Luminance => resvg::tiny_skia::MaskType::Luminance,
+        usvg::MaskType::Alpha => resvg::tiny_skia::MaskType::Alpha,
+    }
+}
+
+fn content(
+    mask: &usvg::Mask,
+    placement: usvg::Transform,
+    width: u32,
+    height: u32,
+) -> Option<resvg::tiny_skia::Pixmap> {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
     for child in mask.root().children() {
         if let Some(bounds) = child.abs_layer_bounding_box() {
@@ -1396,11 +1565,7 @@ fn mask_alpha(
         placement,
     );
     pixmap.apply_mask(&region);
-    let kind = match mask.kind() {
-        usvg::MaskType::Luminance => resvg::tiny_skia::MaskType::Luminance,
-        usvg::MaskType::Alpha => resvg::tiny_skia::MaskType::Alpha,
-    };
-    Some(resvg::tiny_skia::Mask::from_pixmap(pixmap.as_ref(), kind).take())
+    Some(pixmap)
 }
 
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
@@ -1673,10 +1838,9 @@ impl DisplayList {
 
     pub fn within(&self, levels: &[(usize, usize)], x: f32, y: f32) -> bool {
         levels.iter().all(|&level| {
-            level.1 == 0
-                || self.clips[span(level)]
-                    .iter()
-                    .any(|shape| self.contains(shape, x, y))
+            self.clips[span(level)]
+                .iter()
+                .any(|shape| self.contains(shape, x, y))
         })
     }
 
@@ -1705,7 +1869,7 @@ impl DisplayList {
         y: f32,
         accept: impl Fn(NodeId) -> Option<HitRule>,
     ) -> Option<NodeId> {
-        let passes = |clips: (usize, usize)| self.within(&[clips], x, y);
+        let passes = |clips: (usize, usize)| clips.1 == 0 || self.within(&[clips], x, y);
         let mut open: Vec<bool> = Vec::new();
         let mut found = None;
         for command in commands {

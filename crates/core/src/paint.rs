@@ -269,7 +269,7 @@ impl Paint {
     }
 }
 
-fn words(value: &str) -> Vec<&str> {
+pub(crate) fn words(value: &str) -> Vec<&str> {
     values::split_top_level(value, ' ')
 }
 
@@ -635,7 +635,7 @@ fn offset(word: &str, units: &Units) -> Option<Len> {
     })
 }
 
-fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
+pub(crate) fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
     let center = Len { px: 0.0, pct: 50.0 };
     let parts = words(value);
     let component = |word: &str| edge(word).or_else(|| offset(word, units).map(|len| (None, len)));
@@ -878,7 +878,7 @@ fn gradient(value: &str, units: &Units, dark: bool) -> Option<Gradient> {
     })
 }
 
-fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
+pub(crate) fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
     if value == "none" {
         return Some(Image::None);
     }
@@ -891,7 +891,7 @@ fn image(value: &str, units: &Units, dark: bool) -> Option<Image> {
     gradient(value, units, dark).map(|gradient| Image::Gradient(Rc::new(gradient)))
 }
 
-fn size(value: &str, units: &Units) -> Option<Size> {
+pub(crate) fn size(value: &str, units: &Units) -> Option<Size> {
     let auto = |word: &str| {
         if word == "auto" {
             Some(None)
@@ -910,7 +910,7 @@ fn size(value: &str, units: &Units) -> Option<Size> {
     }
 }
 
-fn repeat(value: &str) -> Option<[u8; 2]> {
+pub(crate) fn repeat(value: &str) -> Option<[u8; 2]> {
     let index = |word: &str| {
         REPEATS
             .iter()
@@ -926,13 +926,13 @@ fn repeat(value: &str) -> Option<[u8; 2]> {
     }
 }
 
-fn keyword(list: &[&str], value: &str) -> Option<u8> {
+pub(crate) fn keyword(list: &[&str], value: &str) -> Option<u8> {
     list.iter()
         .position(|known| *known == value)
         .and_then(|index| u8::try_from(index).ok())
 }
 
-fn list<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+pub(crate) fn list<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
     values::split_top_level(value, ',')
         .into_iter()
         .map(parse)
@@ -1207,7 +1207,7 @@ fn is_box(word: &str) -> bool {
     BOXES[..3].contains(&word)
 }
 
-fn is_position_word(word: &str, units: &Units) -> bool {
+pub(crate) fn is_position_word(word: &str, units: &Units) -> bool {
     matches!(word, "left" | "right" | "top" | "bottom" | "center")
         || values::length(word, units).is_some()
 }
@@ -1332,12 +1332,20 @@ pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
     parts.join(" ")
 }
 
-fn position_css(at: [Len; 2]) -> String {
+pub(crate) fn position_css(at: [Len; 2]) -> String {
     format!("{} {}", Len::css(at[0]), Len::css(at[1]))
 }
 
 fn is_center(at: [Len; 2]) -> bool {
     at.iter().all(|len| len.px == 0.0 && len.pct == 50.0)
+}
+
+pub(crate) fn image_css(image: &Image, current: Rgba) -> String {
+    match image {
+        Image::None => "none".to_owned(),
+        Image::Url(url) => format!("url(\"{url}\")"),
+        Image::Gradient(gradient) => gradient_css(gradient, current),
+    }
 }
 
 fn gradient_css(gradient: &Gradient, current: Rgba) -> String {
@@ -1444,7 +1452,7 @@ fn gradient_css(gradient: &Gradient, current: Rgba) -> String {
     format!("{prefix}{name}({})", head.join(", "))
 }
 
-fn size_css(size: Size) -> String {
+pub(crate) fn size_css(size: Size) -> String {
     match size {
         Size::Cover => "cover".to_owned(),
         Size::Contain => "contain".to_owned(),
@@ -1456,7 +1464,7 @@ fn size_css(size: Size) -> String {
     }
 }
 
-fn repeat_css(repeat: [u8; 2]) -> String {
+pub(crate) fn repeat_css(repeat: [u8; 2]) -> String {
     let name = |index: u8| REPEATS[usize::from(index.min(3))];
     match repeat {
         [0, 3] => "repeat-x".to_owned(),
@@ -1466,7 +1474,7 @@ fn repeat_css(repeat: [u8; 2]) -> String {
     }
 }
 
-fn joined<T>(items: &[T], each: impl Fn(&T) -> String) -> String {
+pub(crate) fn joined<T>(items: &[T], each: impl Fn(&T) -> String) -> String {
     items.iter().map(each).collect::<Vec<String>>().join(", ")
 }
 
@@ -1567,11 +1575,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
     Some(match name {
         "box-shadow" if paint.shadows.is_empty() => "none".to_owned(),
         "box-shadow" => joined(&paint.shadows, |shadow| shadow_css(shadow, current, false)),
-        "background-image" => joined(&paint.images, |image| match image {
-            Image::None => "none".to_owned(),
-            Image::Url(url) => format!("url(\"{url}\")"),
-            Image::Gradient(gradient) => gradient_css(gradient, current),
-        }),
+        "background-image" => joined(&paint.images, |image| image_css(image, current)),
         "background-size" => joined(&paint.sizes, |size| size_css(*size)),
         "background-position" => joined(&paint.positions, |at| position_css(*at)),
         "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
@@ -1825,6 +1829,59 @@ pub struct Geometry {
     pub radius: [f32; 2],
     pub angle: f32,
     pub length: f32,
+}
+
+pub struct Placed {
+    pub kind: u8,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub center: [f32; 2],
+    pub radius: [f32; 2],
+    pub angle: f32,
+    pub stops: Vec<(Rgba, f32)>,
+}
+
+pub fn place_gradient(gradient: &Gradient, [width, height]: [f32; 2], current: Rgba) -> Placed {
+    let geometry = geometry(gradient, width, height);
+    let kind = match gradient.shape {
+        Shape::Linear(_) => 2,
+        Shape::Radial { .. } => 3,
+        Shape::Conic { .. } => 4,
+    };
+    let resolved = resolve_stops(gradient, geometry.length, current);
+    let mut radius = geometry.radius;
+    let [cx, cy] = geometry.center;
+    let [rx, ry] = radius;
+    let extent = if kind == 3 && rx > 0.0 && ry > 0.0 {
+        [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)]
+            .into_iter()
+            .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
+            .fold(0.0, f32::max)
+            .max(1e-3)
+    } else {
+        1.0
+    };
+    let spread = if kind == 3 && (rx <= 0.0 || ry <= 0.0) {
+        let last = resolved
+            .last()
+            .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
+        radius = [1.0, 1.0];
+        vec![(last, 0.0), (last, 1.0)]
+    } else {
+        spread_stops(gradient, resolved, extent)
+    };
+    Placed {
+        kind,
+        start: geometry.start,
+        end: geometry.end,
+        center: geometry.center,
+        radius: radius.map(|r| r * extent),
+        angle: geometry.angle,
+        stops: spread
+            .into_iter()
+            .map(|(color, offset)| (color, offset / extent))
+            .collect(),
+    }
 }
 
 pub fn geometry(gradient: &Gradient, width: f32, height: f32) -> Geometry {

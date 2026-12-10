@@ -315,6 +315,29 @@ private let measure: SnMeasure = { context, text, font in
     Effects(sn_core_paint(core, id), key: key)
   }
 
+  func setImage(_ source: String, _ image: CGImage) {
+    let (width, height) = (image.width, image.height)
+    var pixels = Array<UInt8>(repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(
+          data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    var source = source
+    source.withUTF8 { url in
+      pixels.withUnsafeBufferPointer { data in
+        sn_core_set_image(
+          core, SnStr(ptr: url.baseAddress, len: url.count), UInt32(width), UInt32(height),
+          drawn ? data.baseAddress : nil)
+      }
+    }
+    scheduleRender()
+  }
+
   private func decodeFont(_ data: Data) -> Data {
     data.withUnsafeBytes { bytes in
       let decoded = sn_core_decode_font(
@@ -364,9 +387,11 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     let canvas = renderer.apply(changes)
+    if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)

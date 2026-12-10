@@ -81,6 +81,7 @@ pub const ANIMATABLE: &[&str] = &[
     "x",
     "y",
     "d",
+    "clip-path",
     "transform",
     "translate",
     "scale",
