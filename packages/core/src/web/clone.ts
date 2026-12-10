@@ -28,6 +28,7 @@ const Tag = {
   File: 22,
   Port: 23,
   Exception: 24,
+  Host: 25,
 } as const;
 
 export type Cloned = { bytes: Uint8Array<ArrayBuffer>; ports: Array<number> };
@@ -42,6 +43,26 @@ const registry: { hooks: PortHooks | null } = { hooks: null };
 
 export function setPortHooks(next: PortHooks): void {
   registry.hooks = next;
+}
+
+export type HostHook = {
+  name: string;
+  matches: (value: object) => boolean;
+  clone?: (value: object) => Array<number>;
+  transfer?: (value: object) => Array<number>;
+  isDetached?: (value: object) => boolean;
+  create: (values: Array<number>) => object;
+};
+
+const hostHooks = new Map<string, HostHook>();
+
+export function registerHostType(hook: HostHook): void {
+  hostHooks.set(hook.name, hook);
+}
+
+function hostHookOf(value: object): HostHook | null {
+  for (const hook of hostHooks.values()) if (hook.matches(value)) return hook;
+  return null;
 }
 
 type ViewConstructor = new (
@@ -119,11 +140,31 @@ class Writer {
   private length = 0;
   private readonly seen = new Map<object, number>();
   private readonly ports = new Map<object, number>();
+  private readonly hosts: Set<object>;
   private readonly prefix: string;
 
-  constructor(prefix: string, ports: Array<object> = []) {
+  constructor(
+    prefix: string,
+    ports: Array<object> = [],
+    hosts: Array<object> = [],
+  ) {
     this.prefix = prefix;
+    this.hosts = new Set(hosts);
     for (const port of ports) this.ports.set(port, this.ports.size);
+  }
+
+  private host(value: object): boolean {
+    const hook = hostHookOf(value);
+    if (hook == null) return false;
+    const encode = this.hosts.has(value) ? hook.transfer : hook.clone;
+    if (encode == null)
+      throw cloneError(this.prefix, `${hook.name} object could not be cloned.`);
+    const values = encode(value);
+    this.byte(Tag.Host);
+    this.string(hook.name);
+    this.u32(values.length);
+    for (const each of values) this.f64(each);
+    return true;
   }
 
   private uncloneable(what: string): DOMException {
@@ -343,7 +384,7 @@ class Writer {
   }
 
   private object(value: object): void {
-    if (this.remember(value) || this.port(value)) return;
+    if (this.remember(value) || this.port(value) || this.host(value)) return;
     const tag = tagOf(value);
     if (
       UNCLONEABLE.has(tag) ||
@@ -570,6 +611,14 @@ class Reader {
         const name = this.string();
         return this.keep(new DOMException(this.string(), name));
       }
+      case Tag.Host: {
+        const hook = hostHooks.get(this.string());
+        const count = this.u32();
+        const values: Array<number> = [];
+        for (let index = 0; index < count; index++) values.push(this.f64());
+        if (hook == null) throw corrupt();
+        return this.keep(hook.create(values));
+      }
       default: {
         throw corrupt();
       }
@@ -660,14 +709,42 @@ function bufferAt(
   return buffer;
 }
 
+function didTransferHost(
+  item: unknown,
+  hosts: Array<object>,
+  index: number,
+  prefix: string,
+): boolean {
+  if (typeof item !== "object" || item === null) return false;
+  const hook = hostHookOf(item);
+  if (hook?.transfer == null) return false;
+  if (hook.isDetached?.(item) === true)
+    throw cloneError(
+      prefix,
+      `${hook.name} at index ${index} is already detached.`,
+    );
+  if (hosts.includes(item))
+    throw cloneError(
+      prefix,
+      `${hook.name} at index ${index} is a duplicate of an earlier ${hook.name}.`,
+    );
+  hosts.push(item);
+  return true;
+}
+
 function split(
   transfer: Iterable<unknown>,
   prefix: string,
-): { buffers: Array<ArrayBuffer>; ports: Array<object> } {
+): { buffers: Array<ArrayBuffer>; ports: Array<object>; hosts: Array<object> } {
   const buffers: Array<ArrayBuffer> = [];
   const ports: Array<object> = [];
+  const hosts: Array<object> = [];
   let index = 0;
   for (const item of transfer) {
+    if (didTransferHost(item, hosts, index, prefix)) {
+      index++;
+      continue;
+    }
     const id =
       typeof item === "object" && item !== null
         ? registry.hooks?.idOf(item)
@@ -683,7 +760,7 @@ function split(
     else ports.push(item as object);
     index++;
   }
-  return { buffers, ports };
+  return { buffers, ports, hosts };
 }
 
 export function transferList(options: unknown, prefix: string): Array<unknown> {
@@ -708,14 +785,14 @@ export function serializeMessage(
   prefix: string,
   source: object | null = null,
 ): Cloned {
-  const { buffers, ports } = split(transfer, prefix);
+  const { buffers, ports, hosts } = split(transfer, prefix);
   const sourceIndex = source == null ? -1 : ports.indexOf(source);
   if (sourceIndex !== -1)
     throw cloneError(
       prefix,
       `Port at index ${sourceIndex} contains the source port.`,
     );
-  const writer = new Writer(prefix, ports);
+  const writer = new Writer(prefix, ports, hosts);
   writer.write(value);
   const ids = ports.map((port) => registry.hooks?.idOf(port) ?? 0);
   for (const buffer of buffers) detach(buffer);

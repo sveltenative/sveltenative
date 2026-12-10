@@ -24,11 +24,21 @@ export {
   hasNativeModule,
   hasNativeView,
   nativeModule,
-  NativeView,
-  nativeViews,
-  VIEW_ATTRIBUTE,
 } from "./native-bridge.ts";
-export type * from "./native-types.ts";
+export type {
+  NativeEmitter,
+  NativeEvents,
+  NativeFunctions,
+  NativeHandlers,
+  NativeModule,
+  NativeModuleOptions,
+  NativeProps,
+  NativeViewFactory,
+  NativeViewOptions,
+  NativeViewProps,
+  NativeViewRef,
+  NativeWebModule,
+} from "./native-types.ts";
 
 export function nativeView<
   Props extends NativeProps,

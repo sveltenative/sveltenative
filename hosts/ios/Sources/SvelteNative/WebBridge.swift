@@ -117,7 +117,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "session.load": return encode(Self.sessions[origin(detail)] ?? [:])
     case "session.set": storeSession(detail)
     case "session.clear": Self.sessions[origin(detail)] = nil
-    case "store.read": readStore(id, data ?? Data())
+    case "store.read": readStore(id, data ?? Data(), detail["limit"] as? Int, detail["reverse"] as? Bool ?? false)
     case "store.write": writeStore(id, data ?? Data())
     case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
@@ -173,9 +173,9 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     _ = engine()?.webEvent(op, id: id, json: encode(detail), data: data)
   }
 
-  private func readStore(_ id: Double, _ range: Data) {
+  private func readStore(_ id: Double, _ range: Data, _ limit: Int?, _ isReverse: Bool) {
     let generation = generation
-    store.read(range) { [weak self] result in
+    store.read(range, limit: limit, isReverse: isReverse) { [weak self] result in
       Task { @MainActor [weak self] in
         guard let self, self.generation == generation else { return }
         switch result {

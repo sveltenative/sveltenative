@@ -22,7 +22,7 @@ Each device goes through these passes in turn, with its preferences switched for
 
 - `light`: light mode at the default text size
 - `dark`: dark mode
-- `largest-text`: light mode with the text size doubled (`fontScale=2`)
+- `largest-text`: light mode with the text size doubled (`font-scale=2`)
 - `tablet`: an 820 by 1180 viewport
 
 Simulators and emulators keep their own screen size, which is why only the web page and the headless host run the `tablet` pass. The other passes run at a 390 by 844 viewport on those two devices. Once the last pass finishes, `verify` puts every device back in light mode at the default text size.

@@ -66,6 +66,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
 
+  fun touchAction(id: Int): Int = if (handle == 0L || id == NodeView.NONE) TOUCH_AUTO else nativeTouchAction(handle, id)
+
   fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
     if (handle == 0L) NodeView.NONE else nativeHitTestSurface(handle, surface, x, y)
 
@@ -281,6 +283,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
+  private external fun nativeTouchAction(handle: Long, id: Int): Int
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String

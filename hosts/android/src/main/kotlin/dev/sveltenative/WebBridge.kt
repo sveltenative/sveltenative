@@ -65,7 +65,8 @@ internal class WebBridge(
       "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
       "session.set" -> storeSession(detail)
       "session.clear" -> sessions.remove(detail.optString("origin"))
-      "store.read" -> readStore(id, data ?: ByteArray(0))
+      "store.read" ->
+        readStore(id, data ?: ByteArray(0), if (detail.has("limit")) detail.getInt("limit") else null, detail.optBoolean("reverse"))
       "store.write" -> writeStore(id, data ?: ByteArray(0))
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
@@ -103,9 +104,9 @@ internal class WebBridge(
     hideBubble()
   }
 
-  private fun readStore(id: Double, range: ByteArray) {
+  private fun readStore(id: Double, range: ByteArray, limit: Int?, isReverse: Boolean) {
     val current = generation
-    view.data.read(range) { bytes, failure ->
+    view.data.read(range, limit, isReverse) { bytes, failure ->
       main.post { if (current == generation) storeDone(id, failure, bytes) }
     }
   }

@@ -1,17 +1,29 @@
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { flushSync, mount, unmount } from "svelte";
-import { binding } from "#binding";
-import type { AXAction, AXNode, AXUpdate, Rect } from "./a11y.ts";
-import type { HeadlessNative, ModuleStub } from "./headless-natives.ts";
-import type { CoreStats, Host, HostStorage } from "./host.ts";
-import type { Point } from "./renderer.ts";
+import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessInternals } from "./headless-internals.ts";
+import type {
+  HeadlessNativeTools,
+  HeadlessStub,
+  HeadlessSurface,
+} from "./headless-natives.ts";
+import type { Host, HostStorage } from "./host.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { keyboardChanged, viewportResized } from "./dom/window.ts";
+import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
+import {
+  dom,
+  expose,
+  isElement,
+  native,
+  own,
+  roles,
+} from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessWeb, transfer } from "./headless-web.ts";
 import { HeadlessWorkers } from "./headless-workers.ts";
@@ -37,6 +49,7 @@ import renderer, {
   SNElement,
 } from "./renderer.ts";
 import { CacheStorage } from "./web/caches.ts";
+import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
@@ -46,90 +59,31 @@ import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
-export type Viewport = {
+export type HeadlessAction = AXAction | "escape";
+
+export type HeadlessViewport = {
   width: number;
   height: number;
   fontScale?: number;
   dark?: boolean;
-  safeArea?: Array<number>;
+  safeArea?: [top: number, right: number, bottom: number, left: number];
   reducedMotion?: boolean;
   scale?: number;
 };
-const PHONE: Viewport = { width: 390, height: 844 };
+const PHONE: HeadlessViewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
 const SETTLE_ROUNDS = 50;
 
-type ImageSize = [number, number] | null;
+type ImageSize = [width: number, height: number] | null;
 
-export type Options = {
-  viewport?: Viewport;
-  storage?: Map<string, string>;
+export type HeadlessOptions = {
+  viewport?: HeadlessViewport;
+  localStorage?: Map<string, string>;
   data?: HeadlessData;
   images?: (src: string) => ImageSize;
-  modules?: Record<string, ModuleStub>;
-  views?: Record<string, ModuleStub>;
+  modules?: Record<string, HeadlessStub>;
+  views?: Record<string, HeadlessStub>;
 };
-
-export type SvgCommand = {
-  kind:
-    | "fill"
-    | "stroke"
-    | "push"
-    | "pop"
-    | "image"
-    | "shape"
-    | "picture"
-    | "text";
-  node: number | null;
-  transform: Array<number>;
-  bounds: Array<number> | null;
-  verbs: Array<number>;
-  points: Array<number>;
-  paint: string | null;
-  width: number | null;
-  dashes: Array<number>;
-  opacity: number | null;
-  clips: number;
-};
-export type SvgDrawing = { key: string; commands: Array<SvgCommand> };
-
-type NativeCore = {
-  apply: (words: Uint32Array, strings: Array<string>) => void;
-  setViewport: (viewport: Viewport) => void;
-  computed: (id: number, property: string) => string | null;
-  rect: (id: number) => Array<number> | null;
-  scrollSize: (id: number) => Array<number> | null;
-  pseudo: (id: number, tag: string) => number | null;
-  fragments: (id: number) => Array<number>;
-  hitTest: (x: number, y: number) => number | null;
-  hitTestSurface: (surface: number, x: number, y: number) => number | null;
-  paintLayers: () => Array<number>;
-  setSurface: (
-    id: number,
-    width?: number | null,
-    insets?: Array<number> | null,
-  ) => void;
-  setScroll: (id: number, x: number, y: number) => void;
-  scroll: (id: number) => Array<number> | null;
-  query: (scope: number, selector: string) => Array<number> | null;
-  mediaMatches: (query: string) => boolean;
-  svg: (id: number) => SvgDrawing | null;
-  a11yTree: () => Uint8Array;
-  a11yChanges: () => Uint8Array;
-  a11yFocusOrder: () => Array<number>;
-  animations: (request: string) => string;
-  fonts: () => string;
-  fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
-  setFontStatus: (index: number, status: number) => void;
-  frame: () => number;
-  stats: () => CoreStats;
-};
-
-const native = binding as {
-  Core: new () => NativeCore;
-  a11yRoles: () => Array<string>;
-};
-const roles = native.a11yRoles();
 
 function* elements(root: SNElement): Generator<SNElement> {
   for (const child of root.nodes()) {
@@ -152,6 +106,7 @@ function textOf(element: SNElement): string {
 }
 
 const shared = new native.Core();
+connectCanvas(canvasRun);
 
 function dataImage(src: string): ImageSize {
   const match = /^data:[^,]*;base64,(.*)$/s.exec(src);
@@ -160,7 +115,7 @@ function dataImage(src: string): ImageSize {
     : imageSize(Buffer.from(match[1] ?? "", "base64"));
 }
 
-export function memoryStorage(map: Map<string, string>): HostStorage {
+function memoryStorage(map: Map<string, string>): HostStorage {
   return {
     load: () => JSON.stringify(Object.fromEntries(map)),
     set: (key, value) => {
@@ -173,42 +128,48 @@ export function memoryStorage(map: Map<string, string>): HostStorage {
   };
 }
 
-export class Headless {
+class Headless {
   private readonly instance: Record<string, unknown>;
   private readonly images: (src: string) => ImageSize;
   private readonly loaded = new Map<SNElement, string>();
   private readonly requests = new Map<number, AbortController>();
-  private viewport: Viewport;
+  private viewport: HeadlessViewport;
   private time: number;
-  readonly core = shared;
-  readonly shares: Array<{
-    id: number;
-    title: string;
-    text: string;
-    url: string;
-  }> = [];
-  clipboard = "";
-  readonly natives: HeadlessNatives;
-  readonly web: HeadlessWeb;
-  readonly workers: HeadlessWorkers;
+  private readonly core = shared;
+  private readonly internal: HeadlessInternals;
 
   constructor(
     component: Component,
-    { viewport, storage, data, images, modules, views }: Options = {},
+    {
+      viewport,
+      localStorage,
+      data,
+      images,
+      modules,
+      views,
+    }: HeadlessOptions = {},
   ) {
-    this.web = new HeadlessWeb(undefined, data ?? new HeadlessData());
+    const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
     this.core.setViewport(this.viewport);
-    this.natives = new HeadlessNatives(
-      this.core,
-      () => this.viewport,
+    const natives = new HeadlessNatives(this.core, () => this.viewport, {
       modules,
       views,
-    );
+      elements: {
+        byId: (node) => {
+          const element = elementById(node);
+          return element == null ? null : dom(element);
+        },
+        idOf: (element) => own(element).nodeId,
+      },
+    });
     Object.assign(globalThis, { IntersectionObserver });
     for (const [name, backend] of [
-      ["localStorage", memoryStorage(storage ?? new Map<string, string>())],
+      [
+        "localStorage",
+        memoryStorage(localStorage ?? new Map<string, string>()),
+      ],
       ["sessionStorage", null],
     ] as const)
       Object.defineProperty(globalThis, name, {
@@ -223,6 +184,7 @@ export class Headless {
       hitTest: (x, y) => this.core.hitTest(x, y),
       computed: (id, property) => this.core.computed(id, property),
       query: (scope, selector) => this.core.query(scope, selector),
+      matches: (id, selector) => this.core.matches(id, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
       fonts: () => this.core.fonts(),
@@ -235,8 +197,8 @@ export class Headless {
         this.scrollTo(id, x, y);
       },
       native: (handle, name, method, props) =>
-        this.natives.call(handle, name, method, props),
-      web: (op, id, json, data) => this.web.call(op, id, json, data),
+        natives.call(handle, name, method, props),
+      web: (op, id, json, data) => web.call(op, id, json, data),
       request: (id, method, url, headers, body) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
@@ -250,17 +212,18 @@ export class Headless {
       },
       cancelRequest: (id) => {
         this.requests.get(id)?.abort();
-        this.web.cancel(id);
+        web.cancel(id);
       },
       share: (id, title, text, url) => {
-        this.shares.push({ id, title, text, url });
+        this.internal.shares.push({ id, title, text, url });
       },
-      readClipboard: () => this.clipboard,
+      canvas: canvasRun,
+      readClipboard: () => this.internal.clipboard,
       writeClipboard: (text) => {
-        this.clipboard = text;
+        this.internal.clipboard = text;
       },
     };
-    this.workers = new HeadlessWorkers({
+    const workers = new HeadlessWorkers({
       target: () => host,
       report,
       source: async () => {
@@ -268,15 +231,24 @@ export class Headless {
         return workerRuntime();
       },
     });
-    Object.assign(host, this.workers.host());
+    this.internal = {
+      core: this.core,
+      natives,
+      web,
+      workers,
+      shares: [],
+      clipboard: "",
+    };
+    expose(this, this.internal);
+    Object.assign(host, workers.host());
     connectMessaging(host);
     Object.assign(globalThis, messagingGlobals);
     connect(host);
     settleAfterHostEvents(() => {
       this.settle();
     });
-    this.natives.connect(host);
-    this.web.connect(host);
+    natives.connect(host);
+    web.connect(host);
     const store = hostDataStore("http://localhost");
     if (store != null) {
       const indexedDB = createIndexedDB(store);
@@ -290,7 +262,7 @@ export class Headless {
           configurable: true,
         });
     }
-    this.web.setScale(this.viewport.scale ?? 3);
+    web.setScale(this.viewport.scale ?? 3);
     installAnimations();
     installFonts();
     this.time = (
@@ -358,6 +330,10 @@ export class Headless {
     return true;
   }
 
+  get natives(): HeadlessNativeTools {
+    return this.internal.natives;
+  }
+
   settle(): void {
     let rounds = 0;
     do {
@@ -365,18 +341,13 @@ export class Headless {
       flush();
       rounds += 1;
     } while (
-      (this.loadImages() || this.tick() || this.natives.step()) &&
+      (this.loadImages() || this.tick() || this.internal.natives.step()) &&
       rounds < SETTLE_ROUNDS
     );
   }
 
   now(): number {
     return this.time;
-  }
-
-  stats(): CoreStats {
-    this.core.frame();
-    return this.core.stats();
   }
 
   advance(milliseconds: number): void {
@@ -387,93 +358,97 @@ export class Headless {
     } while (this.time < end);
   }
 
-  find(isMatch: (element: SNElement) => boolean): SNElement {
+  find<Match extends HTMLElement>(
+    isMatch: (element: HTMLElement) => element is Match,
+  ): Match;
+  find(isMatch: (element: HTMLElement) => boolean): HTMLElement;
+  find(isMatch: (element: HTMLElement) => boolean): HTMLElement {
     for (const element of elements(body)) {
-      if (isMatch(element)) return element;
+      if (isMatch(dom(element))) return dom(element);
     }
     throw new Error("no matching element");
   }
 
-  elements(): Generator<SNElement> {
-    return elements(body);
+  *elements(): Generator<HTMLElement> {
+    for (const element of elements(body)) yield dom(element);
   }
 
-  byTag(tag: string): SNElement {
-    return this.find((element) => element.tag === tag);
+  byTag<Tag extends keyof HTMLElementTagNameMap>(
+    tag: Tag,
+  ): HTMLElementTagNameMap[Tag];
+  byTag<Tag extends keyof SVGElementTagNameMap>(
+    tag: Tag,
+  ): SVGElementTagNameMap[Tag];
+  byTag(tag: string): Element {
+    for (const element of elements(body))
+      if (element.localName === tag) return dom(element);
+    throw new Error(`no <${tag}> element`);
   }
 
-  byText(text: string): SNElement {
-    return this.find((element) => textOf(element).trim() === text);
+  byText(text: string): HTMLElement {
+    return this.find((element) => textOf(own(element)).trim() === text);
   }
 
-  text(element: SNElement = body): string {
-    return textOf(element);
+  text(element: Element = dom(body)): string {
+    return textOf(own(element));
   }
 
-  rect(element: SNElement): Rect {
+  rect(element: Element): Rect {
     this.settle();
     const [x = 0, y = 0, width = 0, height = 0] =
-      this.core.rect(element.nodeId) ?? [];
+      this.core.rect(own(element).nodeId) ?? [];
     return { x, y, width, height };
   }
 
-  rects(element: SNElement): Array<Rect> {
+  rects(element: Element): Array<Rect> {
     this.settle();
-    return this.fragments(element.nodeId);
+    return this.fragments(own(element).nodeId);
   }
 
-  textRects(element: SNElement): Array<Rect> {
+  textRects(element: Element): Array<Rect> {
     this.settle();
     const out: Array<Rect> = [];
-    for (const child of element.childNodes) {
+    for (const child of own(element).childNodes) {
       if (child instanceof SNElement || child.kind !== "text") continue;
       out.push(...this.fragments(child.nodeId));
     }
     return out;
   }
 
-  style(element: SNElement, property: string): string | null {
+  style(element: Element, property: string): string | null {
     this.settle();
-    return this.core.computed(element.nodeId, property);
+    return this.core.computed(own(element).nodeId, property);
   }
 
-  pseudo(element: SNElement, tag: string): number | null {
-    this.settle();
-    return this.core.pseudo(element.nodeId, tag) ?? null;
-  }
-
-  pointer(element: SNElement, type: string): void {
-    activate(element, type);
+  tap(element: Element): void {
+    const target = own(element);
+    activate(target, "pointerdown");
+    activate(target, "pointerup");
+    activate(target, "click");
     this.settle();
   }
 
-  click(element: SNElement): void {
-    activate(element, "pointerdown");
-    activate(element, "pointerup");
-    activate(element, "click");
-    this.settle();
-  }
-
-  drag(element: SNElement, path: Array<Point>): void {
+  drag(element: Element, path: Array<{ x: number; y: number }>): void {
+    const target = own(element);
     const [first, ...rest] = path;
-    activate(element, "pointerdown", first);
-    for (const point of rest) activate(element, "pointermove", point);
-    activate(element, "pointerup", rest.at(-1) ?? first);
+    activate(target, "pointerdown", first);
+    for (const point of rest) activate(target, "pointermove", point);
+    activate(target, "pointerup", rest.at(-1) ?? first);
     this.settle();
   }
 
-  focused(): SNElement {
-    return activeElement();
+  focused(): HTMLElement {
+    return dom(activeElement());
   }
 
-  type(element: SNElement, text: string): void {
-    emulateTyping(element, text, () => {
+  type(element: Element, text: string): void {
+    emulateTyping(own(element), text, () => {
       this.settle();
     });
   }
 
-  press(element: SNElement, key: string): boolean {
-    const isDefault = shouldInsertKey(element.nodeId, key);
+  press(element: Element, key: string): boolean {
+    const isDefault = shouldInsertKey(own(element).nodeId, key);
     this.settle();
     return isDefault;
   }
@@ -488,70 +463,54 @@ export class Headless {
     this.settle();
   }
 
-  scroll(element: SNElement, x: number, y: number): void {
+  scroll(element: Element, x: number, y: number): void {
+    const target = own(element);
     this.settle();
-    this.scrollTo(element === body ? html.nodeId : element.nodeId, x, y);
+    this.scrollTo(target === body ? html.nodeId : target.nodeId, x, y);
     this.settle();
   }
 
-  scrollState(element: SNElement): {
-    axes: number;
-    contentWidth: number;
-    contentHeight: number;
-    x: number;
-    y: number;
-  } {
+  surfaces(): Array<HeadlessSurface> {
     this.settle();
-    const state = this.core.scroll(element.nodeId) ?? [];
-    return {
-      axes: state[0] ?? 0,
-      contentWidth: state[1] ?? 0,
-      contentHeight: state[2] ?? 0,
-      x: state[3] ?? 0,
-      y: state[4] ?? 0,
-    };
+    return this.internal.natives.presented();
   }
 
-  surfaces(): Array<HeadlessNative> {
-    this.settle();
-    return this.natives.presented();
-  }
-
-  dismiss(reason = "outside"): boolean {
-    const top = this.natives.top();
+  dismiss(reason: "outside" | "escape" = "outside"): boolean {
+    const top = this.internal.natives.top();
     if (top == null) throw new Error("nothing is presented");
-    const isDismissed = this.natives.dismiss(top.handle, reason);
+    const isDismissed = this.internal.natives.dismiss(top.handle, reason);
     this.settle();
     return isDismissed;
   }
 
-  select(id: string): void {
-    const top = this.natives.top();
+  select(title: string): void {
+    const top = this.internal.natives.top();
     if (top?.name !== "menu") throw new Error("no menu is open");
-    this.natives.select(top.handle, id);
+    this.internal.natives.selectTitle(top.handle, title);
     this.settle();
   }
 
-  openMenu(anchor: SNElement): void {
-    for (const view of this.natives.views.values()) {
-      if (view.name !== "menu" || view.props.anchor !== anchor.nodeId) continue;
-      this.natives.open(view.handle);
+  longPress(element: Element): void {
+    const { nodeId } = own(element);
+    for (const view of this.internal.natives.views.values()) {
+      if (view.name !== "menu" || view.props.anchor !== nodeId) continue;
+      this.internal.natives.open(view.handle);
       this.settle();
       return;
     }
     throw new Error("no context menu is attached");
   }
 
-  tapAt(x: number, y: number, surface?: SNElement): SNElement | null {
+  tapAt(x: number, y: number, surface?: Element): HTMLElement | null {
     this.settle();
     const id =
       surface == null
         ? this.core.hitTest(x, y)
-        : this.core.hitTestSurface(surface.nodeId, x, y);
+        : this.core.hitTestSurface(own(surface).nodeId, x, y);
     for (const element of elements(html)) {
       if (element.nodeId !== id) continue;
-      this.click(element);
-      return element;
+      this.tap(dom(element));
+      return dom(element);
     }
     return null;
   }
@@ -563,29 +522,24 @@ export class Headless {
     return root;
   }
 
-  a11yChanges(): AXUpdate {
+  focusOrder(): Array<HTMLElement> {
     this.settle();
-    return decode(this.core.a11yChanges(), roles);
-  }
-
-  focusOrder(): Array<SNElement> {
-    this.settle();
-    const out: Array<SNElement> = [];
+    const out: Array<HTMLElement> = [];
     for (const id of this.core.a11yFocusOrder()) {
       const element = elementById(id);
-      if (element != null) out.push(element);
+      if (element != null) out.push(dom(element));
     }
     return out;
   }
 
   act(
-    target: SNElement | number,
-    action: AXAction | "escape",
+    target: Element | AXNode,
+    action: HeadlessAction,
     value?: string,
   ): boolean {
     this.settle();
     const isDone = didPerformAction(
-      typeof target === "number" ? target : target.nodeId,
+      isElement(target) ? own(target).nodeId : target.id,
       action,
       value,
     );
@@ -600,52 +554,44 @@ export class Headless {
     return isDone;
   }
 
-  finishShare(isDone: boolean): void {
-    const share = this.shares.shift();
-    if (share != null) nativeHost()?.shared?.(share.id, isDone);
-  }
-
-  resize(viewport: Viewport): void {
-    const { width, height } = this.viewport;
-    this.viewport = viewport;
-    this.core.setViewport(viewport);
-    if (viewport.width === width && viewport.height === height) return;
-    this.settle();
-    viewportResized();
-  }
-
-  setScale(scale: number): void {
-    this.viewport = { ...this.viewport, scale };
+  prefer(changes: Partial<HeadlessViewport>): void {
+    const { width, height, scale } = this.viewport;
+    this.viewport = { ...this.viewport, ...changes };
     this.core.setViewport(this.viewport);
-    this.web.setScale(scale);
+    if (this.viewport.scale !== scale)
+      this.internal.web.setScale(this.viewport.scale ?? 3);
     this.settle();
+    if (this.viewport.width !== width || this.viewport.height !== height)
+      viewportResized();
   }
 
   async destroy(): Promise<void> {
-    this.workers.close();
+    this.internal.workers.close();
     await unmount(this.instance);
     this.settle();
-    for (const handle of this.natives.views.keys())
-      this.natives.call(handle, "", "destroy", "");
+    for (const handle of this.internal.natives.views.keys())
+      this.internal.natives.call(handle, "", "destroy", "");
   }
 }
 
-export function render(component: Component, options?: Options): Headless {
+export function render(
+  component: Component,
+  options?: HeadlessOptions,
+): Headless {
   return new Headless(component, options);
 }
 
+export type { Headless };
 export { walk } from "./a11y.ts";
-export type { AXNode, Rect } from "./a11y.ts";
+export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
 export { HeadlessData } from "./headless-data.ts";
+export type { HeadlessFrame } from "./headless-frames.ts";
 export type {
   HeadlessCall,
+  HeadlessNativeTools,
+  HeadlessStub,
+  HeadlessSurface,
   HeadlessView,
-  ModuleStub,
 } from "./headless-natives.ts";
-export type {
-  HeadlessBubble,
-  HeadlessFile,
-  HeadlessPick,
-} from "./headless-web.ts";
-export type { SNElement as HeadlessElement } from "./renderer.ts";
+export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";

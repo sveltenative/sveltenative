@@ -19,7 +19,7 @@ import {
   compile,
   hermesc,
   idSegment,
-} from "@sveltenative/cli/build";
+} from "@sveltenative/cli/internal/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const counter = fileURLToPath(

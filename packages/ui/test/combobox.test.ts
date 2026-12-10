@@ -1,5 +1,4 @@
 import "./setup.ts";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { afterEach, expect, it } from "vitest";
 import Combobox from "./fixtures/Combobox.svelte";
@@ -11,9 +10,9 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
-function byClass(target: App, name: string): SNElement {
+function byClass(target: App, name: string): HTMLElement {
   return target.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -41,7 +40,7 @@ it("keeps combobox suggestions above the keyboard and focus in the input on tap"
   const target = render(Combobox);
   apps.push(target);
   const input = byClass(target, "fruit-input");
-  target.click(input);
+  target.tap(input);
   target.keyboard(300);
   target.type(input, "ap");
   await frames(target);
@@ -50,7 +49,7 @@ it("keeps combobox suggestions above the keyboard and focus in the input on tap"
   const rect = target.rect(list);
   expect(rect.height).toBeGreaterThan(0);
   expect(rect.y + rect.height).toBeLessThanOrEqual(visible);
-  target.click(byClass(target, "fruit-option"));
+  target.tap(byClass(target, "fruit-option"));
   await frames(target);
   expect(target.text(byClass(target, "state")).trim()).toBe("Apple");
   expect(target.focused()).toBe(input);

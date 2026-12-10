@@ -1,14 +1,15 @@
 import { flushSync } from "svelte";
 import type { Rect } from "#a11y";
-import type { HostEnv } from "#host";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
+import { hasHistoryEntry } from "#dom/window";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
 import {
   activeElement,
   body,
+  document,
   elementById,
   emulateTyping,
   flush,
@@ -19,6 +20,7 @@ import {
 } from "#renderer";
 import { callHost } from "#web/channel";
 import type { Op } from "./protocol.ts";
+import { dragOf, pointOf, preferences } from "./protocol.ts";
 import { devState } from "./state.ts";
 
 type TreeNode = {
@@ -119,11 +121,7 @@ function find(selector: string): SNElement {
     if (found != null) return found;
     throw new Error(`no element has the text ${text}`);
   }
-  const query = host().query;
-  if (query == null) throw new Error("this host cannot match selectors");
-  const ids = query(html.nodeId, selector);
-  if (ids == null) throw new Error(`${selector} is not a valid selector`);
-  const element = ids.length > 0 ? elementById(ids[0] ?? -1) : undefined;
+  const element = document.querySelector(selector);
   if (element == null) throw new Error(`no element matches ${selector}`);
   return element;
 }
@@ -234,11 +232,7 @@ function actionable(element: SNElement): Point {
 }
 
 function point(args: Array<string>): Point {
-  const target = args.join(" ");
-  const coordinates = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(target);
-  if (coordinates != null)
-    return { x: Number(coordinates[1]), y: Number(coordinates[2]) };
-  return actionable(find(target));
+  return pointOf(args) ?? actionable(find(args.join(" ")));
 }
 
 function surfaces(): unknown {
@@ -287,16 +281,11 @@ function userAction(
 async function drag(args: Array<string>): Promise<unknown> {
   const native = host();
   if (native.drag == null) throw new Error("this host cannot drag");
-  const [x, y, toX, toY, duration = 300] = args.map(Number);
-  if (x == null || y == null || toX == null || toY == null)
-    throw new Error("drag needs <x1> <y1> <x2> <y2>");
-  for (const value of [x, y, toX, toY, duration])
-    if (!Number.isFinite(value))
-      throw new TypeError(`drag needs numbers, not ${args.join(" ")}`);
-  native.drag(x, y, toX, toY, duration);
-  await new Promise((resolve) => setTimeout(resolve, duration + 100));
+  const path = dragOf(args);
+  native.drag(...path.from, ...path.to, path.duration);
+  await new Promise((resolve) => setTimeout(resolve, path.duration + 100));
   settle();
-  return { from: [x, y], to: [toX, toY], duration };
+  return path;
 }
 
 async function longpress(args: Array<string>): Promise<unknown> {
@@ -325,33 +314,6 @@ function serializable(value: unknown): unknown {
   } catch {
     return String(value);
   }
-}
-
-function env(args: Array<string>): HostEnv {
-  const out: HostEnv = {};
-  for (const arg of args) {
-    const [key, value = ""] = arg.split("=", 2);
-    switch (key) {
-      case "dark": {
-        out.dark = value !== "false" && value !== "0";
-        break;
-      }
-      case "reducedMotion": {
-        out.reducedMotion = value !== "false" && value !== "0";
-        break;
-      }
-      case "fontScale":
-      case "width":
-      case "height": {
-        out[key] = Number(value);
-        break;
-      }
-      default: {
-        throw new Error(`unknown preference ${arg}`);
-      }
-    }
-  }
-  return out;
 }
 
 function clock(args: Array<string>): unknown {
@@ -534,6 +496,17 @@ async function back(): Promise<unknown> {
   return { url: location.href };
 }
 
+async function forward(): Promise<unknown> {
+  if (!hasHistoryEntry(1)) throw new Error("there is no page to go forward to");
+  history.forward();
+  if (!devState().clock.isPaused)
+    await new Promise<void>((resolve) => {
+      addEventListener("popstate", () => resolve(), { once: true });
+    });
+  settle();
+  return { url: location.href };
+}
+
 function accessibility(): unknown {
   const native = host();
   if (native.a11y == null || native.a11yRoles == null)
@@ -564,7 +537,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return reader();
     }
     case "layout": {
-      return rectOf(find(args.join(" ")));
+      return rectOf(args.length > 0 ? find(args.join(" ")) : html);
     }
     case "styles": {
       const [selector = "body", ...properties] = args;
@@ -636,15 +609,19 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "prefer": {
       if (native.setEnv == null)
         throw new Error("this host cannot change preferences");
-      native.setEnv(env(args));
+      const env = preferences(args);
+      native.setEnv(env);
       settle();
-      return env(args);
+      return env;
     }
     case "goto": {
       return goto(args);
     }
     case "back": {
       return back();
+    }
+    case "forward": {
+      return forward();
     }
     case "url": {
       return { url: location.href };

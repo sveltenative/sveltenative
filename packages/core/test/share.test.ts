@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
+import { finishShare, internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -18,21 +19,21 @@ it("shares through the host's share sheet and reads and writes the clipboard", a
   await expect(navigator.share({})).rejects.toThrow(TypeError);
 
   const done = navigator.share({ title: "hello", url: "hello" });
-  expect(app.shares).toEqual([
+  expect(internals(app).shares).toEqual([
     { id: 1, title: "hello", text: "", url: "http://app.test/notes/hello" },
   ]);
   await expect(navigator.share({ text: "again" })).rejects.toMatchObject({
     name: "InvalidStateError",
   });
-  app.finishShare(true);
+  finishShare(app, true);
   await expect(done).resolves.toBeUndefined();
 
   const canceled = navigator.share({ text: "hello" });
-  app.finishShare(false);
+  finishShare(app, false);
   await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
 
   await navigator.clipboard.writeText("hello");
-  expect(app.clipboard).toBe("hello");
-  app.clipboard = "world";
+  expect(internals(app).clipboard).toBe("hello");
+  internals(app).clipboard = "world";
   await expect(navigator.clipboard.readText()).resolves.toBe("world");
 });

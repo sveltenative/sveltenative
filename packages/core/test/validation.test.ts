@@ -1,20 +1,24 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
+import { internals, own } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 
 type App = ReturnType<typeof render>;
 
-function byClass(app: App, name: string): SNElement {
+function byClass(app: App, name: string): HTMLElement {
+  return app.find((element) => element.classList.contains(name));
+}
+
+function field(app: App, name: string): HTMLInputElement {
   return app.find(
-    (element) =>
-      element.attributes.get("class")?.split(" ").includes(name) === true,
+    (element): element is HTMLInputElement =>
+      element.localName === "input" && element.classList.contains(name),
   );
 }
 
 it("checks lengths only after the user edits, and marks the field user-invalid once the edit is committed", async () => {
   const app = render(Validation);
-  const name = byClass(app, "name");
+  const name = field(app, "name");
   name.value = "toolong";
   expect(name.validity.tooLong).toBe(false);
   name.value = "";
@@ -38,10 +42,10 @@ it("checks lengths only after the user edits, and marks the field user-invalid o
 
 it("blocks a submit with invalid fields, fires invalid at each, and focuses the first", async () => {
   const app = render(Validation);
-  const name = byClass(app, "name");
-  const email = byClass(app, "email");
+  const name = field(app, "name");
+  const email = field(app, "email");
   const log = byClass(app, "log");
-  app.click(byClass(app, "save"));
+  app.tap(byClass(app, "save"));
   expect(app.text(log)).toBe("invalid name, invalid email");
   expect(app.focused()).toBe(name);
   expect(email.matches(":user-invalid")).toBe(true);
@@ -61,7 +65,7 @@ it("blocks a submit with invalid fields, fires invalid at each, and focuses the 
 
 it("reports bad input when the user types something that is not a number", async () => {
   const app = render(Validation);
-  const count = byClass(app, "count");
+  const count = field(app, "count");
   count.value = "x";
   expect([count.value, count.validity.badInput]).toEqual(["", false]);
   app.type(count, "1e");
@@ -75,22 +79,22 @@ it("reports bad input when the user types something that is not a number", async
 
 it("shows the validation bubble next to the first invalid field and hides it when the user types", async () => {
   const app = render(Validation);
-  const name = byClass(app, "name");
-  const email = byClass(app, "email");
-  app.click(byClass(app, "save"));
-  expect(app.web.bubble).toEqual({
-    id: name.nodeId,
+  const name = field(app, "name");
+  const email = field(app, "email");
+  app.tap(byClass(app, "save"));
+  expect(internals(app).web.bubble).toEqual({
+    id: own(name).nodeId,
     message: "Please fill out this field.",
   });
   app.type(name, "milk");
-  expect(app.web.bubble).toBeNull();
+  expect(internals(app).web.bubble).toBeNull();
   expect(email.reportValidity()).toBe(false);
-  expect(app.web.bubble).toEqual({
-    id: email.nodeId,
+  expect(internals(app).web.bubble).toEqual({
+    id: own(email).nodeId,
     message: "Please fill out this field.",
   });
   app.blur();
-  expect(app.web.bubble).toBeNull();
-  expect(app.web.bubbles).toHaveLength(2);
+  expect(internals(app).web.bubble).toBeNull();
+  expect(internals(app).web.bubbles).toHaveLength(2);
   await app.destroy();
 });

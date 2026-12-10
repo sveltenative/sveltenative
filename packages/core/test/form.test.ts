@@ -1,11 +1,19 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
+import { scrollState } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Form from "./fixtures/Form.svelte";
 
-function byClass(app: ReturnType<typeof render>, name: string): SNElement {
+function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
+  );
+}
+
+function field(app: ReturnType<typeof render>, name: string): HTMLInputElement {
+  return app.find(
+    (element): element is HTMLInputElement =>
+      element.localName === "input" &&
+      (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -14,22 +22,22 @@ it("binds text, number, checkbox, radio, and group values through typing and tap
   const state = byClass(app, "state");
   app.type(byClass(app, "title"), "milk");
   app.type(byClass(app, "amount"), "2");
-  app.click(byClass(app, "done"));
-  app.click(byClass(app, "s"));
-  app.click(byClass(app, "tag-b"));
-  app.click(byClass(app, "tag-a"));
+  app.tap(byClass(app, "done"));
+  app.tap(byClass(app, "s"));
+  app.tap(byClass(app, "tag-b"));
+  app.tap(byClass(app, "tag-a"));
   expect(app.text(state)).toBe("milk|12|true|s|b,a|false|");
-  app.click(byClass(app, "tag-b"));
+  app.tap(byClass(app, "tag-b"));
   app.type(byClass(app, "amount"), "");
   expect(app.text(state)).toBe("milk|12|true|s|a|false|");
-  expect(byClass(app, "m").checked).toBe(false);
+  expect(field(app, "m").checked).toBe(false);
   await app.destroy();
 });
 
 it("reverts a checkbox when its click is canceled", async () => {
   const app = render(Form);
-  const guarded = byClass(app, "guarded");
-  app.click(guarded);
+  const guarded = field(app, "guarded");
+  app.tap(guarded);
   expect(guarded.checked).toBe(false);
   expect(app.text(byClass(app, "state"))).toContain("|false|");
   await app.destroy();
@@ -37,19 +45,19 @@ it("reverts a checkbox when its click is canceled", async () => {
 
 it("submits on Enter, fires change on commit, and persists to localStorage", async () => {
   const storage = new Map<string, string>();
-  const app = render(Form, { storage });
-  const title = byClass(app, "title");
+  const app = render(Form, { localStorage: storage });
+  const title = field(app, "title");
   app.type(title, "bread\n");
   expect(app.text(byClass(app, "submitted"))).toBe("bread");
   expect(title.value).toBe("");
   expect(app.focused()).toBe(title);
-  app.click(byClass(app, "state"));
-  expect(app.focused().tag).toBe("body");
+  app.tap(byClass(app, "state"));
+  expect(app.focused().localName).toBe("body");
   expect(app.text(byClass(app, "events"))).toBe("focus,input,change,blur");
   expect(storage.get("saved")).toBe("bread");
   await app.destroy();
 
-  const again = render(Form, { storage });
+  const again = render(Form, { localStorage: storage });
   expect(again.text(byClass(again, "saved"))).toBe("bread");
   await again.destroy();
 });
@@ -57,7 +65,7 @@ it("submits on Enter, fires change on commit, and persists to localStorage", asy
 it("focuses a textarea through its label and keeps newlines", async () => {
   const app = render(Form);
   const notes = app.byTag("textarea");
-  app.click(app.find((element) => element.attributes.get("for") === "notes"));
+  app.tap(app.find((element) => element.getAttribute("for") === "notes"));
   expect(app.focused()).toBe(notes);
   app.type(notes, "a\nb");
   expect(notes.value).toBe("a\nb");
@@ -67,14 +75,14 @@ it("focuses a textarea through its label and keeps newlines", async () => {
 it("scrolls an overflow container and clamps to its range", async () => {
   const app = render(Form);
   const scroller = byClass(app, "scroller");
-  expect(app.scrollState(scroller)).toMatchObject({
+  expect(scrollState(app, scroller)).toMatchObject({
     axes: 3,
     contentHeight: 400,
   });
   app.scroll(scroller, 0, 1000);
   expect(scroller.scrollTop).toBe(300);
   scroller.scrollTop = 50;
-  expect(app.scrollState(scroller).y).toBe(50);
+  expect(scrollState(app, scroller).y).toBe(50);
   await app.destroy();
 });
 

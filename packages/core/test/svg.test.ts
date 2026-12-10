@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { internals, own } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Icon from "./fixtures/Icon.svelte";
 
@@ -9,7 +10,7 @@ describe("svg", () => {
     expect(app.rect(svg)).toMatchObject({ width: 24, height: 24 });
     expect(app.style(app.byTag("path"), "stroke")).toBe("rgb(0, 0, 255)");
 
-    const before = app.core.svg(svg.nodeId);
+    const before = internals(app).core.svg(own(svg).nodeId);
     expect(before?.commands.map((command) => command.kind)).toEqual([
       "stroke",
       "stroke",
@@ -21,18 +22,18 @@ describe("svg", () => {
       width: 2,
     });
 
-    app.click(app.byTag("button"));
-    const after = app.core.svg(svg.nodeId);
+    app.tap(app.byTag("button"));
+    const after = internals(app).core.svg(own(svg).nodeId);
     expect(after?.key).not.toBe(before?.key);
     expect(after?.commands[0]?.paint).toBe("rgb(255, 0, 0)");
 
-    app.click(app.byText("badge"));
-    const badge = app.core.svg(svg.nodeId);
+    app.tap(app.byText("badge"));
+    const badge = internals(app).core.svg(own(svg).nodeId);
     expect(badge?.commands.at(-1)).toMatchObject({
       kind: "fill",
       paint: "linear-gradient",
     });
-    expect(app.core.hitTest(20, 20)).toBe(svg.nodeId);
+    expect(internals(app).core.hitTest(20, 20)).toBe(own(svg).nodeId);
     await app.destroy();
   });
 });

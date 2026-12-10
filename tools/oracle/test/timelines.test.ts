@@ -1,4 +1,3 @@
-import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
@@ -151,7 +150,7 @@ async function headless(offset: number): Promise<unknown> {
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
   const app = render(component, { viewport: VIEWPORT });
   app.settle();
-  const elements: Array<SNElement> = [...app.elements()];
+  const elements = [...app.elements()];
   setup(elements);
   app.settle();
   const [scroller] = elements;

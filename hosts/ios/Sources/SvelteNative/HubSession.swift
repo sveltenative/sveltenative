@@ -4,7 +4,7 @@ import OSLog
 private let log = Logger(subsystem: "dev.sveltenative", category: "hub")
 
 @MainActor
-public final class HubSession: NSObject, URLSessionWebSocketDelegate {
+@_spi(Dev) public final class HubSession: NSObject, URLSessionWebSocketDelegate {
   public let view: SvelteNativeView
 
   private let server: URL

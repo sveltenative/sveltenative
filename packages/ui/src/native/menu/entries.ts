@@ -1,25 +1,5 @@
+import type { MenuEntry } from "@sveltenative/core/internal/native";
 import { nodeId } from "#shared";
-
-export type MenuEntry =
-  | { kind: "section"; title?: string | undefined; children: Array<MenuEntry> }
-  | {
-      kind: "item" | "checkbox" | "radio";
-      id: string;
-      title: string;
-      disabled?: boolean;
-      destructive?: boolean;
-      checked?: boolean;
-      shortcut?: string;
-      icon?: number;
-    }
-  | {
-      kind: "submenu";
-      id: string;
-      title: string;
-      disabled?: boolean;
-      icon?: number;
-      children: Array<MenuEntry>;
-    };
 
 type SectionEntry = Extract<MenuEntry, { kind: "section" }>;
 
@@ -203,3 +183,5 @@ export class Handlers {
     return this.handlers.get(id);
   }
 }
+
+export { type MenuEntry } from "@sveltenative/core/internal/native";

@@ -150,7 +150,7 @@ const db = await openDB("notes", 1, {
 await db.add("notes", { text: "Buy milk", created: new Date() });
 ```
 
-The engine is [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB), which runs in JavaScript and keeps each database in memory. The first `open()` of a database after the app starts loads all of it from a SQLite store in the host. The host reads that store on a background thread. Then the facade copies the records into memory in slices of a few milliseconds each, so that loading a large database doesn't drop frames. When a transaction commits, the host writes its changes to the store in one batch. Because `complete` fires only after they're saved, a committed transaction survives the app being killed. Values are copied with `structuredClone`, which handles `Date`, `Map`, `Set`, typed arrays, `Blob`, and `File`. Because an open database lives in memory, IndexedDB on native suits data that fits comfortably in RAM.
+The engine is [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB), which runs in JavaScript. When a transaction commits, the host writes its changes to the store in one batch. Because `complete` fires only after they're saved, a committed transaction survives the app being killed. Values are copied with `structuredClone`, which handles `Date`, `Map`, `Set`, typed arrays, `Blob`, and `File`.
 
 The Cache API has `caches` and the whole `Cache` interface (`match()`, `matchAll()`, `add()`, `addAll()`, `put()`, `delete()`, and `keys()`), with `Vary` matching and the `ignoreSearch`, `ignoreMethod`, and `ignoreVary` options. A cached response's body stays in the host store until `match()` reads it, so a large cache doesn't take up memory. Without a service worker, nothing puts a cache in front of `fetch` for you.
 
@@ -197,4 +197,3 @@ The set holds only the faces that come from `@font-face` rules. The `FontFace` c
 These have no native version yet. Code that needs them should check that they exist first, or run only in the web build:
 
 - shadow DOM and custom elements
-- `<canvas>` drawing, `<video>`, and `<audio>`

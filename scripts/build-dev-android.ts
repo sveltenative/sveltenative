@@ -1,5 +1,5 @@
-import { buildAndroidDevApp } from "@sveltenative/cli/android";
-import { devShell } from "@sveltenative/cli/build";
+import { buildAndroidDevApp } from "@sveltenative/cli/internal/android";
+import { devShell } from "@sveltenative/cli/internal/build";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";

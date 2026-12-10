@@ -1,12 +1,12 @@
 import type { Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import type { KitConfig } from "./kit/vite.ts";
+import type { KitOptions } from "./kit/vite.ts";
 import type { AppOptions } from "./plugins.ts";
 import type { IntlOptions } from "./vite-intl.ts";
 import { nativePlugins, scoped } from "./plugins.ts";
 
 async function kitMode(
-  kit: KitConfig,
+  kit: KitOptions,
   options: { ui: boolean; intl: IntlOptions; app: AppOptions },
 ): Promise<Array<Plugin>> {
   const { kitPlugins } = await import("./kit/vite.ts");
@@ -28,7 +28,7 @@ export function sveltenative(
 ): Array<Plugin>;
 export function sveltenative(
   options: SvelteNativeOptions & {
-    kit: KitConfig;
+    kit: KitOptions;
     entry?: never;
     svelte?: never;
   },
@@ -43,7 +43,7 @@ export function sveltenative({
 }: SvelteNativeOptions & {
   entry?: string;
   svelte?: Parameters<typeof svelte>[0];
-  kit?: KitConfig;
+  kit?: KitOptions;
 } = {}): Array<Plugin> | Promise<Array<Plugin>> {
   if (kit != null) {
     if (svelteOptions != null || entry != null)
@@ -64,6 +64,6 @@ export function sveltenative({
   });
 }
 
-export { type KitConfig } from "./kit/vite.ts";
+export { type KitOptions } from "./kit/vite.ts";
 export { type AppOptions } from "./plugins.ts";
 export { type IntlOptions } from "./vite-intl.ts";
