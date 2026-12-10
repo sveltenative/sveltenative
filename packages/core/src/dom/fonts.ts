@@ -1,5 +1,10 @@
 import { document, flush, nativeHost } from "#renderer";
-import { DOMException, Event, EventTarget } from "#web/events";
+import {
+  DOMException,
+  Event,
+  EventTarget,
+  withEventHandlers,
+} from "#web/events";
 
 type FontFaceStatus = "unloaded" | "loading" | "loaded" | "error";
 
@@ -422,3 +427,5 @@ export function installFonts(): Record<string, unknown> {
     };
   return { FontFace, FontFaceSet, FontFaceSetLoadEvent };
 }
+
+withEventHandlers(FontFaceSet);

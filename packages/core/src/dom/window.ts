@@ -14,6 +14,7 @@ import {
   SNText,
 } from "#renderer";
 import { ValidityState } from "#validity";
+import { callHost, onHostEvent } from "#web/channel";
 import {
   CustomEvent,
   dispatch,
@@ -35,9 +36,13 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  withEventHandlers,
 } from "#web/events";
+import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
+import { MutationObserver, MutationRecord } from "./mutation.ts";
+import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { windowTarget } from "./window-target.ts";
@@ -306,6 +311,13 @@ function matchMedia(media: string): MediaQueryList {
   return list;
 }
 
+const screenScale: { value: number | null } = { value: null };
+
+onHostEvent("scale", (_, { scale }) => {
+  screenScale.value = Number(scale) || 1;
+  refreshMedia();
+});
+
 function refreshMedia(): void {
   for (const reference of mediaLists) {
     const list = reference.deref();
@@ -389,16 +401,6 @@ class ResizeObserver {
       });
     }
     if (entries.length > 0) this.callback(entries, this);
-  }
-}
-
-class MutationObserver {
-  observe(): void {}
-
-  disconnect(): void {}
-
-  takeRecords(): Array<unknown> {
-    return [];
   }
 }
 
@@ -573,6 +575,13 @@ export function keyboardChanged(inset: number): void {
   dispatch(visualViewport, event);
 }
 
+export function viewportResized(): void {
+  fireOnWindow(new Event("resize"));
+  const event = new Event("resize");
+  event.isTrusted = true;
+  dispatch(visualViewport, event);
+}
+
 function windowScroll(
   x: number | { left?: number; top?: number; behavior?: string } = {},
   y = 0,
@@ -615,6 +624,7 @@ export function installWindow(): void {
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
+    ...installSharing(host, () => location.href),
   });
   define("screen", {
     get width() {
@@ -624,7 +634,16 @@ export function installWindow(): void {
       return nativeHost()?.viewport?.()[1] ?? 0;
     },
   });
-  define("devicePixelRatio", 1);
+  Object.defineProperty(globalThis, "devicePixelRatio", {
+    get: () => {
+      screenScale.value ??= Number(callHost("scale")) || null;
+      return screenScale.value ?? 1;
+    },
+    set: (value: unknown) => {
+      define("devicePixelRatio", value);
+    },
+    configurable: true,
+  });
   if (!("requestAnimationFrame" in globalThis)) {
     define("requestAnimationFrame", (callback: (time: number) => void) =>
       setTimeout(() => {
@@ -638,8 +657,11 @@ export function installWindow(): void {
   define("matchMedia", matchMedia);
   define("getComputedStyle", getComputedStyle);
   define("getSelection", () => selection);
+  define("Selection", Selection);
+  define("Range", Range);
   define("ResizeObserver", ResizeObserver);
   define("MutationObserver", MutationObserver);
+  define("MutationRecord", MutationRecord);
   define("MediaQueryList", MediaQueryList);
   define("Location", Location);
   define("History", History);
@@ -708,6 +730,7 @@ export function installWindow(): void {
     return true;
   };
   host.keyboard = keyboardChanged;
+  host.resized = viewportResized;
   host.visibility = (isHidden) => {
     document.visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });
@@ -720,3 +743,6 @@ export function installWindow(): void {
     );
   };
 }
+
+withEventHandlers(MediaQueryList);
+withEventHandlers(VisualViewport);

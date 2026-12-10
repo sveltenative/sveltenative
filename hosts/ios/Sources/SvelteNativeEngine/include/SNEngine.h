@@ -24,6 +24,12 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineCookie:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
+- (void)engineShare:(double)identifier
+              title:(NSString *)title
+               text:(NSString *)text
+                url:(NSString *)url NS_SWIFT_NAME(engineShare(_:title:text:url:));
+- (NSString *)engineReadClipboard;
+- (void)engineWriteClipboard:(NSString *)text;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -38,6 +44,10 @@ NS_SWIFT_UI_ACTOR
               headers:(NSArray<NSArray<NSString *> *> *)headers
                  body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
 - (void)engineCancelRequest:(uint32_t)request;
+- (NSString *)engineWeb:(NSString *)op
+                     id:(double)target
+                   json:(NSString *)json
+                   data:(nullable NSData *)data NS_SWIFT_NAME(engineWeb(_:id:json:data:));
 - (void)engineLoadFont:(uint32_t)index;
 - (NSDictionary<NSString *, NSNumber *> *)engineStats;
 - (void)engineSweep:(uint32_t)target
@@ -63,6 +73,8 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
+- (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data
+    NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
 - (BOOL)tab:(BOOL)backward;
@@ -70,6 +82,7 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;
 - (void)keyboard:(double)inset;
+- (void)shared:(double)identifier done:(BOOL)done NS_SWIFT_NAME(shared(_:done:));
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));

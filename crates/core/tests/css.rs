@@ -925,6 +925,48 @@ fn a_resize_restyles_only_what_depends_on_the_viewport() {
 }
 
 #[test]
+fn var_with_an_empty_fallback_substitutes_nothing() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".dim { --tw-blur: blur(0.5px); --tw-grayscale: grayscale(100%); filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-grayscale,) var(--tw-sepia,); }
+         .none { filter: var(--tw-blur,) var(--tw-sepia,); }",
+    );
+    let dim = b.element(BODY, "div", &[("class", "dim")]);
+    let none = b.element(BODY, "div", &[("class", "none")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, dim, "filter"), "blur(0.5px) grayscale(1)");
+    assert_eq!(value(&mut core, none, "filter"), "none");
+}
+
+#[test]
+fn has_matches_relative_selectors_and_follows_changes() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".item { margin-bottom: 16px; }
+         .item:last-child:has(> div:empty) { margin-bottom: 0; }
+         .card:has(.on) .label { color: red; }",
+    );
+    let form = b.element(BODY, "form", &[]);
+    let item = b.element(form, "p", &[("class", "item")]);
+    let message = b.element(item, "div", &[]);
+    let card = b.element(BODY, "section", &[("class", "card")]);
+    let toggle = b.element(card, "span", &[]);
+    let label = b.element(card, "b", &[("class", "label")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, item, "margin-bottom"), "0px");
+    assert_eq!(value(&mut core, label, "color"), "rgb(0, 0, 0)");
+    set_attr(&mut core, toggle, "class", "on");
+    assert_eq!(value(&mut core, label, "color"), "rgb(255, 0, 0)");
+    let strings = vec!["Required".to_owned()];
+    core.apply(
+        &[op::CREATE_TEXT, 99, 0, op::INSERT, message, 99, op::NONE],
+        &strings,
+    )
+    .expect("insert text");
+    assert_eq!(value(&mut core, item, "margin-bottom"), "16px");
+}
+
+#[test]
 fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
     let mut b = Builder::new();
     b.sheet(
@@ -1225,4 +1267,37 @@ fn urls_resolve_against_the_document_base_url_when_parsed() {
         value(&mut core, inline, "background-image"),
         "url(\"https://example.com/c.png\"), url(\"data:image/png;base64,AA==\")"
     );
+}
+
+#[test]
+fn resolution_media_queries_follow_the_screen_scale() {
+    use sveltenative_core::style::media_matches;
+    let env = Env {
+        scale: 3.0,
+        ..Env::default()
+    };
+    let cases = [
+        ("(resolution: 3dppx)", true),
+        ("(resolution: 3x)", true),
+        ("(resolution: 288dpi)", true),
+        ("(min-resolution: 2dppx)", true),
+        ("(max-resolution: 2dppx)", false),
+        ("(min-resolution: 192dpi)", true),
+        ("(resolution >= 2x)", true),
+        ("(2x < resolution < 4x)", true),
+        ("(resolution < 3x)", false),
+        ("(-webkit-min-device-pixel-ratio: 2)", true),
+        ("(-webkit-device-pixel-ratio: 3)", true),
+        ("(-webkit-max-device-pixel-ratio: 2)", false),
+        ("(min-width: 2x)", false),
+        ("(width >= 2x)", false),
+    ];
+    for (query, expected) in cases {
+        assert_eq!(media_matches(query, &env), expected, "{query}");
+    }
+    let low = Env {
+        scale: 1.0,
+        ..Env::default()
+    };
+    assert!(media_matches("(max-resolution: 1.5dppx)", &low));
 }

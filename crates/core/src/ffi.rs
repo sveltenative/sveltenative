@@ -101,6 +101,7 @@ pub struct SnEnv {
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
     pub safe_area: [f32; 4],
+    pub scale: f32,
 }
 
 #[repr(C)]
@@ -879,6 +880,7 @@ pub unsafe extern "C" fn sn_core_set_env(core: *mut SnCore, env: SnEnv) {
         coarse_pointer: env.coarse_pointer,
         reduced_motion: env.reduced_motion,
         safe_area: env.safe_area,
+        scale: env.scale,
     });
 }
 

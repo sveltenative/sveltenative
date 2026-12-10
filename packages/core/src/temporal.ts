@@ -1,0 +1,224 @@
+const DAY = 86_400_000;
+const WEEK = 7 * DAY;
+const MAX_TIME = 8.64e15;
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const DATE = /^(\d{4,})-(\d\d)-(\d\d)$/;
+const MONTH = /^(\d{4,})-(\d\d)$/;
+const WEEK_PATTERN = /^(\d{4,})-W(\d\d)$/;
+const TIME = /^(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/;
+
+type Stepping = {
+  scale: number;
+  step: number;
+  base: number;
+  isIntegral: boolean;
+};
+
+const STEPPING: Record<string, Stepping> = {
+  date: { scale: DAY, step: 1, base: 0, isIntegral: true },
+  month: { scale: 1, step: 1, base: 0, isIntegral: true },
+  week: { scale: WEEK, step: 1, base: -3 * DAY, isIntegral: true },
+  time: { scale: 1000, step: 60, base: 0, isIntegral: false },
+  "datetime-local": { scale: 1000, step: 60, base: 0, isIntegral: false },
+};
+
+export function isTemporal(type: string): boolean {
+  return Object.hasOwn(STEPPING, type);
+}
+
+function utc(year: number, month: number, day: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  return date.getTime();
+}
+
+function daysIn(year: number, month: number): number {
+  return new Date(utc(year, month + 1, 0)).getUTCDate();
+}
+
+function weekOne(year: number): number {
+  const fourth = utc(year, 0, 4);
+  return fourth - ((new Date(fourth).getUTCDay() + 6) % 7) * DAY;
+}
+
+function weeksIn(year: number): number {
+  return Math.round((weekOne(year + 1) - weekOne(year)) / WEEK);
+}
+
+function parseDate(text: string): number | null {
+  const match = DATE.exec(text);
+  if (match == null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (
+    year < 1 ||
+    month < 0 ||
+    month > 11 ||
+    day < 1 ||
+    day > daysIn(year, month)
+  )
+    return null;
+  const time = utc(year, month, day);
+  return time > MAX_TIME ? null : time;
+}
+
+function parseTime(text: string): number | null {
+  const match = TIME.exec(text);
+  if (match == null) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] ?? 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  const fraction = Number((match[4] ?? "").padEnd(3, "0"));
+  return ((hours * 60 + minutes) * 60 + seconds) * 1000 + fraction;
+}
+
+export function parseTemporal(type: string, text: string): number | null {
+  switch (type) {
+    case "date": {
+      return parseDate(text);
+    }
+    case "month": {
+      const match = MONTH.exec(text);
+      const year = Number(match?.[1]);
+      const month = Number(match?.[2]);
+      if (match == null || year < 1 || month < 1 || month > 12) return null;
+      return (year - 1970) * 12 + month - 1;
+    }
+    case "week": {
+      const match = WEEK_PATTERN.exec(text);
+      const year = Number(match?.[1]);
+      const week = Number(match?.[2]);
+      if (match == null || year < 1 || week < 1 || week > weeksIn(year))
+        return null;
+      return weekOne(year) + (week - 1) * WEEK;
+    }
+    case "time": {
+      return parseTime(text);
+    }
+    case "datetime-local": {
+      const [date = "", time = "", ...rest] = text.split(/[T ]/);
+      const day = parseDate(date);
+      const offset = parseTime(time);
+      if (day == null || offset == null || rest.length > 0) return null;
+      return day + offset;
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
+function pad(value: number, length = 2): string {
+  return String(value).padStart(length, "0");
+}
+
+function timeString(offset: number): string {
+  const milliseconds = offset % 1000;
+  const seconds = Math.floor(offset / 1000) % 60;
+  const minutes = Math.floor(offset / 60_000) % 60;
+  const hours = Math.floor(offset / 3_600_000);
+  let out = `${pad(hours)}:${pad(minutes)}`;
+  if (seconds === 0 && milliseconds === 0) return out;
+  out += `:${pad(seconds)}`;
+  if (milliseconds === 0) return out;
+  return `${out}.${pad(milliseconds, 3).replace(/0+$/, "")}`;
+}
+
+export function sanitizeTemporal(type: string, text: string): string {
+  const value = parseTemporal(type, text);
+  if (value == null) return "";
+  if (type !== "datetime-local") return text;
+  return `${text.slice(0, text.search(/[T ]/))}T${timeString(((value % DAY) + DAY) % DAY)}`;
+}
+
+function clockText(offset: number, isSecondShown: boolean): string {
+  const milliseconds = offset % 1000;
+  const seconds = Math.floor(offset / 1000) % 60;
+  const minutes = Math.floor(offset / 60_000) % 60;
+  const hours = Math.floor(offset / 3_600_000);
+  let out = `${hours % 12 === 0 ? 12 : hours % 12}:${pad(minutes)}`;
+  if (isSecondShown || seconds !== 0 || milliseconds !== 0)
+    out += `:${pad(seconds)}`;
+  if (milliseconds !== 0) out += `.${pad(milliseconds, 3)}`;
+  return `${out} ${hours < 12 ? "AM" : "PM"}`;
+}
+
+function dayText(time: number): string {
+  const date = new Date(time);
+  return `${pad(date.getUTCMonth() + 1)}/${pad(date.getUTCDate())}/${pad(date.getUTCFullYear(), 4)}`;
+}
+
+export function formatTemporal(
+  type: string,
+  value: number,
+  isSecondShown = false,
+): string {
+  switch (type) {
+    case "date": {
+      return dayText(value);
+    }
+    case "month": {
+      const year = 1970 + Math.floor(value / 12);
+      return `${MONTHS[((value % 12) + 12) % 12]} ${year}`;
+    }
+    case "week": {
+      const thursday = new Date(value + 3 * DAY);
+      const year = thursday.getUTCFullYear();
+      const week = Math.round((value - weekOne(year)) / WEEK) + 1;
+      return `Week ${pad(week)}, ${year}`;
+    }
+    case "time": {
+      return clockText(value, isSecondShown);
+    }
+    default: {
+      const offset = ((value % DAY) + DAY) % DAY;
+      return `${dayText(value - offset)}, ${clockText(offset, isSecondShown)}`;
+    }
+  }
+}
+
+export type TemporalRange = {
+  min: number | null;
+  max: number | null;
+  step: number | null;
+  base: number;
+};
+
+export function temporalRange(
+  type: string,
+  attributes: ReadonlyMap<string, string>,
+  defaultValue: string | null,
+): TemporalRange {
+  const stepping = STEPPING[type] ?? STEPPING.date!;
+  const min = parseTemporal(type, attributes.get("min") ?? "");
+  const max = parseTemporal(type, attributes.get("max") ?? "");
+  const raw = attributes.get("step")?.trim() ?? "";
+  const parsed = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?$/i.test(raw)
+    ? Number(raw)
+    : NaN;
+  let step: number | null =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : stepping.step;
+  if (stepping.isIntegral) step = Math.max(1, Math.round(step));
+  if (raw.toLowerCase() === "any") step = null;
+  return {
+    min,
+    max,
+    step: step == null ? null : step * stepping.scale,
+    base: min ?? parseTemporal(type, defaultValue ?? "") ?? stepping.base,
+  };
+}

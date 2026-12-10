@@ -115,6 +115,23 @@ export default antfu(
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
   {
+    files: ["packages/core/test/network.test.ts"],
+    rules: { "unicorn/prefer-add-event-listener": "off" },
+  },
+  {
+    files: ["packages/core/src/dom/selection.ts"],
+    rules: {
+      "unicorn/better-dom-traversing": "off",
+      "unicorn/prefer-dom-node-append": "off",
+      "unicorn/prefer-dom-node-remove": "off",
+      "unicorn/prefer-modern-dom-apis": "off",
+    },
+  },
+  {
+    files: ["packages/core/src/web/globals.ts"],
+    rules: { "unicorn/no-unnecessary-polyfills": "off" },
+  },
+  {
     files: ["packages/create/template/**"],
     rules: { "no-restricted-imports": "off" },
   },
@@ -126,10 +143,13 @@ export default antfu(
     files: ["packages/core/test/fixtures/dom-probes.ts"],
     rules: {
       "slop/no-chained-type-assertions": "off",
+      "sonarjs/no-identical-functions": "off",
+      "unicorn/better-dom-traversing": "off",
       "unicorn/consistent-function-scoping": "off",
       "unicorn/dom-node-dataset": "off",
       "unicorn/no-array-sort": "off",
       "unicorn/no-prevent-default-in-passive-listener": "off",
+      "unicorn/prefer-add-event-listener": "off",
       "unicorn/no-return-array-push": "off",
       "unicorn/no-unnecessary-global-this": "off",
       "unicorn/prefer-single-call": "off",

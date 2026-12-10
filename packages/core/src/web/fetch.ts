@@ -14,7 +14,7 @@ import {
 } from "./form-data.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
-type BodyInit =
+export type BodyInit =
   | string
   | ArrayBuffer
   | ArrayBufferView
@@ -23,7 +23,7 @@ type BodyInit =
   | FormData
   | ReadableStream<Uint8Array>
   | null;
-type Transport = Pick<Host, "request" | "cancelRequest" | "baseURL">;
+type Transport = Pick<Host, "request" | "cancelRequest" | "baseURL" | "web">;
 
 function byCodePoint(a: string, b: string): number {
   if (a === b) return 0;
@@ -407,9 +407,13 @@ export function createFetch(
     const request = new Request(input, init);
     const { signal } = request;
     signal?.throwIfAborted();
+    const stream =
+      native.web != null && !payloads.has(request) ? request.body : null;
     const body =
-      payloads.get(request) ??
-      (request.body == null ? null : await request.bytes());
+      stream != null
+        ? null
+        : (payloads.get(request) ??
+          (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
     const headers = new Headers(request.headers);
     const userAgent = (globalThis.navigator as Navigator | undefined)
@@ -446,6 +450,10 @@ export function createFetch(
         },
         { once: true },
       );
+      if (stream != null) {
+        upload(id, request, [...headers.entries()], stream);
+        return;
+      }
       native.request?.(
         id,
         request.method,
@@ -460,4 +468,55 @@ export function createFetch(
       );
     });
   };
+
+  function fail(id: number, error: unknown): void {
+    if (!pending.has(id)) return;
+    native.cancelRequest?.(id);
+    native.completed?.(
+      id,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  function upload(
+    id: number,
+    request: Request,
+    headers: Array<[string, string]>,
+    stream: ReadableStream<Uint8Array>,
+  ): void {
+    const send = (op: string, data: ArrayBuffer | null = null): void => {
+      native.web?.(
+        op,
+        id,
+        op === "upload.start"
+          ? JSON.stringify({
+              method: request.method,
+              url: request.url,
+              headers,
+            })
+          : "{}",
+        data,
+      );
+    };
+    send("upload.start");
+    const reader = stream.getReader();
+    void (async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (!pending.has(id)) {
+            await reader.cancel();
+            return;
+          }
+          if (done) break;
+          if (!isBytes(value))
+            throw new TypeError("Body stream chunks must be Uint8Array.");
+          send("upload.chunk", new Uint8Array(value).buffer);
+        }
+        send("upload.end");
+      } catch (error) {
+        fail(id, error);
+      }
+    })();
+  }
 }

@@ -63,6 +63,7 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
   private var refreshPosted = false
   internal val network = Network(http) { host }
+  internal val web = WebBridge(this, http, network) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   private val views = HashMap<Int, NodeView>()
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
@@ -165,6 +166,7 @@ class SvelteNativeView @JvmOverloads constructor(
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     probe?.stop()
     network.cancelAll()
+    web.reset()
     images.cancelAll()
     overlays.destroy()
     natives.destroy()
@@ -572,6 +574,8 @@ class SvelteNativeView @JvmOverloads constructor(
   private fun contains(ancestor: Int, id: Int): Boolean =
     generateSequence(views[id]) { views[it.parentId] }.any { it.nodeId == ancestor }
 
+  internal fun field(id: Int): TextField? = views[id]?.field
+
   internal fun focus(id: Int) {
     val field = views[id]?.field
     if (field == null) {
@@ -786,7 +790,16 @@ class SvelteNativeView @JvmOverloads constructor(
       preferredReducedMotion
         ?: (Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
     this.reducedMotion = reducedMotion
-    host.setEnv(width / density, height / density, preferredFontScale ?: configuration.fontScale, dark, reducedMotion, safeArea)
+    host.setEnv(
+      width / density,
+      height / density,
+      preferredFontScale ?: configuration.fontScale,
+      dark,
+      reducedMotion,
+      safeArea,
+      resources.displayMetrics.density,
+    )
+    web.scaleChanged(resources.displayMetrics.density)
     if (!overlays.isEmpty) overlays.relayout()
   }
 

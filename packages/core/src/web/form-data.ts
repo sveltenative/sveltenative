@@ -118,6 +118,32 @@ export class File extends Blob {
   }
 }
 
+export class FileList {
+  readonly length: number;
+  [index: number]: File;
+
+  constructor(files: Array<File> = []) {
+    this.length = files.length;
+    for (const [index, file] of files.entries())
+      Object.defineProperty(this, index, { value: file, enumerable: true });
+  }
+
+  item(index: number): File | null {
+    return this[index] ?? null;
+  }
+
+  *[Symbol.iterator](): IterableIterator<File> {
+    for (let index = 0; index < this.length; index++) {
+      const file = this[index];
+      if (file != null) yield file;
+    }
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "FileList";
+  }
+}
+
 function entry(name: unknown, value: unknown, filename?: unknown): FormEntry {
   const key = String(name);
   if (!(value instanceof Blob)) {

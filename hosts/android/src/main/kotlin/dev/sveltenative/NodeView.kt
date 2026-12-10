@@ -63,6 +63,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var outlineOffset = 0f
   var overscroll = 0
     private set
+  private var pointerEvents = true
   private var opacity = 1f
   private var effects = Effects.NONE
   private var drawingLowered = false
@@ -228,6 +229,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     outlineColor = frame[at + 63]
     outlineOffset = Float.fromBits(frame[at + 64])
     overscroll = frame[at + 65]
+    pointerEvents = frame[at + 60] != 0
     val effectsKey = (frame[at + 67].toLong() and 0xffffffffL) or (frame[at + 68].toLong() shl 32)
     if (effectsKey != effects.key) applyEffects(if (frame[at + 66] == 0) Effects.NONE else Effects(effectsKey, root.paint(nodeId)))
     alpha = opacity * effects.opacity
@@ -321,6 +323,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)
     scrollRect.set(

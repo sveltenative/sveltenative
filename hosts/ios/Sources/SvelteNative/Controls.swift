@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 protocol TextControlOwner: AnyObject {
   func textControlDidChange(_ control: any TextControl)
+  func textControlDidChangeSelection(_ control: any TextControl)
   func textControlShouldReturn(_ control: any TextControl) -> Bool
   func textControlDidBeginEditing(_ control: any TextControl)
   func textControlDidEndEditing(_ control: any TextControl)
@@ -246,6 +247,10 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     return false
   }
 
+  func textFieldDidChangeSelection(_ textField: UITextField) {
+    owner?.textControlDidChangeSelection(self)
+  }
+
   func textFieldDidBeginEditing(_ textField: UITextField) {
     owner?.textControlDidBeginEditing(self)
   }
@@ -347,6 +352,10 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   func textViewDidChange(_ textView: UITextView) {
     placeholderLabel.isHidden = !value.isEmpty
     owner?.textControlDidChange(self)
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    owner?.textControlDidChangeSelection(self)
   }
 
   func textViewDidBeginEditing(_ textView: UITextView) {

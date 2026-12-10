@@ -9,9 +9,10 @@ import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { keyboardChanged } from "./dom/window.ts";
+import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
+import { HeadlessWeb } from "./headless-web.ts";
 import { imageSize } from "./image-size.ts";
 import renderer, {
   activate,
@@ -33,6 +34,7 @@ import renderer, {
   shouldInsertKey,
   SNElement,
 } from "./renderer.ts";
+import { settleAfterHostEvents } from "./web/channel.ts";
 import { IntersectionObserver } from "./web/intersection.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
@@ -43,6 +45,7 @@ export type Viewport = {
   dark?: boolean;
   safeArea?: Array<number>;
   reducedMotion?: boolean;
+  scale?: number;
 };
 const PHONE: Viewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
@@ -160,7 +163,15 @@ export class Headless {
   private viewport: Viewport;
   private time: number;
   readonly core = shared;
+  readonly shares: Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }> = [];
+  clipboard = "";
   readonly natives: HeadlessNatives;
+  readonly web = new HeadlessWeb();
 
   constructor(
     component: Component,
@@ -205,9 +216,22 @@ export class Headless {
       },
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
+      web: (op, id, json, data) => this.web.call(op, id, json, data),
+      share: (id, title, text, url) => {
+        this.shares.push({ id, title, text, url });
+      },
+      readClipboard: () => this.clipboard,
+      writeClipboard: (text) => {
+        this.clipboard = text;
+      },
     };
     connect(host);
+    settleAfterHostEvents(() => {
+      this.settle();
+    });
     this.natives.connect(host);
+    this.web.connect(host);
+    this.web.setScale(this.viewport.scale ?? 3);
     installAnimations();
     installFonts();
     this.time = (
@@ -516,9 +540,25 @@ export class Headless {
     return isDone;
   }
 
+  finishShare(isDone: boolean): void {
+    const share = this.shares.shift();
+    if (share != null) nativeHost()?.shared?.(share.id, isDone);
+  }
+
   resize(viewport: Viewport): void {
+    const { width, height } = this.viewport;
     this.viewport = viewport;
     this.core.setViewport(viewport);
+    if (viewport.width === width && viewport.height === height) return;
+    this.settle();
+    viewportResized();
+  }
+
+  setScale(scale: number): void {
+    this.viewport = { ...this.viewport, scale };
+    this.core.setViewport(this.viewport);
+    this.web.setScale(scale);
+    this.settle();
   }
 
   async destroy(): Promise<void> {
@@ -541,4 +581,9 @@ export type {
   HeadlessView,
   ModuleStub,
 } from "./headless-natives.ts";
+export type {
+  HeadlessBubble,
+  HeadlessFile,
+  HeadlessPick,
+} from "./headless-web.ts";
 export type { SNElement as HeadlessElement } from "./renderer.ts";

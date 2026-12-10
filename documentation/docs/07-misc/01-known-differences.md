@@ -70,16 +70,11 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- `devicePixelRatio` is always `1`
 - when a FormatJS polyfill stands in for an `Intl` API, its default locale is the first of the device's preferred languages that you bundled, or `en` (if you need a specific one, pass a locale every time you format)
-- there's no `Intl.DurationFormat`
-- `MutationObserver` never reports a mutation, `getSelection()` always reports an empty selection, and `setSelectionRange()` does nothing
-- `FormData` built from a form leaves out file inputs, and request bodies don't stream
-- `reportValidity()` and a submit blocked by an invalid field focus the first invalid field and fire `invalid`, but no message bubble appears (show `validationMessage` in your own markup)
-- date and time inputs ignore `min`, `max`, and `step` when they validate
-- `sessionStorage` lives in memory, which means a full-page navigation clears it
-- there's no `WebSocket`, `EventSource`, `XMLHttpRequest`, Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
-- on Android, a scroll container with `pointer-events: none` still scrolls when you drag it
+- a selection over text that isn't editable exists only in JavaScript, so nothing on screen highlights it and the user can't select that text with a touch
+- a selection the user makes in a text field reports its `selectionDirection` as `"none"`
+- `XMLHttpRequest` doesn't support synchronous requests
+- there are no Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
 
 ## SvelteKit
 
@@ -88,7 +83,6 @@ The [SvelteKit on native](sveltekit-on-native) guide covers the release model, w
 - the first frame of a route that isn't prerendered waits on the network, because the route's server data arrives over `__data.json` before anything renders (prerender the routes that should open offline)
 - an installed app never checks its version against the server, which means it keeps calling a server that may have moved on (keep your server routes and `__data.json` backward compatible)
 - a POST form submitted without `use:enhance` loses the action's result (use `use:enhance`, as the [form actions](form-actions) guide shows)
-- a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps in `sessionStorage`
 
 ## Native components
 

@@ -1,9 +1,11 @@
+import "./event-globals.ts";
 import "core-js/modules/es.array.from-async.js";
 import "core-js/modules/es.array.to-sorted.js";
 import "core-js/modules/es.typed-array.to-reversed.js";
 import "core-js/modules/es.typed-array.to-sorted.js";
 import "core-js/modules/es.typed-array.with.js";
 import structuredClone from "@ungap/structured-clone";
+import { EventSource } from "eventsource";
 import {
   ByteLengthQueuingStrategy,
   CountQueuingStrategy,
@@ -15,18 +17,18 @@ import {
 } from "web-streams-polyfill";
 import { URL, URLSearchParams } from "whatwg-url-minimum";
 import type { Host } from "#host";
+import { attachChannel } from "./channel.ts";
 import { createCrypto } from "./crypto.ts";
-import {
-  AbortController,
-  AbortSignal,
-  DOMException,
-  Event,
-  EventTarget,
-} from "./events.ts";
 import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { Blob, File, FormData } from "./form-data.ts";
-import { SNStorage, withPropertyAccess } from "./storage.ts";
+import { sessionBackend, SNStorage, withPropertyAccess } from "./storage.ts";
 import { TextDecoderStream, TextEncoderStream } from "./streams.ts";
+import { WebSocket } from "./websocket.ts";
+import {
+  XMLHttpRequest,
+  XMLHttpRequestEventTarget,
+  XMLHttpRequestUpload,
+} from "./xhr.ts";
 
 const native = (globalThis as typeof globalThis & { __sveltenative?: Host })
   .__sveltenative;
@@ -40,11 +42,22 @@ function define(name: string, value: unknown): void {
   });
 }
 
+if (native != null) attachChannel(native);
+
 define(
   "localStorage",
   withPropertyAccess(new SNStorage(native?.storage ?? null)),
 );
-define("sessionStorage", withPropertyAccess(new SNStorage(null)));
+define(
+  "sessionStorage",
+  withPropertyAccess(
+    new SNStorage(
+      sessionBackend(
+        new URL(native?.url ?? native?.baseURL ?? "about:blank").origin,
+      ),
+    ),
+  ),
+);
 
 const randomBytes = native?.randomBytes;
 if (randomBytes != null)
@@ -56,11 +69,6 @@ if (randomBytes != null)
 define("URL", URL);
 define("URLSearchParams", URLSearchParams);
 define("structuredClone", structuredClone);
-define("DOMException", DOMException);
-define("Event", Event);
-define("EventTarget", EventTarget);
-define("AbortController", AbortController);
-define("AbortSignal", AbortSignal);
 define("Headers", Headers);
 define("Request", Request);
 define("Response", Response);
@@ -96,7 +104,14 @@ if (native?.baseURL != null) {
   );
 }
 
-if (native?.request != null) define("fetch", createFetch(native));
+if (native?.request != null) {
+  define("fetch", createFetch(native));
+  define("EventSource", EventSource);
+  define("XMLHttpRequestEventTarget", XMLHttpRequestEventTarget);
+  define("XMLHttpRequestUpload", XMLHttpRequestUpload);
+  define("XMLHttpRequest", XMLHttpRequest);
+}
+if (native?.web != null) define("WebSocket", WebSocket);
 
 const viewport = native?.viewport;
 if (viewport != null) {

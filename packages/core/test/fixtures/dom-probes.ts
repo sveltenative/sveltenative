@@ -2,7 +2,7 @@ export const probes: Record<string, () => unknown> = {
   innerText() {
     const host = document.createElement("div");
     host.innerHTML =
-      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table>';
+      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table><span>seven </span><span>eight</span><i> nine</i>';
     const detached = host.cloneNode(true) as HTMLElement;
     document.body.append(host);
     const hidden = document.createElement("div");
@@ -885,6 +885,232 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  async mutationObserver() {
+    const name = (node: Node | null): string | null => {
+      if (node == null) return null;
+      if (node instanceof Element)
+        return node.id === "" ? node.tagName : `#${node.id}`;
+      return `${node.nodeName}:${node.textContent ?? ""}`;
+    };
+    const describe = (records: Array<MutationRecord>): Array<unknown> =>
+      records.map((record) => [
+        record.type,
+        name(record.target),
+        record.addedNodes.length === 0
+          ? null
+          : [...record.addedNodes].map((node) => name(node)),
+        record.removedNodes.length === 0
+          ? null
+          : [...record.removedNodes].map((node) => name(node)),
+        name(record.previousSibling),
+        name(record.nextSibling),
+        record.attributeName,
+        record.attributeNamespace,
+        record.oldValue,
+      ]);
+    const tick = async (): Promise<void> => {
+      await Promise.resolve();
+    };
+    const out: Array<unknown> = [];
+    const log: Array<unknown> = [];
+    const root = document.createElement("div");
+    root.id = "root";
+    root.innerHTML = '<p id="a">one</p><p id="b" class="x">two</p>';
+    document.body.append(root);
+    const first = new MutationObserver((records, observer) => {
+      log.push(["first", observer === first, describe(records)]);
+    });
+    const second = new MutationObserver((records) => {
+      log.push(["second", describe(records)]);
+    });
+    second.observe(root, { attributes: true, attributeOldValue: true });
+    first.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      characterDataOldValue: true,
+    });
+    const a = root.querySelector("#a")!;
+    const b = root.querySelector("#b")!;
+    const c = document.createElement("span");
+    c.id = "c";
+    root.append(c, "text", document.createElement("i"));
+    a.firstChild!.textContent = "uno";
+    (a.firstChild as Text).data = "uno";
+    root.setAttribute("title", "t");
+    root.setAttribute("title", "t");
+    root.removeAttribute("missing");
+    root.className = "y";
+    b.className = "z";
+    a.remove();
+    a.append("detached");
+    out.push(log.length);
+    await tick();
+    out.push(log.splice(0));
+    root.replaceChildren(b, "end");
+    b.replaceWith(c);
+    c.before("x", "y");
+    root.textContent = "";
+    root.innerHTML = "<b id=d></b><b id=e></b>";
+    out.push(describe(first.takeRecords()));
+    await tick();
+    out.push(log.splice(0));
+    const filtered = new MutationObserver((records) => {
+      log.push(["filtered", describe(records)]);
+    });
+    filtered.observe(root, {
+      attributeFilter: ["data-x"],
+      attributeOldValue: true,
+      subtree: true,
+    });
+    root.dataset.x = "1";
+    root.dataset.y = "2";
+    root.querySelector("#d")!.setAttribute("data-x", "3");
+    root.querySelector("#d")!.toggleAttribute("data-x");
+    const input = document.createElement("input");
+    root.append(input);
+    input.value = "typed";
+    input.checked = true;
+    input.setAttribute("value", "attr");
+    input.style.color = "red";
+    root.querySelector("#e")!.classList.add("k");
+    await tick();
+    out.push(log.splice(0));
+    first.observe(root, { attributes: true });
+    root.title = "again";
+    root.append("ignored");
+    await tick();
+    out.push(log.splice(0));
+    first.disconnect();
+    second.disconnect();
+    filtered.disconnect();
+    root.title = "after";
+    await tick();
+    out.push(log.splice(0));
+    const errors: Array<string> = [];
+    for (const options of [
+      {},
+      { childList: false },
+      { attributes: false, attributeOldValue: true },
+      { attributes: false, attributeFilter: ["a"] },
+      { characterData: false, characterDataOldValue: true },
+    ]) {
+      try {
+        new MutationObserver(() => {}).observe(root, options);
+        errors.push("ok");
+      } catch (error) {
+        errors.push(`${(error as Error).name}: ${(error as Error).message}`);
+      }
+    }
+    try {
+      new MutationObserver(() => {}).observe({} as Node, { childList: true });
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+    out.push(errors);
+    const order: Array<string> = [];
+    const early = new MutationObserver(() => order.push("early"));
+    const late = new MutationObserver(() => order.push("late"));
+    late.observe(root, { attributes: true });
+    early.observe(root, { childList: true });
+    root.title = "order";
+    root.append("order");
+    await tick();
+    early.disconnect();
+    late.disconnect();
+    out.push(order);
+    root.remove();
+    return out;
+  },
+
+  dateValidation() {
+    const cases: Array<[string, string, Record<string, string>]> = [
+      ["date", "2020-01-05", { min: "2020-01-10" }],
+      ["date", "2020-01-15", { max: "2020-01-10" }],
+      ["date", "2020-01-04", { min: "2020-01-01", step: "2" }],
+      ["date", "2020-01-04", { step: "7" }],
+      ["date", "2020-01-04", { min: "2020-01-05", max: "2020-01-01" }],
+      ["date", "2020-02-30", {}],
+      ["date", "20-01-01", {}],
+      ["date", "275760-09-13", {}],
+      ["date", "2020-01-04", { step: "any", min: "x" }],
+      ["month", "2020-03", { min: "2020-05" }],
+      ["month", "2020-07", { max: "2020-05" }],
+      ["month", "2020-04", { min: "2020-01", step: "2" }],
+      ["month", "2020-13", {}],
+      ["week", "2020-W05", { min: "2020-W10" }],
+      ["week", "2020-W15", { max: "2020-W10" }],
+      ["week", "2020-W04", { step: "2" }],
+      ["week", "2020-W53", {}],
+      ["week", "2021-W53", {}],
+      ["time", "09:00", { min: "10:00" }],
+      ["time", "11:00", { max: "10:00" }],
+      ["time", "10:00:30", {}],
+      ["time", "10:00:30", { step: "any" }],
+      ["time", "10:20", { step: "900" }],
+      ["time", "10:00:00.5", { step: "0.25" }],
+      ["time", "10:00:00.000", {}],
+      ["time", "23:00", { min: "22:00", max: "02:00" }],
+      ["time", "12:00", { min: "22:00", max: "02:00" }],
+      ["time", "25:00", {}],
+      ["datetime-local", "2020-01-01T09:00", { min: "2020-01-01T10:00" }],
+      ["datetime-local", "2020-01-01T11:00", { max: "2020-01-01T10:00" }],
+      ["datetime-local", "2020-01-01T10:00:30", {}],
+      ["datetime-local", "2020-01-01 10:00", {}],
+      ["datetime-local", "2020-01-01T10:00:00.000", {}],
+      ["datetime-local", "2020-01-01T10:00:05", { step: "10" }],
+      ["month", "2020-04", { min: "2020-05", max: "2020-01" }],
+      ["week", "2020-W04", { min: "2020-W05", max: "2020-W01" }],
+      [
+        "datetime-local",
+        "2020-01-04T00:00",
+        { min: "2020-01-05T00:00", max: "2020-01-01T00:00" },
+      ],
+      ["time", "09:00", { min: "10:00:00" }],
+      ["time", "09:00", { min: "10:00:00.250" }],
+      ["time", "10:00:00.1", { step: "0.25" }],
+      ["time", "10:00:00.25", { step: "0.5", min: "09:59:59.75" }],
+      ["date", "", { min: "2020-01-01", required: "" }],
+      ["date", "2020-01-04", { step: "0" }],
+      ["date", "2020-01-04", { step: "-1", min: "2020-01-01T00:00" }],
+      ["date", "2020-01-04", { step: "1.5" }],
+      ["month", "2020-04", { step: "1.5" }],
+      ["time", "1:00", {}],
+      ["time", "01:00:60", {}],
+      ["week", "2020-w05", {}],
+      ["datetime-local", "2020-01-01T10:00:00", {}],
+      ["datetime-local", "2020-01-01T10:00:00.120", {}],
+    ];
+    const host = document.createElement("form");
+    document.body.append(host);
+    const out = cases.map(([type, value, attributes]) => {
+      const input = document.createElement("input");
+      input.type = type;
+      for (const [name, text] of Object.entries(attributes))
+        input.setAttribute(name, text);
+      input.value = value;
+      host.append(input);
+      const { validity } = input;
+      const result = [
+        type,
+        value,
+        input.value,
+        validity.rangeUnderflow,
+        validity.rangeOverflow,
+        validity.stepMismatch,
+        validity.valid,
+        input.validationMessage,
+        input.matches(":in-range"),
+        input.matches(":out-of-range"),
+        input.valueAsNumber,
+      ];
+      input.remove();
+      return result;
+    });
+    host.remove();
+    return out;
+  },
+
   relativeURLs() {
     history.replaceState(null, "", "/lists/one?page=2");
     const form = document.createElement("form");
@@ -910,5 +1136,376 @@ export const probes: Record<string, () => unknown> = {
       button.formEnctype,
       button.formTarget,
     ];
+  },
+  networkErrors() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const xhr = new XMLHttpRequest();
+    const socket = new WebSocket("ws://app.test/socket", ["a", "b"]);
+    socket.onerror = () => {};
+    const out: Array<unknown> = [
+      attempt(() => new WebSocket("ftp://app.test/")),
+      attempt(() => new WebSocket("ws://app.test/#frag")),
+      attempt(() => new WebSocket("not a url").url),
+      attempt(() => new WebSocket("ws://app.test/", ["a", "a"])),
+      attempt(() => new WebSocket("ws://app.test/", ["a b"])),
+      attempt(() => new WebSocket("/relative").url),
+      attempt(() => new WebSocket("https://app.test/x?y").url),
+      [socket.url, socket.readyState, socket.binaryType, socket.protocol],
+      attempt(() => socket.send("x")),
+      attempt(() => socket.close(1001)),
+      attempt(() => socket.close(1000, "x".repeat(124))),
+      attempt(() => {
+        socket.binaryType = "nope" as BinaryType;
+        return socket.binaryType;
+      }),
+      [
+        WebSocket.CONNECTING,
+        WebSocket.OPEN,
+        WebSocket.CLOSING,
+        WebSocket.CLOSED,
+      ],
+      attempt(() => {
+        socket.close();
+        return socket.readyState;
+      }),
+      [xhr.readyState, xhr.status, xhr.responseText, xhr.responseType],
+      attempt(() => xhr.setRequestHeader("a", "b")),
+      attempt(() => xhr.send()),
+      attempt(() => xhr.open("bad method", "/x")),
+      attempt(() => xhr.open("CONNECT", "/x")),
+      attempt(() => xhr.open("GET", "http://[bad")),
+      attempt(() => {
+        xhr.open("get", "/x");
+        return [
+          xhr.readyState,
+          xhr.getAllResponseHeaders(),
+          xhr.getResponseHeader("a"),
+        ];
+      }),
+      attempt(() => xhr.setRequestHeader("bad name", "b")),
+      attempt(() => {
+        xhr.responseType = "nope" as XMLHttpRequestResponseType;
+        return xhr.responseType;
+      }),
+      attempt(() => {
+        xhr.responseType = "json";
+        return xhr.responseText;
+      }),
+      attempt(() => {
+        xhr.abort();
+        return xhr.readyState;
+      }),
+    ];
+    return out;
+  },
+  async textSelection() {
+    const out: Array<unknown> = [];
+    const log: Array<string> = [];
+    const wait = async (): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const input = document.createElement("input");
+    input.setAttribute("value", "hello");
+    document.body.append(input);
+    const onDocument = (event: Event): void => {
+      log.push(`document ${(event.target as Node).nodeName}`);
+    };
+    document.addEventListener("selectionchange", onDocument);
+    input.addEventListener("selectionchange", (event) => {
+      log.push(`input selectionchange ${event.bubbles}`);
+    });
+    input.addEventListener("select", (event) => {
+      log.push(`select ${event.bubbles} ${event.cancelable}`);
+    });
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.value = "world!";
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.setSelectionRange(1, 3);
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+      [...log],
+    ]);
+    await wait();
+    out.push(log.splice(0).sort());
+    input.setSelectionRange(1, 3);
+    await wait();
+    out.push(log.splice(0).sort());
+    input.setSelectionRange(5, 2, "backward");
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.setSelectionRange(0, 100, "sideways" as "none");
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.selectionStart = 2;
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.selectionEnd = 1;
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.setRangeText("XY", 0, 2, "select");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    input.setRangeText("Z");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    input.setRangeText("Q", 1, 1, "end");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    out.push(attempt(() => input.setRangeText("Q", 5, 1)));
+    await wait();
+    out.push(log.splice(0).sort());
+    input.select();
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      document.activeElement === input,
+      [...log],
+    ]);
+    await wait();
+    out.push(log.splice(0).sort());
+    const selection = getSelection();
+    if (selection == null) return out;
+    out.push([
+      selection.type,
+      selection.rangeCount,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset === [...document.body.childNodes].indexOf(input),
+      selection.focusNode === selection.anchorNode,
+      selection.focusOffset === selection.anchorOffset,
+      selection.isCollapsed,
+      selection.toString(),
+    ]);
+    const number = document.createElement("input");
+    number.type = "number";
+    document.body.append(number);
+    out.push([
+      number.selectionStart,
+      number.selectionEnd,
+      number.selectionDirection,
+    ]);
+    out.push(attempt(() => number.setSelectionRange(0, 1)));
+    out.push(
+      attempt(() => {
+        number.selectionStart = 1;
+      }),
+    );
+    const email = document.createElement("input");
+    email.type = "email";
+    out.push(email.selectionStart);
+    const area = document.createElement("textarea");
+    area.textContent = "line1\nline2";
+    document.body.append(area);
+    out.push([area.selectionStart, area.selectionEnd]);
+    input.blur();
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "some text here";
+    document.body.append(paragraph);
+    const text = paragraph.firstChild as Text;
+    selection.removeAllRanges();
+    out.push([selection.type, selection.rangeCount, selection.anchorNode]);
+    selection.selectAllChildren(paragraph);
+    out.push([
+      selection.type,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset,
+      selection.focusOffset,
+      selection.toString(),
+    ]);
+    selection.collapse(text, 4);
+    out.push([
+      selection.type,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset,
+      selection.isCollapsed,
+    ]);
+    selection.extend(text, 9);
+    out.push([selection.type, selection.toString(), selection.direction]);
+    selection.extend(text, 0);
+    out.push([
+      selection.toString(),
+      selection.anchorOffset,
+      selection.focusOffset,
+      selection.direction,
+    ]);
+    const range = document.createRange();
+    range.setStart(text, 5);
+    range.setEnd(text, 9);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    out.push([
+      selection.toString(),
+      selection.getRangeAt(0) === range,
+      selection.containsNode(paragraph, true),
+      selection.containsNode(paragraph, false),
+    ]);
+    out.push(attempt(() => selection.getRangeAt(3)));
+    await wait();
+    out.push(log.splice(0).sort());
+    document.removeEventListener("selectionchange", onDocument);
+    selection.removeAllRanges();
+    for (const node of [input, number, area, paragraph]) node.remove();
+    return out;
+  },
+  ranges() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const host = document.createElement("div");
+    host.innerHTML = "<p>alpha <b>bold</b> omega</p><p>second</p>";
+    document.body.append(host);
+    const first = host.children[0] as HTMLElement;
+    const second = host.children[1] as HTMLElement;
+    const alpha = first.firstChild as Text;
+    const bold = first.children[0] as HTMLElement;
+    const omega = first.lastChild as Text;
+    const describe = (range: Range): unknown => [
+      range.startContainer.nodeName,
+      range.startOffset,
+      range.endContainer.nodeName,
+      range.endOffset,
+      range.collapsed,
+      range.commonAncestorContainer.nodeName,
+      range.toString(),
+    ];
+    const out: Array<unknown> = [];
+    const range = document.createRange();
+    out.push(describe(range));
+    range.setStart(alpha, 2);
+    range.setEnd(omega, 3);
+    out.push(describe(range));
+    out.push([
+      range.comparePoint(bold, 0),
+      range.comparePoint(alpha, 1),
+      range.comparePoint(second, 0),
+    ]);
+    out.push([
+      range.isPointInRange(alpha, 3),
+      range.intersectsNode(bold),
+      range.intersectsNode(second),
+    ]);
+    out.push(attempt(() => range.setStart(alpha, 99)));
+    const clone = range.cloneRange();
+    clone.collapse(true);
+    out.push(describe(clone));
+    out.push([
+      range.compareBoundaryPoints(Range.START_TO_START, clone),
+      range.compareBoundaryPoints(Range.END_TO_END, clone),
+    ]);
+    const contents = range.cloneContents();
+    out.push([contents.childNodes.length, contents.textContent]);
+    const sub = document.createRange();
+    sub.selectNodeContents(second);
+    out.push(describe(sub));
+    sub.selectNode(second);
+    out.push(describe(sub));
+    sub.setEnd(first, 0);
+    out.push(describe(sub));
+    const live = document.createRange();
+    live.setStart(first, 1);
+    live.setEnd(first, 3);
+    bold.remove();
+    out.push(describe(live));
+    first.insertBefore(document.createElement("i"), first.firstChild);
+    out.push(describe(live));
+    omega.data = "o";
+    const tail = document.createRange();
+    tail.setStart(omega, 1);
+    tail.setEnd(omega, 1);
+    omega.data = "";
+    out.push(describe(tail));
+    const extract = document.createRange();
+    extract.setStart(alpha, 1);
+    extract.setEnd(second.firstChild as Text, 3);
+    const fragment = extract.extractContents();
+    out.push([fragment.textContent, host.getHTML(), describe(extract)]);
+    const insert = document.createRange();
+    insert.setStart(first.lastChild as Text, 1);
+    const span = document.createElement("span");
+    span.textContent = "X";
+    insert.insertNode(span);
+    out.push([host.getHTML(), describe(insert)]);
+    const wrap = document.createRange();
+    wrap.selectNodeContents(span);
+    wrap.surroundContents(document.createElement("em"));
+    out.push([host.getHTML(), describe(wrap)]);
+    const removal = document.createRange();
+    removal.selectNodeContents(host);
+    removal.deleteContents();
+    out.push([host.getHTML(), describe(removal)]);
+    host.remove();
+    return out;
+  },
+  fileInputs() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    input.type = "file";
+    input.name = "upload";
+    input.required = true;
+    const text = document.createElement("input");
+    text.type = "text";
+    form.append(input);
+    document.body.append(form);
+    const entries = [...new FormData(form)].map(([name, value]) =>
+      typeof value === "string"
+        ? [name, value]
+        : [name, value.name, value.type, value.size, String(value)],
+    );
+    const result = [
+      [
+        input.files?.length,
+        input.files?.item(0),
+        String(input.files),
+        input.value,
+      ],
+      [text.files],
+      attempt(() => {
+        input.value = "x";
+      }),
+      attempt(() => {
+        input.value = "";
+        return input.value;
+      }),
+      [input.validity.valueMissing, input.validationMessage],
+      entries,
+      [input.selectionStart, input.type],
+    ];
+    form.remove();
+    return result;
   },
 };

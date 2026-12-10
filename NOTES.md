@@ -4,6 +4,64 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: web host channel and network APIs
+
+- Host-bridged web APIs share one generic channel instead of a host method each. JS calls `host.web(op, id, json, data?)`, which returns a JSON string synchronously, and the host answers with `webEvent(op, id, json, data?)`. Binary payloads travel as an optional byte buffer beside the JSON. `HeadlessWeb` implements the same channel over Node's `fetch` and `WebSocket` for both headless hosts.
+- A streamed request body (a `ReadableStream` with `duplex: "half"`) goes out as `upload.start`, `upload.chunk`, and `upload.end`. The iOS host writes the chunks into a bound stream pair behind `httpBodyStream`. The Android host writes them into an okio `Pipe` behind a `RequestBody` of unknown length. Both stream over HTTP/1.1 with chunked encoding, where Chromium rejects a streamed upload that isn't on HTTP/2.
+- `WebSocket` is JS over URLSessionWebSocketTask and OkHttp. URL parsing, subprotocol checks, close code checks, and their error messages copy Chromium, and the `networkErrors` DOM probe compares them.
+- `EventSource` is the `eventsource` package (5.1.7) over the facade's `fetch`, which gives reconnection, `Last-Event-ID`, and `retry`.
+- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages. A synchronous request throws an `InvalidAccessError`, because blocking the UI thread on the network breaks axiom 4.
+- `sessionStorage` lives in a host store keyed by origin for the life of the process, so it survives a reload and a full-page navigation but not an app restart.
+- Prior art checked: React Native (`XMLHttpRequest` and `WebSocket` over native modules, `fetch` as whatwg-fetch over XHR, no `EventSource` or upload streaming), react-native-sse, xhr-shim and xmlhttprequest-polyfill (both unmaintained), the `eventsource` package (maintained, built on `fetch`), Chromium's upload streaming rules, and browsers' per-tab `sessionStorage`.
+
+### 2026-12-09: selection
+
+- Text controls keep their selection in JS and push each change to the native field through `selection.set`. The host reports a selection the user makes as a `selection` event, which updates the state synchronously and queues `selectionchange`. `selectionchange` coalesces per target, and `select` fires only when the selection changed, as in Chromium. A user selection reports `selectionDirection` as `"none"`, because neither UITextField nor EditText exposes a direction.
+- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. A selection over text that isn't editable stays in JS: the hosts draw no highlight and offer no touch selection of static text, because native views hold no text node boundaries to map back. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
+- Prior art checked: the Selection API and DOM Range standards, Chromium's text control selection and event order, React Native's `TextInput` `selection` prop and `onSelectionChange` (asynchronous), and NativeScript (no DOM selection).
+
+### 2026-12-09: devicePixelRatio
+
+- `devicePixelRatio` asks the host for the screen scale on first read and watches for a `scale` event, which the host sends when the scale changes. The scale also reaches the core in `SnEnv`, so that `resolution`, `min-resolution`, `max-resolution`, and `-webkit-device-pixel-ratio` media queries agree with it. The headless hosts default to 3.
+- Prior art checked: React Native's `PixelRatio` and `Dimensions` change events, Flutter's `MediaQuery.devicePixelRatio`, and the Media Queries resolution feature.
+
+### 2026-12-09: file inputs
+
+- A file input asks the host to pick with its `accept`, `multiple`, and `capture`. iOS uses PHPicker when `accept` lists only image and video types and UIDocumentPicker otherwise; Android uses the Photo Picker and the `OpenDocument` contracts through the activity's result registry. Because the host reads the picked files into memory and sends them with the `file.picked` event, `File` and `Blob` reads stay synchronous. `value`, `files`, `FormData`, and urlencoded submits follow Chromium, including the empty `application/octet-stream` entry when nothing is picked. The `fileInputs` DOM probe compares with Chromium.
+- Prior art checked: WKWebView and mobile Safari (a menu over the photo and document pickers), Chrome for Android (the Photo Picker for image and video types), Capacitor, and Expo's ImagePicker and DocumentPicker.
+
+### 2026-12-09: validation bubble
+
+- `reportValidity()` and a blocked submit send `bubble.show` with the field's `validationMessage` and its rect. The iOS host shows a small popover view next to the field. The Android host shows a PopupWindow. Each hides after five seconds, on input into the field, or when focus leaves it. The headless host records the bubble for tests.
+- Prior art checked: WebKit's ValidationBubble and Chrome for Android's validation message bubble.
+
+### 2026-12-09: date and time validation
+
+- `date`, `month`, `week`, `time`, and `datetime-local` inputs parse and sanitize their values as the HTML standard says (an invalid string becomes empty, and `datetime-local` normalizes to its shortest form with a `T`), and validate `min`, `max`, and `step` with each type's step scale, default step, and default step base. Steps of `date`, `month`, and `week` round to whole units, as in Chromium. A `time` range whose `min` is after its `max` wraps past midnight. `valueAsNumber` and `valueAsDate` follow the standard.
+- Messages copy Chromium's English: "Value must be 01/10/2020 or later.", "Minimum date (…) must come before Maximum date (…).", and the step message with the nearest values, formatted as Chromium formats them for `en-US` (with seconds when the step isn't whole minutes). Chromium also gives a valid `time` in a wrapped range a message, which the facade copies. The `dateValidation` DOM probe compares 51 cases with Chromium.
+- Prior art checked: the HTML standard's date and time states, Chromium's `BaseTemporalInputType` and `StepRange`, and React Native and NativeScript (no constraint validation).
+
+### 2026-12-09: MutationObserver
+
+- `MutationObserver` follows the DOM standard over the renderer's JS mirror: `childList`, `attributes` with `attributeFilter` and `attributeOldValue`, `characterData` with `characterDataOldValue`, `subtree` with transient observers on removed nodes, `takeRecords()`, and `disconnect()`. Records go out in one microtask, observers in creation order as in Chromium. Tree operations queue one record each as the standard says (`append` with several nodes, `replaceChildren`, `textContent`, `innerHTML`, `replaceWith`, and `replaceChild`), and a node moved from another parent queues its removal first. Setting `value`, `checked`, or `selected` through the property, or through Svelte, queues nothing, as in a browser, even though the facade keeps them in attributes. Option errors and their order match Chromium, which checks `attributeOldValue`, `attributeFilter`, and `characterDataOldValue` before the "at least one" rule. A counter skips all of this while no observer is registered. The `mutationObserver` DOM probe compares the records with Chromium.
+- Prior art checked: the DOM standard's mutation observer algorithms, Chromium's `MutationObserver` (delivery sorted by creation order), jsdom's implementation, and React Native and NativeScript (neither has one).
+
+### 2026-12-09: `:has()`
+
+- The selector parser accepts `:has()`, which lets rules that use it apply, and `matches`, `closest`, and `querySelector` take it. The selectors crate matches relative selectors.
+- Tailwind's `has-*` and `group-has-*` variants compile to `:has()`, which component libraries use for form states. In the proof app, a form removes a 16px margin through `:has(> div:empty)`. Native kept the margin, which put every field lower than in Chromium.
+- Invalidation follows Stylo. With selector flags on during styling, the selectors crate marks each element where styling evaluated a `:has()` as an anchor and notes whether the anchor is the subject of its selector. After a batch of ops, the core walks up from every changed node, checking each ancestor and each of their preceding siblings. The core restyles a subject anchor. It restyles any other anchor along with its subtree and its following siblings, which covers `.group:has(...) .x` and `.peer:has(...) ~ .x`. The first version restyled everything after any op once a sheet had a `:has()` rule, which cost about 22 ms per flush on a page of 1,700 nodes in the proof app. The randomized test that compares incremental updates with a full update now includes `:has()` rules.
+- Each rule records the first class in the rightmost compound of each of its selectors. When every selector has one, the styler files the rule under those classes. An element only tries the rules filed under its own classes plus the rules without a key. On a sheet of 3,000 class rules and 800 elements, a release build restyles everything in 2.1 ms instead of 19.5 ms.
+- Prior art checked: Stylo's invalidation for relative selectors and the `ElementSelectorFlags` of the selectors crate, Blink's `:has()` invalidation design, WebKit's `:has()` style invalidation, and Blink's RuleSet and Stylo's SelectorMap, both of which bucket rules by ID, class, and tag.
+
+### 2026-12-09: Web Share and the clipboard
+
+- `navigator.share` and `navigator.canShare` take `title`, `text`, and `url`, and the url resolves against the page the way Chromium does it. A share with no fields, a bad url, or `files` rejects with a `TypeError`, and a second share while one is open rejects with an `InvalidStateError`. Neither checks for user activation.
+- iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser reports nothing back without an `IntentSender`, so the promise resolves once it opens.
+- `navigator.clipboard` has `readText` and `writeText` over UIPasteboard and ClipboardManager, without Chromium's focus and permission checks.
+- Because `navigator.share` and `navigator.clipboard` exist only when the host implements them, feature detection works on the headless host too.
+- Prior art checked: the Web Share and Clipboard API specs, React Native's `Share` module (UIActivityViewController, and `ACTION_SEND` through a chooser), and Expo's `expo-clipboard`.
+
 ### 2026-12-09: relative accessibility bounds
 
 - Each accessibility node stores its bounds relative to its own origin, plus a translate from its parent's origin minus its own scroll offset. When a subtree shifts, only the topmost node whose offset from its accessibility parent changed gets new geometry. The hosts and the JS decoder already add up translates down the tree, as they did for scrollers. The core sums the parent-relative render frames in f64 to find each origin, so that a shift leaves the offsets of the nodes below it exactly equal. Below a transform, the core projects from the topmost transformed ancestor, and a shift inside a transformed subtree updates every node in it.
@@ -49,7 +107,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - The DOM facade implements the constraint validation API on controls and forms: `validity`, `validationMessage`, `willValidate`, `setCustomValidity()`, `checkValidity()`, and `reportValidity()`, with Chromium's English messages. A submit through a button, Enter, or `requestSubmit()` validates the form first, unless the form has `novalidate` or the submitter has `formnovalidate`. `submit()` skips validation, as browsers do.
 - JS works out each control's validity and sends it to the core as element state (valid, invalid, user validity, in range, and out of range) when the op buffer flushes. The core matches `:valid`, `:invalid`, `:user-valid`, `:user-invalid`, `:in-range`, and `:out-of-range` from that state, the same way it matches `:focus`. The core matches `:required` and `:optional` from attributes. The DOM probes compare the API, the messages, and the pseudo-classes with Chromium.
-- `reportValidity()` and a blocked submit fire `invalid` at each invalid control, then focus the first control whose event wasn't canceled and scroll it into view. Neither host shows a message bubble yet. Mobile Safari and WKWebView show WebKit's message in a native popover, and Chrome for Android shows its own bubble under the field. Because of that, a host should show the message in the platform's popover (UIPopoverPresentationController and PopupWindow), anchored to the field.
+- `reportValidity()` and a blocked submit fire `invalid` at each invalid control, then focus the first control whose event wasn't canceled and scroll it into view. Mobile Safari and WKWebView show WebKit's message in a native popover, and Chrome for Android shows its own bubble under the field.
 - Prior art checked: WebKit's interactive form validation (its ValidationBubble is a native popover), Chrome for Android, Capacitor (its web view shows the engine's own bubble), and React Native (no constraint validation).
 
 ### 2026-12-09: documentation on mdsvex
@@ -81,6 +139,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - In a release build on the iOS simulator, the first `DateTimeFormat` takes about 160 ms, which installs `Locale`, `PluralRules`, `NumberFormat`, and `DateTimeFormat` with English and Turkish data and all time zones. The first Turkish `dateStyle` format then takes another 56 ms, after which `NumberFormat` and `PluralRules` cost nothing. From source, the parts are 30 ms for `Locale`, 6 ms for `PluralRules`, 17 ms for `NumberFormat` with two locales, 32 ms for the `DateTimeFormat` code, 52 ms for English date data, 36 ms for Turkish date data, and 17 ms for time zone data. `Intl.supportedValuesOf("timeZone")` takes 860 ms on first use.
 - We keep the `DateTimeFormat` polyfill on iOS, even though Hermes has a native one that matched Chromium in 44 of 87 probes. It splits literals in `formatToParts`, writes Turkish short dates without leading zeros, calls UTC "Greenwich Mean Time", and has no `dayPeriod` or `formatRange`. We keep the polyfills on Android as well. There, Hermes's native `DateTimeFormat` matched Chromium in 78 of 87 probes once we ignore the narrow no-break space it puts before AM and PM (Chromium writes a plain space). It ignores `fractionalSecondDigits` and `dayPeriod`, resolves different options, and has no `formatRange`. Its `NumberFormat` matched in 79 of 92 probes. It writes currency names before the number and in the singular ("US Dollar 2.00"), ignores `roundingMode` and the rest of NumberFormat v3, throws on BigInt, and has no `formatRange`. Patching those gaps would mean rewriting much of FormatJS.
 - We did not adopt FormatJS's native SDK (`@formatjs/react-native-hermes-intl`) for now. It costs about 30 MB per Android ABI with its 351 default locales, a smaller locale set means building it from source, and its guides cover React Native's autolinking but not embedding it into a plain Hermes runtime. It stays the candidate for an opt-in `intl: "native"` host option when an app needs full parity or Temporal.
+- `Intl.DurationFormat` comes lazily from `@formatjs/intl-durationformat`, installed after `Locale`, `PluralRules`, `NumberFormat`, and `ListFormat`, since it formats through them and has no locale data of its own. Hermes has no `DurationFormat`, so the polyfill installs on its first use on both platforms.
 - Prior art checked: FormatJS's Hermes guides and the per-API polyfill docs (order, `should-polyfill`, per-locale data), and React Native and Expo apps, which load the same polyfills from their entry point.
 
 ### 2026-12-09: restart from first principles
@@ -140,7 +199,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ### 2026-12-09: implementation calls for rung 3
 
 - `sn_core_changes` replaces the full render. It returns the render nodes added or changed since the last call, in tree order with each node's index among its siblings, plus the IDs of removed nodes. The core compares every node's fingerprint only after layout has run. Otherwise it reports the restyled nodes and the nodes whose attributes changed. Because each host keeps its own model of the render tree, a flush costs the host time in proportion to what changed.
-- Restyling is incremental: each op marks the element, its subtree, or its descendants for restyle. From the selectors in the stylesheets, the core works out how far a change reaches among siblings (the adjacent sibling, or every following or preceding sibling), the way Blink's sibling invalidation sets do. `:has()` falls back to a full restyle. A child is recomputed only when its parent's computed style changed, except for a change to the root font size, which recomputes everything. A randomized test replays op sequences and checks that the styles and layout match a full update.
+- Restyling is incremental: each op marks the element, its subtree, or its descendants for restyle. From the selectors in the stylesheets, the core works out how far a change reaches among siblings (the adjacent sibling, or every following or preceding sibling), the way Blink's sibling invalidation sets do. For `:has()`, the core restyles only the anchors above or before a change (see the `:has()` decision). A child is recomputed only when its parent's computed style changed, except for a change to the root font size, which recomputes everything. A randomized test replays op sequences and checks that the styles and layout match a full update.
 - Each element keeps its Taffy node between updates. Only dirty subtrees are rebuilt, together with their anonymous line boxes and text leaves. Because Taffy's `new_with_children` does not detach a child from its old parent and `mark_dirty` stops at the first empty cache, the core attaches children with `set_children` and marks ancestors dirty itself. In a release build with 1,000 posts, liking a post takes 56 µs, a flush with no changes takes 42 ns, appending 20 posts takes 7.5 ms, and a text change that needs layout takes 7.7 ms.
 - For long lists, a host synchronously creates platform views in the native scroll callback, only for nodes inside the visible rect of their nearest scroll container plus one viewport length on each side. Views are reused by kind from pools (Android keeps at most 256 of each kind). Prior art checked: UICollectionView and RecyclerView.
 - The core lays out images. From the natural size that the host reports for an image, the core computes `object-fit` and `object-position` into the rect the host draws. Before the image loads, the `width` and `height` attributes, which act as presentational hints, give the aspect ratio. In Taffy, images and form controls are replaced elements whose content never counts as scrollable overflow. Every line box gets a strut from its block's font, as in Chromium.
@@ -200,6 +259,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
+- Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
+- The root of the accessibility tree has no name, while Chromium names it after `document.title`.
+- On native, `getBoundingClientRect` returns an empty rect for an SVG child such as `<path>`, while Chromium returns the shape's bounding box.
+- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` or `backdrop-filter` returns an empty string instead of its initial value.
+- When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
+- On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
 - Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
 - Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
 - iOS presents lists flat, without list containers.
@@ -229,18 +294,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `background-repeat: space` and `round` behave as `repeat`.
 - On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
-- On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
-- `MutationObserver` is a stub that never reports a mutation.
-- Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
-- Constraint validation ignores `min`, `max`, and `step` on date and time inputs.
-- On native, `FormData` leaves out file inputs.
-- On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
 - Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
@@ -264,7 +323,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Background position and size lists of different lengths animate discretely.
 - `animation-timeline` with scroll and view timelines is not supported.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
-- In native dev, a module fetch once hit Vite's 60-second transport timeout, which took the dev server down.
 - The accessibility tree exposes an inline `<svg>` as one image and leaves out its children, while Chromium exposes the children that have a title or a role.
 - Because AccessKit has no subscript or superscript role, `<sub>` and `<sup>` get no role of their own.
 - The accessibility tree does not expose `aria-relevant`, because AccessKit has no property for it.
@@ -293,6 +351,5 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
 - A full-page navigation in a release app is untested on a device.
-- Native has no `Intl.DurationFormat`.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

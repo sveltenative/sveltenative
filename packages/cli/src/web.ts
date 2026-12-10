@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
-import { chromium } from "playwright-core";
+import { chromium, devices } from "playwright-core";
 
 const STYLES = [
   "display",
@@ -570,8 +570,12 @@ export class WebDevice {
 
   async start(): Promise<void> {
     this.browser = await launch();
+    const { userAgent, deviceScaleFactor } = devices["Pixel 7"];
     const context = await this.browser.newContext({
       viewport: { width: 390, height: 844 },
+      userAgent,
+      deviceScaleFactor,
+      isMobile: true,
       hasTouch: true,
     });
     const page = await context.newPage();
@@ -586,7 +590,7 @@ export class WebDevice {
       this.logs.push({ level: "error", text: error.message, time: Date.now() });
     });
     await page.clock.install();
-    await page.goto(this.url);
+    await page.goto(this.url, { waitUntil: "commit", timeout: 0 });
     const socket = new WebSocket(
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );

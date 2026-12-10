@@ -9,6 +9,7 @@ import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -16,7 +17,12 @@ internal class Network(private val client: OkHttpClient, private val host: () ->
   private val main = Handler(Looper.getMainLooper())
   private val calls = HashMap<Int, Any>()
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) {
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
+    start(id, method, url, headers) { type ->
+      (body ?: if (method.uppercase() in BODY_METHODS) ByteArray(0) else null)?.toRequestBody(type)
+    }
+
+  fun start(id: Int, method: String, url: String, headers: Array<String>, body: (MediaType?) -> RequestBody?) {
     val call =
       try {
         val builder = Request.Builder().url(url)
@@ -25,8 +31,7 @@ internal class Network(private val client: OkHttpClient, private val host: () ->
           builder.addHeader(headers[index], headers[index + 1])
           if (headers[index].equals("content-type", ignoreCase = true)) type = headers[index + 1].toMediaTypeOrNull()
         }
-        val content = body ?: if (method.uppercase() in BODY_METHODS) ByteArray(0) else null
-        client.newCall(builder.method(method, content?.toRequestBody(type)).build())
+        client.newCall(builder.method(method, body(type)).build())
       } catch (error: IllegalArgumentException) {
         val token = Any()
         calls[id] = token

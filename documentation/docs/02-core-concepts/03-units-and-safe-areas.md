@@ -17,7 +17,7 @@ button {
 
 The core snaps every length to 1/64px, as Chromium does, which puts your layout on the same positions as in Chrome. Each platform then rounds those positions to device pixels when it draws. The absolute units keep CSS's fixed ratios to `px` (`1in` is `96px` and `1pt` is `4/3px`, for example), which means they have nothing to do with physical size on a phone, the same as in a browser.
 
-On a device, `window.devicePixelRatio` is `1`.
+On a device, `window.devicePixelRatio` is the screen's scale (`3` on most current phones), the same as in a mobile browser.
 
 ## `rem` and `em`
 

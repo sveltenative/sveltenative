@@ -1,0 +1,352 @@
+package dev.sveltenative
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.MimeTypeMap
+import android.widget.PopupWindow
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.Buffer
+import okio.BufferedSink
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import okio.Pipe
+import okio.buffer
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class WebBridge(
+  private val view: SvelteNativeView,
+  private val client: OkHttpClient,
+  private val network: Network,
+  private val host: () -> NativeHost,
+) {
+  private class Upload(val sink: BufferedSink)
+
+  private val main = Handler(Looper.getMainLooper())
+  private val writer = Executors.newSingleThreadExecutor()
+  private val uploads = HashMap<Int, Upload>()
+  private val sockets = HashMap<Double, WebSocket>()
+  private var bubble: PopupWindow? = null
+  private var bubbleGeneration = 0
+  private var scale = 0f
+  private var pickCount = 0
+
+  fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
+    val detail = if (json.isEmpty()) JSONObject() else JSONObject(json)
+    when (op) {
+      "scale" -> return (if (scale == 0f) view.resources.displayMetrics.density else scale).toDouble().toString()
+      "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
+      "session.set" -> storeSession(detail)
+      "session.clear" -> sessions.remove(detail.optString("origin"))
+      "selection.set" -> select(id.toInt(), detail)
+      "bubble.show" -> showBubble(detail)
+      "bubble.hide" -> hideBubble()
+      "file.pick" -> pick(id, detail)
+      "upload.start" -> startUpload(id.toInt(), detail)
+      "upload.chunk" -> uploads[id.toInt()]?.let { upload -> data?.let { bytes -> write(upload, bytes) } }
+      "upload.end" -> uploads.remove(id.toInt())?.let { upload -> writer.execute { runCatching { upload.sink.close() } } }
+      "ws.open" -> openSocket(id, detail)
+      "ws.send" -> send(id, detail, data)
+      "ws.close" -> sockets[id]?.close(detail.optInt("code", 1000), detail.optString("reason"))
+    }
+    return ""
+  }
+
+  fun scaleChanged(next: Float) {
+    if (next == scale) return
+    val isKnown = scale != 0f
+    scale = next
+    if (isKnown) emit("scale", 0.0, JSONObject().put("scale", next.toDouble()))
+  }
+
+  fun selectionChanged(id: Int, start: Int, end: Int) =
+    emit("selection", id.toDouble(), JSONObject().put("start", start).put("end", end).put("direction", "none"))
+
+  fun reset() {
+    for (socket in sockets.values) socket.cancel()
+    sockets.clear()
+    for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
+    uploads.clear()
+    hideBubble()
+  }
+
+  private fun emit(op: String, id: Double, detail: JSONObject = JSONObject(), data: ByteArray? = null) {
+    host().webEvent(op, id, detail.toString(), data)
+  }
+
+  private fun storeSession(detail: JSONObject) {
+    val items = sessions.getOrPut(detail.optString("origin")) { HashMap() }
+    val key = detail.optString("key")
+    if (detail.isNull("value")) items.remove(key) else items[key] = detail.optString("value")
+  }
+
+  private fun select(id: Int, detail: JSONObject) {
+    val field = view.field(id) ?: return
+    val length = field.text?.length ?: 0
+    field.isSelecting = true
+    field.setSelection(detail.optInt("start").coerceIn(0, length), detail.optInt("end").coerceIn(0, length))
+    field.isSelecting = false
+  }
+
+  private fun showBubble(detail: JSONObject) {
+    hideBubble()
+    val density = view.resources.displayMetrics.density
+    val label =
+      TextView(view.context).apply {
+        text = detail.optString("message")
+        setTextColor(Color.BLACK)
+        textSize = 14f
+        val padding = (10 * density).roundToInt()
+        setPadding(padding, (8 * density).roundToInt(), padding, (8 * density).roundToInt())
+        background = GradientDrawable().apply {
+          setColor(Color.WHITE)
+          cornerRadius = 8 * density
+          setStroke(density.roundToInt(), Color.LTGRAY)
+        }
+        elevation = 6 * density
+        maxWidth = (320 * density).roundToInt()
+      }
+    label.measure(
+      View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.AT_MOST),
+      View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+    )
+    val origin = IntArray(2).also(view::getLocationInWindow)
+    val left = (detail.optDouble("x", 0.0) * density).roundToInt()
+    val top = (detail.optDouble("y", 0.0) * density).roundToInt()
+    val bottom = top + (detail.optDouble("height", 0.0) * density).roundToInt()
+    val gap = (6 * density).roundToInt()
+    val x = min(max(gap, left), max(gap, view.width - label.measuredWidth - gap))
+    val y = if (bottom + gap + label.measuredHeight > view.height) top - gap - label.measuredHeight else bottom + gap
+    val popup = PopupWindow(label, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false)
+    popup.isTouchable = false
+    popup.showAtLocation(view, Gravity.NO_GRAVITY, origin[0] + x, origin[1] + y)
+    bubble = popup
+    val generation = ++bubbleGeneration
+    main.postDelayed({ if (bubbleGeneration == generation) hideBubble() }, BUBBLE_MILLIS)
+  }
+
+  private fun hideBubble() {
+    bubble?.dismiss()
+    bubble = null
+  }
+
+  private fun pick(id: Double, detail: JSONObject) {
+    val activity = view.context as? ComponentActivity
+    if (activity == null) {
+      emit("file.picked", id, JSONObject().put("files", JSONObject.NULL))
+      return
+    }
+    val accept =
+      detail.optString("accept").split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val isMultiple = detail.optBoolean("multiple")
+    val isMedia = accept.isNotEmpty() && accept.all { it.startsWith("image/") || it.startsWith("video/") }
+    val key = "sveltenative.file.${pickCount++}"
+    var launcher: ActivityResultLauncher<*>? = null
+    val done = { uris: List<Uri> ->
+      launcher?.unregister()
+      deliver(id, uris)
+    }
+    if (isMedia) {
+      val hasImages = accept.any { it.startsWith("image/") }
+      val hasVideos = accept.any { it.startsWith("video/") }
+      val type =
+        when {
+          hasImages && hasVideos -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+          hasVideos -> ActivityResultContracts.PickVisualMedia.VideoOnly
+          else -> ActivityResultContracts.PickVisualMedia.ImageOnly
+        }
+      val request = PickVisualMediaRequest.Builder().setMediaType(type).build()
+      if (isMultiple) {
+        val registered = activity.activityResultRegistry.register(key, ActivityResultContracts.PickMultipleVisualMedia(), done)
+        launcher = registered
+        registered.launch(request)
+      } else {
+        val registered =
+          activity.activityResultRegistry.register(key, ActivityResultContracts.PickVisualMedia()) { done(listOfNotNull(it)) }
+        launcher = registered
+        registered.launch(request)
+      }
+      return
+    }
+    val types = mimeTypes(accept)
+    if (isMultiple) {
+      val registered = activity.activityResultRegistry.register(key, ActivityResultContracts.OpenMultipleDocuments(), done)
+      launcher = registered
+      registered.launch(types)
+    } else {
+      val contract: ActivityResultContract<Array<String>, Uri?> = ActivityResultContracts.OpenDocument()
+      val registered = activity.activityResultRegistry.register(key, contract) { done(listOfNotNull(it)) }
+      launcher = registered
+      registered.launch(types)
+    }
+  }
+
+  private fun mimeTypes(accept: List<String>): Array<String> {
+    val types =
+      accept.mapNotNull { token ->
+        if (token.startsWith(".")) {
+          MimeTypeMap.getSingleton().getMimeTypeFromExtension(token.drop(1))
+        } else {
+          token
+        }
+      }
+    return if (types.isEmpty()) arrayOf("*/*") else types.toTypedArray()
+  }
+
+  private fun deliver(id: Double, uris: List<Uri>) {
+    if (uris.isEmpty()) {
+      emit("file.picked", id, JSONObject().put("files", JSONObject.NULL))
+      return
+    }
+    val resolver = view.context.contentResolver
+    val list = JSONArray()
+    val data = Buffer()
+    for (uri in uris) {
+      val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
+      var name = uri.lastPathSegment ?: "file"
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
+      }
+      list.put(
+        JSONObject()
+          .put("name", name)
+          .put("type", resolver.getType(uri) ?: "")
+          .put("size", bytes.size)
+          .put("lastModified", System.currentTimeMillis()),
+      )
+      data.write(bytes)
+    }
+    emit("file.picked", id, JSONObject().put("files", list), data.readByteArray())
+  }
+
+  private fun startUpload(id: Int, detail: JSONObject) {
+    val pairs = detail.optJSONArray("headers") ?: JSONArray()
+    val headers = ArrayList<String>()
+    for (index in 0 until pairs.length()) {
+      val pair = pairs.optJSONArray(index) ?: continue
+      headers.add(pair.optString(0))
+      headers.add(pair.optString(1))
+    }
+    val pipe = Pipe(PIPE_BYTES)
+    uploads[id] = Upload(pipe.sink.buffer())
+    network.start(id, detail.optString("method", "POST"), detail.optString("url"), headers.toTypedArray()) { type ->
+      object : RequestBody() {
+        override fun contentType(): MediaType? = type
+
+        override fun contentLength(): Long = -1
+
+        override fun writeTo(sink: BufferedSink) {
+          pipe.fold(sink)
+        }
+      }
+    }
+  }
+
+  private fun write(upload: Upload, bytes: ByteArray) {
+    writer.execute {
+      runCatching {
+        upload.sink.write(bytes)
+        upload.sink.flush()
+      }
+    }
+  }
+
+  private fun openSocket(id: Double, detail: JSONObject) {
+    val request =
+      try {
+        val builder = Request.Builder().url(detail.optString("url"))
+        val protocols = detail.optJSONArray("protocols")
+        if (protocols != null && protocols.length() > 0) {
+          builder.header("Sec-WebSocket-Protocol", (0 until protocols.length()).joinToString(", ") { protocols.optString(it) })
+        }
+        builder.build()
+      } catch (_: IllegalArgumentException) {
+        emit("ws.error", id)
+        emit("ws.close", id, JSONObject().put("code", 1006).put("reason", "").put("wasClean", false))
+        return
+      }
+    sockets[id] = client.newWebSocket(request, listener(id))
+  }
+
+  private fun listener(id: Double) =
+    object : WebSocketListener() {
+      private fun post(action: () -> Unit) = main.post { if (sockets.containsKey(id)) action() }
+
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        val protocol = response.header("Sec-WebSocket-Protocol") ?: ""
+        val extensions = response.header("Sec-WebSocket-Extensions") ?: ""
+        post { emit("ws.open", id, JSONObject().put("protocol", protocol).put("extensions", extensions)) }
+      }
+
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        post { emit("ws.message", id, JSONObject().put("text", text)) }
+      }
+
+      override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        val data = bytes.toByteArray()
+        post { emit("ws.message", id, JSONObject(), data) }
+      }
+
+      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        webSocket.close(code, reason)
+      }
+
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        post {
+          sockets.remove(id)
+          emit("ws.close", id, JSONObject().put("code", code).put("reason", reason).put("wasClean", true))
+        }
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        post {
+          sockets.remove(id)
+          emit("ws.error", id)
+          emit("ws.close", id, JSONObject().put("code", 1006).put("reason", "").put("wasClean", false))
+        }
+      }
+    }
+
+  private fun send(id: Double, detail: JSONObject, data: ByteArray?) {
+    val socket = sockets[id] ?: return
+    val size: Int
+    if (data != null) {
+      size = data.size
+      socket.send(data.toByteString())
+    } else {
+      val text = detail.optString("text")
+      size = text.toByteArray().size
+      socket.send(text)
+    }
+    main.post { emit("ws.sent", id, JSONObject().put("size", size)) }
+  }
+
+  private companion object {
+    const val BUBBLE_MILLIS = 5000L
+    const val PIPE_BYTES = 64L * 1024
+    val sessions = HashMap<String, HashMap<String, String>>()
+  }
+}

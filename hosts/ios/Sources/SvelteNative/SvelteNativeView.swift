@@ -31,6 +31,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private var renderer: Renderer!
   private lazy var overlays = Overlays(owner: self)
   private(set) lazy var natives = Natives(owner: self)
+  private lazy var web = WebBridge(
+    host: self, transport: transport, engine: { [unowned self] in engine },
+    control: { [unowned self] in renderer.view($0)?.control })
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
@@ -91,7 +94,9 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     edge.addTarget(self, action: #selector(edgeSwiped(_:)))
     addGestureRecognizer(edge)
     engine = makeEngine()
-    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
+    registerForTraitChanges([
+      UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self,
+    ]) {
       (view: SvelteNativeView, _: UITraitCollection) in view.syncEnv()
     }
     let center = NotificationCenter.default
@@ -153,6 +158,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
     transport.cancelAll()
+    web.reset()
     sweep?.stop()
     sweep = nil
     overlays.reset()
@@ -212,11 +218,13 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
       hover: false,
       coarse_pointer: true,
       reduced_motion: reducedMotion ?? UIAccessibility.isReduceMotionEnabled,
-      safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)))
+      safe_area: (Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left)),
+      scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
     env = next
     sn_core_set_env(core, next)
+    web.scaleChanged(next.scale)
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
     render()
@@ -513,6 +521,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     engine?.key(control.nodeID, key: "Enter") ?? true
   }
 
+  func textControlDidChangeSelection(_ control: any TextControl) {
+    web.selectionChanged(control)
+  }
+
   func textControlDidBeginEditing(_ control: any TextControl) {
     focusedControl = control
     renderer.pin(control.nodeID)
@@ -579,6 +591,10 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineCancelRequest(_ request: UInt32) {
     transport.cancel(request)
+  }
+
+  public func engineWeb(_ op: String, id: Double, json: String, data: Data?) -> String {
+    web.handle(op, id: id, json: json, data: data)
   }
 
   public func engineLoadFont(_ index: UInt32) {
@@ -739,6 +755,32 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     UIApplication.shared.open(target)
   }
 
+  public func engineShare(_ identifier: Double, title: String, text: String, url: String) {
+    var items: [Any] = []
+    if !text.isEmpty { items.append(text) }
+    if let link = URL(string: url), !url.isEmpty { items.append(link) }
+    if items.isEmpty { items.append(title) }
+    guard let presenter = overlays.presenter() else {
+      engine?.shared(identifier, done: false)
+      return
+    }
+    let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    controller.popoverPresentationController?.sourceView = self
+    controller.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
+    controller.completionWithItemsHandler = { [weak self] _, completed, _, _ in
+      self?.engine?.shared(identifier, done: completed)
+    }
+    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  public func engineReadClipboard() -> String {
+    UIPasteboard.general.string ?? ""
+  }
+
+  public func engineWriteClipboard(_ text: String) {
+    UIPasteboard.general.string = text
+  }
+
   public func engineFocus(_ target: UInt32) {
     if renderer.view(target) == nil, renderer.node(target) != nil { renderer.reveal(target) }
     guard let control = renderer.view(target)?.control else {
@@ -862,7 +904,7 @@ extension SnEnv {
   fileprivate func matches(_ other: SnEnv) -> Bool {
     width == other.width && height == other.height && font_scale == other.font_scale && dark == other.dark
       && hover == other.hover && coarse_pointer == other.coarse_pointer && reduced_motion == other.reduced_motion
-      && safe_area == other.safe_area
+      && safe_area == other.safe_area && scale == other.scale
   }
 }
 
