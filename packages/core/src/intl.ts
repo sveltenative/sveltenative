@@ -1,6 +1,7 @@
 import type { LocaleEntry, Tables } from "./intl-data.ts";
 import {
   assemble,
+  calendarKey,
   factsRequest,
   pluralData,
   SYNTHESIZED,
@@ -19,8 +20,16 @@ type IntlHost = {
   intlData?: (kind: string, locale: string, request: string) => string;
 };
 
+type CalendarDay = { era: number; year: number; month: number; day: number };
+
 type Polyfilled = {
   __addLocaleData: (...entries: Array<LocaleEntry>) => void;
+  __addCalendarData?: (
+    ...entries: Array<{
+      calendar: string;
+      dateFromTime: (time: number) => CalendarDay;
+    }>
+  ) => void;
   availableLocales?: Set<string>;
   localeData?: Record<string, unknown>;
 };
@@ -127,22 +136,60 @@ export function installIntl(
     return false;
   };
 
+  const calendars = new Set<string>();
+
+  const addCalendar = (
+    call: NonNullable<IntlHost["intlData"]>,
+    type: string,
+  ): void => {
+    if (calendars.has(type)) return;
+    calendars.add(type);
+    const days = new Map<number, CalendarDay>();
+    constructorOf("DateTimeFormat").__addCalendarData?.({
+      calendar: calendarKey(type),
+      dateFromTime: (time: number): CalendarDay => {
+        const day = Math.floor(time / 86_400_000);
+        let date = days.get(day);
+        if (date == null) {
+          const text = call(
+            "calendarDate",
+            "",
+            JSON.stringify({ calendar: type, time: day * 86_400_000 }),
+          );
+          const [era = 0, year = 0, month = 0, dayOfMonth = 1] =
+            text === "" ? [] : (JSON.parse(text) as Array<number>);
+          date = { era, year, month, day: dayOfMonth };
+          days.set(day, date);
+        }
+        return date;
+      },
+    });
+  };
+
   const fromHost = (name: string, tag: string): unknown => {
     const call = host()?.intlData;
     const template = bundled.get(name)?.get("en")?.data;
     if (call == null || template == null) return null;
-    const text = call(
-      name,
-      tag,
-      JSON.stringify(factsRequest(name, tables, tag)),
-    );
-    if (text === "") return null;
-    return assemble(name, JSON.parse(text) as unknown, template, {
+    const facts = (type?: string): unknown => {
+      const text = call(
+        name,
+        tag,
+        JSON.stringify(factsRequest(name, tables, tag, type)),
+      );
+      return text === "" ? null : (JSON.parse(text) as unknown);
+    };
+    const base = facts();
+    if (base == null) return null;
+    return assemble(name, base, template, {
       tables,
       tag,
       zone: (zone: string): unknown => {
         const named = call("zone", tag, JSON.stringify({ zone }));
         return named === "" ? undefined : (JSON.parse(named) as unknown);
+      },
+      calendar: (type: string): unknown => {
+        addCalendar(call, type);
+        return facts(type);
       },
     });
   };

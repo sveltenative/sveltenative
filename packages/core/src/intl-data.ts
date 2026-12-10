@@ -21,6 +21,14 @@ type Styles = Record<"full" | "long" | "medium" | "short", string>;
 
 type Ranges = Record<string, string>;
 
+type CalendarDate = [
+  era: number,
+  year: number,
+  month: number,
+  day: number,
+  weekday: number,
+];
+
 export type DateFacts = {
   nu: string;
   digits: Array<string>;
@@ -33,7 +41,10 @@ export type DateFacts = {
   months: Widths<Array<string>>;
   standaloneMonths: Widths<Array<string>>;
   weekdays: Widths<Array<string>>;
-  eras: Widths<[string, string]>;
+  standaloneWeekdays: Widths<Array<string>>;
+  eras: Widths<Array<string>>;
+  calendar?: string;
+  dates?: Record<string, CalendarDate>;
   dateStyles: Styles;
   timeStyles: Styles;
   glue: Styles;
@@ -53,7 +64,12 @@ type DateTemplate = {
   timeZoneName: Record<string, unknown>;
 };
 
-type Context = { tables: Tables; tag: string; zone: (zone: string) => unknown };
+type Context = {
+  tables: Tables;
+  tag: string;
+  zone: (zone: string) => unknown;
+  calendar: (type: string) => unknown;
+};
 
 export const SYNTHESIZED = new Set([
   "DateTimeFormat",
@@ -115,6 +131,16 @@ function dayPeriodRules(tables: Tables, tag: string): Array<DayPeriodRule> {
   return lookup(tables.dayPeriods(), tag) ?? [];
 }
 
+const SKELETONS =
+  "Bh Bhm Bhms E EBh EBhm EBhms EEEEd EHm EHms Ed Eh Ehm Ehms Gy GyM GyMEd GyMMM GyMMMEEEEd GyMMMEd GyMMMM GyMMMMEd GyMMMMd GyMMMd GyMd H HHmm HHmmO HHmmOOOO HHmmss HHmmssO HHmmssOOOO HHmmssv HHmmssvvvv HHmmssz HHmmsszzzz HHmmv HHmmvvvv HHmmz HHmmzzzz Hm HmmO HmmOOOO HmmssO HmmssOOOO Hmmssv Hmmssvvvv Hmmssz Hmmsszzzz Hmmv Hmmvvvv Hmmz Hmmzzzz Hms Hmsv Hmsvvvv Hmv Hmvvvv Hv M MEEEEd MEd MMM MMMEEEEd MMMEd MMMM MMMMEEEEd MMMMEd MMMMd MMMMdd MMMd MMMdd MMd MMdd Md Mdd S SS SSS d h hm hmmO hmmOOOO hmmssO hmmssOOOO hmmssv hmmssvvvv hmmssz hmmsszzzz hmmv hmmvvvv hmmz hmmzzzz hms hmsv hmsvvvv hmv hmvvvv hv m mmss ms s y yM yMEEEEd yMEd yMM yMMM yMMMEEEEd yMMMEd yMMMM yMMMMEEEEd yMMMMEd yMMMMd yMMMd yMMdd yMd yy yyMMM yyMMMd".split(
+    " ",
+  );
+
+const INTERVAL_SKELETONS =
+  "Bh Bhm Bhms Gy GyM GyMEd GyMMM GyMMMEEEEd GyMMMEd GyMMMM GyMMMMEd GyMMMMd GyMMMd GyMd H HHmm HHmmO HHmmOOOO HHmmss HHmmssO HHmmssOOOO HHmmssv HHmmssvvvv HHmmssz HHmmsszzzz HHmmv HHmmvvvv HHmmz HHmmzzzz Hm Hmm HmmO HmmOOOO Hmmss HmmssO HmmssOOOO Hmmssv Hmmssvvvv Hmmssz Hmmsszzzz Hmmv Hmmvvvv Hmmz Hmmzzzz Hms Hmsv Hmsvvvv Hmv Hmvvvv Hv Hvvvv Kmm Kmmss Kmmssz Kmmsszzzz M MEd MMM MMMEEEEd MMMEd MMMM MMMMEd MMMMd MMMd Md S SS SSS d h hm hmm hmmO hmmOOOO hmmss hmmssO hmmssOOOO hmmssv hmmssvvvv hmmssz hmmsszzzz hmmv hmmvvvv hmmz hmmzzzz hms hmsv hmsvvvv hmv hmvvvv hv hvvvv m mmss ms s y yM yMEd yMMM yMMMEEEEd yMMMEd yMMMM yMMMMEEEEd yMMMMEd yMMMMd yMMMd yMd".split(
+    " ",
+  );
+
 const PATTERN_FIELD = /'(?:[^']|'')*'|([A-Za-z])\1*|[^A-Za-z']+/gu;
 
 function skeletonOf(pattern: string): string {
@@ -125,9 +151,7 @@ function skeletonOf(pattern: string): string {
 }
 
 export function spaced(pattern: string): string {
-  return pattern
-    .replaceAll(/[\u{202F}\u{2009}]/gu, " ")
-    .replaceAll(/\u{A0}(?=[aB])|(?<=[aB])\u{A0}/gu, " ");
+  return pattern.replaceAll(/[\u{202F}\u{2009}]/gu, " ");
 }
 
 function matchHourLength(skeleton: string, pattern: string): string {
@@ -161,12 +185,12 @@ function intervalFields(skeleton: string): Array<string> {
 
 function combined(facts: DateFacts): Record<string, string> {
   const entries: Array<[key: string, pattern: string]> = [
-    ...Object.entries(facts.formats).map(
-      ([skeleton, pattern]): [string, string] => [
-        skeleton,
-        matchHourLength(skeleton, pattern),
-      ],
-    ),
+    ...SKELETONS.flatMap((skeleton): Array<[string, string]> => {
+      const pattern = facts.formats[skeleton];
+      return pattern == null
+        ? []
+        : [[skeleton, matchHourLength(skeleton, pattern)]];
+    }),
     ...STYLES.map((style): [string, string] => [
       facts.dateStyles[style],
       facts.dateStyles[style],
@@ -205,20 +229,11 @@ function combined(facts: DateFacts): Record<string, string> {
   return formats;
 }
 
-const SKELETONS =
-  "Bh Bhm Bhms E EBh EBhm EBhms EEEEd EHm EHms Ed Eh Ehm Ehms Gy GyM GyMEd GyMMM GyMMMEEEEd GyMMMEd GyMMMM GyMMMMEd GyMMMMd GyMMMd GyMd H HHmm HHmmO HHmmOOOO HHmmss HHmmssO HHmmssOOOO HHmmssv HHmmssvvvv HHmmssz HHmmsszzzz HHmmv HHmmvvvv HHmmz HHmmzzzz Hm HmmO HmmOOOO HmmssO HmmssOOOO Hmmssv Hmmssvvvv Hmmssz Hmmsszzzz Hmmv Hmmvvvv Hmmz Hmmzzzz Hms Hmsv Hmsvvvv Hmv Hmvvvv Hv M MEEEEd MEd MMM MMMEEEEd MMMEd MMMM MMMMEEEEd MMMMEd MMMMd MMMMdd MMMd MMMdd MMd MMdd Md Mdd S SS SSS d h hm hmmO hmmOOOO hmmssO hmmssOOOO hmmssv hmmssvvvv hmmssz hmmsszzzz hmmv hmmvvvv hmmz hmmzzzz hms hmsv hmsvvvv hmv hmvvvv hv m mmss ms s y yM yMEEEEd yMEd yMM yMMM yMMMEEEEd yMMMEd yMMMM yMMMMEEEEd yMMMMEd yMMMMd yMMMd yMMdd yMd yy yyMMM yyMMMd".split(
-    " ",
-  );
-
-const INTERVAL_SKELETONS =
-  "Bh Bhm Bhms Gy GyM GyMEd GyMMM GyMMMEEEEd GyMMMEd GyMMMM GyMMMMEd GyMMMMd GyMMMd GyMd H HHmm HHmmO HHmmOOOO HHmmss HHmmssO HHmmssOOOO HHmmssv HHmmssvvvv HHmmssz HHmmsszzzz HHmmv HHmmvvvv HHmmz HHmmzzzz Hm Hmm HmmO HmmOOOO Hmmss HmmssO HmmssOOOO Hmmssv Hmmssvvvv Hmmssz Hmmsszzzz Hmmv Hmmvvvv Hmmz Hmmzzzz Hms Hmsv Hmsvvvv Hmv Hmvvvv Hv Hvvvv Kmm Kmmss Kmmssz Kmmsszzzz M MEd MMM MMMEEEEd MMMEd MMMM MMMMEd MMMMd MMMd Md S SS SSS d h hm hmm hmmO hmmOOOO hmmss hmmssO hmmssOOOO hmmssv hmmssvvvv hmmssz hmmsszzzz hmmv hmmvvvv hmmz hmmzzzz hms hmsv hmsvvvv hmv hmvvvv hv hvvvv intervalFormatRanges m mmss ms s y yM yMEd yMMM yMMMEEEEd yMMMEd yMMMM yMMMMEEEEd yMMMMEd yMMMMd yMMMd yMd".split(
-    " ",
-  );
-
 export function factsRequest(
   name: string,
   tables: Tables,
   tag: string,
+  calendar = "gregorian",
 ): unknown {
   if (name !== "DateTimeFormat") return {};
   const intervals: Record<string, Array<string>> = {};
@@ -234,6 +249,7 @@ export function factsRequest(
     if (rule.from != null)
       periods.push({ name: rule.name, at: rule.from + 60_000 });
   return {
+    ...(calendar !== "gregorian" && { calendar }),
     skeletons: SKELETONS,
     intervals,
     periods,
@@ -254,6 +270,7 @@ function padded(value: number, width: number): string {
 }
 
 type Moment = {
+  era: number;
   year: number;
   month: number;
   day: number;
@@ -300,7 +317,7 @@ const FIELDS: Record<
   E: (facts, count, { weekday }) => weekdayName(facts, count, weekday),
   c: weekdayField,
   e: weekdayField,
-  G: (facts, count, { year }) => facts.eras[widthOf(count)][year > 0 ? 1 : 0],
+  G: (facts, count, { era }) => facts.eras[widthOf(count)][era] ?? "",
   a: (facts, count, { hour }) => {
     const half = hour < 12 ? "am" : "pm";
     if (count >= 4) return facts.periods[widthOf(count)][half] ?? "";
@@ -326,14 +343,25 @@ export function formatPattern(
   time: number,
 ): Array<[token: string, value: string]> {
   const date = new Date(time);
+  const year = date.getUTCFullYear();
+  const [era, calendarYear, month, day, weekday] = facts.dates?.[
+    String(time)
+  ] ?? [
+    year > 0 ? 1 : 0,
+    year,
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    date.getUTCDay(),
+  ];
   const moment: Moment = {
-    year: date.getUTCFullYear(),
-    month: date.getUTCMonth(),
-    day: date.getUTCDate(),
+    era,
+    year: calendarYear,
+    month,
+    day,
     hour: date.getUTCHours(),
     minute: date.getUTCMinutes(),
     second: date.getUTCSeconds(),
-    weekday: date.getUTCDay(),
+    weekday,
   };
   const pieces: Array<[string, string]> = [];
   for (const [token, letter] of pattern.matchAll(PATTERN_FIELD)) {
@@ -365,6 +393,8 @@ function intervalCandidates(
     tokens.add(token);
     if (token.length === 1 && "dMLHhKkms".includes(letter))
       tokens.add(token + token);
+    if (token.length >= 3 && "ML".includes(letter))
+      tokens.add(letter + letter).add(letter);
   }
   const candidates: Array<[token: string, value: string]> = [];
   for (const time of [SAMPLE_START, end])
@@ -549,8 +579,30 @@ function named<T>([narrow, short, long]: Widths<T>): Record<string, T> {
   return { narrow, short, long };
 }
 
-function era([BC, AD]: [string, string]): { BC: string; AD: string } {
+function gregorianEras([BC = "", AD = ""]: Array<string>): Record<
+  string,
+  string
+> {
   return { BC, AD };
+}
+
+export function calendarKey(type: string): string {
+  if (type === "gregorian") return "gregory";
+  return type === "ethiopic-amete-alem" ? "ethioaa" : type;
+}
+
+function calendarFields(facts: DateFacts): Record<string, unknown> {
+  return {
+    era: named(facts.eras),
+    month: named(facts.months),
+    monthStandalone: named(facts.standaloneMonths),
+    dateFormat: facts.dateStyles,
+    timeFormat: facts.timeStyles,
+    dateTimeFormat: facts.glue,
+    dateTimeFormatAtTime: facts.atTime,
+    intervalFormats: dateIntervals(facts),
+    intervalFormatTemplates: intervalTemplates(facts),
+  };
 }
 
 function dateData(
@@ -560,14 +612,24 @@ function dateData(
 ): unknown {
   const facts = spacedFacts(raw);
   const [narrowEras, shortEras, longEras] = facts.eras;
-  const eras = named([era(narrowEras), era(shortEras), era(longEras)]);
+  const eras = named([
+    gregorianEras(narrowEras),
+    gregorianEras(shortEras),
+    gregorianEras(longEras),
+  ]);
   const nu = [facts.nu, ...template.nu.filter((system) => system !== facts.nu)];
+  const type = facts.calendar ?? "gregorian";
+  const key = calendarKey(type);
+  const overlay =
+    type === "gregorian" ? null : (context.calendar(type) as DateFacts | null);
+  const other = overlay == null ? null : spacedFacts(overlay);
   return {
     am: facts.am,
     pm: facts.pm,
     dayPeriods: named(facts.periods),
     dayPeriodRules: dayPeriodRules(context.tables, context.tag),
     weekday: named(facts.weekdays),
+    weekdayStandalone: named(facts.standaloneWeekdays),
     era: eras,
     month: named(facts.months),
     timeZoneName: timeZoneNames(template, context),
@@ -583,10 +645,14 @@ function dateData(
     hourCycle12: facts.hourCycle12,
     hourCycle24: facts.hourCycle24,
     nu,
-    ca: ["gregory", "iso8601"],
+    ca: other == null ? ["gregory", "iso8601"] : [key, "gregory", "iso8601"],
     hc: [null, "h11", "h12", "h23", "h24"],
     monthStandalone: named(facts.standaloneMonths),
-    formats: { gregory: combined(facts) },
+    formats: {
+      gregory: combined(facts),
+      ...(other != null && { [key]: combined(other) }),
+    },
+    ...(other != null && { calendarData: { [key]: calendarFields(other) } }),
   };
 }
 

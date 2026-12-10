@@ -95,6 +95,7 @@ function factsFrom(
     months: widths(raw.month),
     standaloneMonths: widths(raw.monthStandalone ?? raw.month),
     weekdays: widths(raw.weekday),
+    standaloneWeekdays: widths(raw.weekday),
     eras: widths(raw.era).map((era) => [era.BC, era.AD]) as DateFacts["eras"],
     dateStyles: raw.dateFormat as DateFacts["dateStyles"],
     timeStyles: raw.timeFormat as DateFacts["timeStyles"],
@@ -190,6 +191,42 @@ function deficient(): unknown {
   );
 }
 
+async function withHost(
+  languages: Array<string>,
+  intlData: (kind: string, locale: string, request: string) => string,
+  run: () => void,
+): Promise<void> {
+  const saved = Object.getOwnPropertyDescriptor(Intl, "DateTimeFormat");
+  const toLocaleString = Object.getOwnPropertyDescriptor(
+    Date.prototype,
+    "toLocaleDateString",
+  );
+  const directory = mkdtempSync(path.join(tmpdir(), "sn-intl-locales-"));
+  const file = path.join(directory, "intl.mjs");
+  writeFileSync(file, await intlSource(["en"]));
+  try {
+    Reflect.set(globalThis, "__sveltenative", { languages, intlData });
+    Object.defineProperty(Intl, "DateTimeFormat", {
+      value: deficient(),
+      writable: true,
+      configurable: true,
+    });
+    await import(pathToFileURL(file).href);
+    run();
+  } finally {
+    Reflect.deleteProperty(globalThis, "__sveltenative");
+    Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
+    if (saved != null) Reflect.defineProperty(Intl, "DateTimeFormat", saved);
+    if (toLocaleString != null)
+      Reflect.defineProperty(
+        Date.prototype,
+        "toLocaleDateString",
+        toLocaleString,
+      );
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 it("builds a device locale's date data from the host's facts, as Chromium formats it", async () => {
   const expected = OPTIONS.map((options) =>
     new Intl.DateTimeFormat("tr-TR", { ...options, timeZone: "UTC" }).format(
@@ -208,77 +245,111 @@ it("builds a device locale's date data from the host's facts, as Chromium format
     ["tr", ...PROBE_LOCALES].map((locale) => [locale, rawDate(locale)]),
   );
   const calls: Array<string> = [];
-  const saved = Object.getOwnPropertyDescriptor(Intl, "DateTimeFormat");
-  const toLocaleString = Object.getOwnPropertyDescriptor(
-    Date.prototype,
-    "toLocaleDateString",
-  );
-  const directory = mkdtempSync(path.join(tmpdir(), "sn-intl-locales-"));
-  const file = path.join(directory, "intl.mjs");
-  writeFileSync(file, await intlSource(["en"]));
-  try {
-    Reflect.set(globalThis, "__sveltenative", {
-      languages: ["tr-TR", "en-US"],
-      intlData: (kind: string, locale: string, request: string): string => {
-        calls.push(`${kind} ${locale}`);
-        const raw = raws.get(locale.split("-", 1)[0] ?? "");
-        if (kind === "zone" && raw != null) {
-          const { zone } = JSON.parse(request) as { zone: string };
-          return JSON.stringify(raw.timeZoneName[zone] ?? null);
-        }
-        if (kind !== "DateTimeFormat" || raw == null) return "";
-        return JSON.stringify(
-          factsFrom(raw, JSON.parse(request) as { skeletons: Array<string> }),
-        );
-      },
-    });
-    Object.defineProperty(Intl, "DateTimeFormat", {
-      value: deficient(),
-      writable: true,
-      configurable: true,
-    });
-    await import(pathToFileURL(file).href);
-    expect(
-      OPTIONS.map((options) =>
-        new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" })
-          .format(DATE)
-          .replaceAll("\u{202F}", " "),
-      ),
-    ).toEqual(expected);
-    expect(new Intl.DateTimeFormat().resolvedOptions().locale).toBe("tr-TR");
-    expect(
-      new Intl.DateTimeFormat("tr-TR", {
-        month: "short",
-        day: "numeric",
-        timeZone: "UTC",
-      }).formatRange(DATE, new Date(Date.UTC(2026, 11, 14))),
-    ).toBe(expectedRange);
-    expect(DATE.toLocaleDateString("tr", { timeZone: "UTC" })).toBe(
-      expected[2],
-    );
-    expect(
-      new Intl.DateTimeFormat("en-US", { timeZone: "UTC" }).format(DATE),
-    ).toBe("12/10/2026");
-    expect(new Intl.DateTimeFormat("en-US").resolvedOptions().locale).toBe(
-      "en-US",
-    );
-    expect(PROBE_LOCALES.map((locale) => probe(locale))).toEqual(probed);
-    expect(
-      calls.filter((call) => call === "DateTimeFormat tr-TR"),
-    ).toHaveLength(1);
-    expect(calls).not.toContain("DateTimeFormat en-US");
-  } finally {
-    Reflect.deleteProperty(globalThis, "__sveltenative");
-    Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
-    if (saved != null) Reflect.defineProperty(Intl, "DateTimeFormat", saved);
-    if (toLocaleString != null)
-      Reflect.defineProperty(
-        Date.prototype,
-        "toLocaleDateString",
-        toLocaleString,
+  await withHost(
+    ["tr-TR", "en-US"],
+    (kind, locale, request) => {
+      calls.push(`${kind} ${locale}`);
+      const raw = raws.get(locale.split("-", 1)[0] ?? "");
+      if (kind === "zone" && raw != null) {
+        const { zone } = JSON.parse(request) as { zone: string };
+        return JSON.stringify(raw.timeZoneName[zone] ?? null);
+      }
+      if (kind !== "DateTimeFormat" || raw == null) return "";
+      return JSON.stringify(
+        factsFrom(raw, JSON.parse(request) as { skeletons: Array<string> }),
       );
-    rmSync(directory, { recursive: true, force: true });
-  }
+    },
+    () => {
+      expect(
+        OPTIONS.map((options) =>
+          new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" })
+            .format(DATE)
+            .replaceAll("\u{202F}", " "),
+        ),
+      ).toEqual(expected);
+      expect(new Intl.DateTimeFormat().resolvedOptions().locale).toBe("tr-TR");
+      expect(
+        new Intl.DateTimeFormat("tr-TR", {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        }).formatRange(DATE, new Date(Date.UTC(2026, 11, 14))),
+      ).toBe(expectedRange);
+      expect(DATE.toLocaleDateString("tr", { timeZone: "UTC" })).toBe(
+        expected[2],
+      );
+      expect(
+        new Intl.DateTimeFormat("en-US", { timeZone: "UTC" }).format(DATE),
+      ).toBe("12/10/2026");
+      expect(new Intl.DateTimeFormat("en-US").resolvedOptions().locale).toBe(
+        "en-US",
+      );
+      expect(PROBE_LOCALES.map((locale) => probe(locale))).toEqual(probed);
+      expect(
+        calls.filter((call) => call === "DateTimeFormat tr-TR"),
+      ).toHaveLength(1);
+      expect(calls).not.toContain("DateTimeFormat en-US");
+    },
+  );
+}, 60_000);
+
+function buddhist(time: number): Array<number> {
+  const date = new Date(time);
+  return [
+    0,
+    date.getUTCFullYear() + 543,
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    date.getUTCDay(),
+  ];
+}
+
+it("formats in a locale's default calendar with the host's calendar facts", async () => {
+  const raw = rawDate("th");
+  await withHost(
+    ["th-TH"],
+    (kind, _, request) => {
+      const parsed = JSON.parse(request) as {
+        calendar?: string;
+        skeletons: Array<string>;
+        start: number;
+        ends: Record<string, number>;
+        time: number;
+      };
+      if (kind === "calendarDate") return JSON.stringify(buddhist(parsed.time));
+      if (kind !== "DateTimeFormat") return "";
+      const facts = factsFrom(raw, parsed);
+      if (parsed.calendar == null)
+        return JSON.stringify({ ...facts, calendar: "buddhist" });
+      const dates: Record<string, Array<number>> = {};
+      for (const time of [parsed.start, ...Object.values(parsed.ends)])
+        dates[String(time)] = buddhist(time);
+      return JSON.stringify({
+        ...facts,
+        eras: [["พ.ศ."], ["พ.ศ."], ["พุทธศักราช"]],
+        dates,
+      });
+    },
+    () => {
+      const long = { dateStyle: "long", timeZone: "UTC" } as const;
+      expect(
+        new Intl.DateTimeFormat("th", long).resolvedOptions().calendar,
+      ).toBe("buddhist");
+      expect(new Intl.DateTimeFormat("th", long).format(DATE)).toBe(
+        "10 ธันวาคม พ.ศ. 2569",
+      );
+      expect(
+        new Intl.DateTimeFormat("th-u-ca-gregory", long).format(DATE),
+      ).toBe("10 ธันวาคม ค.ศ. 2026");
+      expect(
+        new Intl.DateTimeFormat("th", {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }).formatRange(DATE, new Date(Date.UTC(2027, 0, 14))),
+      ).toBe("ธันวาคม 2569 – มกราคม 2570");
+    },
+  );
 }, 60_000);
 
 it("derives interval patterns from the formatted samples a platform gives back", () => {

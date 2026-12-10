@@ -7,7 +7,7 @@ static NSDate *dateAt(NSNumber *milliseconds) {
   return [NSDate dateWithTimeIntervalSince1970:milliseconds.doubleValue / 1000.0];
 }
 
-static NSLocale *_Nullable localeFor(NSString *tag) {
+static NSLocale *_Nullable localeFor(NSString *tag, NSString *_Nullable calendar) {
   static NSSet<NSString *> *languages;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -22,15 +22,38 @@ static NSLocale *_Nullable localeFor(NSString *tag) {
       [[NSLocale componentsFromLocaleIdentifier:[NSLocale canonicalLocaleIdentifierFromString:tag]] mutableCopy];
   NSString *language = components[NSLocaleLanguageCode];
   if (language == nil || ![languages containsObject:language]) return nil;
-  components[@"calendar"] = @"gregorian";
+  if (calendar != nil) components[@"calendar"] = calendar;
   return [NSLocale localeWithLocaleIdentifier:[NSLocale localeIdentifierFromComponents:components]];
 }
 
-static NSCalendar *gregorianFor(NSLocale *locale) {
-  NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+static NSCalendar *_Nullable calendarFor(NSLocale *locale) {
+  NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:locale.calendarIdentifier];
   calendar.locale = locale;
   calendar.timeZone = utc();
   return calendar;
+}
+
+static NSArray<NSNumber *> *dateOf(NSCalendar *calendar, NSDate *date) {
+  NSDateComponents *parts = [calendar components:NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                                 NSCalendarUnitWeekday
+                                        fromDate:date];
+  return @[ @(parts.era), @(parts.year), @(parts.month - 1), @(parts.day), @(parts.weekday - 1) ];
+}
+
+static NSDate *(^samplesIn(NSCalendar *calendar, NSNumber *start))(NSNumber *) {
+  if ([calendar.calendarIdentifier isEqualToString:NSCalendarIdentifierGregorian]) return ^(NSNumber *time) { return dateAt(time); };
+  NSCalendar *gregorian = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+  gregorian.timeZone = utc();
+  NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute |
+                         NSCalendarUnitSecond;
+  NSInteger baseYear = [gregorian component:NSCalendarUnitYear fromDate:dateAt(start)];
+  NSDateComponents *base = [calendar components:NSCalendarUnitEra | NSCalendarUnitYear fromDate:dateAt(start)];
+  return ^(NSNumber *time) {
+    NSDateComponents *parts = [gregorian components:units fromDate:dateAt(time)];
+    parts.era = base.era;
+    parts.year = base.year + parts.year - baseYear;
+    return [calendar dateFromComponents:parts] ?: dateAt(time);
+  };
 }
 
 static NSDateFormatter *formatterFor(NSLocale *locale, NSCalendar *calendar, NSString *pattern) {
@@ -44,6 +67,18 @@ static NSDateFormatter *formatterFor(NSLocale *locale, NSCalendar *calendar, NSS
 
 static NSString *patternFor(NSLocale *locale, NSString *skeleton) {
   return [NSDateFormatter dateFormatFromTemplate:skeleton options:0 locale:locale] ?: @"";
+}
+
+static NSString *skeletonOf(NSString *pattern) {
+  NSMutableString *skeleton = [NSMutableString string];
+  BOOL quoted = NO;
+  for (NSUInteger index = 0; index < pattern.length; index++) {
+    unichar character = [pattern characterAtIndex:index];
+    if (character == '\'') quoted = !quoted;
+    else if (!quoted && ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z')))
+      [skeleton appendFormat:@"%C", character];
+  }
+  return skeleton;
 }
 
 static NSString *stylePattern(NSLocale *locale, NSCalendar *calendar, NSDateFormatterStyle date, NSDateFormatterStyle time) {
@@ -116,11 +151,12 @@ static NSString *offsetPattern(NSString *text, NSArray<NSString *> *digits, NSSt
   return pattern;
 }
 
-static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
-  NSCalendar *calendar = gregorianFor(locale);
+static NSDictionary *dateFacts(NSLocale *locale, NSString *tag, NSDictionary *request) {
+  NSCalendar *calendar = calendarFor(locale);
   NSDateFormatter *symbols = formatterFor(locale, calendar, @"");
   NSArray<NSString *> *digits = digitsFor(locale);
-  NSDate *start = dateAt(request[@"start"]);
+  NSDate *(^sample)(NSNumber *) = samplesIn(calendar, request[@"start"]);
+  NSDate *start = sample(request[@"start"]);
   NSDictionary<NSString *, NSNumber *> *ends = request[@"ends"];
   NSString *(^format)(NSString *, NSDate *) = ^(NSString *pattern, NSDate *date) {
     return [formatterFor(locale, calendar, pattern) stringFromDate:date] ?: @"";
@@ -142,13 +178,23 @@ static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
     }
   }
 
-  NSDateComponents *before = [[NSDateComponents alloc] init];
-  before.era = 0;
-  before.year = 100;
-  before.month = 1;
-  before.day = 1;
-  NSDate *bc = [calendar dateFromComponents:before] ?: start;
-  NSArray *(^eras)(NSString *) = ^(NSString *pattern) { return @[ format(pattern, bc), format(pattern, start) ]; };
+  NSArray *(^eras)(NSString *) = ^(NSString *pattern) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSUInteger index = 0; index < symbols.eraSymbols.count; index++) {
+      NSDateComponents *parts = [[NSDateComponents alloc] init];
+      parts.era = (NSInteger)index;
+      parts.year = 100;
+      parts.month = 1;
+      parts.day = 1;
+      NSDate *date = [calendar dateFromComponents:parts];
+      [names addObject:date == nil ? symbols.eraSymbols[index] : format(pattern, date)];
+    }
+    return names;
+  };
+  NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *dates = [NSMutableDictionary dictionary];
+  if (![calendar.calendarIdentifier isEqualToString:NSCalendarIdentifierGregorian])
+    for (NSNumber *time in [@[ request[@"start"] ] arrayByAddingObjectsFromArray:ends.allValues])
+      dates[time.stringValue] = dateOf(calendar, sample(time));
 
   NSDictionary<NSString *, NSNumber *> *styles = @{
     @"full" : @(NSDateFormatterFullStyle),
@@ -189,11 +235,11 @@ static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
   NSMutableDictionary *samples = [NSMutableDictionary dictionary];
   NSDictionary<NSString *, NSArray<NSString *> *> *intervals = request[@"intervals"];
   for (NSString *skeleton in intervals) {
-    interval.dateTemplate = skeleton;
+    interval.dateTemplate = skeletonOf(formats[skeleton] ?: patternFor(locale, skeleton));
     NSMutableDictionary *fields = [NSMutableDictionary dictionary];
     for (NSString *field in intervals[skeleton]) {
       NSNumber *end = ends[field];
-      if (end != nil) fields[field] = [interval stringFromDate:start toDate:dateAt(end)] ?: @"";
+      if (end != nil) fields[field] = [interval stringFromDate:start toDate:sample(end)] ?: @"";
     }
     samples[skeleton] = fields;
     if (formats[skeleton] == nil) formats[skeleton] = patternFor(locale, skeleton);
@@ -231,6 +277,8 @@ static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
   }
 
   return @{
+    @"calendar" : [NSLocale localeWithLocaleIdentifier:[NSLocale canonicalLocaleIdentifierFromString:tag]].calendarIdentifier,
+    @"dates" : dates,
     @"nu" : numberingSystemFor(digits.firstObject ?: @"0"),
     @"digits" : digits,
     @"hourCycle" : hourCycleOf(patternFor(locale, @"j"), @"h23"),
@@ -243,6 +291,9 @@ static NSDictionary *dateFacts(NSLocale *locale, NSDictionary *request) {
     @"standaloneMonths" :
         @[ symbols.veryShortStandaloneMonthSymbols, symbols.shortStandaloneMonthSymbols, symbols.standaloneMonthSymbols ],
     @"weekdays" : @[ symbols.veryShortWeekdaySymbols, symbols.shortWeekdaySymbols, symbols.weekdaySymbols ],
+    @"standaloneWeekdays" : @[
+      symbols.veryShortStandaloneWeekdaySymbols, symbols.shortStandaloneWeekdaySymbols, symbols.standaloneWeekdaySymbols
+    ],
     @"eras" : @[ eras(@"GGGGG"), eras(@"G"), eras(@"GGGG") ],
     @"dateStyles" : dateStyles,
     @"timeStyles" : timeStyles,
@@ -261,7 +312,7 @@ static NSDictionary *_Nullable zoneFacts(NSLocale *locale, NSDictionary *request
   NSSet<NSString *> *universal = [NSSet setWithArray:@[ @"UTC", @"UCT", @"Etc/UCT", @"Etc/Universal", @"Etc/Zulu", @"Universal", @"Zulu" ]];
   NSTimeZone *zone = [NSTimeZone timeZoneWithName:[universal containsObject:name] ? @"Etc/UTC" : name];
   if (zone == nil) return nil;
-  NSCalendar *calendar = gregorianFor(locale);
+  NSCalendar *calendar = calendarFor(locale);
   NSDate *winter = [NSDate dateWithTimeIntervalSince1970:1768478400];
   NSDate *summer = [NSDate dateWithTimeIntervalSince1970:1784116800];
   NSDate *standard = [zone isDaylightSavingTimeForDate:winter] ? summer : winter;
@@ -298,19 +349,33 @@ static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
 @implementation SNIntlData
 
 + (NSString *)dataForKind:(NSString *)kind locale:(NSString *)tag request:(NSString *)request {
-  BOOL isCached = ![kind isEqualToString:@"zone"];
+  BOOL isCached = [kind isEqualToString:@"DateTimeFormat"];
   NSURL *file = cacheFile(kind, tag, request);
   if (isCached) {
     NSString *cached = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil];
     if (cached != nil) return cached;
   }
-  NSLocale *locale = localeFor(tag);
-  if (locale == nil) return @"";
   NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[request dataUsingEncoding:NSUTF8StringEncoding] options:0
                                                            error:nil];
   if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
+  NSString *calendarName = [parsed[@"calendar"] isKindOfClass:NSString.class] ? parsed[@"calendar"] : @"gregorian";
+  if ([kind isEqualToString:@"calendarDate"]) {
+    static NSMutableDictionary<NSString *, NSCalendar *> *calendars;
+    if (calendars == nil) calendars = [NSMutableDictionary dictionary];
+    NSCalendar *calendar = calendars[calendarName];
+    if (calendar == nil) {
+      calendar = [[NSCalendar alloc] initWithCalendarIdentifier:calendarName];
+      if (calendar == nil) return @"";
+      calendar.timeZone = utc();
+      calendars[calendarName] = calendar;
+    }
+    return [NSString stringWithFormat:@"[%@]", [[dateOf(calendar, dateAt(parsed[@"time"])) subarrayWithRange:NSMakeRange(0, 4)]
+                                                   componentsJoinedByString:@","]];
+  }
+  NSLocale *locale = localeFor(tag, calendarName);
+  if (locale == nil || calendarFor(locale) == nil) return @"";
   NSDictionary *facts = nil;
-  if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, parsed);
+  if ([kind isEqualToString:@"DateTimeFormat"]) facts = dateFacts(locale, tag, parsed);
   else if ([kind isEqualToString:@"zone"]) facts = zoneFacts(locale, parsed);
   if (facts == nil) return @"";
   NSData *data = [NSJSONSerialization dataWithJSONObject:facts options:0 error:nil];

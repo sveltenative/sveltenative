@@ -11,7 +11,6 @@ import android.icu.text.SimpleDateFormat
 import android.icu.text.TimeZoneFormat
 import android.icu.util.Calendar
 import android.icu.util.DateInterval
-import android.icu.util.GregorianCalendar
 import android.icu.util.TimeZone
 import android.icu.util.ULocale
 import android.os.Build
@@ -29,15 +28,21 @@ internal object IntlData {
   private val universal = setOf("UTC", "UCT", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "Universal", "Zulu")
 
   fun data(context: Context, kind: String, tag: String, request: String): String {
-    val isCached = kind != "zone"
+    val parsed = runCatching { JSONObject(request) }.getOrDefault(JSONObject())
+    val calendarName = parsed.optString("calendar", "gregorian")
+    if (kind == "calendarDate") {
+      val calendar = calendars.getOrPut(calendarName) { Calendar.getInstance(utc, ULocale("@calendar=$calendarName")) }
+      calendar.timeInMillis = parsed.optLong("time")
+      return "[${calendar[Calendar.ERA]},${calendar[Calendar.YEAR]},${calendar[Calendar.MONTH]},${calendar[Calendar.DAY_OF_MONTH]}]"
+    }
+    val isCached = kind == "DateTimeFormat"
     val file = cacheFile(context, kind, tag, request)
     if (isCached && file.exists()) runCatching { return file.readText() }
     val requested = ULocale.forLanguageTag(tag)
     if (requested.language.isEmpty() || requested.language !in languages) return ""
-    val locale = requested.setKeywordValue("calendar", "gregorian")
-    val parsed = runCatching { JSONObject(request) }.getOrDefault(JSONObject())
+    val locale = requested.setKeywordValue("calendar", calendarName)
     val facts = when (kind) {
-      "DateTimeFormat" -> dateFacts(locale, parsed)
+      "DateTimeFormat" -> dateFacts(locale, parsed).put("calendar", Calendar.getInstance(requested).type)
       "zone" -> zoneFacts(locale, parsed)
       else -> null
     } ?: return ""
@@ -62,16 +67,52 @@ internal object IntlData {
     return File(File(File(context.cacheDir, "sveltenative-intl"), version), name)
   }
 
-  private fun gregorian(locale: ULocale): Calendar = GregorianCalendar(utc, locale)
+  private val calendars = HashMap<String, Calendar>()
+
+  private fun calendarOf(locale: ULocale): Calendar = Calendar.getInstance(utc, locale)
+
+  private fun dateOf(calendar: Calendar, at: Long): JSONArray {
+    calendar.timeInMillis = at
+    return JSONArray(listOf(
+      calendar[Calendar.ERA],
+      calendar[Calendar.YEAR],
+      calendar[Calendar.MONTH],
+      calendar[Calendar.DAY_OF_MONTH],
+      calendar[Calendar.DAY_OF_WEEK] - 1,
+    ))
+  }
+
+  private fun samplesIn(calendar: Calendar, start: Long): (Long) -> Long {
+    if (calendar.type == "gregorian") return { it }
+    val gregorian = Calendar.getInstance(utc, ULocale("@calendar=gregorian"))
+    gregorian.timeInMillis = start
+    val baseYear = gregorian[Calendar.YEAR]
+    calendar.timeInMillis = start
+    val era = calendar[Calendar.ERA]
+    val year = calendar[Calendar.YEAR]
+    return { time ->
+      gregorian.timeInMillis = time
+      val moved = calendar.clone() as Calendar
+      moved.clear()
+      moved.set(Calendar.ERA, era)
+      moved.set(Calendar.YEAR, year + gregorian[Calendar.YEAR] - baseYear)
+      moved.set(Calendar.MONTH, gregorian[Calendar.MONTH])
+      moved.set(Calendar.DAY_OF_MONTH, gregorian[Calendar.DAY_OF_MONTH])
+      moved.set(Calendar.HOUR_OF_DAY, gregorian[Calendar.HOUR_OF_DAY])
+      moved.set(Calendar.MINUTE, gregorian[Calendar.MINUTE])
+      moved.set(Calendar.SECOND, gregorian[Calendar.SECOND])
+      moved.timeInMillis
+    }
+  }
 
   private fun formatter(locale: ULocale, pattern: String, zone: TimeZone = utc): SimpleDateFormat =
     SimpleDateFormat(pattern, locale).apply {
-      calendar = gregorian(locale)
+      calendar = calendarOf(locale)
       timeZone = zone
     }
 
   private fun stylePattern(locale: ULocale, date: Int, time: Int): String {
-    val calendar = gregorian(locale)
+    val calendar = calendarOf(locale)
     val format = when {
       date == DateFormat.NONE -> DateFormat.getTimeInstance(calendar, time, locale)
       time == DateFormat.NONE -> DateFormat.getDateInstance(calendar, date, locale)
@@ -113,9 +154,11 @@ internal object IntlData {
   private fun dateFacts(locale: ULocale, request: JSONObject): JSONObject {
     val generator = DateTimePatternGenerator.getInstance(locale)
     fun pattern(skeleton: String) = generator.getBestPattern(skeleton)
-    val symbols = DateFormatSymbols(gregorian(locale), locale)
+    val symbols = DateFormatSymbols(calendarOf(locale), locale)
     val digits = DecimalFormatSymbols.getInstance(locale).digitStrings
-    val start = request.optLong("start")
+    val requestedStart = request.optLong("start")
+    val sample = samplesIn(calendarOf(locale), requestedStart)
+    val start = sample(requestedStart)
     val ends = request.optJSONObject("ends") ?: JSONObject()
     fun format(pattern: String, at: Long): String = formatter(locale, pattern).format(java.util.Date(at))
 
@@ -135,14 +178,21 @@ internal object IntlData {
       for (width in 0 until 3) periods[width].put(name, format(letter.repeat(counts[width]), at))
     }
 
-    val before = gregorian(locale).apply {
-      clear()
-      set(Calendar.ERA, 0)
-      set(Calendar.YEAR, 100)
-      set(Calendar.MONTH, 0)
-      set(Calendar.DAY_OF_MONTH, 1)
-    }.timeInMillis
-    fun eras(pattern: String) = JSONArray(listOf(format(pattern, before), format(pattern, start)))
+    val calendar = calendarOf(locale)
+    val eraCount = calendar.getActualMaximum(Calendar.ERA) + 1
+    fun eras(pattern: String) = JSONArray((0 until eraCount).map { era ->
+      format(pattern, calendar.apply {
+        clear()
+        set(Calendar.ERA, era)
+        set(Calendar.YEAR, 100)
+        set(Calendar.MONTH, 0)
+        set(Calendar.DAY_OF_MONTH, 1)
+      }.timeInMillis)
+    })
+    val dates = JSONObject()
+    if (calendar.type != "gregorian")
+      for (time in listOf(requestedStart) + ends.keys().asSequence().map { ends.getLong(it) })
+        dates.put(time.toString(), dateOf(calendar, sample(time)))
 
     val styles = mapOf(
       "full" to DateFormat.FULL,
@@ -177,13 +227,14 @@ internal object IntlData {
     val samples = JSONObject()
     val intervals = request.optJSONObject("intervals") ?: JSONObject()
     for (skeleton in intervals.keys()) {
-      val interval = DateIntervalFormat.getInstance(skeleton, locale).apply { timeZone = utc }
+      val interval = DateIntervalFormat.getInstance(generator.getSkeleton(formats.optString(skeleton, pattern(skeleton))), locale)
+        .apply { timeZone = utc }
       val fields = intervals.getJSONArray(skeleton)
       val found = JSONObject()
       for (index in 0 until fields.length()) {
         val field = fields.getString(index)
         if (!ends.has(field)) continue
-        found.put(field, interval.format(DateInterval(start, ends.getLong(field))))
+        found.put(field, interval.format(DateInterval(start, sample(ends.getLong(field)))))
       }
       samples.put(skeleton, found)
       if (!formats.has(skeleton)) formats.put(skeleton, pattern(skeleton))
@@ -195,6 +246,7 @@ internal object IntlData {
       zoneFormat.getGMTOffsetPattern(TimeZoneFormat.GMTOffsetPatternType.NEGATIVE_HM)
 
     return JSONObject().apply {
+      put("dates", dates)
       put("nu", NumberingSystem.getInstance(locale).name)
       put("digits", array(digits))
       put("hourCycle", hourCycleOf(pattern("j"), "h23"))
@@ -211,6 +263,9 @@ internal object IntlData {
       }))
       put("weekdays", JSONArray(listOf(DateFormatSymbols.NARROW, DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE).map {
         array(symbols.getWeekdays(DateFormatSymbols.FORMAT, it).copyOfRange(1, 8))
+      }))
+      put("standaloneWeekdays", JSONArray(listOf(DateFormatSymbols.NARROW, DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE).map {
+        array(symbols.getWeekdays(DateFormatSymbols.STANDALONE, it).copyOfRange(1, 8))
       }))
       put("eras", JSONArray(listOf(eras("GGGGG"), eras("G"), eras("GGGG"))))
       put("dateStyles", dateStyles)
