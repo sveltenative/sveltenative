@@ -171,6 +171,8 @@ pub struct SnNode {
     pub chain: u32,
     pub proxies: u8,
     pub pieces: u64,
+    pub clip: u64,
+    pub mask: u64,
 }
 
 #[repr(C)]
@@ -335,6 +337,8 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.chain,
         node.proxies,
         node.pieces,
+        node.clip,
+        node.mask,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -588,6 +592,8 @@ pub struct SnCore {
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
     svg_image: crate::vector::DisplayList,
+    clip_paths: Vec<SnSvgPath>,
+    clip_levels: Vec<usize>,
     frames: Frames,
     value: String,
     ids: Vec<u32>,
@@ -631,6 +637,83 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
         ptr: pieces.as_ptr(),
         len: pieces.len(),
     }
+}
+
+#[repr(C)]
+pub struct SnClip {
+    pub paths: *const SnSvgPath,
+    pub count: usize,
+    pub levels: *const usize,
+    pub level_count: usize,
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the clip
+/// of a node whose `clip` field isn't 0: `level_count` levels, where level `i` is the union of the
+/// next `levels[i]` paths in `paths` and the node shows only where every level covers it. Each
+/// path's transform maps its coordinates into the node's border box, and its `rule` is the
+/// `clip-rule` that fills it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
+    let SnCore {
+        core,
+        clip_paths,
+        clip_levels,
+        ..
+    } = unsafe { &mut *core };
+    core.update();
+    clip_paths.clear();
+    clip_levels.clear();
+    if let Some((list, levels)) = core.svg_clip(id) {
+        for &level in levels {
+            clip_levels.push(level.1);
+            clip_paths.extend(
+                list.clips[crate::vector::span(level)]
+                    .iter()
+                    .map(|shape| svg_path(list, shape)),
+            );
+        }
+    }
+    SnClip {
+        paths: clip_paths.as_ptr(),
+        count: clip_paths.len(),
+        levels: clip_levels.as_ptr(),
+        level_count: clip_levels.len(),
+    }
+}
+
+#[repr(C)]
+pub struct SnMask {
+    pub alpha: *const u8,
+    pub width: u32,
+    pub height: u32,
+    pub rect: [f32; 4],
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the mask
+/// of a node whose `mask` field isn't 0: `alpha` holds `width` by `height` coverage bytes, row by
+/// row, stretched over `rect` (x, y, width, height in the node's border box). The node shows only
+/// inside `rect`, with each pixel's alpha multiplied by the coverage there. `width` is 0 when the
+/// node has no mask.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
+    let core = unsafe { &mut (*core).core };
+    core.update();
+    core.svg_mask(id).map_or(
+        SnMask {
+            alpha: std::ptr::null(),
+            width: 0,
+            height: 0,
+            rect: [0.0; 4],
+        },
+        |mask| SnMask {
+            alpha: mask.alpha.as_ptr(),
+            width: mask.width,
+            height: mask.height,
+            rect: mask.rect,
+        },
+    )
 }
 
 #[repr(C)]
@@ -782,6 +865,8 @@ fn node_of(
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
+        clip: 0,
+        mask: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -918,7 +1003,7 @@ fn node_of(
         perspective: [transform[2], transform[5], transform[8]],
         paint_order: slot.layer.order,
         stacking: slot.layer.stacking,
-        pointer_events: style.pointer_events,
+        pointer_events: style.pointer_events != 1,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
         } else {
@@ -956,8 +1041,15 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
             out.tag = SnStr::EMPTY;
             *opacity
         }
-        crate::Role::Group { opacity } => {
+        crate::Role::Group {
+            opacity,
+            clip,
+            mask_key,
+            ..
+        } => {
             out.clips = false;
+            out.clip = *clip;
+            out.mask = *mask_key;
             *opacity
         }
     };
@@ -1077,6 +1169,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
         svg_image: crate::vector::DisplayList::default(),
+        clip_paths: Vec::new(),
+        clip_levels: Vec::new(),
         frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
@@ -2099,7 +2193,10 @@ pub unsafe extern "C" fn sn_layer_tile(
     out[4..].copy_from_slice(&step);
 }
 
-fn svg_path(list: &crate::vector::DisplayList, shape: &crate::vector::Shape) -> SnSvgPath {
+pub(crate) fn svg_path(
+    list: &crate::vector::DisplayList,
+    shape: &crate::vector::Shape,
+) -> SnSvgPath {
     let verbs = list.verbs(shape);
     let points = list.points(shape);
     SnSvgPath {
@@ -2408,6 +2505,11 @@ pub(crate) fn export_svg(
                 out.pixel_height = bitmap.height;
             }
             Command::Shape { .. } | Command::Foreign { .. } => continue,
+            Command::Text { run, .. }
+                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
+            {
+                continue;
+            }
             Command::Text {
                 node,
                 run,
@@ -2418,7 +2520,8 @@ pub(crate) fn export_svg(
                 out.node = *node;
                 out.rect = [run.x, run.y, run.width, run.ascent + run.descent];
                 out.path.transform = moved(
-                    &run.local
+                    &run.paint
+                        .or(run.local)
                         .map_or(*transform, |local| concat(transform, &local)),
                 );
                 out.text = run.text.as_ptr();

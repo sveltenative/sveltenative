@@ -2,10 +2,10 @@ use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
-    sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_computed,
-    sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_new, sn_core_paint,
-    sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
-    sn_core_set_scroll, sn_core_set_surface, sn_core_svg, sn_core_svg_image,
+    sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_clip,
+    sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_mask,
+    sn_core_new, sn_core_paint, sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size,
+    sn_core_set_env, sn_core_set_scroll, sn_core_set_surface, sn_core_svg, sn_core_svg_image,
 };
 use sveltenative_core::op;
 
@@ -471,6 +471,17 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         "5",
         "div",
         "http://www.w3.org/2000/svg",
+        "defs",
+        "clipPath",
+        "id",
+        "c",
+        "clip-path",
+        "url(#c)",
+        "45",
+        "mask",
+        "m",
+        "url(#m)",
+        "white",
     ];
     let s = |text: &str| {
         strings
@@ -507,7 +518,16 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
             ("fill", "red"),
         ],
     );
-    element(4, 2, "g", &[("opacity", "0.5")]);
+    element(
+        4,
+        2,
+        "g",
+        &[
+            ("opacity", "0.5"),
+            ("clip-path", "url(#c)"),
+            ("mask", "url(#m)"),
+        ],
+    );
     element(5, 4, "foreignObject", &[("width", "40"), ("height", "40")]);
     element(6, 5, "div", &[]);
     element(
@@ -515,6 +535,16 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         4,
         "circle",
         &[("cx", "40"), ("cy", "40"), ("r", "5"), ("fill", "red")],
+    );
+    element(8, 2, "defs", &[]);
+    element(9, 8, "clipPath", &[("id", "c")]);
+    element(10, 9, "rect", &[("width", "45"), ("height", "45")]);
+    element(11, 8, "mask", &[("id", "m")]);
+    element(
+        12,
+        11,
+        "rect",
+        &[("width", "45"), ("height", "45"), ("fill", "white")],
     );
     let mut calls = 0u32;
     unsafe {
@@ -541,6 +571,33 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
         assert_eq!(commands[0].path.transform, [1.0, 0.0, 0.0, 1.0, -9.0, 0.0]);
         let hit = sn_core_hit_test(core, 40.0 + 8.0, 40.0 + 8.0);
         assert_eq!(hit, 7);
+        assert_ne!(node(4).clip, 0);
+        assert_eq!(node(5).clip, 0);
+        let clip = sn_core_clip(core, 4);
+        assert_eq!(
+            std::slice::from_raw_parts(clip.levels, clip.level_count),
+            [1]
+        );
+        let path = &std::slice::from_raw_parts(clip.paths, clip.count)[0];
+        assert_eq!(
+            std::slice::from_raw_parts(path.points, path.point_count * 2),
+            [0.0, 0.0, 45.0, 0.0, 45.0, 45.0, 0.0, 45.0]
+        );
+        assert_eq!(path.transform, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_ne!(node(4).mask, 0);
+        assert_eq!(node(5).mask, 0);
+        assert_eq!(sn_core_mask(core, 5).width, 0);
+        let mask = sn_core_mask(core, 4);
+        assert_eq!(
+            mask.rect.map(|value| (value * 10.0).round()),
+            [-45.0, -45.0, 540.0, 540.0]
+        );
+        let (width, height) = (mask.width as usize, mask.height as usize);
+        let alpha = std::slice::from_raw_parts(mask.alpha, width * height);
+        assert_eq!(alpha[0], 0);
+        assert_eq!(alpha[height / 2 * width + width / 2], 255);
+        assert_eq!(sn_core_hit_test(core, 43.0 + 8.0, 43.0 + 8.0), 7);
+        assert_eq!(sn_core_hit_test(core, 46.0 + 8.0, 40.0 + 8.0), 2);
         sn_core_free(core);
     }
 }

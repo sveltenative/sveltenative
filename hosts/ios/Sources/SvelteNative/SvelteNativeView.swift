@@ -279,6 +279,14 @@ private let measure: SnMeasure = { context, text, font in
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
   }
 
+  func clip(_ id: UInt32) -> CGPath? {
+    SvgDrawing.clip(sn_core_clip(core, id))
+  }
+
+  func mask(_ id: UInt32) -> (image: CGImage, rect: CGRect)? {
+    SvgDrawing.mask(sn_core_mask(core, id))
+  }
+
   func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
     let list = sn_core_pieces(core, id)
     guard list.len > 0, let base = list.ptr else { return (0, []) }

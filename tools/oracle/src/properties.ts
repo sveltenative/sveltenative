@@ -348,15 +348,12 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgPointerEvents",
+  "SvgForeignClip",
+  "SvgForeignMask",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
-  SvgForeignObject: "foreign",
   SvgGeometry: "broken",
-  SvgText: "glyphs",
-  SvgForeignOrder: "html",
-  SvgNamespace: "pending",
-  SvgTextLength: "glyphs",
-  SvgTextVertical: "glyphs",
 };
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

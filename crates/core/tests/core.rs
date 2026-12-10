@@ -894,7 +894,7 @@ fn svg_drawings_change_only_with_their_subtree() {
     core.update();
     let key = core.drawing_key(svg);
     assert_ne!(key, 0);
-    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(2));
+    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(3));
 
     let mut more = Builder::new();
     more.next = 100;
@@ -992,7 +992,10 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     core.update();
     assert_eq!(core.drawing_key(svg), 0);
     let list = core.svg_image(svg, [48.0, 48.0]).expect("an svg");
-    let [sveltenative_core::vector::Command::Stroke { shape, .. }] = list.commands.as_slice()
+    let [
+        sveltenative_core::vector::Command::Stroke { shape, .. },
+        sveltenative_core::vector::Command::Shape { .. },
+    ] = list.commands.as_slice()
     else {
         panic!("one stroke: {:?}", list.commands);
     };
@@ -1163,13 +1166,13 @@ fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
         .map(|run| (run.text.clone(), run.x, run.letter_spacing, run.local))
         .collect();
     let texts: Vec<&str> = runs.iter().map(|run| run.0.as_str()).collect();
-    assert_eq!(texts, ["AB", "C", "D", "EF", "ABCD"]);
+    assert_eq!(texts, ["A", "B", "C", "D", "E", "F", "ABCD"]);
     let starts: Vec<f32> = runs.iter().map(|run| run.1).collect();
-    assert_eq!(starts, [10.0, 76.0, 177.0, 261.0, 10.0]);
+    assert_eq!(starts, [10.0, 43.0, 76.0, 177.0, 261.0, 294.0, 10.0]);
     assert_eq!(runs[0].2, 17.0);
-    assert_eq!(runs[3].2, 17.0);
-    assert_eq!(runs[4].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
-    assert_eq!(list.runs[4].bounds()[2], 200.0);
+    assert_eq!(runs[5].2, 17.0);
+    assert_eq!(runs[6].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
+    assert_eq!(list.runs[6].bounds()[2], 200.0);
 }
 
 #[test]
@@ -1761,7 +1764,8 @@ fn reference_paint_applies_node_opacity_and_transform() {
     );
     let mut core = b.core();
     let pixmap = sveltenative_core::reference::paint(&mut core, group, [8.0, 8.0, 40.0, 20.0], 2.0)
-        .expect("painted");
+        .expect("painted")
+        .pixmap;
     assert_eq!((pixmap.width(), pixmap.height()), (80, 40));
     let pixel = |x: u32, y: u32| {
         let color = pixmap.pixel(x, y).expect("in bounds");
@@ -1900,7 +1904,7 @@ fn foreign_objects_interleave_with_shapes_in_document_order() {
     assert_ne!(core.svg_key(run), 0);
     assert!(matches!(
         core.member(group),
-        Some(Member { role: Role::Group { opacity }, .. }) if *opacity == 0.5
+        Some(Member { role: Role::Group { opacity, clip: 0, .. }, .. }) if *opacity == 0.5
     ));
     assert!(matches!(
         core.member(second),
@@ -1993,4 +1997,153 @@ fn plain_svg_hits_the_shape_under_the_point() {
     assert_eq!(at(10.0, 30.0), Some(svg));
     assert_eq!(at(55.0, 25.0), Some(ring));
     assert_eq!(at(70.0, 25.0), Some(svg));
+}
+
+#[test]
+fn masked_groups_carry_their_mask_coverage() {
+    use sveltenative_core::{Member, Role};
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
+    let defs = b.element(svg, "defs", &[]);
+    let half = b.element(
+        defs,
+        "mask",
+        &[
+            ("id", "half"),
+            ("maskUnits", "userSpaceOnUse"),
+            ("x", "0"),
+            ("y", "0"),
+            ("width", "100"),
+            ("height", "100"),
+        ],
+    );
+    b.element(
+        half,
+        "rect",
+        &[("width", "50"), ("height", "100"), ("fill", "white")],
+    );
+    let faded = b.element(
+        defs,
+        "mask",
+        &[
+            ("id", "faded"),
+            ("mask-type", "alpha"),
+            ("maskUnits", "userSpaceOnUse"),
+            ("x", "100"),
+            ("y", "0"),
+            ("width", "100"),
+            ("height", "100"),
+        ],
+    );
+    b.element(
+        faded,
+        "rect",
+        &[
+            ("x", "100"),
+            ("width", "100"),
+            ("height", "100"),
+            ("fill", "black"),
+            ("fill-opacity", "0.5"),
+        ],
+    );
+    let left = b.element(svg, "g", &[("mask", "url(#half)")]);
+    let first = b.element(
+        left,
+        "foreignObject",
+        &[("width", "100"), ("height", "100")],
+    );
+    let inside = b.element(first, "div", &[("style", "height: 100px")]);
+    let right = b.element(svg, "g", &[("mask", "url(#faded)")]);
+    let second = b.element(
+        right,
+        "foreignObject",
+        &[("x", "100"), ("width", "100"), ("height", "100")],
+    );
+    b.element(second, "div", &[("style", "height: 100px")]);
+    let mut core = b.core();
+    core.update();
+    assert!(matches!(
+        core.member(left),
+        Some(Member { role: Role::Group { mask: Some(_), mask_key, .. }, .. }) if *mask_key != 0
+    ));
+    let mask = core.svg_mask(left).expect("left mask");
+    assert_eq!(mask.rect, [0.0, 0.0, 100.0, 100.0]);
+    let (width, height) = (mask.width as usize, mask.height as usize);
+    assert_eq!(mask.alpha.len(), width * height);
+    let row = height / 2 * width;
+    assert_eq!(mask.alpha[row + width / 4], 255);
+    assert_eq!(mask.alpha[row + width * 3 / 4], 0);
+    let mask = core.svg_mask(right).expect("right mask");
+    assert_eq!(mask.rect, [100.0, 0.0, 100.0, 100.0]);
+    assert!(mask.alpha.iter().all(|&value| value.abs_diff(128) <= 1));
+    assert!(core.svg_mask(inside).is_none());
+    let origin = core.absolute_frame(svg).expect("svg");
+    assert_eq!(
+        core.hit_test(origin.x + 75.0, origin.y + 50.0),
+        Some(inside)
+    );
+}
+
+#[test]
+fn clipped_groups_clip_their_foreign_objects_for_hits() {
+    use sveltenative_core::{Member, Role};
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
+    let defs = b.element(svg, "defs", &[]);
+    let circle_clip = b.element(defs, "clipPath", &[("id", "circle")]);
+    b.element(
+        circle_clip,
+        "circle",
+        &[("cx", "50"), ("cy", "50"), ("r", "40")],
+    );
+    let band = b.element(defs, "clipPath", &[("id", "band")]);
+    b.element(
+        band,
+        "rect",
+        &[("x", "0"), ("y", "30"), ("width", "200"), ("height", "40")],
+    );
+    let word = b.element(
+        defs,
+        "clipPath",
+        &[("id", "word"), ("clip-path", "url(#band)")],
+    );
+    let text = b.element(
+        word,
+        "text",
+        &[("x", "110"), ("y", "80"), ("font-size", "40")],
+    );
+    b.text(text, "AB");
+    let round = b.element(svg, "g", &[("clip-path", "url(#circle)")]);
+    let first = b.element(
+        round,
+        "foreignObject",
+        &[("width", "100"), ("height", "100")],
+    );
+    let inside = b.element(first, "div", &[("style", "height: 100px")]);
+    let lettered = b.element(svg, "g", &[("clip-path", "url(#word)")]);
+    let second = b.element(
+        lettered,
+        "foreignObject",
+        &[("x", "100"), ("width", "100"), ("height", "100")],
+    );
+    let behind = b.element(second, "div", &[("style", "height: 100px")]);
+    let mut core = b.core();
+    core.update();
+    assert!(matches!(
+        core.member(round),
+        Some(Member { role: Role::Group { clips, clip, .. }, .. }) if clips.len() == 1 && *clip != 0
+    ));
+    assert!(matches!(
+        core.member(lettered),
+        Some(Member { role: Role::Group { clips, .. }, .. }) if clips.len() == 2
+    ));
+    let origin = core.absolute_frame(svg).expect("svg");
+    let mut at = |x: f32, y: f32| core.hit_test(origin.x + x, origin.y + y);
+    assert_eq!(at(50.0, 50.0), Some(inside));
+    assert_eq!(at(5.0, 5.0), Some(svg));
+    assert_eq!(at(120.0, 60.0), Some(behind));
+    assert_eq!(at(120.0, 75.0), Some(svg));
+    assert_eq!(at(120.0, 40.0), Some(svg));
+    assert_eq!(at(155.0, 60.0), Some(behind));
+    assert_eq!(at(195.0, 60.0), Some(svg));
 }
