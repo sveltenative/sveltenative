@@ -115,6 +115,21 @@ const validation = { isStale: false };
 
 const watched = new Map<string, Set<SNElement>>();
 
+const flushStarting = new Set<() => void>();
+const sheetOwners = { changed: (_owner: SNElement): void => {} };
+
+export function beforeFlush(listener: () => void): void {
+  flushStarting.add(listener);
+}
+
+export function watchSheetOwners(changed: (owner: SNElement) => void): void {
+  sheetOwners.changed = changed;
+}
+
+export function sheetScope(_node: SNNode): number | undefined {
+  return undefined;
+}
+
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -126,7 +141,10 @@ class Bridge {
   private nextId = 2;
   private nextSheet = 1;
   private readonly detached = new Set<SNChild>();
-  private readonly sheets = new Map<string, number>();
+  private readonly sheets = new Map<
+    number,
+    { css: string; scope: number | undefined }
+  >();
   private readonly elements = new Map<number, SNElement>();
   readonly flushListeners = new Set<(flushed: Flushed) => void>();
 
@@ -171,7 +189,7 @@ class Bridge {
     for (const node of this.detached) this.forget(node);
     this.detached.clear();
     this.syncBase();
-    for (const [css, id] of this.sheets)
+    for (const [id, { css }] of this.sheets)
       this.emit(OP.addSheet, id, this.string(css));
     this.flush();
   }
@@ -202,25 +220,22 @@ class Bridge {
     this.detached.delete(node);
   }
 
-  addSheet(css: string): number {
-    const known = this.sheets.get(css);
-    if (known != null) return known;
+  addSheet(css: string, scope: number | undefined): number {
     const id = this.nextSheet++;
-    this.sheets.set(css, id);
+    this.sheets.set(id, { css, scope });
     this.syncBase();
     this.emit(OP.addSheet, id, this.string(css));
     return id;
   }
 
   removeSheet(id: number): void {
-    for (const [css, sheet] of this.sheets) {
-      if (sheet === id) this.sheets.delete(css);
-    }
+    if (!this.sheets.delete(id)) return;
     this.emit(OP.removeSheet, id);
   }
 
   flush(): void {
     syncValidity();
+    for (const listener of flushStarting) listener();
     this.isScheduled = false;
     this.isBaseSynced = false;
     for (const node of this.detached) {
@@ -301,8 +316,8 @@ export function onFlush(listener: (flushed: Flushed) => void): () => void {
   return () => bridge.flushListeners.delete(listener);
 }
 
-export function addStyle(css: string): number {
-  return bridge.addSheet(css);
+export function addStyle(css: string, scope?: number): number {
+  return bridge.addSheet(css, scope);
 }
 
 export function removeStyle(id: number): void {
@@ -2439,7 +2454,7 @@ function writeAttribute(
       focus.element = null;
       setFocusState(element, 0);
     }
-    if (name === "style" || name === "media") styleChanged(element);
+    if (name === "style") styleChanged(element);
     attributeChanged(element, name, null);
     return;
   }
@@ -2599,16 +2614,24 @@ export function removeNode(node: SNChild, isRecorded = true): void {
   styleChanged(node);
 }
 
-const sheets = new Map<SNElement, number>();
+const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
+
+function isSheetOwner(node: SNNode): node is SNElement {
+  return (
+    node instanceof SNElement && (node.tag === "style" || node.tag === "link")
+  );
+}
 
 function sheetTextChanged(parent: SNParent | null): void {
-  if (parent instanceof SNElement && parent.tag === "style") syncSheet(parent);
+  if (parent instanceof SNElement && parent.tag === "style")
+    sheetOwners.changed(parent);
 }
 
 function styleChanged(node: SNNode): void {
   if (node instanceof SNElement && node.tag !== "style") {
+    if (node.tag === "link") sheetOwners.changed(node);
     for (const element of descendants(node))
-      if (element.tag === "style") syncSheet(element);
+      if (isSheetOwner(element)) sheetOwners.changed(element);
     return;
   }
   let current: SNNode | null = node;
@@ -2617,18 +2640,7 @@ function styleChanged(node: SNNode): void {
     !(current instanceof SNElement && current.tag === "style")
   )
     current = current.parent;
-  if (current instanceof SNElement) syncSheet(current);
-}
-
-function syncSheet(style: SNElement): void {
-  const previous = sheets.get(style);
-  if (previous != null) {
-    sheets.delete(style);
-    bridge.removeSheet(previous);
-  }
-  if (!style.isConnected) return;
-  const css = textOf(style);
-  if (css.trim() !== "") sheets.set(style, bridge.addSheet(css));
+  if (current instanceof SNElement) sheetOwners.changed(current);
 }
 
 function formControls(form: SNElement): Array<SNElement> {
@@ -2920,6 +2932,8 @@ function attributeChanged(
   name: string,
   text: string | null,
 ): void {
+  if (isSheetOwner(element) && SHEET_ATTRIBUTES.has(name))
+    sheetOwners.changed(element);
   if (name === "value" && !element.isValueDirty) element.valueDefault = text;
   if (
     VALIDATED_TAGS.has(element.tag) ||
@@ -3711,6 +3725,7 @@ export function clear(): void {
     detach(child);
     bridge.removed(child);
     bridge.emit(OP.remove, child.nodeId);
+    styleChanged(child);
   }
   bridge.flush();
 }

@@ -414,6 +414,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@acemir/cssom':
+        specifier: 0.10.1
+        version: 0.10.1
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
         version: 8.2.3
@@ -484,6 +487,9 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
+      '@emotion/sheet':
+        specifier: 1.4.0
+        version: 1.4.0
       '@tanstack/query-async-storage-persister':
         specifier: 5.108.7
         version: 5.108.7
@@ -589,6 +595,9 @@ importers:
         version: 5.60.2(@typescript-eslint/types@8.75.0)
 
 packages:
+
+  '@acemir/cssom@0.10.1':
+    resolution: {integrity: sha512-VvOfZi5LYoDC4LG51nMG7J9Gw3qOA3augqsQDCk6ZJ1XmNsRBppfIhOfqlrfDrM319e2ueouDhyH+RAfCce1Qg==}
 
   '@antfu/eslint-config@10.0.0':
     resolution: {integrity: sha512-SwFOW3AHjzUAhWn56bycanHEeSV2LLkVvMLY14hoFNi5zYqfwf92mWj0wX/8p24iR8IwvRmsNwxMTXQZMcOsHQ==}
@@ -704,6 +713,9 @@ packages:
         optional: true
       oxlint:
         optional: true
+
+  '@emotion/sheet@1.4.0':
+    resolution: {integrity: sha512-fTBW9/8r2w3dXWYM4HCB1Rdp8NLibOw2+XELH5m5+AkWiL/KqYX6dc0kKYlaYyKjrQ6ds33MCdMPEwgs2z1rqg==}
 
   '@es-joy/escodegen@5.0.1':
     resolution: {integrity: sha512-0sOnDSVMt7Zg5qmXz4ab1yOXrUi0QmSPqpm5d547puNdJxT0J+Xdip2F/5j07nuE1pW131AX5jFUvOIfZPYNRg==}
@@ -3102,6 +3114,8 @@ packages:
 
 snapshots:
 
+  '@acemir/cssom@0.10.1': {}
+
   '@antfu/eslint-config@10.0.0(@typescript-eslint/typescript-estree@8.75.0(typescript@6.0.3))(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint-plugin-erasable-syntax-only@0.7.3(@typescript-eslint/parser@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint-plugin-slop@0.1.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-sonarjs@4.2.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-svelte@3.24.1(eslint@10.16.0(jiti@2.7.0))(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(eslint@10.16.0(jiti@2.7.0))(svelte-eslint-parser@1.13.0(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(typescript@6.0.3)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))':
     dependencies:
       '@antfu/install-pkg': 2.1.0
@@ -3209,6 +3223,8 @@ snapshots:
       verkit: 0.4.1
     optionalDependencies:
       eslint: 10.16.0(jiti@2.7.0)
+
+  '@emotion/sheet@1.4.0': {}
 
   '@es-joy/escodegen@5.0.1':
     dependencies:

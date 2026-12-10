@@ -149,7 +149,7 @@ function serialize(declarations: Array<Declaration>): string {
     .join(" ");
 }
 
-function withProperties(style: CSSStyleDeclaration): CSSStyleDeclaration {
+export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
   return new Proxy(style, {
     get(object, key, receiver) {
       if (
@@ -165,7 +165,11 @@ function withProperties(style: CSSStyleDeclaration): CSSStyleDeclaration {
       return object.getPropertyValue(kebab(key));
     },
     set(object, key, value: unknown, receiver) {
-      if (typeof key !== "string" || Reflect.has(object, key))
+      if (
+        typeof key !== "string" ||
+        key.startsWith("_") ||
+        Reflect.has(object, key)
+      )
         return Reflect.set(object, key, value, receiver);
       object.setProperty(kebab(key), value == null ? "" : String(value));
       return true;
@@ -176,6 +180,7 @@ function withProperties(style: CSSStyleDeclaration): CSSStyleDeclaration {
 export class CSSStyleDeclaration {
   private readonly owner: Owner | null;
   private readonly computed: ((name: string) => string | null) | null;
+  parentRule: object | null = null;
 
   constructor(
     owner: Owner | null,
@@ -186,7 +191,7 @@ export class CSSStyleDeclaration {
   }
 
   private declarations(): Array<Declaration> {
-    return parseDeclarations(this.owner?.getAttribute("style") ?? "");
+    return parseDeclarations(this.readText());
   }
 
   private write(declarations: Array<Declaration>): void {
@@ -195,7 +200,15 @@ export class CSSStyleDeclaration {
         "Failed to set a property on 'CSSStyleDeclaration': These styles are computed, and therefore read-only.",
         "NoModificationAllowedError",
       );
-    this.owner?.setAttribute("style", serialize(declarations));
+    this.writeText(serialize(declarations));
+  }
+
+  protected readText(): string {
+    return this.owner?.getAttribute("style") ?? "";
+  }
+
+  protected writeText(text: string): void {
+    this.owner?.setAttribute("style", text);
   }
 
   get cssText(): string {
@@ -210,10 +223,6 @@ export class CSSStyleDeclaration {
     return this.computed == null
       ? this.declarations().length
       : COMPUTED_PROPERTIES.length;
-  }
-
-  get parentRule(): null {
-    return null;
   }
 
   get cssFloat(): string {
