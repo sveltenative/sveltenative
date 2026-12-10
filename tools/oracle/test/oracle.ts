@@ -225,7 +225,7 @@ function headlessStyles(
 ): Record<string, string> {
   app.settle();
   const { core } = internals(app);
-  const id = own(element).nodeId;
+  const id = nodeIdOf(element);
   const styles: Record<string, string> = {};
   const isUnstyled = core.computed(id, "display") == null;
   for (const property of COMPARED)
