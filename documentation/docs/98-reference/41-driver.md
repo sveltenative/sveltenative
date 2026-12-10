@@ -30,7 +30,7 @@ sveltenative drive a11y
 
 ## reader
 
-Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects.
+Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them.
 
 ```sh
 sveltenative drive reader

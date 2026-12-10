@@ -1,4 +1,4 @@
-use accesskit::Role;
+use accesskit::{Role, VerticalOffset};
 
 use crate::tree::Element;
 
@@ -77,6 +77,7 @@ pub fn aria(token: &str) -> Option<Role> {
         "textbox" => Role::TextInput,
         "time" => Role::Time,
         "timer" => Role::Timer,
+        "subscript" | "superscript" => Role::GenericContainer,
         "toolbar" => Role::Toolbar,
         "tooltip" => Role::Tooltip,
         "tree" => Role::Tree,
@@ -103,6 +104,26 @@ pub fn explicit(element: &Element) -> Option<Explicit> {
         }
     }
     None
+}
+
+pub fn vertical_offset(element: &Element) -> Option<VerticalOffset> {
+    if let Some(value) = element.attr("role") {
+        for token in value.split_ascii_whitespace() {
+            let token = token.to_ascii_lowercase();
+            match token.as_str() {
+                "subscript" => return Some(VerticalOffset::Subscript),
+                "superscript" => return Some(VerticalOffset::Superscript),
+                "none" | "presentation" => return None,
+                _ if aria(&token).is_some() => return None,
+                _ => {}
+            }
+        }
+    }
+    match element.tag.as_str() {
+        "sub" => Some(VerticalOffset::Subscript),
+        "sup" => Some(VerticalOffset::Superscript),
+        _ => None,
+    }
 }
 
 pub fn input_type(element: &Element) -> String {
@@ -599,6 +620,7 @@ pub fn name(role: Role, has_children: bool) -> &'static str {
         Role::Status => "status",
         Role::Strong => "strong",
         Role::SvgRoot => "SvgRoot",
+        Role::GraphicsSymbol => "graphics-symbol",
         Role::Tab => "tab",
         Role::TabList => "tablist",
         Role::TabPanel => "tabpanel",

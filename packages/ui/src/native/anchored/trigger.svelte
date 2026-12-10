@@ -103,10 +103,14 @@
       onpointercancel?.(event);
       cancel();
     },
-    oncontextmenu: (event: MouseEvent) => {
-      oncontextmenu?.(event);
-      if (anchored.kind !== "popover") event.preventDefault();
-    },
+    ...((anchored.kind !== "popover" || oncontextmenu != null) && {
+      oncontextmenu: (event: MouseEvent) => {
+        oncontextmenu?.(event);
+        if (anchored.kind === "popover" || event.defaultPrevented) return;
+        event.preventDefault();
+        if (disabled !== true) anchored.open = true;
+      },
+    }),
   });
 </script>
 

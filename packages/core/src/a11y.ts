@@ -15,6 +15,7 @@ export type AXState = {
   focusable?: true;
   invalid?: "true" | "grammar" | "spelling";
   live?: "off" | "polite" | "assertive";
+  relevant?: string;
   current?: string;
   haspopup?: string;
   orientation?: "horizontal" | "vertical";
@@ -43,6 +44,7 @@ export type AXRecord = AXState & {
   /** The element is a surface root: its subtree's rects are relative to the surface's origin, not the page. */
   surface?: true;
   kind?: (typeof KINDS)[number];
+  customActions?: Array<{ id: number; name: string }>;
   children: Array<number>;
 };
 
@@ -185,6 +187,13 @@ class Reader {
   }
 }
 
+const RELEVANT = ["additions", "removals", "text"] as const;
+
+function relevantTokens(mask: number): string {
+  if ((mask & 8) !== 0) return "all";
+  return bits(mask, RELEVANT).join(" ");
+}
+
 function tags(reader: Reader, record: AXRecord): void {
   for (;;) {
     const tag = reader.u8();
@@ -271,6 +280,22 @@ function tags(reader: Reader, record: AXRecord): void {
       case 19: {
         reader.skip(16);
         record.translate = [reader.f32(), reader.f32()];
+        break;
+      }
+      case 22: {
+        record.relevant = relevantTokens(reader.u8());
+        break;
+      }
+      case 23: {
+        record.role = reader.u8() === 1 ? "subscript" : "superscript";
+        break;
+      }
+      case 24: {
+        const actions: Array<{ id: number; name: string }> = [];
+        const count = reader.u32();
+        for (let index = 0; index < count; index++)
+          actions.push({ id: reader.u32(), name: reader.text() });
+        record.customActions = actions;
         break;
       }
       case 20: {
@@ -454,39 +479,110 @@ export type ReaderElement = {
   checked?: "true" | "false" | "mixed";
   selected?: boolean;
   disabled?: boolean;
+  list?: number;
+  actions?: Array<string>;
   frame: [number, number, number, number];
 };
 
 export type ReaderTree = {
   active: boolean;
-  containers: Array<{ surface: number; elements: Array<ReaderElement> }>;
+  title?: string;
+  containers: Array<{
+    surface: number;
+    elements: Array<ReaderElement>;
+    next?: Array<number>;
+    previous?: Array<number>;
+  }>;
 };
+
+const LISTS = new Set([
+  "list",
+  "listbox",
+  "menu",
+  "menubar",
+  "tree",
+  "tablist",
+  "radiogroup",
+]);
+
+type Presented = { node: AXNode; list: number | undefined; actions: number };
+
+function actionCount(node: AXNode): number {
+  return (
+    (node.actions?.includes("showContextMenu") === true ? 1 : 0) +
+    (node.customActions?.length ?? 0)
+  );
+}
 
 function presented(
   node: AXNode,
   surface: number,
-  out: Map<number, Array<AXNode>>,
+  context: { list: number | undefined; actions: number },
+  out: Map<number, Array<Presented>>,
 ): void {
   const own = node.surface === true ? node.id : surface;
+  const actions = actionCount(node) || context.actions;
   if (node.kind != null && node.kind !== "none" && node.kind !== "embedded") {
     if (node.kind !== "text" || (node.name ?? "") !== "") {
-      const list = out.get(own) ?? [];
-      list.push(node);
-      out.set(own, list);
+      const entries = out.get(own) ?? [];
+      entries.push({ node, list: context.list, actions });
+      out.set(own, entries);
     }
     return;
   }
+  const list =
+    node.surface === true
+      ? undefined
+      : LISTS.has(node.role)
+        ? node.id
+        : context.list;
   const children = node.children ?? [];
-  for (const child of children) presented(child, own, out);
+  for (const child of children) presented(child, own, { list, actions }, out);
+}
+
+function describeNode(node: AXNode): string {
+  return `${node.kind ?? ""} "${node.name ?? ""}"`;
+}
+
+function orderMismatches(
+  wanted: Array<Presented>,
+  walked: Array<number> | undefined,
+  previous: Array<number> | undefined,
+): Array<string> {
+  if (walked == null) return [];
+  const byId = new Map(wanted.map((entry) => [entry.node.id, entry.node]));
+  const order = walked.filter((id) => byId.has(id));
+  const problems: Array<string> = [];
+  const expected = wanted.map((entry) => entry.node.id);
+  const index = expected.findIndex((id, at) => order[at] !== id);
+  if (index !== -1) {
+    const want = byId.get(expected[index] ?? -1);
+    const have = byId.get(order[index] ?? -1);
+    problems.push(
+      `swiping forward reaches ${have == null ? "the end" : describeNode(have)} where the document has ${want == null ? "nothing" : describeNode(want)}`,
+    );
+  }
+  if (previous != null && previous.join(",") !== walked.toReversed().join(","))
+    problems.push("swiping back doesn't retrace the forward order");
+  return problems;
+}
+
+function titleMismatches(root: AXNode, reader: ReaderTree): Array<string> {
+  const title = root.name ?? "";
+  return reader.title == null || reader.title === title
+    ? []
+    : [
+        `the screen reader titles the screen ${JSON.stringify(reader.title)}, not ${JSON.stringify(title)}`,
+      ];
 }
 
 export function readerMismatches(
   root: AXNode,
   reader: ReaderTree,
 ): Array<string> {
-  const expected = new Map<number, Array<AXNode>>();
-  presented(root, 0, expected);
-  const problems: Array<string> = [];
+  const expected = new Map<number, Array<Presented>>();
+  presented(root, 0, { list: undefined, actions: 0 }, expected);
+  const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
     const wanted = expected.get(container.surface) ?? [];
     const found = new Map(
@@ -494,9 +590,9 @@ export function readerMismatches(
         .filter((element) => element.kind !== "embedded")
         .map((element) => [element.id, element]),
     );
-    for (const node of wanted) {
+    for (const { node, list, actions } of wanted) {
       const element = found.get(node.id);
-      const what = `${node.kind ?? ""} "${node.name ?? ""}"`;
+      const what = describeNode(node);
       found.delete(node.id);
       if (element == null) {
         problems.push(`${what} is missing from the screen reader tree`);
@@ -509,6 +605,8 @@ export function readerMismatches(
         ["checked", checked, element.checked],
         ["selected", node.selected === true, element.selected === true],
         ["disabled", node.disabled === true, element.disabled === true],
+        ["list", list, element.list],
+        ["action count", actions, element.actions?.length ?? 0],
       ] as const) {
         if (want !== have)
           problems.push(
@@ -520,6 +618,9 @@ export function readerMismatches(
       problems.push(
         `the screen reader shows ${element.kind} "${element.label}", which the core's tree doesn't present`,
       );
+    problems.push(
+      ...orderMismatches(wanted, container.next, container.previous),
+    );
   }
   return problems;
 }

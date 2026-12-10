@@ -127,6 +127,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private var probe: FrameProbe? = null
   internal val focusListener =
     ViewTreeObserver.OnGlobalFocusChangeListener { old, new ->
+      if (new == null) post(::holdFocus)
       if (quiet || applying) return@OnGlobalFocusChangeListener
       when {
         new is TextField -> host.focused(new.nodeId)
@@ -144,6 +145,7 @@ class SvelteNativeView @JvmOverloads constructor(
     isMotionEventSplittingEnabled = false
     isFocusable = true
     isFocusableInTouchMode = true
+    defaultFocusHighlightEnabled = false
     addView(viewport)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       applyInsets(insets)
@@ -575,6 +577,10 @@ class SvelteNativeView @JvmOverloads constructor(
   private fun contains(ancestor: Int, id: Int): Boolean =
     generateSequence(views[id]) { views[it.parentId] }.any { it.nodeId == ancestor }
 
+  private fun holdFocus() {
+    if (isAttachedToWindow && rootView.findFocus() == null) requestFocus()
+  }
+
   internal fun field(id: Int): TextField? = views[id]?.field
 
   internal fun focus(id: Int) {
@@ -705,6 +711,7 @@ class SvelteNativeView @JvmOverloads constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    holdFocus()
     accessibility.attach()
     addOnUnhandledKeyEventListener(tabListener)
     context.contentResolver.registerContentObserver(

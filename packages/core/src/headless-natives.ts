@@ -392,8 +392,13 @@ export class HeadlessNatives {
   select(handle: number, id: string): void {
     const view = this.views.get(handle);
     if (view == null) return;
-    view.phase = "dismissing";
-    this.send(handle, "select", { id });
+    const reply = this.send(handle, "select", { id });
+    const selected =
+      reply === ""
+        ? null
+        : (JSON.parse(reply) as { keep?: boolean; items?: unknown });
+    if (selected?.keep === true) view.items = selected.items ?? view.items;
+    else view.phase = "dismissing";
   }
 
   open(handle: number): void {
