@@ -764,7 +764,7 @@ internal class Accessibility(
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
-        val label = (if (item.kind == IMAGE) info.contentDescription else info.text)?.toString() ?: ""
+        val label = (if (item.kind == IMAGE || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
         out.put("label", label)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
         info.rangeInfo?.let { out.put("value", it.current.toString()) }
