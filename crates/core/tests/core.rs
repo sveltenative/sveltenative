@@ -1174,6 +1174,7 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
                 node,
                 run,
                 transform,
+                ..
             } => {
                 let run = &list.runs[*run];
                 Some((*node, run.text.clone(), run.bounds(), *transform))

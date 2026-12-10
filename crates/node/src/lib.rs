@@ -71,7 +71,7 @@ fn svg_command(
     list: &sveltenative_core::vector::DisplayList,
     command: &sveltenative_core::vector::Command,
 ) -> SvgCommand {
-    use sveltenative_core::vector::{Command, Paint, span};
+    use sveltenative_core::vector::{Command, span};
     let floats = |values: &[f32]| values.iter().copied().map(f64::from).collect::<Vec<f64>>();
     let mut out = SvgCommand {
         kind: "pop".to_owned(),
@@ -143,13 +143,14 @@ fn svg_command(
             node,
             run,
             transform,
+            fill,
+            ..
         } => {
-            let run = &list.runs[*run];
             out.kind = "text".to_owned();
             out.node = Some(*node);
             out.transform = floats(transform);
-            out.bounds = Some(floats(&run.cells()));
-            out.paint = run.fill.map(|fill| fill.to_css());
+            out.bounds = Some(floats(&list.runs[*run].cells()));
+            out.paint = fill.as_ref().map(css);
             return out;
         }
         Command::Shape { node, shape, .. } => {
@@ -164,12 +165,18 @@ fn svg_command(
     out.bounds = list.bounds(shape).map(|bounds| floats(&bounds));
     out.verbs = list.verbs(shape).iter().copied().map(u32::from).collect();
     out.points = floats(list.points(shape));
-    out.paint = Some(match paint {
+    out.paint = Some(css(paint));
+    out
+}
+
+fn css(paint: &sveltenative_core::vector::Paint) -> String {
+    use sveltenative_core::vector::Paint;
+    match paint {
         Paint::Color(color) => color.to_css(),
         Paint::Linear { .. } => "linear-gradient".to_owned(),
         Paint::Radial { .. } => "radial-gradient".to_owned(),
-    });
-    out
+        Paint::Pattern { .. } => "pattern".to_owned(),
+    }
 }
 
 #[napi(object)]
