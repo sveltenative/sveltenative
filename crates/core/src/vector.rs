@@ -134,7 +134,54 @@ pub struct Markup {
     pub images: HashMap<NodeId, Picture>,
     pub runs: HashMap<String, crate::svg_text::Run>,
     pub carriers: HashMap<String, NodeId>,
+    pub glyphs: HashMap<String, Option<f32>>,
     pub foreign: HashSet<NodeId>,
+    pub sources: Sources,
+}
+
+#[derive(Default, Clone)]
+pub struct Sources {
+    pub wanted: Vec<String>,
+    pub kinds: HashMap<String, usvg::ImageKind>,
+    pub generation: u64,
+}
+
+impl PartialEq for Sources {
+    fn eq(&self, other: &Self) -> bool {
+        self.wanted == other.wanted && self.generation == other.generation
+    }
+}
+
+impl std::fmt::Debug for Sources {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Sources")
+            .field("wanted", &self.wanted)
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
+impl Sources {
+    pub fn insert(&mut self, href: &str, picture: &crate::mask::Picture) -> Option<()> {
+        let kind = match picture {
+            crate::mask::Picture::Raster(pixmap) => {
+                usvg::ImageKind::PNG(std::sync::Arc::new(pixmap.encode_png().ok()?))
+            }
+            crate::mask::Picture::Vector(tree) => usvg::ImageKind::SVG((**tree).clone()),
+        };
+        self.kinds.insert(href.to_owned(), kind);
+        Some(())
+    }
+}
+
+pub(crate) fn resolvers(sources: &Sources) -> usvg::Resolvers<'_> {
+    usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(move |href, _, _| sources.kinds.get(href.trim()).cloned()),
+        },
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,12 +287,16 @@ struct Writer<'a> {
     objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
     pending: bool,
     clipping: bool,
+    effect: bool,
     external: bool,
     scope: Option<HashMap<String, NodeId>>,
     markup: Markup,
 }
 
-fn glyph_outline(run: &crate::svg_text::Run) -> Option<tiny_skia_path::Path> {
+fn glyph_outline(
+    run: &crate::svg_text::Run,
+    placement: Option<[f32; 6]>,
+) -> Option<tiny_skia_path::Path> {
     use crate::canvas::text::{FontSpec, TextRequest};
     let glyphs = crate::canvas::text::source().run(&TextRequest {
         text: &run.text,
@@ -261,7 +312,7 @@ fn glyph_outline(run: &crate::svg_text::Run) -> Option<tiny_skia_path::Path> {
         kerning: true,
         rtl: false,
     });
-    let [a, b, c, d, e, f] = run.local.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let [a, b, c, d, e, f] = placement.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
     glyphs.path?.transform(
         tiny_skia_path::Transform::from_row(a, b, c, d, e, f).pre_translate(run.x, run.y),
     )
@@ -291,7 +342,7 @@ impl Writer<'_> {
             crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
         let mut data = String::new();
         for run in runs {
-            if let Some(path) = glyph_outline(&run) {
+            if let Some(path) = glyph_outline(&run, run.local) {
                 data.push_str(&path_data(&path));
             }
             let name = format!("{GENERATED}run{}", self.markup.runs.len());
@@ -447,11 +498,62 @@ impl Writer<'_> {
                 attribute(out, "transform", &format!("matrix({})", values.join(" ")));
             }
             out.push_str("/>");
+            if self.effect {
+                self.glyphs(&run);
+            }
             self.markup.runs.insert(name, run);
         }
     }
 
+    fn glyphs(&mut self, run: &crate::svg_text::Run) {
+        let Some(style) = self
+            .styles
+            .get(run.owner)
+            .and_then(Option::as_ref)
+            .filter(|style| style.visible)
+        else {
+            return;
+        };
+        let placement = run.paint.or(run.local);
+        let Some(path) = glyph_outline(run, placement) else {
+            return;
+        };
+        let name = format!("{GENERATED}glyphs{}", self.markup.glyphs.len());
+        let svg = &style.svg;
+        let out = &mut self.markup.text;
+        out.push_str("<path");
+        attribute(out, "id", &name);
+        attribute(out, "d", &path_data(&path));
+        paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, style.color);
+        paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, style.color);
+        attribute(out, "stroke-width", &length(svg.stroke_width));
+        out.push_str("/>");
+        let [_, b, c, d, _, f] = placement.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let anchor = (b == 0.0 && c == 0.0).then_some(d * run.y + f);
+        self.markup.glyphs.insert(name, anchor);
+    }
+
     fn element(&mut self, id: NodeId, size: Option<[f32; 2]>) {
+        let effect = self.effect;
+        if let (Some(element), Some(style)) = (
+            self.tree.element(id),
+            self.styles.get(id).and_then(Option::as_ref),
+        ) {
+            self.effect |= matches!(element.tag.as_str(), "mask" | "pattern")
+                || (size.is_none()
+                    && (!style.paint.filters.is_empty()
+                        || style
+                            .svg
+                            .mask
+                            .as_deref()
+                            .and_then(crate::mask::Mask::url)
+                            .is_some()));
+        }
+        self.write(id, size);
+        self.effect = effect;
+    }
+
+    fn write(&mut self, id: NodeId, size: Option<[f32; 2]>) {
         let Some(element) = self.tree.element(id) else {
             return;
         };
@@ -483,6 +585,7 @@ impl Writer<'_> {
             .filter(|name| self.target(name) == Some(id))
             .unwrap_or_else(|| format!("{GENERATED}{id}"));
         let out = &mut self.markup.text;
+        let start = out.len();
         out.push('<');
         out.push_str(written);
         attribute(out, "id", &name);
@@ -658,6 +761,26 @@ impl Writer<'_> {
             return;
         }
         self.markup.text.push('>');
+        let mut companion = None;
+        if is_image && self.effect {
+            let opening = &self.markup.text[start..self.markup.text.len() - 1];
+            let image = format!(
+                "<image{}/>",
+                opening.strip_prefix("<rect").unwrap_or_default().replacen(
+                    &format!(" id=\"{name}\""),
+                    "",
+                    1
+                )
+            );
+            companion = Some(image);
+            let href = picture(element).href;
+            let is_data = href
+                .get(..5)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
+            if !is_data && !self.markup.sources.wanted.contains(&href) {
+                self.markup.sources.wanted.push(href);
+            }
+        }
         if is_text {
             self.runs(id);
             self.markup.text.push_str("</g>");
@@ -687,6 +810,9 @@ impl Writer<'_> {
         out.push_str("</");
         out.push_str(written);
         out.push('>');
+        if let Some(companion) = companion {
+            out.push_str(&companion);
+        }
     }
 }
 
@@ -780,6 +906,7 @@ pub fn markup(
         objects: None,
         pending: false,
         clipping: false,
+        effect: false,
         external: false,
         scope: None,
         markup: Markup::default(),
@@ -800,6 +927,7 @@ pub fn markup(
         objects: Some(&objects),
         pending: false,
         clipping: false,
+        effect: false,
         external: false,
         scope: None,
         markup: Markup::default(),
@@ -887,6 +1015,7 @@ fn defs(
         objects: None,
         pending: false,
         clipping: false,
+        effect: false,
         external: false,
         scope: None,
         markup: Markup {
@@ -929,7 +1058,7 @@ pub fn filter_content(markup: &str) -> Option<GroupFilter> {
     let tree = usvg::Tree::from_str(
         markup,
         &usvg::Options::default(),
-        &usvg::Resolvers::default(),
+        &resolvers(&Sources::default()),
     )
     .ok()?;
     let group = find(tree.root())?;
@@ -953,7 +1082,7 @@ pub fn mask_content(
     let tree = usvg::Tree::from_str(
         markup,
         &usvg::Options::default(),
-        &usvg::Resolvers::default(),
+        &resolvers(&Sources::default()),
     )
     .ok()?;
     let mask = find(tree.root())?;
@@ -1007,9 +1136,11 @@ fn object_boxes(text: &str) -> HashMap<String, [[f32; 4]; 2]> {
         }
     }
     let mut out = HashMap::default();
-    if let Ok(tree) =
-        usvg::Tree::from_str(text, &usvg::Options::default(), &usvg::Resolvers::default())
-    {
+    if let Ok(tree) = usvg::Tree::from_str(
+        text,
+        &usvg::Options::default(),
+        &resolvers(&Sources::default()),
+    ) {
         walk(tree.root(), &mut out);
     }
     out
@@ -1632,6 +1763,9 @@ impl Flattener<'_> {
     }
 
     fn path(&mut self, path: &usvg::Path, transform: usvg::Transform) {
+        if self.markup.glyphs.contains_key(path.id()) {
+            return;
+        }
         let node = self.markup.ids.get(path.id()).copied().unwrap_or(u32::MAX);
         if self.markup.foreign.contains(&node) {
             if self.list.foreign.iter().all(|(other, _)| *other != node) {
@@ -1835,18 +1969,24 @@ impl Flattener<'_> {
             .scale
             .min(MAX_BITMAP_SIDE / bounds.width())
             .min(MAX_BITMAP_SIDE / bounds.height());
-        let width = (bounds.width() * scale).ceil().max(1.0);
-        let height = (bounds.height() * scale).ceil().max(1.0);
-        let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(width as u32, height as u32) else {
+        let [left, top] = [
+            ((bounds.x() + self.offset[0]) * scale).floor(),
+            ((bounds.y() + self.offset[1]) * scale).floor(),
+        ];
+        let width = ((bounds.right() + self.offset[0]) * scale).ceil() - left;
+        let height = ((bounds.bottom() + self.offset[1]) * scale).ceil() - top;
+        let Some(mut pixmap) =
+            resvg::tiny_skia::Pixmap::new(width.max(1.0) as u32, height.max(1.0) as u32)
+        else {
             return;
         };
         let parent =
             usvg::Transform::from_translate(-self.offset[0], -self.offset[1]).pre_concat(transform);
-        let placement =
-            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
-                .pre_translate(-bounds.x(), -bounds.y())
-                .pre_concat(parent)
-                .pre_translate(bounds.x(), bounds.y());
+        let [x, y] = [left / scale - self.offset[0], top / scale - self.offset[1]];
+        let placement = usvg::Transform::from_scale(scale, scale)
+            .pre_translate(-x, -y)
+            .pre_concat(parent)
+            .pre_translate(bounds.x(), bounds.y());
         if resvg::render_node(node, placement, &mut pixmap.as_mut()).is_none() {
             return;
         }
@@ -1859,10 +1999,10 @@ impl Flattener<'_> {
         self.list.commands.push(Command::Image {
             node: node_id,
             rect: [
-                bounds.x() + self.offset[0],
-                bounds.y() + self.offset[1],
-                bounds.width(),
-                bounds.height(),
+                left / scale,
+                top / scale,
+                width.max(1.0) / scale,
+                height.max(1.0) / scale,
             ],
             bitmap: self.list.bitmaps.len() - 1,
         });
@@ -1892,6 +2032,10 @@ impl Flattener<'_> {
                 }
             }
             usvg::Node::Path(path) => {
+                if let Some(run) = self.markup.runs.get(path.id()) {
+                    self.text(run.clone(), transform, false);
+                    return;
+                }
                 let Some(&id) = self
                     .markup
                     .ids
@@ -2072,6 +2216,62 @@ fn content(
     Some(pixmap)
 }
 
+fn snapped(markup: &Markup, tree: &usvg::Tree, offset: [f32; 2], scale: f32) -> Option<String> {
+    fn walk(
+        group: &usvg::Group,
+        markup: &Markup,
+        device: usvg::Transform,
+        shifts: &mut Vec<(String, f32)>,
+    ) {
+        if let Some(mask) = group.mask() {
+            walk(mask.root(), markup, device, shifts);
+        }
+        for child in group.children() {
+            match child {
+                usvg::Node::Group(child) => walk(child, markup, device, shifts),
+                usvg::Node::Path(path) => {
+                    let Some(Some(y)) = markup.glyphs.get(path.id()) else {
+                        continue;
+                    };
+                    let placed = device.pre_concat(path.abs_transform());
+                    if placed.kx != 0.0 || placed.ky != 0.0 || placed.sy == 0.0 {
+                        continue;
+                    }
+                    let top = placed.sy * y + placed.ty;
+                    let shift = top.round() - top;
+                    if shift.abs() > 1e-4 {
+                        shifts.push((path.id().to_owned(), shift / placed.sy));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if markup.glyphs.is_empty() {
+        return None;
+    }
+    let mut shifts = Vec::new();
+    walk(
+        tree.root(),
+        markup,
+        usvg::Transform::from_scale(scale, scale).pre_translate(offset[0], offset[1]),
+        &mut shifts,
+    );
+    if shifts.is_empty() {
+        return None;
+    }
+    let mut text = markup.text.clone();
+    for (id, shift) in shifts {
+        let marker = format!("id=\"{id}\"");
+        text = text.replacen(
+            &marker,
+            &format!("{marker} transform=\"translate(0 {shift})\""),
+            1,
+        );
+    }
+    Some(text)
+}
+
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
     let mut flattener = Flattener {
         markup,
@@ -2082,8 +2282,14 @@ pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
         list: DisplayList::default(),
     };
     let options = usvg::Options::default();
-    let resolvers = usvg::Resolvers::default();
-    if let Ok(tree) = usvg::Tree::from_str(&markup.text, &options, &resolvers) {
+    let resolvers = resolvers(&markup.sources);
+    let mut parsed = usvg::Tree::from_str(&markup.text, &options, &resolvers);
+    if let Ok(tree) = &parsed
+        && let Some(text) = snapped(markup, tree, offset, scale)
+    {
+        parsed = usvg::Tree::from_str(&text, &options, &resolvers);
+    }
+    if let Ok(tree) = parsed {
         if !markup.foreign.is_empty() {
             flattener.mark(tree.root());
         }
