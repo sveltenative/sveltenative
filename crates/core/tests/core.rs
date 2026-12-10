@@ -1637,3 +1637,38 @@ fn destroying_a_shadow_root_before_its_host_is_safe() {
         assert!(core.absolute_frame(id).is_none());
     }
 }
+
+#[test]
+fn reference_paint_applies_node_opacity_and_transform() {
+    let mut b = Builder::new();
+    let group = b.element(
+        BODY,
+        "div",
+        &[("style", "opacity: 0.5; transform: translateX(10px)")],
+    );
+    let svg = b.element(
+        group,
+        "svg",
+        &[
+            ("width", "20"),
+            ("height", "20"),
+            ("style", "display: block"),
+        ],
+    );
+    b.element(
+        svg,
+        "rect",
+        &[("width", "20"), ("height", "20"), ("fill", "red")],
+    );
+    let mut core = b.core();
+    let pixmap = sveltenative_core::reference::paint(&mut core, group, [8.0, 8.0, 40.0, 20.0], 2.0)
+        .expect("painted");
+    assert_eq!((pixmap.width(), pixmap.height()), (80, 40));
+    let pixel = |x: u32, y: u32| {
+        let color = pixmap.pixel(x, y).expect("in bounds");
+        [color.red(), color.green(), color.blue(), color.alpha()]
+    };
+    assert_eq!(pixel(10, 10), [0, 0, 0, 0]);
+    assert_eq!(pixel(30, 10), [128, 0, 0, 128]);
+    assert_eq!(pixel(70, 30), [0, 0, 0, 0]);
+}

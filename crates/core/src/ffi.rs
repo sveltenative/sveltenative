@@ -1106,6 +1106,21 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
     hasher.finish()
 }
 
+pub(crate) fn host_nodes(core: &Core) -> Vec<SnNode> {
+    let tree = core.paint_tree(0..core.rendered().len());
+    let ordinals = tree.ordinals();
+    let mut out = Vec::with_capacity(ordinals.len());
+    for (position, node) in core.rendered().iter().enumerate() {
+        let Some(style) = core.style(node.style_of) else {
+            continue;
+        };
+        let mut converted = node_of(core, node, style, position, tree.slot(core, position));
+        converted.index = ordinals[position];
+        out.push(converted);
+    }
+    out
+}
+
 #[derive(Default)]
 pub struct Frames {
     pub nodes: Vec<SnNode>,
@@ -2142,7 +2157,7 @@ pub unsafe extern "C" fn sn_core_svg_image(
     export_svg(Some(svg_image), key, svg_commands, svg_clips, svg_stops)
 }
 
-fn export_svg(
+pub(crate) fn export_svg(
     list: Option<&crate::vector::DisplayList>,
     key: u64,
     svg_commands: &mut Vec<SnSvgCommand>,

@@ -346,6 +346,11 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
 ];
+export const SVG_PIXEL_SKIPPED: Record<string, string> = {
+  SvgForeignObject: "foreign",
+  SvgGeometry: "broken",
+  SvgText: "glyphs",
+};
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];
