@@ -1,0 +1,111 @@
+import { runInNewContext } from "node:vm";
+import { decode, encode } from "./dom/frame-wire.ts";
+
+export type FrameMessage = { data: unknown; targetOrigin: string };
+
+type Send = (type: string, detail: Record<string, unknown>) => void;
+
+function configOf(html: string): {
+  attributes: Array<[string, string]>;
+  key: string;
+} {
+  const raw = /data-config="([^"]*)"/.exec(html)?.[1] ?? "{}";
+  return JSON.parse(raw.replaceAll("&quot;", '"').replaceAll("&amp;", "&")) as {
+    attributes: Array<[string, string]>;
+    key: string;
+  };
+}
+
+export class HeadlessFrame {
+  private readonly key: string;
+  private readonly send: Send;
+  private isOpen = true;
+  readonly handle: number;
+  readonly node: number;
+  readonly url: string;
+  readonly attributes: Map<string, string>;
+  readonly messages: Array<FrameMessage> = [];
+  readonly navigations: Array<string> = [];
+  loads = 0;
+
+  constructor(handle: number, node: number, page: unknown, send: Send) {
+    const [url = "", html = ""] = Array.isArray(page)
+      ? (page as Array<string>)
+      : [];
+    const config = configOf(html);
+    this.handle = handle;
+    this.node = node;
+    this.url = url;
+    this.attributes = new Map(config.attributes);
+    this.key = config.key;
+    this.send = send;
+    setTimeout(() => {
+      this.shell({ type: "ready" });
+      this.load();
+    }, 0);
+  }
+
+  private load(): void {
+    this.loads += 1;
+    this.shell({ type: "load" });
+  }
+
+  private shell(detail: Record<string, unknown>): void {
+    if (!this.isOpen) return;
+    this.send("message", {
+      data: JSON.stringify({ ...detail, key: this.key }),
+    });
+  }
+
+  get origin(): string {
+    const src = this.attributes.get("src");
+    if (src == null || this.attributes.has("srcdoc"))
+      return new URL(this.url).origin;
+    try {
+      return new URL(src).origin;
+    } catch {
+      return "null";
+    }
+  }
+
+  run(script: string): void {
+    runInNewContext(script, {
+      __sveltenative: {
+        post: (data: string, targetOrigin: string) => {
+          if (targetOrigin !== "*" && targetOrigin !== this.origin) return;
+          this.messages.push({ data: decode(data), targetOrigin });
+        },
+        set: (name: string, value: string | null) => {
+          if (value == null) this.attributes.delete(name);
+          else this.attributes.set(name, value);
+          if (name === "src" || name === "srcdoc")
+            setTimeout(() => this.load(), 0);
+        },
+        navigate: (url: string) => {
+          this.navigations.push(url);
+          setTimeout(() => this.load(), 0);
+        },
+      },
+    });
+  }
+
+  reply(data: unknown, origin = this.origin): void {
+    this.shell({ type: "message", data: encode(data), origin });
+  }
+
+  focus(): void {
+    this.shell({ type: "focus" });
+  }
+
+  open(url: string): void {
+    this.send("open", { url });
+  }
+
+  navigateTop(url: string): void {
+    this.send("navigate", { url });
+  }
+
+  close(): void {
+    this.isOpen = false;
+  }
+}
