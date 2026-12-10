@@ -44,7 +44,7 @@ export type NativeViewFactory<
 
 export type NativeEmitter<Detail> = (detail: Detail) => void;
 
-export type WebModule<
+export type NativeWebModule<
   Functions extends NativeFunctions,
   Events extends NativeEvents,
 > = {
@@ -57,7 +57,7 @@ export type WebModule<
 export type NativeModuleOptions<
   Functions extends NativeFunctions,
   Events extends NativeEvents,
-> = { web?: WebModule<Functions, Events> };
+> = { web?: NativeWebModule<Functions, Events> };
 
 export type NativeModule<
   Functions extends NativeFunctions,
@@ -119,7 +119,7 @@ export function createRef<Methods extends NativeFunctions>(
       if (typeof key !== "string" || key === "then") return;
       return (...args: Array<unknown>) => {
         if (slot.invoke == null)
-          throw new Error(`The ${name} view isn't mounted`);
+          throw new Error(`the ${name} view isn't mounted`);
         return slot.invoke(key, args);
       };
     },
@@ -131,3 +131,24 @@ export function bindRef(ref: object | undefined, invoke: Invoke | null): void {
   const slot = Reflect.get(ref, SLOT) as Slot | undefined;
   if (slot != null) slot.invoke = invoke;
 }
+
+export type MenuEntry =
+  | { kind: "section"; title?: string | undefined; children: Array<MenuEntry> }
+  | {
+      kind: "item" | "checkbox" | "radio";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      destructive?: boolean;
+      checked?: boolean;
+      shortcut?: string;
+      icon?: number;
+    }
+  | {
+      kind: "submenu";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      icon?: number;
+      children: Array<MenuEntry>;
+    };

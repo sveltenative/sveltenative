@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
 import dev.sveltenative.Clients
+import dev.sveltenative.DevApi
 import dev.sveltenative.HubSocket
 import dev.sveltenative.SvelteNativeView
 import java.io.IOException
@@ -16,6 +17,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 
+@OptIn(DevApi::class)
 class DevActivity : ComponentActivity() {
   private val main = Handler(Looper.getMainLooper())
   private val http by lazy { Clients.http(this) }

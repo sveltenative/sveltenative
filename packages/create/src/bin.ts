@@ -11,7 +11,7 @@ const [directory] = positionals;
 try {
   if (directory == null)
     throw new Error(
-      `Usage: pnpm create sveltenative <directory> ${Object.keys(OPTIONS)
+      `usage: pnpm create sveltenative <directory> ${Object.keys(OPTIONS)
         .map((flag) => `[--${flag}]`)
         .join(" ")}`,
     );

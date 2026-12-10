@@ -269,7 +269,7 @@ class Session {
     args: Array<unknown>,
     handle: number,
   ): void {
-    if (!METHODS.has(method)) throw new TypeError(`Unknown method ${method}`);
+    if (!METHODS.has(method)) throw new TypeError(`unknown method ${method}`);
     const owner = this.ownerOf(target);
     if (owner != null) activate(owner);
     const decoded = QUERIES.has(method)
@@ -324,7 +324,7 @@ class Session {
   ): Promise<void> {
     try {
       if (!CACHE_METHODS.has(method))
-        throw new TypeError(`Unknown method ${method}`);
+        throw new TypeError(`unknown method ${method}`);
       const target =
         cacheName == null
           ? this.engine.caches
@@ -418,7 +418,7 @@ class Session {
         return;
       }
       default: {
-        throw new TypeError(`Unknown storage operation ${op}`);
+        throw new TypeError(`unknown storage operation ${op}`);
       }
     }
   }

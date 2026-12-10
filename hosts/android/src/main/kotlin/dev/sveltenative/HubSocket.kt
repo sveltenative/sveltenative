@@ -9,7 +9,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
-class HubSocket(
+@DevApi
+public class HubSocket(
   http: OkHttpClient,
   server: HttpUrl,
   private val onMessage: (String) -> Unit,
@@ -40,11 +41,11 @@ class HubSocket(
       },
     )
 
-  fun send(text: String) {
+  public fun send(text: String) {
     if (isOpen) socket.send(text) else pending.add(text)
   }
 
-  fun close() {
+  public fun close() {
     isClosed = true
     socket.cancel()
   }

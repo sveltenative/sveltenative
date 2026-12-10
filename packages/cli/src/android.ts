@@ -35,8 +35,8 @@ function registration(shell: Shell): string {
   const body =
     modules.length === 0
       ? ""
-      : `\n    SvelteNativeView.register(${modules.map((name) => `{ ${name}() }`).join(", ")})`;
-  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.SvelteNativeView\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+      : `\n    registerModules(${modules.map((name) => `{ ${name}() }`).join(", ")})`;
+  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
 function overlay(shell: Shell): string {

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import type { AXNode, HeadlessElement } from "@sveltenative/core/headless";
+import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { ReaderTree } from "@sveltenative/core/internal/a11y";
+import { internals } from "#headless-internals";
 import { render, walk } from "@sveltenative/core/headless";
 import { readerMismatches } from "@sveltenative/core/internal/a11y";
 import Native from "./fixtures/native/Native.svelte";
@@ -9,9 +10,9 @@ import Sized from "./fixtures/native/Sized.svelte";
 
 type App = ReturnType<typeof render>;
 
-function byClass(app: App, name: string): HeadlessElement {
+function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -19,16 +20,16 @@ it("creates a native view on the element with its props and node", async () => {
   const app = render(Native);
   const view = app.natives.view("Dial");
   const element = byClass(app, "dial");
-  expect(view.node).toBe(element.nodeId);
+  expect(view.element).toBe(element);
   expect(view.props).toEqual({ value: 3, label: "Volume 3" });
-  expect(element.attributes.get("data-sveltenative-view")).toBe("Dial");
+  expect(element.dataset.sveltenativeView).toBe("Dial");
   expect(app.rect(element)).toMatchObject({ width: 128, height: 48 });
   await app.destroy();
 });
 
 it("sends only the props that changed", async () => {
   const app = render(Native);
-  app.click(byClass(app, "more"));
+  app.tap(byClass(app, "more"));
   expect(app.natives.log.filter((call) => call.method === "update")).toEqual([
     { name: "Dial", method: "update", args: [{ value: 4, label: "Volume 4" }] },
   ]);
@@ -49,8 +50,8 @@ it("delivers native events to callbacks and answers synchronously", async () => 
 
 it("destroys the native view when the element goes away", async () => {
   const app = render(Native);
-  app.click(byClass(app, "hide"));
-  expect(app.natives.custom.size).toBe(0);
+  app.tap(byClass(app, "hide"));
+  expect(internals(app).natives.custom.size).toBe(0);
   expect(app.natives.log.at(-1)).toEqual({
     name: "Dial",
     method: "destroy",
@@ -83,7 +84,7 @@ it("calls module functions synchronously and asynchronously", async () => {
   });
   expect(Clock.now()).toBe(42);
   expect(() => Clock.fail()).toThrow("no clock");
-  app.click(byClass(app, "zone"));
+  app.tap(byClass(app, "zone"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   app.settle();
   expect(app.text(byClass(app, "state"))).toBe("3|0|Europe/Paris");
@@ -108,18 +109,18 @@ it("records calls to a module without a stub", async () => {
 it("observes module events only while something listens", async () => {
   const app = render(Native);
   expect(app.natives.isObserved("Clock", "tick")).toBe(false);
-  app.click(byClass(app, "listen"));
+  app.tap(byClass(app, "listen"));
   expect(app.natives.isObserved("Clock", "tick")).toBe(true);
   app.natives.emit("Clock", "tick", { count: 5 });
   expect(app.text(byClass(app, "state"))).toBe("3|5|");
-  app.click(byClass(app, "listen"));
+  app.tap(byClass(app, "listen"));
   expect(app.natives.isObserved("Clock", "tick")).toBe(false);
   await app.destroy();
 });
 
-function readerFor(root: AXNode): ReaderTree {
+function readerFor(root: HeadlessAXNode): ReaderTree {
   const elements: ReaderTree["containers"][number]["elements"] = [];
-  const visit = (node: AXNode): void => {
+  const visit = (node: HeadlessAXNode): void => {
     const kind = node.kind ?? "none";
     if (kind !== "none" && (kind !== "text" || (node.name ?? "") !== "")) {
       const checked = node.checked ?? node.pressed;
@@ -157,9 +158,9 @@ it("expects the screen reader to reach the native view and the element's childre
 
 it("tears down native views and observers with the app", async () => {
   const app = render(Native);
-  app.click(byClass(app, "listen"));
+  app.tap(byClass(app, "listen"));
   expect(app.natives.isObserved("Clock", "tick")).toBe(true);
-  const { natives } = app;
+  const natives = internals(app).natives;
   await app.destroy();
   expect(natives.custom.size).toBe(0);
   expect(natives.log.slice(-2)).toEqual(
@@ -177,8 +178,8 @@ it("sizes the element to the native view's natural size", async () => {
   expect(app.rect(element)).toMatchObject({ width: 0, height: 0 });
   app.natives.resize(app.natives.view("Dial"), 80.4, 31);
   expect(app.rect(element)).toMatchObject({ width: 81, height: 31 });
-  app.click(byClass(app, "hide"));
-  expect(app.natives.custom.size).toBe(0);
+  app.tap(byClass(app, "hide"));
+  expect(internals(app).natives.custom.size).toBe(0);
   await app.destroy();
 });
 
@@ -196,7 +197,7 @@ it("calls the view's methods through a ref", async () => {
   const app = render(Sized, {
     views: { Dial: { peek: () => 7, reset: async (to: number) => `to ${to}` } },
   });
-  app.click(byClass(app, "reset"));
+  app.tap(byClass(app, "reset"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   app.settle();
   expect(app.text(byClass(app, "result"))).toBe("7 to 2");
@@ -210,5 +211,5 @@ it("calls the view's methods through a ref", async () => {
 
 it("throws from a ref whose view isn't mounted", () => {
   const ref = dial.ref();
-  expect(() => ref.peek()).toThrow("The Dial view isn't mounted");
+  expect(() => ref.peek()).toThrow("the Dial view isn't mounted");
 });

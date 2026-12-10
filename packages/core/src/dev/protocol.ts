@@ -1,3 +1,5 @@
+import type { HostEnv } from "#host";
+
 export const HUB_PATH = "/__sveltenative";
 export const CLIENT_PATH = "/__sveltenative/client.js";
 export const RELEASE_DRIVER = Symbol.for("sveltenative.driver");
@@ -20,7 +22,7 @@ export const OPERATIONS = {
       "Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects.",
   },
   layout: {
-    args: "<selector>",
+    args: "[selector]",
     summary:
       "Prints the border box of the matched element in viewport coordinates.",
   },
@@ -31,7 +33,7 @@ export const OPERATIONS = {
   },
   screenshot: { args: "", summary: "Saves a PNG screenshot of the device." },
   tap: {
-    args: "<selector | x,y>",
+    args: "<selector> | <x> <y>",
     summary:
       "Taps the center of the matched element, or a point, through the host's own touch handling.",
   },
@@ -75,7 +77,7 @@ export const OPERATIONS = {
       "Scrolls a container over a distance and duration on the display link and reports the long and dropped frames.",
   },
   prefer: {
-    args: "[dark=<bool>] [fontScale=<n>] [reducedMotion=<bool>] [width=<px>] [height=<px>]",
+    args: "[dark=<bool>] [font-scale=<n>] [reduced-motion=<bool>] [width=<px>] [height=<px>]",
     summary:
       "Changes the device's preferences (dark mode, text scale, reduced motion, and, where the viewport can change, its size).",
   },
@@ -107,6 +109,7 @@ export const OPERATIONS = {
       "Navigates to a URL, through the SvelteKit router when the app uses it.",
   },
   back: { args: "", summary: "Goes back one entry in the history." },
+  forward: { args: "", summary: "Goes forward one entry in the history." },
   url: { args: "", summary: "Prints the current URL." },
 } as const satisfies Record<string, { args: string; summary: string }>;
 
@@ -137,4 +140,57 @@ export type Message =
 
 export function isOp(name: string): name is Op {
   return Object.hasOwn(OPERATIONS, name);
+}
+
+export function pointOf(args: Array<string>): { x: number; y: number } | null {
+  if (args.length !== 2) return null;
+  const [x, y] = args.map(Number);
+  if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y))
+    return null;
+  return { x, y };
+}
+
+export function dragOf(args: Array<string>): {
+  from: [x: number, y: number];
+  to: [x: number, y: number];
+  duration: number;
+} {
+  const [x, y, toX, toY, duration = 300] = args.map(Number);
+  if (x == null || y == null || toX == null || toY == null)
+    throw new Error("drag needs <x1> <y1> <x2> <y2>");
+  for (const value of [x, y, toX, toY, duration])
+    if (!Number.isFinite(value))
+      throw new TypeError(`drag needs numbers, not ${args.join(" ")}`);
+  return { from: [x, y], to: [toX, toY], duration };
+}
+
+export function preferences(args: Array<string>): HostEnv {
+  const env: HostEnv = {};
+  for (const arg of args) {
+    const [key, value = ""] = arg.split("=", 2);
+    const isOn = value !== "false" && value !== "0";
+    switch (key) {
+      case "dark": {
+        env.dark = isOn;
+        break;
+      }
+      case "reduced-motion": {
+        env.reducedMotion = isOn;
+        break;
+      }
+      case "font-scale": {
+        env.fontScale = Number(value);
+        break;
+      }
+      case "width":
+      case "height": {
+        env[key] = Number(value);
+        break;
+      }
+      default: {
+        throw new Error(`unknown preference ${arg}`);
+      }
+    }
+  }
+  return env;
 }

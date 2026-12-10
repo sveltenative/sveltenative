@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { NativeDetail } from "@sveltenative/core/native";
+  import type { NativeDetail } from "@sveltenative/core/internal/native";
   import type { DialogContentProps } from "bits-ui";
   import { AlertDialog, Dialog } from "bits-ui";
   import { createAttachmentKey } from "svelte/attachments";

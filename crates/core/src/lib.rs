@@ -2337,6 +2337,11 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
+    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+        self.tree.get(id)?;
+        select::matches(&self.tree, id, selector)
+    }
+
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<&str> {
         self.tree.element(id)?.attr(name)
     }

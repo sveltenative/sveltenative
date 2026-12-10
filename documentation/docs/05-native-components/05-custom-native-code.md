@@ -292,7 +292,7 @@ The CLI compiles the Swift files in `ios/` and the Kotlin files in `android/` in
 
 Because the CLI reads the same field from your app's direct dependencies, an npm package can ship native code with its TypeScript and work without setup.
 
-If you'd rather write your own app delegate or activity, call `SvelteNativeView.register(DeviceModule.self)` on iOS or `SvelteNativeView.register(::DeviceModule)` on Android before the first view appears.
+If you'd rather write your own app delegate or activity, call `registerModules(DeviceModule.self)` on iOS or `registerModules(::DeviceModule)` on Android before the first view appears.
 
 ## The dev app
 
@@ -373,7 +373,7 @@ it("binds the slider and reads the battery", async () => {
   app.natives.emit(slider, "change", { value: 64 });
   expect(slider.props.value).toBe(64);
 
-  app.click(app.byText("Tap"));
+  app.tap(app.byText("Tap"));
   expect(app.natives.log).toContainEqual({
     name: "Device",
     method: "haptic",

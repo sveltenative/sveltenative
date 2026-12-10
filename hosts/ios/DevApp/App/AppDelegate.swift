@@ -1,4 +1,4 @@
-import SvelteNative
+@_spi(Dev) import SvelteNative
 import UIKit
 
 @main

@@ -1,5 +1,11 @@
 import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
+import {
+  dom,
+  internals,
+  own,
+  pseudo,
+} from "@sveltenative/core/internal/headless";
 import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
@@ -182,17 +188,18 @@ function outerSvg(element: SNElement): SNElement | null {
 
 function headlessPseudos(
   app: ReturnType<typeof render>,
-  element: SNElement,
+  element: HTMLElement,
   index: number,
 ): Array<Pseudo> {
   const out: Array<Pseudo> = [];
   for (const kind of PSEUDOS) {
-    const id = app.pseudo(element, `::${kind}`);
-    const rect = id == null ? null : app.core.rect(id);
+    const id = pseudo(app, element, `::${kind}`);
+    const rect = id == null ? null : internals(app).core.rect(id);
     if (id == null || rect == null) continue;
     const styles: Record<string, string> = {};
     for (const property of PSEUDO_PROPERTIES)
-      styles[property] = app.core.computed(id, property) ?? "(unsupported)";
+      styles[property] =
+        internals(app).core.computed(id, property) ?? "(unsupported)";
     out.push({ where: `#${index} ::${kind}`, rect, styles });
   }
   return out;
@@ -206,8 +213,10 @@ async function headlessMeasure(name: string): Promise<Measurement> {
   vi.unstubAllGlobals();
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
-  const ids = [...app.elements()].map((element) => element.nodeId);
-  for (const [index, element] of [...app.elements()].entries()) {
+  const elements = [...app.elements()];
+  const ids = elements.map((element) => own(element).nodeId);
+  for (const [index, element] of elements.entries()) {
+    const node = own(element);
     pseudos.push(...headlessPseudos(app, element, index));
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
@@ -226,25 +235,25 @@ async function headlessMeasure(name: string): Promise<Measurement> {
         rect.height,
       ],
     );
-    const target = app.core.hitTest(x + width / 2, y + height / 2);
+    const target = internals(app).core.hitTest(x + width / 2, y + height / 2);
     const hit = target == null ? -1 : ids.indexOf(target);
-    const owner = outerSvg(element);
+    const owner = outerSvg(node);
     const commands =
-      owner == null || !SHAPES.includes(element.tag)
+      owner == null || !SHAPES.includes(node.tag)
         ? []
-        : (app.core
-            .svg(owner.nodeId)
+        : (internals(app)
+            .core.svg(owner.nodeId)
             ?.commands.filter((item) =>
-              element.tag === "text" || element.tag === "tspan"
-                ? item.kind === "text" && isWithin(item.node, element)
-                : item.node === element.nodeId,
+              node.tag === "text" || node.tag === "tspan"
+                ? item.kind === "text" && isWithin(item.node, node)
+                : item.node === node.nodeId,
             ) ?? []);
     const command = commands[0];
     const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = union(commands);
     const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
       command?.transform ?? [];
     out.push({
-      tag: element.tag,
+      tag: node.tag,
       rect: [x, y, width, height],
       rects,
       text,
@@ -434,7 +443,7 @@ async function headlessSeek(name: string, time: number): Promise<Seeked> {
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   for (const element of app.elements())
-    if (element.attributes.has("data-seek")) element.classList.add("on");
+    if (Object.hasOwn(element.dataset, "seek")) element.classList.add("on");
   for (const animation of nativeDocument.getAnimations() as Array<Animation>) {
     animation.pause();
     animation.currentTime = time;
@@ -483,7 +492,7 @@ async function headlessScroll(name: string, offset: number): Promise<Seeked> {
   const app = render(component, { viewport: VIEWPORT });
   app.settle();
   for (const element of app.elements())
-    if (element.attributes.has("data-scroll")) element.scrollTop = offset;
+    if (Object.hasOwn(element.dataset, "scroll")) element.scrollTop = offset;
   app.settle();
   const out: Seeked = [];
   for (const element of app.elements()) {
@@ -597,15 +606,15 @@ async function headlessPaint(name: string): Promise<Painted> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
-  const ids = [...app.elements()].map((element) => element.nodeId);
-  const pairs = app.core.paintLayers();
+  const ids = [...app.elements()].map((element) => own(element).nodeId);
+  const pairs = internals(app).core.paintLayers();
   const byId = new Map<number, number>();
   for (let index = 0; index < pairs.length; index += 2)
     byId.set(pairs[index] ?? -1, pairs[index + 1] ?? -1);
   const layers = ranks(ids.map((id) => byId.get(id) ?? -1));
   const hits = gridPoints().map(([x, y]) =>
     PIXEL.map(([dx, dy]) => {
-      const target = app.core.hitTest(x + dx, y + dy);
+      const target = internals(app).core.hitTest(x + dx, y + dy);
       return target == null ? -1 : ids.indexOf(target);
     }),
   );
@@ -717,18 +726,18 @@ async function headlessRtlScroll(
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
-  const html = nativeDocument.documentElement;
+  const html = dom(nativeDocument.documentElement);
   html.setAttribute("dir", RTL_SCROLL_FIXTURES.get(name) ?? "ltr");
   app.settle();
   const all = [...app.elements()];
   const scrollers = [
     html,
-    ...all.filter((element) => element.attributes.has("data-scroll")),
+    ...all.filter((element) => Object.hasOwn(element.dataset, "scroll")),
   ];
   for (const step of steps) {
     scrollStep(
       scrollers,
-      all.filter((element) => element.attributes.has("data-target")),
+      all.filter((element) => Object.hasOwn(element.dataset, "target")),
       step,
     );
     app.settle();

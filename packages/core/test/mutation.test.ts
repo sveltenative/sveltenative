@@ -16,7 +16,7 @@ it("reports Svelte's updates in a microtask, after the update", async () => {
     characterData: true,
     characterDataOldValue: true,
   });
-  app.click(button);
+  app.tap(button);
   expect(seen).toEqual([]);
   await Promise.resolve();
   expect(seen).toEqual([["characterData", "Count: 0", "Count: 1"]]);

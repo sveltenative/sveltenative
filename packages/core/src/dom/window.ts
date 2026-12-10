@@ -677,6 +677,10 @@ class VisualViewport extends EventTarget {
 
 const visualViewport = new VisualViewport();
 
+export function hasHistoryEntry(delta: number): boolean {
+  return history.entries[history.index + delta] != null;
+}
+
 export function keyboardChanged(inset: number): void {
   if (inset === visualViewport.keyboard) return;
   visualViewport.keyboard = inset;

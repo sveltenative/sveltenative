@@ -6,8 +6,8 @@
     DropdownMenu,
     Popover,
     Tooltip,
-  } from "@sveltenative/ui/bits";
-  import { Drawer } from "@sveltenative/ui/vaul";
+  } from "@sveltenative/ui/internal/bits";
+  import { Drawer } from "@sveltenative/ui/internal/vaul";
 
   let dialog = $state(false);
   let alert = $state(false);

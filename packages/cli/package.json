@@ -12,10 +12,10 @@
     "node": ">=26"
   },
   "exports": {
-    "./android": "./src/android.ts",
-    "./build": "./src/build.ts",
-    "./ios": "./src/ios.ts",
-    "./stamp": "./src/stamp.ts"
+    "./internal/android": "./src/android.ts",
+    "./internal/build": "./src/build.ts",
+    "./internal/ios": "./src/ios.ts",
+    "./internal/stamp": "./src/stamp.ts"
   },
   "bin": {
     "sveltenative": "./src/cli.ts"

@@ -19,11 +19,11 @@ describe("counter", () => {
     });
 
     const before = app.rect(button);
-    app.click(button);
+    app.tap(button);
     expect(app.text(button)).toBe("Count: 1");
     expect(app.rect(button)).toEqual(before);
 
-    for (let i = 0; i < 9; i++) app.click(button);
+    for (let i = 0; i < 9; i++) app.tap(button);
     expect(app.text(button)).toBe("Count: 10");
     expect(app.rect(button).width).toBe(before.width + 16);
     await app.destroy();

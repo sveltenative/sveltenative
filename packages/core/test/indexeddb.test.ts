@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { HeadlessData } from "#headless-data";
+import { dataStore, HeadlessData } from "#headless-data";
 import { Blob, File } from "#web/form-data";
 import type { Globals } from "./storage-host.ts";
 import { launch } from "./storage-host.ts";
@@ -303,7 +303,7 @@ it("fires complete only after the host stored the transaction", async () => {
   const db = await open(globals, "durable", 1, (connection) => {
     connection.createObjectStore("items");
   });
-  const write = vi.spyOn(data, "write");
+  const write = vi.spyOn(dataStore(data), "write");
   const transaction = db.transaction("items", "readwrite");
   transaction.objectStore("items").put("value", 1);
   let isCompleted = false;
@@ -327,7 +327,7 @@ it("aborts with the host's error when a commit fails", async () => {
   const db = await open(globals, "failing", 1, (connection) => {
     connection.createObjectStore("items");
   });
-  vi.spyOn(data, "write").mockImplementation(() => {
+  vi.spyOn(dataStore(data), "write").mockImplementation(() => {
     throw new Error("disk full");
   });
   const transaction = db.transaction("items", "readwrite");
@@ -354,9 +354,10 @@ it("loads a large database without blocking for longer than a frame", async () =
   db.close();
 
   const second = launch(data);
-  const read = data.read.bind(data);
+  const store = dataStore(data);
+  const read = store.read.bind(store);
   let hostTime = 0;
-  vi.spyOn(data, "read").mockImplementation((...args) => {
+  vi.spyOn(store, "read").mockImplementation((...args) => {
     const started = performance.now();
     const entries = read(...args);
     hostTime += performance.now() - started;

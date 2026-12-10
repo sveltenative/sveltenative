@@ -12,7 +12,7 @@ private let measure: SnMeasure = { context, text, font in
 }
 
 @MainActor
-public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
+@_spi(Dev) public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
   let baseURL: URL?
