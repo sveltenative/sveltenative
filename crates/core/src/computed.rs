@@ -407,22 +407,40 @@ pub fn shorthand(
     if let Some((shape, names)) = longhands(name) {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let values = read(&names)?;
+        let sides = |values: &[String]| -> Option<String> {
+            let [top, right, bottom, left] = values else {
+                return None;
+            };
+            let count = if right != left {
+                4
+            } else if top != bottom {
+                3
+            } else if top != right {
+                2
+            } else {
+                1
+            };
+            Some(values[..count].join(" "))
+        };
+        if name == "border-radius" {
+            let axes: Vec<(String, String)> = values
+                .iter()
+                .map(|value| match value.split_once(' ') {
+                    Some((x, y)) => (x.to_owned(), y.to_owned()),
+                    None => (value.clone(), value.clone()),
+                })
+                .collect();
+            let across: Vec<String> = axes.iter().map(|(x, _)| x.clone()).collect();
+            let down: Vec<String> = axes.iter().map(|(_, y)| y.clone()).collect();
+            let (across, down) = (sides(&across)?, sides(&down)?);
+            return Some(if across == down {
+                across
+            } else {
+                format!("{across} / {down}")
+            });
+        }
         return Some(match shape {
-            Shape::Sides => {
-                let [top, right, bottom, left] = &values[..] else {
-                    return None;
-                };
-                let count = if right != left {
-                    4
-                } else if top != bottom {
-                    3
-                } else if top != right {
-                    2
-                } else {
-                    1
-                };
-                values[..count].join(" ")
-            }
+            Shape::Sides => sides(&values)?,
             Shape::Pair if values[0] == values[1] => values[0].clone(),
             Shape::Pair | Shape::All => values.join(" "),
             Shape::Same if values.iter().all(|value| *value == values[0]) => values[0].clone(),

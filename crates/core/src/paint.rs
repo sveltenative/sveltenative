@@ -137,6 +137,26 @@ pub const OUTLINE_STYLES: [&str; 10] = [
     "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
 ];
 const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
+pub const BLEND_MODES: [&str; 18] = [
+    "normal",
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "plus-lighter",
+    "plus-darker",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paint {
@@ -159,6 +179,8 @@ pub struct Paint {
     pub outline_color: ColorValue,
     pub outline_offset: f32,
     pub filters: Vec<Filter>,
+    pub backdrop: Vec<Filter>,
+    pub blend: u8,
     pub will_change: Rc<str>,
     pub overscroll: [u8; 2],
     pub isolate: bool,
@@ -187,6 +209,8 @@ impl Default for Paint {
             outline_color: ColorValue::Current,
             outline_offset: 0.0,
             filters: Vec::new(),
+            backdrop: Vec::new(),
+            blend: 0,
             will_change: Rc::from("auto"),
             overscroll: [0, 0],
             isolate: false,
@@ -309,6 +333,115 @@ fn filter(name: &str, args: &str, units: &Units, dark: bool) -> Option<Filter> {
         amount,
         shadow,
     })
+}
+
+pub fn tile(
+    origin: [f32; 4],
+    position: [Len; 2],
+    size: [Option<f32>; 2],
+    fit: Option<bool>,
+    repeat: [u8; 2],
+    natural: Option<[f32; 2]>,
+) -> ([f32; 4], [f32; 2]) {
+    let area = [origin[2], origin[3]];
+    let natural = natural.filter(|[w, h]| *w > 0.0 && *h > 0.0);
+    let mut extent = match (fit, size, natural) {
+        (Some(cover), _, Some([w, h])) => {
+            let (x, y) = (area[0] / w, area[1] / h);
+            let scale = if cover { x.max(y) } else { x.min(y) };
+            [w * scale, h * scale]
+        }
+        (Some(_), _, None) => area,
+        (None, [Some(x), Some(y)], _) => [x, y],
+        (None, [Some(x), None], Some([w, h])) => [x, x * h / w],
+        (None, [None, Some(y)], Some([w, h])) => [y * w / h, y],
+        (None, [None, None], Some(natural)) => natural,
+        (None, [x, y], None) => [x.unwrap_or(area[0]), y.unwrap_or(area[1])],
+    };
+    let auto = [
+        fit.is_none() && size[0].is_none(),
+        fit.is_none() && size[1].is_none(),
+    ];
+    for axis in 0..2 {
+        let other = 1 - axis;
+        if repeat[axis] != 2 || area[axis] <= 0.0 || extent[axis] <= 0.0 {
+            continue;
+        }
+        let count = (area[axis] / extent[axis]).round().max(1.0);
+        let rounded = area[axis] / count;
+        if auto[other] && repeat[other] != 2 {
+            extent[other] *= rounded / extent[axis];
+        }
+        extent[axis] = rounded;
+    }
+    let mut rect = [0.0; 4];
+    let mut step = [0.0; 2];
+    for axis in 0..2 {
+        let length = extent[axis];
+        rect[axis + 2] = length;
+        rect[axis] = origin[axis] + position[axis].resolve(area[axis] - length);
+        if length <= 0.0 {
+            continue;
+        }
+        match repeat[axis] {
+            1 => {
+                let count = (area[axis] / length).floor();
+                if count > 1.0 {
+                    let gap = ((area[axis] - count * length) / (count - 1.0) * 64.0).round() / 64.0;
+                    rect[axis] = origin[axis];
+                    step[axis] = length + gap;
+                }
+            }
+            3 => {}
+            _ => step[axis] = length,
+        }
+    }
+    (rect, step)
+}
+
+fn shade(color: Rgba, lighter: bool) -> Rgba {
+    let channels = [color.r, color.g, color.b].map(|c| c.clamp(0.0, 1.0));
+    let value = channels.into_iter().fold(0.0, f32::max);
+    let gray = |level: f32| Rgba {
+        r: level / 255.0,
+        g: level / 255.0,
+        b: level / 255.0,
+        a: color.a,
+        modern: None,
+    };
+    if lighter && value == 0.0 {
+        return gray(84.0);
+    }
+    if !lighter && channels == [1.0; 3] {
+        return gray(171.0);
+    }
+    let scale = if lighter {
+        (value + 0.33).min(1.0) / value
+    } else {
+        ((value - 0.33) / value).max(0.0)
+    };
+    let [r, g, b] = channels.map(|c| ((c * scale).min(1.0) * 255.999_98).floor() / 255.0);
+    Rgba {
+        r,
+        g,
+        b,
+        a: color.a,
+        modern: None,
+    }
+}
+
+pub fn bevel(color: Rgba) -> [Rgba; 2] {
+    let level = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round();
+    let distance: f32 = [color.r, color.g, color.b]
+        .into_iter()
+        .map(|c| level(c).powi(2))
+        .sum();
+    if distance < 3.0 * 32.0_f32.powi(2) {
+        let base = shade(color, true);
+        [base, shade(base, true)]
+    } else {
+        [shade(color, false), shade(color, true)]
+    }
 }
 
 pub type Matrix = [f64; 16];
@@ -783,6 +916,8 @@ pub fn is_longhand(name: &str) -> bool {
             | "outline-color"
             | "outline-offset"
             | "filter"
+            | "backdrop-filter"
+            | "mix-blend-mode"
             | "will-change"
             | "overscroll-behavior-x"
             | "overscroll-behavior-y"
@@ -919,20 +1054,29 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "outline-offset" => px(value, units)
             .map(|offset| paint.outline_offset = offset)
             .is_some(),
-        "filter" => {
-            if value == "none" {
-                paint.filters.clear();
-                return true;
-            }
-            functions(value)
-                .and_then(|list| {
+        "filter" | "backdrop-filter" => {
+            let parsed = if value == "none" {
+                Some(Vec::new())
+            } else {
+                functions(value).and_then(|list| {
                     list.into_iter()
                         .map(|(name, args)| filter(&name, args, units, dark))
                         .collect::<Option<Vec<Filter>>>()
                 })
-                .map(|filters| paint.filters = filters)
-                .is_some()
+            };
+            let Some(filters) = parsed else {
+                return false;
+            };
+            if name == "filter" {
+                paint.filters = filters;
+            } else {
+                paint.backdrop = filters;
+            }
+            true
         }
+        "mix-blend-mode" => keyword(&BLEND_MODES, value)
+            .map(|blend| paint.blend = blend)
+            .is_some(),
         "will-change" => {
             let items: Vec<&str> = values::split_top_level(value, ',')
                 .into_iter()
@@ -984,6 +1128,8 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "outline-color" => paint.outline_color = from.outline_color,
         "outline-offset" => paint.outline_offset = from.outline_offset,
         "filter" => paint.filters = from.filters.clone(),
+        "backdrop-filter" => paint.backdrop = from.backdrop.clone(),
+        "mix-blend-mode" => paint.blend = from.blend,
         "will-change" => paint.will_change = from.will_change.clone(),
         "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
         "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
@@ -1028,6 +1174,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut size_words: Vec<&str> = Vec::new();
         let mut repeat_words: Vec<&str> = Vec::new();
         let mut boxes: Vec<&str> = Vec::new();
+        let mut clip_text: Option<&str> = None;
         let mut after_slash = false;
         for part in words(layer) {
             let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
@@ -1051,8 +1198,12 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
             after_slash = false;
             if repeat(part).is_some() {
                 repeat_words.push(part);
-            } else if is_box(part) {
-                boxes.push(part);
+            } else if is_box(part) || (part == "text" && clip_text.is_none()) {
+                if part == "text" {
+                    clip_text = Some(part);
+                } else {
+                    boxes.push(part);
+                }
             } else if part == "scroll" {
             } else if is_position_word(part, units) {
                 position_words.push(part);
@@ -1077,10 +1228,9 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         columns[3].push(or(&repeat_words, "repeat"));
         columns[4].push(boxes.first().copied().unwrap_or("padding-box").to_owned());
         columns[5].push(
-            boxes
-                .get(1)
-                .or(boxes.first())
-                .copied()
+            clip_text
+                .or(boxes.get(1).copied())
+                .or(boxes.first().copied())
                 .unwrap_or("border-box")
                 .to_owned(),
         );
@@ -1406,22 +1556,32 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
         "outline-color" => paint.outline_color.resolve(current).to_css(),
         "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
-        "filter" if paint.filters.is_empty() => "none".to_owned(),
-        "filter" => paint
-            .filters
-            .iter()
-            .map(|filter| {
-                let name = FILTERS[usize::from(filter.kind)];
-                let amount = match (name, filter.shadow) {
-                    (_, Some(shadow)) => shadow_css(&shadow, current, true),
-                    ("blur", _) => format!("{}px", values::serialize_number(filter.amount)),
-                    ("hue-rotate", _) => format!("{}deg", values::serialize_number(filter.amount)),
-                    _ => values::serialize_number(filter.amount),
-                };
-                format!("{name}({amount})")
-            })
-            .collect::<Vec<String>>()
-            .join(" "),
+        "mix-blend-mode" => BLEND_MODES[usize::from(paint.blend)].to_owned(),
+        "filter" | "backdrop-filter" => {
+            let list = if name == "filter" {
+                &paint.filters
+            } else {
+                &paint.backdrop
+            };
+            if list.is_empty() {
+                return Some("none".to_owned());
+            }
+            list.iter()
+                .map(|filter| {
+                    let name = FILTERS[usize::from(filter.kind)];
+                    let amount = match (name, filter.shadow) {
+                        (_, Some(shadow)) => shadow_css(&shadow, current, true),
+                        ("blur", _) => format!("{}px", values::serialize_number(filter.amount)),
+                        ("hue-rotate", _) => {
+                            format!("{}deg", values::serialize_number(filter.amount))
+                        }
+                        _ => values::serialize_number(filter.amount),
+                    };
+                    format!("{name}({amount})")
+                })
+                .collect::<Vec<String>>()
+                .join(" ")
+        }
         "perspective" => match paint.perspective {
             None => "none".to_owned(),
             Some(distance) => format!("{}px", values::serialize_number(distance)),

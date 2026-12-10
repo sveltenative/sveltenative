@@ -101,6 +101,8 @@ impl Core {
                         | "rotate"
                         | "opacity"
                         | "filter"
+                        | "backdrop-filter"
+                        | "mix-blend-mode"
                         | "perspective"
                         | "isolation"
                 )
@@ -111,6 +113,8 @@ impl Core {
             || style.opacity < 1.0
             || paint.has_transform()
             || !paint.filters.is_empty()
+            || !paint.backdrop.is_empty()
+            || paint.blend != 0
             || paint.isolate
             || paint.perspective.is_some()
             || promised;

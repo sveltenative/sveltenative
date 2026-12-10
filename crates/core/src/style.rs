@@ -323,7 +323,7 @@ pub struct ComputedStyle {
     pub border_width: [f32; 4],
     pub border_style: [BorderStyle; 4],
     pub border_color: [ColorValue; 4],
-    pub border_radius: [Len; 4],
+    pub border_radius: [[Len; 2]; 4],
     pub box_sizing: BoxSizing,
     pub flex_direction: FlexDirection,
     pub flex_wrap: FlexWrap,
@@ -446,7 +446,7 @@ impl ComputedStyle {
             border_width: [3.0; 4],
             border_style: [BorderStyle::None; 4],
             border_color: [ColorValue::Current; 4],
-            border_radius: [Len::ZERO; 4],
+            border_radius: [[Len::ZERO; 2]; 4],
             box_sizing: BoxSizing::ContentBox,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
@@ -823,24 +823,43 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "place-content" => pair("align-content", "justify-content"),
         "place-self" => pair("align-self", "justify-self"),
         "border-radius" => {
-            let horizontal = value.split('/').next().unwrap_or(value);
-            let parts = values::split_top_level(horizontal, ' ');
-            let quad = if keyword {
-                Some([value; 4])
-            } else {
-                four(&parts)
+            let corners = [
+                "border-top-left-radius",
+                "border-top-right-radius",
+                "border-bottom-right-radius",
+                "border-bottom-left-radius",
+            ];
+            if keyword {
+                return corners
+                    .map(|corner| (corner.to_owned(), value.to_owned()))
+                    .to_vec();
+            }
+            let mut halves = value.splitn(2, '/');
+            let horizontal = halves.next().unwrap_or(value);
+            let vertical = halves.next();
+            fn quad(text: &str) -> Option<[&str; 4]> {
+                four(&values::split_top_level(text.trim(), ' '))
+            }
+            let Some(across) = quad(horizontal) else {
+                return Vec::new();
             };
-            quad.map(|[a, b, c, d]| {
-                [
-                    ("border-top-left-radius", a),
-                    ("border-top-right-radius", b),
-                    ("border-bottom-right-radius", c),
-                    ("border-bottom-left-radius", d),
-                ]
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .to_vec()
-            })
-            .unwrap_or_default()
+            let down = match vertical.map(quad) {
+                None => across,
+                Some(Some(down)) => down,
+                Some(None) => return Vec::new(),
+            };
+            corners
+                .into_iter()
+                .zip(across.into_iter().zip(down))
+                .map(|(corner, (x, y))| {
+                    let value = if x == y {
+                        x.to_owned()
+                    } else {
+                        format!("{x} {y}")
+                    };
+                    (corner.to_owned(), value)
+                })
+                .collect()
         }
         "border" => SIDES
             .iter()
@@ -1256,11 +1275,18 @@ impl ComputedStyle {
             return auto_or_len(value).map(|v| self.inset[i] = v).is_some();
         }
         if let Some(i) = corner_index(name) {
-            let first = values::split_top_level(value, ' ')
-                .first()
-                .copied()
-                .unwrap_or(value);
-            return len(first).map(|v| self.border_radius[i] = v).is_some();
+            let parts = values::split_top_level(value, ' ');
+            let radius = match parts[..] {
+                [both] => len(both)
+                    .filter(|l| l.px >= 0.0 && l.pct >= 0.0)
+                    .map(|l| [l, l]),
+                [x, y] => len(x)
+                    .zip(len(y))
+                    .filter(|(x, y)| x.px >= 0.0 && x.pct >= 0.0 && y.px >= 0.0 && y.pct >= 0.0)
+                    .map(|(x, y)| [x, y]),
+                _ => None,
+            };
+            return radius.map(|v| self.border_radius[i] = v).is_some();
         }
         if let Some(rest) = name.strip_prefix("border-") {
             for (i, side) in SIDES.iter().enumerate() {
@@ -1913,7 +1939,12 @@ impl ComputedStyle {
             return Some(auto(self.inset[i]));
         }
         if let Some(i) = corner_index(name) {
-            return Some(len(self.border_radius[i]));
+            let [x, y] = self.border_radius[i];
+            return Some(if x == y {
+                len(x)
+            } else {
+                format!("{} {}", len(x), len(y))
+            });
         }
         if let Some(rest) = name.strip_prefix("border-") {
             for (i, side) in SIDES.iter().enumerate() {
