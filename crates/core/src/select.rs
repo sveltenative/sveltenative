@@ -226,7 +226,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
     }
 
     fn parse_has(&self) -> bool {
-        false
+        true
     }
 
     fn parse_host(&self) -> bool {

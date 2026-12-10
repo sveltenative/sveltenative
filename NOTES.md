@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: `:has()`
+
+- The selector parser accepts `:has()`, which lets rules that use it apply, and `matches`, `closest`, and `querySelector` take it. The selectors crate already matches relative selectors. Once a sheet has a `:has()` rule, the core already restyles everything after any op, so the parser flag is the only new code this needs.
+- Tailwind's `has-*` and `group-has-*` variants compile to `:has()`, which component libraries use for form states. In the proof app, a form removes a 16px margin through `:has(> div:empty)`. Native kept the margin, which put every field lower than in Chromium.
+- A full restyle on each flush costs more on large pages. If that shows up in a profile, the next step is the invalidation Blink uses for `:has()`, which marks only the anchors whose subjects a change can reach.
+- Prior art checked: Blink's `:has()` invalidation design, WebKit's `:has()` style invalidation, and Stylo's relative selector invalidation.
+
 ### 2026-12-09: public entry points
 
 - `@sveltenative/core` has four public entry points: `.` (`start`), `/vite` (`sveltenative()`, plus the `AppOptions`, `IntlOptions`, and `KitConfig` types of its options), `/headless`, and `/native`. The docs cover only these four.
