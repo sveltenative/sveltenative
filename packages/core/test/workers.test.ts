@@ -282,3 +282,136 @@ describe("workers", () => {
     );
   });
 });
+
+type Note = { id: number; title: string; tag: string };
+
+function storage(): Worker {
+  return new Worker(new URL("fixtures/workers/storage.ts", import.meta.url), {
+    type: "module",
+  });
+}
+
+async function ask(
+  worker: Worker,
+  op: string,
+  value?: unknown,
+): Promise<unknown> {
+  worker.postMessage({ op, value });
+  const answer = await reply<{ result?: unknown; error?: string }>(worker);
+  if (answer.error != null) throw new Error(answer.error);
+  return answer.result;
+}
+
+async function done<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () =>
+      reject(request.error ?? new Error("failed")),
+    );
+  });
+}
+
+async function open(): Promise<IDBDatabase> {
+  const request = indexedDB.open("shared", 1);
+  request.onupgradeneeded = () => {
+    request.result
+      .createObjectStore("notes", { keyPath: "id" })
+      .createIndex("by_tag", "tag");
+  };
+  return done(request);
+}
+
+async function notes(): Promise<Array<Note>> {
+  const db = await open();
+  const all = await done(db.transaction("notes").objectStore("notes").getAll());
+  db.close();
+  return all as Array<Note>;
+}
+
+describe("storage in workers", () => {
+  it("lets a worker write records that the page reads", async () => {
+    const worker = storage();
+    expect(
+      await ask(worker, "write", [
+        { id: 1, title: "Buy film", tag: "film" },
+        { id: 2, title: "Call Ada", tag: "call" },
+      ]),
+    ).toBe(2);
+    const written = await notes();
+    expect(written.map((note) => note.title)).toEqual(["Buy film", "Call Ada"]);
+    expect(await ask(worker, "databases")).toEqual([
+      { name: "shared", version: 1 },
+    ]);
+    worker.terminate();
+  });
+
+  it("lets the page write records that a worker reads", async () => {
+    const db = await open();
+    const transaction = db.transaction("notes", "readwrite");
+    const store = transaction.objectStore("notes");
+    store.put({ id: 1, title: "Load film", tag: "film" });
+    store.put({ id: 2, title: "Develop prints", tag: "film" });
+    store.put({ id: 3, title: "Frame one", tag: "wall" });
+    await new Promise((resolve) => {
+      transaction.oncomplete = resolve;
+    });
+    db.close();
+    const worker = storage();
+    const { titles, tagged } = (await ask(worker, "read")) as {
+      titles: Array<string>;
+      tagged: Array<Note>;
+    };
+    expect(titles).toEqual(["Load film", "Develop prints", "Frame one"]);
+    expect(tagged.map((note) => note.id)).toEqual([1, 2]);
+    worker.terminate();
+  });
+
+  it("follows the page's rules for request errors and inactive transactions", async () => {
+    const worker = storage();
+    await ask(worker, "write", [{ id: 1, title: "Original", tag: "a" }]);
+    expect(await ask(worker, "conflict")).toEqual({
+      outcome: "ConstraintError",
+      aborted: "ConstraintError",
+      rejected: ["NotFoundError", "TransactionInactiveError", "ReadOnlyError"],
+    });
+    const kept = await notes();
+    expect(kept.map((note) => note.title)).toEqual([
+      "Original",
+      "After the conflict",
+    ]);
+    worker.terminate();
+  });
+
+  it("closes a worker's connection when the page upgrades, and deletes from the worker", async () => {
+    const worker = storage();
+    expect(await ask(worker, "keep")).toBe(1);
+    const closed = reply<{ result: string }>(worker);
+    const request = indexedDB.open("shared", 2);
+    const db = await done(request);
+    expect(db.version).toBe(2);
+    expect(await closed).toEqual({ result: "closed for version 2" });
+    db.close();
+    expect(await ask(worker, "remove")).toEqual([]);
+    worker.terminate();
+  });
+
+  it("shares the Cache API between the page and a worker", async () => {
+    const worker = storage();
+    expect(await ask(worker, "cache", "from the worker")).toEqual({
+      names: ["notes"],
+      text: "from the worker",
+      type: "text/plain",
+    });
+    const cache = await caches.open("notes");
+    const response = await cache.match("https://example.com/note");
+    expect(await response?.text()).toBe("from the worker");
+    await cache.put(
+      "https://example.com/note",
+      new Response("from the page", {
+        headers: { "content-type": "text/plain" },
+      }),
+    );
+    expect(await ask(worker, "cache")).toMatchObject({ text: "from the page" });
+    worker.terminate();
+  });
+});

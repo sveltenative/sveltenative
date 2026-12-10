@@ -3,6 +3,7 @@ import { Cache, CacheStorage } from "./caches.ts";
 import { define, native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
 import { createIndexedDB } from "./indexeddb.ts";
+import { serveEngine } from "./storage-server.ts";
 import { sessionBackend, SNStorage, withPropertyAccess } from "./storage.ts";
 
 const origin = new URL(native?.url ?? native?.baseURL ?? "about:blank").origin;
@@ -38,8 +39,10 @@ if (native?.baseURL != null) {
 const dataStore = hostDataStore(origin);
 if (dataStore != null) {
   const indexedDB = createIndexedDB(dataStore);
+  const caches = new CacheStorage(dataStore);
   for (const [name, value] of Object.entries(indexedDB)) define(name, value);
-  define("caches", new CacheStorage(dataStore));
+  define("caches", caches);
+  serveEngine({ indexedDB, caches });
   define("CacheStorage", CacheStorage);
   define("Cache", Cache);
 }

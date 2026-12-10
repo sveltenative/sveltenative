@@ -13,8 +13,14 @@ import {
   open,
   post,
   setRuntimeURL,
+  STORAGE,
 } from "./messaging.ts";
 import { native, settings } from "./worker-host.ts";
+import {
+  receiveStorage,
+  shutdownStorage,
+  storageGlobals,
+} from "./worker-storage.ts";
 
 type Handler = (...args: Array<unknown>) => unknown;
 
@@ -135,11 +141,13 @@ Object.assign(globalThis, {
   },
   close() {
     state.isClosing = true;
+    shutdownStorage();
     native.close?.();
   },
   importScripts,
   reportError,
 });
+for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
 define(
@@ -209,9 +217,11 @@ setRuntimeURL(settings.runtime);
 native.uncaught = reportError;
 listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
-  if (kind === NETWORK) {
+  if (kind === NETWORK || kind === STORAGE) {
     const opened = open(data, ports);
-    if (Array.isArray(opened?.data)) network(opened.data as Array<unknown>);
+    if (!Array.isArray(opened?.data)) return;
+    if (kind === NETWORK) network(opened.data as Array<unknown>);
+    else receiveStorage(opened.data as Array<unknown>);
     return;
   }
   if (kind !== MESSAGE) return;

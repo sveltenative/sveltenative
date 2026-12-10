@@ -173,11 +173,14 @@ export function report(error: unknown): void {
   });
 }
 
+export const listenerFailures = { count: 0 };
+
 function call(callback: Callback, owner: object, event: Event): void {
   try {
     if (typeof callback === "function") callback.call(owner, event);
     else callback.handleEvent(event);
   } catch (error) {
+    listenerFailures.count += 1;
     report(error);
   }
 }

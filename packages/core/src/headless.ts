@@ -43,6 +43,7 @@ import { report } from "./web/events.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
 import { IntersectionObserver } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
+import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
 export type Viewport = {
@@ -270,11 +271,11 @@ export class Headless {
     this.web.connect(host);
     const store = hostDataStore("http://localhost");
     if (store != null) {
-      const storage = {
-        ...createIndexedDB(store),
-        caches: new CacheStorage(store),
-      };
-      for (const [name, value] of Object.entries(storage))
+      const indexedDB = createIndexedDB(store);
+      const caches = new CacheStorage(store);
+      serveEngine({ indexedDB, caches });
+      const storage = Object.entries({ ...indexedDB, caches });
+      for (const [name, value] of storage)
         Object.defineProperty(globalThis, name, {
           value,
           writable: true,

@@ -242,10 +242,10 @@ class Writer {
   }
 
   private error(value: object): void {
-    if (value instanceof DOMException) {
+    if (value instanceof DOMException || tagOf(value) === "DOMException") {
       this.byte(Tag.Exception);
-      this.string(value.name);
-      this.string(value.message);
+      this.string(String(Reflect.get(value, "name")));
+      this.string(String(Reflect.get(value, "message")));
       return;
     }
     this.byte(Tag.Error);
@@ -307,7 +307,8 @@ class Writer {
         this.collection(value as Map<unknown, unknown> | Set<unknown>);
         return true;
       }
-      case "Error": {
+      case "Error":
+      case "DOMException": {
         this.error(value);
         return true;
       }

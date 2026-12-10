@@ -60,13 +60,14 @@ A worker's global scope, which is a `DedicatedWorkerGlobalScope` without the DOM
 - `setTimeout`, `setInterval`, `queueMicrotask`, and `performance.now()`
 - `crypto.getRandomValues()` and `crypto.randomUUID()`, `TextEncoder` and `TextDecoder`, `URL` and `URLSearchParams`, `atob` and `btoa`, streams, `Blob`, `File`, and `FormData`
 - `structuredClone`, `MessageChannel`, `BroadcastChannel`, and nested `Worker`s
+- `indexedDB` and `caches`, which share their data with the page
 - `location` and `navigator`, read-only
 
 When a worker doesn't catch an error, it fires an `error` event on the worker's own scope first. If nothing there handles it, the `Worker` object in the page receives an `ErrorEvent` with the message, file, line, and column. A script that fails to load fires a plain `error` event instead.
 
 ## Limits on native
 
-- A worker's network requests go through the main thread, which means a busy main thread delays the responses a worker is waiting for (the worker itself keeps running).
+- A worker's network requests, IndexedDB requests, and Cache API calls run on the main thread, which means a busy main thread delays the results a worker is waiting for (the worker itself keeps running).
 - In a worker, `Intl` is the part that Hermes builds in, because workers don't load the `Intl` polyfills.
 - A worker's URL must point at a script from your app or its dev server: `data:` and `blob:` URLs, `SharedWorker`, and service workers aren't supported.
 - A transferred buffer is copied into the worker's runtime, because there's no `SharedArrayBuffer` or `Atomics`.

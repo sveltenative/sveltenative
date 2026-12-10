@@ -434,3 +434,52 @@ export class CacheStorage {
     return "CacheStorage";
   }
 }
+
+export async function toWire(value: unknown): Promise<unknown> {
+  if (Array.isArray(value))
+    return Promise.all(value.map(async (item) => toWire(item)));
+  if (value instanceof Request)
+    return { request: [value.url, value.method, [...value.headers.entries()]] };
+  if (!(value instanceof Response)) return value;
+  return {
+    response: [
+      value.body == null ? null : await value.arrayBuffer(),
+      value.status,
+      value.statusText,
+      [...value.headers.entries()],
+      value.url,
+      value.redirected,
+      value.type,
+    ],
+  };
+}
+
+function wired(value: unknown, key: string): Array<unknown> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const found: unknown = Reflect.get(value, key);
+  return Array.isArray(found) ? found : null;
+}
+
+export function fromWire(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => fromWire(item));
+  const request = wired(value, "request");
+  if (request != null) {
+    const [url, method, headers] = request;
+    return new Request(String(url), {
+      method: String(method),
+      headers: headers as Array<[string, string]>,
+    });
+  }
+  const response = wired(value, "response");
+  if (response == null) return value;
+  const [body, status, statusText, headers, url, redirected, type] = response;
+  const out = new Response(body as ArrayBuffer | null, {
+    status: Number(status),
+    statusText: String(statusText),
+    headers: headers as Array<[string, string]>,
+  });
+  out.url = String(url);
+  out.redirected = redirected === true;
+  Object.defineProperty(out, "type", { value: type });
+  return out;
+}

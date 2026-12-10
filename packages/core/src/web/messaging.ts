@@ -23,11 +23,16 @@ type Receiver = (
 type Handler = ((event: Event) => unknown) | null;
 type Proxied = { worker: Worker; local: number };
 type WorkerOptions = { type?: string; name?: string; credentials?: string };
+type StorageHandler = {
+  receive: (worker: Worker, message: Array<unknown>) => void;
+  drop: (worker: Worker) => void;
+};
 
 export const MESSAGE = 0;
 export const ERROR = 1;
 export const FAILED = 2;
 export const NETWORK = 3;
+export const STORAGE = 4;
 export const RUNTIME_PATH = "/__sveltenative/worker-runtime.js";
 
 const TOKEN = Symbol("MessagePort");
@@ -39,8 +44,19 @@ const state: {
   host: Host | null;
   runtime: string | null;
   relayed: Host | null;
+  storage: StorageHandler | null;
   nextProxy: number;
-} = { host: null, runtime: null, relayed: null, nextProxy: PROXY_BASE };
+} = {
+  host: null,
+  runtime: null,
+  relayed: null,
+  storage: null,
+  nextProxy: PROXY_BASE,
+};
+
+export function serveStorage(handler: StorageHandler): void {
+  state.storage = handler;
+}
 
 function host(): Host {
   if (state.host?.portChannel == null)
@@ -408,6 +424,8 @@ export class Worker extends EventTarget {
     const opened = open(data, ports);
     if (kind === NETWORK && Array.isArray(opened?.data)) {
       this.#forward(opened.data as Array<unknown>);
+    } else if (kind === STORAGE && Array.isArray(opened?.data)) {
+      state.storage?.receive(this, opened.data as Array<unknown>);
     } else if (kind === FAILED) {
       dispatch(this, new Event("error"));
     } else if (kind === ERROR) {
@@ -445,6 +463,7 @@ export class Worker extends EventTarget {
     if (this.#port == null) return;
     const native = host();
     native.workerTerminate?.(this.#id);
+    state.storage?.drop(this);
     receivers.delete(this.#port);
     native.portClose?.(this.#port);
     this.#port = null;
@@ -454,6 +473,10 @@ export class Worker extends EventTarget {
       native.web?.("ws.close", id, "{}", null);
     }
     this.#requests.clear();
+  }
+
+  storage(message: Array<unknown>): void {
+    if (this.#port != null) post(this.#port, STORAGE, message, "");
   }
 
   network(event: Array<unknown>): void {
