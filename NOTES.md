@@ -304,7 +304,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- The core's accessibility tree keeps a `generic` node for a relatively positioned child with a negative `z-index` inside an `overflow: hidden` parent, but Chromium drops it.
+- `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
 - On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
 - A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
 - `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.

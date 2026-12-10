@@ -564,6 +564,14 @@ fn contains(tree: &Tree, ancestor: NodeId, id: NodeId) -> bool {
     false
 }
 
+fn overflows(core: &Core, id: NodeId) -> bool {
+    core.render_node(id).is_some_and(|node| {
+        node.id == id
+            && (node.content[0] > node.frame.width + 0.5
+                || node.content[1] > node.frame.height + 0.5)
+    })
+}
+
 fn positioned(style: Option<&ComputedStyle>) -> bool {
     style.is_some_and(|style| style.position != crate::style::Position::Static)
 }
@@ -1547,6 +1555,7 @@ impl Accessibility {
                         })
                     || !matches!(tag, "span" | "label")
                         && ((scroller || scroll_container(style) && !space::is_replaced(tag))
+                            && overflows(core, id)
                             && tree.children(id).any(|child| match tree.node(child).kind {
                                 Kind::Text(_) => space::has_layout(core, child),
                                 _ => true,
