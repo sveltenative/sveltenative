@@ -56,6 +56,7 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
+import { installCollections } from "./collections.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
@@ -1014,6 +1015,7 @@ export function installWindow(): void {
     ...installTraversal(),
     ...installCustomElements(),
     ...installDialogs(),
+    ...installCollections(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
