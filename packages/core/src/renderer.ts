@@ -3,6 +3,12 @@ import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
+import type {
+  HTMLCollection,
+  HTMLFormControlsCollection,
+  HTMLOptionsCollection,
+  NodeList,
+} from "./dom/lists.ts";
 import type { TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
@@ -20,6 +26,13 @@ import {
   isPlaced,
   SVG_NAMESPACE,
 } from "./dom/interfaces.ts";
+import {
+  controlsCollection,
+  elementCollection,
+  nodeList,
+  optionsCollection,
+  treeChanged,
+} from "./dom/lists.ts";
 import {
   keepObserving,
   queueAttribute,
@@ -856,8 +869,10 @@ export abstract class SNNode extends EventTarget {
     return slots(this).last;
   }
 
-  get childNodes(): Array<SNChild> {
-    return [...nodesOf(this)];
+  get childNodes(): NodeList {
+    return cachedList(this, "childNodes", () =>
+      nodeList(() => [...nodesOf(this)], true),
+    );
   }
 
   hasChildNodes(): boolean {
@@ -976,9 +991,9 @@ export abstract class SNNode extends EventTarget {
     replaceNode(parent, items, asChild(this));
   }
 
-  get children(): Array<SNElement> {
-    return [...this.childNodes].filter(
-      (child): child is SNElement => child instanceof SNElement,
+  get children(): HTMLCollection {
+    return cachedList(this, "children", () =>
+      elementCollection(() => childElements(this), true),
     );
   }
 
@@ -1037,20 +1052,28 @@ export abstract class SNNode extends EventTarget {
     );
   }
 
-  querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(
-      asParent(this, "querySelectorAll"),
-      selector,
-      "querySelectorAll",
+  querySelectorAll(selector: string): NodeList {
+    return nodeList(
+      queryAll(
+        asParent(this, "querySelectorAll"),
+        selector,
+        "querySelectorAll",
+      ),
     );
   }
 
-  getElementsByTagName(name: string): Array<SNElement> {
-    return elementsByTag(asParent(this, "getElementsByTagName"), name);
+  getElementsByTagName(name: string): HTMLCollection {
+    const parent = asParent(this, "getElementsByTagName");
+    return cachedList(this, `tag:${name}`, () =>
+      elementCollection(() => elementsByTag(parent, name), true),
+    );
   }
 
-  getElementsByClassName(names: string): Array<SNElement> {
-    return elementsByClass(asParent(this, "getElementsByClassName"), names);
+  getElementsByClassName(names: string): HTMLCollection {
+    const parent = asParent(this, "getElementsByClassName");
+    return cachedList(this, `class:${names}`, () =>
+      elementCollection(() => elementsByClass(parent, names), true),
+    );
   }
 
   override [EVENT_PARENT](_event: Event): EventTarget | null {
@@ -1746,13 +1769,17 @@ export class SNElement extends SNNode {
     return type == null ? "" : formEnctype(type);
   }
 
-  get elements(): Array<SNElement> {
-    return formControls(this);
+  get elements(): HTMLFormControlsCollection | HTMLCollection {
+    return cachedList(this, "elements", () =>
+      slots(this).tag === "fieldset"
+        ? elementCollection(() => formControls(this))
+        : controlsCollection(() => formControls(this)),
+    );
   }
 
   get length(): number {
     return slots(this).tag === "select"
-      ? this.options.length
+      ? optionsOf(this).length
       : formControls(this).length;
   }
 
@@ -1817,11 +1844,8 @@ export class SNElement extends SNNode {
     return slots(this).tag === "label" ? labeledControl(this) : null;
   }
 
-  get labels(): Array<SNElement> {
-    return [...descendants(roots().html)].filter(
-      (element) =>
-        slots(element).tag === "label" && labeledControl(element) === this,
-    );
+  get labels(): NodeList {
+    return cachedList(this, "labels", () => nodeList(() => labelsOf(this)));
   }
 
   get type(): string {
@@ -1858,7 +1882,7 @@ export class SNElement extends SNNode {
   get value(): string {
     if (slots(this).tag === "output") return textOf(this);
     if (slots(this).tag === "select") {
-      const selected = this.selectedOptions[0];
+      const [selected] = selectedOptionsOf(this);
       return selected?.value ?? "";
     }
     if (slots(this).tag === "option" && !slots(this).attributes.has("value"))
@@ -1880,7 +1904,7 @@ export class SNElement extends SNNode {
       return;
     }
     if (slots(this).tag === "select") {
-      for (const option of this.options)
+      for (const option of optionsOf(this))
         option.selected = option.value === next;
       return;
     }
@@ -1933,28 +1957,25 @@ export class SNElement extends SNNode {
     return date;
   }
 
-  get options(): Array<SNElement> {
-    return [...descendants(this)].filter(
-      (element) => slots(element).tag === "option",
+  get options(): HTMLOptionsCollection {
+    return cachedList(this, "options", () =>
+      optionsCollection(this, () => optionsOf(this)),
     );
   }
 
-  get selectedOptions(): Array<SNElement> {
-    const { options } = this;
-    const selected = options.filter((option) => option.selected);
-    if (selected.length > 0 || slots(this).attributes.has("multiple"))
-      return selected;
-    const fallback = options.find((option) => !option.disabled);
-    return fallback == null ? [] : [fallback];
+  get selectedOptions(): HTMLCollection {
+    return cachedList(this, "selectedOptions", () =>
+      elementCollection(() => selectedOptionsOf(this)),
+    );
   }
 
   get selectedIndex(): number {
-    const [selected] = this.selectedOptions;
-    return selected == null ? -1 : this.options.indexOf(selected);
+    const [selected] = selectedOptionsOf(this);
+    return selected == null ? -1 : optionsOf(this).indexOf(selected);
   }
 
   set selectedIndex(index: number) {
-    for (const [position, option] of this.options.entries())
+    for (const [position, option] of optionsOf(this).entries())
       option.selected = position === index;
   }
 
@@ -2443,7 +2464,7 @@ export class SNFragment extends SNNode {
   }
 }
 
-function elementWithId(root: SNParent, id: string): SNElement | null {
+export function elementWithId(root: SNParent, id: string): SNElement | null {
   for (const element of descendants(root))
     if (slots(element).attributes.get("id") === id) return element;
   return null;
@@ -2955,6 +2976,90 @@ interfaces.define({
     },
   },
 });
+function selectAdd(
+  select: SNElement,
+  element: unknown,
+  before: unknown = null,
+): void {
+  const context = executing("add", "HTMLSelectElement");
+  if (
+    !(element instanceof SNElement) ||
+    !["option", "optgroup"].includes(slots(element).tag)
+  )
+    throw new TypeError(
+      `${context}The provided value is not of type '(HTMLOptGroupElement or HTMLOptionElement)'.`,
+    );
+  if (element.contains(select))
+    throw new DOMException(
+      `${context}The new child element contains the parent.`,
+      "HierarchyRequestError",
+    );
+  const reference =
+    typeof before === "number"
+      ? (optionsOf(select)[before] ?? null)
+      : before instanceof SNElement
+        ? before
+        : null;
+  if (reference != null && !select.contains(reference))
+    throw new DOMException(
+      `${context}The node before which the new node is to be inserted is not a child of this node.`,
+      "NotFoundError",
+    );
+  const parent = reference == null ? select : slots(reference).parent;
+  if (parent != null) insertNode(parent, element, reference);
+}
+
+Object.defineProperties(interfaces.named("HTMLSelectElement").prototype, {
+  add: {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value(this: SNElement, element: unknown, before?: unknown): void {
+      if (arguments.length === 0)
+        throw new TypeError(
+          `${executing("add", "HTMLSelectElement")}1 argument required, but only 0 present.`,
+        );
+      selectAdd(this, element, before);
+    },
+  },
+  remove: {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value(this: SNElement, index?: unknown): void {
+      if (arguments.length === 0) {
+        SNElement.prototype.remove.call(this);
+        return;
+      }
+      optionsOf(this)[Number(index)]?.remove();
+    },
+  },
+  item: {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value(this: SNElement, index: unknown): SNElement | null {
+      if (arguments.length === 0)
+        throw new TypeError(
+          `${executing("item", "HTMLSelectElement")}1 argument required, but only 0 present.`,
+        );
+      return optionsOf(this)[Number(index) >>> 0] ?? null;
+    },
+  },
+  namedItem: {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value(this: SNElement, name: unknown): SNElement | null {
+      if (arguments.length === 0)
+        throw new TypeError(
+          `${executing("namedItem", "HTMLSelectElement")}1 argument required, but only 0 present.`,
+        );
+      return this.options.namedItem(String(name)) as SNElement | null;
+    },
+  },
+});
+
 Object.defineProperty(
   interfaces.named("HTMLFormElement").prototype,
   FORM_ENTRIES,
@@ -3367,12 +3472,12 @@ export class SNDocument extends EventTarget {
     return other instanceof SNNode && isConnectedNode(other) ? 20 : 1 | 32;
   }
 
-  get childNodes(): Array<SNElement> {
-    return [html];
+  get childNodes(): NodeList {
+    return cachedList(this, "childNodes", () => nodeList([html]));
   }
 
-  get children(): Array<SNElement> {
-    return [html];
+  get children(): HTMLCollection {
+    return cachedList(this, "children", () => elementCollection([html]));
   }
 
   get defaultView(): typeof globalThis {
@@ -3501,24 +3606,31 @@ export class SNDocument extends EventTarget {
     return documentQuery(selector, "querySelector")[0] ?? null;
   }
 
-  querySelectorAll(selector: string): Array<SNElement> {
-    return documentQuery(selector, "querySelectorAll");
+  querySelectorAll(selector: string): NodeList {
+    return nodeList(documentQuery(selector, "querySelectorAll"));
   }
 
-  getElementsByTagName(name: string): Array<SNElement> {
-    const tag = name.toLowerCase();
-    return tag === "html" || tag === "*"
-      ? [html, ...elementsByTag(html, tag)]
-      : elementsByTag(html, tag);
+  getElementsByTagName(name: string): HTMLCollection {
+    return cachedList(this, `tag:${name}`, () =>
+      elementCollection(() => documentElementsByTag(name), true),
+    );
   }
 
-  getElementsByClassName(names: string): Array<SNElement> {
-    return elementsByClass(html, names);
+  getElementsByClassName(names: string): HTMLCollection {
+    return cachedList(this, `class:${names}`, () =>
+      elementCollection(() => elementsByClass(html, names), true),
+    );
   }
 
-  getElementsByName(name: string): Array<SNElement> {
-    return [...descendants(html)].filter(
-      (element) => slots(element).attributes.get("name") === name,
+  getElementsByName(name: string): NodeList {
+    return cachedList(this, `name:${name}`, () =>
+      nodeList(
+        () =>
+          [...descendants(html)].filter(
+            (element) => slots(element).attributes.get("name") === name,
+          ),
+        true,
+      ),
     );
   }
 
@@ -4542,6 +4654,61 @@ export function tokenList(
   return list;
 }
 
+const lists = new WeakMap<object, Map<string, object>>();
+
+function cachedList<T extends object>(
+  owner: object,
+  key: string,
+  create: () => T,
+): T {
+  let found = lists.get(owner);
+  if (found == null) {
+    found = new Map();
+    lists.set(owner, found);
+  }
+  const existing = found.get(key);
+  if (existing != null) return existing as T;
+  const created = create();
+  found.set(key, created);
+  return created;
+}
+
+export function childElements(node: SNNode): Array<SNElement> {
+  const found: Array<SNElement> = [];
+  for (const child of nodesOf(node))
+    if (child instanceof SNElement) found.push(child);
+  return found;
+}
+
+function documentElementsByTag(name: string): Array<SNElement> {
+  const tag = name.toLowerCase();
+  return tag === "html" || tag === "*"
+    ? [html, ...elementsByTag(html, tag)]
+    : elementsByTag(html, tag);
+}
+
+function labelsOf(control: SNElement): Array<SNElement> {
+  return [...descendants(roots().html)].filter(
+    (element) =>
+      slots(element).tag === "label" && labeledControl(element) === control,
+  );
+}
+
+export function optionsOf(select: SNElement): Array<SNElement> {
+  return [...descendants(select)].filter(
+    (element) => slots(element).tag === "option",
+  );
+}
+
+function selectedOptionsOf(select: SNElement): Array<SNElement> {
+  const options = optionsOf(select);
+  const selected = options.filter((option) => option.selected);
+  if (selected.length > 0 || slots(select).attributes.has("multiple"))
+    return selected;
+  const fallback = options.find((option) => !option.disabled);
+  return fallback == null ? [] : [fallback];
+}
+
 function isPropertyBacked(element: SNElement, name: string): boolean {
   const { tag } = slots(element);
   if (name === "value") return tag === "input" || tag === "textarea";
@@ -4557,6 +4724,7 @@ function detach(node: SNChild): void {
   const state = slots(node);
   const { parent, prev, next } = state;
   if (parent == null) return;
+  treeChanged();
   slotTreeChanged(parent);
   if (prev == null) slots(parent).first = next;
   else slots(prev).next = next;
@@ -4569,6 +4737,7 @@ function detach(node: SNChild): void {
 
 function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   detach(node);
+  treeChanged();
   const container = slots(parent);
   const state = slots(node);
   const prev = anchor == null ? container.last : slots(anchor).prev;
@@ -4777,24 +4946,30 @@ function associatedEntries(
   return [[name, value]];
 }
 
+function isListedControl(element: SNElement): boolean {
+  return (
+    (slots(element).association != null ||
+      [
+        "button",
+        "fieldset",
+        "input",
+        "object",
+        "output",
+        "select",
+        "textarea",
+      ].includes(slots(element).tag)) &&
+    !(slots(element).tag === "input" && element.type === "image")
+  );
+}
+
 function formControls(form: SNElement): Array<SNElement> {
+  if (slots(form).tag === "fieldset")
+    return [...descendants(form)].filter((element) => isListedControl(element));
   const root = rootOf(form);
   const scope =
     root instanceof SNElement || root instanceof SNFragment ? root : html;
   return [...descendants(scope)].filter(
-    (element) =>
-      formOwner(element) === form &&
-      (slots(element).association != null ||
-        [
-          "button",
-          "fieldset",
-          "input",
-          "object",
-          "output",
-          "select",
-          "textarea",
-        ].includes(slots(element).tag)) &&
-      !(slots(element).tag === "input" && element.type === "image"),
+    (element) => formOwner(element) === form && isListedControl(element),
   );
 }
 
@@ -4811,7 +4986,7 @@ function controlEntries(
       ? [[name, control.value]]
       : [];
   if (slots(control).tag === "select")
-    return control.selectedOptions.map((option) => [name, option.value]);
+    return selectedOptionsOf(control).map((option) => [name, option.value]);
   if (slots(control).tag === "textarea")
     return [[name, control.value.replaceAll(/\r\n?/g, "\n")]];
   switch (control.type) {
@@ -5194,8 +5369,9 @@ export function isDisabledControl(element: SNElement): boolean {
     if (
       slots(parent).tag === "fieldset" &&
       slots(parent).attributes.has("disabled") &&
-      parent.children.find((candidate) => slots(candidate).tag === "legend") !==
-        child
+      childElements(parent).find(
+        (candidate) => slots(candidate).tag === "legend",
+      ) !== child
     )
       return true;
     child = parent;
@@ -5239,11 +5415,11 @@ function willValidate(element: SNElement): boolean {
 }
 
 function isPlaceholderSelected(select: SNElement): boolean {
-  const [selected] = select.selectedOptions;
+  const [selected] = selectedOptionsOf(select);
   if (selected == null) return true;
   const size = Number(slots(select).attributes.get("size") ?? 1);
   if (size > 1 || select.hasAttribute("multiple")) return false;
-  const [first] = select.options;
+  const [first] = optionsOf(select);
   return (
     selected === first && slots(first).parent === select && first.value === ""
   );
@@ -5448,8 +5624,8 @@ function detailsOf(summary: SNElement): SNElement | null {
   const details = slots(summary).parent;
   if (!(details instanceof SNElement) || slots(details).tag !== "details")
     return null;
-  const first = details.children.find(
-    (child) => child instanceof SNElement && slots(child).tag === "summary",
+  const first = childElements(details).find(
+    (child) => slots(child).tag === "summary",
   );
   return first === summary ? details : null;
 }

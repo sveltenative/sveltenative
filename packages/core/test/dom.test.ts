@@ -96,6 +96,42 @@ it("puts every member on the prototype that Chromium puts it on", async () => {
     }).toEqual({ name, extra: [] });
 });
 
+function ownProperties(): Record<string, Array<string>> {
+  const element = document.createElement("div");
+  element.setAttribute("class", "a b");
+  element.setAttribute("id", "x");
+  element.append("text", document.createElement("span"));
+  const host = document.createElement("div");
+  const instances: Record<string, object> = {
+    element,
+    input: document.createElement("input"),
+    svg: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+    text: document.createTextNode("x"),
+    comment: document.createComment("x"),
+    fragment: document.createDocumentFragment(),
+    shadowRoot: host.attachShadow({ mode: "open" }),
+    document,
+    classList: element.classList,
+    attributes: element.attributes,
+    attribute: element.attributes[0] ?? {},
+    dataset: element.dataset,
+    childNodes: element.childNodes,
+    children: element.children,
+    rect: element.getBoundingClientRect(),
+    validity: document.createElement("input").validity,
+  };
+  return Object.fromEntries(
+    Object.entries(instances).map(([name, instance]) => [
+      name,
+      Object.getOwnPropertyNames(instance),
+    ]),
+  );
+}
+
+it("keeps instance state off the instance, as Chromium does", async () => {
+  expect(ownProperties()).toEqual(await page.evaluate(ownProperties));
+});
+
 const web: typeof globalThis = Object.assign(
   Object.create(globalThis) as typeof globalThis,
   {

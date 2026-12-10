@@ -4,6 +4,7 @@ import {
   beginFrame,
   didRequestClose,
   document,
+  elementWithId,
   flush,
   html,
   HTMLDocument,
@@ -116,11 +117,8 @@ function fireOnWindow(event: Event): void {
 
 function followFragment(url: URL): void {
   const id = decodeURIComponent(url.hash.slice(1));
-  const target =
-    id === ""
-      ? undefined
-      : document.querySelectorAll("[id]").find((element) => element.id === id);
-  scrollToFragment(target ?? null, id === "" || id === "top");
+  const target = id === "" ? null : elementWithId(html, id);
+  scrollToFragment(target, id === "" || id === "top");
 }
 
 class History {

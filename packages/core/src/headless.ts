@@ -493,7 +493,8 @@ class Headless {
   textRects(element: Element): Array<Rect> {
     this.settle();
     const out: Array<Rect> = [];
-    for (const child of own(element).childNodes) {
+    const children = nodesOf(own(element));
+    for (const child of children) {
       if (child instanceof SNElement || slots(child).kind !== "text") continue;
       out.push(...this.fragments(slots(child).nodeId));
     }

@@ -1,4 +1,5 @@
 import { DOMException } from "#web/events";
+import { treeChanged } from "./lists.ts";
 
 type Owner = {
   setAttribute: (name: string, value: string) => void;
@@ -123,6 +124,7 @@ export class AttributeMap {
   set(name: string, value: string): this {
     const isNew = !this.names.has(name);
     this.names.set(name, value);
+    treeChanged();
     if (isNew && this.facade != null) index(this.facade, this);
     this.watchers?.get(name)?.();
     return this;
@@ -133,6 +135,7 @@ export class AttributeMap {
     if (value == null) return false;
     const before = this.facade == null ? null : [...this.names.keys()];
     this.names.delete(name);
+    treeChanged();
     const node = this.nodes.get(name);
     if (node != null) detach(node, value);
     this.nodes.delete(name);
@@ -147,6 +150,7 @@ export class AttributeMap {
       detach(node, this.names.get(name) ?? "");
     this.names.clear();
     this.nodes.clear();
+    treeChanged();
     if (this.facade != null) index(this.facade, this, before);
     const watchers = this.watchers?.values() ?? [];
     for (const watcher of watchers) watcher();

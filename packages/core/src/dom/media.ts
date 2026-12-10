@@ -1,5 +1,6 @@
 import { CustomView } from "#native-bridge";
 import {
+  childElements,
   document,
   interfaces,
   nativeHost,
@@ -531,7 +532,7 @@ class Media {
       if (generation !== this.generation) return;
       const { element } = this;
       const hasSrc = element.hasAttribute("src");
-      const sources = element.children.filter(
+      const sources = childElements(element).filter(
         (child) => slots(child).tag === "source",
       );
       if (!hasSrc && sources.length === 0) {
@@ -1065,7 +1066,7 @@ export function installMedia(): void {
 }
 
 function hasSources(element: SNElement): boolean {
-  return element.children.some((child) => slots(child).tag === "source");
+  return childElements(element).some((child) => slots(child).tag === "source");
 }
 
 function attributeChanged(element: SNElement, name: string): void {

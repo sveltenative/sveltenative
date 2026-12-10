@@ -3059,4 +3059,166 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  nodeLists() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const tag = (value: unknown): string =>
+      Object.prototype.toString.call(value);
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<p class="a" id="one">x</p>text<p class="a b" name="two"></p><span></span>';
+    document.body.append(box);
+    const { childNodes, children } = box;
+    const live = (
+      method: "getElementsByTagName" | "getElementsByClassName",
+      name: string,
+    ): HTMLCollection => box[method](name);
+    const byTag = live("getElementsByTagName", "p");
+    const byClass = live("getElementsByClassName", "a");
+    const query = box.querySelectorAll("p");
+    const before = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    box.append(document.createElement("p"));
+    box.firstElementChild?.classList.remove("a");
+    const after = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    const seen: Array<string> = [];
+    childNodes.forEach((node, index) => {
+      seen.push(`${index}:${node.nodeName}`);
+    });
+    const out = {
+      tags: [childNodes, children, byTag, query].map((value) => tag(value)),
+      same: [
+        box.childNodes === childNodes,
+        box.children === children,
+        live("getElementsByTagName", "p") === byTag,
+        live("getElementsByClassName", "a") === byClass,
+        box.querySelectorAll("p") === query,
+      ],
+      before,
+      after,
+      seen,
+      indexed: [
+        childNodes[0]?.nodeName,
+        children[1]?.id,
+        (Reflect.get(children, "one") as Element | undefined)?.id,
+        (Reflect.get(children, "two") as Element | undefined)?.nodeName,
+        children.namedItem("one")?.nodeName,
+      ],
+      own: [
+        Object.getOwnPropertyNames(childNodes),
+        Object.getOwnPropertyNames(children),
+      ],
+      keys: [[...childNodes.keys()], [...children].length, [...query].length],
+      types: [
+        childNodes instanceof NodeList,
+        query instanceof NodeList,
+        children instanceof HTMLCollection,
+        Array.isArray(childNodes),
+        typeof Reflect.get(childNodes, "map"),
+        typeof Reflect.get(children, "forEach"),
+        Object.is(
+          Reflect.get(NodeList.prototype, "forEach"),
+          Array.prototype.forEach,
+        ),
+        NodeList.prototype[Symbol.iterator] === Array.prototype.values,
+        HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values,
+      ],
+      errors: [
+        attempt(() => new (NodeList as unknown as new () => unknown)()),
+        attempt(() =>
+          (childNodes as unknown as { item: () => unknown }).item(),
+        ),
+        attempt(
+          () =>
+            new (class {
+              constructor() {
+                (children as unknown as Record<number, unknown>)[0] = null;
+              }
+            })(),
+        ),
+      ],
+    };
+    box.remove();
+    return out;
+  },
+  formCollections() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input name="pick" type="radio" value="a"><input name="pick" type="radio" value="b" checked><input name="solo" id="solo"><fieldset><button name="go"></button></fieldset><select name="s"><option>x</option><option selected>y</option><optgroup><option>z</option></optgroup></select><label for="solo">L</label>';
+    document.body.append(form);
+    const { elements } = form;
+    const select = form.querySelector("select")!;
+    const { options } = select;
+    const pick = elements.namedItem("pick") as RadioNodeList;
+    const fieldset = form.querySelector("fieldset")!;
+    const solo = form.querySelector<HTMLInputElement>("#solo")!;
+    const out: Record<string, unknown> = {
+      tags: [
+        elements,
+        options,
+        select.selectedOptions,
+        pick,
+        fieldset.elements,
+        solo.labels ?? null,
+      ].map((value) => Object.prototype.toString.call(value)),
+      same: [
+        form.elements === elements,
+        select.options === options,
+        Object.is(select.selectedOptions, select.selectedOptions),
+        Object.is(solo.labels, solo.labels),
+      ],
+      lengths: [
+        elements.length,
+        options.length,
+        select.selectedOptions.length,
+        pick.length,
+        fieldset.elements.length,
+        solo.labels?.length,
+      ],
+      pick: pick.value,
+      named: [
+        Object.prototype.toString.call(elements.namedItem("solo")),
+        elements.namedItem("nothing"),
+      ],
+      indexed: [options[1]?.textContent, options.selectedIndex],
+    };
+    pick.value = "a";
+    out.picked = [
+      pick.value,
+      form.querySelector<HTMLInputElement>('[value="a"]')!.checked,
+    ];
+    options.length = 5;
+    out.grown = [options.length, select.length];
+    Reflect.set(options, 1, null);
+    out.removed = [
+      options.length,
+      [...options].map((option) => option.textContent),
+    ];
+    const extra = document.createElement("option");
+    extra.textContent = "w";
+    options.add(extra, 0);
+    options.remove(4);
+    out.edited = [...options].map((option) => option.textContent);
+    options.length = 1;
+    out.shrunk = [options.length, select.selectedIndex];
+    form.remove();
+    return out;
+  },
 };

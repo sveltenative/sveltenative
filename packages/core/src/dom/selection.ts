@@ -12,7 +12,7 @@ const FRAGMENT = 11;
 export type TreeNode = {
   nodeType: number;
   parentNode: TreeNode | null;
-  childNodes: Array<TreeNode>;
+  childNodes: ArrayLike<TreeNode> & Iterable<TreeNode>;
   textContent: string | null;
   ownerDocument: TreeDocument | null;
   cloneNode: (isDeep?: boolean) => TreeNode;
@@ -72,8 +72,18 @@ function nodeLength(node: TreeNode): number {
   return node.childNodes.length;
 }
 
+function childIndex(parent: TreeNode, node: object): number {
+  let index = 0;
+  for (const child of parent.childNodes) {
+    if (child === node) return index;
+    index += 1;
+  }
+  return -1;
+}
+
 function indexOf(node: TreeNode): number {
-  return node.parentNode?.childNodes.indexOf(node) ?? 0;
+  const parent = node.parentNode;
+  return parent == null ? 0 : childIndex(parent, node);
 }
 
 function rootOf(node: TreeNode): TreeNode {
@@ -719,7 +729,7 @@ export function rangesRemoving(child: object, from: object): void {
   if (liveRanges.size === 0) return;
   const node = child as TreeNode;
   const parent = from as TreeNode;
-  const index = parent.childNodes.indexOf(node);
+  const index = childIndex(parent, node);
   for (const range of ranges()) range.removed(node, parent, index);
 }
 
@@ -727,7 +737,7 @@ export function rangesInserted(child: object, into: object): void {
   if (liveRanges.size === 0) return;
   const node = child as TreeNode;
   const parent = into as TreeNode;
-  const index = parent.childNodes.indexOf(node);
+  const index = childIndex(parent, node);
   for (const range of ranges()) range.inserted(parent, index, 1);
 }
 
@@ -869,11 +879,7 @@ export class Selection {
     if (control == null) return this.range;
     const range = new Range();
     const parent = control.parentNode as TreeNode | null;
-    if (parent != null)
-      range.setStart(
-        parent,
-        parent.childNodes.findIndex((node) => Object.is(node, control)),
-      );
+    if (parent != null) range.setStart(parent, childIndex(parent, control));
     return range;
   }
 
