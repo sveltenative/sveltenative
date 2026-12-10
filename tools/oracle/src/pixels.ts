@@ -41,15 +41,19 @@ export function mismatch(
   expected: Image,
   actual: Image,
   tolerance = 16,
+  ignored?: ArrayLike<number>,
 ): { share: number; wrong: number } {
+  let compared = 0;
   let off = 0;
   let wrong = 0;
   for (let y = 0; y < expected.height; y++)
     for (let x = 0; x < expected.width; x++) {
+      if ((ignored?.[y * expected.width + x] ?? 0) > 0) continue;
+      compared++;
       const difference = nearest(expected, actual, x, y);
       if (difference > tolerance) off++;
       if (difference > 64) wrong++;
     }
-  const share = off / (expected.width * expected.height);
+  const share = compared === 0 ? 0 : off / compared;
   return { share: share > 0.02 ? share : 0, wrong: wrong > 20 ? wrong : 0 };
 }

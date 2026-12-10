@@ -118,8 +118,13 @@ describe("svg pixels against Chromium", () => {
           out.push(`svg #${index}: not painted`);
           continue;
         }
-        const actual = { ...image, data: overWhite(pixels) };
-        const { share, wrong } = mismatch(image, actual);
+        const actual = { ...image, data: overWhite(pixels.pixels) };
+        const { share, wrong } = mismatch(
+          image,
+          actual,
+          undefined,
+          pixels.glyphEdges,
+        );
         if (share > 0 || wrong > 0)
           out.push(`svg #${index}: ${share} off, ${wrong} wrong`);
       }

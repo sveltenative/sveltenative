@@ -16,4 +16,7 @@
   <circle class="dot" cx="10" cy="10" r="5" />
   <rect x="20" width="10" height="10" />
 </svg>
+<svg width="20" height="20" style="opacity: 0.5">
+  <rect width="20" height="20" fill="rgb(0, 0, 255)" />
+</svg>
 <p class="outside">Styled from inside the svg</p>

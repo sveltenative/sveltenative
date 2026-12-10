@@ -64,7 +64,11 @@ export type NativeCore = {
   matches: (id: number, selector: string) => boolean | null;
   mediaMatches: (query: string) => boolean;
   svg: (id: number) => SvgDrawing | null;
-  paint: (id: number, rect: Array<number>, scale: number) => Uint8Array | null;
+  paint: (
+    id: number,
+    rect: Array<number>,
+    scale: number,
+  ) => { pixels: Uint8Array; glyphEdges: Uint8Array } | null;
   a11yTree: () => Uint8Array<ArrayBuffer>;
   a11yChanges: () => Uint8Array;
   a11yFocusOrder: () => Array<number>;
