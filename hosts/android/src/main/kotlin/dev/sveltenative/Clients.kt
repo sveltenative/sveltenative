@@ -40,6 +40,7 @@ public object Clients {
         ImageLoader.Builder(application)
           .components {
             add(Images.Probe)
+            add(BlobFetcher.Factory)
             add(OkHttpNetworkFetcherFactory(callFactory = { network }))
           }
           .memoryCache { MemoryCache.Builder().maxSizePercent(application, MEMORY_CACHE_PERCENT).build() }

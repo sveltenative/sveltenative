@@ -2408,6 +2408,26 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   delete host;
 }
 
+JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string address(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  SnBlob blob{};
+  if (!sn_blobs_read({reinterpret_cast<const uint8_t*>(address.data()), address.size()}, &blob)) return nullptr;
+  std::string kind = blob.kind.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(blob.kind.ptr), blob.kind.len);
+  jbyteArray data = env->NewByteArray(static_cast<jsize>(blob.data.len));
+  env->SetByteArrayRegion(data, 0, static_cast<jsize>(blob.data.len), reinterpret_cast<const jbyte*>(blob.data.ptr));
+  jclass object = env->FindClass("java/lang/Object");
+  jobjectArray out = env->NewObjectArray(2, object, nullptr);
+  jstring type = env->NewStringUTF(kind.c_str());
+  env->SetObjectArrayElement(out, 0, type);
+  env->SetObjectArrayElement(out, 1, data);
+  env->DeleteLocalRef(type);
+  env->DeleteLocalRef(data);
+  env->DeleteLocalRef(object);
+  return out;
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,
                                                                 jfloat length, jboolean closed, jfloatArray out) {
   float intervals[2] = {0, 0};

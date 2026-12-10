@@ -55,6 +55,7 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
   private var output: AVPlayerItemVideoOutput?
   private var lastBuffer: CVPixelBuffer?
   private var source = ""
+  private var blobLoader: BlobResourceLoader?
   private var posterTask: URLSessionDataTask?
   private var timeObserver: Any?
   private var observations: Array<NSKeyValueObservation> = []
@@ -238,7 +239,17 @@ final class MediaView: UIView, @MainActor AVPlayerViewControllerDelegate {
       player.replaceCurrentItem(with: nil)
       return
     }
-    let item = AVPlayerItem(url: url)
+    let item: AVPlayerItem
+    if let entry = Blobs.read(url) {
+      let asset = AVURLAsset(url: url)
+      let loader = BlobResourceLoader(entry: entry)
+      asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+      blobLoader = loader
+      item = AVPlayerItem(asset: asset)
+    } else {
+      blobLoader = nil
+      item = AVPlayerItem(url: url)
+    }
     let video = AVPlayerItemVideoOutput(pixelBufferAttributes: [
       kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
     ])
