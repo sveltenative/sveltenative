@@ -293,7 +293,7 @@ fn relevant(element: &Element) -> u8 {
 
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
-    if !is_form_control(tag) || tag == "fieldset" {
+    if !is_form_control(tag) || matches!(tag, "fieldset" | "optgroup") {
         return false;
     }
     if element.attr("disabled").is_some() || ctx.fieldset_disabled && tag != "option" {
@@ -1506,8 +1506,19 @@ impl Accessibility {
         let disabled = natively_disabled(tree, id, element, ctx);
         let visible = option_like || shown(style);
         let option = element.tag == "option" && ctx.in_select.is_some();
-        let focusable =
-            !blocked && (option || !disabled) && visible && self.focusable(names, id, element, ctx);
+        let enabled = if option {
+            element.attr("disabled").is_none()
+                && tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| tree.element(parent))
+                    .is_none_or(|parent| {
+                        parent.tag != "optgroup" || parent.attr("disabled").is_none()
+                    })
+        } else {
+            !disabled
+        };
+        let focusable = !blocked && enabled && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
@@ -1974,10 +1985,16 @@ impl Accessibility {
         {
             node.set_read_only();
         }
-        if matches!(tag, "input" | "select" | "textarea") && element.attr("required").is_some()
+        if matches!(tag, "input" | "textarea") && element.attr("required").is_some()
             || is_true(element, "aria-required")
         {
             node.set_required();
+        }
+        if tag == "select"
+            && element.aria("aria-invalid").is_none()
+            && element.state.has(crate::tree::State::INVALID)
+        {
+            node.set_invalid(Invalid::True);
         }
         if let Some(value) = element.aria("aria-invalid") {
             match value.trim().to_ascii_lowercase().as_str() {

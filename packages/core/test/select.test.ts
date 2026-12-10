@@ -43,6 +43,19 @@ it("opens a native picker on tap and fires input then change for a pick", async 
         },
       ],
     },
+    {
+      kind: "section",
+      title: "Off",
+      children: [
+        {
+          kind: "radio",
+          id: "4",
+          title: "Kiwi",
+          checked: false,
+          disabled: true,
+        },
+      ],
+    },
   ]);
   expect(findRole(app.a11y(), "combobox")?.expanded).toBe(true);
   app.select("Lime");
@@ -73,6 +86,8 @@ it("steps through enabled options with arrow keys and opens on Space", async () 
   const one = byClass(app, "one") as HTMLSelectElement;
   one.focus();
   app.hardwareKey("ArrowDown");
+  expect(one.value).toBe("lime");
+  app.hardwareKey("End");
   expect(one.value).toBe("lime");
   app.hardwareKey("ArrowUp");
   app.hardwareKey("Home");

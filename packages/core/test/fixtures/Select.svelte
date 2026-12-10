@@ -16,6 +16,9 @@
   <optgroup label="Citrus">
     <option value="lime">Lime</option>
   </optgroup>
+  <optgroup label="Off" disabled>
+    <option value="kiwi">Kiwi</option>
+  </optgroup>
 </select>
 <select class="many" multiple bind:value={tags} oninput={log} onchange={log}>
   <option value="a">A</option>

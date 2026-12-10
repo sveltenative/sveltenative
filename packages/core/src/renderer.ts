@@ -5131,6 +5131,12 @@ function hasDisabledFlag(element: SNElement): boolean {
 
 export function isDisabledControl(element: SNElement): boolean {
   if (element.attributes.has("disabled")) return true;
+  if (element.tag === "option")
+    return (
+      element.parent instanceof SNElement &&
+      element.parent.tag === "optgroup" &&
+      element.parent.attributes.has("disabled")
+    );
   let child: SNElement = element;
   for (
     let parent = element.parent;
@@ -6762,6 +6768,7 @@ function setExpanded(select: SNElement, isExpanded: boolean): void {
   if (select.expandedState === state) return;
   select.expandedState = state;
   emitState(select);
+  pickers.get(select)?.update({ open: isExpanded });
 }
 
 function openPicker(select: SNElement): void {
