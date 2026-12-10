@@ -2345,10 +2345,12 @@ pub unsafe extern "C" fn sn_layer_tile(
             crate::values::Len {
                 px: x_px,
                 pct: x_pct,
+                expr: 0,
             },
             crate::values::Len {
                 px: y_px,
                 pct: y_pct,
+                expr: 0,
             },
         ],
         layer.size.map(|value| (value >= 0.0).then_some(value)),

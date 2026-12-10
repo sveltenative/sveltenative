@@ -269,7 +269,9 @@ fn function(name: &str, inner: &[Node], style: Style) -> String {
         return color;
     }
     match name {
-        "calc" | "min" | "max" => calc(name, inner).unwrap_or(plain),
+        "calc" | "min" | "max" | "clamp" => calc(name, inner)
+            .or_else(|| math_tree(name, inner, style))
+            .unwrap_or(plain),
         "color-mix" => color_mix(inner, style).unwrap_or(plain),
         "drop-shadow" => format!("drop-shadow({})", shadow(inner, style)),
         _ => transform_function(name, inner, style).unwrap_or(plain),
@@ -538,6 +540,130 @@ fn scalar(sum: &Sum) -> Option<f64> {
         [(unit, value)] if unit.is_empty() => Some(*value),
         _ => None,
     }
+}
+
+enum Expr {
+    Leaf(Node),
+    Op(char, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+fn expr_value(nodes: &[Node], at: &mut usize) -> Option<Expr> {
+    let node = nodes.get(*at)?.clone();
+    *at += 1;
+    match node {
+        Node::Block('(', inner) => expr_sum(&strip(&inner)),
+        Node::Func(name, inner) if name == "calc" => expr_sum(&strip(&inner)),
+        Node::Func(name, inner) if matches!(name.as_str(), "min" | "max" | "clamp") => {
+            let args = split(&inner, &Node::Comma)
+                .iter()
+                .map(|arg| expr_sum(&strip(arg)))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Expr::Call(name, args))
+        }
+        Node::Number(_) | Node::Percent(_) | Node::Dim(..) | Node::Func(..) | Node::Ident(_) => {
+            Some(Expr::Leaf(node))
+        }
+        _ => None,
+    }
+}
+
+fn scaled(node: &Node, factor: f32) -> Option<Node> {
+    match node {
+        Node::Number(value) => Some(Node::Number(value * factor)),
+        Node::Percent(value) => Some(Node::Percent(value * factor)),
+        Node::Dim(value, unit) => Some(Node::Dim(value * factor, unit.clone())),
+        _ => None,
+    }
+}
+
+fn combine(op: char, left: Expr, right: Expr) -> Expr {
+    match (op, &left, &right) {
+        ('*', Expr::Leaf(a), Expr::Leaf(Node::Number(b))) => {
+            if let Some(node) = scaled(a, *b) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('*', Expr::Leaf(Node::Number(a)), Expr::Leaf(b)) => {
+            if let Some(node) = scaled(b, *a) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('/', Expr::Leaf(a), Expr::Leaf(Node::Number(b))) if *b != 0.0 => {
+            if let Some(node) = scaled(a, 1.0 / b) {
+                return Expr::Leaf(node);
+            }
+        }
+        ('*', _, Expr::Leaf(Node::Number(_))) => {
+            return Expr::Op(op, Box::new(right), Box::new(left));
+        }
+        _ => {}
+    }
+    Expr::Op(op, Box::new(left), Box::new(right))
+}
+
+fn expr_product(nodes: &[Node], at: &mut usize) -> Option<Expr> {
+    let mut left = expr_value(nodes, at)?;
+    while let Some(node) = nodes.get(*at) {
+        let op = match node {
+            Node::Delim('*') => '*',
+            Node::Slash => '/',
+            _ => break,
+        };
+        *at += 1;
+        left = combine(op, left, expr_value(nodes, at)?);
+    }
+    Some(left)
+}
+
+fn expr_sum(nodes: &[Node]) -> Option<Expr> {
+    let mut at = 0;
+    let mut left = expr_product(nodes, &mut at)?;
+    while let Some(node) = nodes.get(at) {
+        let op = match node {
+            Node::Delim('+') => '+',
+            Node::Delim('-') => '-',
+            _ => return None,
+        };
+        at += 1;
+        left = Expr::Op(op, Box::new(left), Box::new(expr_product(nodes, &mut at)?));
+    }
+    Some(left)
+}
+
+fn expr_text(expr: &Expr, style: Style) -> String {
+    match expr {
+        Expr::Leaf(node) => item(node, style),
+        Expr::Call(name, args) => {
+            let parts: Vec<String> = args.iter().map(|arg| expr_text(arg, style)).collect();
+            format!("{name}({})", parts.join(", "))
+        }
+        Expr::Op(op, left, right) => {
+            let is_sum = |e: &Expr| matches!(e, Expr::Op('+' | '-', ..));
+            let left_text = expr_text(left, style);
+            let left_text =
+                if matches!(**left, Expr::Op(..)) && !(is_sum(left) && matches!(op, '+' | '-')) {
+                    format!("({left_text})")
+                } else {
+                    left_text
+                };
+            let right_text = expr_text(right, style);
+            let right_text = if matches!(**right, Expr::Op(..)) {
+                format!("({right_text})")
+            } else {
+                right_text
+            };
+            format!("{left_text} {op} {right_text}")
+        }
+    }
+}
+
+fn math_tree(name: &str, inner: &[Node], style: Style) -> Option<String> {
+    let tree = expr_value(&[Node::Func(name.to_owned(), inner.to_vec())], &mut 0)?;
+    Some(match tree {
+        Expr::Call(..) => expr_text(&tree, style),
+        _ => format!("calc({})", expr_text(&tree, style)),
+    })
 }
 
 fn calc(name: &str, inner: &[Node]) -> Option<String> {
@@ -2754,6 +2880,137 @@ fn state(items: &[Item]) -> serde_json::Value {
     serde_json::json!({ "text": serialize(items), "items": items_json(items) })
 }
 
+fn unicode_range(part: &str) -> Option<String> {
+    let rest = part
+        .strip_prefix("U+")
+        .or_else(|| part.strip_prefix("u+"))?;
+    let hex = |text: &str| {
+        u32::from_str_radix(text, 16)
+            .ok()
+            .filter(|_| !text.is_empty() && text.len() <= 6)
+    };
+    let (low, high) = if let Some((low, high)) = rest.split_once('-') {
+        (hex(low)?, hex(high)?)
+    } else if rest.contains('?') {
+        let digits = rest.trim_end_matches('?');
+        if digits.contains('?') || rest.len() > 6 {
+            return None;
+        }
+        let pad = rest.len() - digits.len();
+        let base = if digits.is_empty() { 0 } else { hex(digits)? };
+        (base << (4 * pad), ((base + 1) << (4 * pad)) - 1)
+    } else {
+        let value = hex(rest)?;
+        (value, value)
+    };
+    if low > high || high > 0x10_ffff {
+        return None;
+    }
+    Some(if low == high {
+        format!("U+{low:X}")
+    } else {
+        format!("U+{low:X}-{high:X}")
+    })
+}
+
+fn family_name(nodes: &[Node]) -> Option<String> {
+    match strip(nodes).as_slice() {
+        [Node::Str(name)] => Some(quoted(name)),
+        words if !words.is_empty() => {
+            let mut parts = Vec::new();
+            for word in words {
+                let Node::Ident(name) = word else {
+                    return None;
+                };
+                parts.push(name.clone());
+            }
+            Some(if parts.len() == 1 {
+                identifier(&parts[0])
+            } else {
+                quoted(&parts.join(" "))
+            })
+        }
+        _ => None,
+    }
+}
+
+fn font_source(nodes: &[Node]) -> Option<String> {
+    let parts = strip(nodes);
+    let (first, rest) = parts.split_first()?;
+    let mut out = match first {
+        Node::Url(url) => format!("url({})", quoted(url)),
+        Node::Func(name, inner) if name == "url" => match strip(inner).as_slice() {
+            [Node::Str(url)] => format!("url({})", quoted(url)),
+            _ => return None,
+        },
+        Node::Func(name, inner) if name == "local" && rest.is_empty() => {
+            return Some(format!("local({})", family_name(inner)?));
+        }
+        _ => return None,
+    };
+    for node in rest {
+        let Node::Func(name, inner) = node else {
+            return None;
+        };
+        let args: Vec<String> = split(inner, &Node::Comma)
+            .iter()
+            .map(|arg| match strip(arg).as_slice() {
+                [Node::Str(text) | Node::Ident(text)] if name == "format" => {
+                    Some(quoted(&text.to_ascii_lowercase()))
+                }
+                [Node::Ident(text)] => Some(text.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        if name != "format" && name != "tech" {
+            return None;
+        }
+        out.push_str(&format!(" {name}({})", args.join(", ")));
+    }
+    Some(out)
+}
+
+fn descriptor(name: &str, value: &str) -> Option<String> {
+    let value = value.trim();
+    let nodes = parse(value);
+    if value.is_empty() || has_variable(&nodes) {
+        return None;
+    }
+    match name {
+        "src" => split(&nodes, &Node::Comma)
+            .iter()
+            .map(|part| font_source(part))
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join(", ")),
+        "font-family" => family_name(&nodes),
+        "unicode-range" => value
+            .split(',')
+            .map(|part| unicode_range(part.trim()))
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join(", ")),
+        "font-weight" => {
+            let words = strip(&nodes);
+            let valid = (1..=2).contains(&words.len())
+                && words.iter().all(|word| match word {
+                    Node::Number(weight) => (1.0..=1000.0).contains(weight),
+                    Node::Ident(keyword) => {
+                        words.len() == 1
+                            && matches!(keyword.to_ascii_lowercase().as_str(), "normal" | "bold")
+                    }
+                    _ => false,
+                });
+            valid.then(|| {
+                words
+                    .iter()
+                    .map(|word| item(word, Style { keep_case: false }))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        }
+        _ => Some(write(&nodes, Style { keep_case: false }).trim().to_owned()),
+    }
+}
+
 pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
     if op.get("op").and_then(serde_json::Value::as_str) != Some("cssom") {
         return None;
@@ -2783,6 +3040,7 @@ pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
         None => parse_block(text("text")),
     };
     Some(match text("action") {
+        "descriptor" => serde_json::json!({ "value": descriptor(text("name"), text("value")) }),
         "set" => {
             let important = op.get("important").and_then(serde_json::Value::as_bool) == Some(true);
             let verbatim = op.get("verbatim").and_then(serde_json::Value::as_bool) == Some(true);
@@ -2903,6 +3161,36 @@ mod tests {
             assert!(set(&mut items, name, value, false), "{name}: {value}");
             assert_eq!(value_of(&items, name), expected, "{name}: {value}");
         }
+    }
+
+    #[test]
+    fn font_face_descriptors_serialize_as_in_chromium() {
+        assert_eq!(
+            descriptor("src", "url(/a.woff2)").as_deref(),
+            Some("url(\"/a.woff2\")")
+        );
+        assert_eq!(
+            descriptor("src", "url(a.woff2) format('woff2'), local(Foo Bar)").as_deref(),
+            Some("url(\"a.woff2\") format(\"woff2\"), local(\"Foo Bar\")")
+        );
+        assert_eq!(
+            descriptor("font-family", "Probe   Sans").as_deref(),
+            Some("\"Probe Sans\"")
+        );
+        assert_eq!(
+            descriptor("unicode-range", "U+0000-00FF, u+0131").as_deref(),
+            Some("U+0-FF, U+131")
+        );
+        assert_eq!(
+            descriptor("unicode-range", "U+4??").as_deref(),
+            Some("U+400-4FF")
+        );
+        assert_eq!(
+            descriptor("font-weight", "300 700").as_deref(),
+            Some("300 700")
+        );
+        assert_eq!(descriptor("font-weight", "1001"), None);
+        assert_eq!(descriptor("src", "bogus"), None);
     }
 
     #[test]

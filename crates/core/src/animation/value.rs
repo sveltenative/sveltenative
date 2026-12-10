@@ -812,10 +812,7 @@ fn add_color(a: &Rgba, b: &Rgba) -> Rgba {
 }
 
 fn add_len(a: Len, b: Len) -> Len {
-    Len {
-        px: a.px + b.px,
-        pct: a.pct + b.pct,
-    }
+    a.mix(1.0, b, 1.0)
 }
 
 fn accumulate_shadow(a: &Shadow, b: &Shadow) -> Option<Shadow> {
@@ -974,14 +971,19 @@ mod tests {
         let mixed = interpolate(
             "width",
             &Value::Length(Len::px(100.0)),
-            &Value::Length(Len { px: 0.0, pct: 50.0 }),
+            &Value::Length(Len {
+                px: 0.0,
+                pct: 50.0,
+                expr: 0,
+            }),
             0.5,
         );
         assert_eq!(
             mixed,
             Some(Value::Length(Len {
                 px: 50.0,
-                pct: 25.0
+                pct: 25.0,
+                expr: 0
             }))
         );
         let auto = Value::Keyword("auto".to_owned());

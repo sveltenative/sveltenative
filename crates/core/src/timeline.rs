@@ -262,6 +262,7 @@ fn default_offset(end: bool) -> Len {
         Len {
             px: 0.0,
             pct: 100.0,
+            expr: 0,
         }
     } else {
         Len::ZERO_PERCENT

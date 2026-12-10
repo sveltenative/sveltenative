@@ -252,10 +252,15 @@ fn floor64(value: f32) -> f32 {
 }
 
 fn is_mixed(len: Len) -> bool {
-    len.pct != 0.0 && len.px != 0.0
+    len.expr != 0 || (len.pct != 0.0 && len.px != 0.0)
 }
 
+const EXPRESSION: u32 = 0x7fc0_5ca1;
+
 pub(crate) fn calc_handle(len: Len) -> CalcHandle {
+    if len.expr != 0 {
+        return CalcHandle::from_bits((u64::from(EXPRESSION) << 32) | (u64::from(len.expr) << 3));
+    }
     let pct = u64::from(len.pct.to_bits()) << 32;
     let px = u64::from(snap(len.px).to_bits() & !7);
     CalcHandle::from_bits(pct | px)
@@ -272,6 +277,14 @@ fn union(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
 
 pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
     let bits = handle.to_bits();
+    if (bits >> 32) as u32 == EXPRESSION {
+        return Len {
+            px: 0.0,
+            pct: f32::MIN_POSITIVE,
+            expr: ((bits as u32) >> 3),
+        }
+        .resolve(basis);
+    }
     let pct = f32::from_bits((bits >> 32) as u32);
     let px = f32::from_bits(bits as u32);
     px + pct / 100.0 * basis
