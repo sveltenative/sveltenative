@@ -108,7 +108,7 @@ struct Node {
     placeholderColor = node.placeholder_color
     caretColor = node.caret_color
     isDark = node.dark
-    decoration = TextDecoration(lines: node.decoration, style: node.decoration_style, color: node.decoration_color)
+    decoration = TextDecoration(node.decorations)
     scroll = node.scroll
     contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
     scrollOrigin = CGPoint(x: CGFloat(node.scroll_origin.0), y: CGFloat(node.scroll_origin.1))
@@ -179,6 +179,7 @@ struct Node {
 }
 
 struct Decoration {
+  var origin: CGPoint = .zero
   var size: CGSize
   var background: CGColor?
   var edges: Edges
@@ -186,6 +187,8 @@ struct Decoration {
   var padding: Array<CGFloat> = [0, 0, 0, 0]
   var backgrounds: Array<Background> = []
   var inset: Array<Shadow> = []
+  var tableEdges: Array<TableEdge> = []
+  var holes: Array<CGRect> = []
 }
 
 final class Scroller: UIScrollView {
@@ -474,6 +477,8 @@ final class NodeView: UIView {
     let boxBackgrounds = backgrounds.filter { $0.clip < 3 }
     let textBackgrounds = backgrounds.filter { $0.clip == 3 }
     let insetShadows = node.visible ? effects.inset : []
+    let area = effects.area ?? CGRect(origin: .zero, size: size)
+    let tableEdges = node.visible ? effects.edges : []
     let edges = Edges(widths: widths, colors: colors, inner: inner, styles: borderStyles)
 
     backdropSteps = node.visible ? effects.backdrop : []
@@ -505,7 +510,7 @@ final class NodeView: UIView {
     let uniform =
       Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
-      && backgrounds.isEmpty && insetShadows.isEmpty
+      && backgrounds.isEmpty && insetShadows.isEmpty && effects.area == nil && tableEdges.isEmpty
     let target = face ?? (layer as! NodeLayer)
     if let face {
       (layer as! NodeLayer).decoration = nil
@@ -526,8 +531,9 @@ final class NodeView: UIView {
       target.cornerRadius = 0
       target.borderWidth = 0
       target.decoration = Decoration(
-        size: size, background: colorClipsText ? nil : background, edges: edges, radii: radii,
-        padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows)
+        origin: area.origin, size: area.size, background: colorClipsText ? nil : background, edges: edges,
+        radii: radii, padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows,
+        tableEdges: tableEdges, holes: effects.holes)
     }
     target.cornerCurve = .circular
     clipsToBounds = false
@@ -552,7 +558,7 @@ final class NodeView: UIView {
       clip.contentsScale = scale
       clip.frame = CGRect(origin: .zero, size: size)
       clip.decoration = Decoration(
-        size: size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
+        origin: area.origin, size: area.size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
         padding: node.padding, backgrounds: textBackgrounds)
     }
 
@@ -567,7 +573,7 @@ final class NodeView: UIView {
         shadowLayer = shadows
       }
       shadows.contentsScale = scale
-      shadows.show(outer, size: size, radii: radii)
+      shadows.show(outer, area: area, radii: radii)
     }
 
     if node.visible, let drop = effects.dropShadow, let color = drop.color.cgColor {
@@ -659,7 +665,7 @@ final class NodeView: UIView {
           baseline: node.baseline, in: CGRect(origin: .zero, size: size),
           overhang: (node.textStyle.size / 2).rounded(.up),
           rtl: node.rtl,
-          space: node.color.isNarrow && node.decoration.color.isNarrow ? Self.narrowSpace : Self.wideSpace)
+          space: node.color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
       }
     }
 
@@ -895,6 +901,16 @@ final class NodeLayer: CALayer {
 }
 
 func drawDecoration(_ context: CGContext, _ decoration: Decoration) {
+  context.saveGState()
+  context.translateBy(x: decoration.origin.x, y: decoration.origin.y)
+  drawBox(context, decoration)
+  context.restoreGState()
+  drawTableEdges(
+    context, decoration.tableEdges,
+    bounds: CGRect(origin: decoration.origin, size: decoration.size), holes: decoration.holes)
+}
+
+private func drawBox(_ context: CGContext, _ decoration: Decoration) {
   let rect = CGRect(origin: .zero, size: decoration.size)
   let w = decoration.edges.widths
   let (inner, innerRadii) = insetBox(rect, decoration.radii, w)
@@ -935,6 +951,7 @@ final class ClipTextLayer: CALayer {
     context.translateBy(x: 0, y: -height)
     decoration.edges.widths = [0, 0, 0, 0]
     decoration.inset = []
+    decoration.tableEdges = []
     drawDecoration(context, decoration)
   }
 
@@ -968,13 +985,25 @@ final class ClipTextLayer: CALayer {
 }
 
 struct TextDecoration: Equatable {
-  var lines: UInt8
-  var style: UInt8
-  var color: SnColor
+  struct Line: Equatable {
+    var lines: UInt8
+    var style: UInt8
+    var color: SnColor
 
-  static func == (a: TextDecoration, b: TextDecoration) -> Bool {
-    a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
+    static func == (a: Line, b: Line) -> Bool {
+      a.lines == b.lines && a.style == b.style && a.color.rgba == b.color.rgba
+    }
   }
+
+  var applied: Array<Line>
+
+  init(_ list: (SnDecoration, SnDecoration, SnDecoration)) {
+    applied = [list.0, list.1, list.2].filter { $0.lines != 0 }.map {
+      Line(lines: $0.lines, style: $0.style, color: $0.color)
+    }
+  }
+
+  var isNarrow: Bool { applied.allSatisfy { $0.color.isNarrow } }
 }
 
 struct TextKey: Equatable {
@@ -1009,7 +1038,7 @@ final class TextLayer: CALayer {
     self.rtl = rtl
     self.font = font
     self.color = color
-    self.decoration = decoration.lines == 0 ? nil : decoration
+    self.decoration = decoration.applied.isEmpty ? nil : decoration
     self.baseline = baseline
     self.contentWidth = content.width
     self.overhang = overhang
@@ -1047,12 +1076,14 @@ final class TextLayer: CALayer {
     context.textPosition = CGPoint(x: overhang / 2 + start, y: y)
     CTLineDraw(line, context)
     if let decoration, contentWidth > 0 {
-      decorate(context, decoration, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
+      for line in decoration.applied {
+        decorate(context, line, font: font, from: overhang / 2, width: contentWidth, baseline: y, fallback: color)
+      }
     }
   }
 
   private func decorate(
-    _ context: CGContext, _ decoration: TextDecoration, font: CTFont, from x: CGFloat, width: CGFloat,
+    _ context: CGContext, _ decoration: TextDecoration.Line, font: CTFont, from x: CGFloat, width: CGFloat,
     baseline: CGFloat, fallback: CGColor
   ) {
     let thickness = max(1 / contentsScale, CTFontGetUnderlineThickness(font))

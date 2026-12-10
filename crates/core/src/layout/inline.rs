@@ -68,7 +68,8 @@ pub(super) struct InlineBox {
     border: [f32; 4],
     align: VerticalAlign,
     opacity: f32,
-    shift: (Len, f32),
+    shift: Len,
+    rise: [Option<Len>; 2],
 }
 
 impl InlineBox {
@@ -130,6 +131,46 @@ pub(super) struct Inline {
     pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
     pub changed: bool,
+    pub height: Option<f32>,
+}
+
+pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32 {
+    let usable = |len: Option<Len>| {
+        len.filter(|len| len.pct == 0.0 || basis.is_some())
+            .map(|len| len.resolve(basis.unwrap_or(0.0)))
+    };
+    match (usable(rise[0]), usable(rise[1])) {
+        (Some(top), _) => top,
+        (None, Some(bottom)) => -bottom,
+        (None, None) => 0.0,
+    }
+}
+
+impl Inline {
+    fn rise(&self, mut b: usize) -> f32 {
+        let mut out = 0.0;
+        while b != 0 {
+            let inline_box = &self.boxes[b];
+            out += snap(vertical_offset(inline_box.rise, self.height));
+            b = usize::from(inline_box.parent);
+        }
+        out
+    }
+
+    pub(super) fn settle_height(&mut self, height: Option<f32>) {
+        if self.height == height {
+            return;
+        }
+        self.height = height;
+        if self
+            .boxes
+            .iter()
+            .flat_map(|inline_box| inline_box.rise)
+            .any(|len| len.is_some_and(|len| len.pct != 0.0))
+        {
+            self.arranged = None;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -412,7 +453,7 @@ impl Layout<'_> {
         let (left_margin, left_inner) = side(3);
         let (right_margin, right_inner) = side(1);
         let relative = style.position == Position::Relative && parent.is_some();
-        let shift = if relative {
+        let (shift, rise) = if relative {
             let x = match (style.inset[3], style.inset[1]) {
                 (Some(left), _) => left,
                 (None, Some(right)) => Len {
@@ -421,25 +462,17 @@ impl Layout<'_> {
                 },
                 (None, None) => Len::ZERO,
             };
-            let y = match (style.inset[0], style.inset[2]) {
-                (Some(top), _) => top.px,
-                (None, Some(bottom)) => -bottom.px,
-                (None, None) => 0.0,
-            };
-            (x, y)
+            (x, [style.inset[0], style.inset[2]])
         } else {
-            (Len::ZERO, 0.0)
+            (Len::ZERO, [None, None])
         };
         let (opacity, shift) = match parent {
             Some(parent) => (
                 parent.opacity * style.opacity,
-                (
-                    Len {
-                        px: parent.shift.0.px + shift.0.px,
-                        pct: parent.shift.0.pct + shift.0.pct,
-                    },
-                    parent.shift.1 + shift.1,
-                ),
+                Len {
+                    px: parent.shift.px + shift.px,
+                    pct: parent.shift.pct + shift.pct,
+                },
             ),
             None => (1.0, shift),
         };
@@ -479,6 +512,7 @@ impl Layout<'_> {
             },
             opacity,
             shift,
+            rise,
         }
     }
 
@@ -535,6 +569,7 @@ impl Layout<'_> {
             arranged: None,
             changed: true,
             fragments: Vec::new(),
+            height: None,
         };
         self.segment(&mut inline, base);
         Box::new(inline)
@@ -2072,8 +2107,8 @@ impl Layout<'_> {
                 let item = inline.items[unit.item as usize];
                 let owner = usize::from(item.owner);
                 let owner_box = &inline.boxes[owner];
-                let dx = snap(owner_box.shift.0.resolve(width));
-                let dy = owner_box.shift.1;
+                let dx = snap(owner_box.shift.resolve(width));
+                let dy = inline.rise(owner);
                 match item.kind {
                     ItemKind::Text => {
                         let unit_rtl = unit.level % 2 == 1;
@@ -2150,7 +2185,7 @@ impl Layout<'_> {
                         } else {
                             height - atomic.height + atomic.baseline
                         };
-                        let relative = self.relative_offset(item.node, width);
+                        let relative = self.relative_offset(item.node, width, inline.height);
                         let x = ox + offset + unit.x + atomic.margin[3] + dx + relative.0;
                         let y = oy + top + group_baseline + offset_y - atomic.baseline
                             + atomic.margin[0]
@@ -2189,7 +2224,7 @@ impl Layout<'_> {
                 let resolve = |len: Len| snap(len.resolve(width));
                 let above = resolve(inline_box.padding[0]) + inline_box.border[0];
                 let below = resolve(inline_box.padding[2]) + inline_box.border[2];
-                let dx = snap(inline_box.shift.0.resolve(width));
+                let dx = snap(inline_box.shift.resolve(width));
                 let cut = (if left_cut[b] { CUT_LEFT } else { 0 })
                     | (if right_cut[b] { CUT_RIGHT } else { 0 });
                 let left_x = if left[b].is_finite() { left[b] } else { 0.0 };
@@ -2202,7 +2237,7 @@ impl Layout<'_> {
                     node: inline_box.element,
                     style_of: inline_box.element,
                     x: ox + offset + left_x + dx,
-                    y: oy + top + base_of(b) - inline_box.ascent - above + inline_box.shift.1,
+                    y: oy + top + base_of(b) - inline_box.ascent - above + inline.rise(b),
                     width: (right_x - left_x).max(0.0),
                     height: inline_box.ascent + inline_box.descent + above + below,
                     paint: Paint::Inline { cut },
@@ -2267,6 +2302,12 @@ impl Layout<'_> {
         let horizontal = inset[1] + inset[3];
         let origin = (inset[3], inset[0]);
         let perform = inputs.run_mode == RunMode::PerformLayout;
+        inline.settle_height(
+            inputs
+                .known_dimensions
+                .height
+                .map(|height| (height - inset[0] - inset[2]).max(0.0)),
+        );
         let mut performed: Option<(f32, Arranged)> = None;
         let mut output =
             taffy::compute_leaf_layout(inputs, &style, super::resolve_calc, |known, available| {
@@ -2275,7 +2316,7 @@ impl Layout<'_> {
                     (None, AvailableSpace::Definite(width))
                         if perform && inputs.known_dimensions.width.is_some() =>
                     {
-                        width
+                        width.max(0.0)
                     }
                     (None, AvailableSpace::Definite(width)) => {
                         let (min, max) = self.intrinsic(&mut inline, inputs.parent_size.width);
@@ -2356,8 +2397,125 @@ impl Layout<'_> {
             });
         }
         self.state.boxes[b].style = style;
+        if perform {
+            let candidates = std::mem::take(&mut output.oof_candidates);
+            output.oof_candidates = self.claim_in_inline(b, &inline, candidates);
+        }
         self.state.boxes[b].inline = Some(inline);
         output
+    }
+
+    fn claim_in_inline(
+        &mut self,
+        b: usize,
+        inline: &Inline,
+        candidates: OofCandidates,
+    ) -> OofCandidates {
+        let positioned = |inline_box: &InlineBox| {
+            self.style(inline_box.element)
+                .is_some_and(|style| style.position != Position::Static)
+        };
+        if candidates.is_empty() || !inline.boxes.iter().skip(1).any(positioned) {
+            return candidates;
+        }
+        let mut groups: Vec<(usize, OofCandidates)> = Vec::new();
+        let mut rest = OofCandidates::new();
+        for &candidate in candidates.as_slice() {
+            let owner = inline
+                .items
+                .iter()
+                .find(|item| item.kind == ItemKind::Oof && item.aux == candidate.order)
+                .map_or(0, |item| usize::from(item.owner));
+            let mut current = owner;
+            while current != 0 && !positioned(&inline.boxes[current]) {
+                current = usize::from(inline.boxes[current].parent);
+            }
+            if current == 0 || candidate.position != taffy::Position::Absolute {
+                rest.push(candidate);
+                continue;
+            }
+            match groups.iter_mut().find(|(owner, _)| *owner == current) {
+                Some((_, group)) => group.push(candidate),
+                None => {
+                    let mut group = OofCandidates::new();
+                    group.push(candidate);
+                    groups.push((current, group));
+                }
+            }
+        }
+        let mut claimed = Vec::new();
+        for (owner, group) in groups {
+            let inline_box = &inline.boxes[owner];
+            let mut pieces = inline.fragments.iter().filter(|fragment| {
+                fragment.node == inline_box.element
+                    && matches!(fragment.paint, Paint::Inline { .. })
+            });
+            let Some(first) = pieces.next() else {
+                for &candidate in group.as_slice() {
+                    rest.push(candidate);
+                }
+                continue;
+            };
+            let last = pieces.next_back().unwrap_or(first);
+            let inner = |fragment: &Fragment| {
+                let cut = match fragment.paint {
+                    Paint::Inline { cut } => cut,
+                    _ => 0,
+                };
+                let left = if cut & CUT_LEFT == 0 {
+                    inline_box.border[3]
+                } else {
+                    0.0
+                };
+                let right = if cut & CUT_RIGHT == 0 {
+                    inline_box.border[1]
+                } else {
+                    0.0
+                };
+                [
+                    fragment.x + left,
+                    fragment.y + inline_box.border[0],
+                    fragment.x + fragment.width - right,
+                    fragment.y + fragment.height - inline_box.border[2],
+                ]
+            };
+            let (start, end) = (inner(first), inner(last));
+            let (left, right) = if inline_box.rtl {
+                (end[0], start[2])
+            } else {
+                (start[0], end[2])
+            };
+            let area = OofPositioningArea {
+                size: Size {
+                    width: (right - left).max(0.0),
+                    height: (end[3] - start[1]).max(0.0),
+                },
+                offset: Point {
+                    x: left,
+                    y: start[1],
+                },
+            };
+            let direction = if inline_box.rtl {
+                taffy::Direction::Rtl
+            } else {
+                taffy::Direction::Ltr
+            };
+            let mut result = taffy::compute_oof_layout_for_area(
+                self,
+                taffy::NodeId::from(b),
+                group.as_slice(),
+                area,
+                direction,
+                taffy::ContainingBlockClaims {
+                    absolute: true,
+                    fixed: false,
+                },
+            );
+            claimed.extend(result.hoisted.iter().map(|&node| usize::from(node)));
+            rest.append(&mut result.unclaimed);
+        }
+        self.state.boxes[b].claimed = claimed;
+        rest
     }
 }
 

@@ -35,8 +35,44 @@
 <div class="card">
   <label class="field">City <input class="large boxed" /></label>
 </div>
+<div class="lines">
+  <input class="tall percent" size="4" />
+  <input class="tall" size="4" />
+  <input class="tall fixed" size="4" />
+  <input class="tall short" size="4" />
+  <input class="tight" size="4" />
+  <textarea class="tall percent" cols="4" rows="2"></textarea>
+</div>
 
 <style>
+  .lines {
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .tall {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .percent {
+    height: 50%;
+  }
+
+  .fixed {
+    height: 30px;
+  }
+
+  .short {
+    height: 20px;
+  }
+
+  .tight {
+    font-size: 16px;
+    line-height: 10px;
+  }
+
   .row {
     display: flex;
     align-items: center;

@@ -154,7 +154,8 @@ function support(name: string, property: MdnProperty): Support | null {
   const accepted = new Set<string>();
   const refused = new Set<string>();
   for (const { label, value } of probes(property.syntax)) {
-    if (native.supports(name, value)) {
+    const isPrefix = value === "auto" && name.startsWith("contain-intrinsic-");
+    if (native.supports(name, isPrefix ? "auto 10px" : value)) {
       accepted.add(label);
       refused.delete(label);
     } else if (!accepted.has(label)) refused.add(label);

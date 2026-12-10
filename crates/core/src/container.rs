@@ -10,6 +10,138 @@ pub const NORMAL: u8 = 0;
 pub const INLINE_SIZE: u8 = 1;
 pub const SIZE: u8 = 2;
 
+pub const CONTAIN_SIZE: u8 = 1;
+pub const CONTAIN_INLINE_SIZE: u8 = 2;
+pub const CONTAIN_LAYOUT: u8 = 4;
+pub const CONTAIN_STYLE: u8 = 8;
+pub const CONTAIN_PAINT: u8 = 16;
+pub const CONTAIN_GROUPS: u8 = CONTAIN_LAYOUT | CONTAIN_PAINT;
+const STRICT: u8 = CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
+const CONTENT: u8 = CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT;
+const KEYWORDS: [(&str, u8); 5] = [
+    ("size", CONTAIN_SIZE),
+    ("inline-size", CONTAIN_INLINE_SIZE),
+    ("layout", CONTAIN_LAYOUT),
+    ("style", CONTAIN_STYLE),
+    ("paint", CONTAIN_PAINT),
+];
+
+pub fn parse_contain(value: &str) -> Option<u8> {
+    match value {
+        "none" => return Some(0),
+        "strict" => return Some(STRICT),
+        "content" => return Some(CONTENT),
+        _ => {}
+    }
+    let mut out = 0;
+    for word in value.split_whitespace() {
+        let &(_, bit) = KEYWORDS.iter().find(|(name, _)| *name == word)?;
+        if out & bit != 0 {
+            return None;
+        }
+        out |= bit;
+    }
+    (out != 0 && out & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE) != CONTAIN_SIZE | CONTAIN_INLINE_SIZE)
+        .then_some(out)
+}
+
+pub fn serialize_contain(bits: u8) -> String {
+    match bits {
+        0 => "none".to_owned(),
+        STRICT => "strict".to_owned(),
+        CONTENT => "content".to_owned(),
+        _ => KEYWORDS
+            .iter()
+            .filter(|(_, bit)| bits & bit != 0)
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Intrinsic {
+    pub auto: bool,
+    pub length: Option<f32>,
+}
+
+impl Intrinsic {
+    pub fn parse(value: &str, units: &Units) -> Option<Self> {
+        let (auto, rest) = match value.strip_prefix("auto ") {
+            Some(rest) => (true, rest.trim()),
+            None => (false, value),
+        };
+        if rest == "none" {
+            return Some(Self { auto, length: None });
+        }
+        let len = values::length(rest, units).filter(|len| len.pct == 0.0 && len.px >= 0.0)?;
+        Some(Self {
+            auto,
+            length: Some(len.px),
+        })
+    }
+
+    pub fn serialize(self) -> String {
+        let length = self.length.map_or_else(
+            || "none".to_owned(),
+            |px| format!("{}px", values::serialize_number(px)),
+        );
+        if self.auto {
+            format!("auto {length}")
+        } else {
+            length
+        }
+    }
+}
+
+pub fn split_intrinsic(value: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut pending = false;
+    for word in value.split_whitespace() {
+        if pending {
+            let last = out.last_mut()?;
+            last.push(' ');
+            last.push_str(word);
+            pending = false;
+        } else {
+            pending = word == "auto";
+            out.push(word.to_owned());
+        }
+    }
+    (!pending && (1..=2).contains(&out.len())).then_some(out)
+}
+
+pub fn clips(style: &ComputedStyle) -> bool {
+    style.overflow_x != taffy::Overflow::Visible || used_contain(style, false) & CONTAIN_PAINT != 0
+}
+
+pub fn used_contain(style: &ComputedStyle, replaced: bool) -> u8 {
+    use crate::style::Display;
+    let mut bits = style.contain;
+    match style.container_type {
+        SIZE => bits |= CONTAIN_SIZE | CONTAIN_STYLE,
+        INLINE_SIZE => bits |= CONTAIN_INLINE_SIZE | CONTAIN_STYLE,
+        _ => {}
+    }
+    if bits == 0 {
+        return 0;
+    }
+    let sized = CONTAIN_SIZE | CONTAIN_INLINE_SIZE;
+    match style.display {
+        Display::Inline if replaced => bits,
+        Display::None | Display::Contents | Display::Inline => bits & CONTAIN_STYLE,
+        Display::TableRow
+        | Display::TableRowGroup
+        | Display::TableHeaderGroup
+        | Display::TableFooterGroup
+        | Display::TableColumn
+        | Display::TableColumnGroup => bits & CONTAIN_STYLE,
+        Display::TableCell => bits & !sized,
+        Display::Table | Display::InlineTable => bits & !sized,
+        _ => bits,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Feature {
     Width,

@@ -35,9 +35,21 @@ function pseudoStyles(
   );
 }
 
-function paintHits(
-  points: ReadonlyArray<[number, number]>,
-): Array<Array<number>> {
+function isIn3dContext(element: Element): boolean {
+  for (
+    let cursor: Element | null = element;
+    cursor != null;
+    cursor = cursor.parentElement
+  ) {
+    if (getComputedStyle(cursor).transformStyle === "preserve-3d") return true;
+  }
+  return false;
+}
+
+function paintHits(points: ReadonlyArray<[number, number]>): {
+  hits: Array<Array<number>>;
+  sorted: Array<boolean>;
+} {
   const all = shadowIncluding();
   for (const [index, element] of all.entries()) {
     if (
@@ -50,10 +62,11 @@ function paintHits(
   const positions = new Map<Element, number>(
     all.map((element, index) => [element, index]),
   );
-  return points.map(([x, y]) => {
+  const hits = points.map(([x, y]) => {
     const target = deepElementFromPoint(x, y);
     return [target == null ? -1 : (positions.get(target) ?? -1)];
   });
+  return { hits, sorted: all.map((element) => isIn3dContext(element)) };
 }
 
 function focused(): string | null {

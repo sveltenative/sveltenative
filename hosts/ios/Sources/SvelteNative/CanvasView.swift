@@ -211,7 +211,7 @@ enum CanvasText {
     return SnMeasured(
       width: Float(width), ascent: Float(CTFontGetAscent(primary)), descent: Float(CTFontGetDescent(primary)),
       line_height: Float(CTFontGetAscent(primary) + CTFontGetDescent(primary)),
-      x_height: Float(CTFontGetXHeight(primary)))
+      x_height: Float(CTFontGetXHeight(primary)), avg_char_width: 0, max_char_width: 0)
   }
 
   private static func emit(_ path: CGPath, into sink: OpaquePointer) {
