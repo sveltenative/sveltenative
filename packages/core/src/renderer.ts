@@ -3776,6 +3776,10 @@ class TextBuilder {
     this.isLineStart = false;
   }
 
+  get hasPendingSpace(): boolean {
+    return this.space && !this.isLineStart && this.breaks === 0;
+  }
+
   lineBreaks(count: number): void {
     if (count === 0) return;
     this.breaks = Math.max(this.breaks, count);
@@ -3920,7 +3924,29 @@ function rangeText(range: Range): string {
   if (root instanceof SNElement)
     for (const child of root.nodes()) collectText(child, out, root, range);
   else collectText(root, out, parent, range);
-  return out.text;
+  return out.hasPendingSpace && isLineContinued(range)
+    ? `${out.text} `
+    : out.text;
+}
+
+function isLineContinued(range: Range): boolean {
+  let block = snNode(range.endContainer);
+  while (
+    !(block instanceof SNElement) ||
+    !BLOCK_DISPLAYS.has(computedOf(block, "display"))
+  ) {
+    if (block.parent == null) break;
+    block = block.parent;
+  }
+  if (!(block instanceof SNElement)) return false;
+  const rest = range.cloneRange();
+  rest.collapse(false);
+  const end = treeNode(block);
+  rest.setEnd(end, end.childNodes.length);
+  const out = new TextBuilder();
+  out.text = "\0";
+  for (const child of block.nodes()) collectText(child, out, block, rest);
+  return /^\0 ?[^\n\t]/u.test(out.text);
 }
 
 selectionHooks.text = (range) => rangeText(range);

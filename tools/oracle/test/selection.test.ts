@@ -203,6 +203,41 @@ const OTHERS: Record<string, Case> = {
       CSS.supports("user-select", value),
       CSS.supports("-webkit-user-select", value),
     ]),
+  "selection text keeps a rendered trailing space": (document) => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const results = [
+      "<p>alpha beta gamma</p>",
+      "<p>alpha <b>beta</b> gamma</p>",
+      "<p>alpha beta</p><p>gamma</p>",
+      '<p style="width: 60px">alpha beta gamma</p>',
+      "<p>alpha beta   gamma</p>",
+      "<p>alpha beta\n  gamma</p>",
+      "<p>beta </p>",
+      "<p>beta <br>gamma</p>",
+      '<p style="white-space: pre">beta   x</p>',
+    ].map((html) => {
+      box.innerHTML = html;
+      const paragraph = box.querySelector("p");
+      const first = paragraph?.firstChild;
+      const range = document.createRange();
+      const bold = paragraph?.querySelector("b")?.firstChild;
+      if (bold != null && bold.nextSibling == null) {
+        range.setStart(bold, 0);
+        range.setEnd(paragraph?.lastChild ?? bold, 1);
+      } else if (first != null) {
+        const at = (first.textContent ?? "").indexOf("beta");
+        range.setStart(first, at);
+        range.setEnd(first, Math.min(at + 5, first.textContent?.length ?? 0));
+      }
+      document.getSelection()?.removeAllRanges();
+      document.getSelection()?.addRange(range);
+      return [range.toString(), document.getSelection()?.toString()];
+    });
+    document.getSelection()?.removeAllRanges();
+    box.remove();
+    return results;
+  },
   "::selection colors": (document) =>
     [
       ...document.querySelectorAll(
