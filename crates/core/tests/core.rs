@@ -330,21 +330,37 @@ fn incremental_updates_match_a_full_update() {
         "div:has(> .x) { padding-left: 7px } .a:has(.e) .c { width: 13px } li:has(+ .b) { height: 15px } :has(> input:last-child) ~ p { margin-left: 3px } p:has(span:empty) { padding-top: 5px }",
         "[data-on] .c { margin-left: 4px } .a > [data-on=y] { width: 21px } [data-on] + .b { height: 17px } :is(.e, [data-on]) .d { padding-top: 3px } li:not(.a) > .c { opacity: 0.7 } .d:where(:not([data-on])) ~ .e .c { width: 8px } #i .c { margin-top: 5px } .d { padding-left: inherit } :nth-child(odd of [data-on], .b) { padding-bottom: 6px } .e:nth-last-child(1 of .d) .c { height: 11px }",
     ];
-    let mut patched = 0;
     let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);
-    for seed in seeds.chain([
-        0x2545_f491,
-        0x9e37_79b9,
-        0x85eb_ca6b,
-        0xc2b2_ae35,
-        0x27d4_eb2f,
-        0x1656_67b1,
-    ]) {
-        for sheet in sheets {
-            patched += incremental_round_trip(seed, sheet, false);
-        }
-    }
+    let patched: u32 = in_parallel(
+        seeds.chain([
+            0x2545_f491,
+            0x9e37_79b9,
+            0x85eb_ca6b,
+            0xc2b2_ae35,
+            0x27d4_eb2f,
+            0x1656_67b1,
+        ]),
+        |seed| {
+            sheets
+                .iter()
+                .map(|sheet| incremental_round_trip(seed, sheet, false))
+                .sum::<u32>()
+        },
+    )
+    .into_iter()
+    .sum();
     assert!(patched > 1200, "only {patched} layouts were patched");
+}
+
+fn in_parallel<T: Send>(seeds: impl Iterator<Item = u32>, run: impl Fn(u32) -> T + Sync) -> Vec<T> {
+    std::thread::scope(|scope| {
+        let run = &run;
+        let handles: Vec<_> = seeds.map(|seed| scope.spawn(move || run(seed))).collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("round trip thread"))
+            .collect()
+    })
 }
 
 #[test]
@@ -353,12 +369,14 @@ fn incremental_updates_with_shadow_roots_match_a_full_update() {
         ".a::part(p) { width: 11px } ::part(p) { margin-right: 2px } .b ::part(p) { height: 6px }",
         ".x .c { padding-top: 3px } [data-on]::part(p) { margin-left: 4px } [slot] { width: 15px }",
     ];
-    for n in 1..9u32 {
-        let seed = n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f;
-        for sheet in sheets {
-            incremental_round_trip(seed, sheet, true);
-        }
-    }
+    in_parallel(
+        (1..9u32).map(|n| n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f),
+        |seed| {
+            for sheet in sheets {
+                incremental_round_trip(seed, sheet, true);
+            }
+        },
+    );
 }
 
 const SHADOW_CSS: &str = "
@@ -2616,4 +2634,52 @@ fn svg_references_follow_the_first_id_in_the_document() {
     assert_eq!(color(&mut core), (255, 0));
     core.apply(&[op::REMOVE, earlier], &[]).expect("removed");
     assert_eq!(color(&mut core), (0, 255));
+}
+
+#[test]
+fn hit_probes_ignore_float_error_at_device_pixel_edges() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0 } .box { height: 600px } .top { height: calc(1492px / 3) } .edge { height: 16px }",
+    );
+    let container = b.element(BODY, "div", &[("class", "box")]);
+    b.element(container, "div", &[("class", "top")]);
+    let edge = b.element(container, "div", &[("class", "edge")]);
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 3.0,
+        ..Env::default()
+    });
+    for y in [(1540.0_f32 / 3.0).next_up(), 513.3334, 513.334] {
+        assert_eq!(core.hit_test(10.0, y), Some(container), "{y}");
+    }
+    assert_eq!(core.hit_test(10.0, 513.0), Some(edge));
+}
+
+#[test]
+fn em_sized_line_heights_and_picker_icons_truncate_in_device_units() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } p { margin: 0; width: 300px; font-size: 16px; line-height: 1.5 }");
+    let raised = b.element(BODY, "p", &[]);
+    b.text(raised, "ab ");
+    let sup = b.element(raised, "sup", &[]);
+    b.text(sup, "1");
+    let lowered = b.element(BODY, "p", &[]);
+    b.text(lowered, "ab ");
+    let sub = b.element(lowered, "sub", &[]);
+    b.text(sub, "1");
+    let date = b.element(BODY, "input", &[("type", "date"), ("value", "2026-12-10")]);
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.0,
+        ..Env::default()
+    });
+    let height = |core: &mut Core, id| core.frame(id).map(|frame| frame.height);
+    assert_eq!(height(&mut core, raised), Some(26.828_125));
+    assert_eq!(height(&mut core, lowered), Some(3417.0 / 128.0));
+    assert_eq!(height(&mut core, date), Some(21.328_125));
 }

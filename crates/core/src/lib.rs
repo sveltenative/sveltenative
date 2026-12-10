@@ -4340,7 +4340,11 @@ impl Core {
         } else {
             [0.0, 0.0]
         };
-        self.local(index, [node.frame.x - sx + px, node.frame.y - sy + py])
+        self.local(
+            index,
+            [node.frame.x - sx + px, node.frame.y - sy + py],
+            stack::Space::Layout,
+        )
     }
 
     fn parent_index(&self, index: usize) -> Option<usize> {
@@ -4518,7 +4522,7 @@ impl Core {
             let [px, py] = self.pin(index, true);
             let step = match tree.local(index) {
                 Some(local) => *local,
-                None => self.local(index, [ox - sx + px, oy - sy + py]),
+                None => self.local(index, [ox - sx + px, oy - sy + py], stack::Space::Hit),
             };
             placements[index - range.start] = match reference {
                 Some(parent) => paint::project(&placements[parent - range.start], &step),
@@ -4579,13 +4583,18 @@ impl Core {
             && (self
                 .html_clips
                 .get(&node.id)
-                .is_some_and(|html| !html.clip.list.within(&html.clip.levels, lx, ly))
+                .is_some_and(|html| !html.clip.list.within_box(&html.clip.levels, lx, ly))
                 || self.html_masks.contains_key(&node.id)
                     && !Self::overlaps(probe, [0.0, 0.0, width, height]))
         {
             return None;
         }
-        let inside = Self::overlaps(probe, [0.0, 0.0, width, height])
+        let bounds = if matches!(node.paint, layout::Paint::Text { .. }) {
+            Self::text_bounds(placement, width, height)
+        } else {
+            [0.0, 0.0, width, height]
+        };
+        let inside = Self::overlaps(probe, bounds)
             && style.is_none_or(|style| {
                 node.id != node.style_of
                     || Self::within_rounded(style, probe, [width, height], false)
@@ -4779,7 +4788,12 @@ impl Core {
                 bounds[3].max(ly),
             ];
         }
-        bounds
+        [
+            device::floor_unit(bounds[0]),
+            device::floor_unit(bounds[1]),
+            -device::floor_unit(-bounds[2]),
+            -device::floor_unit(-bounds[3]),
+        ]
     }
 
     fn clip_probe(placement: &paint::Projective, stacking: bool, x: f32, y: f32) -> [f32; 4] {
@@ -4791,6 +4805,19 @@ impl Core {
             }
         }
         probe
+    }
+
+    fn text_bounds(placement: &paint::Projective, width: f32, height: f32) -> [f32; 4] {
+        if placement[..6] != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] || placement[8] != 1.0 {
+            return [0.0, 0.0, width, height];
+        }
+        let [x, y] = [placement[6], placement[7]];
+        [
+            (device::round(x) - x).max(0.0),
+            (device::round(y) - y).max(0.0),
+            (device::round(x + width) - x).min(width),
+            device::round(y + height) - y,
+        ]
     }
 
     fn point_probe(lx: f32, ly: f32) -> [f32; 4] {

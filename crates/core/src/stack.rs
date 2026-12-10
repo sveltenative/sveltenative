@@ -144,6 +144,25 @@ impl PaintTree {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Space {
+    Layout,
+    Paint,
+    Hit,
+}
+
+fn subpixel_keeps(matrix: &Matrix) -> [bool; 2] {
+    let scales = [1, 2, 3, 4, 6, 7, 8, 9, 11]
+        .iter()
+        .all(|&at| matrix[at] == 0.0)
+        && matrix[15] == 1.0;
+    if scales {
+        [matrix[0] == 1.0, matrix[5] == 1.0]
+    } else {
+        [false, false]
+    }
+}
+
 pub fn placed(
     local: &paint::Matrix,
     offset: [f32; 2],
@@ -510,12 +529,13 @@ impl Core {
             };
             let participant = self.participates(index, &layers, start);
             let root3 = participant.map(|parent| roots3[local(parent)].unwrap_or(parent));
-            let step3 = participant.map(|_| self.outer_3d(index));
+            let step3 = participant.map(|_| self.outer_3d(index, true));
             let matrix = participant.zip(step3).map(|(parent, step)| {
                 paint::multiply(&matrices[local(parent)].unwrap_or(paint::IDENTITY), &step)
             });
             let full = participant.zip(step3).map(|(parent, step)| {
-                let above = *spaces[local(parent)].get_or_insert_with(|| self.outer_3d(parent));
+                let above =
+                    *spaces[local(parent)].get_or_insert_with(|| self.outer_3d(parent, true));
                 paint::multiply(&above, &step)
             });
             let space_step = participant.zip(full).and_then(|(parent, full)| {
@@ -777,7 +797,7 @@ impl Core {
                 .map(|&index| {
                     let frame = &self.render[index].frame;
                     bsp::Plane {
-                        matrix: spaces[index - start].unwrap_or_else(|| self.outer_3d(index)),
+                        matrix: spaces[index - start].unwrap_or_else(|| self.outer_3d(index, true)),
                         size: [frame.width, frame.height],
                         opaque: self.opaque(index),
                     }
@@ -874,10 +894,19 @@ impl Core {
             })
     }
 
-    fn outer_3d(&self, index: usize) -> Matrix {
+    fn outer_3d(&self, index: usize, snapped: bool) -> Matrix {
         let node = &self.render[index];
-        let mut outer = paint::translation(f64::from(node.frame.x), f64::from(node.frame.y), 0.0);
-        if let Some(transform) = self.local_transform(node) {
+        let transform = self.local_transform(node);
+        let [dx, dy] = match transform {
+            Some(transform) if snapped => self.subpixel_snap(index, &transform),
+            _ => [0.0, 0.0],
+        };
+        let mut outer = paint::translation(
+            f64::from(node.frame.x + dx),
+            f64::from(node.frame.y + dy),
+            0.0,
+        );
+        if let Some(transform) = transform {
             outer = paint::multiply(&outer, &transform);
         }
         match self.perspective_of(index) {
@@ -886,34 +915,111 @@ impl Core {
         }
     }
 
-    fn matrix_3d(&self, index: usize) -> Option<Matrix> {
+    fn matrix_3d(&self, index: usize, snapped: bool) -> Option<Matrix> {
         let node = &self.render[index];
         let parent = self.parent_index(index).filter(|&parent| {
             node.id == node.node && node.paint == Paint::Box && self.preserves_at(parent)
         })?;
-        let step = self.outer_3d(index);
-        Some(match self.matrix_3d(parent) {
+        let step = self.outer_3d(index, snapped);
+        Some(match self.matrix_3d(parent, snapped) {
             Some(base) => paint::multiply(&base, &step),
-            None => paint::multiply(&self.outer_3d(parent), &step),
+            None => paint::multiply(&self.outer_3d(parent, snapped), &step),
         })
     }
 
-    pub(crate) fn local(&self, index: usize, offset: [f32; 2]) -> Projective {
+    pub(crate) fn local(&self, index: usize, offset: [f32; 2], space: Space) -> Projective {
         let node = &self.render[index];
         let Some(local) = self.local_transform(node) else {
             return paint::shift(offset[0], offset[1]);
         };
-        if let Some(matrix) = self.matrix_3d(index)
+        let snapped = space != Space::Layout;
+        if let Some(matrix) = self.matrix_3d(index, snapped)
             && let Some(parent) = self.parent_index(index)
             && let Some(back) = paint::invert_projective(&paint::flatten(
                 &self
-                    .matrix_3d(parent)
-                    .unwrap_or_else(|| self.outer_3d(parent)),
+                    .matrix_3d(parent, snapped)
+                    .unwrap_or_else(|| self.outer_3d(parent, snapped)),
             ))
         {
             return paint::project(&back, &paint::flatten(&matrix));
         }
-        placed(&local, offset, self.perspective_of(index).as_ref())
+        let [dx, dy] = if snapped {
+            self.subpixel_snap(index, &local)
+        } else {
+            [0.0, 0.0]
+        };
+        let perspective = self.perspective_of(index).map(|perspective| {
+            match self.parent_index(index).filter(|_| space == Space::Hit) {
+                Some(parent) => {
+                    let [x, y] = self.subpixel_residual(parent).map(f64::from);
+                    paint::multiply(
+                        &paint::multiply(&paint::translation(x, y, 0.0), &perspective),
+                        &paint::translation(-x, -y, 0.0),
+                    )
+                }
+                None => perspective,
+            }
+        });
+        placed(
+            &local,
+            [offset[0] + dx, offset[1] + dy],
+            perspective.as_ref(),
+        )
+    }
+
+    fn subpixel_snap(&self, index: usize, local: &Matrix) -> [f32; 2] {
+        let keeps = subpixel_keeps(local);
+        if keeps == [true, true] {
+            return [0.0, 0.0];
+        }
+        let origin = self.paint_offset(index);
+        [0, 1].map(|axis| {
+            if keeps[axis] {
+                0.0
+            } else {
+                crate::device::round(origin[axis]) - origin[axis]
+            }
+        })
+    }
+
+    fn subpixel_residual(&self, index: usize) -> [f32; 2] {
+        let keeps = self
+            .local_transform(&self.render[index])
+            .map_or([true, true], |local| subpixel_keeps(&local));
+        let origin = self.paint_offset(index);
+        [0, 1].map(|axis| {
+            if keeps[axis] {
+                origin[axis] - crate::device::round(origin[axis])
+            } else {
+                0.0
+            }
+        })
+    }
+
+    fn paint_offset(&self, index: usize) -> [f32; 2] {
+        let mut origin = [0.0, 0.0];
+        let mut open = [true, true];
+        let mut current = index;
+        loop {
+            let frame = &self.render[current].frame;
+            for (axis, value) in [frame.x, frame.y].into_iter().enumerate() {
+                if open[axis] {
+                    origin[axis] += value;
+                }
+            }
+            let Some(parent) = self.parent_index(current) else {
+                break;
+            };
+            if let Some(transform) = self.local_transform(&self.render[parent]) {
+                let parent_keeps = subpixel_keeps(&transform);
+                open = [open[0] && parent_keeps[0], open[1] && parent_keeps[1]];
+            }
+            if open == [false, false] {
+                break;
+            }
+            current = parent;
+        }
+        origin
     }
 
     pub fn host_transform(&self, index: usize, slot: &Slot) -> Projective {
@@ -928,7 +1034,7 @@ impl Core {
         let frame = [node.frame.x, node.frame.y];
         paint::project(
             &paint::shift(-frame[0], -frame[1]),
-            &self.local(index, frame),
+            &self.local(index, frame, Space::Paint),
         )
     }
 

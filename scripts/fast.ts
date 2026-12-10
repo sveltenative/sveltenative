@@ -1,0 +1,113 @@
+import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
+import process from "node:process";
+
+type Step = {
+  name: string;
+  command: string;
+  args: Array<string>;
+  summary?: (output: string) => string;
+};
+
+const failures: Array<string> = [];
+
+async function didPass({
+  name,
+  command,
+  args,
+  summary,
+}: Step): Promise<boolean> {
+  const started = performance.now();
+  const chunks: Array<Buffer> = [];
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+  const code = await new Promise<number>((resolve) => {
+    child.on("close", (exit) => resolve(exit ?? 1));
+  });
+  const output = Buffer.concat(chunks).toString("utf8");
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  const details = code === 0 && summary != null ? `: ${summary(output)}` : "";
+  process.stdout.write(
+    `${code === 0 ? "ok" : "FAIL"} ${name} ${seconds} s${details}\n`,
+  );
+  if (code !== 0) failures.push(`--- ${name}\n${output}`);
+  return code === 0;
+}
+
+async function didPassInOrder(steps: Array<Step>): Promise<boolean> {
+  for (const step of steps) if (!(await didPass(step))) return false;
+  return true;
+}
+
+function vitestSummary(output: string): string {
+  return Array.from(
+    output.matchAll(/^ *(Test Files|Tests) +(\S.*)$/gm),
+    ([, label, counts]) => `${label} ${counts}`,
+  ).join(", ");
+}
+
+function cargoSummary(output: string): string {
+  const totals = [0, 0, 0];
+  for (const match of output.matchAll(
+    /test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored/g,
+  ))
+    for (const index of [0, 1, 2])
+      totals[index] = (totals[index] ?? 0) + Number(match[index + 1]);
+  const [passed, failed, ignored] = totals;
+  return `${passed} passed, ${failed} failed, ${ignored} ignored`;
+}
+
+const started = performance.now();
+const results = await Promise.all([
+  didPass({ name: "check", command: "pnpm", args: ["run", "check"] }),
+  didPass({
+    name: "header",
+    command: "pnpm",
+    args: ["run", "header", "--verify"],
+  }),
+  (async () => {
+    const isBuilt = await didPass({
+      name: "build:node",
+      command: "node",
+      args: ["scripts/build-node.ts"],
+    });
+    const done = await Promise.all([
+      isBuilt &&
+        didPass({
+          name: "vitest",
+          command: "pnpm",
+          args: ["exec", "vitest", "run"],
+          summary: vitestSummary,
+        }),
+      didPassInOrder([
+        {
+          name: "clippy",
+          command: "cargo",
+          args: [
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+          ],
+        },
+        {
+          name: "cargo test",
+          command: "cargo",
+          args: ["test", "--workspace"],
+          summary: cargoSummary,
+        },
+      ]),
+    ]);
+    return done.every(Boolean);
+  })(),
+]);
+for (const failure of failures) process.stderr.write(`${failure}\n`);
+process.stdout.write(
+  `fast ${((performance.now() - started) / 1000).toFixed(1)} s\n`,
+);
+process.exitCode = results.every(Boolean) ? 0 : 1;

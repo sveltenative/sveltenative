@@ -1,14 +1,15 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
 const FIXTURE = "Selection";
 
-const oracle = await startOracle("selection");
+const oracle = await startOracle();
+const { group, test } = sharded();
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -266,18 +267,18 @@ async function headless(probe: Case): Promise<unknown> {
   return result;
 }
 
-describe("range geometry matches Chromium", () => {
+group("range geometry matches Chromium", () => {
   for (const [name, probe] of Object.entries(RECTS))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headless(probe);
       const theirs = await chromium(probe);
       expect(ours).toEqual(theirs);
     });
 });
 
-describe("selection styles and hit testing match Chromium", () => {
+group("selection styles and hit testing match Chromium", () => {
   for (const [name, probe] of Object.entries(OTHERS))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headless(probe);
       const theirs = await chromium(probe);
       expect(ours).toEqual(theirs);
@@ -369,9 +370,9 @@ async function headlessGestures(steps: Array<Step>): Promise<unknown> {
   return result;
 }
 
-describe("touch selection matches Chromium", () => {
+group("touch selection matches Chromium", () => {
   for (const [name, steps] of Object.entries(GESTURES))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headlessGestures(steps);
       const theirs = await chromiumGestures(steps);
       expect(ours).toEqual(theirs);
@@ -479,9 +480,9 @@ async function headlessWord(
   return result;
 }
 
-describe("long press finds the words that Chromium finds", () => {
+group("long press finds the words that Chromium finds", () => {
   for (const [id, index, word] of WORDS)
-    it(`${id} at ${index}`, async () => {
+    test(`${id} at ${index}`, async () => {
       expect(await chromiumWord(id, index)).toBe(word);
       expect(await headlessWord(id, index, icuBreaks)).toBe(word);
       if (!DICTIONARY.test(word))
@@ -777,9 +778,9 @@ async function headlessCopy(
   return result;
 }
 
-describe("copying a selection matches Chromium", () => {
+group("copying a selection matches Chromium", () => {
   for (const [name, copied] of Object.entries(COPIES))
-    it(name, async () => {
+    test(name, async () => {
       const ours = await headlessCopy(copied);
       const theirs = await chromiumCopy(copied);
       expect(ours.html).toBe(theirs.html);

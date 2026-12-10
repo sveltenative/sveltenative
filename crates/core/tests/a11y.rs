@@ -259,6 +259,19 @@ fn pruning_drops_hidden_and_flattens_generic_containers() {
 }
 
 #[test]
+fn blank_text_between_many_out_of_flow_boxes_is_linear() {
+    let mut ops = Ops::new();
+    for _ in 0..200 {
+        ops.text(BODY, "\n  ");
+        ops.element(BODY, "div", &[("style", "position: absolute")]);
+    }
+    let paragraph = ops.element(BODY, "p", &[]);
+    ops.text(paragraph, "End");
+    let mut core = ops.core();
+    assert_eq!(line(&mut core, paragraph), "Paragraph");
+}
+
+#[test]
 fn states_come_from_html_and_aria() {
     let mut ops = Ops::new();
     let mixed = ops.element(
