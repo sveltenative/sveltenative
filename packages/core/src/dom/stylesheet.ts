@@ -731,10 +731,6 @@ function setUp(): Record<string, unknown> {
   const globals: Record<string, unknown> = {};
   matchChromiumRuleErrors();
   const errors = { DOMException, TypeError, RangeError, SyntaxError };
-  for (const prototype of [cssom.CSSRule.prototype, cssom.StyleSheet.prototype])
-    hideFields(prototype, HIDDEN);
-  hideFields(RuleStyle.prototype, ["__starts", "__ends"]);
-  hideMediaLength();
   for (const [name, value] of Object.entries(cssom)) {
     if (typeof value !== "function" || !EXPOSED.has(name)) continue;
     Object.defineProperty(value, "name", { value: name });
@@ -744,6 +740,10 @@ function setUp(): Record<string, unknown> {
   for (const type of [cssom.CSSRule, cssom.StyleSheet])
     Object.defineProperty(type.prototype, "__globalObject", { value: errors });
   watchPrototype(cssom.CSSStyleSheet.prototype);
+  for (const prototype of [cssom.CSSRule.prototype, cssom.StyleSheet.prototype])
+    hideFields(prototype, HIDDEN);
+  hideFields(RuleStyle.prototype, ["__starts", "__ends"]);
+  hideMediaLength();
   matchKeyframes();
   closeLastDescriptor();
   normalizeSelectors();
