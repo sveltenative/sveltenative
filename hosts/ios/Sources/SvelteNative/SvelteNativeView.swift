@@ -789,6 +789,10 @@ private let measure: SnMeasure = { context, text, font in
 
   override public var canBecomeFirstResponder: Bool { true }
 
+  private let noKeyboard = UIView()
+
+  override public var inputView: UIView? { noKeyboard }
+
   override public var keyCommands: Array<UIKeyCommand>? {
     [UIKeyModifierFlags(), .shift].map { flags in
       let command = UIKeyCommand(input: "\t", modifierFlags: flags, action: #selector(tabKey(_:)))
