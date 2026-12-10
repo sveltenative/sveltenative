@@ -1192,6 +1192,43 @@ fn preserve_3d_sorts_participants_by_depth_beside_the_context_root() {
 }
 
 #[test]
+fn wrapped_layers_reach_the_host_with_their_clip_chain() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .row { position: relative; isolation: isolate; }
+         .clip { overflow: hidden; height: 40px; }
+         .scroll { overflow: auto; height: 30px; }
+         .raised { position: relative; z-index: 1; height: 60px; }
+         .after { height: 20px; }",
+    );
+    let row = b.element(BODY, "div", &[("class", "row")]);
+    let clip = b.element(row, "div", &[("class", "clip")]);
+    let scroll = b.element(clip, "div", &[("class", "scroll")]);
+    let raised = b.element(scroll, "div", &[("class", "raised")]);
+    let after = b.element(row, "div", &[("class", "after")]);
+    let mut core = b.core();
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    let layer = sent(raised);
+    assert_eq!(layer.parent, scroll);
+    assert_eq!(layer.layer_parent, row);
+    assert_eq!(layer.chain, scroll);
+    assert_eq!(layer.proxies, 2);
+    assert_eq!(sent(scroll).chain, clip);
+    assert_eq!(sent(after).proxies, 0);
+    assert!(sent(after).index < layer.index);
+    assert!(sent(clip).index < sent(after).index);
+}
+
+#[test]
 fn perspective_projects_rects_and_hit_testing() {
     let mut b = Builder::new();
     b.sheet(

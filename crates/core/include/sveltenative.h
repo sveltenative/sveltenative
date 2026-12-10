@@ -125,6 +125,9 @@ typedef struct {
   uint64_t effects_key;
   uint8_t blend;
   uint64_t svg;
+  uint32_t layer_parent;
+  uint32_t chain;
+  uint8_t proxies;
 } SnNode;
 
 typedef struct {

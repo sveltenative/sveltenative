@@ -17,10 +17,9 @@ import android.os.Build
 import android.text.TextPaint
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewParent
 import android.view.ViewTreeObserver
 import coil3.request.Disposable
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -33,6 +32,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   var nodeId = nodeId
     private set
   var parentId = NONE
+  var layerParent = NONE
+    private set
+  var chainId = NONE
+    private set
+  var proxies = 0
+    private set
   var index = 0
     private set
   var absoluteX = Float.NaN
@@ -191,6 +196,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     parent: NodeView?,
   ) {
     parentId = frame[at + 1]
+    layerParent = frame[at + 91]
+    chainId = frame[at + 92]
+    proxies = frame[at + 93]
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
@@ -452,7 +460,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     updateScroll()
     placeField()
     placeEmbedded()
-    if (moved || oldX != containerX || oldY != containerY) for (child in container.nodes()) child.place(this)
+    if (moved || oldX != containerX || oldY != containerY) {
+      for (child in container.nodes()) if (child.proxies == 0) child.place(this)
+      for (child in root.proxied) if (child.parentId == nodeId) child.place(this)
+    }
   }
 
   private fun px(value: Float) = (value * root.density).roundToInt()
@@ -661,7 +672,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   override fun onDraw(canvas: Canvas) {
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
-    if (isLowered) drawLowered(canvas, w, h)
     if (flags and VISIBLE == 0) return
     backdrop?.let { drawBackdrop(canvas, it, w, h) }
     val density = root.density
@@ -748,68 +758,41 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     canvas.drawInsetShadows(effects.shadows, area(1).first, insetRadii(outer, border), density, fill)
   }
 
-  private fun hasNegative(): Boolean = container.nodes().firstOrNull()?.let { it.paintOrder < 0 } ?: false
+  val geometricParent: ViewParent?
+    get() = if (proxies > 0) root.nodeView(parentId)?.container ?: parent else parent
 
-  private fun stackingHost(): NodeView? {
-    var cursor = parent
-    while (cursor != null) {
-      if (cursor is NodeView && cursor.flags and STACKING != 0) return cursor
-      cursor = cursor.parent
+  fun clipProxies(canvas: Canvas, group: View): Boolean {
+    val clippers = ArrayList<NodeView>(proxies)
+    var id = chainId
+    while (clippers.size < proxies) {
+      val clipper = root.nodeView(id) ?: return false
+      clippers.add(clipper)
+      id = clipper.chainId
     }
-    return null
-  }
-
-  private val hoists: Boolean
-    get() = flags and STACKING == 0 && (flags and CLIPS != 0 || scroll != null) && hasNegative() && stackingHost() != null
-
-  private val isLowered: Boolean
-    get() = scroll == null && flags and STACKING == 0 && !hoists && hasNegative()
-
-  override fun childrenChanged() = syncHoist()
-
-  fun syncHoist() {
-    val hoisted = hoists
-    if (hoisted) hoisting.add(this) else hoisting.remove(this)
-    container.skipsNegative = hoisted || isLowered
-    if (hoisted) stackingHost()?.invalidate()
-  }
-
-  fun scrolledHoisted() {
-    if (this in hoisting) stackingHost()?.invalidate()
-  }
-
-  private fun drawLowered(canvas: Canvas, w: Float, h: Float) {
-    val clips = flags and CLIPS != 0
-    if (clips) {
-      val border = borders()
-      canvas.save()
-      canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
+    for (clipper in clippers.asReversed()) {
+      val (x, y) = offsetIn(clipper, group) ?: return false
+      canvas.translate(x, y)
+      clipper.clipPadding(canvas)
+      canvas.translate(-x, -y)
     }
-    for (child in nodes()) if (child.paintOrder < 0) drawHoisted(canvas, child)
-    if (clips) canvas.restore()
+    val (x, y) = offsetIn(clippers[0].container, group) ?: return false
+    canvas.translate(x, y)
+    return true
   }
 
-  private fun drawNegatives(canvas: Canvas, host: View) {
-    val (x, y) = offsetIn(this, host)
+  private fun clipPadding(canvas: Canvas) {
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     val border = borders()
-    canvas.save()
-    canvas.translate(x, y)
     canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
-    val group = container
-    val (gx, gy) = offsetIn(group, this)
-    canvas.translate(gx, gy)
-    for (child in group.nodes()) if (child.paintOrder < 0) group.drawHoisted(canvas, child)
-    canvas.restore()
   }
 
-  private fun offsetIn(view: View, ancestor: View): Pair<Float, Float> {
+  private fun offsetIn(view: View, ancestor: View): Pair<Float, Float>? {
     var x = 0f
     var y = 0f
     var cursor = view
     while (cursor !== ancestor) {
-      val above = cursor.parent as? View ?: break
+      val above = ((cursor as? NodeView)?.geometricParent ?: cursor.parent) as? View ?: return null
       x += cursor.left + cursor.translationX - above.scrollX
       y += cursor.top + cursor.translationY - above.scrollY
       cursor = above
@@ -905,15 +888,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   override fun dispatchDraw(canvas: Canvas) {
     val clips = flags and CLIPS != 0 && scroll == null
     if (clips) {
-      val w = (frameRight - frameLeft).toFloat()
-      val h = (frameBottom - frameTop).toFloat()
-      val border = borders()
       canvas.save()
-      canvas.clipPath(
-        roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)),
-      )
+      clipPadding(canvas)
     }
-    if (flags and STACKING != 0) for (view in hoisting.toList()) if (view.stackingHost() === this) view.drawNegatives(canvas, this)
     super.dispatchDraw(canvas)
     if (clips) canvas.restore()
   }
@@ -1001,10 +978,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   companion object {
-    private val hoisting: MutableSet<NodeView> = Collections.newSetFromMap(WeakHashMap())
-
     const val NONE = -1
-    const val STRIDE = 91
+    const val STRIDE = 94
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 91;
+constexpr int STRIDE = 94;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -985,6 +985,9 @@ struct Host {
       out[84] = argb(node.outline_shades[0]);
       out[85] = argb(node.outline_shades[1]);
       out[86] = node.blend;
+      out[91] = static_cast<int32_t>(node.layer_parent);
+      out[92] = static_cast<int32_t>(node.chain);
+      out[93] = node.proxies;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);

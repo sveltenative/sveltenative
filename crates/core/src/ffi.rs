@@ -165,6 +165,9 @@ pub struct SnNode {
     pub effects_key: u64,
     pub blend: u8,
     pub svg: u64,
+    pub layer_parent: u32,
+    pub chain: u32,
+    pub proxies: u8,
 }
 
 #[repr(C)]
@@ -317,7 +320,14 @@ fn fingerprint(node: &SnNode) -> u64 {
     let color = |hasher: &mut rustc_hash::FxHasher, value: SnColor| {
         floats(hasher, &[value.r, value.g, value.b, value.a]);
     };
-    (node.parent, node.index).hash(&mut hasher);
+    (
+        node.parent,
+        node.index,
+        node.layer_parent,
+        node.chain,
+        node.proxies,
+    )
+        .hash(&mut hasher);
     text(&mut hasher, node.tag);
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
@@ -724,6 +734,9 @@ fn node_of(
     SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
+        layer_parent: slot.target.unwrap_or(u32::MAX),
+        chain: slot.chain.unwrap_or(u32::MAX),
+        proxies: slot.proxies,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -1052,6 +1065,9 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
     let mut hasher = rustc_hash::FxHasher::default();
     (
         slot.parent,
+        slot.target,
+        slot.chain,
+        slot.proxies,
         ordinal,
         slot.layer.order,
         slot.hidden,

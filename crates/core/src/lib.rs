@@ -2387,7 +2387,7 @@ impl Core {
         })
     }
 
-    fn client_size(&self, node: &RenderNode) -> [f32; 2] {
+    pub(crate) fn client_size(&self, node: &RenderNode) -> [f32; 2] {
         if node.id == HTML {
             return [self.env.width, self.env.height];
         }

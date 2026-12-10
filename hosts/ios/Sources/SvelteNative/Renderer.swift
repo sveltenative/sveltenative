@@ -6,13 +6,18 @@ let noNode = UInt32.max
 final class Entry {
   var node: Node
   var children: Array<UInt32> = []
+  var layers: Array<UInt32> = []
+  var painted: Array<UInt32> = []
   var view: NodeView?
+  var proxies: Array<ClipProxy> = []
   var stamp = 0
   var effects = Effects.none
 
   init(_ node: Node) {
     self.node = node
   }
+
+  var outer: UIView? { proxies.first ?? view }
 }
 
 @MainActor
@@ -32,6 +37,7 @@ final class Renderer {
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
+  private var proxied: Set<UInt32> = []
   private var stamp = 0
   private var scale: CGFloat = 1
   private var tint = (light: UIColor.tintColor.cgColor, dark: UIColor.tintColor.cgColor)
@@ -77,12 +83,16 @@ final class Renderer {
   }
 
   func reset() {
-    for entry in entries.values { entry.view?.removeFromSuperview() }
+    for entry in entries.values {
+      entry.view?.removeFromSuperview()
+      entry.proxies.first?.removeFromSuperview()
+    }
     entries = [:]
     pools = [:]
     offsets = [:]
     culled = [:]
     pinned = []
+    proxied = []
     realized = 0
     images.removeAll()
   }
@@ -108,6 +118,7 @@ final class Renderer {
       }
       images.remove(id)
       dirty.insert(entry.node.parent)
+      if entry.node.proxies > 0 { dirty.insert(entry.node.layerParent) }
       offsets[id] = nil
       culled[id] = nil
     }
@@ -134,7 +145,17 @@ final class Renderer {
           needsCull = true
         }
         if old.paintOrder != node.paintOrder { dirty.insert(node.parent) }
-        if old.isStacking != node.isStacking { dirty.insert(node.id) }
+        let was = old.proxies > 0 ? old.layerParent : noNode
+        let host = node.proxies > 0 ? node.layerParent : noNode
+        if was != host || old.proxies != node.proxies {
+          if entry.view != nil { unrealize(entry) }
+          dirty.insert(was)
+          dirty.insert(host)
+          if was != host { entries[host]?.layers.append(node.id) }
+        }
+        if node.proxies > 0, old.index != node.index || old.paintOrder != node.paintOrder {
+          dirty.insert(node.layerParent)
+        }
         entry.node = node
         if old.image != node.image { source(entry) }
         refresh(entry)
@@ -143,6 +164,10 @@ final class Renderer {
         entries[node.id] = entry
         entries[node.parent]?.children.append(node.id)
         dirty.insert(node.parent)
+        if node.proxies > 0 {
+          entries[node.layerParent]?.layers.append(node.id)
+          dirty.insert(node.layerParent)
+        }
         if !node.image.isEmpty { source(entry) }
         refresh(entry)
       }
@@ -151,9 +176,14 @@ final class Renderer {
 
     for id in dirty {
       guard let entry = entries[id] else { continue }
-      entry.children = entry.children.compactMap { child in
-        entries[child].flatMap { $0.node.parent == id ? ($0.node.paintOrder, $0.node.index, child) : nil }
-      }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+      entry.children = entry.children.filter { entries[$0]?.node.parent == id }.sorted { order($0) < order($1) }
+      entry.layers = entry.layers.filter { child in
+        entries[child].map { $0.node.proxies > 0 && $0.node.layerParent == id } ?? false
+      }
+      entry.painted =
+        entry.layers.isEmpty && !entry.children.contains(where: { entries[$0]?.node.proxies ?? 0 > 0 })
+        ? entry.children
+        : (entry.children.filter { entries[$0]?.node.proxies == 0 } + entry.layers).sorted { order($0) < order($1) }
     }
 
     for id in changed {
@@ -171,7 +201,7 @@ final class Renderer {
       guard let entry = entries[id], let view = entry.view, entry.stamp != stamp else { continue }
       view.accessibilityLabel = label(entry)
     }
-    for view in NodeView.hoisted.allObjects { view.shapeLower() }
+    shapeProxies()
     NodeView.flush()
     last = (changes.count, removed.count, configured - start)
     return canvas
@@ -182,8 +212,7 @@ final class Renderer {
     let id = scroller.nodeID
     let offset = scroller.contentOffset
     if id != 0 { offsets[id] = scroller.position }
-    if id != 0 { entries[id]?.view?.scrolled() }
-    for view in NodeView.hoisted.allObjects { view.shapeLower() }
+    shapeProxies()
     if NodeView.backdrops.count > 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -312,7 +341,9 @@ final class Renderer {
     if let view = entry.view {
       if !shows {
         unrealize(entry)
-      } else if view.kind != entry.node.kind || (view.clipper != nil) != entry.node.wantsClipper {
+      } else if view.kind != entry.node.kind || (view.clipper != nil) != entry.node.wantsClipper
+        || entry.proxies.count != entry.node.proxies
+      {
         unrealize(entry)
         realize(entry)
       } else {
@@ -407,6 +438,9 @@ final class Renderer {
     if let control = view.control, control.isFirstResponder { owner.resign(control) }
     view.embed(nil)
     view.removeFromSuperview()
+    entry.proxies.first?.removeFromSuperview()
+    entry.proxies = []
+    proxied.remove(entry.node.id)
     if !entry.node.image.isEmpty { images.hide(entry.node.id) }
     guard view.kind.isReusable, view.scroller == nil, view.control == nil else { return }
     view.prepareForReuse()
@@ -472,86 +506,87 @@ final class Renderer {
   }
 
   private func insert(_ entry: Entry, _ view: NodeView) {
-    attach(entry, view)
-    if let parent = entries[entry.node.parent], let container = parent.view,
-      entry.node.paintOrder < 0 || container.isLowered
-    {
-      restack(parent, container)
-    }
-  }
-
-  private func attach(_ entry: Entry, _ view: NodeView) {
-    let parent = entries[entry.node.parent]
-    let container =
-      parent?.view?.container(for: entry.node.paintOrder)
-      ?? (entry.node.id == top ? root.content : owner.surfaceContainer(entry.node.id))
+    let node = entry.node
+    let parent = entries[node.proxies > 0 ? node.layerParent : node.parent]
+    let container = parent?.view?.contentView ?? (node.id == top ? root.content : owner.surfaceContainer(node.id))
     guard let container else { return }
+    let outer = wrap(entry, view)
     defer { placeFilters(in: container) }
-    guard let siblings = parent?.children else {
-      container.addSubview(view)
+    guard let siblings = parent?.painted else {
+      container.addSubview(outer)
       return
     }
-    var position = entry.node.index
-    if position >= siblings.count || siblings[position] != entry.node.id {
-      position = siblings.firstIndex(of: entry.node.id) ?? siblings.count
+    var position = node.index
+    if position >= siblings.count || siblings[position] != node.id {
+      position = siblings.firstIndex(of: node.id) ?? siblings.count
     }
     var before = position - 1
     var after = position + 1
     while before >= 0 || after < siblings.count {
-      if after < siblings.count, let next = entries[siblings[after]]?.view, next.superview === container {
-        container.insertSubview(view, belowSubview: next)
+      if after < siblings.count, let next = entries[siblings[after]]?.outer, next.superview === container {
+        container.insertSubview(outer, belowSubview: next)
         return
       }
-      if before >= 0, let previous = entries[siblings[before]]?.view, previous.superview === container {
-        container.insertSubview(view, aboveSubview: previous)
+      if before >= 0, let previous = entries[siblings[before]]?.outer, previous.superview === container {
+        container.insertSubview(outer, aboveSubview: previous)
         return
       }
       before -= 1
       after += 1
     }
-    container.addSubview(view)
+    container.addSubview(outer)
+  }
+
+  private func wrap(_ entry: Entry, _ view: NodeView) -> UIView {
+    let count = entry.node.proxies
+    if entry.proxies.count != count {
+      entry.proxies.first?.removeFromSuperview()
+      entry.proxies = (0..<count).map { _ in ClipProxy() }
+      for (above, below) in zip(entry.proxies, entry.proxies.dropFirst()) { above.content.addSubview(below) }
+    }
+    guard let inner = entry.proxies.last else { return view }
+    if view.superview !== inner.content { inner.content.addSubview(view) }
+    proxied.insert(entry.node.id)
+    return entry.proxies[0]
+  }
+
+  private func order(_ id: UInt32) -> (Int, Int) {
+    entries[id].map { ($0.node.paintOrder, $0.node.index) } ?? (0, 0)
+  }
+
+  private func shapeProxies() {
+    guard !proxied.isEmpty else { return }
+    let ordered = proxied.compactMap { entries[$0] }.sorted { $0.proxies.count < $1.proxies.count }
+    for entry in ordered { shape(entry) }
+  }
+
+  private func shape(_ entry: Entry) {
+    guard let outer = entry.proxies.first, outer.superview != nil else { return }
+    var clippers: Array<NodeView> = []
+    var id = entry.node.chain
+    while clippers.count < entry.proxies.count, let clipper = entries[id], let view = clipper.view {
+      clippers.append(view)
+      id = clipper.node.chain
+    }
+    outer.isHidden = clippers.count < entry.proxies.count
+    guard !outer.isHidden else { return }
+    for (proxy, clipper) in zip(entry.proxies, clippers.reversed()) { clipper.shape(proxy) }
   }
 
   private func reorder(_ id: UInt32) {
     guard let parent = entries[id], let view = parent.view else { return }
-    restack(parent, view)
-    let ordered = parent.children.compactMap { entries[$0]?.view }
-    for container in [view.contentView] + (view.lower.map { [$0] } ?? []) {
-      let wanted = ordered.filter { $0.superview === container }
-      let current = container.subviews.filter { $0 is NodeView }
-      if !wanted.elementsEqual(current, by: ===) {
-        for child in wanted { container.bringSubviewToFront(child) }
-      }
-      placeFilters(in: container)
+    let container = view.contentView
+    let wanted = parent.painted.compactMap { entries[$0]?.outer }.filter { $0.superview === container }
+    let current = container.subviews.filter { $0 is NodeView || $0 is ClipProxy }
+    if !wanted.elementsEqual(current, by: ===) {
+      for child in wanted { container.bringSubviewToFront(child) }
     }
-    restack(parent, view)
+    placeFilters(in: container)
   }
 
   private func placeFilters(in container: UIView) {
     guard NodeView.filtered > 0 else { return }
     for child in container.subviews { (child as? NodeView)?.placeFilter() }
-  }
-
-  private func restack(_ entry: Entry, _ view: NodeView) {
-    let negative = entry.children.contains { entries[$0].map { $0.node.paintOrder < 0 } ?? false }
-    let lower = view.lower
-    let host = negative && !entry.node.isStacking ? stackingHost(of: entry) : nil
-    if view.restack(isStacking: entry.node.isStacking, negative: negative, host: host) { configure(entry, view) }
-    guard view.lower !== lower else { return }
-    for id in entry.children {
-      guard let child = entries[id], child.node.paintOrder < 0, let childView = child.view else { continue }
-      childView.removeFromSuperview()
-      attach(child, childView)
-    }
-  }
-
-  private func stackingHost(of entry: Entry) -> UIView? {
-    var cursor = entries[entry.node.parent]
-    while let current = cursor {
-      if current.node.isStacking { return current.view?.container(for: 0) }
-      cursor = entries[current.node.parent]
-    }
-    return nil
   }
 
   private func accessibility(_ entry: Entry, _ view: NodeView) {
