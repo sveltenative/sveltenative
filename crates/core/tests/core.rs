@@ -820,6 +820,30 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
 }
 
 #[test]
+fn user_agent_svg_rules_match_only_svg_elements() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[]);
+    let title = b.element(svg, "title", &[]);
+    let image = b.element(svg, "image", &[]);
+    let object = b.element(svg, "foreignObject", &[]);
+    let text = b.element(svg, "text", &[]);
+    let tspan = b.element(text, "tspan", &[]);
+    let html_image = b.element(BODY, "image", &[]);
+    let html_title = b.element(BODY, "title", &[]);
+    let mut core = b.core();
+    let mut value = |id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    assert_eq!(value(title, "display"), "inline");
+    assert_eq!(value(html_title, "display"), "none");
+    assert_eq!(value(image, "overflow"), "hidden");
+    assert_eq!(value(html_image, "overflow"), "visible");
+    assert_eq!(value(object, "overflow"), "hidden");
+    assert_eq!(value(object, "display"), "block");
+    assert_eq!(value(text, "display"), "block");
+    assert_eq!(value(text, "white-space"), "nowrap");
+    assert_eq!(value(tspan, "white-space"), "nowrap");
+}
+
+#[test]
 fn computed_keywords_serialize_as_chromium() {
     let mut b = Builder::new();
     b.sheet(

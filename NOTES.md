@@ -338,7 +338,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
 - The Android host ignores the focal point of a radial SVG gradient below API 31.
 - SVG children ignore `transform-box` and any percentage in `transform-origin`.
-- The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.

@@ -8,7 +8,7 @@ use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 use crate::container::{self, ContainerQuery};
 use crate::font::{self, FontFace};
 use crate::motion::{self, Keyframes};
-use crate::select::{Impl, SelectorParser};
+use crate::select::{Impl, Name, SelectorParser};
 
 #[derive(Debug, Clone)]
 pub struct Declaration {
@@ -184,6 +184,7 @@ enum Prelude {
     Property(String),
     FontFace,
     Keyframes(String),
+    Namespace(Option<String>, String),
     StartingStyle,
     Skip,
 }
@@ -196,6 +197,7 @@ struct SheetParser<'s> {
     containers: Vec<Vec<ContainerQuery>>,
     anonymous: u32,
     starting: bool,
+    selectors: SelectorParser,
 }
 
 impl SheetParser<'_> {
@@ -251,7 +253,8 @@ fn supports_in_parens(input: &mut Parser, supports: Supports) -> bool {
         Ok(Token::Function(name)) if name.eq_ignore_ascii_case("selector") => input
             .parse_nested_block(|inner| {
                 Ok::<bool, ParseError<()>>(
-                    SelectorList::parse(&SelectorParser, inner, ParseRelative::No).is_ok(),
+                    SelectorList::parse(&SelectorParser::default(), inner, ParseRelative::No)
+                        .is_ok(),
                 )
             })
             .unwrap_or(false),
@@ -320,6 +323,20 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
             "font-face" => Prelude::FontFace,
             "starting-style" => Prelude::StartingStyle,
+            "namespace" => {
+                let prefix = input
+                    .try_parse(|i| i.expect_ident().map(|p| p.to_string()))
+                    .ok();
+                let url = match input.next()?.clone() {
+                    Token::QuotedString(url) | Token::UnquotedUrl(url) => url.to_string(),
+                    Token::Function(name) if name.eq_ignore_ascii_case("url") => input
+                        .parse_nested_block(|inner| {
+                            Ok::<String, ParseError<()>>(inner.expect_string()?.to_string())
+                        })?,
+                    _ => return Err(ParseError::custom(())),
+                };
+                Prelude::Namespace(prefix, url)
+            }
             "keyframes" | "-webkit-keyframes" => {
                 let token = input.next()?.clone();
                 match token {
@@ -337,6 +354,13 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
     }
 
     fn rule_without_block(&mut self, prelude: Prelude, _start: &ParserState) -> Result<(), ()> {
+        if let Prelude::Namespace(prefix, url) = prelude {
+            match prefix {
+                Some(prefix) => self.selectors.prefixes.push((prefix, Name(url))),
+                None => self.selectors.default = Some(Name(url)),
+            }
+            return Ok(());
+        }
         if let Prelude::Layer(names) = prelude {
             for name in names {
                 let mut path = self.layer.clone();
@@ -416,7 +440,7 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 let keyframes = motion::parse_keyframes(name, input);
                 self.sheet.keyframes.push(keyframes);
             }
-            Prelude::Supports(false) | Prelude::Skip => {}
+            Prelude::Supports(false) | Prelude::Skip | Prelude::Namespace(..) => {}
         }
         Ok(())
     }
@@ -428,7 +452,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
     type Error = ();
 
     fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Fail<'i>> {
-        SelectorList::parse(&SelectorParser, input, ParseRelative::No)
+        SelectorList::parse(&self.selectors, input, ParseRelative::No)
             .map(|list| list.slice().to_vec())
             .map_err(|_| ParseError::custom(()))
     }
@@ -469,6 +493,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         containers: Vec::new(),
         anonymous: 0,
         starting: false,
+        selectors: SelectorParser::default(),
     };
     sheet_parser.nested(&mut parser);
     sheet

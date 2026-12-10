@@ -1548,7 +1548,10 @@ impl Core {
             });
         }
         if name == "perspective-origin"
-            && self.tag(id) != Some("stop")
+            && !matches!(
+                self.tag(id),
+                Some("stop" | "title" | "desc" | "metadata" | "style" | "script")
+            )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
         {
             return Some(paint::perspective_origin_css(&style.paint, [0.0, 0.0]));

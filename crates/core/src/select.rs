@@ -223,7 +223,14 @@ impl SelectorImpl for Impl {
     type PseudoElement = PseudoElement;
 }
 
-pub struct SelectorParser;
+pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
+pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
+
+#[derive(Debug, Clone, Default)]
+pub struct SelectorParser {
+    pub default: Option<Name>,
+    pub prefixes: Vec<(String, Name)>,
+}
 
 impl<'i> selectors::parser::Parser<'i> for SelectorParser {
     type Impl = Impl;
@@ -231,6 +238,17 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
 
     fn parse_is_and_where(&self) -> bool {
         true
+    }
+
+    fn default_namespace(&self) -> Option<Name> {
+        self.default.clone()
+    }
+
+    fn namespace_for_prefix(&self, prefix: &Name) -> Option<Name> {
+        self.prefixes
+            .iter()
+            .find(|(known, _)| *known == prefix.0)
+            .map(|(_, url)| url.clone())
     }
 
     fn parse_has(&self) -> bool {
@@ -480,8 +498,12 @@ impl selectors::Element for El<'_> {
         self.data().tag == local_name
     }
 
-    fn has_namespace(&self, _ns: &str) -> bool {
-        true
+    fn has_namespace(&self, ns: &str) -> bool {
+        ns == if self.data().svg {
+            SVG_NAMESPACE
+        } else {
+            HTML_NAMESPACE
+        }
     }
 
     fn is_same_type(&self, other: &Self) -> bool {
@@ -631,7 +653,7 @@ impl selectors::Element for El<'_> {
 
 pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
     let list = SelectorList::parse(
-        &SelectorParser,
+        &SelectorParser::default(),
         &mut Parser::new(selector),
         ParseRelative::No,
     )
