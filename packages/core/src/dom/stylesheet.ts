@@ -4,6 +4,7 @@ import {
   addStyle,
   beforeFlush,
   document,
+  onShadowRoot,
   removeStyle,
   scheduleFlush,
   sheetScope,
@@ -738,6 +739,10 @@ export function installStyleSheetList(
 
 watchSheetOwners(ownerChanged);
 beforeFlush(syncScopes);
+onShadowRoot((root) => {
+  installAdoptedStyleSheets(root, root.nodeId);
+  installStyleSheetList(root, root.nodeId);
+});
 
 export function installStyleSheets(): Record<string, unknown> {
   if (!installed.isDone) {

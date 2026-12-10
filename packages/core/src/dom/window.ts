@@ -11,6 +11,7 @@ import {
   SNElement,
   SNFragment,
   SNNode,
+  SNShadowRoot,
   SNText,
 } from "#renderer";
 import { ValidityState } from "#validity";
@@ -648,7 +649,7 @@ function interfaces(): Record<string, unknown> {
     ),
     SVGSVGElement: elementInterface((element) => element.tag === "svg"),
     SVGAElement: neverInstance(),
-    ShadowRoot: neverInstance(),
+    ShadowRoot: SNShadowRoot,
     HTMLObjectElement: neverInstance(),
     HTMLEmbedElement: neverInstance(),
     HTMLFrameElement: neverInstance(),

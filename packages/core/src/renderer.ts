@@ -49,6 +49,7 @@ import {
   PointerEvent,
   resetActivation,
   scroll,
+  setShadows,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -79,6 +80,10 @@ const OP = {
   setBaseURL: 15,
   setTitle: 16,
   setLabel: 17,
+  addScopedSheet: 18,
+  attachShadow: 19,
+  assignSlot: 20,
+  setCustomStates: 21,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -116,6 +121,7 @@ const validation = { isStale: false };
 const watched = new Map<string, Set<SNElement>>();
 
 const flushStarting = new Set<() => void>();
+const shadows = { count: 0 };
 const sheetOwners = { changed: (_owner: SNElement): void => {} };
 
 export function beforeFlush(listener: () => void): void {
@@ -126,8 +132,15 @@ export function watchSheetOwners(changed: (owner: SNElement) => void): void {
   sheetOwners.changed = changed;
 }
 
-export function sheetScope(_node: SNNode): number | undefined {
-  return undefined;
+export function sheetScope(node: SNNode): number | undefined {
+  const root = rootOf(node);
+  return root instanceof SNShadowRoot ? root.nodeId : undefined;
+}
+
+const shadowCreated = { listener: (_root: SNShadowRoot): void => {} };
+
+export function onShadowRoot(listener: (root: SNShadowRoot) => void): void {
+  shadowCreated.listener = listener;
 }
 
 class Bridge {
@@ -157,6 +170,13 @@ class Bridge {
     this.elements.delete(node.nodeId);
     watched.get(node.tag)?.delete(node);
     for (const child of node.nodes()) this.forget(child);
+    if (node.shadow != null)
+      for (const child of node.shadow.nodes()) this.forget(child);
+  }
+
+  private emitSheet(id: number, css: string, scope: number | undefined): void {
+    if (scope == null) this.emit(OP.addSheet, id, this.string(css));
+    else this.emit(OP.addScopedSheet, id, this.string(css), scope);
   }
 
   id(): number {
@@ -189,8 +209,8 @@ class Bridge {
     for (const node of this.detached) this.forget(node);
     this.detached.clear();
     this.syncBase();
-    for (const [id, { css }] of this.sheets)
-      this.emit(OP.addSheet, id, this.string(css));
+    for (const [id, { css, scope }] of this.sheets)
+      this.emitSheet(id, css, scope);
     this.flush();
   }
 
@@ -224,7 +244,7 @@ class Bridge {
     const id = this.nextSheet++;
     this.sheets.set(id, { css, scope });
     this.syncBase();
-    this.emit(OP.addSheet, id, this.string(css));
+    this.emitSheet(id, css, scope);
     return id;
   }
 
@@ -425,6 +445,8 @@ export abstract class SNNode extends EventTarget {
   parent: SNParent | null = null;
   next: SNChild | null = null;
   prev: SNChild | null = null;
+  assignedTo: SNElement | null = null;
+  manualSlot: SNElement | null = null;
   isDestroyed = false;
   abstract readonly kind: "element" | "text" | "comment" | "fragment";
 
@@ -485,8 +507,15 @@ export abstract class SNNode extends EventTarget {
   }
 
   get isConnected(): boolean {
-    const node = asChild(this);
-    return node === roots().html || isInside(roots().html, node);
+    return isConnectedNode(this);
+  }
+
+  get assignedSlot(): SNElement | null {
+    settleSlots();
+    const slot = this.assignedTo;
+    if (slot == null) return null;
+    const root = rootOf(slot);
+    return root instanceof SNShadowRoot && root.mode === "open" ? slot : null;
   }
 
   get textContent(): string | null {
@@ -526,9 +555,11 @@ export abstract class SNNode extends EventTarget {
     return this.firstChild != null;
   }
 
-  getRootNode(): SNNode | SNDocument {
-    if (this.isConnected) return roots().document;
-    return this.parent == null ? this : this.parent.getRootNode();
+  getRootNode(options?: { composed?: boolean }): SNNode | SNDocument {
+    let root = rootOf(this);
+    while (options?.composed === true && root instanceof SNShadowRoot)
+      root = rootOf(root.host);
+    return root;
   }
 
   contains(other: SNNode | null): boolean {
@@ -620,7 +651,11 @@ export abstract class SNNode extends EventTarget {
     replaceNode(parent, convertNodes(nodes), asChild(this));
   }
 
-  override eventParent(): EventTarget | null {
+  override eventParent(_event: Event): EventTarget | null {
+    if (shadows.count > 0) {
+      settleSlots();
+      if (this.assignedTo != null) return this.assignedTo;
+    }
     return this.parentNode;
   }
 }
@@ -859,6 +894,9 @@ export class SNElement extends SNContainer {
   isUserEdited = false;
   hasUserValidity = false;
   valueDefault: string | null = null;
+  shadow: SNShadowRoot | null = null;
+  slotNodes: Array<SNChild> = [];
+  manualNodes: Array<SNChild> = [];
 
   constructor(nodeId: number, tag: string) {
     super(nodeId);
@@ -1019,8 +1057,58 @@ export class SNElement extends SNContainer {
     replaceAll(this.templateFragment() ?? this, [parseHTML(this, value)]);
   }
 
-  getHTML(): string {
-    return childrenHTML(this.templateFragment() ?? this);
+  getHTML(options?: HTMLOptions): string {
+    return `${shadowHTML(this, options)}${childrenHTML(this.templateFragment() ?? this, options)}`;
+  }
+
+  setHTMLUnsafe(value: string): void {
+    replaceAll(this.templateFragment() ?? this, [
+      parseHTML(this, value, "body", true),
+    ]);
+  }
+
+  get shadowRoot(): SNShadowRoot | null {
+    return this.shadow?.mode === "open" ? this.shadow : null;
+  }
+
+  attachShadow(init: ShadowRootInit): SNShadowRoot {
+    return attachShadow(this, init);
+  }
+
+  assignedNodes(options?: { flatten?: boolean }): Array<SNChild> {
+    settleSlots();
+    return options?.flatten === true
+      ? flattened(this)
+      : rootOf(this) instanceof SNShadowRoot
+        ? [...this.slotNodes]
+        : [];
+  }
+
+  assignedElements(options?: { flatten?: boolean }): Array<SNElement> {
+    return this.assignedNodes(options).filter(
+      (node): node is SNElement => node instanceof SNElement,
+    );
+  }
+
+  assign(...nodes: Array<SNChild>): void {
+    for (const node of this.manualNodes) node.manualSlot = null;
+    const unique = [...new Set(nodes)];
+    for (const node of unique) {
+      const previous = node.manualSlot;
+      if (previous != null && previous !== this)
+        previous.manualNodes = previous.manualNodes.filter(
+          (other) => other !== node,
+        );
+      node.manualSlot = this;
+    }
+    this.manualNodes = unique;
+    const root = rootOf(this);
+    if (root instanceof SNShadowRoot) markSlots(root);
+    for (const node of unique) {
+      const host = node.parent;
+      if (host instanceof SNElement && host.shadow != null)
+        markSlots(host.shadow);
+    }
   }
 
   get outerHTML(): string {
@@ -1715,7 +1803,14 @@ export class SNElement extends SNContainer {
   }
 
   focus(): void {
-    focusElement(this, false);
+    const { shadow } = this;
+    if (shadow?.delegatesFocus !== true) {
+      focusElement(this, false);
+      return;
+    }
+    if (focus.element != null && isShadowIncluding(this, focus.element)) return;
+    const delegate = focusDelegate(this);
+    if (delegate != null) focusElement(delegate, false);
   }
 
   blur(): void {
@@ -1734,17 +1829,11 @@ export class SNElement extends SNContainer {
   getAnimations(options?: { subtree?: boolean }): Array<object> {
     return animator().list(this, options?.subtree === true);
   }
-
-  attachShadow(): never {
-    throw new DOMException(
-      "Shadow roots are not supported.",
-      "NotSupportedError",
-    );
-  }
 }
 
 reflect(SNElement.prototype, {
   title: "string",
+  slot: "string",
   lang: "string",
   dir: "string",
   name: "string",
@@ -1796,11 +1885,35 @@ function attributeName(element: SNElement, name: string): string {
   return element.namespaceURI === HTML_NAMESPACE ? name.toLowerCase() : name;
 }
 
-function childrenHTML(node: SNParent): string {
-  return [...node.nodes()].map((child) => serialize(child)).join("");
+type HTMLOptions = {
+  serializableShadowRoots?: boolean;
+  shadowRoots?: Array<SNShadowRoot>;
+};
+
+function childrenHTML(node: SNParent, options?: HTMLOptions): string {
+  return [...node.nodes()].map((child) => serialize(child, options)).join("");
 }
 
-function serialize(node: SNChild): string {
+function shadowHTML(element: SNElement, options?: HTMLOptions): string {
+  const root = element.shadow;
+  if (
+    root == null ||
+    options == null ||
+    !(
+      (options.serializableShadowRoots === true && root.serializable) ||
+      options.shadowRoots?.includes(root) === true
+    )
+  )
+    return "";
+  const flags = [
+    root.delegatesFocus ? ' shadowrootdelegatesfocus=""' : "",
+    root.serializable ? ' shadowrootserializable=""' : "",
+    root.clonable ? ' shadowrootclonable=""' : "",
+  ].join("");
+  return `<template shadowrootmode="${root.mode}"${flags}>${childrenHTML(root, options)}</template>`;
+}
+
+function serialize(node: SNChild, options?: HTMLOptions): string {
   if (node instanceof SNText)
     return node.data
       .replaceAll("&", "&amp;")
@@ -1815,12 +1928,396 @@ function serialize(node: SNChild): string {
     .join("");
   const open = `<${node.tag}${attributes}>`;
   if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${childrenHTML(node.templateFragment() ?? node)}</${node.tag}>`;
+  return `${open}${shadowHTML(node, options)}${childrenHTML(node.templateFragment() ?? node, options)}</${node.tag}>`;
 }
 
 export class SNFragment extends SNContainer {
   readonly kind = "fragment";
 }
+
+type ShadowRootInit = {
+  mode: "open" | "closed";
+  delegatesFocus?: boolean;
+  slotAssignment?: "named" | "manual";
+  clonable?: boolean;
+  serializable?: boolean;
+};
+
+export class SNShadowRoot extends SNFragment {
+  readonly host: SNElement;
+  readonly mode: "open" | "closed";
+  readonly delegatesFocus: boolean;
+  readonly slotAssignment: "named" | "manual";
+  readonly clonable: boolean;
+  readonly serializable: boolean;
+  slots = new Set<SNElement>();
+  onslotchange: ((event: Event) => void) | null = null;
+
+  constructor(nodeId: number, host: SNElement, init: ShadowRootInit) {
+    super(nodeId);
+    this.host = host;
+    this.mode = init.mode;
+    this.delegatesFocus = init.delegatesFocus === true;
+    this.slotAssignment = init.slotAssignment === "manual" ? "manual" : "named";
+    this.clonable = init.clonable === true;
+    this.serializable = init.serializable === true;
+  }
+
+  get innerHTML(): string {
+    return childrenHTML(this);
+  }
+
+  set innerHTML(value: string) {
+    replaceAll(this, [parseHTML(this.host, value)]);
+  }
+
+  getHTML(options?: HTMLOptions): string {
+    return childrenHTML(this, options);
+  }
+
+  setHTMLUnsafe(value: string): void {
+    replaceAll(this, [parseHTML(this.host, value, "body", true)]);
+  }
+
+  get activeElement(): SNElement | null {
+    if (focus.element == null) return null;
+    const found = retarget(focus.element, this);
+    return found instanceof SNElement && rootOf(found) === this ? found : null;
+  }
+
+  getElementById(id: string): SNElement | null {
+    for (const element of descendants(this))
+      if (element.attributes.get("id") === id) return element;
+    return null;
+  }
+
+  elementFromPoint(x: number, y: number): SNElement | null {
+    const hit = hitElement(x, y);
+    if (hit == null) return null;
+    const found = retarget(hit, this);
+    return found instanceof SNElement && rootOf(found) === this ? found : null;
+  }
+
+  override eventParent(event: Event): EventTarget | null {
+    const origin = event.dispatchTarget;
+    return !event.composed &&
+      origin instanceof SNNode &&
+      rootOf(origin) === this
+      ? null
+      : this.host;
+  }
+}
+
+const SHADOW_HOSTS = new Set([
+  "article",
+  "aside",
+  "blockquote",
+  "body",
+  "div",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "main",
+  "nav",
+  "p",
+  "section",
+  "span",
+]);
+
+const RESERVED_NAMES = new Set([
+  "annotation-xml",
+  "color-profile",
+  "font-face",
+  "font-face-src",
+  "font-face-uri",
+  "font-face-format",
+  "font-face-name",
+  "missing-glyph",
+]);
+
+export function isCustomName(name: string): boolean {
+  return (
+    /^[a-z][\d._a-z\u{B7}\u{C0}-\u{EFFFF}-]*$/u.test(name) &&
+    name.includes("-") &&
+    !RESERVED_NAMES.has(name)
+  );
+}
+
+function canHost(element: SNElement): boolean {
+  return (
+    element.namespaceURI === HTML_NAMESPACE &&
+    (SHADOW_HOSTS.has(element.tag) || isCustomName(element.tag))
+  );
+}
+
+function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
+  const mode: unknown = init.mode;
+  if (mode !== "open" && mode !== "closed")
+    throw new TypeError(
+      `Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value '${typeof mode === "string" ? mode : "undefined"}' is not a valid enum value of type ShadowRootMode.`,
+    );
+  if (!canHost(host))
+    throw new DOMException(
+      "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow",
+      "NotSupportedError",
+    );
+  if (host.shadow != null)
+    throw new DOMException(
+      "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
+      "NotSupportedError",
+    );
+  const root = new SNShadowRoot(bridge.id(), host, init);
+  host.shadow = root;
+  shadows.count += 1;
+  bridge.emit(OP.attachShadow, host.nodeId, root.nodeId);
+  shadowCreated.listener(root);
+  markSlots(root);
+  return root;
+}
+
+function rootOf(node: SNNode): SNNode | SNDocument {
+  let current = node;
+  while (current.parent != null) current = current.parent;
+  return current === roots().html ? roots().document : current;
+}
+
+function composedParent(node: SNNode): SNNode | null {
+  return node instanceof SNShadowRoot ? node.host : node.parent;
+}
+
+function isConnectedNode(node: SNNode): boolean {
+  let current: SNNode | null = node;
+  while (current != null) {
+    if (current === roots().html) return true;
+    current = composedParent(current);
+  }
+  return false;
+}
+
+function isShadowIncluding(
+  ancestor: SNNode | SNDocument,
+  node: unknown,
+): boolean {
+  if (ancestor instanceof SNDocument)
+    return (
+      node === ancestor || (node instanceof SNNode && isConnectedNode(node))
+    );
+  let current: SNNode | null = node instanceof SNNode ? node : null;
+  while (current != null) {
+    if (current === ancestor) return true;
+    current = composedParent(current);
+  }
+  return false;
+}
+
+function retarget(target: EventTarget, against: EventTarget): EventTarget {
+  let current = target;
+  while (current instanceof SNNode) {
+    const root = rootOf(current);
+    if (!(root instanceof SNShadowRoot) || isShadowIncluding(root, against))
+      return current;
+    current = root.host;
+  }
+  return current;
+}
+
+function isHidden(target: EventTarget, from: EventTarget): boolean {
+  if (!(target instanceof SNNode)) return false;
+  const root = rootOf(target);
+  if (!(root instanceof SNShadowRoot) || isShadowIncluding(root, from))
+    return false;
+  return root.mode === "closed" || isHidden(root.host, from);
+}
+
+setShadows({
+  retarget,
+  isHidden,
+  isInScope: (target, parent) =>
+    !(target instanceof SNNode) ||
+    !(parent instanceof SNNode || parent instanceof SNDocument) ||
+    isShadowIncluding(rootOf(target), parent),
+});
+
+function flatParent(node: SNNode): SNNode | null {
+  if (shadows.count > 0) settleSlots();
+  return node.assignedTo ?? composedParent(node);
+}
+
+function isSlot(node: SNNode): node is SNElement {
+  return (
+    node instanceof SNElement &&
+    node.tag === "slot" &&
+    node.namespaceURI === HTML_NAMESPACE
+  );
+}
+
+function flattened(slot: SNElement): Array<SNChild> {
+  if (!(rootOf(slot) instanceof SNShadowRoot)) return [];
+  const assigned =
+    slot.slotNodes.length > 0
+      ? slot.slotNodes
+      : [...slot.nodes()].filter(
+          (node) => node instanceof SNElement || node instanceof SNText,
+        );
+  const found: Array<SNChild> = [];
+  for (const node of assigned) {
+    if (isSlot(node) && rootOf(node) instanceof SNShadowRoot)
+      found.push(...flattened(node));
+    else found.push(node);
+  }
+  return found;
+}
+
+const slotting = {
+  dirty: new Set<SNShadowRoot>(),
+  signals: new Set<SNElement>(),
+  isScheduled: false,
+};
+
+function markSlots(root: SNShadowRoot): void {
+  slotting.dirty.add(root);
+  scheduleSlots();
+}
+
+function scheduleSlots(): void {
+  if (slotting.isScheduled) return;
+  slotting.isScheduled = true;
+  queueMicrotask(() => {
+    slotting.isScheduled = false;
+    settleSlots();
+    const signals = [...slotting.signals];
+    slotting.signals.clear();
+    for (const slot of signals) {
+      const event = new Event("slotchange", { bubbles: true });
+      event.isTrusted = true;
+      dispatch(slot, event);
+    }
+  });
+}
+
+function slotTreeChanged(parent: SNParent): void {
+  if (shadows.count === 0) return;
+  if (parent instanceof SNElement && parent.shadow != null)
+    markSlots(parent.shadow);
+  const root = rootOf(parent);
+  if (root instanceof SNShadowRoot) markSlots(root);
+}
+
+function slotName(node: SNChild): string | null {
+  if (node instanceof SNText) return "";
+  if (node instanceof SNElement) return node.attributes.get("slot") ?? "";
+  return null;
+}
+
+function slotAssignments(
+  root: SNShadowRoot,
+  slots: Array<SNElement>,
+): Map<SNElement, Array<SNChild>> {
+  const slottables = [...root.host.nodes()].filter(
+    (node) => slotName(node) != null,
+  );
+  const next = new Map<SNElement, Array<SNChild>>();
+  const taken = new Set<string>();
+  for (const slot of slots) {
+    if (root.slotAssignment === "manual") {
+      next.set(
+        slot,
+        slot.manualNodes.filter((node) => node.parent === root.host),
+      );
+      continue;
+    }
+    const name = slot.attributes.get("name") ?? "";
+    next.set(
+      slot,
+      taken.has(name)
+        ? []
+        : slottables.filter((node) => slotName(node) === name),
+    );
+    taken.add(name);
+  }
+  for (const slot of root.slots) if (!next.has(slot)) next.set(slot, []);
+  return next;
+}
+
+function assignSlots(root: SNShadowRoot): void {
+  const slots = [...descendants(root)].filter((element) => isSlot(element));
+  const next = slotAssignments(root, slots);
+  root.slots = new Set(slots);
+  for (const [slot, nodes] of next) {
+    const before = slot.slotNodes;
+    if (
+      before.length === nodes.length &&
+      before.every((node, index) => node === nodes[index])
+    )
+      continue;
+    for (const node of before)
+      if (node.assignedTo === slot) node.assignedTo = null;
+    for (const node of nodes) node.assignedTo = slot;
+    slot.slotNodes = nodes;
+    bridge.emit(OP.assignSlot, slot.nodeId, NONE);
+    for (const node of nodes)
+      bridge.emit(OP.assignSlot, slot.nodeId, node.nodeId);
+    slotting.signals.add(slot);
+    scheduleSlots();
+  }
+}
+
+function settleSlots(): void {
+  while (slotting.dirty.size > 0) {
+    const roots = [...slotting.dirty];
+    slotting.dirty.clear();
+    for (const root of roots) assignSlots(root);
+  }
+}
+
+function focusDelegate(host: SNElement): SNElement | null {
+  const root = host.shadow;
+  if (root?.delegatesFocus !== true) return null;
+  let first: SNElement | null = null;
+  for (const element of descendants(root)) {
+    const target =
+      element.shadow?.delegatesFocus === true
+        ? focusDelegate(element)
+        : isFocusable(element)
+          ? element
+          : null;
+    if (target == null) continue;
+    if (element.attributes.has("autofocus")) return target;
+    first ??= target;
+  }
+  return first;
+}
+
+function hostFocus(element: SNElement, flags: number): void {
+  for (const host of hostsOf(element)) setFocusState(host, flags);
+}
+
+function hostsOf(element: SNElement | null): Array<SNElement> {
+  const hosts: Array<SNElement> = [];
+  let root = element == null ? null : rootOf(element);
+  while (root instanceof SNShadowRoot) {
+    hosts.push(root.host);
+    root = rootOf(root.host);
+  }
+  return hosts;
+}
+
+function* shadowIncluding(root: SNParent): Generator<SNElement> {
+  if (root instanceof SNElement && root.shadow != null)
+    yield* shadowIncluding(root.shadow);
+  for (const child of root.nodes()) {
+    if (!(child instanceof SNElement)) continue;
+    yield child;
+    yield* shadowIncluding(child);
+  }
+}
+
+flushStarting.add(settleSlots);
 
 export class SNText extends SNNode {
   private value: string;
@@ -2050,7 +2547,8 @@ export class SNDocument extends EventTarget {
   }
 
   get activeElement(): SNElement {
-    return activeElement();
+    const found = retarget(activeElement(), this);
+    return found instanceof SNElement ? found : body;
   }
 
   get title(): string {
@@ -2080,7 +2578,7 @@ export class SNDocument extends EventTarget {
   }
 
   contains(node: SNNode | null): boolean {
-    return node?.isConnected === true;
+    return node != null && rootOf(node) === this;
   }
 
   getRootNode(): SNDocument {
@@ -2116,8 +2614,8 @@ export class SNDocument extends EventTarget {
     return node;
   }
 
-  importNode(): never {
-    throw new DOMException("importNode is not supported.", "NotSupportedError");
+  importNode<T extends SNNode>(node: T, isDeep = false): SNChild | SNFragment {
+    return cloneOf(node, isDeep);
   }
 
   getElementById(id: string): SNElement | null {
@@ -2150,9 +2648,10 @@ export class SNDocument extends EventTarget {
   }
 
   elementFromPoint(x: number, y: number): SNElement | null {
-    bridge.flush();
-    const id = nativeHost()?.hitTest?.(x, y);
-    return id == null ? null : (bridge.element(id) ?? null);
+    const hit = hitElement(x, y);
+    if (hit == null) return null;
+    const found = retarget(hit, this);
+    return found instanceof SNElement ? found : null;
   }
 
   getSelection(): Selection {
@@ -2169,6 +2668,12 @@ export class SNDocument extends EventTarget {
   override eventParent(event: Event): EventTarget | null {
     return event.type === "load" ? null : windowTarget;
   }
+}
+
+function hitElement(x: number, y: number): SNElement | null {
+  bridge.flush();
+  const id = nativeHost()?.hitTest?.(x, y);
+  return id == null ? null : (bridge.element(id) ?? null);
 }
 
 function baseURL(): string {
@@ -2208,6 +2713,7 @@ export function parseHTML(
   context: SNElement | null,
   markup: string,
   fallback = "body",
+  isDeclarative = false,
 ): SNFragment {
   const namespace =
     context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
@@ -2218,13 +2724,41 @@ export function parseHTML(
   );
   const fragment = createFragment();
   for (const node of parsed.childNodes) {
-    const built = fromParsed(node);
+    const built = fromParsed(node, isDeclarative);
     if (built != null) insertNode(fragment, built, null);
   }
   return fragment;
 }
 
-function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
+function declaredShadow(
+  host: SNElement,
+  node: DefaultTreeAdapterMap["childNode"],
+): ShadowRootInit | null {
+  if (
+    host.shadow != null ||
+    !canHost(host) ||
+    !defaultTreeAdapter.isElementNode(node) ||
+    node.tagName !== "template"
+  )
+    return null;
+  const isSet = (name: string): boolean =>
+    node.attrs.some((attribute) => attribute.name === name);
+  const mode = node.attrs
+    .find((attribute) => attribute.name === "shadowrootmode")
+    ?.value.toLowerCase();
+  if (mode !== "open" && mode !== "closed") return null;
+  return {
+    mode,
+    delegatesFocus: isSet("shadowrootdelegatesfocus"),
+    clonable: isSet("shadowrootclonable"),
+    serializable: isSet("shadowrootserializable"),
+  };
+}
+
+function fromParsed(
+  node: DefaultTreeAdapterMap["childNode"],
+  isDeclarative = false,
+): SNChild | null {
   if (defaultTreeAdapter.isTextNode(node)) return createText(node.value);
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
   if (!defaultTreeAdapter.isElementNode(node)) return null;
@@ -2232,14 +2766,31 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
-  const parent = element.templateFragment() ?? element;
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
   for (const child of children) {
-    const built = fromParsed(child);
-    if (built != null) insertNode(parent, built, null);
+    const declared = isDeclarative ? declaredShadow(element, child) : null;
+    if (declared != null && "content" in child)
+      buildInto(
+        attachShadow(element, declared),
+        child.content.childNodes,
+        true,
+      );
+    else
+      buildInto(element.templateFragment() ?? element, [child], isDeclarative);
   }
   return element;
+}
+
+function buildInto(
+  parent: SNParent,
+  nodes: Array<DefaultTreeAdapterMap["childNode"]>,
+  isDeclarative: boolean,
+): void {
+  for (const node of nodes) {
+    const built = fromParsed(node, isDeclarative);
+    if (built != null) insertNode(parent, built, null);
+  }
 }
 
 function createFragment(): SNFragment {
@@ -2255,6 +2806,10 @@ function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     const copy = createElement(node.tag);
     for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
+    if (node.shadow?.clonable === true) {
+      const root = attachShadow(copy, node.shadow);
+      copyChildren(node.shadow, root);
+    }
     if (!isDeep) return copy;
     copyChildren(node, copy);
     const content = node.templateFragment();
@@ -2539,10 +3094,6 @@ function isInside(ancestor: SNParent, node: SNChild | null): boolean {
   return false;
 }
 
-function isConnected(element: SNElement): boolean {
-  return isInside(html, element) || element === html;
-}
-
 function writeAttribute(
   element: SNElement,
   name: string,
@@ -2564,11 +3115,13 @@ function writeAttribute(
       setFocusState(element, 0);
     }
     if (name === "style") styleChanged(element);
+    slotAttributeChanged(element, name);
     attributeChanged(element, name, null);
     return;
   }
   if (element.attributes.get(name) === text) return;
   element.attributes.set(name, text);
+  slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
   if (name === "src" && element.tag === "img") element.complete = text === "";
   if (name === "style") bridge.syncBase();
@@ -2578,6 +3131,15 @@ function writeAttribute(
     bridge.string(name),
     bridge.string(text),
   );
+}
+
+function slotAttributeChanged(element: SNElement, name: string): void {
+  if (shadows.count === 0) return;
+  if (name === "slot" && element.parent instanceof SNElement)
+    slotTreeChanged(element.parent);
+  if (name !== "name" || !isSlot(element)) return;
+  const root = rootOf(element);
+  if (root instanceof SNShadowRoot) markSlots(root);
 }
 
 function isPropertyBacked(element: SNElement, name: string): boolean {
@@ -2590,6 +3152,7 @@ function isPropertyBacked(element: SNElement, name: string): boolean {
 function detach(node: SNChild): void {
   const { parent } = node;
   if (parent == null) return;
+  slotTreeChanged(parent);
   if (node.prev == null) parent.first = node.next;
   else node.prev.next = node.next;
   if (node.next == null) parent.last = node.prev;
@@ -2614,6 +3177,7 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   else prev.next = node;
   if (anchor == null) parent.last = node;
   else anchor.prev = node;
+  slotTreeChanged(parent);
 }
 
 function placeNode(
@@ -2704,9 +3268,10 @@ function replaceNode(
 }
 
 export function removeNode(node: SNChild, isRecorded = true): void {
-  if (focus.element != null && node.contains(focus.element)) {
+  if (focus.element != null && isShadowIncluding(node, focus.element)) {
     const lost = focus.element;
     focus.element = null;
+    hostFocus(lost, 0);
     if (lost.isTextControl) nativeHost()?.blur?.(lost.nodeId);
   }
   const { parent } = node;
@@ -2739,7 +3304,9 @@ function sheetTextChanged(parent: SNParent | null): void {
 function styleChanged(node: SNNode): void {
   if (node instanceof SNElement && node.tag !== "style") {
     if (node.tag === "link") sheetOwners.changed(node);
-    for (const element of descendants(node))
+    const elements =
+      shadows.count === 0 ? descendants(node) : shadowIncluding(node);
+    for (const element of elements)
       if (isSheetOwner(element)) sheetOwners.changed(element);
     return;
   }
@@ -3276,7 +3843,7 @@ export function activeElement(): SNElement {
 function isFocusable(element: SNElement): boolean {
   if (
     element.disabled ||
-    !isConnected(element) ||
+    !isConnectedNode(element) ||
     closest(element, (ancestor) => ancestor.attributes.has("inert")) != null
   )
     return false;
@@ -3344,11 +3911,25 @@ const EVENT_KINDS = new Map<string, string>([
   ["contextmenu", "mouse"],
 ]);
 
-function createEvent(type: string, init: FireInit): Event {
+const UNCOMPOSED = new Set([
+  "change",
+  "submit",
+  "reset",
+  "select",
+  "toggle",
+  "load",
+  "error",
+]);
+
+function createEvent(type: string, fired: FireInit): Event {
   const kind =
     EVENT_KINDS.get(type) ??
     (type.startsWith("pointer") ? "pointer" : undefined) ??
     (type.startsWith("mouse") ? "mouse" : "event");
+  const init = {
+    composed: kind !== "event" && kind !== "submit" && !UNCOMPOSED.has(type),
+    ...fired,
+  };
   switch (kind) {
     case "focus": {
       return new FocusEvent(type, init);
@@ -3414,6 +3995,7 @@ function focusElement(
     commitChange(previous);
     focus.element = null;
     setFocusState(previous, 0);
+    hostFocus(previous, 0);
     if (!isFromHost && previous.isTextControl && next?.isTextControl !== true)
       host?.blur?.(previous.nodeId);
     fire(previous, "blur", { relatedTarget: next });
@@ -3426,6 +4008,7 @@ function focusElement(
     next,
     FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
+  hostFocus(next, FOCUS);
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
@@ -3591,6 +4174,7 @@ function click(
     ...at,
     bubbles: true,
     cancelable: true,
+    composed: true,
     detail: 1,
   });
   event.isTrusted = isTrusted;
@@ -3727,8 +4311,24 @@ export function activate(
   return click(target, true, at);
 }
 
+function clickFocusTarget(target: SNElement): SNElement | null {
+  let current: SNNode | null = target;
+  while (current != null) {
+    if (current instanceof SNElement) {
+      if (current.shadow?.delegatesFocus === true)
+        return focus.element != null &&
+          isShadowIncluding(current, focus.element)
+          ? focus.element
+          : focusDelegate(current);
+      if (isFocusable(current)) return current;
+    }
+    current = flatParent(current);
+  }
+  return null;
+}
+
 function moveFocus(target: SNElement): void {
-  const focusable = closest(target, isFocusable);
+  const focusable = clickFocusTarget(target);
   const label = closest(target, (element) => element.tag === "label");
   const isOwnLabel =
     focusable == null &&

@@ -44,6 +44,18 @@ const CAPTURING_PHASE = 1;
 const AT_TARGET = 2;
 const BUBBLING_PHASE = 3;
 
+export type Shadows = {
+  retarget: (target: EventTarget, against: EventTarget) => EventTarget;
+  isInScope: (target: EventTarget, parent: EventTarget) => boolean;
+  isHidden: (target: EventTarget, from: EventTarget) => boolean;
+};
+
+const shadows: { current: Shadows | null } = { current: null };
+
+export function setShadows(next: Shadows): void {
+  shadows.current = next;
+}
+
 export class Event {
   static readonly NONE = NONE;
   static readonly CAPTURING_PHASE = CAPTURING_PHASE;
@@ -67,7 +79,9 @@ export class Event {
   isImmediateStopped = false;
   isDispatching = false;
   isInPassiveListener = false;
-  path: Array<object> = [];
+  dispatchTarget: EventTarget | null = null;
+  path: Array<EventTarget> = [];
+  current: EventTarget | null = null;
 
   constructor(type: string, init: EventInit = {}) {
     if (arguments.length === 0)
@@ -119,7 +133,11 @@ export class Event {
   }
 
   composedPath(): Array<object> {
-    return this.isDispatching ? [...this.path] : [];
+    const { current } = this;
+    if (current == null || !this.isDispatching) return [];
+    return this.path
+      .filter((item) => shadows.current?.isHidden(item, current) !== true)
+      .map((item) => item.eventOwner());
   }
 }
 
@@ -195,6 +213,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
   const list = registry.get(target)?.get(event.type);
   if (list == null || list.length === 0) return;
   const owner = target.eventOwner();
+  event.current = target;
   event.listenerOwner = owner;
   for (const listener of list) {
     if (!isInPhase(listener, phase)) continue;
@@ -219,6 +238,7 @@ function invokeHandler(target: EventTarget, event: Event): void {
   const handler: unknown = Reflect.get(owner, `on${event.type}`);
   if (typeof handler !== "function" || event.isImmediateStopped) return;
   event.listenerOwner = owner;
+  event.current = target;
   if (owner !== globalThis || !(event instanceof ErrorEvent)) {
     call(handler as (event: Event) => void, owner, event);
     return;
@@ -316,23 +336,45 @@ export class EventTarget {
   }
 }
 
-function eventPath(target: EventTarget, event: Event): Array<EventTarget> {
-  const path: Array<EventTarget> = [];
-  let current: EventTarget | null = target;
-  while (current != null) {
-    path.push(current);
-    current = current.eventParent(event);
-  }
-  return path;
+type Step = {
+  item: EventTarget;
+  target: EventTarget | null;
+  related: EventTarget | null;
+};
+
+function relatedOf(event: Event): EventTarget | null {
+  const related: unknown = Reflect.get(event, "relatedTarget");
+  return related instanceof EventTarget ? related : null;
 }
 
-function bubble(path: Array<EventTarget>, event: Event): void {
-  for (const item of path.slice(1)) {
-    if (event.isStopped) return;
-    event.eventPhase = BUBBLING_PHASE;
-    invoke(item, event, BUBBLING_PHASE);
-    invokeHandler(item, event);
+function eventPath(
+  target: EventTarget,
+  event: Event,
+  related: EventTarget | null,
+): Array<Step> {
+  const shadow = shadows.current;
+  const retarget = (against: EventTarget): EventTarget | null =>
+    related == null || shadow == null
+      ? related
+      : shadow.retarget(related, against);
+  const steps: Array<Step> = [];
+  let current = target;
+  const own = retarget(target);
+  if (current !== own || target === related)
+    steps.push({ item: target, target, related: own });
+  let parent = target.eventParent(event);
+  while (parent != null) {
+    const adjusted = retarget(parent);
+    if (shadow == null || shadow.isInScope(current, parent))
+      steps.push({ item: parent, target: null, related: adjusted });
+    else if (parent === adjusted) break;
+    else {
+      current = parent;
+      steps.push({ item: parent, target: parent, related: adjusted });
+    }
+    parent = parent.eventParent(event);
   }
+  return steps;
 }
 
 const ACTIVATION_LIFESPAN = 5000;
@@ -374,30 +416,54 @@ export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
 }
 
+function invokeStep(
+  step: Step,
+  target: EventTarget,
+  event: Event,
+  phase: number,
+): void {
+  if (event.isStopped) return;
+  event.target = target.eventOwner();
+  if (step.related != null || relatedOf(event) != null)
+    Reflect.set(event, "relatedTarget", step.related?.eventOwner() ?? null);
+  event.eventPhase = step.target == null ? phase : AT_TARGET;
+  invoke(step.item, event, phase);
+  if (phase === BUBBLING_PHASE) invokeHandler(step.item, event);
+}
+
 export function dispatch(target: EventTarget, event: Event): void {
   if (isActivating(event)) {
     const state = activation();
     state.hasBeenActive = true;
     state.last = performance.now();
   }
-  const path = eventPath(target, event);
+  const related = relatedOf(event);
+  event.dispatchTarget = target;
+  const steps = eventPath(target, event, related);
+  const targets: Array<EventTarget> = [];
+  let final: EventTarget = target;
+  for (const step of steps) {
+    final = step.target ?? final;
+    targets.push(final);
+  }
+  event.path = steps.map((step) => step.item);
   event.target = target.eventOwner();
-  event.path = path.map((item) => item.eventOwner());
   event.isDispatching = true;
-  for (const item of path.slice(1).toReversed()) {
-    if (event.isStopped) break;
-    event.eventPhase = CAPTURING_PHASE;
-    invoke(item, event, CAPTURING_PHASE);
-  }
-  if (!event.isStopped) {
-    event.eventPhase = AT_TARGET;
-    invoke(target, event, CAPTURING_PHASE);
-    if (!event.isImmediateStopped) invoke(target, event, BUBBLING_PHASE);
-    invokeHandler(target, event);
-  }
-  if (event.bubbles) bubble(path, event);
+  for (const [index, step] of [...steps.entries()].toReversed())
+    invokeStep(step, targets[index] ?? target, event, CAPTURING_PHASE);
+  for (const [index, step] of steps.entries())
+    if (step.target != null || event.bubbles)
+      invokeStep(step, targets[index] ?? target, event, BUBBLING_PHASE);
+  event.target = final.eventOwner();
+  if (related != null)
+    Reflect.set(
+      event,
+      "relatedTarget",
+      (steps.at(-1)?.related ?? related).eventOwner(),
+    );
   event.eventPhase = NONE;
   event.listenerOwner = null;
+  event.current = null;
   event.isDispatching = false;
   event.isStopped = false;
   event.isImmediateStopped = false;

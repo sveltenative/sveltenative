@@ -131,7 +131,7 @@ it("applies one adopted sheet in every scope that adopts it, and edits reach eac
   sheet.insertRule(".shared-probe { color: rgb(2, 2, 2); }", 1);
   expect(color()).toBe("rgb(2, 2, 2)");
   stop();
-  expect(flushes).toEqual([10]);
+  expect(flushes).toEqual([11]);
   shadow.adoptedStyleSheets = [];
   document.adoptedStyleSheets = [];
   expect(color()).toBe("rgb(0, 0, 0)");
