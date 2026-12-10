@@ -191,8 +191,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
 - 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
 - A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
-- `container-type: size` and `inline-size` do not apply size containment to layout.
-- Container query units used only in `style` attributes do not mark the container dependency.
 - The iOS host draws CSS radii with circular corner curves.
 - The iOS host does not draw the `blur()` filter.
 - The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.

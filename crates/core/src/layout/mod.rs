@@ -1526,6 +1526,38 @@ impl<'a> Layout<'a> {
         })
     }
 
+    fn contain(&self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        let node = &self.state.boxes[b];
+        let kind = node
+            .element
+            .and_then(|id| self.style(id))
+            .map_or(crate::container::NORMAL, |style| style.container_type);
+        let known = inputs.known_dimensions;
+        let height = kind == crate::container::SIZE;
+        if kind == crate::container::NORMAL
+            || known.width.is_some() && (!height || known.height.is_some())
+        {
+            return inputs;
+        }
+        let empty = taffy::compute_leaf_layout(
+            LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                ..inputs
+            },
+            &node.style,
+            resolve_calc,
+            |_, _| Size::ZERO,
+        )
+        .size;
+        LayoutInput {
+            known_dimensions: Size {
+                width: known.width.or(Some(empty.width)),
+                height: known.height.or(height.then_some(empty.height)),
+            },
+            ..inputs
+        }
+    }
+
     fn algorithm(
         &mut self,
         b: usize,
@@ -1534,6 +1566,7 @@ impl<'a> Layout<'a> {
     ) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
         let display = self.state.boxes[b].style.display;
+        let inputs = self.contain(b, inputs);
         match self.state.boxes[b].content {
             Content::Inline => self.compute_inline(b, inputs),
             Content::Table => self.compute_table(b, inputs),
