@@ -38,6 +38,7 @@ final class Renderer {
   private var regions: Dictionary<UInt32, CGRect> = [:]
   private var origins: Dictionary<UInt32, CGPoint> = [:]
   private var waiting: Dictionary<URL, Set<UInt32>> = [:]
+  private var masks: Dictionary<URL, Array<String>> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
@@ -57,7 +58,29 @@ final class Renderer {
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
   }
 
+  func want(_ sources: String) {
+    for source in sources.split(separator: "\n").map(String.init) {
+      guard let url = imageURL(source) else { continue }
+      if let image = maskImage(url) {
+        owner.setImage(source, image)
+      } else {
+        masks[url, default: []].append(source)
+      }
+    }
+  }
+
+  private func maskImage(_ url: URL) -> CGImage? {
+    switch images.background(url) {
+    case .bitmap(let image): image
+    case .vector(let vector): images.raster(vector, url: url, size: vector.natural, scale: scale).image
+    case nil: nil
+    }
+  }
+
   private func loaded(_ url: URL) {
+    if let sources = masks.removeValue(forKey: url), let image = maskImage(url) {
+      for source in sources { owner.setImage(source, image) }
+    }
     guard let ids = waiting.removeValue(forKey: url) else { return }
     begin()
     defer { isBusy = false }
@@ -498,7 +521,7 @@ final class Renderer {
     view.embed(owner.natives.view(for: node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
-    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { backgroundImage($0, for: node.id) })
+    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     }
@@ -540,6 +563,12 @@ final class Renderer {
     case nil:
       waiting[url, default: []].insert(id)
     }
+  }
+
+  private func svgPicture(_ source: String, for id: UInt32) -> CGImage? {
+    if let image = backgroundImage(source, for: id) { return image }
+    guard let url = imageURL(source), images.didFail(url) else { return nil }
+    return Images.broken
   }
 
   private func snap(_ value: CGFloat) -> CGFloat {

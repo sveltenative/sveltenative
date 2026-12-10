@@ -117,6 +117,7 @@ pub struct SnNode {
     pub height: f32,
     pub visible: bool,
     pub clips: bool,
+    pub clip_content: bool,
     pub opacity: f32,
     pub background: SnColor,
     pub border_width: [f32; 4],
@@ -193,6 +194,8 @@ pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
 pub const SN_EFFECT_BACKDROP: u8 = 8;
 pub const SN_EFFECT_TABLE: u8 = 16;
+
+pub const SN_FILTER_SVG: u8 = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -396,6 +399,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         u8::from(node.disabled),
         u8::from(node.visible),
         u8::from(node.clips),
+        u8::from(node.clip_content),
         u8::from(node.font.italic),
         node.font.numeric,
         u8::from(node.rtl),
@@ -832,6 +836,12 @@ fn node_of(
         })
         .and_then(|element| element.attr("src"));
     let (mut effects, mut effects_key) = if is_text { (0, 0) } else { effects_of(style) };
+    let filter_key = core.html_filter_key(node.node);
+    if filter_key != 0 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (effects_key, filter_key).hash(&mut hasher);
+        effects_key = hasher.finish();
+    }
     if is_box && let Some(table) = core.table_paint(node.node) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         effects_key.hash(&mut hasher);
@@ -874,8 +884,8 @@ fn node_of(
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
-        clip: 0,
-        mask: 0,
+        clip: core.html_clip_key(node.id),
+        mask: core.html_mask_key(node.id),
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -887,6 +897,9 @@ fn node_of(
         clips: is_box
             && (crate::container::clips(style)
                 || style.overflow_y != taffy::style::Overflow::Visible),
+        clip_content: is_box
+            && style.overflow_y != taffy::style::Overflow::Visible
+            && core.clips_content(node.id),
         opacity: if slot.hidden {
             0.0
         } else if is_text {
@@ -1041,7 +1054,7 @@ fn node_of(
 
 fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: bool) {
     let transparent = Rgba::TRANSPARENT.into();
-    let opacity = match &member.role {
+    let (opacity, filter_key) = match &member.role {
         crate::Role::Foreign { opacity } => {
             out.opacity *= opacity;
             return;
@@ -1049,18 +1062,19 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
         crate::Role::Run { clips, opacity, .. } => {
             out.clips = *clips;
             out.tag = SnStr::EMPTY;
-            *opacity
+            (*opacity, 0)
         }
         crate::Role::Group {
             opacity,
             clip,
             mask_key,
+            filter_key,
             ..
         } => {
             out.clips = false;
             out.clip = *clip;
             out.mask = *mask_key;
-            *opacity
+            (*opacity, *filter_key)
         }
     };
     out.opacity = if hidden { 0.0 } else { opacity };
@@ -1086,8 +1100,12 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
     out.perspective = [0.0, 0.0, 1.0];
     out.outline_width = 0.0;
     out.outline_style = 0;
-    out.effects = 0;
-    out.effects_key = 0;
+    out.effects = if filter_key == 0 {
+        0
+    } else {
+        SN_EFFECT_FILTERS
+    };
+    out.effects_key = filter_key;
     out.blend = 0;
 }
 
@@ -1923,6 +1941,40 @@ pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, 
 }
 
 /// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. It lists, one per
+/// line and as written, the image URLs that CSS masks wait on and that the host has not been asked
+/// for yet; the host answers each with `sn_core_set_image`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_wanted_images(core: *mut SnCore) -> SnStr {
+    let core = unsafe { &mut *core };
+    core.value = core.core.take_wanted_images().join("\n");
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live, `url` valid, and `pixels` must point to `width * height` premultiplied
+/// RGBA pixels, or be null when the image failed to load.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_image(
+    core: *mut SnCore,
+    url: SnStr,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    let image = (!pixels.is_null())
+        .then(|| {
+            let len = width as usize * height as usize * 4;
+            let data = unsafe { std::slice::from_raw_parts(pixels, len) }.to_vec();
+            tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+        })
+        .flatten();
+    core.core.set_image(&url, image);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
@@ -1981,6 +2033,32 @@ pub unsafe extern "C" fn sn_core_font_coverage(
         len: core.ids.len(),
         valid,
     }
+}
+
+/// # Safety
+/// `core` must be live and `pixels` must hold `width * height` premultiplied RGBA pixels.
+/// The pixels cover the area at `x`, `y` of size `w` by `h`, in the node's own coordinates.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_core_svg_filter(
+    core: *mut SnCore,
+    id: u32,
+    index: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+) -> bool {
+    if pixels.is_null() {
+        return false;
+    }
+    let core = unsafe { &(*core).core };
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(pixels, width as usize * height as usize * 4) };
+    core.svg_filter(id, index as usize, [x, y, w, h], width, height, pixels)
 }
 
 /// # Safety
@@ -2059,25 +2137,44 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
             .iter()
             .map(|shadow| shadow_of(shadow, current)),
     );
+    let no_shadow = SnShadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 0.0,
+        spread: 0.0,
+        color: Rgba::TRANSPARENT.into(),
+        inset: false,
+    };
     let to_host = |filter: &paint::Filter| SnFilter {
         kind: filter.kind,
         amount: filter.amount,
-        shadow: filter.shadow.map_or(
-            SnShadow {
-                x: 0.0,
-                y: 0.0,
-                blur: 0.0,
-                spread: 0.0,
-                color: Rgba::TRANSPARENT.into(),
-                inset: false,
-            },
-            |shadow| shadow_of(&shadow, current),
-        ),
+        shadow: filter
+            .shadow
+            .map_or(no_shadow, |shadow| shadow_of(&shadow, current)),
         matrix: paint::filter_matrix(filter).unwrap_or(paint::IDENTITY_COLORS),
     };
-    filters.extend(paint.filters.iter().map(to_host));
+    let svg_step = |filter: &crate::vector::GroupFilter, size| SnFilter {
+        kind: SN_FILTER_SVG,
+        amount: filter.reach(size),
+        shadow: no_shadow,
+        matrix: paint::IDENTITY_COLORS,
+    };
+    match core.filter_steps(id) {
+        Some((steps, size)) if core.member(id).is_some() => {
+            filters.extend(steps.into_iter().map(|step| svg_step(step, size)));
+        }
+        Some((steps, size)) => {
+            let mut steps = steps.into_iter();
+            filters.extend(paint.filters.iter().filter_map(|filter| match filter.url {
+                Some(_) => steps.next().map(|step| svg_step(step, size)),
+                None => Some(to_host(filter)),
+            }));
+        }
+        None if paint.filters.iter().any(|filter| filter.url.is_some()) => {}
+        None => filters.extend(paint.filters.iter().map(to_host)),
+    }
+    let filter_count = filters.len();
     filters.extend(paint.backdrop.iter().map(to_host));
-    let filter_count = paint.filters.len();
     let border = [0, 1, 2, 3].map(|side| style.border(side));
     let boxes = [
         [0.0, 0.0, frame.width, frame.height],
@@ -2135,51 +2232,16 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
                 layer.url = SnStr::of(url);
             }
             paint::Image::Gradient(gradient) => {
-                let geometry = paint::geometry(gradient, tile[2], tile[3]);
-                layer.kind = match gradient.shape {
-                    paint::Shape::Linear(_) => 2,
-                    paint::Shape::Radial { .. } => 3,
-                    paint::Shape::Conic { .. } => 4,
-                };
-                let resolved = paint::resolve_stops(gradient, geometry.length, current);
-                let mut radius = geometry.radius;
-                let extent = if layer.kind == 3 {
-                    let [cx, cy] = geometry.center;
-                    let [rx, ry] = radius;
-                    if rx > 0.0 && ry > 0.0 {
-                        [
-                            (0.0, 0.0),
-                            (tile[2], 0.0),
-                            (0.0, tile[3]),
-                            (tile[2], tile[3]),
-                        ]
-                        .into_iter()
-                        .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
-                        .fold(0.0, f32::max)
-                        .max(1e-3)
-                    } else {
-                        1.0
-                    }
-                } else {
-                    1.0
-                };
-                let spread = if layer.kind == 3 && (radius[0] <= 0.0 || radius[1] <= 0.0) {
-                    let last = resolved
-                        .last()
-                        .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
-                    radius = [1.0, 1.0];
-                    vec![(last, 0.0), (last, 1.0)]
-                } else {
-                    paint::spread_stops(gradient, resolved, extent)
-                };
-                layer.start = geometry.start;
-                layer.end = geometry.end;
-                layer.center = geometry.center;
-                layer.radius = radius.map(|r| r * extent);
-                layer.angle = geometry.angle;
-                stops.extend(spread.into_iter().map(|(color, offset)| SnStop {
+                let placed = paint::place_gradient(gradient, [tile[2], tile[3]], current);
+                layer.kind = placed.kind;
+                layer.start = placed.start;
+                layer.end = placed.end;
+                layer.center = placed.center;
+                layer.radius = placed.radius;
+                layer.angle = placed.angle;
+                stops.extend(placed.stops.into_iter().map(|(color, offset)| SnStop {
                     color: color.into(),
-                    offset: offset / extent,
+                    offset,
                 }));
             }
         }
@@ -2672,6 +2734,11 @@ pub unsafe extern "C" fn sn_core_a11y_focus_order(core: *mut SnCore) -> SnIds {
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_core_a11y_role_name(role: u8) -> SnStr {
     SnStr::of(crate::a11y::wire::role_name(role))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_broken_image() -> SnStr {
+    SnStr::of(crate::parts::BROKEN_IMAGE)
 }
 
 pub type SnWake = unsafe extern "C" fn(context: *mut c_void);

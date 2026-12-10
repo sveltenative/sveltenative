@@ -81,6 +81,7 @@ pub const ANIMATABLE: &[&str] = &[
     "x",
     "y",
     "d",
+    "clip-path",
     "transform",
     "translate",
     "scale",
@@ -517,16 +518,20 @@ fn neutral_filter(like: &Filter) -> Filter {
         kind: like.kind,
         amount,
         shadow: like.shadow.map(|shadow| neutral_shadow(&shadow)),
+        url: like.url.clone(),
     }
 }
 
 fn mix_filters(a: &[Filter], b: &[Filter], p: f64) -> Option<Vec<Filter>> {
+    if a.iter().chain(b).any(|filter| filter.url.is_some()) {
+        return None;
+    }
     (0..a.len().max(b.len()))
         .map(|i| {
             let (x, y) = match (a.get(i), b.get(i)) {
-                (Some(x), Some(y)) if x.kind == y.kind => (*x, *y),
-                (Some(x), None) => (*x, neutral_filter(x)),
-                (None, Some(y)) => (neutral_filter(y), *y),
+                (Some(x), Some(y)) if x.kind == y.kind => (x.clone(), y.clone()),
+                (Some(x), None) => (x.clone(), neutral_filter(x)),
+                (None, Some(y)) => (neutral_filter(y), y.clone()),
                 _ => return None,
             };
             let shadow = match (x.shadow, y.shadow) {
@@ -537,6 +542,7 @@ fn mix_filters(a: &[Filter], b: &[Filter], p: f64) -> Option<Vec<Filter>> {
                 kind: x.kind,
                 amount: mix(x.amount, y.amount, p).max(0.0),
                 shadow,
+                url: None,
             })
         })
         .collect()
@@ -882,7 +888,7 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                         .flatten()
                 })
                 .flatten()
-                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+                .unwrap_or_else(|| x.iter().chain(y).cloned().collect()),
         ),
         (Value::Filters(x), Value::Filters(y)) => Value::Filters(
             accumulate
@@ -892,8 +898,9 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                             x.iter()
                                 .zip(y)
                                 .map(|(a, b)| {
-                                    (a.kind == b.kind).then(|| Filter {
+                                    (a.kind == b.kind && a.url.is_none()).then(|| Filter {
                                         kind: a.kind,
+                                        url: None,
                                         amount: a.amount + b.amount - neutral_filter(a).amount,
                                         shadow: match (a.shadow, b.shadow) {
                                             (Some(s), Some(t)) => accumulate_shadow(&s, &t),
@@ -906,7 +913,7 @@ pub fn composite(underlying: &Value, value: &Value, accumulate: bool) -> Value {
                         .flatten()
                 })
                 .flatten()
-                .unwrap_or_else(|| x.iter().chain(y).copied().collect()),
+                .unwrap_or_else(|| x.iter().chain(y).cloned().collect()),
         ),
         _ => value.clone(),
     }
@@ -1042,6 +1049,7 @@ mod tests {
             kind: 0,
             amount: 10.0,
             shadow: None,
+            url: None,
         };
         let Some(Value::Filters(filters)) = interpolate(
             "filter",

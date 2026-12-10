@@ -390,7 +390,14 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     svg = drawing
     svgJobs =
       drawing?.hrefs?.map { href ->
-        root.images.background(href) { bitmap ->
+        root.images.background(
+          href,
+          onError = {
+            root.images.broken?.let { drawing.pictures[href] = it }
+            drawing.broken.add(href)
+            invalidate()
+          },
+        ) { bitmap ->
           drawing.pictures[href] = bitmap
           invalidate()
         }
@@ -416,7 +423,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       }
     }
     effects = next
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRenderEffect(next.renderEffect(next.filters, root.density))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      setRenderEffect(if (next.needsSoftware) null else next.renderEffect(next.filters, root.density))
+    }
     refreshLayer()
   }
 
@@ -542,7 +551,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     } finally {
       rendering = false
     }
-    canvas.drawBitmap(Software.apply(bitmap, effects.filters, root.density), -margin.toFloat(), -margin.toFloat(), picture)
+    val density = root.density
+    val area = floatArrayOf(-margin / density, -margin / density, bitmap.width / density, bitmap.height / density)
+    val filtered = Software.apply(bitmap, effects.filters, density) { index, image -> root.svgFilter(nodeId, index, area, image) }
+    canvas.drawBitmap(filtered, -margin.toFloat(), -margin.toFloat(), picture)
   }
 
   private fun backdropReach(): Float = effects.backdrop.sumOf { it.reach.toDouble() }.toFloat() * root.density
@@ -944,6 +956,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
     val border = borders()
+    if (flags and CLIP_CONTENT != 0) for (side in 0..3) border[side] += padding[side] * root.density
     canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
   }
 
@@ -1255,6 +1268,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     const val DARK = 1 shl 9
     const val INDETERMINATE = 1 shl 11
     const val STACKING = 1 shl 10
+    const val CLIP_CONTENT = 1 shl 12
 
     private class Palette(
       val accent: Int,

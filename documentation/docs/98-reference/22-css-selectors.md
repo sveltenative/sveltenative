@@ -22,11 +22,11 @@ These are not supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:host-context()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:host-context()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes parse, but never match:
 
-`:autofill`, `:default`, `:fullscreen`, `:indeterminate`, `:local-link`, `:paused`, `:picture-in-picture`, `:playing`, `:target`, `:target-within`, `:visited`
+`:autofill`, `:default`, `:fullscreen`, `:local-link`, `:paused`, `:picture-in-picture`, `:playing`, `:target`, `:target-within`, `:visited`
 
 These pseudo-classes are not supported:
 

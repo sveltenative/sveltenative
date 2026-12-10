@@ -22,6 +22,7 @@ struct Node {
   var frame: CGRect
   var visible: Bool
   var clips: Bool
+  var clipContent: Bool
   var opacity: CGFloat
   var background: SnColor
   var borderWidths: Array<CGFloat>
@@ -85,6 +86,7 @@ struct Node {
     frame = CGRect(x: CGFloat(node.x), y: CGFloat(node.y), width: CGFloat(node.width), height: CGFloat(node.height))
     visible = node.visible
     clips = node.clips
+    clipContent = node.clip_content
     opacity = CGFloat(node.opacity)
     background = node.background
     let widths = node.border_width
@@ -626,9 +628,14 @@ final class NodeView: UIView {
         addSubview(clip)
         clipper = clip
       }
-      inset = borders
-      clip.frame = CGRect(origin: .zero, size: size).inset(by: borders)
-      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: innerRadii))
+      inset =
+        node.clipContent
+        ? UIEdgeInsets(
+          top: borders.top + node.padding[0], left: borders.left + node.padding[3],
+          bottom: borders.bottom + node.padding[2], right: borders.right + node.padding[1])
+        : borders
+      clip.frame = CGRect(origin: .zero, size: size).inset(by: inset)
+      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: shrink(radii, by: inset)))
     } else if let clipper {
       clipper.removeFromSuperview()
       self.clipper = nil
@@ -1010,7 +1017,7 @@ final class NodeView: UIView {
     guard let filterImage, !filterSteps.isEmpty else { return }
     let (rect, shot, scale) = capture(reach: Effecter.reach(filterSteps).rounded(.up))
     filterImage.frame = rect.isNull ? .zero : rect
-    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
+    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale, rect: rect) }
   }
 
   func refreshBackdrop() {

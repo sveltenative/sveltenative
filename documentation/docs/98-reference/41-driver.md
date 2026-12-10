@@ -188,6 +188,14 @@ Completes a file picker that is already open with these files, the same way the 
 sveltenative drive pick <file>...
 ```
 
+## choose
+
+Completes a date, time, or color picker that is already open with this value, the same way the host handles a user's own choice.
+
+```sh
+sveltenative drive choose <value>
+```
+
 ## goto
 
 Navigates to a URL, through the SvelteKit router when the app uses it.

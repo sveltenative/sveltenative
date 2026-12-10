@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import coil3.Extras
 import coil3.Image
@@ -156,22 +157,27 @@ internal class Images(
         .build(),
     )
 
-  private fun original(url: String, onImage: (String, Image) -> Unit): Disposable {
+  val broken: Bitmap? by lazy {
+    val bytes = Base64.decode(host().brokenImage().substringAfter(','), Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+  }
+
+  private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Disposable {
     val data = local(resolve(url))
     return loader.enqueue(
       ImageRequest.Builder(context)
         .data(data)
         .size(Size.ORIGINAL)
         .allowHardware(false)
-        .target(onSuccess = { onImage(data, it) })
+        .target(onError = { onError() }, onSuccess = { onImage(data, it) })
         .build(),
     )
   }
 
   private fun pixels(length: Float): Int = ceil(length * density).toInt().coerceIn(0, MAX_PIXELS)
 
-  fun background(url: String, onBitmap: (Bitmap) -> Unit): Disposable =
-    original(url) { data, image ->
+  fun background(url: String, onError: () -> Unit = {}, onBitmap: (Bitmap) -> Unit): Disposable =
+    original(url, onError) { data, image ->
       if (image is Vector) {
         sized(data, pixels(image.naturalWidth), pixels(image.naturalHeight), true, onBitmap)
       } else {
