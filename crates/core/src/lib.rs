@@ -644,6 +644,7 @@ impl Core {
                         element.natural =
                             (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
                     }
+                    self.changes.attributes.push(args[0]);
                     self.layout.invalidate(&self.tree, args[0]);
                 }
                 op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
@@ -1664,6 +1665,12 @@ impl Core {
             if let Some((&target, ancestors)) = nodes.split_first() {
                 self.element_changed(target);
                 self.ancestors_changed(ancestors);
+                let controls: Vec<NodeId> = nodes
+                    .iter()
+                    .copied()
+                    .filter(|&node| self.control(node).is_some())
+                    .collect();
+                self.changes.attributes.extend(controls);
             }
         }
         self.active = chain;

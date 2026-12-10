@@ -9,6 +9,49 @@ struct SvgGradient {
   var radius: CGFloat
   var transform: CGAffineTransform
   var gradient: CGGradient?
+  var spread: UInt8
+  var colors: Array<CGColor>
+  var locations: Array<CGFloat>
+
+  func spreading(over box: CGRect) -> (CGGradient, CGFloat, CGFloat)? {
+    guard spread != 0, colors.count > 1, let space = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
+    let corners = [
+      CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.minX, y: box.maxY),
+      CGPoint(x: box.maxX, y: box.maxY),
+    ]
+    var low: CGFloat = 0
+    var high: CGFloat = 1
+    if radial {
+      let growth = radius - startRadius - hypot(end.x - start.x, end.y - start.y)
+      let far = corners.map { hypot($0.x - start.x, $0.y - start.y) }.max() ?? 0
+      high = growth > 1e-3 ? ((far + startRadius) / growth).rounded(.up) : 64
+    } else {
+      let dx = end.x - start.x
+      let dy = end.y - start.y
+      let length = dx * dx + dy * dy
+      guard length > 1e-9 else { return nil }
+      let ts = corners.map { (($0.x - start.x) * dx + ($0.y - start.y) * dy) / length }
+      low = (ts.min() ?? 0).rounded(.down)
+      high = (ts.max() ?? 1).rounded(.up)
+    }
+    low = max(low, -256)
+    high = min(max(high, 1), low + 512)
+    var spreadColors: Array<CGColor> = []
+    var spreadLocations: Array<CGFloat> = []
+    let span = high - low
+    for period in Int(low)..<Int(high) {
+      let flipped = spread == 1 && period % 2 != 0
+      let order = flipped ? Array(colors.indices.reversed()) : Array(colors.indices)
+      for index in order {
+        let local = flipped ? 1 - locations[index] : locations[index]
+        spreadColors.append(colors[index])
+        spreadLocations.append((CGFloat(period) - low + local) / span)
+      }
+    }
+    guard let gradient = CGGradient(colorsSpace: space, colors: spreadColors as CFArray, locations: spreadLocations)
+    else { return nil }
+    return (gradient, low, high)
+  }
 }
 
 enum SvgPaint {
@@ -18,7 +61,7 @@ enum SvgPaint {
 }
 
 enum SvgCommand {
-  case fill(CGPath, SvgPaint, evenOdd: Bool)
+  case fill(CGPath, CGAffineTransform, SvgPaint, evenOdd: Bool)
   case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat)
   case push(opacity: CGFloat, clip: CGPath?)
   case pop
@@ -76,13 +119,14 @@ struct SvgDrawing {
       let colors = stops.map { stop in
         stop.color.cgColor ?? CGColor(srgbRed: CGFloat(stop.color.r), green: CGFloat(stop.color.g), blue: CGFloat(stop.color.b), alpha: 0)
       }
-      var locations = stops.map { CGFloat($0.offset) }
-      let gradient = space.flatMap { CGGradient(colorsSpace: $0, colors: colors as CFArray, locations: &locations) }
+      let locations = stops.map { CGFloat($0.offset) }
+      let gradient = space.flatMap { CGGradient(colorsSpace: $0, colors: colors as CFArray, locations: locations) }
       return .gradient(
         SvgGradient(
           radial: paint.kind == 3, start: CGPoint(x: CGFloat(paint.start.0), y: CGFloat(paint.start.1)),
           end: CGPoint(x: CGFloat(paint.end.0), y: CGFloat(paint.end.1)), startRadius: CGFloat(paint.start_radius),
-          radius: CGFloat(paint.radius), transform: affine(paint.transform), gradient: gradient))
+          radius: CGFloat(paint.radius), transform: affine(paint.transform), gradient: gradient, spread: paint.spread,
+          colors: colors, locations: locations))
     default: return .none
     }
   }
@@ -90,7 +134,9 @@ struct SvgDrawing {
   private static func command(_ command: SnSvgCommand) -> SvgCommand {
     switch command.kind {
     case 0:
-      return .fill(path(command.path, transformed: true), paint(command.paint), evenOdd: command.path.rule == 1)
+      return .fill(
+        path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
+        evenOdd: command.path.rule == 1)
     case 1:
       let dashes = UnsafeBufferPointer(start: command.dashes, count: command.dash_count).map { CGFloat($0) }
       return .stroke(
@@ -150,8 +196,9 @@ extension SvgDrawing {
     var layers: Array<Bool> = []
     for command in commands {
       switch command {
-      case .fill(let path, let paint, let evenOdd):
+      case .fill(let path, let transform, let paint, let evenOdd):
         context.saveGState()
+        context.concatenate(transform)
         context.addPath(path)
         Self.fill(context, paint, rule: evenOdd ? .evenOdd : .winding)
         context.restoreGState()
@@ -211,7 +258,20 @@ extension SvgDrawing {
       context.clip(using: rule)
       context.concatenate(gradient.transform)
       let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-      if gradient.radial {
+      if let (spread, low, high) = gradient.spreading(over: context.boundingBoxOfClipPath) {
+        let at = { (t: CGFloat) in
+          CGPoint(
+            x: gradient.start.x + (gradient.end.x - gradient.start.x) * t,
+            y: gradient.start.y + (gradient.end.y - gradient.start.y) * t)
+        }
+        if gradient.radial {
+          context.drawRadialGradient(
+            spread, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: at(high),
+            endRadius: gradient.startRadius + (gradient.radius - gradient.startRadius) * high, options: options)
+        } else {
+          context.drawLinearGradient(spread, start: at(low), end: at(high), options: options)
+        }
+      } else if gradient.radial {
         context.drawRadialGradient(
           drawn, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: gradient.end,
           endRadius: gradient.radius, options: options)

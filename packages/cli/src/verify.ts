@@ -6,9 +6,12 @@ import type {
 import type { Controller, Device, Log } from "@sveltenative/core/internal/dev";
 import { readerMismatches } from "@sveltenative/core/internal/a11y";
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
+import { screen } from "./devices.ts";
 
 type Tree = {
   tag: string;
@@ -112,18 +115,36 @@ async function reader(
   }
 }
 
-async function screenshot(
+const exec = promisify(execFile);
+
+async function capture(command: string, args: Array<string>): Promise<Buffer> {
+  const { stdout } = await exec(command, args, {
+    encoding: "buffer",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+async function text(command: string, args: Array<string>): Promise<string> {
+  const { stdout } = await exec(command, args);
+  return stdout;
+}
+
+export async function screenshot(
   controller: Controller,
-  name: string,
-): Promise<string | null> {
-  try {
-    const shot = (await controller.drive("screenshot", [], name)) as {
-      png: string;
-    };
-    return shot.png;
-  } catch {
-    return null;
-  }
+  target: string | undefined,
+): Promise<Buffer> {
+  const native = await screen(
+    target,
+    await controller.devices(),
+    text,
+    capture,
+  );
+  if (native != null) return native;
+  const shot = (await controller.drive("screenshot", [], target)) as {
+    png: string;
+  };
+  return Buffer.from(shot.png, "base64");
 }
 
 async function inspect(
@@ -156,12 +177,10 @@ async function verifyDevice(
     const found = await inspect(controller, device);
     for (const problem of found)
       problems.push(`${device.name} ${check.name}: ${problem}`);
-    const png = await screenshot(controller, device.name);
-    if (png == null) continue;
-    writeFileSync(
-      path.join(out, `${device.name}-${check.name}.png`),
-      Buffer.from(png, "base64"),
-    );
+    try {
+      const png = await screenshot(controller, device.name);
+      writeFileSync(path.join(out, `${device.name}-${check.name}.png`), png);
+    } catch {}
   }
   await controller.drive(
     "prefer",

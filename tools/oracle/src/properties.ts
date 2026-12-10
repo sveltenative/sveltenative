@@ -1,3 +1,10 @@
+const RADII = [
+  "border-top-left-radius",
+  "border-top-right-radius",
+  "border-bottom-right-radius",
+  "border-bottom-left-radius",
+];
+
 export const PROPERTIES = [
   "display",
   "position",
@@ -55,6 +62,9 @@ export const PROPERTIES = [
   "outline-color",
   "outline-offset",
   "filter",
+  "backdrop-filter",
+  "mix-blend-mode",
+  ...RADII,
   "pointer-events",
   "z-index",
   "will-change",
@@ -181,6 +191,7 @@ export const PROPERTIES = [
 
 export const SKIPPED: Record<string, ReadonlyArray<string>> = {
   img: ["overflow-x", "overflow-y", "overflow", "aspect-ratio"],
+  input: RADII,
   rect: ["width", "height", "inline-size", "block-size"],
 };
 

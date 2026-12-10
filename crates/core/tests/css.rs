@@ -1269,6 +1269,291 @@ fn urls_resolve_against_the_document_base_url_when_parsed() {
     );
 }
 
+fn with_card(
+    css: &str,
+    check: impl FnOnce(
+        *mut sveltenative_core::ffi::SnCore,
+        &sveltenative_core::ffi::SnNode,
+        &sveltenative_core::ffi::SnPaint,
+    ),
+) {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+    };
+    let style = format!("body {{ margin: 0; }} .card {{ {css} }}");
+    let strings = [
+        str_of(&style),
+        str_of("div"),
+        str_of("class"),
+        str_of("card"),
+    ];
+    let card = 2;
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        card,
+        1,
+        op::SET_ATTR,
+        card,
+        2,
+        3,
+        op::INSERT,
+        BODY,
+        card,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let changes = sn_core_changes(core);
+        let node = *std::slice::from_raw_parts(changes.nodes, changes.count)
+            .iter()
+            .find(|node| node.id == card)
+            .expect("card node");
+        let paint = sn_core_paint(core, card);
+        check(core, &node, &paint);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn corner_radii_resolve_per_axis_and_shrink_together() {
+    with_card(
+        "width: 200px; height: 100px; border-radius: 50%",
+        |_, node, _| {
+            assert_eq!(
+                node.border_radius,
+                [100.0, 50.0, 100.0, 50.0, 100.0, 50.0, 100.0, 50.0]
+            );
+        },
+    );
+    with_card(
+        "width: 200px; height: 100px; border-radius: 10px 20px / 5px 30%",
+        |_, node, _| {
+            let expected = [10.0, 5.0, 20.0, 30.0, 10.0, 5.0, 20.0, 30.0];
+            assert!(
+                node.border_radius
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| close(*a, b))
+            );
+        },
+    );
+    with_card(
+        "width: 100px; height: 50px; border-radius: 60px",
+        |_, node, _| {
+            let scale = 50.0 / 120.0;
+            assert!(node.border_radius.iter().all(|r| close(*r, 60.0 * scale)));
+        },
+    );
+    let mut b = Builder::new();
+    b.sheet(".a { border-radius: 10px 20px / 5px 30%; } .b { border-top-left-radius: 4px 8px; }");
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let c = b.element(BODY, "div", &[("class", "b")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, a, "border-radius"), "10px 20px / 5px 30%");
+    assert_eq!(value(&mut core, a, "border-top-right-radius"), "20px 30%");
+    assert_eq!(value(&mut core, c, "border-top-left-radius"), "4px 8px");
+}
+
+#[test]
+fn beveled_border_and_outline_styles_shade_like_chromium() {
+    let byte =
+        |c: sveltenative_core::ffi::SnColor| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+    with_card(
+        "border: 10px inset rgb(200, 30, 60); outline: 4px groove rgb(128, 128, 128)",
+        |_, node, _| {
+            assert_eq!(node.border_style, [0; 4]);
+            assert_eq!(byte(node.border_color[0]), [116, 17, 34]);
+            assert_eq!(byte(node.border_color[3]), [116, 17, 34]);
+            assert_eq!(byte(node.border_color[1]), [255, 38, 76]);
+            assert_eq!(node.outline_style, 6);
+            assert_eq!(byte(node.outline_shades[0]), [44, 44, 44]);
+            assert_eq!(byte(node.outline_shades[1]), [212, 212, 212]);
+        },
+    );
+    with_card("border: 3px ridge rgb(10, 10, 10)", |_, node, _| {
+        assert_eq!(node.border_style, [4; 4]);
+        assert_eq!(byte(node.border_color[0]), [178, 178, 178]);
+        assert_eq!(byte(node.border_inner_color[0]), [94, 94, 94]);
+        assert_eq!(byte(node.border_color[2]), [94, 94, 94]);
+        assert_eq!(byte(node.border_inner_color[2]), [178, 178, 178]);
+    });
+    with_card(
+        "border: 1px groove black; outline: 1px ridge black",
+        |_, node, _| {
+            assert_eq!(node.border_style, [0; 4]);
+            assert_eq!(byte(node.border_color[0]), [0, 0, 0]);
+            assert_eq!(node.outline_style, 2);
+        },
+    );
+}
+
+#[test]
+fn space_and_round_place_background_tiles() {
+    use sveltenative_core::ffi::sn_layer_tile;
+    with_card(
+        "width: 100px; height: 50px; background: linear-gradient(red, blue) 0 0 / 30px 20px space",
+        |_, _, paint| {
+            let layer = unsafe { *paint.layers };
+            assert_eq!(layer.tile, [0.0, 0.0, 30.0, 20.0]);
+            assert_eq!(layer.step, [35.0, 30.0]);
+        },
+    );
+    with_card(
+        "width: 100px; height: 50px; background: linear-gradient(red, blue) center / 30px 20px round",
+        |_, _, paint| {
+            let layer = unsafe { *paint.layers };
+            assert!(close(layer.tile[2], 100.0 / 3.0) && close(layer.tile[3], 50.0 / 3.0));
+            assert!(close(layer.step[0], 100.0 / 3.0));
+        },
+    );
+    with_card(
+        "width: 100px; height: 50px; background: url(a.png) 0 0 round no-repeat; background-repeat: round no-repeat",
+        |_, _, paint| {
+            let layer = unsafe { *paint.layers };
+            assert_eq!(layer.kind, 1);
+            let mut out = [0.0_f32; 6];
+            unsafe { sn_layer_tile(paint.layers, 40.0, 20.0, out.as_mut_ptr()) };
+            assert!(close(out[2], 100.0 / 3.0) && close(out[3], 20.0 * 100.0 / 120.0));
+            assert_eq!(out[5], 0.0);
+            unsafe { sn_layer_tile(paint.layers, 400.0, 100.0, out.as_mut_ptr()) };
+            assert_eq!(&out[2..4], &[100.0, 25.0]);
+        },
+    );
+    with_card(
+        "width: 100px; height: 50px; background: url(a.png) right bottom / contain space",
+        |_, _, paint| {
+            let mut out = [0.0_f32; 6];
+            unsafe { sn_layer_tile(paint.layers, 10.0, 10.0, out.as_mut_ptr()) };
+            assert_eq!(out, [0.0, 0.0, 50.0, 50.0, 50.0, 0.0]);
+        },
+    );
+}
+
+#[test]
+fn blend_modes_and_backdrop_filters_reach_the_host() {
+    use sveltenative_core::ffi::{SN_EFFECT_BACKDROP, SN_EFFECT_FILTERS};
+    with_card(
+        "mix-blend-mode: multiply; backdrop-filter: blur(4px) saturate(1.5); filter: grayscale(1)",
+        |_, node, paint| {
+            assert_eq!(node.blend, 1);
+            assert!(node.stacking);
+            assert_eq!(node.effects, SN_EFFECT_FILTERS | SN_EFFECT_BACKDROP);
+            assert_eq!((paint.filter_count, paint.backdrop_count), (1, 2));
+            let backdrop = unsafe { std::slice::from_raw_parts(paint.backdrop, 2) };
+            assert_eq!((backdrop[0].kind, backdrop[0].amount), (0, 4.0));
+            assert_eq!(backdrop[1].kind, 7);
+        },
+    );
+    let mut b = Builder::new();
+    b.sheet(".a { mix-blend-mode: screen; backdrop-filter: blur(2px); }");
+    let a = b.element(BODY, "div", &[("class", "a")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, a, "mix-blend-mode"), "screen");
+    assert_eq!(value(&mut core, a, "backdrop-filter"), "blur(2px)");
+}
+
+#[test]
+fn pressed_controls_reach_the_host() {
+    use sveltenative_core::ffi::{
+        sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_press,
+    };
+    let strings = [
+        str_of("input"),
+        str_of("type"),
+        str_of("checkbox"),
+        str_of("fieldset"),
+        str_of("disabled"),
+        str_of(""),
+    ];
+    let (checkbox, fieldset, locked) = (2, 3, 4);
+    let words = [
+        op::CREATE_ELEMENT,
+        checkbox,
+        0,
+        op::SET_ATTR,
+        checkbox,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        checkbox,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        fieldset,
+        3,
+        op::SET_ATTR,
+        fieldset,
+        4,
+        5,
+        op::INSERT,
+        BODY,
+        fieldset,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        locked,
+        0,
+        op::SET_ATTR,
+        locked,
+        1,
+        2,
+        op::INSERT,
+        fieldset,
+        locked,
+        op::NONE,
+    ];
+    let pressed = |core: *mut sveltenative_core::ffi::SnCore, id: u32| unsafe {
+        let changes = sn_core_changes(core);
+        std::slice::from_raw_parts(changes.nodes, changes.count)
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| node.pressed)
+    };
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        assert_eq!(pressed(core, checkbox), Some(false));
+        sn_core_press(core, checkbox);
+        assert_eq!(pressed(core, checkbox), Some(true));
+        sn_core_press(core, u32::MAX);
+        assert_eq!(pressed(core, checkbox), Some(false));
+        sn_core_press(core, locked);
+        assert_eq!(pressed(core, locked), None);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn background_shorthand_takes_text_clip() {
+    with_card(
+        "background: linear-gradient(#111827, #ef4444) text;",
+        |_, _, paint| {
+            assert_eq!(paint.layer_count, 1);
+            let layer = unsafe { *paint.layers };
+            assert_eq!((layer.kind, layer.clip), (2, 3));
+        },
+    );
+    with_card("background: url(a.png) content-box text;", |_, _, paint| {
+        let layer = unsafe { *paint.layers };
+        assert_eq!(layer.clip, 3);
+    });
+}
+
 #[test]
 fn resolution_media_queries_follow_the_screen_scale() {
     use sveltenative_core::style::media_matches;

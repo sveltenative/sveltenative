@@ -1,3 +1,4 @@
+import Accelerate
 import SvelteNativeCore
 import UIKit
 
@@ -19,35 +20,37 @@ struct Shadow {
   var reach: CGFloat { max(abs(offset.width), abs(offset.height)) + spread + blur * 1.5 }
 }
 
-struct ColorFilter {
-  var matrices: Array<Array<Float>>
+enum FilterStep {
+  case blur(CGFloat)
+  case matrix(Array<Float>)
+  case drop(Shadow)
 
-  static let none = ColorFilter(matrices: [])
-
-  var isEmpty: Bool { matrices.isEmpty }
-
-  func then(_ next: ColorFilter) -> ColorFilter {
-    ColorFilter(matrices: matrices + next.matrices)
+  var reach: CGFloat {
+    switch self {
+    case .blur(let sigma): sigma * 3
+    case .matrix: 0
+    case .drop(let shadow): max(abs(shadow.offset.width), abs(shadow.offset.height)) + shadow.blur * 1.5
+    }
   }
 
-  func apply(_ color: SnColor) -> SnColor {
-    guard !matrices.isEmpty, color.a > 0 else { return color }
-    var rgba = [color.r, color.g, color.b, color.a]
-    for m in matrices {
-      rgba = (0..<4).map { row in
-        let base = row * 5
-        let value = m[base] * rgba[0] + m[base + 1] * rgba[1] + m[base + 2] * rgba[2] + m[base + 3] * rgba[3] + m[base + 4]
-        return min(max(value, 0), 1)
+  static func steps(_ filters: UnsafeBufferPointer<SnFilter>) -> Array<FilterStep> {
+    filters.compactMap { filter in
+      switch filter.kind {
+      case 0: filter.amount > 0 ? .blur(CGFloat(filter.amount)) : nil
+      case 9: .drop(Shadow(filter.shadow))
+      default: .matrix(withUnsafeBytes(of: filter.matrix) { Array($0.bindMemory(to: Float.self)) })
       }
     }
-    return SnColor(r: rgba[0], g: rgba[1], b: rgba[2], a: rgba[3])
   }
 }
 
 struct Background {
   var kind: UInt8
+  var raw: SnLayer
+  var url: String
+  var image: CGImage?
   var tile: CGRect
-  var repeats: (x: Bool, y: Bool)
+  var step: CGSize
   var clip: UInt8
   var start: CGPoint
   var end: CGPoint
@@ -59,9 +62,14 @@ struct Background {
 
   init(_ layer: SnLayer) {
     kind = layer.kind
+    raw = layer
+    raw.stops = nil
+    raw.stop_count = 0
+    raw.url = SnStr(ptr: nil, len: 0)
+    url = String(layer.url)
     tile = CGRect(
       x: CGFloat(layer.tile.0), y: CGFloat(layer.tile.1), width: CGFloat(layer.tile.2), height: CGFloat(layer.tile.3))
-    repeats = (layer.repeat.0 != 3, layer.repeat.1 != 3)
+    step = CGSize(width: CGFloat(layer.step.0), height: CGFloat(layer.step.1))
     clip = layer.clip
     start = CGPoint(x: CGFloat(layer.start.0), y: CGFloat(layer.start.1))
     end = CGPoint(x: CGFloat(layer.end.0), y: CGFloat(layer.end.1))
@@ -73,15 +81,20 @@ struct Background {
     locations = stops.map { CGFloat($0.offset) }
   }
 
-  func filtered(_ filter: ColorFilter) -> Background {
-    var copy = self
-    copy.colors = colors.map(filter.apply)
-    return copy
+  mutating func place(_ image: CGImage?) {
+    self.image = image
+    guard let image else { return }
+    var out = Array(repeating: Float(0), count: 6)
+    withUnsafePointer(to: raw) { sn_layer_tile($0, Float(image.width), Float(image.height), &out) }
+    tile = CGRect(x: CGFloat(out[0]), y: CGFloat(out[1]), width: CGFloat(out[2]), height: CGFloat(out[3]))
+    step = CGSize(width: CGFloat(out[4]), height: CGFloat(out[5]))
   }
 
   var gradient: CGGradient? {
     guard kind >= 2, !colors.isEmpty, let space = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
-    let cgColors = colors.map { CGColor(colorSpace: space, components: [CGFloat($0.r), CGFloat($0.g), CGFloat($0.b), CGFloat($0.a)])! }
+    let cgColors = colors.map {
+      CGColor(colorSpace: space, components: [CGFloat($0.r), CGFloat($0.g), CGFloat($0.b), CGFloat($0.a)])!
+    }
     var at = locations
     return CGGradient(colorsSpace: space, colors: cgColors as CFArray, locations: &at)
   }
@@ -91,49 +104,107 @@ struct Effects {
   var key: UInt64
   var shadows: Array<Shadow>
   var backgrounds: Array<Background>
-  var filter: ColorFilter
+  var filters: Array<FilterStep>
+  var backdrop: Array<FilterStep>
   var opacity: CGFloat
   var dropShadow: Shadow?
 
-  static let none = Effects(key: 0, shadows: [], backgrounds: [], filter: .none, opacity: 1, dropShadow: nil)
+  static var none: Effects { Effects() }
 
-  init(key: UInt64, shadows: Array<Shadow>, backgrounds: Array<Background>, filter: ColorFilter, opacity: CGFloat, dropShadow: Shadow?) {
-    self.key = key
-    self.shadows = shadows
-    self.backgrounds = backgrounds
-    self.filter = filter
-    self.opacity = opacity
-    self.dropShadow = dropShadow
+  private init() {
+    key = 0
+    shadows = []
+    backgrounds = []
+    filters = []
+    backdrop = []
+    opacity = 1
+    dropShadow = nil
   }
 
   init(_ paint: SnPaint, key: UInt64) {
     self.key = key
     shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
     backgrounds = UnsafeBufferPointer(start: paint.layers, count: paint.layer_count).map(Background.init)
-    var matrices: Array<Array<Float>> = []
-    var opacity: CGFloat = 1
-    var dropShadow: Shadow?
-    var dropAt = 0
-    for filter in UnsafeBufferPointer(start: paint.filters, count: paint.filter_count) {
-      switch filter.kind {
-      case 6: opacity *= min(1, CGFloat(filter.amount))
-      case 9 where dropShadow == nil:
-        dropShadow = Shadow(filter.shadow)
-        dropAt = matrices.count
-      case 0, 9: break
-      default: matrices.append(withUnsafeBytes(of: filter.matrix) { Array($0.bindMemory(to: Float.self)) })
-      }
+    let filters = UnsafeBufferPointer(start: paint.filters, count: paint.filter_count)
+    backdrop = FilterStep.steps(UnsafeBufferPointer(start: paint.backdrop, count: paint.backdrop_count))
+    let drops = filters.filter { $0.kind == 9 }
+    if filters.allSatisfy({ $0.kind == 6 || $0.kind == 9 }), drops.count <= 1 {
+      opacity = filters.filter { $0.kind == 6 }.map { min(1, CGFloat($0.amount)) }.reduce(1, *)
+      dropShadow = drops.first.map { Shadow($0.shadow) }
+      self.filters = []
+    } else {
+      opacity = 1
+      dropShadow = nil
+      self.filters = FilterStep.steps(filters)
     }
-    filter = ColorFilter(matrices: matrices)
-    if let shadow = dropShadow {
-      dropShadow?.color = ColorFilter(matrices: Array(matrices[dropAt...])).apply(shadow.color)
-    }
-    self.opacity = opacity
-    self.dropShadow = dropShadow
   }
 
   var outer: Array<Shadow> { shadows.filter { !$0.inset } }
   var inset: Array<Shadow> { shadows.filter(\.inset) }
+}
+
+@MainActor
+enum Effecter {
+  static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+  static func reach(_ steps: Array<FilterStep>) -> CGFloat {
+    steps.map(\.reach).reduce(0, +)
+  }
+
+  static func apply(_ steps: Array<FilterStep>, to input: CGImage, scale: CGFloat) -> CGImage? {
+    guard var image = Pixels(input) else { return nil }
+    for step in steps {
+      switch step {
+      case .blur(let sigma):
+        image.blur(sigma * scale)
+      case .matrix(let m):
+        image.unpremultiply()
+        image.multiply(
+          (0..<4).flatMap { source in (0..<4).map { target in m[target * 5 + source] } },
+          bias: (0..<4).map { m[$0 * 5 + 4] })
+        image.premultiply()
+      case .drop(let shadow):
+        let color = shadow.color
+        var cast = image.copy()
+        cast.multiply(
+          Array(repeating: 0, count: 12) + [color.r * color.a, color.g * color.a, color.b * color.a, color.a],
+          bias: [0, 0, 0, 0])
+        if shadow.blur > 0 { cast.blur(shadow.blur / 2 * scale) }
+        image.composite(over: cast, offset: CGSize(width: shadow.offset.width * scale, height: shadow.offset.height * scale))
+      }
+    }
+    return image.image()
+  }
+
+  static func snapshot(_ layer: CALayer, rect: CGRect, scale: CGFloat) -> CGImage? {
+    guard rect.width > 0, rect.height > 0 else { return nil }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: rect.size, format: format).image { context in
+      context.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+      layer.render(in: context.cgContext)
+    }.cgImage
+  }
+
+  static func display(_ layer: CALayer) {
+    layer.displayIfNeeded()
+    for sublayer in layer.sublayers ?? [] where !sublayer.isHidden { display(sublayer) }
+  }
+
+  static func extent(of layer: CALayer, in root: CALayer) -> CGRect {
+    var rect = root.convert(layer.bounds, from: layer)
+    if layer.shadowOpacity > 0 {
+      let reach = layer.shadowRadius * 3 + max(abs(layer.shadowOffset.width), abs(layer.shadowOffset.height))
+      rect = rect.insetBy(dx: -reach, dy: -reach)
+    }
+    if layer !== root, layer.masksToBounds || layer.mask != nil { return rect }
+    for sublayer in layer.sublayers ?? [] where !sublayer.isHidden {
+      rect = rect.union(extent(of: sublayer, in: root))
+    }
+    return rect
+  }
 }
 
 func drawShadow(_ context: CGContext, _ path: CGPath, color: SnColor, offset: CGSize, blur: CGFloat, evenOdd: Bool) {
@@ -154,18 +225,30 @@ func drawShadow(_ context: CGContext, _ path: CGPath, color: SnColor, offset: CG
   context.restoreGState()
 }
 
-func roundedPath(_ rect: CGRect, radii: Array<CGFloat>) -> CGPath {
-  roundedPath(rect, radii: radii.map { CGSize(width: $0, height: $0) })
+func grow(_ radii: Array<CGSize>, by amount: CGFloat) -> Array<CGSize> {
+  radii.map {
+    $0.width > 0 && $0.height > 0
+      ? CGSize(width: max(0, $0.width + amount), height: max(0, $0.height + amount)) : .zero
+  }
 }
 
-func grow(_ radii: Array<CGFloat>, by amount: CGFloat) -> Array<CGFloat> {
-  radii.map { $0 > 0 ? max(0, $0 + amount) : 0 }
+func shrink(_ radii: Array<CGSize>, top: CGFloat, right: CGFloat, bottom: CGFloat, left: CGFloat) -> Array<CGSize> {
+  [
+    CGSize(width: max(0, radii[0].width - left), height: max(0, radii[0].height - top)),
+    CGSize(width: max(0, radii[1].width - right), height: max(0, radii[1].height - top)),
+    CGSize(width: max(0, radii[2].width - right), height: max(0, radii[2].height - bottom)),
+    CGSize(width: max(0, radii[3].width - left), height: max(0, radii[3].height - bottom)),
+  ]
+}
+
+func shrink(_ radii: Array<CGSize>, by edges: UIEdgeInsets) -> Array<CGSize> {
+  shrink(radii, top: edges.top, right: edges.right, bottom: edges.bottom, left: edges.left)
 }
 
 final class ShadowLayer: CALayer {
   var shadows: Array<Shadow> = []
   var box = CGRect.zero
-  var radii: Array<CGFloat> = [0, 0, 0, 0]
+  var radii = Array(repeating: CGSize.zero, count: 4)
 
   override init() {
     super.init()
@@ -180,7 +263,7 @@ final class ShadowLayer: CALayer {
     fatalError("init(coder:) is not supported")
   }
 
-  func show(_ shadows: Array<Shadow>, size: CGSize, radii: Array<CGFloat>) {
+  func show(_ shadows: Array<Shadow>, size: CGSize, radii: Array<CGSize>) {
     let reach = shadows.map(\.reach).max() ?? 0
     self.shadows = shadows
     self.radii = radii
@@ -217,7 +300,7 @@ func drawInsetShadows(_ context: CGContext, _ shadows: Array<Shadow>, padding bo
   context.clip()
   for shadow in shadows.reversed() {
     let hole = box.insetBy(dx: shadow.spread, dy: shadow.spread).offsetBy(dx: shadow.offset.width, dy: shadow.offset.height)
-    let holeRadii = radii.map { CGSize(width: max(0, $0.width - shadow.spread), height: max(0, $0.height - shadow.spread)) }
+    let holeRadii = grow(radii, by: -shadow.spread)
     let path = CGMutablePath()
     path.addRect(box.insetBy(dx: -shadow.reach - 8, dy: -shadow.reach - 8))
     if hole.width > 0, hole.height > 0 { path.addPath(roundedPath(hole, radii: holeRadii)) }
@@ -233,30 +316,54 @@ func drawInsetShadows(_ context: CGContext, _ shadows: Array<Shadow>, padding bo
   context.restoreGState()
 }
 
+func tileOrigins(_ start: CGFloat, _ step: CGFloat, _ low: CGFloat, _ high: CGFloat) -> Array<CGFloat> {
+  guard step > 0 else { return [start] }
+  var at = start - ((start - low) / step).rounded(.up) * step
+  var out: Array<CGFloat> = []
+  while at < high, out.count < 1024 {
+    out.append(at)
+    at += step
+  }
+  return out
+}
+
 func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath, area: CGRect) {
-  guard let gradient = background.gradient else { return }
   let tile = background.tile
   guard tile.width > 0, tile.height > 0 else { return }
-  func origins(_ start: CGFloat, _ length: CGFloat, _ low: CGFloat, _ high: CGFloat, _ repeats: Bool) -> Array<CGFloat> {
-    guard repeats else { return [start] }
-    var at = start - ((start - low) / length).rounded(.up) * length
-    var out: Array<CGFloat> = []
-    while at < high, out.count < 512 {
-      out.append(at)
-      at += length
-    }
-    return out
-  }
-  let xs = origins(tile.minX, tile.width, area.minX, area.maxX, background.repeats.x)
-  let ys = origins(tile.minY, tile.height, area.minY, area.maxY, background.repeats.y)
+  let gradient = background.gradient
+  let image = background.image.map { UIImage(cgImage: $0) }
+  guard gradient != nil || image != nil else { return }
+  let xs = tileOrigins(tile.minX, background.step.width, area.minX, area.maxX)
+  let ys = tileOrigins(tile.minY, background.step.height, area.minY, area.maxY)
   context.saveGState()
   context.addPath(clip)
   context.clip()
+  UIGraphicsPushContext(context)
+  defer {
+    UIGraphicsPopContext()
+    context.restoreGState()
+  }
+  if let cgImage = background.image, background.step == tile.size, let x = xs.first, let y = ys.first {
+    context.translateBy(x: 0, y: 2 * y + tile.height)
+    context.scaleBy(x: 1, y: -1)
+    context.draw(cgImage, in: CGRect(origin: CGPoint(x: x, y: y), size: tile.size), byTiling: true)
+    return
+  }
   let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
   for y in ys {
     for x in xs {
       let rect = CGRect(x: x, y: y, width: tile.width, height: tile.height)
       guard rect.intersects(area) else { continue }
+      if let image {
+        let device = context.convertToDeviceSpace(rect)
+        let left = device.minX.rounded()
+        let top = device.minY.rounded()
+        image.draw(
+          in: context.convertToUserSpace(
+            CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top)))
+        continue
+      }
+      guard let gradient else { continue }
       context.saveGState()
       context.clip(to: rect)
       context.translateBy(x: x, y: y)
@@ -275,65 +382,264 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
       context.restoreGState()
     }
   }
-  context.restoreGState()
 }
 
-final class OutlineLayer: CAShapeLayer {
-  func show(width: CGFloat, style: UInt8, color: SnColor, offset: CGFloat, size: CGSize, radii: Array<CGFloat>) {
-    let auto = style == 1
-    let ring = auto ? max(2, width) : width
-    let box = CGRect(origin: .zero, size: size).insetBy(dx: -offset, dy: -offset)
-    let outer = box.insetBy(dx: -ring, dy: -ring)
-    frame = outer
-    let local = CGAffineTransform(translationX: -outer.minX, y: -outer.minY)
-    func band(_ inset: CGFloat, _ thickness: CGFloat) -> CGPath {
-      let path = CGMutablePath()
-      path.addPath(roundedPath(outer.insetBy(dx: inset, dy: inset), radii: grow(radii, by: offset + ring - inset)), transform: local)
-      path.addPath(
-        roundedPath(outer.insetBy(dx: inset + thickness, dy: inset + thickness), radii: grow(radii, by: offset + ring - inset - thickness)),
-        transform: local)
-      return path
-    }
-    lineDashPattern = nil
-    fillRule = .evenOdd
-    switch style {
-    case 3, 4:
-      let middle = CGMutablePath()
-      middle.addPath(roundedPath(outer.insetBy(dx: ring / 2, dy: ring / 2), radii: grow(radii, by: offset + ring / 2)), transform: local)
-      path = middle
-      fillColor = nil
-      strokeColor = color.cgColor
-      self.lineWidth = ring
-      lineCap = style == 4 ? .round : .butt
-      lineDashPattern = style == 4 ? [0, NSNumber(value: Double(ring * 2))] : [NSNumber(value: Double(ring * 3)), NSNumber(value: Double(ring * 3))]
-    case 5:
-      let third = ring / 3
-      let path = CGMutablePath()
-      path.addPath(band(0, third))
-      path.addPath(band(ring - third, third))
-      self.path = path
-      fillColor = color.cgColor
-      strokeColor = nil
-    default:
-      let path = CGMutablePath()
-      path.addPath(band(0, ring))
-      self.path = path
-      fillColor = color.cgColor
-      strokeColor = nil
-      if auto {
-        let inner = OutlineLayer.innerRing(band(ring, 1))
-        sublayers = [inner]
-        return
+struct Edges {
+  var widths: Array<CGFloat>
+  var colors: Array<CGColor?>
+  var inner: Array<CGColor?>
+  var styles: Array<UInt8>
+}
+
+func insetBox(_ rect: CGRect, _ radii: Array<CGSize>, _ edges: Array<CGFloat>) -> (CGRect, Array<CGSize>) {
+  let frame = CGRect(
+    x: rect.minX + edges[3], y: rect.minY + edges[0], width: max(0, rect.width - edges[1] - edges[3]),
+    height: max(0, rect.height - edges[0] - edges[2]))
+  return (frame, shrink(radii, top: edges[0], right: edges[1], bottom: edges[2], left: edges[3]))
+}
+
+func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {
+  let w = edges.widths
+  guard w.contains(where: { $0 > 0 }) else { return }
+  let outer = roundedPath(rect, radii: radii)
+  let (inner, innerRadii) = insetBox(rect, radii, w)
+  context.saveGState()
+  defer { context.restoreGState() }
+  context.addPath(outer)
+  context.addPath(roundedPath(inner, radii: innerRadii))
+  context.clip(using: .evenOdd)
+  let reach = min(
+    w[0] + w[2] > 0 ? rect.height / (w[0] + w[2]) : .infinity, w[1] + w[3] > 0 ? rect.width / (w[1] + w[3]) : .infinity)
+  let corners = [
+    (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.minX + w[3] * reach, y: rect.minY + w[0] * reach)),
+    (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX - w[1] * reach, y: rect.minY + w[0] * reach)),
+    (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.maxX - w[1] * reach, y: rect.maxY - w[2] * reach)),
+    (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX + w[3] * reach, y: rect.maxY - w[2] * reach)),
+  ]
+  for side in 0..<4 {
+    guard w[side] > 0, let color = edges.colors[side] else { continue }
+    let (a, innerA) = corners[side]
+    let (b, innerB) = corners[(side + 1) % 4]
+    context.saveGState()
+    context.addLines(between: [a, b, innerB, innerA])
+    context.closePath()
+    context.clip()
+    let width = w[side]
+    switch edges.styles[side] {
+    case 1, 2:
+      let (middle, middleRadii) = insetBox(rect, radii, w.map { $0 / 2 })
+      context.addPath(roundedPath(middle, radii: middleRadii))
+      context.setStrokeColor(color)
+      context.setLineWidth(width)
+      if edges.styles[side] == 2 {
+        context.setLineCap(.round)
+        context.setLineDash(phase: 0, lengths: [0, width * 2])
+      } else {
+        context.setLineDash(phase: 0, lengths: [width * 3, width * 3])
       }
+      context.strokePath()
+    case 3:
+      let (outerThird, outerRadii) = insetBox(rect, radii, w.map { $0 / 3 })
+      let (innerThird, innerThirdRadii) = insetBox(rect, radii, w.map { $0 * 2 / 3 })
+      context.addPath(outer)
+      context.addPath(roundedPath(outerThird, radii: outerRadii))
+      context.addPath(roundedPath(innerThird, radii: innerThirdRadii))
+      context.addPath(roundedPath(inner, radii: innerRadii))
+      context.setFillColor(color)
+      context.fillPath(using: .evenOdd)
+    case 4:
+      context.setFillColor(color)
+      context.fill(rect)
+      if let innerColor = edges.inner[side] {
+        let (middle, middleRadii) = insetBox(rect, radii, w.map { ($0 / 2).rounded(.up) })
+        context.addPath(roundedPath(middle, radii: middleRadii))
+        context.setFillColor(innerColor)
+        context.fillPath()
+      }
+    default:
+      context.setFillColor(color)
+      context.fill(rect)
     }
-    sublayers = nil
+    context.restoreGState()
+  }
+}
+
+final class OutlineLayer: CALayer {
+  private var ring: CGRect = .zero
+  private var radii = Array(repeating: CGSize.zero, count: 4)
+  private var width: CGFloat = 0
+  private var edges: Edges?
+  private var auto = false
+  private var color: CGColor?
+
+  override init() {
+    super.init()
   }
 
-  private static func innerRing(_ path: CGPath) -> CAShapeLayer {
-    let layer = CAShapeLayer()
-    layer.path = path
-    layer.fillRule = .evenOdd
-    layer.fillColor = UIColor.white.cgColor
-    return layer
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  func show(
+    width: CGFloat, style: UInt8, color: SnColor, shades: (dark: SnColor, light: SnColor), offset: CGFloat,
+    size: CGSize, radii: Array<CGSize>
+  ) {
+    auto = style == 1
+    let ring = auto ? max(2, width) : width
+    let outer = CGRect(origin: .zero, size: size).insetBy(dx: -offset - ring, dy: -offset - ring)
+    frame = outer
+    self.ring = CGRect(origin: .zero, size: outer.size)
+    self.radii = grow(radii, by: offset + ring)
+    self.width = ring
+    self.color = color.cgColor
+    let dark = shades.dark.cgColor
+    let light = shades.light.cgColor
+    let solid = Array(repeating: color.cgColor, count: 4)
+    let topLeft = { (first: CGColor?, second: CGColor?) in [first, second, second, first] }
+    let (colors, inner, code): (Array<CGColor?>, Array<CGColor?>, UInt8) =
+      switch style {
+      case 3: (solid, solid, 1)
+      case 4: (solid, solid, 2)
+      case 5: (solid, solid, 3)
+      case 6: (topLeft(dark, light), topLeft(light, dark), 4)
+      case 7: (topLeft(light, dark), topLeft(dark, light), 4)
+      case 8: (topLeft(dark, light), topLeft(dark, light), 0)
+      case 9: (topLeft(light, dark), topLeft(light, dark), 0)
+      default: (solid, solid, 0)
+      }
+    edges = Edges(widths: Array(repeating: ring, count: 4), colors: colors, inner: inner, styles: Array(repeating: code, count: 4))
+    setNeedsDisplay()
+  }
+
+  override func draw(in context: CGContext) {
+    guard let edges else { return }
+    drawBorders(context, ring, radii: radii, edges)
+    guard auto else { return }
+    let (inside, insideRadii) = insetBox(ring, radii, Array(repeating: width, count: 4))
+    let (hole, holeRadii) = insetBox(inside, insideRadii, [1, 1, 1, 1])
+    context.addPath(roundedPath(inside, radii: insideRadii))
+    context.addPath(roundedPath(hole, radii: holeRadii))
+    context.setFillColor(UIColor.white.cgColor)
+    context.fillPath(using: .evenOdd)
+  }
+}
+
+@MainActor
+struct Pixels {
+  private var buffer: vImage_Buffer
+  private var data: Data
+
+  init?(_ image: CGImage) {
+    let width = image.width
+    let height = image.height
+    guard width > 0, height > 0 else { return nil }
+    let rowBytes = width * 4
+    data = Data(count: rowBytes * height)
+    buffer = vImage_Buffer(data: nil, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
+    let drawn = data.withUnsafeMutableBytes { bytes -> Bool in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: rowBytes,
+          space: Effecter.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return nil }
+  }
+
+  private init(buffer: vImage_Buffer, data: Data) {
+    self.buffer = buffer
+    self.data = data
+  }
+
+  func copy() -> Pixels {
+    Pixels(buffer: buffer, data: Data(data))
+  }
+
+  private mutating func edit(_ body: (inout vImage_Buffer) -> Void) {
+    data.withUnsafeMutableBytes { bytes in
+      buffer.data = bytes.baseAddress
+      body(&buffer)
+      buffer.data = nil
+    }
+  }
+
+  mutating func premultiply() {
+    edit { vImagePremultiplyData_RGBA8888(&$0, &$0, vImage_Flags(kvImageNoFlags)) }
+  }
+
+  mutating func unpremultiply() {
+    edit { vImageUnpremultiplyData_RGBA8888(&$0, &$0, vImage_Flags(kvImageNoFlags)) }
+  }
+
+  mutating func multiply(_ matrix: Array<Float>, bias: Array<Float>) {
+    let divisor: Int32 = 256
+    let weights = matrix.map { Int16(max(-32768, min(32767, ($0 * Float(divisor)).rounded()))) }
+    let offsets = bias.map { Int32(($0 * 255 * Float(divisor)).rounded()) }
+    edit { buffer in
+      _ = weights.withUnsafeBufferPointer { weights in
+        offsets.withUnsafeBufferPointer { offsets in
+          vImageMatrixMultiply_ARGB8888(
+            &buffer, &buffer, weights.baseAddress!, divisor, nil, offsets.baseAddress, vImage_Flags(kvImageNoFlags))
+        }
+      }
+    }
+  }
+
+  mutating func blur(_ sigma: CGFloat) {
+    guard sigma >= 0.5 else { return }
+    let ideal = (12 * sigma * sigma / 3 + 1).squareRoot()
+    var low = Int(ideal.rounded(.down))
+    if low % 2 == 0 { low -= 1 }
+    let split = Int(((12 * sigma * sigma - CGFloat(3 * low * low + 12 * low + 9)) / CGFloat(-4 * low - 4)).rounded())
+    let count = data.count
+    var scratch = Data(count: count)
+    var background: Array<UInt8> = [0, 0, 0, 0]
+    for pass in 0..<3 {
+      let size = UInt32(pass < split ? low : low + 2)
+      guard size > 1 else { continue }
+      edit { buffer in
+        scratch.withUnsafeMutableBytes { bytes in
+          var target = buffer
+          target.data = bytes.baseAddress
+          vImageBoxConvolve_ARGB8888(
+            &buffer, &target, nil, 0, 0, size, size, &background, vImage_Flags(kvImageBackgroundColorFill))
+          memcpy(buffer.data, target.data, count)
+        }
+      }
+    }
+  }
+
+  mutating func composite(over below: Pixels, offset: CGSize) {
+    guard let top = image(), let shadow = below.image() else { return }
+    let width = Int(buffer.width)
+    let height = Int(buffer.height)
+    let rowBytes = buffer.rowBytes
+    data.withUnsafeMutableBytes { bytes in
+      memset(bytes.baseAddress, 0, bytes.count)
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: rowBytes,
+          space: Effecter.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return }
+      let frame = CGRect(x: 0, y: 0, width: width, height: height)
+      context.draw(shadow, in: frame.offsetBy(dx: offset.width, dy: -offset.height))
+      context.draw(top, in: frame)
+    }
+  }
+
+  func image() -> CGImage? {
+    guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+    return CGImage(
+      width: Int(buffer.width), height: Int(buffer.height), bitsPerComponent: 8, bitsPerPixel: 32,
+      bytesPerRow: buffer.rowBytes, space: Effecter.space,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+      decode: nil, shouldInterpolate: true, intent: .defaultIntent)
   }
 }

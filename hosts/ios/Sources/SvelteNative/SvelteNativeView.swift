@@ -699,6 +699,25 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
   }
 
+  func scroller(at point: CGPoint, along delta: CGPoint) -> Scroller? {
+    var found: Scroller?
+    func visit(_ view: UIView) {
+      for child in view.subviews where !child.isHidden {
+        let local = child.convert(point, from: self)
+        let inside = child.bounds.contains(local)
+        if let scroller = child as? Scroller, inside, scroller.isScrollEnabled,
+          delta.x != 0 && scroller.contentSize.width > scroller.bounds.width
+            || delta.y != 0 && scroller.contentSize.height > scroller.bounds.height
+        {
+          found = scroller
+        }
+        if inside || !child.clipsToBounds { visit(child) }
+      }
+    }
+    visit(self)
+    return found
+  }
+
   public func engineDrag(x: Double, y: Double, toX: Double, toY: Double, duration: Double, surface: UInt32) {
     let drag = Drag(
       view: self, from: CGPoint(x: x, y: y), to: CGPoint(x: toX, y: toY), steps: max(2, Int(duration / 16)),
@@ -918,6 +937,8 @@ private final class Drag {
   let steps: Int
   let surface: UInt32
   let window: UIWindow?
+  let scroller: Scroller?
+  let offset: CGPoint
   var target = noNode
   var step = 0
   var timer: Timer?
@@ -929,10 +950,16 @@ private final class Drag {
     self.steps = steps
     self.surface = surface
     window = SNTouches.isAvailable && surface == noNode ? view.window : nil
+    scroller = view.scroller(at: from, along: CGPoint(x: to.x - from.x, y: to.y - from.y))
+    offset = scroller?.contentOffset ?? .zero
   }
 
   func send(_ point: CGPoint, _ phase: UITouch.Phase) {
     guard let view else { return }
+    if let scroller {
+      scroller.contentOffset = scroller.clamp(CGPoint(x: offset.x - point.x + from.x, y: offset.y - point.y + from.y))
+      return
+    }
     if let window {
       SNTouches.send(phase, at: view.convert(point, to: window), in: window)
       return

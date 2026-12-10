@@ -53,7 +53,7 @@ Both hosts keep images in a memory cache and a disk cache, so an image that scro
 
 ## Background images
 
-Gradients in `background-image` draw on every platform. Because a `url()` in `background-image` doesn't draw on iOS or Android yet, use an `<img>` with `object-fit` instead (positioned behind your content, if that's where you need it).
+Gradients and `url()` images in `background-image` draw on every platform, with `background-size`, `background-position`, `background-repeat` (including `space` and `round`), `background-origin`, `background-clip` (including `text`), and several layers. A `url()` background loads through the same pipeline and caches as an `<img>`.
 
 ## Limits
 

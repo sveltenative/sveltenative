@@ -1,5 +1,6 @@
 package dev.sveltenative
 
+import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -13,18 +14,22 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.Build
+import android.view.View
 import androidx.annotation.RequiresApi
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal class Shadow(val x: Float, val y: Float, val blur: Float, val spread: Float, val color: Int, val inset: Boolean) {
   constructor(reader: SvgDrawing.Reader) :
@@ -34,19 +39,40 @@ internal class Shadow(val x: Float, val y: Float, val blur: Float, val spread: F
 internal class Layer(reader: SvgDrawing.Reader) {
   val kind = reader.int()
   val tile = FloatArray(4) { reader.float() }
-  val repeatX = reader.int() != NO_REPEAT
-  val repeatY = reader.int() != NO_REPEAT
+  private val repeat = IntArray(2) { reader.int() }
   val clip = reader.int()
   val geometry = FloatArray(9) { reader.float() }
   private val count = reader.int()
   val colors = IntArray(count)
   val offsets = FloatArray(count)
+  val step: FloatArray
+  private val raw: FloatArray
+  val url: String?
+  var bitmap: Bitmap? = null
+    private set
 
   init {
     for (index in 0 until count) {
       colors[index] = reader.color()
       offsets[index] = reader.float()
     }
+    step = FloatArray(2) { reader.float() }
+    raw = FloatArray(13)
+    for (index in 0 until 11) raw[index] = reader.float()
+    raw[11] = repeat[0].toFloat()
+    raw[12] = repeat[1].toFloat()
+    val length = reader.int()
+    val bytes = ByteArray(length) { reader.int().toByte() }
+    url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null
+  }
+
+  fun place(image: Bitmap?, tiles: (FloatArray, Float, Float) -> FloatArray) {
+    bitmap = image
+    if (image == null) return
+    val out = tiles(raw, image.width.toFloat(), image.height.toFloat())
+    for (index in 0 until 4) tile[index] = out[index]
+    step[0] = out[4]
+    step[1] = out[5]
   }
 
   fun shader(density: Float): Shader? {
@@ -67,7 +93,7 @@ internal class Layer(reader: SvgDrawing.Reader) {
   }
 
   private companion object {
-    const val NO_REPEAT = 3
+    const val URL = 1
     const val LINEAR = 2
     const val RADIAL = 3
     const val CONIC = 4
@@ -80,21 +106,39 @@ internal class Filter(reader: SvgDrawing.Reader) {
   val amount = reader.float()
   val shadow = Shadow(reader)
   val matrix = FloatArray(20) { reader.float() }.also { for (row in 0 until 4) it[row * 5 + 4] *= 255f }
+
+  val reach: Float
+    get() =
+      when (kind) {
+        Effects.BLUR -> amount * 3
+        Effects.DROP_SHADOW -> max(abs(shadow.x), abs(shadow.y)) + shadow.blur * 1.5f
+        else -> 0f
+      }
 }
 
 internal class Effects(val key: Long, values: FloatArray) {
   val shadows: List<Shadow>
   val layers: List<Layer>
   val filters: List<Filter>
+  val backdrop: List<Filter>
 
   init {
     val reader = SvgDrawing.Reader(values)
     shadows = List(reader.int()) { Shadow(reader) }
     layers = List(reader.int()) { Layer(reader) }
     filters = List(reader.int()) { Filter(reader) }
+    backdrop = List(reader.int()) { Filter(reader) }
   }
 
   val opacity: Float get() = filters.filter { it.kind == OPACITY }.fold(1f) { alpha, filter -> alpha * min(1f, filter.amount) }
+
+  val needsSoftware: Boolean
+    get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && filters.any { it.kind == BLUR || it.kind == DROP_SHADOW }
+
+  fun reach(density: Float): Float = filters.sumOf { it.reach.toDouble() }.toFloat() * density
+
+  fun shadowReach(density: Float): Float =
+    shadows.filter { !it.inset }.maxOfOrNull { max(abs(it.x), abs(it.y)) + it.blur + max(0f, it.spread) }?.times(density) ?: 0f
 
   fun colorFilter(): ColorMatrixColorFilter? {
     val matrices = filters.filter { it.kind !in setOf(BLUR, OPACITY, DROP_SHADOW) }
@@ -105,7 +149,7 @@ internal class Effects(val key: Long, values: FloatArray) {
   }
 
   @RequiresApi(Build.VERSION_CODES.S)
-  fun renderEffect(density: Float): RenderEffect? {
+  fun renderEffect(chain: List<Filter>, density: Float): RenderEffect? {
     var effect: RenderEffect? = null
     fun blurred(sigma: Float, input: RenderEffect?): RenderEffect? {
       if (sigma <= 0.5f) return input
@@ -118,7 +162,7 @@ internal class Effects(val key: Long, values: FloatArray) {
     }
     fun colored(filter: android.graphics.ColorFilter, input: RenderEffect?): RenderEffect =
       if (input == null) RenderEffect.createColorFilterEffect(filter) else RenderEffect.createColorFilterEffect(filter, input)
-    for (filter in filters) {
+    for (filter in chain) {
       effect =
         when (filter.kind) {
           OPACITY -> effect
@@ -127,7 +171,8 @@ internal class Effects(val key: Long, values: FloatArray) {
             val shadow = filter.shadow
             val base = effect ?: RenderEffect.createOffsetEffect(0f, 0f)
             val tinted = colored(PorterDuffColorFilter(shadow.color, PorterDuff.Mode.SRC_IN), base)
-            val moved = RenderEffect.createOffsetEffect(shadow.x * density, shadow.y * density, blurred(shadow.blur * density, tinted) ?: tinted)
+            val moved =
+              RenderEffect.createOffsetEffect(shadow.x * density, shadow.y * density, blurred(shadow.blur / 2f * density, tinted) ?: tinted)
             RenderEffect.createBlendModeEffect(moved, base, BlendMode.SRC_OVER)
           }
           else -> colored(ColorMatrixColorFilter(filter.matrix), effect)
@@ -137,17 +182,157 @@ internal class Effects(val key: Long, values: FloatArray) {
   }
 
   companion object {
-    val NONE = Effects(0L, FloatArray(3))
+    val NONE = Effects(0L, FloatArray(4))
     const val BLUR = 0
     const val OPACITY = 6
     const val DROP_SHADOW = 9
   }
 }
 
+internal object Software {
+  fun apply(source: Bitmap, filters: List<Filter>, density: Float): Bitmap {
+    var image = source
+    for (filter in filters) {
+      image =
+        when (filter.kind) {
+          Effects.BLUR -> image.also { blur(it, filter.amount * density) }
+          Effects.DROP_SHADOW -> dropShadow(image, filter.shadow, density)
+          Effects.OPACITY -> image
+          else -> redraw(image, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(filter.matrix) })
+        }
+    }
+    return image
+  }
+
+  private fun redraw(image: Bitmap, paint: Paint): Bitmap {
+    val out = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+    Canvas(out).drawBitmap(image, 0f, 0f, paint)
+    return out
+  }
+
+  private fun dropShadow(image: Bitmap, shadow: Shadow, density: Float): Bitmap {
+    val cast = redraw(image, Paint().apply { colorFilter = PorterDuffColorFilter(shadow.color, PorterDuff.Mode.SRC_IN) })
+    blur(cast, shadow.blur / 2f * density)
+    val out = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawBitmap(cast, shadow.x * density, shadow.y * density, null)
+    canvas.drawBitmap(image, 0f, 0f, null)
+    return out
+  }
+
+  fun blur(image: Bitmap, sigma: Float) {
+    if (sigma < 0.5f) return
+    val width = image.width
+    val height = image.height
+    val pixels = IntArray(width * height)
+    image.getPixels(pixels, 0, width, 0, 0, width, height)
+    val channels = Array(4) { IntArray(pixels.size) }
+    for (index in pixels.indices) {
+      val color = pixels[index]
+      val alpha = color ushr 24
+      channels[0][index] = alpha
+      channels[1][index] = (color shr 16 and 0xff) * alpha / 255
+      channels[2][index] = (color shr 8 and 0xff) * alpha / 255
+      channels[3][index] = (color and 0xff) * alpha / 255
+    }
+    val scratch = IntArray(pixels.size)
+    for (size in boxes(sigma)) {
+      val radius = (size - 1) / 2
+      for (channel in channels) {
+        pass(channel, scratch, width, height, radius, true)
+        pass(scratch, channel, width, height, radius, false)
+      }
+    }
+    for (index in pixels.indices) {
+      val alpha = channels[0][index].coerceIn(0, 255)
+      if (alpha == 0) {
+        pixels[index] = 0
+        continue
+      }
+      fun channel(value: Int) = (value * 255 / alpha).coerceIn(0, 255)
+      pixels[index] =
+        (alpha shl 24) or (channel(channels[1][index]) shl 16) or (channel(channels[2][index]) shl 8) or channel(channels[3][index])
+    }
+    image.setPixels(pixels, 0, width, 0, 0, width, height)
+  }
+
+  private fun boxes(sigma: Float): IntArray {
+    val ideal = sqrt(12.0 * sigma * sigma / 3 + 1)
+    var low = floor(ideal).toInt()
+    if (low % 2 == 0) low--
+    val high = low + 2
+    val split = ((12.0 * sigma * sigma - 3 * low * low - 12 * low - 9) / (-4 * low - 4)).roundToInt()
+    return IntArray(3) { if (it < split) low else high }
+  }
+
+  private fun pass(source: IntArray, target: IntArray, width: Int, height: Int, radius: Int, horizontal: Boolean) {
+    val lines = if (horizontal) height else width
+    val length = if (horizontal) width else height
+    val stride = if (horizontal) 1 else width
+    val span = radius * 2 + 1
+    for (line in 0 until lines) {
+      val start = if (horizontal) line * width else line
+      var sum = 0
+      for (offset in -radius..radius) {
+        if (offset in 0 until length) sum += source[start + offset * stride]
+      }
+      for (position in 0 until length) {
+        target[start + position * stride] = sum / span
+        val leaving = position - radius
+        val entering = position + radius + 1
+        if (leaving >= 0) sum -= source[start + leaving * stride]
+        if (entering < length) sum += source[start + entering * stride]
+      }
+    }
+  }
+}
+
+internal object Backdrop {
+  private var capturer: View? = null
+  private var passed = false
+
+  fun capture(view: View, draw: () -> Unit) {
+    capturer = view
+    passed = false
+    try {
+      draw()
+    } finally {
+      capturer = null
+      passed = false
+    }
+  }
+
+  fun skips(view: View): Boolean {
+    val target = capturer ?: return false
+    if (view === target) passed = true
+    return passed
+  }
+}
+
 internal fun roundedPath(l: Float, t: Float, r: Float, b: Float, radii: FloatArray) =
   Path().apply { addRoundRect(l, t, max(l, r), max(t, b), radii, Path.Direction.CW) }
 
-internal fun grow(radii: FloatArray, amount: Float) = FloatArray(radii.size) { if (radii[it] > 0f) max(0f, radii[it] + amount) else 0f }
+internal fun grow(radii: FloatArray, amount: Float): FloatArray {
+  val out = FloatArray(radii.size)
+  for (corner in 0 until radii.size / 2) {
+    if (radii[corner * 2] <= 0f || radii[corner * 2 + 1] <= 0f) continue
+    out[corner * 2] = max(0f, radii[corner * 2] + amount)
+    out[corner * 2 + 1] = max(0f, radii[corner * 2 + 1] + amount)
+  }
+  return out
+}
+
+internal fun insetRadii(outer: FloatArray, edges: FloatArray): FloatArray =
+  floatArrayOf(
+    max(0f, outer[0] - edges[3]),
+    max(0f, outer[1] - edges[0]),
+    max(0f, outer[2] - edges[1]),
+    max(0f, outer[3] - edges[0]),
+    max(0f, outer[4] - edges[1]),
+    max(0f, outer[5] - edges[2]),
+    max(0f, outer[6] - edges[3]),
+    max(0f, outer[7] - edges[2]),
+  )
 
 private fun blur(sigma: Float): BlurMaskFilter? =
   if (sigma <= 0.5f) null else BlurMaskFilter((sigma - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL)
@@ -195,25 +380,34 @@ internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radi
   restore()
 }
 
+private val tiles = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
 internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Float, paint: Paint) {
-  val shader = layer.shader(density) ?: return
+  val image = layer.bitmap
+  val shader = if (image == null) layer.shader(density) ?: return else null
   val tileX = layer.tile[0] * density
   val tileY = layer.tile[1] * density
   val tileW = layer.tile[2] * density
   val tileH = layer.tile[3] * density
   if (tileW <= 0f || tileH <= 0f) return
-  fun starts(origin: Float, size: Float, low: Float, high: Float, repeats: Boolean): List<Float> {
-    if (!repeats) return listOf(origin)
-    val first = origin - ceil((origin - low) / size) * size
-    val count = min(MAX_TILES, floor((high - first) / size).toInt() + 1)
-    return List(max(0, count)) { first + it * size }
+  fun starts(origin: Float, step: Float, low: Float, high: Float): List<Float> {
+    if (step <= 0f) return listOf(origin)
+    val first = origin - ceil((origin - low) / step) * step
+    val count = min(MAX_TILES, floor((high - first) / step).toInt() + 1)
+    return List(max(0, count)) { first + it * step }
   }
   save()
   clipPath(clip)
   paint.shader = shader
   paint.color = Color.BLACK
-  for (y in starts(tileY, tileH, area.top, area.bottom, layer.repeatY)) {
-    for (x in starts(tileX, tileW, area.left, area.right, layer.repeatX)) {
+  val bounds = RectF()
+  for (y in starts(tileY, layer.step[1] * density, area.top, area.bottom)) {
+    for (x in starts(tileX, layer.step[0] * density, area.left, area.right)) {
+      if (image != null) {
+        bounds.set(x.roundToInt().toFloat(), y.roundToInt().toFloat(), (x + tileW).roundToInt().toFloat(), (y + tileH).roundToInt().toFloat())
+        drawBitmap(image, null, bounds, tiles)
+        continue
+      }
       save()
       translate(x, y)
       drawRect(0f, 0f, tileW, tileH, paint)
@@ -224,60 +418,170 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
   restore()
 }
 
+internal class Edges(val widths: FloatArray, val colors: IntArray, val inner: IntArray, val styles: IntArray)
+
+internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: FloatArray, edges: Edges, fill: Paint) {
+  val border = edges.widths
+  if (border.all { it <= 0f }) return
+  val (top, right, bottom, left) = border.toList()
+  val ring = roundedPath(l, t, r, b, outer)
+  ring.op(roundedPath(l + left, t + top, r - right, b - bottom, insetRadii(outer, border)), Path.Op.DIFFERENCE)
+  if (edges.colors.all { it == edges.colors[0] } && edges.styles.all { it == 0 }) {
+    if (edges.colors[0] ushr 24 == 0) return
+    fill.color = edges.colors[0]
+    drawPath(ring, fill)
+    return
+  }
+  fun inset(amounts: FloatArray) = roundedPath(l + amounts[3], t + amounts[0], r - amounts[1], b - amounts[2], insetRadii(outer, amounts))
+  val reach =
+    min(
+      if (top + bottom > 0f) (b - t) / (top + bottom) else Float.MAX_VALUE,
+      if (left + right > 0f) (r - l) / (left + right) else Float.MAX_VALUE,
+    )
+  val y0 = t + top * reach
+  val x1 = r - right * reach
+  val y1 = b - bottom * reach
+  val x0 = l + left * reach
+  val sides =
+    arrayOf(
+      floatArrayOf(l, t, r, t, x1, y0, x0, y0),
+      floatArrayOf(r, t, r, b, x1, y1, x1, y0),
+      floatArrayOf(r, b, l, b, x0, y1, x1, y1),
+      floatArrayOf(l, b, l, t, x0, y0, x0, y1),
+    )
+  for (side in 0 until 4) {
+    if (border[side] == 0f || edges.colors[side] ushr 24 == 0) continue
+    val points = sides[side]
+    val trapezoid =
+      Path().apply {
+        moveTo(points[0], points[1])
+        lineTo(points[2], points[3])
+        lineTo(points[4], points[5])
+        lineTo(points[6], points[7])
+        close()
+      }
+    trapezoid.op(ring, Path.Op.INTERSECT)
+    when (edges.styles[side]) {
+      1, 2 -> {
+        val width = border[side]
+        val isDotted = edges.styles[side] == 2
+        val pen =
+          Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = width
+            color = edges.colors[side]
+            strokeCap = if (isDotted) Paint.Cap.ROUND else Paint.Cap.BUTT
+            pathEffect = DashPathEffect(if (isDotted) floatArrayOf(0f, width * 2) else floatArrayOf(width * 3, width * 3), 0f)
+          }
+        save()
+        clipPath(trapezoid)
+        drawPath(inset(FloatArray(4) { border[it] / 2f }), pen)
+        restore()
+      }
+      3 -> {
+        val lines = roundedPath(l, t, r, b, outer)
+        lines.op(inset(FloatArray(4) { border[it] / 3f }), Path.Op.DIFFERENCE)
+        val inner = inset(FloatArray(4) { border[it] * 2f / 3f })
+        inner.op(inset(border), Path.Op.DIFFERENCE)
+        lines.op(inner, Path.Op.UNION)
+        lines.op(trapezoid, Path.Op.INTERSECT)
+        fill.color = edges.colors[side]
+        drawPath(lines, fill)
+      }
+      4 -> {
+        fill.color = edges.colors[side]
+        drawPath(trapezoid, fill)
+        val half = inset(FloatArray(4) { ceil(border[it] / 2f) })
+        half.op(trapezoid, Path.Op.INTERSECT)
+        fill.color = edges.inner[side]
+        drawPath(half, fill)
+      }
+      else -> {
+        fill.color = edges.colors[side]
+        drawPath(trapezoid, fill)
+      }
+    }
+  }
+}
+
 internal fun Canvas.drawOutline(
   width: Float,
   style: Int,
   color: Int,
+  shades: IntArray,
   offset: Float,
   w: Float,
   h: Float,
   radii: FloatArray,
   density: Float,
   fill: Paint,
-  stroke: Paint,
 ) {
   val auto = style == AUTO
   val ring = (if (auto) max(2f, width) else width) * density
   val gap = offset * density
-  val left = -gap - ring
-  val top = -gap - ring
-  val right = w + gap + ring
-  val bottom = h + gap + ring
-  fun inset(amount: Float) = roundedPath(left + amount, top + amount, right - amount, bottom - amount, grow(radii, gap + ring - amount))
-  fun band(start: Float, thickness: Float) =
+  val reach = gap + ring
+  val outer = grow(radii, reach)
+  val (dark, light) = shades.toList()
+  fun corners(first: Int, second: Int) = intArrayOf(first, second, second, first)
+  val solid = IntArray(4) { color }
+  val (colors, inner, code) =
+    when (style) {
+      DASHED -> Triple(solid, solid, 1)
+      DOTTED -> Triple(solid, solid, 2)
+      DOUBLE -> Triple(solid, solid, 3)
+      GROOVE -> Triple(corners(dark, light), corners(light, dark), 4)
+      RIDGE -> Triple(corners(light, dark), corners(dark, light), 4)
+      INSET -> Triple(corners(dark, light), corners(dark, light), 0)
+      OUTSET -> Triple(corners(light, dark), corners(light, dark), 0)
+      else -> Triple(solid, solid, 0)
+    }
+  drawBorders(-reach, -reach, w + reach, h + reach, outer, Edges(FloatArray(4) { ring }, colors, inner, IntArray(4) { code }), fill)
+  if (!auto) return
+  val inside = insetRadii(outer, FloatArray(4) { ring })
+  val band =
     Path().apply {
       fillType = Path.FillType.EVEN_ODD
-      addPath(inset(start))
-      addPath(inset(start + thickness))
+      addPath(roundedPath(-gap, -gap, w + gap, h + gap, inside))
+      addPath(roundedPath(-gap + density, -gap + density, w + gap - density, h + gap - density, insetRadii(inside, FloatArray(4) { density })))
     }
-  when (style) {
-    DASHED, DOTTED -> {
-      stroke.color = color
-      stroke.strokeWidth = ring
-      stroke.strokeCap = if (style == DOTTED) Paint.Cap.ROUND else Paint.Cap.BUTT
-      stroke.pathEffect = DashPathEffect(if (style == DOTTED) floatArrayOf(0f, ring * 2) else floatArrayOf(ring * 3, ring * 3), 0f)
-      drawPath(inset(ring / 2), stroke)
-      stroke.pathEffect = null
-      stroke.strokeCap = Paint.Cap.BUTT
-    }
-    DOUBLE -> {
-      fill.color = color
-      drawPath(band(0f, ring / 3), fill)
-      drawPath(band(ring - ring / 3, ring / 3), fill)
-    }
-    else -> {
-      fill.color = color
-      drawPath(band(0f, ring), fill)
-      if (auto) {
-        fill.color = Color.WHITE
-        drawPath(band(ring, density), fill)
-      }
+  fill.color = Color.WHITE
+  drawPath(band, fill)
+}
+
+internal fun blendPaint(mode: Int): Paint? {
+  if (mode == 0) return null
+  return Paint().apply {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      blendMode = BLEND_MODES.getOrNull(mode - 1) ?: return null
+    } else {
+      xfermode = PorterDuffXfermode(LEGACY_BLEND_MODES.getOrNull(mode - 1) ?: return null)
     }
   }
 }
 
-private const val MAX_TILES = 512
+private val BLEND_MODES =
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    listOf(
+      BlendMode.MULTIPLY, BlendMode.SCREEN, BlendMode.OVERLAY, BlendMode.DARKEN, BlendMode.LIGHTEN, BlendMode.COLOR_DODGE,
+      BlendMode.COLOR_BURN, BlendMode.HARD_LIGHT, BlendMode.SOFT_LIGHT, BlendMode.DIFFERENCE, BlendMode.EXCLUSION, BlendMode.HUE,
+      BlendMode.SATURATION, BlendMode.COLOR, BlendMode.LUMINOSITY, BlendMode.PLUS, null,
+    )
+  } else {
+    emptyList()
+  }
+
+private val LEGACY_BLEND_MODES =
+  listOf(
+    PorterDuff.Mode.MULTIPLY, PorterDuff.Mode.SCREEN, PorterDuff.Mode.OVERLAY, PorterDuff.Mode.DARKEN, PorterDuff.Mode.LIGHTEN, null, null,
+    null, null, null, null, null, null, null, null, PorterDuff.Mode.ADD, null,
+  )
+
+private const val MAX_TILES = 1024
 private const val AUTO = 1
 private const val DASHED = 3
 private const val DOTTED = 4
 private const val DOUBLE = 5
+private const val GROOVE = 6
+private const val RIDGE = 7
+private const val INSET = 8
+private const val OUTSET = 9

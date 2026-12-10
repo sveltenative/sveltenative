@@ -1,5 +1,7 @@
 package dev.sveltenative
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -10,6 +12,11 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Build
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
 internal class SvgDrawing(values: FloatArray) {
   private sealed interface Command
@@ -147,7 +154,9 @@ internal class SvgDrawing(values: FloatArray) {
                   start[0], start[1], startRadius, end[0], end[1], radius,
                   LongArray(count) { Color.pack(colors[it]) }, offsets, tile,
                 )
-              else -> RadialGradient(end[0], end[1], radius.coerceAtLeast(1e-3f), colors, offsets, tile)
+              start[0] == end[0] && start[1] == end[1] && startRadius <= 0f ->
+                RadialGradient(end[0], end[1], radius.coerceAtLeast(1e-3f), colors, offsets, tile)
+              else -> FocalGradient(start, end, startRadius, radius, colors, offsets, tile).shader()
             }
           shader.setLocalMatrix(transform)
           paint.shader = shader
@@ -164,5 +173,88 @@ internal class SvgDrawing(values: FloatArray) {
     const val COLOR = 1
     const val LINEAR = 2
     const val RADIAL = 3
+  }
+}
+
+internal class FocalGradient(
+  private val focal: FloatArray,
+  private val center: FloatArray,
+  private val focalRadius: Float,
+  private val radius: Float,
+  private val colors: IntArray,
+  private val offsets: FloatArray,
+  private val tile: Shader.TileMode,
+) {
+  fun shader(): Shader {
+    val reach = if (tile == Shader.TileMode.CLAMP) 1f else 4f
+    val extent = max(radius, focalRadius).coerceAtLeast(1e-3f) * reach
+    val left = min(focal[0], center[0]) - extent
+    val top = min(focal[1], center[1]) - extent
+    val width = max(focal[0], center[0]) + extent - left
+    val height = max(focal[1], center[1]) + extent - top
+    val pixels = IntArray(SIZE * SIZE)
+    val dx = center[0] - focal[0]
+    val dy = center[1] - focal[1]
+    val dr = radius - focalRadius
+    val a = dx * dx + dy * dy - dr * dr
+    for (row in 0 until SIZE) {
+      for (column in 0 until SIZE) {
+        val px = left + (column + 0.5f) / SIZE * width - focal[0]
+        val py = top + (row + 0.5f) / SIZE * height - focal[1]
+        val b = px * dx + py * dy + focalRadius * dr
+        val c = px * px + py * py - focalRadius * focalRadius
+        val t =
+          if (abs(a) < 1e-6f) {
+            if (abs(b) < 1e-6f) Float.NaN else c / (2 * b)
+          } else {
+            val discriminant = b * b - a * c
+            if (discriminant < 0) {
+              Float.NaN
+            } else {
+              val root = sqrt(discriminant)
+              val high = max((b + root) / a, (b - root) / a)
+              val low = min((b + root) / a, (b - root) / a)
+              if (focalRadius + high * dr >= 0) high else if (focalRadius + low * dr >= 0) low else Float.NaN
+            }
+          }
+        pixels[row * SIZE + column] = if (t.isNaN()) Color.TRANSPARENT else color(spread(t))
+      }
+    }
+    val bitmap = Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    return BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+      setLocalMatrix(Matrix().apply {
+        setScale(width / SIZE, height / SIZE)
+        postTranslate(left, top)
+      })
+    }
+  }
+
+  private fun spread(t: Float): Float =
+    when (tile) {
+      Shader.TileMode.REPEAT -> t - floor(t)
+      Shader.TileMode.MIRROR -> {
+        val period = t - 2 * floor(t / 2)
+        if (period > 1) 2 - period else period
+      }
+      else -> t.coerceIn(0f, 1f)
+    }
+
+  private fun color(t: Float): Int {
+    if (t <= offsets.first()) return colors.first()
+    for (index in 1 until offsets.size) {
+      if (t <= offsets[index]) {
+        val span = offsets[index] - offsets[index - 1]
+        val mix = if (span <= 0f) 1f else (t - offsets[index - 1]) / span
+        val from = colors[index - 1]
+        val to = colors[index]
+        fun lerp(shift: Int) = ((from shr shift and 0xff) * (1 - mix) + (to shr shift and 0xff) * mix).toInt()
+        return (lerp(24) shl 24) or (lerp(16) shl 16) or (lerp(8) shl 8) or lerp(0)
+      }
+    }
+    return colors.last()
+  }
+
+  private companion object {
+    const val SIZE = 256
   }
 }

@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: host filters, backdrops, and blending
+
+The iOS host draws an element with `filter` by rendering its layer tree into a bitmap and filtering that bitmap on the CPU with vImage, in the order the CSS lists the filters. Because the bitmap is static, scrolling only composites it. The host renders it again when the element or a descendant changes. Opacity and a lone `drop-shadow()` stay on Core Animation. For `backdrop-filter`, the host captures what lies beneath the element after every update and scroll (with the element and everything painted after it hidden), and filters that capture the same way. `mix-blend-mode` maps to the layer's compositing filter. On Android, the host uses `RenderEffect` from Android 12; below that, it renders the element into a bitmap and applies the same filters in software. Its backdrop capture runs before each draw and invalidates the element only when the capture changed.
+
+Prior art checked: React Native's iOS `filter` supports only `brightness()` and `opacity()` unless an experimental flag is on. React Native maps `mix-blend-mode` to `compositingFilter` on iOS and draws `blur()` and `drop-shadow()` only from Android 12. We ruled out the private CAFilter API. Core Image matched Chromium, but it read each result back from the GPU for about 2 ms per element, which dropped frames while scrolling. Because of those frame drops, the iOS host uses vImage.
+
 ### 2026-12-09: IndexedDB and the Cache API
 
 - IndexedDB is fake-indexeddb (6.2.9, Apache-2.0, pure JS, 1370 of 1683 web-platform-tests by its README, where Safari passes 89.7%), wrapped at runtime rather than patched, since a pnpm patch wouldn't reach users. Because the wrapper hooks a few of its private internals (`FDBTransaction._start` and `_abort`, each object store's `RecordStore` `put`, `delete`, and `clear`, `IDBFactory._databases` and `_connectionQueues`), a fake-indexeddb upgrade needs the library tests to pass before it lands. Because its npm package doesn't ship the web-platform-tests, we run each library's own basic usage instead (idb, Dexie with `liveQuery` and a version upgrade, localForage's IndexedDB driver, and TanStack Query's async-storage persister over idb-keyval and `experimental_createQueryPersister`).
@@ -287,33 +293,24 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
+- The core's accessibility tree keeps a `generic` node for a relatively positioned child with a negative `z-index` inside an `overflow: hidden` parent, but Chromium drops it.
+- On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
 - A text input with an `auto` width is wider on native than in Chromium, because the core sizes it from the width of "0" while Chromium uses the font's average character width.
-- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` or `backdrop-filter` returns an empty string instead of its initial value.
+- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` returns an empty string instead of its initial value.
 - When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
 - On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
-- iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
-- The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
-- Android does not draw `:active` styles on controls, because the node data has no pressed state.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
-- A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - A `z-index` inside a parent that clips or scrolls but is not a stacking context cannot rise above content outside that parent. Chromium lifts it in paint order and still clips it.
 - Because block backgrounds and inline content paint per box, a later block's background covers an earlier block's overflowing text, which Chromium paints on top.
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
-- The iOS host draws CSS radii with circular corner curves.
-- The iOS host does not draw the `blur()` filter.
-- The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.
-- No host draws `url()` images in `background-image`.
-- No host draws `background-clip: text`.
-- On Android 9 through 11, the host skips `blur()` and `drop-shadow()`. It draws the color filters through a hardware layer, which clips overflowing shadows and outlines.
-- `groove`, `ridge`, `inset`, and `outset` outlines draw as `solid`.
 - Every `font-display` value behaves as `swap`.
-- `background-repeat: space` and `round` behave as `repeat`.
-- On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
+- On Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines, because it blends through a hardware layer.
+- Dashed and dotted borders start their dashes at a different point along each side than Chromium does, so the dashes sit a little off from Chromium's.
+- On Android, a negative `z-index` child of a parent that scrolls draws above the parent's background, and one inside a parent that clips draws above the backgrounds of the parent's ancestors.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
@@ -327,8 +324,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
-- The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
-- The Android host ignores the focal point of a radial SVG gradient below API 31.
 - SVG children ignore `transform-box` and any percentage in `transform-origin`.
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.

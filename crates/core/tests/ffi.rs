@@ -94,7 +94,7 @@ fn host_drives_the_core_through_the_c_abi() {
             .find(|node| node.id == 2)
             .expect("button rendered");
         assert_eq!(button.background.r, 1.0);
-        assert_eq!(button.border_radius, [4.0; 4]);
+        assert_eq!(button.border_radius, [4.0; 8]);
         assert_eq!(button.parent, 1);
         assert_eq!(
             std::slice::from_raw_parts(button.tag.ptr, button.tag.len),
