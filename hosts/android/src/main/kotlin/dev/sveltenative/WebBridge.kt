@@ -104,11 +104,8 @@ internal class WebBridge(
   }
 
   private fun select(id: Int, detail: JSONObject) {
-    val field = view.field(id) ?: return
-    val length = field.text?.length ?: 0
-    field.isSelecting = true
-    field.setSelection(detail.optInt("start").coerceIn(0, length), detail.optInt("end").coerceIn(0, length))
-    field.isSelecting = false
+    val start = detail.optInt("start")
+    view.field(id)?.select(start, detail.optInt("end", start))
   }
 
   private fun showBubble(detail: JSONObject) {
