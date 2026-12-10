@@ -818,3 +818,130 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     assert_eq!(shape.transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
     assert!(core.svg_image(text, [48.0, 48.0]).is_none());
 }
+
+#[test]
+fn user_agent_svg_rules_match_only_svg_elements() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[]);
+    let title = b.element(svg, "title", &[]);
+    let image = b.element(svg, "image", &[]);
+    let object = b.element(svg, "foreignObject", &[]);
+    let text = b.element(svg, "text", &[]);
+    let tspan = b.element(text, "tspan", &[]);
+    let html_image = b.element(BODY, "image", &[]);
+    let html_title = b.element(BODY, "title", &[]);
+    let mut core = b.core();
+    let mut value = |id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    assert_eq!(value(title, "display"), "inline");
+    assert_eq!(value(html_title, "display"), "none");
+    assert_eq!(value(image, "overflow"), "hidden");
+    assert_eq!(value(html_image, "overflow"), "visible");
+    assert_eq!(value(object, "overflow"), "hidden");
+    assert_eq!(value(object, "display"), "block");
+    assert_eq!(value(text, "display"), "block");
+    assert_eq!(value(text, "white-space"), "nowrap");
+    assert_eq!(value(tspan, "white-space"), "nowrap");
+    assert_eq!(value(text, "text-wrap-mode"), "nowrap");
+    assert_eq!(value(tspan, "text-wrap-mode"), "nowrap");
+}
+
+#[test]
+fn computed_keywords_serialize_as_chromium() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".grid { display: grid; place-items: last baseline right; justify-self: left; }
+         .legacy { justify-items: legacy left; }
+         .min { width: min-content; max-width: fit-content; }
+         .spaces { white-space: break-spaces; font-style: oblique 10deg; }",
+    );
+    let grid = b.element(BODY, "div", &[("class", "grid")]);
+    let legacy = b.element(BODY, "div", &[("class", "legacy")]);
+    let inner = b.element(legacy, "span", &[]);
+    let min = b.element(BODY, "div", &[("class", "min")]);
+    b.text(min, "min content");
+    let spaces = b.element(BODY, "p", &[("class", "spaces")]);
+    let image = b.element(BODY, "img", &[("width", "40"), ("height", "30")]);
+    let abbr = b.element(BODY, "abbr", &[("title", "title")]);
+    let submit = b.element(BODY, "input", &[("type", "image"), ("alt", "go")]);
+    let mut core = b.core();
+    let mut value = |id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    assert_eq!(value(grid, "justify-items"), "right");
+    assert_eq!(value(grid, "align-items"), "last baseline");
+    assert_eq!(value(grid, "place-items"), "last baseline right");
+    assert_eq!(value(grid, "justify-self"), "left");
+    assert_eq!(value(inner, "justify-items"), "legacy left");
+    assert_eq!(value(min, "width"), "112px");
+    assert_eq!(value(min, "max-width"), "fit-content");
+    assert_eq!(value(spaces, "white-space"), "break-spaces");
+    assert_eq!(value(spaces, "font-style"), "oblique 10deg");
+    assert_eq!(value(image, "aspect-ratio"), "auto 40 / 30");
+    assert_eq!(value(image, "overflow"), "clip");
+    assert_eq!(value(abbr, "text-decoration"), "underline dotted");
+    assert_eq!(value(submit, "cursor"), "pointer");
+    assert_eq!(core.frame(min).map(|frame| frame.width), Some(112.0));
+}
+
+#[test]
+fn font_display_gates_web_fonts_by_period() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-face { font-family: Late; src: url(late.woff2); font-display: optional; }
+         @font-face { font-family: Slow; src: url(slow.woff2); font-display: fallback; }
+         @font-face { font-family: Wait; src: url(wait.woff2); font-display: block; }
+         .late { font-family: Late, serif; }
+         .slow { font-family: Slow, serif; }
+         .wait { font-family: Wait, serif; }",
+    );
+    let late = b.element(BODY, "p", &[("class", "late")]);
+    b.text(late, "late");
+    let slow = b.element(BODY, "p", &[("class", "slow")]);
+    b.text(slow, "slow");
+    let wait = b.element(BODY, "p", &[("class", "wait")]);
+    b.text(wait, "wait");
+    let mut core = b.core();
+    core.tick(0.0);
+    for index in 0..3 {
+        core.set_font_status(index, 1);
+    }
+    let used = |core: &mut sveltenative_core::Core, id: u32| {
+        let style = core.computed(id).expect("styled");
+        (style.font_family.to_string(), style.font_blocked)
+    };
+    core.tick(50.0);
+    assert_eq!(used(&mut core, late), ("Late, serif".to_owned(), true));
+    assert_eq!(used(&mut core, slow), ("Slow, serif".to_owned(), true));
+    core.tick(150.0);
+    assert_eq!(used(&mut core, late), ("serif".to_owned(), false));
+    assert_eq!(used(&mut core, slow), ("Slow, serif".to_owned(), false));
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), true));
+    core.set_font_status(0, 2);
+    assert_eq!(used(&mut core, late), ("serif".to_owned(), false));
+    assert_eq!(
+        core.css_value(late, "font-family").as_deref(),
+        Some("Late, serif")
+    );
+    core.tick(3200.0);
+    assert_eq!(used(&mut core, slow), ("serif".to_owned(), false));
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), false));
+    core.set_font_status(2, 2);
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), false));
+}
+
+#[test]
+fn font_axes_reach_the_host_settings() {
+    let mut b = Builder::new();
+    b.sheet(
+        "p { font-stretch: condensed; font-optical-sizing: none; font-feature-settings: 'liga' 0;
+             font-variation-settings: 'wdth' 80, 'GRAD' 50; }
+         span { font-variation-settings: normal; font-optical-sizing: auto; }",
+    );
+    let p = b.element(BODY, "p", &[]);
+    let span = b.element(p, "span", &[]);
+    let mut core = b.core();
+    core.tick(0.0);
+    let settings = |core: &mut sveltenative_core::Core, id: u32| {
+        core.computed(id).expect("styled").font_settings.to_string()
+    };
+    assert_eq!(settings(&mut core, p), "liga=0,opsz:none,wdth:80,GRAD:50");
+    assert_eq!(settings(&mut core, span), "liga=0,wdth:75");
+}

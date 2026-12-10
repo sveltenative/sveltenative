@@ -1803,7 +1803,7 @@ export class SNText extends SNNode {
     bridge.emit(OP.setText, this.nodeId, bridge.string(next));
     if (this.parent instanceof SNElement && this.parent.tag === "option")
       markValidity();
-    styleChanged(this.parent);
+    sheetTextChanged(this.parent);
   }
 
   get length(): number {
@@ -2514,7 +2514,7 @@ function placeNode(
   rangesInserted(node, parent);
   bridge.emit(OP.insert, parent.nodeId, node.nodeId, anchor?.nodeId ?? NONE);
   markValidity();
-  styleChanged(previous);
+  sheetTextChanged(previous);
   styleChanged(node);
 }
 
@@ -2595,14 +2595,17 @@ export function removeNode(node: SNChild, isRecorded = true): void {
   bridge.removed(node);
   bridge.emit(OP.remove, node.nodeId);
   markValidity();
-  styleChanged(parent);
+  sheetTextChanged(parent);
   styleChanged(node);
 }
 
 const sheets = new Map<SNElement, number>();
 
-function styleChanged(node: SNNode | null): void {
-  if (node == null) return;
+function sheetTextChanged(parent: SNParent | null): void {
+  if (parent instanceof SNElement && parent.tag === "style") syncSheet(parent);
+}
+
+function styleChanged(node: SNNode): void {
   if (node instanceof SNElement && node.tag !== "style") {
     for (const element of descendants(node))
       if (element.tag === "style") syncSheet(element);

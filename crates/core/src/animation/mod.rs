@@ -8,10 +8,11 @@ use rustc_hash::FxHashMap as HashMap;
 
 use crate::motion::{self, Keyframes};
 use crate::style::{self, ComputedStyle, Display};
+use crate::timeline::{self, Edge, Source};
 use crate::tree::NodeId;
 use crate::values::Units;
 use easing::Easing;
-use timing::{Direction, Fill, Phase, Timing};
+use timing::{Composite, Direction, Fill, Phase, Timing};
 use value::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,12 +55,21 @@ struct Stop {
     offset: f64,
     value: Option<Value>,
     easing: Easing,
+    composite: Composite,
 }
 
 #[derive(Debug, Clone)]
 struct Track {
     name: String,
     stops: Vec<Stop>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scroll {
+    pub source: Source,
+    pub start: Edge,
+    pub end: Edge,
+    pub time: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +100,8 @@ pub struct Animation {
     pub target: Option<NodeId>,
     pub timing: Timing,
     pub frames: Vec<Frame>,
+    pub composite: Composite,
+    pub scroll: Option<Scroll>,
     tracks: Vec<Track>,
     resolved: bool,
     pub start_time: Option<f64>,
@@ -147,6 +159,7 @@ pub struct Engine {
     bases: HashMap<NodeId, Base>,
     touched: Vec<NodeId>,
     pub reduced: bool,
+    registry: HashMap<String, String>,
 }
 
 fn seconds(text: &str) -> f64 {
@@ -197,7 +210,14 @@ fn sample_track(
     p: f64,
     underlying: &dyn Fn() -> Option<Value>,
 ) -> Option<Value> {
-    let value = |stop: &Stop| stop.value.clone().or_else(underlying);
+    let value = |stop: &Stop| match (&stop.value, stop.composite) {
+        (None, _) => underlying(),
+        (Some(value), Composite::Replace) => Some(value.clone()),
+        (Some(value), composite) => Some(underlying().map_or_else(
+            || value.clone(),
+            |under| value::composite(&under, value, composite == Composite::Accumulate),
+        )),
+    };
     let first = stops.first()?;
     if stops.len() == 1 {
         return value(first);
@@ -282,6 +302,8 @@ impl Animation {
             target,
             timing,
             frames,
+            composite: Composite::Replace,
+            scroll: None,
             tracks: Vec::new(),
             resolved: false,
             start_time: None,
@@ -306,6 +328,13 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        if let Some(scroll) = &self.scroll {
+            return self.hold_time.or_else(|| {
+                self.start_time
+                    .and(scroll.time)
+                    .map(|time| if self.rate < 0.0 { 100.0 - time } else { time })
+            });
+        }
         self.hold_time
             .or_else(|| self.start_time.map(|start| (now - start) * self.rate))
     }
@@ -352,7 +381,13 @@ impl Animation {
         }
     }
 
-    fn resolve(&mut self, base: &ComputedStyle, parent: &ComputedStyle, units: &Units) {
+    fn resolve(
+        &mut self,
+        base: &ComputedStyle,
+        parent: &ComputedStyle,
+        units: &Units,
+        registry: &HashMap<String, String>,
+    ) {
         self.resolved = true;
         if let Some(transition) = self.transition() {
             self.tracks = vec![Track {
@@ -362,11 +397,13 @@ impl Animation {
                         offset: 0.0,
                         value: Some(transition.from.clone()),
                         easing: transition.easing.clone(),
+                        composite: Composite::Replace,
                     },
                     Stop {
                         offset: 1.0,
                         value: Some(transition.to.clone()),
                         easing: Easing::Linear,
+                        composite: Composite::Replace,
                     },
                 ],
             }];
@@ -382,17 +419,28 @@ impl Animation {
                     continue;
                 };
                 for (longhand, text) in style::expand(name, raw.trim()) {
-                    if motion::index(&longhand).is_some() || longhand.starts_with("--") {
+                    if motion::index(&longhand).is_some() {
                         continue;
                     }
-                    let Some(parsed) = value::parse(&mut scratch, &longhand, &text, parent, units)
-                    else {
+                    let parsed = if longhand.starts_with("--") {
+                        let syntax = registry.get(&longhand).map(String::as_str);
+                        syntax
+                            .map_or_else(
+                                || Some(text.trim().to_owned()),
+                                |syntax| style::registered_value(syntax, &text, units, base.color),
+                            )
+                            .map(|text| Value::Custom(text, value::Custom::of(syntax)))
+                    } else {
+                        value::parse(&mut scratch, &longhand, &text, parent, units)
+                    };
+                    let Some(parsed) = parsed else {
                         continue;
                     };
                     let stop = Stop {
                         offset,
                         value: Some(parsed),
                         easing: frame.easing.clone(),
+                        composite: Composite::parse(&frame.composite).unwrap_or(self.composite),
                     };
                     match tracks.iter_mut().find(|track| track.name == longhand) {
                         Some(track) => match track.stops.last_mut() {
@@ -419,6 +467,7 @@ impl Animation {
                         offset: 0.0,
                         value: None,
                         easing: implicit.clone(),
+                        composite: Composite::Replace,
                     },
                 );
             }
@@ -427,6 +476,7 @@ impl Animation {
                     offset: 1.0,
                     value: None,
                     easing: Easing::Linear,
+                    composite: Composite::Replace,
                 });
             }
         }
@@ -521,7 +571,9 @@ impl Engine {
         let now = self.time();
         self.animations.iter().any(|a| {
             a.pending != Pending::None
-                || (a.play_state(now) == PlayState::Running && a.target.is_some())
+                || (a.play_state(now) == PlayState::Running
+                    && a.target.is_some()
+                    && a.scroll.is_none())
         })
     }
 
@@ -929,6 +981,13 @@ impl Engine {
         self.update_finished(i, false);
     }
 
+    pub fn set_composite(&mut self, i: usize, composite: Composite) {
+        let a = &mut self.animations[i];
+        a.composite = composite;
+        a.resolved = false;
+        self.touch(i);
+    }
+
     pub fn set_frames(&mut self, i: usize, frames: Vec<Frame>) {
         let a = &mut self.animations[i];
         a.frames = frames;
@@ -995,7 +1054,7 @@ impl Engine {
         let now = self.time();
         for i in self.order_for(id, transitions) {
             if !self.animations[i].resolved {
-                self.animations[i].resolve(&base.style, parent, &base.units);
+                self.animations[i].resolve(&base.style, parent, &base.units, &self.registry);
             }
             let a = &self.animations[i];
             let Some(progress) = a.sample(now).and_then(|sample| sample.transformed) else {
@@ -1050,6 +1109,39 @@ impl Engine {
             let (timing, easing, paused) = css_timing(motion, index);
             let easing_css = column(motion, "animation-timing-function", index).to_owned();
             let frames = css_frames(&rule, &easing, &easing_css);
+            let composite = Composite::parse(column(motion, "animation-composition", index))
+                .unwrap_or_default();
+            let scroll = timeline::parse_source(column(motion, "animation-timeline", index))
+                .filter(|source| *source != Source::Auto)
+                .map(|source| Scroll {
+                    source,
+                    start: timeline::parse_edge(column(motion, "animation-range-start", index))
+                        .unwrap_or(Edge {
+                            range: None,
+                            offset: None,
+                        }),
+                    end: timeline::parse_edge(column(motion, "animation-range-end", index))
+                        .unwrap_or(Edge {
+                            range: None,
+                            offset: None,
+                        }),
+                    time: None,
+                });
+            let timing = if scroll.is_some() {
+                let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
+                    timing.iterations
+                } else {
+                    1.0
+                };
+                Timing {
+                    delay: 0.0,
+                    end_delay: 0.0,
+                    duration: 100.0 / iterations,
+                    ..timing
+                }
+            } else {
+                timing
+            };
             let found = existing.iter().enumerate().position(|(slot, &i)| {
                 !used[slot]
                     && matches!(&self.animations[i].kind, Kind::Css { name: n, .. } if n == name)
@@ -1066,9 +1158,20 @@ impl Engine {
                     };
                     let mut timing = timing;
                     timing.easing = Easing::Linear;
-                    if a.frames != frames {
+                    if a.frames != frames || a.composite != composite {
                         a.frames = frames;
+                        a.composite = composite;
                         a.resolved = false;
+                    }
+                    let same = |a: &Option<Scroll>, b: &Option<Scroll>| match (a, b) {
+                        (Some(x), Some(y)) => {
+                            x.source == y.source && x.start == y.start && x.end == y.end
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same(&a.scroll, &scroll) {
+                        a.scroll = scroll;
                     }
                     let timing_changed = !a.overridden && a.timing != timing;
                     if timing_changed {
@@ -1108,6 +1211,8 @@ impl Engine {
                     let a = &mut self.animations[i];
                     a.css_paused = paused;
                     a.overridden = false;
+                    a.composite = composite;
+                    a.scroll = scroll;
                 }
             }
         }
@@ -1163,10 +1268,20 @@ impl Engine {
         let Some(before) = before else {
             return;
         };
+        let kind = value::Custom::of(None);
         for (property, index) in matching {
+            let kind = if property.starts_with("--") {
+                value::Custom::of(self.registry.get(&property).map(String::as_str))
+            } else {
+                kind
+            };
+            let typed = |value: Value| match value {
+                Value::Custom(text, _) => Value::Custom(text, kind),
+                other => other,
+            };
             let (Some(from), Some(to)) = (
-                value::read(before, &property),
-                value::read(after, &property),
+                value::read(before, &property).map(typed),
+                value::read(after, &property).map(typed),
             ) else {
                 continue;
             };
@@ -1246,6 +1361,7 @@ impl Engine {
         units: Units,
         parent_hidden: bool,
         keyframes: &dyn Fn(&str) -> Option<Keyframes>,
+        recompute: &dyn Fn(&HashMap<String, String>) -> ComputedStyle,
     ) -> ComputedStyle {
         let motion = &base.motion.0;
         let idle_motion = motion[motion::index("animation-name").expect("animation-name")]
@@ -1302,6 +1418,19 @@ impl Engine {
                 self.apply(id, &mut out, &stored, parent, false);
             }
         }
+        if self.animates_custom(id) {
+            let overrides: HashMap<String, String> = out
+                .vars
+                .iter()
+                .filter(|(name, value)| stored.style.vars.get(*name) != Some(*value))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            if !overrides.is_empty() {
+                out = recompute(&overrides);
+                self.apply(id, &mut out, &stored, parent, false);
+                self.apply(id, &mut out, &stored, parent, true);
+            }
+        }
         if self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.insert(id, stored);
         } else {
@@ -1310,7 +1439,63 @@ impl Engine {
         out
     }
 
+    pub fn has_timelines(&self) -> bool {
+        self.animations.iter().any(|a| a.scroll.is_some())
+    }
+
+    pub fn timelines(&self) -> Vec<(usize, NodeId, Source, Edge, Edge)> {
+        self.animations
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                let scroll = a.scroll.as_ref()?;
+                Some((
+                    i,
+                    a.target?,
+                    scroll.source.clone(),
+                    scroll.start,
+                    scroll.end,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn set_scroll_time(&mut self, i: usize, time: Option<f64>) -> bool {
+        let Some(scroll) = self.animations[i].scroll.as_mut() else {
+            return false;
+        };
+        if scroll.time == time {
+            return false;
+        }
+        scroll.time = time;
+        self.touch(i);
+        true
+    }
+
+    pub fn register(&mut self, registered: &HashMap<String, crate::css::Registration>) {
+        if self.registry.len() != registered.len()
+            || registered
+                .iter()
+                .any(|(name, r)| self.registry.get(name) != Some(&r.syntax))
+        {
+            self.registry = registered
+                .iter()
+                .map(|(name, r)| (name.clone(), r.syntax.clone()))
+                .collect();
+        }
+    }
+
+    fn animates_custom(&self, id: NodeId) -> bool {
+        self.animations
+            .iter()
+            .filter(|a| a.target == Some(id))
+            .any(|a| a.properties().any(|name| name.starts_with("--")))
+    }
+
     pub fn resample(&mut self, id: NodeId, parent: &ComputedStyle) -> Option<ComputedStyle> {
+        if self.animates_custom(id) {
+            return None;
+        }
         let base = self.bases.get(&id)?.clone();
         let mut out = base.style.clone();
         self.apply(id, &mut out, &base, parent, false);
@@ -1464,7 +1649,7 @@ impl Engine {
             let a = &self.animations[i];
             let after = a.play_state(now);
             if let Some(target) = a.target
-                && (before == PlayState::Running || after != before)
+                && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
                 && !changed.contains(&target)
             {
                 changed.push(target);
@@ -1530,6 +1715,7 @@ mod tests {
             offset,
             value: value.map(Value::Number),
             easing: Easing::Linear,
+            composite: Composite::Replace,
         };
         let stops = vec![stop(0.0, None), stop(0.5, Some(1.0)), stop(1.0, Some(0.0))];
         let underlying = || Some(Value::Number(0.5));

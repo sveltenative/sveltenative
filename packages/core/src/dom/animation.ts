@@ -37,6 +37,7 @@ type State = {
   playbackRate: Wire;
   replaceState: AnimationReplaceState;
   timing: WireTiming;
+  composite: CompositeOperation;
   computed: {
     activeDuration: Wire;
     endTime: Wire;
@@ -237,6 +238,16 @@ function framesOf(keyframes: unknown): Array<WireFrame> {
   return indexedFrames(keyframes as Keyframe);
 }
 
+const COMPOSITES: Array<CompositeOperation> = ["replace", "add", "accumulate"];
+
+function compositeOf(value: unknown): CompositeOperation {
+  const found = COMPOSITES.find((composite) => composite === value);
+  if (found != null) return found;
+  throw new TypeError(
+    `The provided value '${String(value)}' is not a valid enum value of type CompositeOperation.`,
+  );
+}
+
 function timingOf(options: unknown): Partial<Record<string, unknown>> {
   if (typeof options === "number") return { duration: options };
   if (typeof options !== "object" || options == null) return {};
@@ -343,8 +354,8 @@ class KeyframeEffect extends AnimationEffect {
   private element: SNElement | null;
   private frames: Array<WireFrame>;
   private timing: Partial<Record<string, unknown>>;
+  private localComposite: CompositeOperation = "replace";
   owner: SNAnimation | null = null;
-  composite: CompositeOperation = "replace";
   readonly pseudoElement = null;
 
   constructor(target: SNElement | null, keyframes: unknown, options?: unknown) {
@@ -352,10 +363,24 @@ class KeyframeEffect extends AnimationEffect {
     this.element = target;
     this.frames = framesOf(keyframes);
     this.timing = timingOf(options);
+    if (typeof options !== "object" || options == null) return;
+    const composite: unknown = Reflect.get(options, "composite");
+    if (composite != null) this.localComposite = compositeOf(composite);
   }
 
   private bound(): number | null {
     return this.owner?.coreId ?? null;
+  }
+
+  get composite(): CompositeOperation {
+    const id = this.bound();
+    return (id == null ? null : stateOf(id)?.composite) ?? this.localComposite;
+  }
+
+  set composite(composite: CompositeOperation) {
+    this.localComposite = compositeOf(composite);
+    const id = this.bound();
+    if (id != null) call({ op: "composite", id, value: this.localComposite });
   }
 
   get target(): SNElement | null {
@@ -370,11 +395,13 @@ class KeyframeEffect extends AnimationEffect {
     target: number | null;
     frames: Array<WireFrame>;
     timing: Partial<Record<string, unknown>>;
+    composite: CompositeOperation;
   } {
     return {
       target: this.element?.nodeId ?? null,
       frames: this.frames,
       timing: this.timing,
+      composite: this.localComposite,
     };
   }
 
