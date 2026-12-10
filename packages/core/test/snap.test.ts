@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { dom } from "#headless-internals";
 import { document } from "#renderer";
@@ -232,4 +232,17 @@ it("leaves a user scroll in progress alone when the page re-renders", () => {
   expect(events.filter((event) => event !== "scroll")).toEqual([
     "scrollsnapchanging - i1",
   ]);
+});
+
+it("reports a user scroll of one device pixel", () => {
+  const port = scroller("", rows(10));
+  vi.stubGlobal("devicePixelRatio", 3);
+  try {
+    const events = log(port, ["scroll"]);
+    setup.app?.scroll(port, 0, 1 / 3);
+    setup.app?.settle();
+    expect([port.scrollTop, events]).toEqual([1 / 3, ["scroll"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
