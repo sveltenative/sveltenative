@@ -443,7 +443,7 @@ final class Renderer {
     view.embed(owner.natives.view(for: node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
-    view.showSvg(node, scale: scale) { owner.svg(node.id) }
+    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { backgroundImage($0, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     }

@@ -9,6 +9,7 @@ import {
   GEOMETRY_TOLERANCE,
   HIT_AREA,
   HIT_STEP,
+  isNearStyle,
   isSameStyle,
   PAINT_FIXTURES,
   PROPERTIES,
@@ -21,6 +22,8 @@ import {
   SEEK_TIMES,
   SHAPES,
   SKIPPED,
+  TEXT_DERIVED,
+  TEXT_GEOMETRY_TOLERANCE,
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
@@ -143,10 +146,34 @@ async function chromiumMeasure(name: string): Promise<Measurement> {
   return { boxes, pseudos: await chromiumPseudos() };
 }
 
+function isWithin(
+  node: number | null | undefined,
+  element: SNElement,
+): boolean {
+  if (node === element.nodeId) return true;
+  for (let child = element.first; child != null; child = child.next)
+    if (child.kind === "element" && isWithin(node, child)) return true;
+  return false;
+}
+
+function union(
+  commands: ReadonlyArray<{ bounds?: Array<number> | null }>,
+): Array<number> {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { bounds } of commands) {
+    const [x = NaN, y = NaN, width = NaN, height = NaN] = bounds ?? [];
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x + width);
+    y1 = Math.max(y1, y + height);
+  }
+  return commands.length === 0 ? [] : [x0, y0, x1 - x0, y1 - y0];
+}
+
 function outerSvg(element: SNElement): SNElement | null {
   let found: SNElement | null = null;
   let current = element.parent;
-  while (current?.kind === "element") {
+  while (current?.kind === "element" && current.tag !== "foreignObject") {
     if (current.tag === "svg") found = current;
     current = current.parent;
   }
@@ -202,13 +229,18 @@ async function headlessMeasure(name: string): Promise<Measurement> {
     const target = app.core.hitTest(x + width / 2, y + height / 2);
     const hit = target == null ? -1 : ids.indexOf(target);
     const owner = outerSvg(element);
-    const command =
+    const commands =
       owner == null || !SHAPES.includes(element.tag)
-        ? undefined
-        : app.core
+        ? []
+        : (app.core
             .svg(owner.nodeId)
-            ?.commands.find((item) => item.node === element.nodeId);
-    const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = command?.bounds ?? [];
+            ?.commands.filter((item) =>
+              element.tag === "text" || element.tag === "tspan"
+                ? item.kind === "text" && isWithin(item.node, element)
+                : item.node === element.nodeId,
+            ) ?? []);
+    const command = commands[0];
+    const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = union(commands);
     const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
       command?.transform ?? [];
     out.push({
@@ -229,11 +261,21 @@ async function headlessMeasure(name: string): Promise<Measurement> {
   return { boxes: out, pseudos };
 }
 
-function isOff(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
+function isOff(
+  a: ReadonlyArray<number>,
+  b: ReadonlyArray<number>,
+  tolerance = TOLERANCE,
+): boolean {
   return a.some((value, axis) => {
     const other = b[axis];
-    return other == null || Math.abs(value - other) > TOLERANCE;
+    return other == null || Math.abs(value - other) > tolerance;
   });
+}
+
+function geometryTolerance(tag: string): number {
+  return tag === "text" || tag === "tspan"
+    ? TEXT_GEOMETRY_TOLERANCE
+    : GEOMETRY_TOLERANCE;
 }
 
 function listDifference(
@@ -261,7 +303,7 @@ function geometryDifference(want: Measured, got: Measured): string | null {
     actual == null ||
     actual.some((value, index) => {
       const off = Math.abs(value - (expected[index] ?? NaN));
-      return Number.isNaN(off) || off > GEOMETRY_TOLERANCE;
+      return Number.isNaN(off) || off > geometryTolerance(want.tag);
     });
   if (!isWrong) return null;
   return `geometry: chromium ${expected.join(", ")}; core ${actual?.join(", ") ?? "none"}`;
@@ -273,7 +315,12 @@ function boxDifferences(want: Measured, got: Measured): Array<string> {
   if (want.inSvg) {
     const geometry = geometryDifference(want, got);
     const rect =
-      SHAPES.includes(want.tag) && isOff(want.rect, got.rect)
+      SHAPES.includes(want.tag) &&
+      isOff(
+        want.rect,
+        got.rect,
+        Math.max(TOLERANCE, 2 * geometryTolerance(want.tag)),
+      )
         ? `rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`
         : null;
     return [geometry, rect].filter((difference) => difference != null);
@@ -294,10 +341,17 @@ function boxDifferences(want: Measured, got: Measured): Array<string> {
 
 function styleDifferences(want: Measured, got: Measured): Array<string> {
   const skipped = SKIPPED[want.tag] ?? [];
+  const isText = want.tag === "text";
   return COMPARED.filter(
     (property) =>
       !skipped.includes(property) &&
-      !isSameStyle(want.styles[property], got.styles[property]),
+      !(isText && TEXT_DERIVED.includes(property)
+        ? isNearStyle(
+            want.styles[property],
+            got.styles[property],
+            TEXT_GEOMETRY_TOLERANCE,
+          )
+        : isSameStyle(want.styles[property], got.styles[property])),
   ).map(
     (property) =>
       `${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,

@@ -1586,3 +1586,19 @@ fn resolution_media_queries_follow_the_screen_scale() {
     };
     assert!(media_matches("(max-resolution: 1.5dppx)", &low));
 }
+
+#[test]
+fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
+    with_card("background: color(display-p3 1 0 0)", |_, node, _| {
+        let color = node.background;
+        assert!(color.r > 1.08 && color.r < 1.1, "{}", color.r);
+        assert!(color.g < -0.2 && color.b < -0.1, "{} {}", color.g, color.b);
+    });
+    with_card("background: color(rec2020 0 1 0)", |_, node, _| {
+        assert!(node.background.g > 1.0 && node.background.r < 0.0);
+    });
+    with_card("background: rgb(255 0 0)", |_, node, _| {
+        let color = node.background;
+        assert_eq!((color.r, color.g, color.b), (1.0, 0.0, 0.0));
+    });
+}

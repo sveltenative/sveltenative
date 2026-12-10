@@ -338,6 +338,33 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.push_back(static_cast<float>(command.clip_count));
       for (size_t clip = 0; clip < command.clip_count; ++clip) encodePath(out, command.clips[clip]);
     }
+    if (command.kind == 4) {
+      out.insert(out.end(), command.rect, command.rect + 4);
+      out.push_back(static_cast<float>(command.pixel_width));
+      out.push_back(static_cast<float>(command.pixel_height));
+    }
+    if (command.kind == 5) {
+      out.insert(out.end(), command.rect, command.rect + 4);
+      out.insert(out.end(), command.path.transform, command.path.transform + 6);
+      out.push_back(command.align);
+      out.push_back(command.slice ? 1.0f : 0.0f);
+      std::u16string href = utf16(command.text, command.text_len);
+      out.push_back(static_cast<float>(href.size()));
+      for (char16_t unit : href) out.push_back(static_cast<float>(unit));
+    }
+    if (command.kind == 6) {
+      out.insert(out.end(), command.rect, command.rect + 2);
+      out.insert(out.end(), command.path.transform, command.path.transform + 6);
+      out.insert(out.end(), {command.font.size, static_cast<float>(command.font.weight), command.font.italic ? 1.0f : 0.0f,
+                             command.font.letter_spacing});
+      encodePaint(out, command.paint);
+      encodeColor(out, command.stroke_color);
+      out.push_back(command.width);
+      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len)}) {
+        out.push_back(static_cast<float>(value.size()));
+        for (char16_t unit : value) out.push_back(static_cast<float>(unit));
+      }
+    }
     if (command.kind > 1) continue;
     encodePath(out, command.path);
     encodePaint(out, command.paint);
@@ -2096,6 +2123,27 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv*
   return out;
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
+                                                                              jint id) {
+  SnSvg svg = sn_core_svg(from(handle)->core, static_cast<uint32_t>(id));
+  size_t total = 0;
+  for (size_t i = 0; i < svg.count; ++i) {
+    const SnSvgCommand& command = svg.commands[i];
+    if (command.kind == 4) total += static_cast<size_t>(command.pixel_width) * command.pixel_height * 4;
+  }
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(total));
+  size_t at = 0;
+  for (size_t i = 0; i < svg.count; ++i) {
+    const SnSvgCommand& command = svg.commands[i];
+    if (command.kind != 4) continue;
+    size_t size = static_cast<size_t>(command.pixel_width) * command.pixel_height * 4;
+    env->SetByteArrayRegion(out, static_cast<jsize>(at), static_cast<jsize>(size),
+                            reinterpret_cast<const jbyte*>(command.pixels));
+    at += size;
+  }
+  return out;
+}
+
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
   return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
 }
@@ -2231,5 +2279,13 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
   delete host;
+}
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,
+                                                                jfloat length, jboolean closed, jfloatArray out) {
+  float intervals[2] = {0, 0};
+  uint8_t kind = sn_border_dash(dotted, thickness, length, closed, intervals);
+  env->SetFloatArrayRegion(out, 0, 2, intervals);
+  return kind;
 }
 }

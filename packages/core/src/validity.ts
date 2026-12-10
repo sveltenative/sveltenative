@@ -7,6 +7,8 @@ import {
   temporalRange,
 } from "./temporal.ts";
 
+type Attributes = Pick<ReadonlyMap<string, string>, "get" | "has">;
+
 type ValidityFlag =
   | "valueMissing"
   | "typeMismatch"
@@ -25,7 +27,7 @@ export type Constraints = {
   value: string;
   rawValue: string;
   defaultValue: string | null;
-  attributes: ReadonlyMap<string, string>;
+  attributes: Attributes;
   isMissing: boolean;
   isUserEdited: boolean;
   customMessage: string;
@@ -61,10 +63,7 @@ function trimWhitespace(text: string): string {
   return text.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 }
 
-function rangeValue(
-  value: string,
-  attributes: ReadonlyMap<string, string>,
-): string {
+function rangeValue(value: string, attributes: Attributes): string {
   const min = parseNumber(attributes.get("min")) ?? 0;
   const max = Math.max(min, parseNumber(attributes.get("max")) ?? 100);
   const range = numberRange(attributes, null);
@@ -81,7 +80,7 @@ function rangeValue(
 export function sanitizeValue(
   type: string,
   value: string,
-  attributes: ReadonlyMap<string, string>,
+  attributes: Attributes,
 ): string {
   switch (type) {
     case "number": {
@@ -194,7 +193,7 @@ type Range = {
 };
 
 function numberRange(
-  attributes: ReadonlyMap<string, string>,
+  attributes: Attributes,
   defaultValue: string | null,
 ): Range {
   const min = parseNumber(attributes.get("min"));
@@ -451,7 +450,7 @@ export function validate(constraints: Constraints): Validity {
 function temporalState(
   type: string,
   value: string,
-  attributes: ReadonlyMap<string, string>,
+  attributes: Attributes,
 ): "in" | "out" | null {
   const number = parseTemporal(type, value);
   if (number == null) return "in";
@@ -472,7 +471,7 @@ export function valueAsNumber(type: string, value: string): number {
 export function rangeState(
   type: string,
   value: string,
-  attributes: ReadonlyMap<string, string>,
+  attributes: Attributes,
   defaultValue: string | null,
 ): "in" | "out" | null {
   if (type === "range") return "in";

@@ -256,6 +256,10 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         true
     }
 
+    fn parse_nth_child_of(&self) -> bool {
+        true
+    }
+
     fn parse_host(&self) -> bool {
         true
     }

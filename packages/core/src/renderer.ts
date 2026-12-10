@@ -6,6 +6,7 @@ import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import { AttributeMap } from "./dom/attributes.ts";
 import {
   keepObserving,
   queueAttribute,
@@ -112,6 +113,8 @@ const VALIDATED_TAGS = new Set([
 const validated = new Set<SNElement>();
 const validation = { isStale: false };
 
+const watched = new Map<string, Set<SNElement>>();
+
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -134,6 +137,7 @@ class Bridge {
     }
 
     this.elements.delete(node.nodeId);
+    watched.get(node.tag)?.delete(node);
     for (const child of node.nodes()) this.forget(child);
   }
 
@@ -827,7 +831,7 @@ export class SNElement extends SNContainer {
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
-  readonly attributes = new Map<string, string>();
+  readonly attributes = new AttributeMap(this);
   scrollPosition = { x: 0, y: 0 };
   naturalWidth = 0;
   naturalHeight = 0;
@@ -1667,22 +1671,38 @@ export class SNElement extends SNContainer {
     );
   }
 
-  scrollIntoView(): void {
-    const { html, body } = roots();
-    let node = this.parent;
-    while (node !== html && node instanceof SNElement) {
-      if (node !== body && isScrollContainer(node)) {
-        const box = node.getBoundingClientRect();
-        revealIn(
-          this,
-          node,
-          box.left + borderOf(node, "left"),
-          box.top + borderOf(node, "top"),
-        );
-      }
-      node = node.parent;
+  scrollIntoView(
+    options:
+      | boolean
+      | {
+          block?: ScrollAlignment;
+          inline?: ScrollAlignment;
+          behavior?: string;
+        } = true,
+  ): void {
+    const { block = "start", inline = "nearest" } =
+      typeof options === "boolean"
+        ? { block: options ? "start" : "end" }
+        : options;
+    for (const [scroller, port] of scrollports(this)) {
+      const target = this.getBoundingClientRect();
+      const dx = alignment(
+        target.left,
+        target.right,
+        port.left,
+        port.right,
+        inline,
+      );
+      const dy = alignment(
+        target.top,
+        target.bottom,
+        port.top,
+        port.bottom,
+        block,
+      );
+      if (dx !== 0 || dy !== 0)
+        scroller.scrollTo(scroller.scrollLeft + dx, scroller.scrollTop + dy);
     }
-    revealIn(this, html, 0, 0);
   }
 
   focus(): void {
@@ -1778,7 +1798,7 @@ function serialize(node: SNChild): string {
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
   if (node instanceof SNComment) return `<!--${node.data}-->`;
-  const attributes = [...node.attributes]
+  const attributes = [...node.attributes.entries()]
     .map(
       ([name, value]) =>
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
@@ -2146,8 +2166,15 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
+export function watchElements(tag: string): Set<SNElement> {
+  const found = watched.get(tag) ?? new Set<SNElement>();
+  watched.set(tag, found);
+  return found;
+}
+
 function createElement(name: string): SNElement {
   const element = bridge.register(new SNElement(bridge.id(), name));
+  watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
     validated.add(element);
@@ -2193,6 +2220,7 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const element = createElement(node.tagName);
+  watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
   const parent = element.templateFragment() ?? element;
@@ -2216,7 +2244,7 @@ function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
     const copy = createElement(node.tag);
-    for (const [name, value] of node.attributes)
+    for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
     if (!isDeep) return copy;
     copyChildren(node, copy);
@@ -2252,6 +2280,87 @@ function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
 }
 
+type ScrollAlignment = "start" | "center" | "end" | "nearest";
+
+const SCROLLING = new Set(["auto", "scroll"]);
+
+function rectFrom(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): DOMRectLike {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function scrollport(element: SNElement): DOMRectLike {
+  const box = element.getBoundingClientRect();
+  return rectFrom(
+    box.left + borderOf(element, "left"),
+    box.top + borderOf(element, "top"),
+    box.right - borderOf(element, "right"),
+    box.bottom - borderOf(element, "bottom"),
+  );
+}
+
+export function scrollports(
+  element: SNElement,
+): Array<[SNElement, DOMRectLike]> {
+  bridge.flush();
+  const out: Array<[SNElement, DOMRectLike]> = [];
+  let current = element.parent;
+  while (current !== body && current !== html && current instanceof SNElement) {
+    if (current.attributes.has("data-sveltenative-surface")) return out;
+    if (
+      SCROLLING.has(computedOf(current, "overflow-x")) ||
+      SCROLLING.has(computedOf(current, "overflow-y"))
+    )
+      out.push([current, scrollport(current)]);
+    current = current.parent;
+  }
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  out.push([html, rectFrom(0, 0, width, height)]);
+  return out;
+}
+
+function alignment(
+  start: number,
+  end: number,
+  portStart: number,
+  portEnd: number,
+  align: ScrollAlignment,
+): number {
+  const alignStart = start - portStart;
+  const alignEnd = end - portEnd;
+  switch (align) {
+    case "start": {
+      return alignStart;
+    }
+    case "end": {
+      return alignEnd;
+    }
+    case "center": {
+      return (alignStart + alignEnd) / 2;
+    }
+    case "nearest": {
+      if (start < portStart && end > portEnd) return 0;
+      const isLarger = end - start > portEnd - portStart;
+      if (start < portStart) return isLarger ? alignEnd : alignStart;
+      if (end > portEnd) return isLarger ? alignStart : alignEnd;
+      return 0;
+    }
+  }
+}
+
 function contentSize(element: SNElement): [number, number, number, number] {
   bridge.flush();
   const [width = 0, height = 0, originX = 0, originY = 0] =
@@ -2267,34 +2376,6 @@ function borderOf(
     computedOf(element, `border-${side}-width`).replace("px", ""),
   );
   return Number.isNaN(width) ? 0 : width;
-}
-
-function isScrollContainer(element: SNElement): boolean {
-  return ["overflow-x", "overflow-y"].some(
-    (property) => !["visible", "clip"].includes(computedOf(element, property)),
-  );
-}
-
-function nearest(start: number, size: number, port: number): number {
-  const end = start + size;
-  if (start < 0 && end > port) return 0;
-  if (start < 0) return size <= port ? start : end - port;
-  if (end > port) return size <= port ? end - port : start;
-  return 0;
-}
-
-function revealIn(
-  element: SNElement,
-  scroller: SNElement,
-  left: number,
-  top: number,
-): void {
-  const rect = element.getBoundingClientRect();
-  scroller.scrollTo(
-    scroller.scrollLeft +
-      nearest(rect.left - left, rect.width, scroller.clientWidth),
-    scroller.scrollTop + rect.top - top,
-  );
 }
 
 function computedOf(element: SNElement, property: string): string {

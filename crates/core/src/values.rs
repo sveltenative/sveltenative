@@ -521,6 +521,13 @@ fn dynamic(color: &Color) -> Option<DynamicColor> {
     parsed(color).map(|(space, values)| leave(components(space.2, values), space))
 }
 
+impl Rgba {
+    pub fn extended(self) -> [f32; 3] {
+        let [r, g, b, _] = dynamic_of(self).convert(ColorSpaceTag::Srgb).components;
+        [r, g, b]
+    }
+}
+
 fn dynamic_of(color: Rgba) -> DynamicColor {
     let space = color
         .modern

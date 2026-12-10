@@ -14,6 +14,7 @@ import {
   flush,
   html,
   onFlush,
+  scrollports,
   SNElement,
 } from "#renderer";
 import { callHost } from "#web/channel";
@@ -185,23 +186,59 @@ function surfaceOf(element: SNElement): SNElement | null {
   return null;
 }
 
-function point(args: Array<string>): {
-  x: number;
-  y: number;
-  surface?: number;
-} {
+type Point = { x: number; y: number; surface?: number };
+
+function describe(element: SNElement): string {
+  const id = element.attributes.get("id");
+  const className = element.attributes.get("class");
+  return `<${element.tag}${id == null ? "" : `#${id}`}${className == null || className === "" ? "" : `.${className.trim().replaceAll(/\s+/g, ".")}`}>`;
+}
+
+function center(element: SNElement): { x: number; y: number } {
+  const rect = rectOf(element);
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+function isInside(
+  element: SNElement,
+  { x, y }: { x: number; y: number },
+): boolean {
+  return scrollports(element).every(
+    ([, port]) =>
+      x >= port.left && x < port.right && y >= port.top && y < port.bottom,
+  );
+}
+
+function actionable(element: SNElement): Point {
+  const surface = surfaceOf(element);
+  if (!isInside(element, center(element))) {
+    element.scrollIntoView({ block: "center", inline: "center" });
+    settle();
+  }
+  const target = center(element);
+  if (!isInside(element, target))
+    throw new Error(`${describe(element)} cannot be scrolled into view`);
+  if (surface != null) return { ...target, surface: surface.nodeId };
+  const hit = host().hitTest?.(target.x, target.y);
+  if (hit === undefined) return target;
+  const cover = hit == null ? undefined : elementById(hit);
+  let current: SNParent | null = cover ?? null;
+  while (current !== element && current instanceof SNElement)
+    current = current.parent;
+  if (current !== element) {
+    throw new Error(
+      `${describe(element)} is covered by ${cover == null ? "nothing that takes touches" : describe(cover)} at ${Math.round(target.x)},${Math.round(target.y)}`,
+    );
+  }
+  return target;
+}
+
+function point(args: Array<string>): Point {
   const target = args.join(" ");
   const coordinates = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(target);
   if (coordinates != null)
     return { x: Number(coordinates[1]), y: Number(coordinates[2]) };
-  const element = find(target);
-  const rect = rectOf(element);
-  const surface = surfaceOf(element);
-  return {
-    x: rect.x + rect.width / 2,
-    y: rect.y + rect.height / 2,
-    ...(surface != null && { surface: surface.nodeId }),
-  };
+  return actionable(find(target));
 }
 
 function surfaces(): unknown {
@@ -388,6 +425,7 @@ function type(args: Array<string>): unknown {
   const element = find(selector);
   if (!element.isTextControl)
     throw new Error(`<${element.tag}> does not take text`);
+  actionable(element);
   const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
   if (native.type == null) emulateTyping(element, text, settle);
   else native.type(element.nodeId, text);

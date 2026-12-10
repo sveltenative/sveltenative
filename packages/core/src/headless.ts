@@ -71,7 +71,15 @@ export type Options = {
 };
 
 export type SvgCommand = {
-  kind: "fill" | "stroke" | "push" | "pop";
+  kind:
+    | "fill"
+    | "stroke"
+    | "push"
+    | "pop"
+    | "image"
+    | "shape"
+    | "picture"
+    | "text";
   node: number | null;
   transform: Array<number>;
   bounds: Array<number> | null;

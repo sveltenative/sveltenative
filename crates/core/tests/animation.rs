@@ -381,3 +381,19 @@ fn measure_frame_cost() {
     assert!((width(&mut core, 203) - 250.0).abs() < 1.0);
     eprintln!("frame cost: 50 transforms {spin:.1} us, width on a list item {grow:.1} us");
 }
+
+#[test]
+fn svg_geometry_properties_transition() {
+    let (mut core, id) = core_with(
+        r#".a { r: 10px; cx: 0px; rx: 2px; d: path("M 0 0 L 10 0"); transition: all 1s linear; }
+           .b { r: 20px; cx: 40px; rx: 6px; d: path("M 0 0 L 20 10"); }"#,
+        "a",
+    );
+    set_class(&mut core, id, "a b");
+    core.tick(0.0);
+    core.tick(250.0);
+    assert_eq!(value(&mut core, id, "r"), "12.5px");
+    assert_eq!(value(&mut core, id, "cx"), "10px");
+    assert_eq!(value(&mut core, id, "rx"), "3px");
+    assert_eq!(value(&mut core, id, "d"), r#"path("M 0 0 L 12.5 2.5")"#);
+}
