@@ -2407,7 +2407,8 @@ pub(crate) fn export_svg(
                 out.node = *node;
                 out.rect = [run.x, run.y, run.width, run.ascent + run.descent];
                 out.path.transform = moved(
-                    &run.local
+                    &run.paint
+                        .or(run.local)
                         .map_or(*transform, |local| concat(transform, &local)),
                 );
                 out.text = run.text.as_ptr();

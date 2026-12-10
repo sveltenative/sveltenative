@@ -1385,7 +1385,8 @@ impl DisplayList {
                 run.width,
                 run.ascent + run.descent,
             ],
-            run.local
+            run.paint
+                .or(run.local)
                 .map_or(*transform, |local| concat(transform, &local)),
         )
     }

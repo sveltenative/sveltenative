@@ -14,6 +14,7 @@ pub struct Run {
     pub ascent: f32,
     pub descent: f32,
     pub local: Option<[f32; 6]>,
+    pub paint: Option<[f32; 6]>,
     pub family: String,
     pub size: f32,
     pub weight: u16,
@@ -391,7 +392,7 @@ fn stretch(placed: &mut [Placed], flow: Flow, length: &TextLength, starts: &mut 
     starts.push(length.start);
 }
 
-fn turned(item: &Placed) -> Option<[f32; 6]> {
+fn turned(item: &Placed) -> (Option<[f32; 6]>, Option<[f32; 6]>) {
     let [x, y] = item.pos;
     let scale = item.scale;
     let rotate = item.first.rotate.filter(|&rotate| rotate != 0.0);
@@ -419,7 +420,7 @@ fn turned(item: &Placed) -> Option<[f32; 6]> {
         }
     };
     let Some(rotate) = rotate else {
-        return base;
+        return (base, None);
     };
     let [x, y] = match item.turn {
         Turn::None => center,
@@ -447,7 +448,11 @@ fn turned(item: &Placed) -> Option<[f32; 6]> {
         x - cos * x + sin * y,
         y - sin * x - cos * y,
     ];
-    Some(base.map_or(turn, |base| crate::vector::concat(&turn, &base)))
+    let Some(base) = base else {
+        return (Some(turn), None);
+    };
+    let paint = (item.turn == Turn::None).then(|| crate::vector::concat(&base, &turn));
+    (Some(crate::vector::concat(&turn, &base)), paint)
 }
 
 pub fn layout(
@@ -661,6 +666,7 @@ pub fn layout(
                 ascent: metrics.ascent,
                 descent: metrics.descent,
                 local: None,
+                paint: None,
                 family: style.font_family.to_string(),
                 size: style.font_size,
                 weight: style.font_weight,
@@ -824,7 +830,7 @@ pub fn layout(
             if item.first.on_path.is_some() {
                 return item.run;
             }
-            item.run.local = turned(&item);
+            (item.run.local, item.run.paint) = turned(&item);
             let [x, y] = item.pos;
             match item.turn {
                 Turn::None => {
