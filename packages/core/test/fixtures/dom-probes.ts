@@ -2466,4 +2466,59 @@ export const probes: Record<string, () => unknown> = {
     out.push(fragment.querySelectorAll("p, div").length);
     return out;
   },
+  async rects() {
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position: absolute; left: 10px; top: 20px; width: 30px; height: 40px";
+    document.body.append(box);
+    const describe = (value: object | null): Array<unknown> =>
+      value == null
+        ? ["null"]
+        : [
+            Object.prototype.toString.call(value),
+            value instanceof DOMRect,
+            value instanceof DOMRectReadOnly,
+            JSON.stringify(value),
+            Object.keys(value),
+          ];
+    const range = document.createRange();
+    range.selectNode(box);
+    const entry = await new Promise<IntersectionObserverEntry | null>(
+      (resolve) => {
+        const observer = new IntersectionObserver(([first]) => {
+          observer.disconnect();
+          resolve(first ?? null);
+        });
+        observer.observe(box);
+        setTimeout(resolve, 1000, null);
+      },
+    );
+    const list = box.getClientRects();
+    const made = new DOMRect(5, 6, -7, -8);
+    Reflect.set(made, "x", "9");
+    Reflect.set(made, "height", null);
+    const fixed = DOMRectReadOnly.fromRect({ x: 1, width: 2 });
+    const detached = document.createElement("div").getClientRects();
+    const out = [
+      describe(box.getBoundingClientRect()),
+      describe(list),
+      list.length,
+      list.item(0) === list[0],
+      list.item(-1),
+      [...list].length,
+      describe(range.getBoundingClientRect()),
+      describe(range.getClientRects()),
+      describe(entry?.boundingClientRect ?? null),
+      describe(entry?.intersectionRect ?? null),
+      describe(entry?.rootBounds ?? null),
+      describe(made),
+      Reflect.set(fixed, "x", 4),
+      describe(fixed),
+      describe(DOMRect.fromRect()),
+      detached.length,
+      describe(detached),
+    ];
+    box.remove();
+    return out;
+  },
 };

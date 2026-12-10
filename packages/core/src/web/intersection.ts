@@ -1,6 +1,7 @@
-import type { DOMRectLike, SNDocument } from "#renderer";
+import type { SNDocument } from "#renderer";
 import { html, nativeHost, onLayout, SNElement } from "#renderer";
 import { DOMException } from "./events.ts";
+import { DOMRectReadOnly } from "./geometry.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -9,9 +10,9 @@ export type IntersectionObserverEntry = {
   time: number;
   isIntersecting: boolean;
   intersectionRatio: number;
-  boundingClientRect: DOMRectLike;
-  intersectionRect: DOMRectLike;
-  rootBounds: DOMRectLike | null;
+  boundingClientRect: DOMRectReadOnly;
+  intersectionRect: DOMRectReadOnly;
+  rootBounds: DOMRectReadOnly | null;
 };
 
 type Options = {
@@ -28,17 +29,8 @@ type Callback = (
 const observers = new Set<IntersectionObserver>();
 const state = { isScheduled: false, scrollers: new Map<SNElement, boolean>() };
 
-function rectLike({ x, y, width, height }: Box): DOMRectLike {
-  return {
-    x,
-    y,
-    width,
-    height,
-    top: y,
-    left: x,
-    right: x + width,
-    bottom: y + height,
-  };
+function readOnly({ x, y, width, height }: Box): DOMRectReadOnly {
+  return new DOMRectReadOnly(x, y, width, height);
 }
 
 function intersect(a: Box, b: Box): Box | null {
@@ -167,11 +159,11 @@ export class IntersectionObserver {
       time,
       isIntersecting: visible != null,
       intersectionRatio: ratio,
-      boundingClientRect: box,
-      intersectionRect: rectLike(
+      boundingClientRect: readOnly(box),
+      intersectionRect: readOnly(
         visible ?? { x: 0, y: 0, width: 0, height: 0 },
       ),
-      rootBounds: rectLike(bounds),
+      rootBounds: readOnly(bounds),
     };
   }
   observe(target: SNElement): void {

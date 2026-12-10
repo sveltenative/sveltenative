@@ -50,6 +50,7 @@ import {
   UserActivation,
   withEventHandlers,
 } from "#web/events";
+import { DOMRectReadOnly } from "#web/geometry";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
@@ -485,7 +486,7 @@ function refreshMedia(): void {
 type Size = { inlineSize: number; blockSize: number };
 type ResizeEntry = {
   target: SNElement;
-  contentRect: ReturnType<SNElement["getBoundingClientRect"]>;
+  contentRect: DOMRectReadOnly;
   borderBoxSize: Array<Size>;
   contentBoxSize: Array<Size>;
   devicePixelContentBoxSize: Array<Size>;
@@ -534,15 +535,7 @@ class ResizeObserver {
       const size = [{ inlineSize: rect.width, blockSize: rect.height }];
       entries.push({
         target,
-        contentRect: {
-          ...rect,
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: rect.width,
-          bottom: rect.height,
-        },
+        contentRect: new DOMRectReadOnly(0, 0, rect.width, rect.height),
         borderBoxSize: size,
         contentBoxSize: size,
         devicePixelContentBoxSize: size,
