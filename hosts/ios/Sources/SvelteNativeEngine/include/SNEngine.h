@@ -24,6 +24,12 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineCookie:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
+- (void)engineShare:(double)identifier
+              title:(NSString *)title
+               text:(NSString *)text
+                url:(NSString *)url NS_SWIFT_NAME(engineShare(_:title:text:url:));
+- (NSString *)engineReadClipboard;
+- (void)engineWriteClipboard:(NSString *)text;
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -76,6 +82,7 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)back;
 - (void)visibility:(BOOL)hidden;
 - (void)keyboard:(double)inset;
+- (void)shared:(double)identifier done:(BOOL)done NS_SWIFT_NAME(shared(_:done:));
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolled(_:x:y:));
 - (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(scrolledNow(_:x:y:));

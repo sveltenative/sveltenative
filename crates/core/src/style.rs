@@ -2163,18 +2163,14 @@ pub(crate) fn substitute(
         }
         let end = end?;
         let inner = &rest[inner_start..end];
-        let (name, fallback) = match values::split_top_level(inner, ',').as_slice() {
-            [] => return None,
-            [name] => ((*name).to_owned(), None),
-            _ => {
-                let comma = inner.find(',')?;
-                (
-                    inner[..comma].trim().to_owned(),
-                    Some(inner[comma + 1..].trim()),
-                )
-            }
+        let (name, fallback) = match inner.split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
         };
-        let resolved = match vars.get(&name) {
+        if name.is_empty() {
+            return None;
+        }
+        let resolved = match vars.get(name) {
             Some(v) => Some(v.clone()),
             None => fallback.map(str::to_owned),
         }?;
@@ -2517,6 +2513,8 @@ pub struct Styler {
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
+    by_class: HashMap<String, Vec<usize>>,
+    unkeyed: Vec<usize>,
     content_rules: [Vec<(usize, usize)>; 3],
     font_generation: u32,
 }
@@ -2758,7 +2756,7 @@ fn matching_context(
         None,
         caches,
         QuirksMode::NoQuirks,
-        NeedsSelectorFlags::No,
+        NeedsSelectorFlags::Yes,
         MatchingForInvalidation::No,
     )
 }
@@ -2771,6 +2769,8 @@ impl Styler {
             layers: Layers::default(),
             registered: HashMap::default(),
             active: Vec::new(),
+            by_class: HashMap::default(),
+            unkeyed: Vec::new(),
             content_rules: Default::default(),
             font_generation: 0,
         };
@@ -2958,13 +2958,26 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
+        self.by_class.clear();
+        self.unkeyed.clear();
         self.content_rules = Default::default();
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if !rule.media.iter().all(|query| media_matches(query, env)) {
                     continue;
                 }
+                let index = self.active.len();
                 self.active.push((e, r));
+                if rule.classes.iter().all(Option::is_some) {
+                    let mut keys: Vec<&String> = rule.classes.iter().flatten().collect();
+                    keys.sort();
+                    keys.dedup();
+                    for key in keys {
+                        self.by_class.entry(key.clone()).or_default().push(index);
+                    }
+                } else {
+                    self.unkeyed.push(index);
+                }
                 if !rule
                     .declarations
                     .iter()
@@ -3084,17 +3097,28 @@ impl Styler {
         if wanted.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
-        let tag = lookup
-            .tree
-            .element(id)
-            .map_or("", |element| element.tag.as_str());
-        for &(e, r) in &self.active {
+        let data = lookup.tree.element(id);
+        let tag = data.map_or("", |element| element.tag.as_str());
+        let classes = data.map_or(&[][..], |element| element.classes.as_slice());
+        let mut candidates = self.unkeyed.clone();
+        for class in classes {
+            if let Some(indices) = self.by_class.get(class) {
+                candidates.extend_from_slice(indices);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        for index in candidates {
+            let (e, r) = self.active[index];
             let rule = self.rule(e, r);
             let mut best: Option<u32> = None;
-            for (selector, required) in rule.selectors.iter().zip(&rule.tags) {
+            for ((selector, required), class) in
+                rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
+            {
                 if required
                     .as_ref()
                     .is_some_and(|names| names[0] != tag && names[1] != tag)
+                    || class.as_ref().is_some_and(|class| !classes.contains(class))
                     || selector.pseudo_element().copied() != wanted
                 {
                     continue;

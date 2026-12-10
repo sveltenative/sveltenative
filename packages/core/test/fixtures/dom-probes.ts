@@ -2,7 +2,7 @@ export const probes: Record<string, () => unknown> = {
   innerText() {
     const host = document.createElement("div");
     host.innerHTML =
-      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table>';
+      '<p>One  two</p><span style="display:none">hidden</span><span style="visibility:hidden">invisible</span> three <b> bold </b><br>  four<div>  five  <div>six</div></div><pre>  a\n b</pre><table><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td></tr></table><span>seven </span><span>eight</span><i> nine</i>';
     const detached = host.cloneNode(true) as HTMLElement;
     document.body.append(host);
     const hidden = document.createElement("div");

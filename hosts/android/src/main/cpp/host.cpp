@@ -359,6 +359,9 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID share;
+  jmethodID readClipboard;
+  jmethodID writeClipboard;
   jmethodID focus;
   jmethodID blur;
   jmethodID scrollTo;
@@ -1303,6 +1306,34 @@ struct Host {
       e->DeleteLocalRef(target);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "share", function("share", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 4) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring title = javaString(e, args[1].asString(rt).utf16(rt));
+      jstring text = javaString(e, args[2].asString(rt).utf16(rt));
+      jstring link = javaString(e, args[3].asString(rt).utf16(rt));
+      call(rt, share, static_cast<jint>(args[0].asNumber()), title, text, link);
+      e->DeleteLocalRef(title);
+      e->DeleteLocalRef(text);
+      e->DeleteLocalRef(link);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
+      check(rt, e);
+      std::u16string out = nativeString(e, text);
+      e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
+    bridge.setProperty(rt, "writeClipboard", function("writeClipboard", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
+      call(rt, writeClipboard, text);
+      e->DeleteLocalRef(text);
+      return jsi::Value::undefined();
+    }));
     auto byId = [this, &function](const char* name, jmethodID* method) {
       return function(name, 1, [this, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
         if (count > 0 && args[0].isNumber()) call(rt, *method, static_cast<jint>(args[0].asNumber()));
@@ -1580,6 +1611,10 @@ struct Host {
     enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
   }
 
+  void shared(int id, bool done) {
+    enter([&] { callBridge("shared", static_cast<double>(id), done); });
+  }
+
   void visibility(bool hidden) {
     enter([&] { callBridge("visibility", hidden); });
   }
@@ -1698,6 +1733,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+  host->readClipboard = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
+  host->writeClipboard = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
@@ -1840,6 +1878,10 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeBack(JNIEnv*, 
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
   from(handle)->keyboard(inset);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShared(JNIEnv*, jobject, jlong handle, jint id, jboolean done) {
+  from(handle)->shared(id, done);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,

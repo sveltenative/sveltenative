@@ -1,5 +1,7 @@
 package dev.sveltenative
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.AssetManager
 import android.net.Uri
@@ -204,6 +206,26 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     }
   }
 
+  fun share(id: Int, title: String, text: String, url: String) {
+    val body = listOf(text, url).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { title }
+    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, body)
+    if (title.isNotEmpty()) intent.putExtra(Intent.EXTRA_TITLE, title).putExtra(Intent.EXTRA_SUBJECT, title)
+    val chooser = Intent.createChooser(intent, title.ifEmpty { null }).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val isStarted = runCatching { view.context.startActivity(chooser) }.isSuccess
+    handler.post { if (handle != 0L) nativeShared(handle, id, isStarted) }
+  }
+
+  fun readClipboard(): String {
+    val clip = clipboard.primaryClip ?: return ""
+    if (clip.itemCount == 0) return ""
+    return clip.getItemAt(0).coerceToText(view.context).toString()
+  }
+
+  fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
+
+  private val clipboard: ClipboardManager
+    get() = view.context.getSystemService(ClipboardManager::class.java)
+
   fun focus(id: Int) = view.focus(id)
 
   fun blur(id: Int) = view.blur(id)
@@ -265,6 +287,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeTab(handle: Long, backward: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
+
+  private external fun nativeShared(handle: Long, id: Int, done: Boolean)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)

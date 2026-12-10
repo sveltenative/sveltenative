@@ -9,7 +9,7 @@ import type { Point } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { keyboardChanged } from "./dom/window.ts";
+import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { loadFontFace } from "./headless-fonts.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessWeb } from "./headless-web.ts";
@@ -163,6 +163,13 @@ export class Headless {
   private viewport: Viewport;
   private time: number;
   readonly core = shared;
+  readonly shares: Array<{
+    id: number;
+    title: string;
+    text: string;
+    url: string;
+  }> = [];
+  clipboard = "";
   readonly natives: HeadlessNatives;
   readonly web = new HeadlessWeb();
 
@@ -210,6 +217,13 @@ export class Headless {
       native: (handle, name, method, props) =>
         this.natives.call(handle, name, method, props),
       web: (op, id, json, data) => this.web.call(op, id, json, data),
+      share: (id, title, text, url) => {
+        this.shares.push({ id, title, text, url });
+      },
+      readClipboard: () => this.clipboard,
+      writeClipboard: (text) => {
+        this.clipboard = text;
+      },
     };
     connect(host);
     settleAfterHostEvents(() => {
@@ -526,9 +540,18 @@ export class Headless {
     return isDone;
   }
 
+  finishShare(isDone: boolean): void {
+    const share = this.shares.shift();
+    if (share != null) nativeHost()?.shared?.(share.id, isDone);
+  }
+
   resize(viewport: Viewport): void {
+    const { width, height } = this.viewport;
     this.viewport = viewport;
     this.core.setViewport(viewport);
+    if (viewport.width === width && viewport.height === height) return;
+    this.settle();
+    viewportResized();
   }
 
   setScale(scale: number): void {

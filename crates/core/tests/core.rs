@@ -229,6 +229,7 @@ fn incremental_updates_match_a_full_update() {
         ".c + .c { border-top: 1px solid } li:first-child { height: 11px } li:last-child { height: 14px }",
         ".a ~ .d { width: 50px } li:nth-child(2n) { height: 12px } div:nth-last-child(3n) { padding-top: 2px }",
         ".b + .d .c { margin-right: 6px } li:first-child .c { width: 9px }",
+        "div:has(> .x) { padding-left: 7px } .a:has(.e) .c { width: 13px } li:has(+ .b) { height: 15px } :has(> input:last-child) ~ p { margin-left: 3px } p:has(span:empty) { padding-top: 5px }",
     ];
     let mut patched = 0;
     let seeds = (1..7u32).map(|n| n.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995);

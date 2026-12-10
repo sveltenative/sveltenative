@@ -925,6 +925,48 @@ fn a_resize_restyles_only_what_depends_on_the_viewport() {
 }
 
 #[test]
+fn var_with_an_empty_fallback_substitutes_nothing() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".dim { --tw-blur: blur(0.5px); --tw-grayscale: grayscale(100%); filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-grayscale,) var(--tw-sepia,); }
+         .none { filter: var(--tw-blur,) var(--tw-sepia,); }",
+    );
+    let dim = b.element(BODY, "div", &[("class", "dim")]);
+    let none = b.element(BODY, "div", &[("class", "none")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, dim, "filter"), "blur(0.5px) grayscale(1)");
+    assert_eq!(value(&mut core, none, "filter"), "none");
+}
+
+#[test]
+fn has_matches_relative_selectors_and_follows_changes() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".item { margin-bottom: 16px; }
+         .item:last-child:has(> div:empty) { margin-bottom: 0; }
+         .card:has(.on) .label { color: red; }",
+    );
+    let form = b.element(BODY, "form", &[]);
+    let item = b.element(form, "p", &[("class", "item")]);
+    let message = b.element(item, "div", &[]);
+    let card = b.element(BODY, "section", &[("class", "card")]);
+    let toggle = b.element(card, "span", &[]);
+    let label = b.element(card, "b", &[("class", "label")]);
+    let mut core = b.core();
+    assert_eq!(value(&mut core, item, "margin-bottom"), "0px");
+    assert_eq!(value(&mut core, label, "color"), "rgb(0, 0, 0)");
+    set_attr(&mut core, toggle, "class", "on");
+    assert_eq!(value(&mut core, label, "color"), "rgb(255, 0, 0)");
+    let strings = vec!["Required".to_owned()];
+    core.apply(
+        &[op::CREATE_TEXT, 99, 0, op::INSERT, message, 99, op::NONE],
+        &strings,
+    )
+    .expect("insert text");
+    assert_eq!(value(&mut core, item, "margin-bottom"), "16px");
+}
+
+#[test]
 fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
     let mut b = Builder::new();
     b.sheet(

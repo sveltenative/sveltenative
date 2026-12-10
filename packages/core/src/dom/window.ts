@@ -38,6 +38,7 @@ import {
   UIEvent,
   withEventHandlers,
 } from "#web/events";
+import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -574,6 +575,13 @@ export function keyboardChanged(inset: number): void {
   dispatch(visualViewport, event);
 }
 
+export function viewportResized(): void {
+  fireOnWindow(new Event("resize"));
+  const event = new Event("resize");
+  event.isTrusted = true;
+  dispatch(visualViewport, event);
+}
+
 function windowScroll(
   x: number | { left?: number; top?: number; behavior?: string } = {},
   y = 0,
@@ -616,6 +624,7 @@ export function installWindow(): void {
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
+    ...installSharing(host, () => location.href),
   });
   define("screen", {
     get width() {
@@ -721,6 +730,7 @@ export function installWindow(): void {
     return true;
   };
   host.keyboard = keyboardChanged;
+  host.resized = viewportResized;
   host.visibility = (isHidden) => {
     document.visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });
