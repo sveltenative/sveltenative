@@ -250,7 +250,6 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 
 - `navigator.share` and `navigator.canShare` take `title`, `text`, and `url`, and the url resolves against the page the way Chromium does it. A share with no fields, a bad url, or `files` rejects with a `TypeError`, and a second share while one is open rejects with an `InvalidStateError`. Neither checks for user activation.
 - iOS shows UIActivityViewController with the text and the url as items, and the promise settles from its completion handler: it resolves when the user picks a target and rejects with an `AbortError` on cancel. Android sends `ACTION_SEND` through `Intent.createChooser`, with the text and url joined by a space as `EXTRA_TEXT` and the title as `EXTRA_TITLE` and `EXTRA_SUBJECT`. The chooser reports nothing back without an `IntentSender`, so the promise resolves once it opens.
-- `navigator.clipboard` has `readText` and `writeText` over UIPasteboard and ClipboardManager, without Chromium's focus and permission checks.
 - Because `navigator.share` and `navigator.clipboard` exist only when the host implements them, feature detection works on the headless host too.
 - Prior art checked: the Web Share and Clipboard API specs, React Native's `Share` module (UIActivityViewController, and `ACTION_SEND` through a chooser), and Expo's `expo-clipboard`.
 

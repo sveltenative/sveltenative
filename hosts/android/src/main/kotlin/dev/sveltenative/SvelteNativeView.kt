@@ -394,6 +394,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
+  internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
+
   internal fun nodeView(id: Int): NodeView? = views[id]
 
   internal fun embed(id: Int) {
@@ -471,6 +473,14 @@ public class SvelteNativeView @JvmOverloads public constructor(
         KeyEvent.KEYCODE_TAB -> "Tab"
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
         KeyEvent.KEYCODE_SPACE -> " "
+        KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+        KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+        KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+        KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+        KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+        KeyEvent.KEYCODE_MOVE_END -> "End"
         else -> return false
       }
     if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.action == KeyEvent.ACTION_MULTIPLE) return false

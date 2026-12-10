@@ -2,7 +2,6 @@ import SvelteNativeCore
 import SwiftUI
 import Translation
 import UIKit
-import UniformTypeIdentifiers
 
 private let handleReach: CGFloat = 22
 
@@ -209,12 +208,5 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
 
   private func present(_ controller: UIViewController) {
     presenter()?.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
-  }
-
-  static func write(text: String, html: String) {
-    var item: Dictionary<String, Any> = [:]
-    if !text.isEmpty { item[UTType.plainText.identifier] = text }
-    if !html.isEmpty { item[UTType.html.identifier] = html }
-    UIPasteboard.general.setItems([item])
   }
 }

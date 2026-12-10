@@ -60,13 +60,5 @@ export function installSharing(
       });
     };
   }
-  const { readClipboard, writeClipboard } = host ?? {};
-  if (readClipboard != null && writeClipboard != null)
-    extras.clipboard = {
-      readText: async () => readClipboard(),
-      writeText: async (text: string) => {
-        writeClipboard(text);
-      },
-    };
   return extras;
 }

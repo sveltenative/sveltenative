@@ -20,6 +20,12 @@ import {
   wordBreaks,
 } from "#renderer";
 import { callHost, onHostEvent } from "#web/channel";
+import {
+  ClipboardEvent,
+  DataTransfer,
+  textEntries,
+  writeClipboard,
+} from "#web/clipboard";
 import { Event, MouseEvent } from "#web/events";
 import type { TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
@@ -80,39 +86,6 @@ const state: {
   drag: null,
   shown: "null",
 };
-
-export class DataTransfer {
-  private readonly items = new Map<string, string>();
-
-  get types(): Array<string> {
-    return [...this.items.keys()];
-  }
-
-  getData(format: string): string {
-    return this.items.get(format.toLowerCase()) ?? "";
-  }
-
-  setData(format: string, data: string): void {
-    this.items.set(format.toLowerCase(), data);
-  }
-
-  clearData(format?: string): void {
-    if (format == null) this.items.clear();
-    else this.items.delete(format.toLowerCase());
-  }
-}
-
-export class ClipboardEvent extends Event {
-  readonly clipboardData: DataTransfer | null;
-
-  constructor(
-    type: string,
-    init: EventInit & { clipboardData?: DataTransfer | null } = {},
-  ) {
-    super(type, init);
-    this.clipboardData = init.clipboardData ?? null;
-  }
-}
 
 function asTree(node: object): TreeNode {
   return node as TreeNode;
@@ -729,8 +702,7 @@ function didCopy(): boolean {
   const html = event.defaultPrevented
     ? data.getData("text/html")
     : clipboardHtml(range);
-  if (text !== "" || html !== "")
-    callHost("clipboard.write", 0, { text, html });
+  if (text !== "" || html !== "") writeClipboard(textEntries(text, html));
   return true;
 }
 

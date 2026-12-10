@@ -595,6 +595,10 @@ private let measure: SnMeasure = { context, text, font in
     engine?.key(control.nodeID, key: "Enter") ?? true
   }
 
+  func textControlShouldPaste(_ control: any TextControl) -> Bool {
+    engine?.action(control.nodeID, name: "paste", value: Clipboard.pasteValue()) ?? true
+  }
+
   func textControlDidChangeSelection(_ control: any TextControl) {
     web.selectionChanged(control)
   }
@@ -817,6 +821,14 @@ private let measure: SnMeasure = { context, text, font in
     switch key.keyCode {
     case .keyboardReturnOrEnter, .keypadEnter: name = "Enter"
     case .keyboardSpacebar: name = " "
+    case .keyboardLeftArrow: name = "ArrowLeft"
+    case .keyboardRightArrow: name = "ArrowRight"
+    case .keyboardUpArrow: name = "ArrowUp"
+    case .keyboardDownArrow: name = "ArrowDown"
+    case .keyboardPageUp: name = "PageUp"
+    case .keyboardPageDown: name = "PageDown"
+    case .keyboardHome: name = "Home"
+    case .keyboardEnd: name = "End"
     default: return false
     }
     return engine?.hardwareKey(name, down: down, shift: key.modifierFlags.contains(.shift), repeat: false) ?? false
@@ -976,14 +988,6 @@ private let measure: SnMeasure = { context, text, font in
       self?.engine?.shared(identifier, done: completed)
     }
     presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
-  }
-
-  public func engineReadClipboard() -> String {
-    UIPasteboard.general.string ?? ""
-  }
-
-  public func engineWriteClipboard(_ text: String) {
-    UIPasteboard.general.string = text
   }
 
   public func engineFocus(_ target: UInt32) {

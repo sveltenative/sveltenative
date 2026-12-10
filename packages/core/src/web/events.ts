@@ -425,6 +425,10 @@ export class UserActivation {
 
 export const userActivation = new UserActivation();
 
+export function consumeActivation(): void {
+  activation().last = -Infinity;
+}
+
 export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
 }
@@ -778,6 +782,7 @@ export class FocusEvent extends UIEvent {
 
 export type InputEventInit = UIEventInit & {
   data?: string | null;
+  dataTransfer?: object | null;
   inputType?: string;
   isComposing?: boolean;
 };
@@ -786,10 +791,12 @@ export class InputEvent extends UIEvent {
   readonly data: string | null;
   readonly inputType: string;
   readonly isComposing: boolean;
+  readonly dataTransfer: object | null;
 
   constructor(type: string, init: InputEventInit = {}) {
     super(type, init);
     this.data = init.data ?? null;
+    this.dataTransfer = init.dataTransfer ?? null;
     this.inputType = init.inputType ?? "";
     this.isComposing = init.isComposing ?? false;
   }
@@ -821,6 +828,15 @@ export class SubmitEvent extends Event {
   ) {
     super(type, init);
     this.submitter = init.submitter ?? null;
+  }
+}
+
+export class FormDataEvent extends Event {
+  readonly formData: object;
+
+  constructor(type: string, init: EventInit & { formData: object }) {
+    super(type, init);
+    this.formData = init.formData;
   }
 }
 

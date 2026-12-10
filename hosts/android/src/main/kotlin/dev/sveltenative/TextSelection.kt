@@ -1,8 +1,6 @@
 package dev.sveltenative
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -198,13 +196,5 @@ internal class TextSelectionOverlay(
   private fun share() {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-  }
-
-  companion object {
-    fun write(context: Context, text: String, html: String) {
-      val clipboard = context.getSystemService(ClipboardManager::class.java)
-      val clip = if (html.isEmpty()) ClipData.newPlainText("", text) else ClipData.newHtmlText("", text, html)
-      clipboard.setPrimaryClip(clip)
-    }
   }
 }

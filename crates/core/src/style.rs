@@ -4577,12 +4577,19 @@ impl Styler {
         }
         let mut declared: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
+        let mut all: Option<String> = None;
         for m in matched
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
         {
             let value = substitute(&m.declaration.value, &vars, 0)
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
+            if m.declaration.name == "all" {
+                declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
+                all = Some(value.trim().to_owned());
+                continue;
+            }
             let flips = rtl && is_inline_relative(&m.declaration.name);
             for (longhand, v) in expand(&m.declaration.name, value.trim()) {
                 let longhand = if flips {
@@ -4601,7 +4608,11 @@ impl Styler {
             }
         }
 
-        let mut style = ComputedStyle::inheriting(parent, initial);
+        let mut style = match all.as_deref() {
+            Some("initial") => ComputedStyle::inheriting(initial, initial),
+            Some("inherit") => ComputedStyle::inheriting(parent, parent),
+            _ => ComputedStyle::inheriting(parent, initial),
+        };
         style.vars = vars;
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
@@ -4613,7 +4624,9 @@ impl Styler {
             let name = m.declaration.name.as_str();
             m.origin == Origin::Author
                 && (name.starts_with("background")
-                    || (name.starts_with("border") && !name.contains("radius")))
+                    && !matches!(name, "background-repeat" | "background-blend-mode")
+                    || name.starts_with("border")
+                        && !matches!(name, "border-collapse" | "border-spacing"))
         });
         let [cqw, cqh] = if self.dependencies.containers
             || lookup
