@@ -287,6 +287,15 @@ async function dev(
   process.once("SIGTERM", () => void stop());
 }
 
+function pickedFile(file: string): string {
+  const resolved = path.resolve(file);
+  return JSON.stringify({
+    name: path.basename(resolved),
+    path: resolved,
+    data: readFileSync(resolved).toString("base64"),
+  });
+}
+
 async function drive(
   op: string,
   args: Array<string>,
@@ -300,7 +309,11 @@ async function drive(
   const controller = await Controller.connect(server(port).url);
   try {
     const [target] = await resolveTargets(controller, on);
-    const value = await controller.drive(op, args, target);
+    const value = await controller.drive(
+      op,
+      op === "pick" ? args.map((file) => pickedFile(file)) : args,
+      target,
+    );
     if (op === "screenshot") {
       const file = path.resolve(out);
       writeFileSync(

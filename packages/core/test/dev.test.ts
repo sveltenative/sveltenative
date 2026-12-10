@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import {
   cpSync,
   mkdtempSync,
@@ -141,6 +142,33 @@ it("drags a finger through the host's touch handling", async () => {
   await expect(drive("drag", ["1", "2"])).rejects.toThrow(
     "drag needs <x1> <y1> <x2> <y2>",
   );
+});
+
+function pickedFile(name: string, text: string): string {
+  return JSON.stringify({ name, data: Buffer.from(text).toString("base64") });
+}
+
+it("completes an open file picker with fixture files", async () => {
+  await expect(drive("pick", [pickedFile("a.txt", "a")])).rejects.toThrow(
+    "no file picker is open",
+  );
+  await drive("eval", [
+    "globalThis.picked = []; const input = document.createElement('input'); input.type = 'file'; input.multiple = true; input.id = 'picker'; input.addEventListener('change', async () => { for (const file of input.files) picked.push([file.name, await file.text()]); }); document.body.append(input); 0",
+  ]);
+  await drive("tap", ["#picker"]);
+  expect(
+    await drive("pick", [
+      pickedFile("a.txt", "first"),
+      pickedFile("b.txt", "second!"),
+    ]),
+  ).toEqual({ picked: ["a.txt", "b.txt"] });
+  await until(
+    async () => ((await drive("eval", ["picked.length"])) as number) === 2,
+  );
+  expect(await drive("eval", ["picked"])).toEqual([
+    ["a.txt", "first"],
+    ["b.txt", "second!"],
+  ]);
 });
 
 it("runs timers on the seekable clock", async () => {

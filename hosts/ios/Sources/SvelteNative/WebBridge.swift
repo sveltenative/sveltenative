@@ -123,6 +123,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "file.pick": pick(id, detail)
+    case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
     case "upload.start": startUpload(UInt32(id), detail)
     case "upload.chunk": if let data { uploads[UInt32(id)]?.write(data) }
     case "upload.end": uploads.removeValue(forKey: UInt32(id))?.finish()
@@ -282,6 +283,29 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     presenter.present(picker, animated: true)
   }
 
+  private func complete(_ detail: Dictionary<String, Any>, _ data: Data) -> Bool {
+    guard picking != nil, let picker else { return false }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var offset = data.startIndex
+    var urls: Array<URL> = []
+    for file in detail["files"] as? Array<Dictionary<String, Any>> ?? [] {
+      let end = offset + (file["size"] as? Int ?? 0)
+      let url = directory.appendingPathComponent(file["name"] as? String ?? "file")
+      try? data[offset..<end].write(to: url)
+      urls.append(url)
+      offset = end
+    }
+    if let document = picker as? UIDocumentPickerViewController {
+      document.dismiss(animated: false)
+      documentPicker(document, didPickDocumentsAt: urls)
+      return true
+    }
+    picker.dismiss(animated: false)
+    deliver(urls.compactMap { NSItemProvider(contentsOf: $0) })
+    return true
+  }
+
   private func contentTypes(_ accept: Array<String>) -> Array<UTType> {
     let types = accept.compactMap { token -> UTType? in
       if token.hasPrefix(".") { return UTType(filenameExtension: String(token.dropFirst())) }
@@ -316,7 +340,10 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: Array<PHPickerResult>) {
     picker.dismiss(animated: true)
-    let providers = results.map(\.itemProvider)
+    deliver(results.map(\.itemProvider))
+  }
+
+  private func deliver(_ providers: Array<NSItemProvider>) {
     Task { @MainActor [weak self] in
       var files: Array<PickedFile> = []
       for provider in providers {

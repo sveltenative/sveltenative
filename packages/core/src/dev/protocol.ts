@@ -96,6 +96,11 @@ export const OPERATIONS = {
     summary:
       "Long-presses the matched element, which opens its context menu if it has one.",
   },
+  pick: {
+    args: "<file>...",
+    summary:
+      "Completes the open file picker with these files, through the same host path a user's pick takes.",
+  },
   goto: {
     args: "<url>",
     summary:

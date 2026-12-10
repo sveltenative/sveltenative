@@ -16,6 +16,7 @@ import {
   onFlush,
   SNElement,
 } from "#renderer";
+import { callHost } from "#web/channel";
 import type { Op } from "./protocol.ts";
 import { devState } from "./state.ts";
 
@@ -394,6 +395,61 @@ function type(args: Array<string>): unknown {
   return { value: element.value };
 }
 
+const BASE64 = new Map(
+  Array.from(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+    (char, index) => [char, index],
+  ),
+);
+
+function fromBase64(text: string): Uint8Array {
+  const out = new Uint8Array(
+    Math.floor((text.replace(/=+$/, "").length * 3) / 4),
+  );
+  let bits = 0;
+  let value = 0;
+  let index = 0;
+  for (const char of text) {
+    const digit = BASE64.get(char);
+    if (digit == null) continue;
+    value = ((value << 6) | digit) & 0xff_ff_ff;
+    bits += 6;
+    if (bits < 8) continue;
+    bits -= 8;
+    out[index++] = (value >> bits) & 0xff;
+  }
+  return out;
+}
+
+function pick(args: Array<string>): unknown {
+  const files = args.map(
+    (arg) => JSON.parse(arg) as { name: string; data: string },
+  );
+  const parts = files.map((file) => fromBase64(file.data));
+  let length = 0;
+  for (const part of parts) length += part.byteLength;
+  const data = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    data.set(part, offset);
+    offset += part.byteLength;
+  }
+  const isPicked = callHost(
+    "file.complete",
+    0,
+    {
+      files: files.map((file, index) => ({
+        name: file.name,
+        size: parts[index]?.byteLength ?? 0,
+      })),
+    },
+    data.buffer,
+  );
+  if (isPicked !== true) throw new Error("no file picker is open");
+  settle();
+  return { picked: files.map((file) => file.name) };
+}
+
 function scroll(args: Array<string>): unknown {
   const native = host();
   const [selector = "html", dx = "0", dy = "0"] = args;
@@ -504,6 +560,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "scroll": {
       return scroll(args);
+    }
+    case "pick": {
+      return pick(args);
     }
     case "eval": {
       return serializable(
