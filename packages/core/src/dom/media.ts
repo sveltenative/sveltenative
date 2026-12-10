@@ -14,6 +14,7 @@ import {
 } from "#renderer";
 import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
+import { idl, slotted } from "#web/idl";
 import { presentation } from "./canvas.ts";
 
 export const MEDIA_VIEW = "#media";
@@ -70,53 +71,79 @@ type Task = { media: Media; run: () => void };
 type Waiter = { resolve: () => void; reject: (error: unknown) => void };
 type Frame = { id: number; width: number; height: number };
 
-export class MediaError {
-  static readonly MEDIA_ERR_ABORTED = 1;
-  static readonly MEDIA_ERR_NETWORK = 2;
-  static readonly MEDIA_ERR_DECODE = 3;
-  static readonly MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-  readonly MEDIA_ERR_ABORTED = 1;
-  readonly MEDIA_ERR_NETWORK = 2;
-  readonly MEDIA_ERR_DECODE = 3;
-  readonly MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-  readonly code: number;
-  readonly message: string;
+const MEDIA = Symbol("media");
+const mediaErrors = slotted<{ code: number; message: string }>();
+const timeRanges = slotted<Array<Range>>();
 
-  constructor(code: number, message: string) {
-    this.code = code;
-    this.message = message;
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
+
+export class MediaError {
+  declare static readonly MEDIA_ERR_ABORTED: 1;
+  declare static readonly MEDIA_ERR_NETWORK: 2;
+  declare static readonly MEDIA_ERR_DECODE: 3;
+  declare static readonly MEDIA_ERR_SRC_NOT_SUPPORTED: 4;
+  declare readonly MEDIA_ERR_ABORTED: 1;
+  declare readonly MEDIA_ERR_NETWORK: 2;
+  declare readonly MEDIA_ERR_DECODE: 3;
+  declare readonly MEDIA_ERR_SRC_NOT_SUPPORTED: 4;
+
+  constructor(token?: symbol, code = 0, message = "") {
+    if (token !== MEDIA) throw illegalConstructor("MediaError");
+    mediaErrors.slots.set(this, { code, message });
   }
+
+  get code(): number {
+    return mediaErrors.slot(this).code;
+  }
+
+  get message(): string {
+    return mediaErrors.slot(this).message;
+  }
+}
+
+idl(MediaError, {
+  MEDIA_ERR_ABORTED: 1,
+  MEDIA_ERR_NETWORK: 2,
+  MEDIA_ERR_DECODE: 3,
+  MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
+});
+
+function rangeAt(ranges: TimeRanges, index: number, method: string): Range {
+  const list = timeRanges.slot(ranges);
+  const range = list[index];
+  if (range == null)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${list.length}).`,
+      "IndexSizeError",
+    );
+  return range;
 }
 
 export class TimeRanges {
-  readonly #ranges: Array<Range>;
-
-  constructor(ranges: Array<Range>) {
-    this.#ranges = ranges.map(([start, end]): Range => [start, end]);
-  }
-
-  private at(index: number, method: string): Range {
-    const range = this.#ranges[index];
-    if (range == null)
-      throw new DOMException(
-        `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${this.#ranges.length}).`,
-        "IndexSizeError",
-      );
-    return range;
+  constructor(token?: symbol, ranges: Array<Range> = []) {
+    if (token !== MEDIA) throw illegalConstructor("TimeRanges");
+    timeRanges.slots.set(
+      this,
+      ranges.map(([start, end]): Range => [start, end]),
+    );
   }
 
   get length(): number {
-    return this.#ranges.length;
+    return timeRanges.slot(this).length;
   }
 
   start(index: number): number {
-    return this.at(index, "start")[0];
+    return rangeAt(this, index, "start")[0];
   }
 
   end(index: number): number {
-    return this.at(index, "end")[1];
+    return rangeAt(this, index, "end")[1];
   }
 }
+
+idl(TimeRanges);
 
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
@@ -491,13 +518,14 @@ class Media {
       this.failSource(message);
       return;
     }
-    this.error = new MediaError(code, message);
+    this.error = new MediaError(MEDIA, code, message);
     this.networkState = IDLE;
     this.queueEvent("error");
   }
 
   private failSource(message: string): void {
     this.error = new MediaError(
+      MEDIA,
       MEDIA_ERR_SRC_NOT_SUPPORTED,
       message === "" ? "MEDIA_ELEMENT_ERROR: Format error" : message,
     );
@@ -937,9 +965,9 @@ function defineProperties(): void {
     ended: { get: (media) => media.hasEnded },
     seeking: { get: (media) => media.seeking },
     duration: { get: (media) => media.duration },
-    buffered: { get: (media) => new TimeRanges(media.buffered) },
-    seekable: { get: (media) => new TimeRanges(media.seekable) },
-    played: { get: (media) => new TimeRanges(media.played) },
+    buffered: { get: (media) => new TimeRanges(MEDIA, media.buffered) },
+    seekable: { get: (media) => new TimeRanges(MEDIA, media.seekable) },
+    played: { get: (media) => new TimeRanges(MEDIA, media.played) },
     videoWidth: { get: (media) => media.videoWidth },
     videoHeight: { get: (media) => media.videoHeight },
     srcObject: { get: () => null, set: () => {} },

@@ -20,7 +20,7 @@ export function createCrypto(randomBytes: (length: number) => ArrayBuffer): {
   function getRandomValues<T extends IntegerArray>(array: T): T {
     if (array.byteLength > MAX_BYTES) {
       throw new QuotaExceededError(
-        `getRandomValues fills at most ${MAX_BYTES} bytes at a time.`,
+        `Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (${array.byteLength}) exceeds the number of bytes of entropy available via this API (${MAX_BYTES}).`,
       );
     }
     const bytes = new Uint8Array(randomBytes(array.byteLength));

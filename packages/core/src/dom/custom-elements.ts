@@ -20,6 +20,7 @@ import {
   SNElement,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { idl, slotted } from "#web/idl";
 import { bindConstruct } from "./html-element.ts";
 
 type Callback = (...args: Array<unknown>) => unknown;
@@ -573,39 +574,81 @@ for (const property of ARIA_PROPERTIES) {
   });
 }
 
-export class CustomStateSet extends Set<string> {
-  private readonly owner: SNElement | null = null;
+const INTERNALS = Symbol("internals");
+const stateSets = slotted<{ owner: SNElement; values: Set<string> }>();
+const internalsSlots = slotted<{
+  element: SNElement;
+  aria: Map<string, string>;
+  states: CustomStateSet;
+}>();
 
-  constructor(owner?: SNElement) {
-    super();
-    if (owner == null)
-      throw new TypeError(
-        "Failed to construct 'CustomStateSet': Illegal constructor",
-      );
-    this.owner = owner;
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
+
+export class CustomStateSet {
+  declare keys: () => SetIterator<string>;
+  declare [Symbol.iterator]: () => SetIterator<string>;
+
+  constructor(token?: symbol, owner?: SNElement) {
+    if (token !== INTERNALS || owner == null)
+      throw illegalConstructor("CustomStateSet");
+    stateSets.slots.set(this, { owner, values: new Set() });
   }
 
-  private sync(): void {
-    if (this.owner != null) setCustomStates(this.owner, this);
+  get size(): number {
+    return stateSets.slot(this).values.size;
   }
 
-  override add(value: string): this {
-    super.add(value);
-    this.sync();
+  entries(): SetIterator<[string, string]> {
+    return stateSets.slot(this).values.entries();
+  }
+
+  forEach(
+    callback: (value: string, key: string, set: CustomStateSet) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const value of stateSets.slot(this).values)
+      Reflect.apply(callback, thisArg, [value, value, this]);
+  }
+
+  has(value: string): boolean {
+    return stateSets.slot(this).values.has(value);
+  }
+
+  values(): SetIterator<string> {
+    return stateSets.slot(this).values.values();
+  }
+
+  add(value: string): this {
+    const { owner, values } = stateSets.slot(this);
+    values.add(value);
+    setCustomStates(owner, values);
     return this;
   }
 
-  override delete(value: string): boolean {
-    const isDeleted = super.delete(value);
-    this.sync();
+  delete(value: string): boolean {
+    const { owner, values } = stateSets.slot(this);
+    const isDeleted = values.delete(value);
+    setCustomStates(owner, values);
     return isDeleted;
   }
 
-  override clear(): void {
-    super.clear();
-    this.sync();
+  clear(): void {
+    const { owner, values } = stateSets.slot(this);
+    values.clear();
+    setCustomStates(owner, values);
   }
 }
+
+idl(CustomStateSet);
+for (const key of ["keys", Symbol.iterator])
+  Object.defineProperty(CustomStateSet.prototype, key, {
+    value: Reflect.get(CustomStateSet.prototype, "values"),
+    writable: true,
+    enumerable: key === "keys",
+    configurable: true,
+  });
 
 const VALIDITY_FLAGS: Array<ValidityFlag> = [
   "valueMissing",
@@ -620,58 +663,60 @@ const VALIDITY_FLAGS: Array<ValidityFlag> = [
   "customError",
 ];
 
-export class ElementInternals {
-  private readonly element: SNElement;
-  private readonly aria = new Map<string, string>();
-  readonly states: CustomStateSet;
+function associated(internals: ElementInternals, method: string): SNElement {
+  const { element } = internalsSlots.slot(internals);
+  if (slots(element).association == null)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'ElementInternals': The target element is not a form-associated custom element.`,
+      "NotSupportedError",
+    );
+  return element;
+}
 
-  constructor(element?: SNElement) {
-    if (element == null)
-      throw new TypeError(
-        "Failed to construct 'ElementInternals': Illegal constructor",
-      );
-    this.element = element;
-    this.states = new CustomStateSet(element);
+export class ElementInternals {
+  constructor(token?: symbol, element?: SNElement) {
+    if (token !== INTERNALS || element == null)
+      throw illegalConstructor("ElementInternals");
+    internalsSlots.slots.set(this, {
+      element,
+      aria: new Map(),
+      states: new CustomStateSet(INTERNALS, element),
+    });
   }
 
-  private associated(method: string): SNElement {
-    if (slots(this.element).association == null)
-      throw new DOMException(
-        `Failed to execute '${method}' on 'ElementInternals': The target element is not a form-associated custom element.`,
-        "NotSupportedError",
-      );
-    return this.element;
+  get states(): CustomStateSet {
+    return internalsSlots.slot(this).states;
   }
 
   get shadowRoot(): unknown {
-    return slots(this.element).shadow;
+    return slots(internalsSlots.slot(this).element).shadow;
   }
 
   get form(): SNElement | null {
-    return formOwner(this.associated("form"));
+    return formOwner(associated(this, "form"));
   }
 
   get labels(): unknown {
-    return listedValue("labels", this.associated("labels"));
+    return listedValue("labels", associated(this, "labels"));
   }
 
   get willValidate(): unknown {
-    return listedValue("willValidate", this.associated("willValidate"));
+    return listedValue("willValidate", associated(this, "willValidate"));
   }
 
   get validity(): unknown {
-    return listedValue("validity", this.associated("validity"));
+    return listedValue("validity", associated(this, "validity"));
   }
 
   get validationMessage(): unknown {
     return listedValue(
       "validationMessage",
-      this.associated("validationMessage"),
+      associated(this, "validationMessage"),
     );
   }
 
   setFormValue(value: unknown): void {
-    const element = this.associated("setFormValue");
+    const element = associated(this, "setFormValue");
     const { association } = slots(element);
     if (association != null) association.value = value;
   }
@@ -681,7 +726,7 @@ export class ElementInternals {
     message?: string,
     anchor?: SNElement,
   ): void {
-    const element = this.associated("setValidity");
+    const element = associated(this, "setValidity");
     const set = new Set(VALIDITY_FLAGS.filter((flag) => flags[flag] === true));
     if (set.size > 0 && (message == null || message === ""))
       throw new TypeError(
@@ -704,7 +749,7 @@ export class ElementInternals {
   checkValidity(): boolean {
     return Reflect.apply(
       listedMember("checkValidity"),
-      this.associated("checkValidity"),
+      associated(this, "checkValidity"),
       [],
     ) as boolean;
   }
@@ -712,21 +757,13 @@ export class ElementInternals {
   reportValidity(): boolean {
     return Reflect.apply(
       listedMember("reportValidity"),
-      this.associated("reportValidity"),
+      associated(this, "reportValidity"),
       [],
     ) as boolean;
   }
-
-  ariaChanged(name: string, value: unknown): void {
-    if (value == null) this.aria.delete(name);
-    else this.aria.set(name, String(value));
-    setDefaultAria(this.element, this.aria);
-  }
-
-  ariaValue(name: string): string | null {
-    return this.aria.get(name) ?? null;
-  }
 }
+
+idl(ElementInternals);
 
 for (const property of ARIA_PROPERTIES) {
   const name = ariaAttribute(property);
@@ -734,10 +771,13 @@ for (const property of ARIA_PROPERTIES) {
     configurable: true,
     enumerable: true,
     get(this: ElementInternals): string | null {
-      return this.ariaValue(name);
+      return internalsSlots.slot(this).aria.get(name) ?? null;
     },
     set(this: ElementInternals, value: unknown) {
-      this.ariaChanged(name, value);
+      const { element, aria } = internalsSlots.slot(this);
+      if (value == null) aria.delete(name);
+      else aria.set(name, String(value));
+      setDefaultAria(element, aria);
     },
   });
 }
@@ -779,7 +819,7 @@ interfaces.define({
           "The attachInternals() function cannot be called prior to the execution of the custom element constructor.",
         );
       attached.add(this);
-      return new ElementInternals(this);
+      return new ElementInternals(INTERNALS, this);
     },
   },
 });

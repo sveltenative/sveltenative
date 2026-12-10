@@ -59,7 +59,7 @@ import renderer, {
   slots,
   SNElement,
 } from "./renderer.ts";
-import { CacheStorage } from "./web/caches.ts";
+import { createCacheStorage } from "./web/caches.ts";
 import { connectCanvas } from "./web/canvas-commands.ts";
 import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
@@ -71,7 +71,7 @@ import {
 } from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { serveEngine } from "./web/storage-server.ts";
-import { SNStorage, withPropertyAccess } from "./web/storage.ts";
+import { createStorage } from "./web/storage.ts";
 
 export type HeadlessAction = AXAction | "escape";
 
@@ -226,7 +226,7 @@ class Headless {
       ["sessionStorage", null],
     ] as const)
       Object.defineProperty(globalThis, name, {
-        value: withPropertyAccess(new SNStorage(backend)),
+        value: createStorage(backend),
         writable: true,
         configurable: true,
       });
@@ -314,7 +314,7 @@ class Headless {
     const store = hostDataStore("http://localhost");
     if (store != null) {
       const indexedDB = createIndexedDB(store);
-      const caches = new CacheStorage(store);
+      const caches = createCacheStorage(store);
       serveEngine({ indexedDB, caches });
       const storage = Object.entries({ ...indexedDB, caches });
       for (const [name, value] of storage)

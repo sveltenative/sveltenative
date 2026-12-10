@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import type { HeadlessData } from "#headless-data";
 import type { Host } from "#host";
 import { HeadlessWeb } from "#headless-web";
-import { CacheStorage } from "#web/caches";
+import { createCacheStorage } from "#web/caches";
 import { attachChannel } from "#web/channel";
 import { structuredClone } from "#web/clone";
 import { hostDataStore } from "#web/data-store";
@@ -32,6 +32,6 @@ export function launch(
   vi.stubGlobal("structuredClone", structuredClone);
   vi.stubGlobal("Blob", Blob);
   vi.stubGlobal("File", File);
-  vi.stubGlobal("caches", new CacheStorage(store));
+  vi.stubGlobal("caches", createCacheStorage(store));
   return globals;
 }

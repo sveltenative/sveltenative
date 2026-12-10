@@ -38,7 +38,11 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
-import { hostDataStore, StorageManager } from "#web/data-store";
+import {
+  createStorageManager,
+  hostDataStore,
+  StorageManager,
+} from "#web/data-store";
 import {
   CustomEvent,
   dispatch,
@@ -898,7 +902,7 @@ function installStorageManager(): { storage?: StorageManager } {
     writable: true,
     configurable: true,
   });
-  return { storage: new StorageManager(store) };
+  return { storage: createStorageManager(store) };
 }
 
 export function installWindow(): void {
