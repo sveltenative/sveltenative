@@ -106,7 +106,12 @@ export default antfu(
     },
   },
   {
-    files: ["**/vite.ts", "packages/core/src/plugins.ts", "apps/*/api.ts"],
+    files: [
+      "**/vite.ts",
+      "packages/core/src/plugins.ts",
+      "packages/core/src/web/indexeddb.ts",
+      "apps/*/api.ts",
+    ],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
@@ -126,6 +131,10 @@ export default antfu(
       "unicorn/prefer-dom-node-remove": "off",
       "unicorn/prefer-modern-dom-apis": "off",
     },
+  },
+  {
+    files: ["packages/core/src/web/clone.ts", "packages/core/src/web/keys.ts"],
+    rules: { "unicorn/prefer-code-point": "off" },
   },
   {
     files: ["packages/core/src/web/globals.ts"],
