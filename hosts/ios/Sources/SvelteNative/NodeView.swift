@@ -315,8 +315,6 @@ final class NodeView: UIView {
     "linearDodgeBlendMode", "linearBurnBlendMode",
   ]
   private(set) static var filtered = 0
-  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
-  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
   static let backdrops = NSHashTable<NodeView>.weakObjects()
@@ -645,13 +643,7 @@ final class NodeView: UIView {
         decoration: node.decoration, baseline: node.baseline, size: size, scale: scale, fonts: engine.generation)
       if text.key != key {
         text.key = key
-        text.show(
-          engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
-          font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
-          baseline: node.baseline, in: CGRect(origin: .zero, size: size),
-          overhang: (node.textStyle.size / 2).rounded(.up),
-          rtl: node.rtl,
-          space: node.color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+        text.show(node, engine: engine, color: node.color, in: CGRect(origin: .zero, size: size))
       }
     }
 
@@ -1018,6 +1010,8 @@ struct TextKey: Equatable {
 }
 
 final class TextLayer: CALayer {
+  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
+  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   var key: TextKey?
   private var line: CTLine?
   private var font: CTFont?
@@ -1028,7 +1022,15 @@ final class TextLayer: CALayer {
   private var overhang: CGFloat = 0
   private var rtl = false
 
-  func show(
+  func show(_ node: Node, engine: TextEngine, color: SnColor, in content: CGRect) {
+    show(
+      engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
+      font: engine.font(for: node.textStyle), color: color.cgColor, decoration: node.decoration,
+      baseline: node.baseline, in: content, overhang: (node.textStyle.size / 2).rounded(.up), rtl: node.rtl,
+      space: color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+  }
+
+  private func show(
     _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
     overhang: CGFloat, rtl: Bool, space: CGColorSpace?
   ) {

@@ -493,6 +493,18 @@ describe("storage in workers", () => {
     worker.terminate();
   });
 
+  it("fails a request the host finished once the worker aborts its transaction", async () => {
+    const worker = storage();
+    expect(await ask(worker, "late")).toEqual({
+      events: [
+        "error AbortError: The transaction was aborted, so the request cannot be fulfilled.",
+        "abort",
+      ],
+      count: 0,
+    });
+    worker.terminate();
+  });
+
   it("lets a worker write records that the page reads", async () => {
     const worker = storage();
     expect(

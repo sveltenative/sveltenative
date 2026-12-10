@@ -62,14 +62,15 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
-  internal val selection = TextSelectionOverlay(context) { op, detail ->
+  internal val selection = TextSelectionOverlay(context, { nodeView(it) }) { op, detail ->
     host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
   }
   private var isHandleDrag = false
   private var pressX = 0f
   private var pressY = 0f
   private val longPress = Runnable {
-    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density}}")
+    val claimed = overlays.longPressed()
+    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density},\"claimed\":$claimed}")
     host.sync()
     if (result.contains("true")) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
   }
@@ -104,6 +105,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
   private val unordered = LinkedHashSet<NodeGroup>()
   private val pendingScrolls = LinkedHashSet<ScrollBox>()
+  private val userScrolls = LinkedHashSet<ScrollBox>()
   private val viewport = createScroll(0)
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
@@ -815,6 +817,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
+    if (!programmatic) userScrolls.add(box)
     pendingScrolls.add(box)
     postFrame()
   }
@@ -844,6 +847,12 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val boxes = pendingScrolls.toList()
     pendingScrolls.clear()
     for (box in boxes) report(box)
+    for (box in userScrolls.toList()) {
+      if (box in boxes || !box.isSettled) continue
+      userScrolls.remove(box)
+      host.scrollEnded(box.nodeId)
+    }
+    if (userScrolls.isNotEmpty()) postFrame()
     if (frameWanted) {
       frameWanted = false
       host.frame(nanos)

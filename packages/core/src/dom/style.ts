@@ -122,7 +122,7 @@ function split(text: string, separator: string): Array<string> {
   return parts;
 }
 
-function parseDeclarations(text: string): Array<Declaration> {
+export function parseDeclarations(text: string): Array<Declaration> {
   const declarations: Array<Declaration> = [];
   for (const part of split(text, ";")) {
     const colon = part.indexOf(":");

@@ -551,6 +551,7 @@ struct Host {
   jmethodID share;
   jmethodID readClipboard;
   jmethodID writeClipboard;
+  jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
   jmethodID scrollTo;
@@ -1577,6 +1578,21 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "wordBreaks", function("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(rt, jsi::Array(rt, 0));
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
+      auto breaks = static_cast<jintArray>(e->CallObjectMethod(owner, wordBreaks, text));
+      e->DeleteLocalRef(text);
+      check(rt, e);
+      jsize length = e->GetArrayLength(breaks);
+      std::vector<jint> values(static_cast<size_t>(length));
+      e->GetIntArrayRegion(breaks, 0, length, values.data());
+      e->DeleteLocalRef(breaks);
+      jsi::Array out(rt, values.size());
+      for (size_t i = 0; i < values.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+      return jsi::Value(rt, out);
+    }));
     bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
@@ -1886,6 +1902,10 @@ struct Host {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
 
+  void scrollEnded(uint32_t id) {
+    enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
+  }
+
   void loaded(uint32_t id, int32_t width, int32_t height) {
     enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
   }
@@ -2017,6 +2037,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->readClipboard = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
   host->writeClipboard = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
+  host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
@@ -2188,6 +2209,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jo
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                        jfloat y) {
   from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
+  from(handle)->scrollEnded(static_cast<uint32_t>(id));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
