@@ -23,6 +23,7 @@ import type { WorkerFiles } from "./vite-workers.ts";
 import { rewriteBindings } from "./bind.ts";
 import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
+import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
 import {
   ANIMATE_MARKER,
@@ -814,6 +815,7 @@ function native(
         searchForWorkspaceRoot(server.config.root),
       );
       if (server.httpServer != null) hub.attach(server.httpServer);
+      mirrorLoopback(server);
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);
       });
