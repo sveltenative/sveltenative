@@ -756,11 +756,16 @@ internal class Accessibility(
       val item = items[id] ?: Item()
       val out = JSONObject().put("id", id).put("kind", KIND_NAMES.getOrElse(item.kind) { "none" })
       val frame = Rect()
-      if (field != null) {
-        val info = field.createAccessibilityNodeInfo()
-        info.getBoundsInScreen(frame)
-        out.put("label", info.hintText?.toString() ?: "")
-        if (!info.isEnabled) out.put("disabled", true)
+      val fieldInfo = field?.createAccessibilityNodeInfo()
+      if (field != null && fieldInfo == null) {
+        val at = IntArray(2)
+        field.getLocationOnScreen(at)
+        frame.set(at[0], at[1], at[0] + field.width, at[1] + field.height)
+        out.put("label", item.label)
+      } else if (fieldInfo != null) {
+        fieldInfo.getBoundsInScreen(frame)
+        out.put("label", fieldInfo.hintText?.toString() ?: "")
+        if (!fieldInfo.isEnabled) out.put("disabled", true)
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
