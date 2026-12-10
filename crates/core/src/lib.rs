@@ -1939,7 +1939,18 @@ impl Core {
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
         let fragments = self.fragments(id);
-        let class = fragments.first()?.paint.class();
+        let Some(first) = fragments.first() else {
+            let shape = self.svg_child_frame(id)?;
+            let root = self.tree.svg_root(id)?;
+            let origin = self.layout_frame(root)?;
+            let page = self.absolute_frame(root)?;
+            return Some(Frame {
+                x: page.x + shape.x - origin.x,
+                y: page.y + shape.y - origin.y,
+                ..shape
+            });
+        };
+        let class = first.paint.class();
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)

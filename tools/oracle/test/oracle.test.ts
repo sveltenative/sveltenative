@@ -261,7 +261,11 @@ function boxDifferences(want: Measured, got: Measured): Array<string> {
     return [`chromium inSvg ${want.inSvg}; core ${got.inSvg}`];
   if (want.inSvg) {
     const geometry = geometryDifference(want, got);
-    return geometry == null ? [] : [geometry];
+    const rect =
+      SHAPES.includes(want.tag) && isOff(want.rect, got.rect)
+        ? `rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`
+        : null;
+    return [geometry, rect].filter((difference) => difference != null);
   }
   const out: Array<string> = [];
   if (isOff(want.rect, got.rect))
