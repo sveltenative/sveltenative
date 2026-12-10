@@ -1417,6 +1417,31 @@ export class HashChangeEvent extends Event {
   }
 }
 
+const mediaQuery = family<{ mediaText: string; isMatching: boolean }>(
+  "mediaText",
+);
+
+export class MediaQueryListEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { media?: string; matches?: boolean } = {},
+  ) {
+    super(type, init);
+    mediaQuery.init(this, {
+      mediaText: init.media ?? "",
+      isMatching: init.matches ?? false,
+    });
+  }
+
+  get media(): string {
+    return mediaQuery.of(this).mediaText;
+  }
+
+  get matches(): boolean {
+    return mediaQuery.of(this).isMatching;
+  }
+}
+
 const pageTransition = family<{ persisted: boolean }>("persisted");
 
 export class PageTransitionEvent extends Event {
@@ -1630,6 +1655,7 @@ for (const type of [
   ToggleEvent,
   PopStateEvent,
   HashChangeEvent,
+  MediaQueryListEvent,
   PageTransitionEvent,
   ErrorEvent,
   MessageEvent,
