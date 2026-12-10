@@ -1463,6 +1463,16 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  userActivation() {
+    const activation = navigator.userActivation;
+    return [
+      typeof UserActivation,
+      activation instanceof UserActivation,
+      Object.getOwnPropertyNames(UserActivation.prototype).toSorted(),
+      typeof activation.hasBeenActive,
+      typeof activation.isActive,
+    ];
+  },
   fileInputs() {
     const attempt = (run: () => unknown): unknown => {
       try {

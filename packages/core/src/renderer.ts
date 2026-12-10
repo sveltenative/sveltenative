@@ -46,10 +46,12 @@ import {
   KeyboardEvent,
   MouseEvent,
   PointerEvent,
+  resetActivation,
   scroll,
   SubmitEvent,
   Touch,
   TouchEvent,
+  userActivation,
   withEventHandlers,
 } from "./web/events.ts";
 import { File, FileList, FormData } from "./web/form-data.ts";
@@ -1858,6 +1860,12 @@ function fileLabel(list: FileList | null): string {
 }
 
 function pickFiles(input: SNElement): void {
+  if (!userActivation.isActive) {
+    console.warn(
+      "File chooser dialog can only be shown with a user activation.",
+    );
+    return;
+  }
   callHost("file.pick", input.nodeId, {
     accept: input.attributes.get("accept") ?? "",
     multiple: input.attributes.has("multiple"),
@@ -3683,6 +3691,7 @@ export function emulateTyping(
 
 export function clear(): void {
   focus.element = null;
+  resetActivation();
   for (const child of body.nodes()) {
     detach(child);
     bridge.removed(child);

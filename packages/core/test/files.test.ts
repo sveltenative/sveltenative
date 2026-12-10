@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { AXNode } from "#a11y";
 import { document } from "#renderer";
+import { userActivation } from "#web/events";
 import { FormData } from "#web/form-data";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -77,3 +78,36 @@ function fileButton(
   }
   return null;
 }
+
+it("opens the picker from script only with transient user activation", async () => {
+  const app = render(Counter);
+  const input = document.createElement("input");
+  input.type = "file";
+  const trigger = document.createElement("button");
+  trigger.addEventListener("click", () => {
+    input.click();
+  });
+  document.body.append(input, trigger);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  input.click();
+  expect(app.web.pick).toBeNull();
+  expect(warn).toHaveBeenCalledWith(
+    "File chooser dialog can only be shown with a user activation.",
+  );
+  expect(userActivation.isActive).toBe(false);
+  app.click(trigger);
+  expect(userActivation).toMatchObject({ hasBeenActive: true, isActive: true });
+  expect(app.web.pick?.id).toBe(input.nodeId);
+  app.web.cancelPick();
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 5001);
+  expect(userActivation).toMatchObject({
+    hasBeenActive: true,
+    isActive: false,
+  });
+  input.click();
+  expect(app.web.pick).toBeNull();
+  vi.restoreAllMocks();
+  input.remove();
+  trigger.remove();
+  await app.destroy();
+});
