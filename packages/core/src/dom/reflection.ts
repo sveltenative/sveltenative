@@ -6,6 +6,7 @@ import {
   formOwner,
   handlerDescriptors,
   interfaces,
+  nodeTree,
   slots,
   SNDocument,
   SNElement,
@@ -614,7 +615,7 @@ const htmlMembers: PropertyDescriptorMap = {
   outerText: accessor(
     (element) => element.innerText,
     (element, value) => {
-      const parent = element.parentNode;
+      const parent = nodeTree.parent(element);
       if (parent == null)
         throw new DOMException(
           "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent.",
@@ -633,8 +634,8 @@ const htmlMembers: PropertyDescriptorMap = {
 
 function childText(element: SNElement): string {
   let text = "";
-  for (const child of element.childNodes)
-    if (child.nodeType === 3) text += child.textContent ?? "";
+  for (const child of nodeTree.children(element))
+    if (child instanceof SNText) text += child.data;
   return text;
 }
 

@@ -10,6 +10,7 @@ import {
   insertIntoDocument,
   linked,
   moving,
+  nodeTree,
   rootOf,
   slots,
   SNCharacterData,
@@ -318,7 +319,7 @@ function moveBefore(
   if (shadowIncludingRoot(parent) !== shadowIncludingRoot(node))
     throw invalidHierarchy(context);
   const anchor = (child ?? null) as SNChild | null;
-  if (anchor != null && anchor.parentNode !== parent)
+  if (anchor != null && nodeTree.parent(anchor) !== parent)
     throw new DOMException(
       `${context}The node before which the new node is to be inserted is not a child of this node.`,
       "NotFoundError",

@@ -2,6 +2,7 @@ import { WritableStream } from "web-streams-polyfill";
 import type { SNChild, SNFragment, SNNode } from "#renderer";
 import {
   createFragment,
+  nodeTree,
   parseHTML,
   replaceAll,
   SNCharacterData,
@@ -43,7 +44,7 @@ function contextOf(target: Target, place: Place): SNElement | null {
   if (target instanceof SNShadowRoot) return target.host;
   if (["set", "append", "prepend"].includes(place))
     return target instanceof SNElement ? target : null;
-  const parent = target.parentNode;
+  const parent = nodeTree.parent(target);
   return parent instanceof SNElement ? parent : null;
 }
 
@@ -87,8 +88,8 @@ function place(
   where: Place,
   fragment: SNFragment,
 ): Array<SNNode> {
-  const nodes = [...fragment.childNodes] as Array<SNNode>;
-  const parent = target.parentNode;
+  const nodes: Array<SNNode> = nodeTree.children(fragment);
+  const parent = nodeTree.parent(target);
   switch (where) {
     case "set": {
       replaceAll(containerOf(target) as never, [fragment]);
@@ -136,13 +137,13 @@ function streamInto(
       const fragment = build(target, where, buffer, options, isSafe, member);
       for (const node of inserted) (node as SNChild).remove();
       if (where === "replaceWith") {
-        const parent = target.parentNode as SNNode | null;
+        const parent = nodeTree.parent(target) as SNNode | null;
         if (anchor == null && parent != null) {
-          anchor = { parent, next: target.nextSibling as SNNode | null };
+          anchor = { parent, next: nodeTree.next(target) };
           (target as SNChild).remove();
         }
         if (anchor == null) return;
-        inserted = [...fragment.childNodes] as Array<SNNode>;
+        inserted = nodeTree.children(fragment);
         invoke(anchor.parent, "insertBefore", fragment, anchor.next);
         return;
       }
@@ -167,7 +168,7 @@ function descriptor(
       where !== "set" &&
       where !== "append" &&
       where !== "prepend" &&
-      self.parentNode == null
+      nodeTree.parent(self) == null
     )
       return;
     place(

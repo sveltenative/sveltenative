@@ -4,6 +4,7 @@ import {
   createText,
   insertNode,
   nodesOf,
+  nodeTree,
   parentOf,
   removeNode,
   replaceData,
@@ -129,10 +130,6 @@ export function checkAttributeName(name: string, context: string): void {
     );
 }
 
-function childrenOf(node: SNNode | SNDocument): Array<SNNode> {
-  return [...(node as SNNode).childNodes] as Array<SNNode>;
-}
-
 function areAttributesEqual(left: SNElement, right: SNElement): boolean {
   const mine = slots(left).attributes;
   const theirs = slots(right).attributes;
@@ -189,8 +186,8 @@ function isEqual(
 ): boolean {
   if (left.nodeType !== right.nodeType || !isShallowEqual(left, right))
     return false;
-  const mine = childrenOf(left);
-  const theirs = childrenOf(right);
+  const mine = nodeTree.children(left);
+  const theirs = nodeTree.children(right);
   return (
     mine.length === theirs.length &&
     mine.every((child, index) => {

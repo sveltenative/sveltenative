@@ -1,10 +1,17 @@
 import { render_effect } from "svelte/internal/client";
 import type { SNChild } from "./renderer.ts";
-import { document, nodesOf, parseHTML, slots, SNElement } from "./renderer.ts";
+import {
+  document,
+  nodesOf,
+  nodeTree,
+  parseHTML,
+  slots,
+  SNElement,
+} from "./renderer.ts";
 
 export function Html(anchor: SNChild, props: { html: unknown }): void {
   render_effect(() => {
-    const parent = anchor.parentNode;
+    const parent = nodeTree.parent(anchor);
     const fragment = parseHTML(
       parent instanceof SNElement &&
         slots(parent).tag !== "foreignObject" &&

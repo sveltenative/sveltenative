@@ -49,11 +49,34 @@ export const selectionHooks: {
   text: (range: Range) => string;
   changed: () => void;
   nodeId: (node: object) => number | null;
+  parent: (node: object) => object | null;
+  children: (node: object) => Array<object>;
+  type: (node: object) => number;
 } = {
   text: (range) => range.toString(),
   changed: () => {},
   nodeId: () => null,
+  parent: (node) => (node as TreeNode).parentNode,
+  children: (node) => [...(node as TreeNode).childNodes],
+  type: (node) => (node as TreeNode).nodeType,
 };
+
+function parentOf(node: object): TreeNode | null {
+  return selectionHooks.parent(node) as TreeNode | null;
+}
+
+function childrenOf(node: TreeNode): Array<TreeNode> {
+  return selectionHooks.children(node) as Array<TreeNode>;
+}
+
+function typeOf(node: TreeNode): number {
+  return selectionHooks.type(node);
+}
+
+function nextOf(node: TreeNode): TreeNode | undefined {
+  const parent = parentOf(node);
+  return parent == null ? undefined : childrenOf(parent)[indexOf(node) + 1];
+}
 
 const context: { document: TreeDocument | null } = { document: null };
 const liveRanges = new Set<WeakRef<Slot>>();
@@ -63,25 +86,25 @@ export function attachRangeDocument(document: object): void {
 }
 
 function documentOf(node: TreeNode): TreeDocument {
-  const owner = node.nodeType === DOCUMENT ? node : node.ownerDocument;
+  const owner = typeOf(node) === DOCUMENT ? node : node.ownerDocument;
   const document = (owner as TreeDocument | null) ?? context.document;
   if (document == null) throw new Error("the document is not ready");
   return document;
 }
 
 function isCharacterData(node: TreeNode): boolean {
-  return node.nodeType === TEXT || node.nodeType === COMMENT;
+  return typeOf(node) === TEXT || typeOf(node) === COMMENT;
 }
 
 function nodeLength(node: TreeNode): number {
-  if (node.nodeType === DOCUMENT_TYPE) return 0;
+  if (typeOf(node) === DOCUMENT_TYPE) return 0;
   if (isCharacterData(node)) return (node.textContent ?? "").length;
-  return node.childNodes.length;
+  return childrenOf(node).length;
 }
 
 function childIndex(parent: TreeNode, node: object): number {
   let index = 0;
-  for (const child of parent.childNodes) {
+  for (const child of childrenOf(parent)) {
     if (child === node) return index;
     index += 1;
   }
@@ -89,13 +112,18 @@ function childIndex(parent: TreeNode, node: object): number {
 }
 
 function indexOf(node: TreeNode): number {
-  const parent = node.parentNode;
+  const parent = parentOf(node);
   return parent == null ? 0 : childIndex(parent, node);
 }
 
 function rootOf(node: TreeNode): TreeNode {
   let current = node;
-  while (current.parentNode != null) current = current.parentNode;
+  for (
+    let parent = parentOf(current);
+    parent != null;
+    parent = parentOf(parent)
+  )
+    current = parent;
   return current;
 }
 
@@ -103,7 +131,7 @@ function isInclusiveAncestor(ancestor: TreeNode, node: TreeNode): boolean {
   let current: TreeNode | null = node;
   while (current != null) {
     if (current === ancestor) return true;
-    current = current.parentNode;
+    current = parentOf(current);
   }
   return false;
 }
@@ -113,7 +141,7 @@ function chain(node: TreeNode): Array<TreeNode> {
   let current: TreeNode | null = node;
   while (current != null) {
     out.push(current);
-    current = current.parentNode;
+    current = parentOf(current);
   }
   return out.toReversed();
 }
@@ -141,15 +169,19 @@ function compare([nodeA, offsetA]: Point, [nodeB, offsetB]: Point): number {
     return -compare([nodeB, offsetB], [nodeA, offsetA]);
   if (isInclusiveAncestor(nodeA, nodeB)) {
     let child = nodeB;
-    while (child.parentNode !== nodeA && child.parentNode != null)
-      child = child.parentNode;
+    for (
+      let parent = parentOf(child);
+      parent !== nodeA && parent != null;
+      parent = parentOf(parent)
+    )
+      child = parent;
     if (indexOf(child) < offsetA) return 1;
   }
   return -1;
 }
 
 function check(method: string, node: TreeNode, offset: number): void {
-  if (node.nodeType === DOCUMENT_TYPE)
+  if (typeOf(node) === DOCUMENT_TYPE)
     throw new DOMException(
       `Failed to execute '${method}' on 'Range': The node provided is of type 'DocumentType'.`,
       "InvalidNodeTypeError",
@@ -161,8 +193,8 @@ function check(method: string, node: TreeNode, offset: number): void {
     );
 }
 
-function parentOf(method: string, node: TreeNode): TreeNode {
-  const parent = node.parentNode;
+function requiredParent(method: string, node: TreeNode): TreeNode {
+  const parent = parentOf(node);
   if (parent == null)
     throw new DOMException(
       `Failed to execute '${method}' on 'Range': the given Node has no parent.`,
@@ -178,15 +210,14 @@ function* following(
   let current: TreeNode | null = start;
   while (current != null && current !== end) {
     yield current;
-    const first: TreeNode | undefined = current.childNodes[0];
+    const first: TreeNode | undefined = childrenOf(current)[0];
     if (first != null) {
       current = first;
       continue;
     }
     while (current != null) {
-      const parent: TreeNode | null = current.parentNode;
-      const next: TreeNode | undefined =
-        parent?.childNodes[indexOf(current) + 1];
+      const parent: TreeNode | null = parentOf(current);
+      const next: TreeNode | undefined = nextOf(current);
       if (next != null) {
         current = next;
         break;
@@ -236,15 +267,14 @@ function isCollapsed(slot: Slot): boolean {
 
 function pastLastNode({ endContainer, endOffset }: Slot): TreeNode | null {
   if (!isCharacterData(endContainer)) {
-    const child = endContainer.childNodes[endOffset];
+    const child = childrenOf(endContainer)[endOffset];
     if (child != null) return child;
   }
   let current: TreeNode | null = endContainer;
   while (current != null) {
-    const next: TreeNode | undefined =
-      current.parentNode?.childNodes[indexOf(current) + 1];
+    const next: TreeNode | undefined = nextOf(current);
     if (next != null) return next;
-    current = current.parentNode;
+    current = parentOf(current);
   }
   return null;
 }
@@ -253,7 +283,7 @@ function firstNode(slot: Slot): TreeNode {
   const { startContainer, startOffset } = slot;
   if (isCharacterData(startContainer)) return startContainer;
   return (
-    startContainer.childNodes[startOffset] ??
+    childrenOf(startContainer)[startOffset] ??
     pastLastNode(slot) ??
     startContainer
   );
@@ -271,7 +301,7 @@ function isPartial(slot: Slot, node: TreeNode): boolean {
 }
 
 function isContained(slot: Slot, node: TreeNode): boolean {
-  const parent = node.parentNode;
+  const parent = parentOf(node);
   if (parent == null) return false;
   const index = indexOf(node);
   return (
@@ -282,7 +312,7 @@ function isContained(slot: Slot, node: TreeNode): boolean {
 
 function isIntersecting(slot: Slot, node: TreeNode): boolean {
   if (rootOf(node) !== rootOf(slot.startContainer)) return false;
-  const parent = node.parentNode;
+  const parent = parentOf(node);
   if (parent == null) return true;
   const index = indexOf(node);
   return (
@@ -307,7 +337,7 @@ function commonAncestor(slot: Slot): TreeNode {
     container != null &&
     !isInclusiveAncestor(container, slot.endContainer)
   )
-    container = container.parentNode;
+    container = parentOf(container);
   return container ?? slot.startContainer;
 }
 
@@ -349,7 +379,8 @@ function cloneContents(slot: Slot): TreeNode {
     fragment.appendChild(clone);
     return fragment;
   }
-  for (const child of commonAncestor(slot).childNodes) {
+  const children = childrenOf(commonAncestor(slot));
+  for (const child of children) {
     if (!isIntersecting(slot, child)) continue;
     fragment.appendChild(clonePartial(slot, child));
   }
@@ -371,17 +402,21 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
   let target: Point = [startContainer, startOffset];
   if (!isInclusiveAncestor(startContainer, endContainer)) {
     let reference = startContainer;
-    while (
-      reference.parentNode != null &&
-      !isInclusiveAncestor(reference.parentNode, endContainer)
+    for (
+      let parent = parentOf(reference);
+      parent != null && !isInclusiveAncestor(parent, endContainer);
+      parent = parentOf(parent)
     )
-      reference = reference.parentNode;
-    target = [parentOf("deleteContents", reference), indexOf(reference) + 1];
+      reference = parent;
+    target = [
+      requiredParent("deleteContents", reference),
+      indexOf(reference) + 1,
+    ];
   }
   const contained = [...nodesOf(slot)].filter(
     (node) =>
       isContained(slot, node) &&
-      !isContained(slot, parentOf("deleteContents", node)),
+      !isContained(slot, requiredParent("deleteContents", node)),
   );
   if (isCharacterData(startContainer)) {
     setData(
@@ -389,7 +424,7 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
       (startContainer.textContent ?? "").slice(0, startOffset),
     );
   }
-  for (const node of contained) node.parentNode?.removeChild(node);
+  for (const node of contained) parentOf(node)?.removeChild(node);
   if (isCharacterData(endContainer)) {
     setData(endContainer, (endContainer.textContent ?? "").slice(endOffset));
   }
@@ -402,8 +437,8 @@ function extract(slot: Slot, isKept: boolean): TreeNode {
 function selectedElements(slot: Slot, nodes: Array<TreeNode>): Set<TreeNode> {
   const selected = new Set<TreeNode>();
   for (const node of nodes) {
-    if (node.nodeType !== ELEMENT) continue;
-    const parent = node.parentNode;
+    if (typeOf(node) !== ELEMENT) continue;
+    const parent = parentOf(node);
     if (
       (parent != null && selected.has(parent)) ||
       (!isInclusiveAncestor(node, slot.startContainer) &&
@@ -421,14 +456,14 @@ function geometryParts(slot: Slot): Array<Array<number>> {
   for (const node of nodes) {
     const id = selectionHooks.nodeId(node);
     if (id == null) continue;
-    const parent = node.parentNode;
+    const parent = parentOf(node);
     if (
-      node.nodeType === ELEMENT &&
+      typeOf(node) === ELEMENT &&
       selected.has(node) &&
       (parent == null || !selected.has(parent))
     )
       parts.push([id]);
-    else if (node.nodeType === TEXT)
+    else if (typeOf(node) === TEXT)
       parts.push([
         id,
         node === slot.startContainer ? slot.startOffset : 0,
@@ -465,7 +500,7 @@ function setEnd(slot: Slot, node: TreeNode, offset: number): void {
 }
 
 function selectNode(slot: Slot, node: TreeNode): void {
-  const parent = parentOf("selectNode", node);
+  const parent = requiredParent("selectNode", node);
   const index = indexOf(node);
   slot.startContainer = parent;
   slot.startOffset = index;
@@ -476,7 +511,7 @@ function selectNode(slot: Slot, node: TreeNode): void {
 function insertNode(slot: Slot, node: TreeNode): void {
   const { startContainer, startOffset } = slot;
   if (
-    startContainer.nodeType === COMMENT ||
+    typeOf(startContainer) === COMMENT ||
     isInclusiveAncestor(node, startContainer)
   )
     throw new DOMException(
@@ -485,8 +520,8 @@ function insertNode(slot: Slot, node: TreeNode): void {
     );
   let parent: TreeNode;
   let reference: TreeNode | null;
-  if (startContainer.nodeType === TEXT) {
-    parent = parentOf("insertNode", startContainer);
+  if (typeOf(startContainer) === TEXT) {
+    parent = requiredParent("insertNode", startContainer);
     reference = Reflect.apply(
       Reflect.get(startContainer, "splitText") as (offset: number) => TreeNode,
       startContainer,
@@ -494,12 +529,12 @@ function insertNode(slot: Slot, node: TreeNode): void {
     );
   } else {
     parent = startContainer;
-    reference = startContainer.childNodes[startOffset] ?? null;
+    reference = childrenOf(startContainer)[startOffset] ?? null;
   }
   const wasCollapsed = isCollapsed(slot);
   const index =
-    reference == null ? parent.childNodes.length : indexOf(reference);
-  const count = node.nodeType === FRAGMENT ? node.childNodes.length : 1;
+    reference == null ? childrenOf(parent).length : indexOf(reference);
+  const count = typeOf(node) === FRAGMENT ? childrenOf(node).length : 1;
   parent.insertBefore(node, reference);
   if (!wasCollapsed) return;
   slot.endContainer = parent;
@@ -508,18 +543,18 @@ function insertNode(slot: Slot, node: TreeNode): void {
 
 function rangeText(slot: Slot): string {
   const { startContainer, startOffset, endContainer, endOffset } = slot;
-  if (startContainer === endContainer && startContainer.nodeType === TEXT)
+  if (startContainer === endContainer && typeOf(startContainer) === TEXT)
     return (startContainer.textContent ?? "").slice(startOffset, endOffset);
   let out =
-    startContainer.nodeType === TEXT
+    typeOf(startContainer) === TEXT
       ? (startContainer.textContent ?? "").slice(startOffset)
       : "";
   for (const node of nodesOf(slot)) {
-    if (node === startContainer || node.nodeType !== TEXT) continue;
+    if (node === startContainer || typeOf(node) !== TEXT) continue;
     if (node === endContainer) break;
     if (isContained(slot, node)) out += node.textContent ?? "";
   }
-  if (endContainer.nodeType === TEXT)
+  if (typeOf(endContainer) === TEXT)
     out += (endContainer.textContent ?? "").slice(0, endOffset);
   return out;
 }
@@ -696,11 +731,15 @@ export class Range extends NodeRange<TreeNode> {
   }
 
   setEndAfter(node: TreeNode): void {
-    setEnd(slotOf(this), parentOf("setEndAfter", node), indexOf(node) + 1);
+    setEnd(
+      slotOf(this),
+      requiredParent("setEndAfter", node),
+      indexOf(node) + 1,
+    );
   }
 
   setEndBefore(node: TreeNode): void {
-    setEnd(slotOf(this), parentOf("setEndBefore", node), indexOf(node));
+    setEnd(slotOf(this), requiredParent("setEndBefore", node), indexOf(node));
   }
 
   setStart(node: TreeNode, offset: number): void {
@@ -708,26 +747,34 @@ export class Range extends NodeRange<TreeNode> {
   }
 
   setStartAfter(node: TreeNode): void {
-    setStart(slotOf(this), parentOf("setStartAfter", node), indexOf(node) + 1);
+    setStart(
+      slotOf(this),
+      requiredParent("setStartAfter", node),
+      indexOf(node) + 1,
+    );
   }
 
   setStartBefore(node: TreeNode): void {
-    setStart(slotOf(this), parentOf("setStartBefore", node), indexOf(node));
+    setStart(
+      slotOf(this),
+      requiredParent("setStartBefore", node),
+      indexOf(node),
+    );
   }
 
   surroundContents(parent: TreeNode): void {
     const slot = slotOf(this);
     for (const node of nodesOf(slot))
-      if (node.nodeType !== TEXT && isPartial(slot, node))
+      if (typeOf(node) !== TEXT && isPartial(slot, node))
         throw new DOMException(
           "Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node.",
           "InvalidStateError",
         );
     const contents = extract(slot, true);
     for (
-      let first = parent.childNodes[0];
+      let first = childrenOf(parent)[0];
       first != null;
-      first = parent.childNodes[0]
+      first = childrenOf(parent)[0]
     )
       parent.removeChild(first);
     insertNode(slot, parent);
@@ -1032,7 +1079,7 @@ export function selectByUser(
 }
 
 function controlPoint(control: TextControl): Point {
-  const parent = control.parentNode as TreeNode | null;
+  const parent = parentOf(control);
   if (parent != null) return [parent, childIndex(parent, control)];
   const document = context.document;
   if (document == null) throw new Error("the document is not ready");

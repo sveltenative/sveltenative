@@ -10,6 +10,7 @@ import {
   letterPoint,
   nativeHost,
   nodesOf,
+  nodeTree,
   onLayout,
   selection,
   slots,
@@ -99,7 +100,7 @@ function asTree(node: object): TreeNode {
 function elementOf(node: TreeNode): SNElement | null {
   const value: unknown = node;
   if (value instanceof SNElement) return value;
-  const parent: unknown = node.parentNode;
+  const parent: unknown = nodeTree.parent(node);
   return parent instanceof SNElement ? parent : null;
 }
 
