@@ -353,8 +353,9 @@ extension SvgDrawing {
             context.setTextDrawingMode(mode)
             CTLineDraw(line, context)
           case .gradient, .pattern:
-            context.setTextDrawingMode(mode == .fill ? .clip : .strokeClip)
-            CTLineDraw(line, context)
+            context.addPath(Self.outline(line, at: origin))
+            if mode == .stroke { context.replacePathWithStrokedPath() }
+            context.clip()
             Self.cover(context, paint)
           }
           context.restoreGState()
@@ -409,6 +410,28 @@ extension SvgDrawing {
       context.clip(using: rule)
       cover(context, paint)
     }
+  }
+
+  private static func outline(_ line: CTLine, at origin: CGPoint) -> CGPath {
+    let path = CGMutablePath()
+    let placement = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: origin.x, ty: origin.y)
+    for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
+      let count = CTRunGetGlyphCount(run)
+      let attributes = CTRunGetAttributes(run) as NSDictionary
+      guard count > 0, let font = attributes[kCTFontAttributeName as String].map({ $0 as! CTFont }) else { continue }
+      var glyphs = Array(repeating: CGGlyph(0), count: count)
+      var positions = Array(repeating: CGPoint.zero, count: count)
+      CTRunGetGlyphs(run, CFRange(), &glyphs)
+      CTRunGetPositions(run, CFRange(), &positions)
+      let matrix = CTRunGetTextMatrix(run)
+      for (glyph, position) in zip(glyphs, positions) {
+        var transform = matrix
+          .concatenating(CGAffineTransform(translationX: position.x, y: position.y))
+          .concatenating(placement)
+        if let shape = CTFontCreatePathForGlyph(font, glyph, &transform) { path.addPath(shape) }
+      }
+    }
+    return path
   }
 
   private static func cover(_ context: CGContext, _ paint: SvgPaint) {
