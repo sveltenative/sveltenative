@@ -512,7 +512,7 @@ export class Range {
       isInclusiveAncestor(node, startContainer)
     )
       throw new DOMException(
-        "Failed to execute 'insertNode' on 'Range': The node to be inserted contains the insertion point.",
+        "Failed to execute 'insertNode' on 'Range': The new child element contains the parent.",
         "HierarchyRequestError",
       );
     let parent: TreeNode;
@@ -816,13 +816,32 @@ export class Selection {
       : [range.endContainer, range.endOffset];
   }
 
-  private required(method: string): Range {
+  private required(method: string, message = "there is no selection."): Range {
     if (this.range == null)
       throw new DOMException(
-        `Failed to execute '${method}' on 'Selection': there is no selection.`,
+        `Failed to execute '${method}' on 'Selection': ${message}`,
         "InvalidStateError",
       );
     return this.range;
+  }
+
+  private bounded(method: string, node: TreeNode, offset: number): void {
+    if (offset > nodeLength(node))
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Selection': The offset ${offset} is larger than the node's length (${nodeLength(node)}).`,
+        "IndexSizeError",
+      );
+  }
+
+  private place(method: string, node: TreeNode | null, offset: number): void {
+    if (node == null) {
+      this.removeAllRanges();
+      return;
+    }
+    this.bounded(method, node, offset);
+    const range = new Range();
+    range.setStart(node, offset);
+    this.set(range, false);
   }
 
   private set(range: Range | null, isBackward: boolean): void {
@@ -885,7 +904,7 @@ export class Selection {
   removeRange(range: Range): void {
     if (range !== this.range)
       throw new DOMException(
-        "Failed to execute 'removeRange' on 'Selection': The given range isn't in document.",
+        "Failed to execute 'removeRange' on 'Selection': Range not found.",
         "NotFoundError",
       );
     this.set(null, false);
@@ -900,17 +919,11 @@ export class Selection {
   }
 
   collapse(node: TreeNode | null, offset = 0): void {
-    if (node == null) {
-      this.removeAllRanges();
-      return;
-    }
-    const range = new Range();
-    range.setStart(node, offset);
-    this.set(range, false);
+    this.place("collapse", node, offset);
   }
 
   setPosition(node: TreeNode | null, offset = 0): void {
-    this.collapse(node, offset);
+    this.place("setPosition", node, offset);
   }
 
   collapseToStart(): void {
@@ -924,7 +937,10 @@ export class Selection {
   }
 
   extend(node: TreeNode, offset = 0): void {
-    const range = this.required("extend");
+    const range = this.required(
+      "extend",
+      "This Selection object doesn't have any Ranges.",
+    );
     const anchor: Point = this.isBackward
       ? [range.endContainer, range.endOffset]
       : [range.startContainer, range.startOffset];
@@ -946,6 +962,8 @@ export class Selection {
     focusNode: TreeNode,
     focusOffset: number,
   ): void {
+    this.bounded("setBaseAndExtent", anchorNode, anchorOffset);
+    this.bounded("setBaseAndExtent", focusNode, focusOffset);
     this.collapse(anchorNode, anchorOffset);
     this.extend(focusNode, focusOffset);
   }
