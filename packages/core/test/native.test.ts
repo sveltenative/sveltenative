@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
-import type { HeadlessElement } from "@sveltenative/core/headless";
+import type { AXNode, HeadlessElement } from "@sveltenative/core/headless";
+import type { ReaderTree } from "@sveltenative/core/internal/a11y";
 import { render, walk } from "@sveltenative/core/headless";
+import { readerMismatches } from "@sveltenative/core/internal/a11y";
 import Native from "./fixtures/native/Native.svelte";
 import { Clock } from "./fixtures/native/native.ts";
 
@@ -112,4 +114,57 @@ it("observes module events only while something listens", async () => {
   app.click(byClass(app, "listen"));
   expect(app.natives.isObserved("Clock", "tick")).toBe(false);
   await app.destroy();
+});
+
+function readerFor(root: AXNode): ReaderTree {
+  const elements: ReaderTree["containers"][number]["elements"] = [];
+  const visit = (node: AXNode): void => {
+    const kind = node.kind ?? "none";
+    if (kind !== "none" && (kind !== "text" || (node.name ?? "") !== "")) {
+      elements.push({
+        id: node.id,
+        kind,
+        label: node.name ?? "",
+        checked: node.checked ?? node.pressed,
+        frame: [0, 0, 0, 0],
+      });
+      if (kind !== "embedded") return;
+    }
+    const children = node.children ?? [];
+    for (const child of children) visit(child);
+  };
+  visit(root);
+  return { active: true, containers: [{ surface: 0, elements }] };
+}
+
+it("expects the screen reader to reach the native view and the element's children", async () => {
+  const app = render(Native);
+  const root = app.a11y();
+  const reader = readerFor(root);
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const [container] = reader.containers;
+  if (container == null) throw new Error("no container");
+  container.elements = container.elements.filter(
+    (element) => element.label !== "Dial",
+  );
+  expect(readerMismatches(root, reader)).toEqual([
+    'text "Dial" is missing from the screen reader tree',
+  ]);
+  await app.destroy();
+});
+
+it("tears down native views and observers with the app", async () => {
+  const app = render(Native);
+  app.click(byClass(app, "listen"));
+  expect(app.natives.isObserved("Clock", "tick")).toBe(true);
+  const { natives } = app;
+  await app.destroy();
+  expect(natives.custom.size).toBe(0);
+  expect(natives.log.slice(-2)).toEqual(
+    expect.arrayContaining([
+      { name: "Clock", method: "unobserve", args: ["tick"] },
+      { name: "Dial", method: "destroy", args: [] },
+    ]),
+  );
+  expect(natives.isObserved("Clock", "tick")).toBe(false);
 });

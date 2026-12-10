@@ -28,7 +28,9 @@
       },
       onconfirm: (detail) => detail.value > 5,
     }))}
-  ></div>
+  >
+    <span class="caption">Dial</span>
+  </div>
 {/if}
 <p class="state">{value}|{ticks}|{zone}</p>
 <button class="more" onclick={() => (value += 1)}>More</button>
