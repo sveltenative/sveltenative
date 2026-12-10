@@ -19,6 +19,7 @@ import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import { installDocumentMembers } from "./dom/document-members.ts";
 import { installDocuments } from "./dom/documents.ts";
 import { shadowModeError } from "./dom/html-element.ts";
+import { installHTMLMembers } from "./dom/html-members.ts";
 import {
   defineInterface,
   ELEMENT_EVENTS,
@@ -6814,8 +6815,13 @@ function isMissing(element: SNElement): boolean {
 function validityOf(element: SNElement): Validity {
   const { association } = slots(element);
   if (association != null) return association.validity;
-  if (!["input", "select", "textarea", "button"].includes(slots(element).tag))
-    return { flags: new Set(), message: "" };
+  if (!["input", "select", "textarea", "button"].includes(slots(element).tag)) {
+    const message = slots(element).customValidity;
+    return {
+      flags: new Set(message === "" ? [] : ["customError" as const]),
+      message,
+    };
+  }
   return validate({
     type: element.type,
     tag: slots(element).tag,
@@ -8484,3 +8490,4 @@ installNodeMembers();
 installDocuments();
 installXPath();
 installDocumentMembers();
+installHTMLMembers();

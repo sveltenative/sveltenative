@@ -390,7 +390,7 @@ function namespaceArgument(value: unknown): string | null {
   return value == null || value === "" ? null : String(value);
 }
 
-function method(
+export function method(
   owner: string,
   name: string,
   needed: number,
@@ -405,6 +405,16 @@ function method(
   if (value == null) throw new Error(`no method ${name}`);
   Object.defineProperty(value, "length", { value: needed });
   return { configurable: true, enumerable: true, writable: true, value };
+}
+
+export function getter(get: (self: never) => unknown): PropertyDescriptor {
+  return {
+    configurable: true,
+    enumerable: true,
+    get(this: never): unknown {
+      return get(this);
+    },
+  };
 }
 
 const PSEUDO_ATTRIBUTE = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;

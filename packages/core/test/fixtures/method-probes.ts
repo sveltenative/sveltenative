@@ -1144,4 +1144,414 @@ export const methodProbes: Record<string, () => unknown> = {
       ),
     ];
   },
+
+  tables() {
+    const tableErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        tableErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const table = document.createElement("table");
+    table.innerHTML =
+      "<caption>c</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot>";
+    const rows = [...table.rows];
+    const inserted = document.createElement("table");
+    const first = inserted.insertRow();
+    const cell = first.insertCell();
+    cell.textContent = "x";
+    first.insertCell(0).textContent = "y";
+    const created = document.createElement("table");
+    const implicit = document.createElement("table");
+    implicit.innerHTML = "<tr><td>1</td></tr>";
+    const empty = document.createElement("table");
+    const section = document.createElement("tbody");
+    const ordered = document.createElement("table");
+    ordered.append(
+      document.createElement("tfoot"),
+      document.createElement("tr"),
+      document.createElement("thead"),
+    );
+    ordered.tFoot?.append(document.createElement("tr"));
+    ordered.tHead?.append(document.createElement("tr"));
+    const bodies = document.createElement("table");
+    bodies.innerHTML = "<tbody></tbody><tbody></tbody>";
+    const placed = document.createElement("table");
+    placed.innerHTML =
+      "<colgroup></colgroup><caption></caption><tbody><tr></tr></tbody>";
+    placed.createTHead();
+    placed.createTFoot();
+    const caption = document.createElement("caption");
+    caption.textContent = "z";
+    return {
+      basic: [
+        table.caption?.textContent,
+        table.tHead?.tagName,
+        table.tFoot?.tagName,
+        table.tBodies.length,
+        rows.length,
+        rows.map((row) => [row.rowIndex, row.sectionRowIndex]),
+        rows[1]?.cells.length,
+        rows[1]?.cells[1]?.cellIndex,
+        Object.is(table.rows, table.rows),
+        Object.is(table.tBodies, table.tBodies),
+      ],
+      insert: [
+        inserted.getHTML(),
+        first.rowIndex,
+        attempt(() => inserted.insertRow(5)),
+        attempt(() => inserted.insertRow(-2)),
+        attempt(() => first.insertCell(9)),
+        attempt(() => {
+          first.deleteCell(9);
+        }),
+        attempt(() => {
+          first.deleteCell(-1);
+          return first.getHTML();
+        }),
+        attempt(() => {
+          first.deleteCell(-2);
+        }),
+        (inserted.insertRow(-1), inserted.getHTML()),
+      ],
+      create: [
+        created.createTHead().tagName,
+        created.createTFoot().tagName,
+        created.createCaption().tagName,
+        created.createTBody().tagName,
+        created.getHTML(),
+        Object.is(created.createTHead(), created.tHead),
+        attempt(() => {
+          created.deleteTHead();
+          created.deleteTFoot();
+          created.deleteCaption();
+          return created.getHTML();
+        }),
+        placed.getHTML(),
+        attempt(() => {
+          bodies.insertRow();
+          bodies.createTBody();
+          return bodies.getHTML();
+        }),
+        attempt(() => {
+          bodies.deleteRow(-2);
+        }),
+      ],
+      setters: [
+        implicit.getHTML(),
+        attempt(() => {
+          implicit.caption = document.createElement("div");
+        }),
+        attempt(() => {
+          implicit.caption = caption;
+          return implicit.getHTML();
+        }),
+        attempt(() => {
+          implicit.tHead = document.createElement("tbody");
+        }),
+        attempt(() => {
+          implicit.tHead = document.createElement("thead");
+          return implicit.getHTML();
+        }),
+        attempt(() => {
+          implicit.tFoot = null;
+          implicit.tHead = null;
+          implicit.caption = null;
+          return implicit.getHTML();
+        }),
+      ],
+      deletes: [
+        empty.insertRow().parentElement?.tagName,
+        attempt(() => {
+          empty.deleteRow(5);
+        }),
+        attempt(() => {
+          empty.deleteRow(-1);
+          empty.deleteRow(-1);
+          return empty.getHTML();
+        }),
+        attempt(() => {
+          empty.deleteRow(0);
+        }),
+      ],
+      section: [
+        section.insertRow().tagName,
+        section.insertRow(0).rowIndex,
+        section.rows.length,
+        attempt(() => section.insertRow(7)),
+        attempt(() => {
+          section.deleteRow(-1);
+          return section.rows.length;
+        }),
+        attempt(() => {
+          section.deleteRow(4);
+        }),
+        attempt(() => {
+          section.deleteRow(-1);
+          section.deleteRow(-1);
+          return section.rows.length;
+        }),
+      ],
+      order: [...ordered.rows].map((row) => [
+        row.parentElement?.tagName,
+        row.rowIndex,
+        row.sectionRowIndex,
+      ]),
+      lone: [
+        document.createElement("tr").rowIndex,
+        document.createElement("tr").sectionRowIndex,
+        document.createElement("td").cellIndex,
+      ],
+      thrown: tableErrors.length,
+    };
+  },
+  htmlMembers() {
+    const memberErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        memberErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const read = (target: object, key: string): unknown =>
+      Reflect.get(target, key);
+    const call = (
+      target: object,
+      key: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, key) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const select = document.createElement("select");
+    select.innerHTML = "<option>a<option>b<optgroup><option>c</optgroup>";
+    const list = document.createElement("datalist");
+    list.innerHTML = "<option>a<option>b";
+    const map = document.createElement("map");
+    map.innerHTML = "<area><div><area></div><a></a>";
+    const anchor = document.createElement("a");
+    anchor.href = "/x?y#z";
+    const button = document.createElement("button");
+    const target = document.createElement("div");
+    target.id = "member-target";
+    const interest = document.createElement("a");
+    document.body.append(button, target, interest);
+    button.setAttribute("commandfor", "member-target");
+    button.setAttribute("interestfor", "member-target");
+    interest.setAttribute("interestfor", "member-target");
+    const image = new Image();
+    const link = document.createElement("link");
+    const script = document.createElement("script");
+    const marquee = document.createElement("marquee");
+    const picker = document.createElement("select");
+    const template = document.createElement("template");
+    const root = document.createElement("div").attachShadow({ mode: "open" });
+    const editable = document.createElement("div");
+    const input = document.createElement("input");
+    const area = document.createElement("textarea");
+    area.value = "hello";
+    const object = document.createElement("object");
+    const frame = document.createElement("frame");
+    const out = {
+      lists: [
+        [...select.querySelectorAll("option")].map((option) => option.index),
+        document.createElement("option").index,
+        [...list.querySelectorAll("option")].map((option) => option.index),
+        map.areas.length,
+        Object.is(map.areas, map.areas),
+        Object.prototype.toString.call(map.areas),
+        anchor.toString(),
+        String(document.createElement("a")),
+        document.createElement("area").toString(),
+        anchor.toString.length,
+      ],
+      references: [
+        Object.is(read(button, "commandForElement"), target),
+        Object.is(read(button, "interestForElement"), target),
+        Object.is(read(interest, "interestForElement"), target),
+        attempt(() => {
+          Reflect.set(button, "commandForElement", null);
+          return button.getAttribute("commandfor");
+        }),
+        attempt(() => {
+          Reflect.set(button, "commandForElement", {});
+        }),
+        attempt(() => {
+          Reflect.set(button, "interestForElement", target);
+          return [
+            button.getAttribute("interestfor"),
+            Object.is(read(button, "interestForElement"), target),
+          ];
+        }),
+        attempt(() => {
+          button.setAttribute("interestfor", "missing");
+          return read(button, "interestForElement");
+        }),
+      ],
+      reflections: [
+        image.x,
+        image.y,
+        image.crossOrigin,
+        ((image.crossOrigin = "USE-credentials"), image.crossOrigin),
+        ((image.crossOrigin = "bogus"), image.crossOrigin),
+        image.getAttribute("crossorigin"),
+        ((image.crossOrigin = null), image.getAttribute("crossorigin")),
+        image.decode.length,
+        Object.prototype.toString.call(link.sizes),
+        Object.is(link.sizes, link.sizes),
+        (Reflect.set(link, "sizes", "16x16 32x32"), link.sizes.length),
+        Object.prototype.toString.call(read(link, "blocking")),
+        attempt(() => {
+          (read(link, "blocking") as DOMTokenList).add("render");
+          return link.getAttribute("blocking");
+        }),
+        (read(link, "blocking") as DOMTokenList).supports("render"),
+        attempt(() => link.sizes.supports("x")),
+        link.crossOrigin,
+        script.crossOrigin,
+        (read(script, "blocking") as DOMTokenList).supports("render"),
+        typeof read(document.createElement("style"), "blocking"),
+        call(marquee, "start"),
+        call(marquee, "stop"),
+        attempt(() => {
+          picker.disabled = true;
+          picker.showPicker();
+        }),
+        read(template, "shadowRootReferenceTarget"),
+        (Reflect.set(template, "shadowRootReferenceTarget", "x"),
+        template.getAttribute("shadowrootreferencetarget")),
+        read(root, "referenceTarget"),
+        (Reflect.set(root, "referenceTarget", "a"),
+        read(root, "referenceTarget")),
+        (Reflect.set(root, "referenceTarget", null),
+        read(root, "referenceTarget")),
+      ],
+      editing: [
+        editable.isContentEditable,
+        (editable.setAttribute("contenteditable", "true"),
+        editable.isContentEditable),
+        read(editable, "editContext"),
+        attempt(() => {
+          Reflect.set(editable, "editContext", {});
+        }),
+        attempt(() => {
+          Reflect.set(editable, "editContext", null);
+          return read(editable, "editContext");
+        }),
+        Array.isArray(input.webkitEntries),
+        Object.is(input.webkitEntries, input.webkitEntries),
+        input.webkitEntries.length,
+        attempt(() => call(input, "createValueRange")),
+        attempt(() => {
+          input.type = "email";
+          return call(input, "createValueRange", 0, 0);
+        }),
+        attempt(() => call(area, "createValueRange", 1, 99)),
+        attempt(() => {
+          const range = call(area, "createValueRange", 1, 3) as AbstractRange;
+          const backwards = call(
+            area,
+            "createValueRange",
+            3,
+            1,
+          ) as AbstractRange;
+          const shape = [
+            Object.prototype.toString.call(range),
+            range.startOffset,
+            range.endOffset,
+            range.collapsed,
+            backwards.startOffset,
+            backwards.endOffset,
+            (call(range, "getClientRects") as DOMRectList).length,
+          ];
+          area.setRangeText("XY", 0, 0);
+          const moved = [range.startOffset, range.endOffset];
+          area.value = "abc";
+          const reset = [range.startOffset, range.endOffset];
+          call(range, "disconnect");
+          return [shape, moved, reset, range.collapsed];
+        }),
+      ],
+      embedding: [
+        object.contentDocument,
+        object.contentWindow,
+        object.getSVGDocument(),
+        document.createElement("embed").getSVGDocument(),
+        read(frame, "contentDocument"),
+        read(frame, "contentWindow"),
+        attempt(() => {
+          object.setCustomValidity("bad");
+          return [
+            object.form,
+            object.willValidate,
+            object.validationMessage,
+            object.validity.customError,
+            object.validity.valid,
+            object.checkValidity(),
+            object.reportValidity(),
+          ];
+        }),
+        attempt(() => {
+          const form = document.createElement("form");
+          form.append(object);
+          return [Object.is(object.form, form), form.elements.length];
+        }),
+      ],
+      thrown: memberErrors.length,
+    };
+    button.remove();
+    target.remove();
+    interest.remove();
+    return out;
+  },
+  framePolicy() {
+    const frame = document.createElement("iframe");
+    const detached = Reflect.get(frame, "featurePolicy") as {
+      allowsFeature: (feature: string, origin?: string) => boolean;
+      allowedFeatures: () => Array<string>;
+      getAllowlistForFeature: (feature: string) => Array<string>;
+    };
+    const before = [
+      Object.prototype.toString.call(detached),
+      Object.is(detached, Reflect.get(frame, "featurePolicy")),
+      detached.allowsFeature("camera"),
+      detached.allowedFeatures().length,
+    ];
+    document.body.append(frame);
+    const query = (allow: string): Array<unknown> => {
+      frame.allow = allow;
+      return [
+        detached.allowsFeature("camera"),
+        detached.getAllowlistForFeature("camera"),
+        detached.allowsFeature("camera", "https://x.test"),
+        detached.allowsFeature("camera", "http://app.test"),
+        detached.allowedFeatures().length,
+        detached.getAllowlistForFeature("gamepad"),
+        detached.allowsFeature("gamepad", "https://x.test"),
+      ];
+    };
+    const rows = [
+      "",
+      "camera *",
+      "camera https://x.test",
+      "camera 'self'",
+      "camera 'src'",
+      "camera; microphone 'none'",
+      "camera 'none'; gamepad 'none'",
+      "bogus",
+    ].map((allow) => query(allow));
+    frame.remove();
+    frame.src = "https://x.test/";
+    rows.push(query("camera"));
+    return [before, rows, frame.getSVGDocument()];
+  },
 };

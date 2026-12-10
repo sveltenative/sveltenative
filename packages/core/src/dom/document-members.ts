@@ -26,7 +26,7 @@ import type { HTMLCollection } from "./lists.ts";
 import { createCData, isSecondary } from "./documents.ts";
 import { SVG_NAMESPACE } from "./interfaces.ts";
 import { elementCollection } from "./lists.ts";
-import { invalidCharacter, required } from "./node-members.ts";
+import { getter, invalidCharacter, method, required } from "./node-members.ts";
 import { installViewTransitions } from "./view-transitions.ts";
 
 const TOKEN = Symbol("DocumentMembers");
@@ -143,6 +143,21 @@ export class FragmentDirective {
   }
 }
 
+type Allowlist = (feature: string) => Array<string> | null;
+
+const allowlists = new WeakMap<PermissionsPolicy, Allowlist>();
+
+function allowlistOf(
+  policy: PermissionsPolicy,
+  feature: string,
+): Array<string> | null {
+  const resolve = allowlists.get(policy);
+  if (resolve == null) throw new TypeError("Illegal invocation");
+  return FEATURES.includes(feature) && !DENIED.has(feature)
+    ? resolve(feature)
+    : null;
+}
+
 export class PermissionsPolicy {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
@@ -151,29 +166,29 @@ export class PermissionsPolicy {
   allowsFeature(...args: [feature: string, origin?: string]): boolean {
     required(args.length, 1, "allowsFeature", "PermissionsPolicy");
     const [feature, origin] = args;
-    const name = feature;
-    if (!FEATURES.includes(name) || DENIED.has(name)) return false;
+    const list = allowlistOf(this, feature);
+    if (list == null) return false;
     if (origin === undefined) return true;
     try {
-      return EVERYONE.has(name) || new URL(origin).origin === ownOrigin();
+      const parsed = new URL(origin).origin;
+      return list.includes("*") || list.includes(parsed);
     } catch {
       return false;
     }
   }
 
   features(): Array<string> {
+    allowlistOf(this, "");
     return [...FEATURES];
   }
 
   allowedFeatures(): Array<string> {
-    return FEATURES.filter((feature) => !DENIED.has(feature));
+    return FEATURES.filter((feature) => allowlistOf(this, feature) != null);
   }
 
   getAllowlistForFeature(...args: [feature: string]): Array<string> {
     required(args.length, 1, "getAllowlistForFeature", "PermissionsPolicy");
-    const name = args[0];
-    if (!FEATURES.includes(name) || DENIED.has(name)) return [];
-    return [EVERYONE.has(name) ? "*" : ownOrigin()];
+    return allowlistOf(this, args[0]) ?? [];
   }
 }
 
@@ -185,6 +200,55 @@ function ownOrigin(): string {
   }
 }
 
+function documentAllowlist(feature: string): Array<string> {
+  return [EVERYONE.has(feature) ? "*" : ownOrigin()];
+}
+
+function frameOrigin(frame: SNElement): string {
+  const source = frame.getAttribute("src") ?? "";
+  try {
+    const { origin, protocol } = new URL(source, document.baseURI);
+    return source === "" || protocol === "about:" ? ownOrigin() : origin;
+  } catch {
+    return ownOrigin();
+  }
+}
+
+function declaredAllowlist(
+  frame: SNElement,
+  feature: string,
+): Array<string> | null {
+  const directives = (frame.getAttribute("allow") ?? "").split(";");
+  for (const directive of directives) {
+    const [name, ...tokens] = directive.trim().split(/[\t\n\f\r ]+/);
+    if (name === feature) return tokens;
+  }
+  return null;
+}
+
+function frameAllowlist(
+  frame: SNElement,
+  feature: string,
+): Array<string> | null {
+  const origin = frameOrigin(frame);
+  const declared = declaredAllowlist(frame, feature);
+  if (declared == null) {
+    if (EVERYONE.has(feature)) return ["*"];
+    return origin === ownOrigin() ? [origin] : null;
+  }
+  if (declared.includes("'none'")) return null;
+  const isAllowed =
+    declared.length === 0 ||
+    declared.some(
+      (token) =>
+        token === "*" ||
+        token === "'src'" ||
+        (token === "'self'" && origin === ownOrigin()) ||
+        token === origin,
+    );
+  return isAllowed ? [origin] : null;
+}
+
 const directives = new WeakMap<SNDocument, FragmentDirective>();
 const policies = new WeakMap<object, PermissionsPolicy>();
 
@@ -192,6 +256,12 @@ export function policyOf(owner: object): PermissionsPolicy {
   let found = policies.get(owner);
   if (found == null) {
     found = new PermissionsPolicy(TOKEN);
+    allowlists.set(
+      found,
+      owner instanceof SNElement
+        ? (feature) => frameAllowlist(owner, feature)
+        : documentAllowlist,
+    );
     policies.set(owner, found);
   }
   return found;
@@ -213,7 +283,11 @@ function isEditable(element: SNElement | null): boolean {
 }
 
 export function isContentEditable(element: SNElement): boolean {
-  return element.isConnected && isEditable(element);
+  return (
+    isEditable(element) ||
+    (element.isConnected &&
+      Reflect.get(element.ownerDocument ?? document, "designMode") === "on")
+  );
 }
 
 function editingHost(): SNElement | null {
@@ -407,33 +481,6 @@ function tagNameNS(
       );
     }, true),
   );
-}
-
-function method(
-  owner: string,
-  name: string,
-  needed: number,
-  run: (self: never, args: Array<unknown>) => unknown,
-): PropertyDescriptor {
-  const value = {
-    [name](this: never, ...args: Array<unknown>): unknown {
-      required(args.length, needed, name, owner);
-      return run(this, args);
-    },
-  }[name];
-  if (value == null) throw new Error(`no method ${name}`);
-  Object.defineProperty(value, "length", { value: needed });
-  return { configurable: true, enumerable: true, writable: true, value };
-}
-
-function getter(get: (self: never) => unknown): PropertyDescriptor {
-  return {
-    configurable: true,
-    enumerable: true,
-    get(this: never): unknown {
-      return get(this);
-    },
-  };
 }
 
 async function rejection(name: string, message: string): Promise<never> {
