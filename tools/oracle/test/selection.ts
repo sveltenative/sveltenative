@@ -1,7 +1,12 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, expect } from "vitest";
-import { isolatedFixture, sharded, startOracle } from "./harness.ts";
+import {
+  isolatedFixture,
+  sharded,
+  startOracle,
+  withClipboard,
+} from "./harness.ts";
 
 installWindow();
 
@@ -760,8 +765,10 @@ async function chromiumCopy(
     await page.evaluate(
       `(${copied.setup.toString()})(document, (${picker.toString()})(document))`,
     );
-  await page.evaluate(`(${copy.toString()})(document)`);
-  return page.evaluate<{ text: string; html: string }>(READ_CLIPBOARD);
+  return withClipboard(async () => {
+    await page.evaluate(`(${copy.toString()})(document)`);
+    return page.evaluate<{ text: string; html: string }>(READ_CLIPBOARD);
+  });
 }
 
 const HARNESS_STYLE = "* { font-family: Ahem !important; }";

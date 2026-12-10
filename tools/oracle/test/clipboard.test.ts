@@ -6,7 +6,7 @@ import { isolatedFixture, startOracle } from "./harness.ts";
 
 installWindow();
 
-const oracle = await startOracle();
+const oracle = await startOracle({ hasOwnBrowser: true });
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 

@@ -8,12 +8,14 @@ import {
 } from "@sveltenative/core/internal/renderer";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
-import { readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, inject, it, vi } from "vitest";
 import { ahem } from "#ahem";
 import { fixtureNames, loadFixture } from "#fixtures";
 
@@ -100,10 +102,33 @@ export function sharded(): {
   };
 }
 
+export async function withClipboard<T>(run: () => Promise<T>): Promise<T> {
+  const browser = new URL(inject("chromium")).pathname.replaceAll("/", "");
+  const lock = path.join(os.tmpdir(), `sveltenative-clipboard-${browser}`);
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      await delay(5);
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 export async function startOracle({
   emulatedScale = 1,
   scale = 1,
-}: { emulatedScale?: number; scale?: number } = {}): Promise<Oracle> {
+  hasOwnBrowser = false,
+}: {
+  emulatedScale?: number;
+  scale?: number;
+  hasOwnBrowser?: boolean;
+} = {}): Promise<Oracle> {
   const font = Buffer.from(ahem());
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
@@ -147,9 +172,9 @@ export async function startOracle({
     },
   });
   await server.listen();
-  const browser = await chromium.launch(
-    scale === 1 ? {} : { args: [`--force-device-scale-factor=${scale}`] },
-  );
+  const browser = await (scale === 1 && !hasOwnBrowser
+    ? chromium.connect(inject("chromium"))
+    : chromium.launch({ args: [`--force-device-scale-factor=${scale}`] }));
   const page = await browser.newPage({
     viewport: VIEWPORT,
     deviceScaleFactor: scale === 1 ? emulatedScale : 0,

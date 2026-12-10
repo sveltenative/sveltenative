@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -7,7 +7,7 @@ import Counter from "./fixtures/Counter.svelte";
 const app = render(Counter);
 installWindow();
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.setContent("<!doctype html><html><head></head><body></body></html>");
 
