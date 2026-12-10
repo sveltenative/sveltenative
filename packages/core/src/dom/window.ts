@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import {
+  didRequestClose,
   document,
   flush,
   html,
@@ -11,11 +12,17 @@ import {
   SNElement,
   SNFragment,
   SNNode,
+  SNShadowRoot,
   SNText,
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
-import { deserialize, serialize } from "#web/clone";
+import {
+  deserialize,
+  markPlatform,
+  serialize,
+  serializeMessage,
+} from "#web/clone";
 import { hostDataStore, StorageManager } from "#web/data-store";
 import {
   CustomEvent,
@@ -39,16 +46,21 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  uncaughtEvent,
   userActivation,
   UserActivation,
   withEventHandlers,
 } from "#web/events";
+import { DOMRectReadOnly } from "#web/geometry";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
+import { elementInterface, installCustomElements } from "./custom-elements.ts";
+import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
+import { HTMLElement } from "./html-element.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
@@ -156,17 +168,19 @@ class History {
     url: string | URL | null | undefined,
     isReplace: boolean,
   ): void {
+    const prefix = `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': `;
+    const { bytes } = serializeMessage(state, [], prefix);
     const next =
-      url == null ? this.current.url : new URL(String(url), this.current.url);
-    if (next.origin !== this.current.url.origin)
+      url == null ? this.current.url : URL.parse(String(url), this.current.url);
+    if (next?.origin !== this.current.url.origin)
       throw new DOMException(
-        `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${this.current.url.origin}'.`,
+        `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${this.current.url.origin}' and URL '${this.current.url.href}'.`,
         "SecurityError",
       );
     this.put(
       {
         url: next,
-        state: structuredClone(state),
+        state: deserialize(bytes, []),
         document: this.document,
         scrollRestoration: this.current.scrollRestoration,
       },
@@ -391,6 +405,29 @@ class Location {
 
 const location = new Location();
 
+const reporting = { isActive: false };
+
+function logUncaught(error: unknown): void {
+  const log: unknown = Reflect.get(console, "error");
+  if (typeof log === "function")
+    Reflect.apply(log, console, ["Uncaught", error]);
+}
+
+function reportError(error: unknown): void {
+  if (reporting.isActive) {
+    logUncaught(error);
+    return;
+  }
+  reporting.isActive = true;
+  try {
+    const event = uncaughtEvent(error, location.href);
+    fireOnWindow(event);
+    if (!event.defaultPrevented) logUncaught(error);
+  } finally {
+    reporting.isActive = false;
+  }
+}
+
 type MediaListener = (event: Event) => void;
 
 class MediaQueryList extends EventTarget {
@@ -451,7 +488,7 @@ function refreshMedia(): void {
 type Size = { inlineSize: number; blockSize: number };
 type ResizeEntry = {
   target: SNElement;
-  contentRect: ReturnType<SNElement["getBoundingClientRect"]>;
+  contentRect: DOMRectReadOnly;
   borderBoxSize: Array<Size>;
   contentBoxSize: Array<Size>;
   devicePixelContentBoxSize: Array<Size>;
@@ -500,15 +537,7 @@ class ResizeObserver {
       const size = [{ inlineSize: rect.width, blockSize: rect.height }];
       entries.push({
         target,
-        contentRect: {
-          ...rect,
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: rect.width,
-          bottom: rect.height,
-        },
+        contentRect: new DOMRectReadOnly(0, 0, rect.width, rect.height),
         borderBoxSize: size,
         contentBoxSize: size,
         devicePixelContentBoxSize: size,
@@ -552,19 +581,28 @@ export function getComputedStyle(
   });
 }
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
 const INTERFACES: Record<string, Array<string>> = {
   HTMLAnchorElement: ["a"],
   HTMLAreaElement: ["area"],
   HTMLAudioElement: ["audio"],
-  HTMLBRElement: ["br"],
+  HTMLBaseElement: ["base"],
   HTMLBodyElement: ["body"],
+  HTMLBRElement: ["br"],
   HTMLButtonElement: ["button"],
   HTMLCanvasElement: ["canvas"],
+  HTMLDataElement: ["data"],
+  HTMLDataListElement: ["datalist"],
   HTMLDetailsElement: ["details"],
   HTMLDialogElement: ["dialog"],
+  HTMLDirectoryElement: ["dir"],
   HTMLDivElement: ["div"],
+  HTMLDListElement: ["dl"],
   HTMLFieldSetElement: ["fieldset"],
+  HTMLFontElement: ["font"],
   HTMLFormElement: ["form"],
+  HTMLFrameSetElement: ["frameset"],
   HTMLHeadElement: ["head"],
   HTMLHeadingElement: ["h1", "h2", "h3", "h4", "h5", "h6"],
   HTMLHRElement: ["hr"],
@@ -573,47 +611,119 @@ const INTERFACES: Record<string, Array<string>> = {
   HTMLImageElement: ["img"],
   HTMLInputElement: ["input"],
   HTMLLabelElement: ["label"],
+  HTMLLegendElement: ["legend"],
   HTMLLIElement: ["li"],
   HTMLLinkElement: ["link"],
+  HTMLMapElement: ["map"],
+  HTMLMarqueeElement: ["marquee"],
   HTMLMediaElement: ["audio", "video"],
+  HTMLMenuElement: ["menu"],
   HTMLMetaElement: ["meta"],
+  HTMLMeterElement: ["meter"],
+  HTMLModElement: ["del", "ins"],
   HTMLOListElement: ["ol"],
   HTMLOptGroupElement: ["optgroup"],
   HTMLOptionElement: ["option"],
+  HTMLOutputElement: ["output"],
   HTMLParagraphElement: ["p"],
+  HTMLParamElement: ["param"],
   HTMLPictureElement: ["picture"],
-  HTMLPreElement: ["pre"],
+  HTMLPreElement: ["listing", "pre", "xmp"],
   HTMLProgressElement: ["progress"],
+  HTMLQuoteElement: ["blockquote", "q"],
   HTMLScriptElement: ["script"],
+  HTMLSelectedContentElement: ["selectedcontent"],
   HTMLSelectElement: ["select"],
   HTMLSlotElement: ["slot"],
   HTMLSourceElement: ["source"],
   HTMLSpanElement: ["span"],
   HTMLStyleElement: ["style"],
-  HTMLTableElement: ["table"],
+  HTMLTableCaptionElement: ["caption"],
   HTMLTableCellElement: ["td", "th"],
+  HTMLTableColElement: ["col", "colgroup"],
+  HTMLTableElement: ["table"],
   HTMLTableRowElement: ["tr"],
+  HTMLTableSectionElement: ["tbody", "tfoot", "thead"],
   HTMLTemplateElement: ["template"],
   HTMLTextAreaElement: ["textarea"],
+  HTMLTimeElement: ["time"],
   HTMLTitleElement: ["title"],
+  HTMLTrackElement: ["track"],
   HTMLUListElement: ["ul"],
   HTMLVideoElement: ["video"],
 };
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const INTERFACE_OF = new Map<string, string>(
+  Object.entries(INTERFACES).flatMap(([name, tags]) =>
+    name === "HTMLMediaElement" ? [] : tags.map((tag) => [tag, name] as const),
+  ),
+);
 
-function elementInterface(isMatch: (element: SNElement) => boolean): object {
-  const type = class {
-    static [Symbol.hasInstance](value: unknown): boolean {
-      return value instanceof SNElement && isMatch(value);
-    }
+const PLAIN_ELEMENTS = new Set([
+  "abbr",
+  "acronym",
+  "address",
+  "article",
+  "aside",
+  "b",
+  "basefont",
+  "bdi",
+  "bdo",
+  "big",
+  "center",
+  "cite",
+  "code",
+  "dd",
+  "dfn",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "header",
+  "hgroup",
+  "i",
+  "kbd",
+  "main",
+  "mark",
+  "nav",
+  "nobr",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+  "rb",
+  "rp",
+  "rt",
+  "rtc",
+  "ruby",
+  "s",
+  "samp",
+  "search",
+  "section",
+  "small",
+  "strike",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "tt",
+  "u",
+  "var",
+  "wbr",
+]);
 
-    constructor() {
-      throw new TypeError("Illegal constructor");
-    }
-  };
-  Object.setPrototypeOf(type.prototype, SNElement.prototype);
-  return type;
+const UNSUPPORTED_ELEMENTS = new Set(["embed", "frame", "object"]);
+
+function interfaceNameOf(element: SNElement): string {
+  if (element.namespaceURI === SVG_NAMESPACE)
+    return element.tag === "svg" ? "SVGSVGElement" : "SVGElement";
+  const found = INTERFACE_OF.get(element.tag);
+  if (found != null) return found;
+  if (UNSUPPORTED_ELEMENTS.has(element.tag)) return "HTMLUnknownElement";
+  return PLAIN_ELEMENTS.has(element.tag) || element.tag.includes("-")
+    ? "HTMLElement"
+    : "HTMLUnknownElement";
 }
 
 function neverInstance(): object {
@@ -632,16 +742,17 @@ function interfaces(): Record<string, unknown> {
     HTMLDocument: SNDocument,
     HTMLElement: elementInterface(
       (element) => element.namespaceURI !== SVG_NAMESPACE,
+      HTMLElement,
     ),
-    HTMLUnknownElement: elementInterface((element) =>
-      Object.values(INTERFACES).every((tags) => !tags.includes(element.tag)),
+    HTMLUnknownElement: elementInterface(
+      (element) => interfaceNameOf(element) === "HTMLUnknownElement",
     ),
     SVGElement: elementInterface(
       (element) => element.namespaceURI === SVG_NAMESPACE,
     ),
     SVGSVGElement: elementInterface((element) => element.tag === "svg"),
     SVGAElement: neverInstance(),
-    ShadowRoot: neverInstance(),
+    ShadowRoot: SNShadowRoot,
     HTMLObjectElement: neverInstance(),
     HTMLEmbedElement: neverInstance(),
     HTMLFrameElement: neverInstance(),
@@ -731,14 +842,36 @@ function installStorageManager(): { storage?: StorageManager } {
   return { storage: new StorageManager(store) };
 }
 
+function installInterfaceTags(): void {
+  for (const [type, name] of [
+    [SNText, "Text"],
+    [SNComment, "Comment"],
+    [SNFragment, "DocumentFragment"],
+    [SNShadowRoot, "ShadowRoot"],
+    [SNDocument, "HTMLDocument"],
+  ] as const)
+    Object.defineProperty(type.prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: name,
+    });
+  Object.defineProperty(SNElement.prototype, Symbol.toStringTag, {
+    configurable: true,
+    get(this: SNElement): string {
+      return interfaceNameOf(this);
+    },
+  });
+}
+
 export function installWindow(): void {
   const host = nativeHost();
+  installInterfaceTags();
   history.load(initialURL());
   installFrames();
   installCanvas();
   installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {
+    markPlatform(name, value);
     Object.defineProperty(globalThis, name, {
       value,
       writable: true,
@@ -820,6 +953,7 @@ export function installWindow(): void {
       html.scrollBy(x, y);
     },
   );
+  define("reportError", reportError);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -878,10 +1012,13 @@ export function installWindow(): void {
     ...installFonts(),
     ...installStyleSheets(),
     ...installTraversal(),
+    ...installCustomElements(),
+    ...installDialogs(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
   host.back = () => {
+    if (didRequestClose()) return true;
     if (history.index === 0) return false;
     history.back();
     return true;

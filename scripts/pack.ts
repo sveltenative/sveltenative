@@ -141,16 +141,13 @@ run("node", ["scripts/build-node.ts", "--release", ...BINDINGS]);
 await prepareFrameworks();
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
-try {
-  run(path.join(android, "gradlew"), [
-    "-p",
-    android,
-    "publishReleasePublicationToPackageRepository",
-    "--quiet",
-  ]);
-} finally {
-  run(path.join(android, "gradlew"), ["-p", android, "--stop", "--quiet"]);
-}
+run(path.join(android, "gradlew"), [
+  "-p",
+  android,
+  "publishReleasePublicationToPackageRepository",
+  "--no-daemon",
+  "--quiet",
+]);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const directory of [

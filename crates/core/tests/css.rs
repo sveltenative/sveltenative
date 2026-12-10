@@ -192,6 +192,8 @@ extern "C" fn measure(
         descent: size * 0.2,
         line_height: size,
         x_height: size * 0.5,
+        avg_char_width: size,
+        max_char_width: size * 0.8,
     }
 }
 
@@ -525,6 +527,8 @@ extern "C" fn generational(
         descent: size * 0.2,
         line_height: size,
         x_height: size * 0.5,
+        avg_char_width: size,
+        max_char_width: size * 0.8,
     }
 }
 
@@ -584,6 +588,73 @@ fn loaded_fonts_relayout_text() {
             sn_core_decode_font(core, broken.as_ptr(), broken.len()).len,
             0
         );
+        sn_core_free(core);
+    }
+}
+
+static REPORTING: std::sync::atomic::AtomicPtr<sveltenative_core::ffi::SnCore> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+extern "C" fn reporting(
+    _context: *mut std::ffi::c_void,
+    _text: sveltenative_core::ffi::SnStr,
+    font: *const sveltenative_core::ffi::SnFont,
+) -> sveltenative_core::ffi::SnMeasured {
+    let size = unsafe { (*font).size };
+    unsafe {
+        sveltenative_core::ffi::sn_core_set_font_status(
+            REPORTING.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            1 + (size as u8 & 1),
+        );
+    }
+    sveltenative_core::ffi::SnMeasured {
+        width: size,
+        ascent: size * 0.8,
+        descent: size * 0.2,
+        line_height: size,
+        x_height: size * 0.5,
+        avg_char_width: size,
+        max_char_width: size,
+    }
+}
+
+#[test]
+fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
+    use sveltenative_core::ffi::{sn_core_apply, sn_core_changes, sn_core_free, sn_core_new};
+    let css = "@font-face { font-family: Web; src: url(web.woff2); font-display: block; }
+               span { font: 10px Web; } .a { font-size: 11px } .b { font-size: 13px; font-weight: 100 }";
+    let strings = [
+        str_of(css),
+        str_of("span"),
+        str_of("abc"),
+        str_of("class"),
+        str_of("a"),
+        str_of("b"),
+    ];
+    let mut words = vec![op::ADD_SHEET, 1, 0];
+    for (id, class) in [(2, None), (4, Some(4)), (6, Some(5))] {
+        words.extend([op::CREATE_ELEMENT, id, 1]);
+        if let Some(class) = class {
+            words.extend([op::SET_ATTR, id, 3, class]);
+        }
+        words.extend([op::INSERT, BODY, id, op::NONE, op::CREATE_TEXT, id + 1, 2]);
+        words.extend([op::INSERT, id, id + 1, op::NONE]);
+    }
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), reporting);
+        REPORTING.store(core, std::sync::atomic::Ordering::Relaxed);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        for _ in 0..3 {
+            let changes = sn_core_changes(core);
+            assert!(changes.count < 100);
+        }
         sn_core_free(core);
     }
 }
@@ -806,7 +877,7 @@ fn computed_values_cover_every_supported_property() {
             "background",
             "rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
         ),
-        (m, "font", "16px system-ui"),
+        (m, "font", "16px Times"),
         (r, "padding-inline-end", "4px"),
         (r, "padding-inline", "0px 4px"),
         (r, "inline-size", "380px"),
@@ -1038,6 +1109,86 @@ fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
     frames.collect(&mut core);
     assert_eq!(sent(&frames, badge).parent, card);
     assert_eq!(core.hit_test(10.0, 60.0), Some(next));
+}
+
+#[test]
+fn layers_in_clippers_reach_the_host_inside_their_clipper() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .row { position: relative; height: 60px; isolation: isolate; }
+         .clip { overflow: hidden; height: 40px; }
+         .scroll { overflow: auto; height: 40px; }
+         .raised { position: relative; z-index: 1; height: 30px; }
+         .after { margin-top: -20px; height: 30px; background: red; }
+         .escape { position: absolute; top: 20px; width: 40px; height: 60px; }",
+    );
+    let row = b.element(BODY, "div", &[("class", "row")]);
+    let clip = b.element(row, "div", &[("class", "clip")]);
+    let raised = b.element(clip, "div", &[("class", "raised")]);
+    let after = b.element(row, "div", &[("class", "after")]);
+    let scrolled = b.element(BODY, "div", &[("class", "row")]);
+    let scroll = b.element(scrolled, "div", &[("class", "scroll")]);
+    let inner = b.element(scroll, "div", &[("class", "raised")]);
+    let fixed = b.element(BODY, "div", &[("class", "row")]);
+    let plain = b.element(fixed, "div", &[("class", "clip")]);
+    let escape = b.element(plain, "div", &[("class", "escape")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(5.0, 25.0), Some(raised));
+    assert_eq!(core.hit_test(5.0, 165.0), Some(escape));
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    assert_eq!(sent(raised).parent, clip);
+    assert_eq!(sent(inner).parent, scroll);
+    assert_eq!((sent(inner).x, sent(inner).y), (0.0, 0.0));
+    assert_eq!(sent(escape).parent, fixed);
+    assert_eq!(sent(after).parent, row);
+}
+
+#[test]
+fn preserve_3d_sorts_participants_by_depth_beside_the_context_root() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .scene { position: relative; height: 100px; perspective: 400px; }
+         .stage { width: 200px; height: 80px; transform-style: preserve-3d; }
+         .sheet { position: absolute; top: 10px; left: 10px; width: 80px; height: 40px; }
+         .behind { transform: translateZ(-30px); }
+         .front { transform: translateZ(30px); }
+         .away { transform: rotateY(180deg); backface-visibility: hidden; }",
+    );
+    let scene = b.element(BODY, "div", &[("class", "scene")]);
+    let stage = b.element(scene, "div", &[("class", "stage")]);
+    let front = b.element(stage, "div", &[("class", "sheet front")]);
+    let behind = b.element(stage, "div", &[("class", "sheet behind")]);
+    let away = b.element(stage, "div", &[("class", "sheet away")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(50.0, 30.0), Some(front));
+    assert_eq!(core.hit_test(5.0, 5.0), Some(stage));
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    for id in [stage, front, behind, away] {
+        assert_eq!(sent(id).parent, scene);
+    }
+    assert!(sent(behind).index < sent(stage).index);
+    assert!(sent(stage).index < sent(front).index);
+    assert_eq!(sent(away).opacity, 0.0);
+    assert!(sent(front).perspective[2] < 1.0);
+    assert!(sent(behind).perspective[2] > 1.0);
 }
 
 #[test]
@@ -1601,6 +1752,126 @@ fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
         let color = node.background;
         assert_eq!((color.r, color.g, color.b), (1.0, 0.0, 0.0));
     });
+}
+
+#[test]
+fn text_decorations_reach_blockified_flex_items() {
+    let mut b = Builder::new();
+    b.sheet(".u { display: flex; text-decoration: underline; }");
+    let parent = b.element(BODY, "div", &[("class", "u")]);
+    let item = b.element(parent, "span", &[("style", "display: inline-block")]);
+    let absolute = b.element(parent, "span", &[("style", "position: absolute")]);
+    let mut core = b.core();
+    core.update();
+    let lines = |id: u32| core.style(id).expect("style").used_decoration().lines;
+    assert_eq!(lines(item), 1);
+    assert_eq!(lines(absolute), 0);
+}
+
+#[test]
+fn each_decorating_box_keeps_its_own_style_and_color() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".outer { text-decoration: underline red; } .inner { color: blue; text-decoration: line-through; } .wavy { text-decoration: underline wavy green; }",
+    );
+    let outer = b.element(BODY, "p", &[("class", "outer")]);
+    let inner = b.element(outer, "span", &[("class", "inner")]);
+    let wavy = b.element(inner, "span", &[("class", "wavy")]);
+    let mut core = b.core();
+    core.update();
+    let applied = core.style(wavy).expect("style").used_decoration();
+    assert_eq!(applied.lines, 5);
+    let summary: Vec<(u8, u8, [u8; 3])> = applied
+        .applied
+        .iter()
+        .map(|item| {
+            let color = item.color;
+            let byte = |value: f32| (value * 255.0).round() as u8;
+            (
+                item.lines,
+                item.style,
+                [byte(color.r), byte(color.g), byte(color.b)],
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1, 0, [255, 0, 0]),
+            (4, 0, [0, 0, 255]),
+            (1, 4, [0, 128, 0])
+        ]
+    );
+    assert_eq!(core.style(inner).expect("style").used_decoration().lines, 5);
+}
+
+#[test]
+fn fonts_default_to_times_and_controls_to_arial() {
+    let mut b = Builder::new();
+    b.sheet(".p { font-family: Inter; }");
+    let div = b.element(BODY, "div", &[]);
+    let p = b.element(BODY, "div", &[("class", "p")]);
+    let button = b.element(p, "button", &[]);
+    let input = b.element(p, "input", &[]);
+    let select = b.element(p, "select", &[]);
+    let area = b.element(p, "textarea", &[]);
+    let mut core = b.core();
+    core.update();
+    assert_eq!(value(&mut core, div, "font"), "16px Times");
+    assert_eq!(value(&mut core, div, "font-family"), "Times");
+    assert_eq!(value(&mut core, p, "font-family"), "Inter");
+    for id in [button, input, select] {
+        assert_eq!(value(&mut core, id, "font"), "13.3333px Arial");
+    }
+    assert_eq!(value(&mut core, area, "font"), "13.3333px monospace");
+}
+
+struct Proportional;
+
+impl sveltenative_core::text::TextMeasurer for Proportional {
+    fn measure(
+        &self,
+        text: &str,
+        style: &sveltenative_core::style::ComputedStyle,
+    ) -> sveltenative_core::text::Measured {
+        let size = style.font_size;
+        sveltenative_core::text::Measured {
+            width: text.chars().count() as f32 * size * 0.6,
+            ascent: size * 0.8,
+            descent: size * 0.2,
+            line_height: size,
+            x_height: size * 0.5,
+            avg_char_width: size * 0.5,
+            max_char_width: size * 0.9,
+        }
+    }
+}
+
+#[test]
+fn text_controls_size_from_the_average_character_width() {
+    let mut b = Builder::new();
+    b.sheet("input, textarea { font: 10px Sans; overflow: hidden } .odd { font-size: 9px } .listed { font-family: Helvetica, Sans }");
+    let input = b.element(BODY, "input", &[]);
+    let short = b.element(BODY, "input", &[("size", "4")]);
+    let listed = b.element(BODY, "input", &[("class", "listed")]);
+    let odd_input = b.element(BODY, "input", &[("size", "4"), ("class", "odd")]);
+    let area = b.element(BODY, "textarea", &[("cols", "10")]);
+    let odd = b.element(BODY, "textarea", &[("cols", "10"), ("class", "odd")]);
+    let listed_area = b.element(BODY, "textarea", &[("cols", "10"), ("class", "listed")]);
+    let mut core = Core::new(Box::new(Proportional));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&b.words, &b.strings).expect("ops apply");
+    assert_eq!(value(&mut core, input, "width"), "104px");
+    assert_eq!(value(&mut core, short, "width"), "24px");
+    assert_eq!(value(&mut core, listed, "width"), "120px");
+    assert_eq!(value(&mut core, odd_input, "width"), "24px");
+    assert_eq!(value(&mut core, area, "width"), "50px");
+    assert_eq!(value(&mut core, odd, "width"), "50px");
+    assert_eq!(value(&mut core, listed_area, "width"), "60px");
 }
 
 #[test]

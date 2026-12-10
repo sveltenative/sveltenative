@@ -105,6 +105,47 @@ const UNCLONEABLE = new Set([
 ]);
 const CLONE_PREFIX = "Failed to execute 'structuredClone' on 'Window': ";
 
+const platformPrototypes = new WeakSet<object>();
+
+const SERIALIZABLE = new Set([
+  "Blob",
+  "CryptoKey",
+  "DOMException",
+  "DOMMatrix",
+  "DOMMatrixReadOnly",
+  "DOMPoint",
+  "DOMPointReadOnly",
+  "DOMQuad",
+  "DOMRect",
+  "DOMRectReadOnly",
+  "File",
+  "FileList",
+  "ImageBitmap",
+  "ImageData",
+  "MessagePort",
+  "OffscreenCanvas",
+]);
+
+export function markPlatform(name: string, value: unknown): void {
+  if (typeof value !== "function" || SERIALIZABLE.has(name)) return;
+  const prototype: unknown = Reflect.get(value, "prototype");
+  if (typeof prototype === "object" && prototype !== null)
+    platformPrototypes.add(prototype);
+}
+
+function isPlatform(value: object): boolean {
+  if (value instanceof EventTarget || value instanceof Event) return true;
+  for (
+    let prototype: object | null = Object.getPrototypeOf(value) as
+      | object
+      | null;
+    prototype != null;
+    prototype = Object.getPrototypeOf(prototype) as object | null
+  )
+    if (platformPrototypes.has(prototype)) return true;
+  return false;
+}
+
 function tagOf(value: object): string {
   return Object.prototype.toString.call(value).slice(8, -1);
 }
@@ -386,13 +427,10 @@ class Writer {
   private object(value: object): void {
     if (this.remember(value) || this.port(value) || this.host(value)) return;
     const tag = tagOf(value);
-    if (
-      UNCLONEABLE.has(tag) ||
-      value instanceof EventTarget ||
-      value instanceof Event
-    )
+    if (UNCLONEABLE.has(tag)) throw this.uncloneable(`#<${tag}>`);
+    if (isPlatform(value))
       throw this.uncloneable(
-        `#<${UNCLONEABLE.has(tag) ? tag : value.constructor.name}>`,
+        `${tag === "Object" ? value.constructor.name : tag} object`,
       );
     if (value instanceof Blob) this.blob(value);
     else if (ArrayBuffer.isView(value)) this.arrayView(tag, value);
@@ -687,13 +725,14 @@ function bufferAt(
   index: number,
   prefix: string,
 ): ArrayBuffer {
-  if (
-    typeof item !== "object" ||
-    item === null ||
-    tagOf(item) !== "ArrayBuffer"
-  )
+  if (item === null || (typeof item !== "object" && typeof item !== "function"))
     throw new TypeError(
-      `${prefix}Value at index ${index} does not have a transferable type.`,
+      `${prefix}Failed to read the 'transfer' property from 'StructuredSerializeOptions': Failed to convert value to 'object'.`,
+    );
+  if (tagOf(item) !== "ArrayBuffer")
+    throw cloneError(
+      prefix,
+      `Value at index ${index} does not have a transferable type.`,
     );
   const buffer = item as ArrayBuffer;
   if (buffers.includes(buffer))

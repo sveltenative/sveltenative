@@ -47,7 +47,7 @@ function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
 }
 
 async function until(isReady: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try {
       if (await isReady()) return;
     } catch {}
@@ -59,6 +59,7 @@ async function until(isReady: () => Promise<boolean>): Promise<void> {
 const server = await createServer({
   root,
   configFile: config,
+  cacheDir: `${root}/.vite`,
   mode: "development",
   logLevel: "error",
   server: { port: 0 },
@@ -121,6 +122,26 @@ it("drives the app over the hub", async () => {
   const a11y = JSON.stringify(await drive("a11y"));
   expect(a11y).toContain('"role":"heading","name":"Counter","level":1');
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
+});
+
+it("gives the app the same web classes that the globals use", async () => {
+  expect(
+    await drive("eval", [
+      `(() => {
+        const rect = document.body.getBoundingClientRect();
+        const copy = structuredClone(rect);
+        const blob = structuredClone(new Blob(["a"]));
+        return [
+          rect.constructor === window.DOMRect,
+          copy instanceof DOMRect,
+          copy.width === rect.width,
+          structuredClone(new DOMRectReadOnly(1, 2, 3, 4)) instanceof DOMRectReadOnly,
+          blob instanceof Blob,
+          new Event("x") instanceof Event,
+        ];
+      })()`,
+    ]),
+  ).toEqual([true, true, true, true, true, true]);
 });
 
 it("drags a finger through the host's touch handling", async () => {
@@ -206,6 +227,21 @@ it("runs timers on the seekable clock", async () => {
   const after = (await drive("logs")) as Array<{ text: string }>;
   expect(after.some((log) => log.text === "fired")).toBe(true);
   await drive("clock", ["resume"]);
+});
+
+it("logs an error that an event listener throws", async () => {
+  const reported = await drive("eval", [
+    "globalThis.reported = 0; addEventListener('error', () => { reported += 1 }, { once: true }); addEventListener('message', () => { throw new Error('listener failed') }, { once: true }); dispatchEvent(new Event('message')), reported",
+  ]);
+  expect(reported).toBe(1);
+  const logs = (await drive("logs")) as Array<{ level: string; text: string }>;
+  expect(
+    logs.some(
+      (log) =>
+        log.level === "error" &&
+        log.text.startsWith("Uncaught Error: listener failed"),
+    ),
+  ).toBe(true);
 });
 
 it("hot-swaps an edited component on every device", async () => {

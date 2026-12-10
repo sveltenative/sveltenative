@@ -15,7 +15,7 @@ import com.facebook.soloader.nativeloader.SystemDelegate
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(5)
+  private val measured = FloatArray(7)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
@@ -53,6 +53,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = nativeLayerTile(raw, width, height)
 
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
+
+  fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
 
   fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
 
@@ -285,6 +287,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+
+  private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)

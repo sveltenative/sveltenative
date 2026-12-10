@@ -231,25 +231,44 @@ static void wakePorts(void *context) {
   std::unique_ptr<sveltenative::Workers> _workers;
 }
 
+static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
+  try {
+    jsi::Value reporter = rt.global().getProperty(rt, "reportError");
+    if (reporter.isObject() && reporter.getObject(rt).isFunction(rt)) {
+      reporter.getObject(rt).getFunction(rt).call(rt, error.value());
+      return;
+    }
+  } catch (const std::exception &) {
+  }
+  report(OS_LOG_TYPE_ERROR, error.what());
+}
+
+template <typename Body>
+static bool attempt(jsi::Runtime &rt, Body &&body, bool &ok) {
+  try {
+    body();
+    return true;
+  } catch (const jsi::JSError &error) {
+    uncaught(rt, error);
+    ok = false;
+    return true;
+  } catch (const std::exception &error) {
+    report(OS_LOG_TYPE_ERROR, error.what());
+    ok = false;
+    return false;
+  }
+}
+
 template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
   bool ok = true;
   engine->_depth++;
-  try {
-    body(rt);
-  } catch (const std::exception &error) {
-    report(OS_LOG_TYPE_ERROR, error.what());
-    ok = false;
-  }
+  attempt(rt, [&] { body(rt); }, ok);
   engine->_depth--;
   if (engine->_depth > 0) return ok;
-  try {
-    while (!rt.drainMicrotasks()) {
-    }
-  } catch (const std::exception &error) {
-    report(OS_LOG_TYPE_ERROR, error.what());
-    ok = false;
+  bool isDrained = false;
+  while (!isDrained && attempt(rt, [&] { isDrained = rt.drainMicrotasks(); }, ok)) {
   }
   return ok;
 }

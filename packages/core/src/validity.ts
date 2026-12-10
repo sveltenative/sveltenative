@@ -9,7 +9,7 @@ import {
 
 type Attributes = Pick<ReadonlyMap<string, string>, "get" | "has">;
 
-type ValidityFlag =
+export type ValidityFlag =
   | "valueMissing"
   | "typeMismatch"
   | "patternMismatch"

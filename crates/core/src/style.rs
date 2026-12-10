@@ -369,6 +369,7 @@ pub struct ComputedStyle {
     pub border_spacing: [f32; 2],
     pub table_fixed: bool,
     pub caption_bottom: bool,
+    pub empty_cells_hide: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
@@ -401,6 +402,8 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub contain: u8,
+    pub contain_intrinsic: [container::Intrinsic; 2],
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
@@ -436,13 +439,32 @@ impl ObjectFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Decoration {
+pub struct Applied {
     pub lines: u8,
     pub style: u8,
     pub color: Rgba,
 }
 
+impl Applied {
+    pub const NONE: Self = Self {
+        lines: 0,
+        style: 0,
+        color: Rgba::TRANSPARENT,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    pub lines: u8,
+    pub applied: [Applied; Decoration::DEPTH],
+}
+
 impl Decoration {
+    pub const DEPTH: usize = 3;
+    pub const NONE: Self = Self {
+        lines: 0,
+        applied: [Applied::NONE; Self::DEPTH],
+    };
     pub const UNDERLINE: u8 = 1;
     pub const OVERLINE: u8 = 2;
     pub const LINE_THROUGH: u8 = 4;
@@ -509,6 +531,7 @@ impl ComputedStyle {
             border_spacing: [0.0; 2],
             table_fixed: false,
             caption_bottom: false,
+            empty_cells_hide: false,
             visible: true,
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
@@ -539,13 +562,11 @@ impl ComputedStyle {
             text_decoration_line: 0,
             text_decoration_style: 0,
             text_decoration_color: ColorValue::Current,
-            decoration: Decoration {
-                lines: 0,
-                style: 0,
-                color: Rgba::TRANSPARENT,
-            },
+            decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            contain: 0,
+            contain_intrinsic: [container::Intrinsic::default(); 2],
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
@@ -581,6 +602,7 @@ impl ComputedStyle {
             border_spacing: parent.border_spacing,
             table_fixed: false,
             caption_bottom: parent.caption_bottom,
+            empty_cells_hide: parent.empty_cells_hide,
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
@@ -626,10 +648,22 @@ impl ComputedStyle {
         if self.text_decoration_line == 0 {
             return self.decoration;
         }
-        Decoration {
-            lines: self.decoration.lines | self.text_decoration_line,
+        let mut applied = self.decoration.applied;
+        let used = applied.iter().filter(|item| item.lines != 0).count();
+        let own = Applied {
+            lines: self.text_decoration_line,
             style: self.text_decoration_style,
             color: self.text_decoration_color.resolve(self.color),
+        };
+        if used < Decoration::DEPTH {
+            applied[used] = own;
+        } else {
+            applied.rotate_left(1);
+            applied[Decoration::DEPTH - 1] = own;
+        }
+        Decoration {
+            lines: applied.iter().fold(0, |lines, item| lines | item.lines),
+            applied,
         }
     }
 
@@ -706,6 +740,7 @@ const INHERITED: &[&str] = &[
     "border-collapse",
     "border-spacing",
     "caption-side",
+    "empty-cells",
     "visibility",
     "pointer-events",
     "white-space",
@@ -867,6 +902,8 @@ pub(crate) fn logical(name: &str) -> Option<String> {
             "min-block-size" => "min-height",
             "max-inline-size" => "max-width",
             "max-block-size" => "max-height",
+            "contain-intrinsic-inline-size" => "contain-intrinsic-width",
+            "contain-intrinsic-block-size" => "contain-intrinsic-height",
             _ => return None,
         }
         .to_owned(),
@@ -1030,6 +1067,23 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "size" => pair("width", "height"),
+        "contain-intrinsic-size" => {
+            let names = ["contain-intrinsic-width", "contain-intrinsic-height"];
+            let values = if keyword {
+                vec![value.to_owned(), value.to_owned()]
+            } else {
+                match container::split_intrinsic(value) {
+                    Some(list) if list.len() == 1 => vec![list[0].clone(), list[0].clone()],
+                    Some(list) => list,
+                    None => return Vec::new(),
+                }
+            };
+            names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| ((*name).to_owned(), value))
+                .collect()
+        }
         "container" => {
             let (name, kind) = match value.split_once('/') {
                 _ if keyword => (value, value),
@@ -1607,6 +1661,7 @@ impl ComputedStyle {
             "border-spacing" => self.border_spacing = from.border_spacing,
             "table-layout" => self.table_fixed = from.table_fixed,
             "caption-side" => self.caption_bottom = from.caption_bottom,
+            "empty-cells" => self.empty_cells_hide = from.empty_cells_hide,
             "visibility" => {
                 self.visible = from.visible;
                 self.collapse = from.collapse;
@@ -1654,6 +1709,9 @@ impl ComputedStyle {
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            "contain" => self.contain = from.contain,
+            "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
+            "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
             _ if NO_EFFECT.contains(&name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
@@ -2131,6 +2189,13 @@ impl ComputedStyle {
                 }
                 _ => false,
             },
+            "empty-cells" => match value {
+                "show" | "hide" => {
+                    self.empty_cells_hide = value == "hide";
+                    true
+                }
+                _ => false,
+            },
             "border-spacing" => {
                 let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
                     .into_iter()
@@ -2427,6 +2492,15 @@ impl ComputedStyle {
             "text-decoration-color" => values::color(value, self.color, self.dark)
                 .map(|color| self.text_decoration_color = color)
                 .is_some(),
+            "contain" => container::parse_contain(value)
+                .map(|bits| self.contain = bits)
+                .is_some(),
+            "contain-intrinsic-width" | "contain-intrinsic-height" => {
+                let axis = usize::from(name == "contain-intrinsic-height");
+                container::Intrinsic::parse(value, units)
+                    .map(|value| self.contain_intrinsic[axis] = value)
+                    .is_some()
+            }
             "container-type" => {
                 self.container_type = match value {
                     "normal" => container::NORMAL,
@@ -2547,6 +2621,12 @@ impl ComputedStyle {
             }
             "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
             "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
+            "empty-cells" => if self.empty_cells_hide {
+                "hide"
+            } else {
+                "show"
+            }
+            .to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
@@ -2641,6 +2721,9 @@ impl ComputedStyle {
             "text-indent" => len(self.text_indent),
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "contain" => container::serialize_contain(self.contain),
+            "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
+            "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
             "container-type" => match self.container_type {
                 container::INLINE_SIZE => "inline-size",
                 container::SIZE => "size",
@@ -2714,7 +2797,8 @@ impl ComputedStyle {
                 None => return false,
             },
             "text-size-adjust" | "-webkit-text-size-adjust" => match lower.as_str() {
-                "auto" | "none" => lower,
+                "auto" => lower,
+                "none" => "100%".to_owned(),
                 _ => match values::length(value, &NO_UNITS) {
                     Some(len) if len.px == 0.0 && len.pct >= 0.0 => {
                         format!("{}%", values::serialize_number(len.pct))
@@ -3137,8 +3221,48 @@ enum Origin {
 struct Entry {
     id: u32,
     origin: Origin,
-    sheet: Sheet,
+    sheet: Rc<Sheet>,
     ranks: Vec<Vec<u32>>,
+    scope: Option<NodeId>,
+}
+
+const SHADOW_HOST: u8 = 1;
+const SHADOW_SLOTTED: u8 = 2;
+const SHADOW_PART: u8 = 4;
+
+fn shadow_flags(selector: &selectors::parser::Selector<crate::select::Impl>) -> u8 {
+    use selectors::parser::Component;
+    let mut flags = 0;
+    for component in selector.iter_raw_match_order() {
+        match component {
+            Component::Host(_) => flags |= SHADOW_HOST,
+            Component::Slotted(_) => flags |= SHADOW_SLOTTED,
+            Component::Part(_) => flags |= SHADOW_PART,
+            Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+                for inner in list.slice() {
+                    flags |= shadow_flags(inner);
+                }
+            }
+            _ => {}
+        }
+    }
+    flags
+}
+
+#[derive(Clone, Copy)]
+enum Rules {
+    Document,
+    Agent,
+    Scoped(NodeId, u8),
+    Parts,
+}
+
+#[derive(Clone, Copy)]
+struct Pass {
+    rules: Rules,
+    host: Option<NodeId>,
+    featureless: bool,
+    depth: u32,
 }
 
 #[derive(Default)]
@@ -3193,9 +3317,26 @@ pub struct Dependencies {
     pub containers: bool,
 }
 
+fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
+    if parent.display != Display::Contents {
+        return parent.display;
+    }
+    let mut current = lookup.tree.node(id).parent;
+    while let Some(ancestor) = current {
+        match lookup.styles.get(ancestor).and_then(Option::as_ref) {
+            Some(style) if style.display == Display::Contents => {
+                current = lookup.tree.node(ancestor).parent;
+            }
+            Some(style) => return style.display,
+            None => break,
+        }
+    }
+    parent.display
+}
+
 #[derive(PartialEq)]
 struct Shared {
-    declarations: Vec<usize>,
+    declarations: Vec<(usize, u32)>,
     is_root: bool,
     env: Env,
     rem: f32,
@@ -3229,7 +3370,10 @@ pub struct Styler {
     by_tag: HashMap<String, Vec<usize>>,
     unkeyed: Vec<usize>,
     unkeyed_pseudo: Vec<usize>,
-    content_rules: [Vec<(usize, usize)>; 3],
+    content_rules: [Vec<(usize, usize)>; 4],
+    parsed: HashMap<String, Rc<Sheet>>,
+    scoped: HashMap<NodeId, Vec<(usize, u8)>>,
+    parts: Vec<usize>,
     starting: bool,
     highlights: bool,
     font_generation: u32,
@@ -3240,6 +3384,7 @@ const UA: &str = include_str!("ua.css");
 struct Matched<'a> {
     declaration: &'a Declaration,
     origin: Origin,
+    context: u32,
     rank: &'a [u32],
     specificity: u32,
     order: (usize, usize, usize),
@@ -3258,6 +3403,7 @@ fn compare(a: &Matched, b: &Matched) -> Ordering {
         }
     };
     flip(a.origin.cmp(&b.origin))
+        .then_with(|| flip(b.context.cmp(&a.context)))
         .then_with(|| flip(a.rank.cmp(b.rank)))
         .then(a.specificity.cmp(&b.specificity))
         .then(a.order.cmp(&b.order))
@@ -3518,17 +3664,27 @@ impl Styler {
             unkeyed: Vec::new(),
             unkeyed_pseudo: Vec::new(),
             content_rules: Default::default(),
+            parsed: HashMap::default(),
+            scoped: HashMap::default(),
+            parts: Vec::new(),
             starting: false,
             highlights: false,
             font_generation: 0,
         };
-        styler.insert(u32::MAX, UA, Origin::Agent);
+        styler.insert(u32::MAX, UA, Origin::Agent, None);
         styler.measure_dependencies();
         styler
     }
 
-    fn insert(&mut self, id: u32, css: &str, origin: Origin) {
-        let sheet = css::parse_sheet(css, &supports_declaration);
+    fn insert(&mut self, id: u32, css: &str, origin: Origin, scope: Option<NodeId>) {
+        let sheet = match self.parsed.get(css) {
+            Some(sheet) => sheet.clone(),
+            None => {
+                let sheet = Rc::new(css::parse_sheet(css, &supports_declaration));
+                self.parsed.insert(css.to_owned(), sheet.clone());
+                sheet
+            }
+        };
         for layer in &sheet.layers {
             self.layers.register(layer);
         }
@@ -3545,16 +3701,21 @@ impl Styler {
             origin,
             sheet,
             ranks,
+            scope,
         });
     }
 
     pub fn add_sheet(&mut self, id: u32, css: &str) {
+        self.add_scoped_sheet(id, css, None);
+    }
+
+    pub fn add_scoped_sheet(&mut self, id: u32, css: &str, scope: Option<NodeId>) {
         self.remove_entry(id);
-        self.insert(id, css, Origin::Author);
+        self.insert(id, css, Origin::Author, scope);
         if self
             .entries
             .last()
-            .is_some_and(|entry| !entry.sheet.font_faces.is_empty())
+            .is_some_and(|entry| entry.scope.is_none() && !entry.sheet.font_faces.is_empty())
         {
             self.font_generation += 1;
         }
@@ -3569,18 +3730,25 @@ impl Styler {
     fn remove_entry(&mut self, id: u32) {
         let before = self.entries.len();
         let had_fonts = self.entries.iter().any(|entry| {
-            entry.id == id && entry.origin == Origin::Author && !entry.sheet.font_faces.is_empty()
+            entry.id == id
+                && entry.origin == Origin::Author
+                && entry.scope.is_none()
+                && !entry.sheet.font_faces.is_empty()
         });
         self.entries
             .retain(|entry| entry.id != id || entry.origin == Origin::Agent);
         if had_fonts && self.entries.len() != before {
             self.font_generation += 1;
         }
+        if self.entries.len() != before {
+            self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
+        }
     }
 
     pub fn font_faces(&self) -> impl Iterator<Item = &crate::font::FontFace> {
         self.entries
             .iter()
+            .filter(|entry| entry.scope.is_none())
             .flat_map(|entry| entry.sheet.font_faces.iter())
     }
 
@@ -3666,12 +3834,20 @@ impl Styler {
                     );
                     self.dependencies.relative |= text.contains(":has(");
                     self.dependencies.focus_within |= text.contains(":focus-within");
-                    self.dependencies.ancestor_states |=
-                        [":active", ":focus-within", ":hover"].iter().any(|state| {
-                            text.match_indices(state).any(|(at, _)| {
-                                text[at + state.len()..].contains([' ', '>', '+', '~'])
-                            })
-                        });
+                    self.dependencies.ancestor_states |= [
+                        ":active",
+                        ":focus-within",
+                        ":hover",
+                        ":modal",
+                        ":popover-open",
+                        ":defined",
+                        ":state(",
+                    ]
+                    .iter()
+                    .any(|state| {
+                        text.match_indices(state)
+                            .any(|(at, _)| text[at + state.len()..].contains([' ', '>', '+', '~']))
+                    });
                 }
             }
         }
@@ -3719,6 +3895,8 @@ impl Styler {
         self.unkeyed.clear();
         self.unkeyed_pseudo.clear();
         self.content_rules = Default::default();
+        self.scoped.clear();
+        self.parts.clear();
         self.starting = false;
         self.highlights = false;
         for (e, entry) in self.entries.iter().enumerate() {
@@ -3733,6 +3911,17 @@ impl Styler {
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
+                let mut flags = 0;
+                for selector in &rule.selectors {
+                    flags |= shadow_flags(selector);
+                }
+                if let Some(scope) = entry.scope {
+                    self.scoped.entry(scope).or_default().push((index, flags));
+                    continue;
+                }
+                if flags & SHADOW_PART != 0 {
+                    self.parts.push(index);
+                }
                 let is_keyed = rule
                     .classes
                     .iter()
@@ -3788,6 +3977,9 @@ impl Styler {
     }
 
     pub fn may_generate(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
+        if tree.has_shadows() {
+            return self.may_generate_scoped(tree, id, pseudo);
+        }
         let rules = &self.content_rules[pseudo as usize];
         if rules.is_empty() {
             return false;
@@ -3802,6 +3994,36 @@ impl Styler {
             self.rule(e, r).selectors.iter().any(|selector| {
                 selector.pseudo_element().copied() == wanted
                     && matches_selector(selector, 0, None, element, &mut context)
+            })
+        })
+    }
+
+    fn may_generate_scoped(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
+        let element = El::new(tree, id);
+        let wanted = Some(crate::select::PseudoElement::of(pseudo));
+        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
+        let mut caches = SelectorCaches::default();
+        let mut context = matching_context(true, &mut caches);
+        context.pseudo_element_matching_fn = Some(&is_wanted);
+        let data = tree.element(id);
+        let tag = data.map_or("", |element| element.tag.as_str());
+        let classes = data.map_or(&[][..], |element| element.classes.as_slice());
+        self.passes(tree, id).any(|pass| {
+            let host = pass.host.map(|host| El::new(tree, host));
+            self.each_candidate(pass.rules, tag, classes, true, &mut |index| {
+                let (e, r) = self.active[index];
+                let rule = self.rule(e, r);
+                rule.declarations
+                    .iter()
+                    .any(|declaration| declaration.name == "content")
+                    && rule.selectors.iter().any(|selector| {
+                        selector.pseudo_element().copied() == wanted
+                            && context.with_shadow_host(host, |context| {
+                                context.with_featureless(pass.featureless, |context| {
+                                    matches_selector(selector, 0, None, element, context)
+                                })
+                            })
+                    })
             })
         })
     }
@@ -3892,6 +4114,7 @@ impl Styler {
         if starting && !started {
             return None;
         }
+        let context = tree.scope_depth(tree.scope_of(id));
         let hints = if pseudo.is_none() {
             hints_of(tree, id)
         } else {
@@ -3901,6 +4124,7 @@ impl Styler {
             matched.push(Matched {
                 declaration,
                 origin: Origin::Author,
+                context,
                 rank: &HINT_RANK,
                 specificity: 0,
                 order: (0, 0, d),
@@ -3915,6 +4139,7 @@ impl Styler {
             matched.push(Matched {
                 declaration,
                 origin: Origin::Author,
+                context,
                 rank: &INLINE_RANK,
                 specificity: u32::MAX,
                 order: (usize::MAX, 0, d),
@@ -3926,6 +4151,7 @@ impl Styler {
             || !hints.is_empty()
             || !inline.is_empty()
             || self.dependencies.containers
+            || parent.display == Display::Contents
         {
             return Some(self.resolve(
                 lookup,
@@ -3942,7 +4168,7 @@ impl Styler {
         let key = Shared {
             declarations: matched
                 .iter()
-                .map(|m| std::ptr::from_ref(m.declaration) as usize)
+                .map(|m| (std::ptr::from_ref(m.declaration) as usize, m.context))
                 .collect(),
             is_root: id == crate::tree::HTML,
             env: *env,
@@ -4045,6 +4271,114 @@ impl Styler {
         Some(style)
     }
 
+    fn passes(&self, tree: &crate::tree::Tree, id: NodeId) -> impl Iterator<Item = Pass> {
+        let scope = tree.scope_of(id);
+        let depth = tree.scope_depth(scope);
+        let host = scope.and_then(|root| tree.host_of(root));
+        let base = match scope {
+            None => Pass {
+                rules: Rules::Document,
+                host: None,
+                featureless: false,
+                depth,
+            },
+            Some(_) => Pass {
+                rules: Rules::Agent,
+                host,
+                featureless: false,
+                depth,
+            },
+        };
+        let mut passes = Vec::new();
+        if !tree.has_shadows() {
+            return std::iter::once(base).chain(passes);
+        }
+        if let Some(root) = scope {
+            passes.push(Pass {
+                rules: Rules::Scoped(root, 0),
+                host,
+                featureless: false,
+                depth,
+            });
+        }
+        if let Some(root) = tree.element(id).and_then(|element| element.shadow) {
+            passes.push(Pass {
+                rules: Rules::Scoped(root, SHADOW_HOST),
+                host: Some(id),
+                featureless: true,
+                depth: depth + 1,
+            });
+        }
+        let mut slot = tree.node(id).slot;
+        while let Some(current) = slot {
+            if let Some(root) = tree.containing_root(current) {
+                passes.push(Pass {
+                    rules: Rules::Scoped(root, SHADOW_SLOTTED),
+                    host: tree.host_of(root),
+                    featureless: false,
+                    depth: tree.scope_depth(Some(root)),
+                });
+            }
+            slot = tree.node(current).slot;
+        }
+        let mut inner = scope;
+        while let Some(root) = inner {
+            let Some(owner) = tree.host_of(root) else {
+                break;
+            };
+            let outer = tree.containing_root(owner);
+            passes.push(Pass {
+                rules: match outer {
+                    Some(outer) => Rules::Scoped(outer, SHADOW_PART),
+                    None => Rules::Parts,
+                },
+                host: outer.and_then(|outer| tree.host_of(outer)),
+                featureless: false,
+                depth: tree.scope_depth(outer),
+            });
+            inner = outer;
+        }
+        std::iter::once(base).chain(passes)
+    }
+
+    fn each_candidate(
+        &self,
+        rules: Rules,
+        tag: &str,
+        classes: &[String],
+        pseudo: bool,
+        f: &mut impl FnMut(usize) -> bool,
+    ) -> bool {
+        match rules {
+            Rules::Scoped(root, flag) => self.scoped.get(&root).is_some_and(|list| {
+                list.iter()
+                    .filter(|(_, flags)| flag == 0 || flags & flag != 0)
+                    .any(|&(index, _)| f(index))
+            }),
+            Rules::Parts => self.parts.iter().any(|&index| f(index)),
+            Rules::Document | Rules::Agent => {
+                let mut keyed: Vec<usize> = self.by_tag.get(tag).cloned().unwrap_or_default();
+                for class in classes {
+                    if let Some(indices) = self.by_class.get(class) {
+                        keyed.extend_from_slice(indices);
+                    }
+                }
+                keyed.sort_unstable();
+                keyed.dedup();
+                let unkeyed = if pseudo {
+                    &self.unkeyed_pseudo
+                } else {
+                    &self.unkeyed
+                };
+                let agent = matches!(rules, Rules::Agent);
+                unkeyed.iter().chain(&keyed).any(|&index| {
+                    (!agent || self.entries[self.active[index].0].origin == Origin::Agent)
+                        && f(index)
+                })
+            }
+        }
+    }
+
     fn collect<'s>(
         &'s self,
         lookup: &Lookup,
@@ -4054,69 +4388,69 @@ impl Styler {
         matched: &mut Vec<Matched<'s>>,
     ) -> bool {
         let mut started = false;
-        let element = El::new(lookup.tree, id);
+        let tree = lookup.tree;
+        let element = El::new(tree, id);
         let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
         let mut context = matching_context(wanted.is_some(), &mut caches);
         if wanted.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
-        let data = lookup.tree.element(id);
+        let data = tree.element(id);
         let tag = data.map_or("", |element| element.tag.as_str());
         let classes = data.map_or(&[][..], |element| element.classes.as_slice());
-        let mut keyed: Vec<usize> = self.by_tag.get(tag).cloned().unwrap_or_default();
-        for class in classes {
-            if let Some(indices) = self.by_class.get(class) {
-                keyed.extend_from_slice(indices);
-            }
-        }
-        keyed.sort_unstable();
-        keyed.dedup();
-        let unkeyed = if wanted.is_some() {
-            &self.unkeyed_pseudo
-        } else {
-            &self.unkeyed
-        };
-        for &index in unkeyed.iter().chain(&keyed) {
-            let (e, r) = self.active[index];
-            let rule = self.rule(e, r);
-            if rule.starting && !starting {
-                continue;
-            }
-            let mut best: Option<u32> = None;
-            for ((selector, required), class) in
-                rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
-            {
-                if required
-                    .as_ref()
-                    .is_some_and(|names| names[0] != tag && names[1] != tag)
-                    || class.as_ref().is_some_and(|class| !classes.contains(class))
-                    || selector.pseudo_element().copied() != wanted
+        for pass in self.passes(tree, id) {
+            let keyed = !pass.featureless && matches!(pass.rules, Rules::Document | Rules::Agent);
+            let host = pass.host.map(|host| El::new(tree, host));
+            self.each_candidate(pass.rules, tag, classes, wanted.is_some(), &mut |index| {
+                let (e, r) = self.active[index];
+                let rule = self.rule(e, r);
+                if rule.starting && !starting {
+                    return false;
+                }
+                let mut best: Option<u32> = None;
+                for ((selector, required), class) in
+                    rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
                 {
-                    continue;
-                }
-                if matches_selector(selector, 0, None, element, &mut context) {
-                    best = best.max(Some(selector.specificity()));
-                }
-            }
-            if let Some(specificity) = best
-                && rule
-                    .containers
-                    .iter()
-                    .all(|queries| lookup.matches(id, queries))
-            {
-                started |= rule.starting;
-                let entry = &self.entries[e];
-                for (d, declaration) in rule.declarations.iter().enumerate() {
-                    matched.push(Matched {
-                        declaration,
-                        origin: entry.origin,
-                        rank: &entry.ranks[r],
-                        specificity,
-                        order: (e, r, d),
+                    if keyed
+                        && (required
+                            .as_ref()
+                            .is_some_and(|names| names[0] != tag && names[1] != tag)
+                            || class.as_ref().is_some_and(|class| !classes.contains(class)))
+                        || selector.pseudo_element().copied() != wanted
+                    {
+                        continue;
+                    }
+                    let found = context.with_shadow_host(host, |context| {
+                        context.with_featureless(pass.featureless, |context| {
+                            matches_selector(selector, 0, None, element, context)
+                        })
                     });
+                    if found {
+                        best = best.max(Some(selector.specificity()));
+                    }
                 }
-            }
+                if let Some(specificity) = best
+                    && rule
+                        .containers
+                        .iter()
+                        .all(|queries| lookup.matches(id, queries))
+                {
+                    started |= rule.starting;
+                    let entry = &self.entries[e];
+                    for (d, declaration) in rule.declarations.iter().enumerate() {
+                        matched.push(Matched {
+                            declaration,
+                            origin: entry.origin,
+                            context: pass.depth,
+                            rank: &entry.ranks[r],
+                            specificity,
+                            order: (e, r, d),
+                        });
+                    }
+                }
+                false
+            });
         }
         started
     }
@@ -4336,20 +4670,14 @@ impl Styler {
             }
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
-        if is_out_of_flow
-            || matches!(
-                style.display,
-                Display::InlineBlock
-                    | Display::InlineFlex
-                    | Display::InlineGrid
-                    | Display::InlineTable
-            )
-        {
-            style.decoration = initial.decoration;
-        }
+        let container = if is_pseudo {
+            parent.display
+        } else {
+            box_parent_display(lookup, id, parent)
+        };
         let blockifies = is_root
             || matches!(
-                parent.display,
+                container,
                 Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
             )
             || is_out_of_flow;
@@ -4362,6 +4690,17 @@ impl Styler {
                 Display::InlineGrid => Display::Grid,
                 other => other,
             };
+        }
+        if is_out_of_flow
+            || matches!(
+                style.display,
+                Display::InlineBlock
+                    | Display::InlineFlex
+                    | Display::InlineGrid
+                    | Display::InlineTable
+            )
+        {
+            style.decoration = initial.decoration;
         }
         (style, important)
     }

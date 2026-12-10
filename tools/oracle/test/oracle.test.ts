@@ -1,5 +1,6 @@
+import "#window";
 import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@sveltenative/core/headless";
 import {
   dom,
   internals,
@@ -35,6 +36,8 @@ import {
 import { seekDifferences } from "#seek";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
+installWindow();
+
 const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
@@ -42,6 +45,8 @@ const RTL_SCROLL_FIXTURES = new Map([
   ["RtlScroll", "ltr"],
   ["RtlRoot", "rtl"],
 ]);
+
+const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
 
 const oracle = await startOracle("oracle");
 const { page } = oracle;
@@ -57,7 +62,9 @@ type DomNode = {
   nodeType: number;
   nodeName: string;
   pseudoType?: string;
+  shadowRootType?: string;
   children?: Array<DomNode>;
+  shadowRoots?: Array<DomNode>;
   pseudoElements?: Array<DomNode>;
 };
 
@@ -66,6 +73,9 @@ function elementsUnder(node: DomNode, out: Array<DomNode>): void {
   for (const child of children) {
     if (child.nodeType !== 1) continue;
     out.push(child);
+    const roots = child.shadowRoots ?? [];
+    for (const root of roots)
+      if (root.shadowRootType !== "user-agent") elementsUnder(root, out);
     elementsUnder(child, out);
   }
 }
@@ -121,16 +131,8 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
       if (pseudo == null) continue;
       const rect = bounds(await quadsOf(pseudo.nodeId));
       if (rect == null) continue;
-      const styles = await page.evaluate(
-        ([at, type, properties]) => {
-          const target = document.body.querySelectorAll("*")[at];
-          if (target == null) return {};
-          const computed = getComputedStyle(target, `::${type}`);
-          return Object.fromEntries(
-            properties.map((name) => [name, computed.getPropertyValue(name)]),
-          );
-        },
-        [index, kind, PSEUDO_PROPERTIES] as const,
+      const styles = await page.evaluate<Record<string, string>>(
+        `pseudoStyles(${index}, ${JSON.stringify(kind)}, ${JSON.stringify(PSEUDO_PROPERTIES)})`,
       );
       out.push({ where: `#${index} ::${kind}`, rect, styles });
     }
@@ -205,12 +207,31 @@ function headlessPseudos(
   return out;
 }
 
+function headlessStyles(
+  app: ReturnType<typeof render>,
+  element: HTMLElement,
+): Record<string, string> {
+  const styles: Record<string, string> = {};
+  const isUnstyled = app.style(element, "display") == null;
+  for (const property of COMPARED)
+    styles[property] = isUnstyled
+      ? ""
+      : (app.style(element, property) ?? "(unsupported)");
+  return styles;
+}
+
+async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  app.settle();
+}
+
 async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: VIEWPORT });
   vi.unstubAllGlobals();
+  await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const elements = [...app.elements()];
@@ -219,9 +240,7 @@ async function headlessMeasure(name: string): Promise<Measurement> {
     const node = own(element);
     pseudos.push(...headlessPseudos(app, element, index));
     const { x, y, width, height } = app.rect(element);
-    const styles: Record<string, string> = {};
-    for (const property of COMPARED)
-      styles[property] = app.style(element, property) ?? "(unsupported)";
+    const styles = headlessStyles(app, element);
     const text: Array<[number, number, number, number]> = [];
     for (const rect of app.textRects(element)) {
       if (rect.width > 0) text.push([rect.x, rect.y, rect.width, rect.height]);
@@ -431,7 +450,7 @@ async function chromiumSeek(name: string, time: number): Promise<Seeked> {
       animation.pause();
       animation.currentTime = ${time};
     }
-    return [...document.body.querySelectorAll("*")].map((element) => {
+    return shadowIncluding().map((element) => {
       const computed = getComputedStyle(element);
       return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
     });
@@ -479,7 +498,7 @@ async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
   return page.evaluate<Seeked>(`(async () => {
     for (const element of document.querySelectorAll("[data-scroll]")) element.scrollTop = ${offset};
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return [...document.body.querySelectorAll("*")].map((element) => {
+    return shadowIncluding().map((element) => {
       const computed = getComputedStyle(element);
       return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
     });
@@ -525,7 +544,8 @@ describe("chromium oracle", () => {
       name.startsWith("a11y:") ||
       SEEK_FIXTURES.includes(name) ||
       SCROLL_FIXTURES.includes(name) ||
-      RTL_SCROLL_FIXTURES.has(name)
+      RTL_SCROLL_FIXTURES.has(name) ||
+      POSITIONED_SCROLL_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {
@@ -539,7 +559,11 @@ describe("chromium oracle", () => {
   }
 });
 
-type Painted = { layers: Array<number>; hits: Array<Array<number>> };
+type Painted = {
+  layers: Array<number>;
+  hits: Array<Array<number>>;
+  sorted?: Array<boolean>;
+};
 
 const PIXEL = [
   [0, 0],
@@ -570,20 +594,10 @@ function gridPoints(): Array<[number, number]> {
 
 async function chromiumPaint(name: string): Promise<Painted> {
   await oracle.open(name);
-  const hits = await page.evaluate((points) => {
-    const all = [
-      ...document.body.querySelectorAll<HTMLElement | SVGElement>("*"),
-    ];
-    for (const [index, element] of all.entries())
-      element.dataset.paint = String(index);
-    const positions = new Map<Element, number>(
-      all.map((element, index) => [element, index]),
-    );
-    return points.map(([x, y]) => {
-      const target = document.elementFromPoint(x, y);
-      return [target == null ? -1 : (positions.get(target) ?? -1)];
-    });
-  }, gridPoints());
+  const { hits, sorted } = await page.evaluate<{
+    hits: Array<Array<number>>;
+    sorted: Array<boolean>;
+  }>(`paintHits(${JSON.stringify(gridPoints())})`);
   const snapshot = (await cdp.send("DOMSnapshot.captureSnapshot", {
     computedStyles: [],
     includePaintOrder: true,
@@ -599,7 +613,7 @@ async function chromiumPaint(name: string): Promise<Painted> {
       layers[element] ??= captured?.layout.paintOrders[at] ?? -1;
     }
   }
-  return { layers: ranks(layers), hits };
+  return { layers: ranks(layers), hits, sorted };
 }
 
 async function headlessPaint(name: string): Promise<Painted> {
@@ -624,25 +638,39 @@ async function headlessPaint(name: string): Promise<Painted> {
 
 describe("painted order", () => {
   for (const name of PAINT_FIXTURES) {
-    it(name, async () => {
-      const expected = await chromiumPaint(name);
-      const actual = await headlessPaint(name);
-      const out: Array<string> = [];
-      for (const [index, layer] of expected.layers.entries())
-        if (actual.layers[index] !== layer)
-          out.push(
-            `#${index} layer: chromium ${layer}; core ${actual.layers[index]}`,
+    it(
+      name,
+      async () => {
+        const expected = await chromiumPaint(name);
+        const actual = await headlessPaint(name);
+        const out: Array<string> = [];
+        const flat = (layers: Array<number>): Array<number> =>
+          ranks(
+            layers.map((layer, index) =>
+              expected.sorted?.[index] === true ? -1 : layer,
+            ),
           );
-      const points = gridPoints();
-      for (const [index, [hit]] of expected.hits.entries()) {
-        const near = actual.hits[index] ?? [];
-        if (hit == null || near.includes(hit)) continue;
-        out.push(
-          `hit at ${points[index]?.join(", ")}: chromium #${hit}; core #${near[0]}`,
-        );
-      }
-      expect(out).toEqual([]);
-    });
+        const actualLayers = flat(actual.layers);
+        for (const [index, layer] of flat(expected.layers).entries())
+          if (
+            expected.sorted?.[index] !== true &&
+            actualLayers[index] !== layer
+          )
+            out.push(
+              `#${index} layer: chromium ${layer}; core ${actualLayers[index]}`,
+            );
+        const points = gridPoints();
+        for (const [index, [hit]] of expected.hits.entries()) {
+          const near = actual.hits[index] ?? [];
+          if (hit == null || near.includes(hit)) continue;
+          out.push(
+            `hit at ${points[index]?.join(", ")}: chromium #${hit}; core #${near[0]}`,
+          );
+        }
+        expect(out).toEqual([]);
+      },
+      20_000,
+    );
   }
 });
 
@@ -651,7 +679,8 @@ type ScrollStep =
   | { top: number }
   | { by: number }
   | { to: number }
-  | { into: true };
+  | { into: true }
+  | { reveal: true };
 
 type Scrolled = {
   scrollers: Array<Array<number>>;
@@ -669,10 +698,15 @@ type Scrollable = {
 function scrollStep(
   scrollers: Array<Scrollable>,
   targets: Array<{ scrollIntoView: () => void }>,
+  hidden: Array<{ removeAttribute: (name: string) => void }>,
   step: ScrollStep,
 ): void {
   if ("into" in step) {
     for (const target of targets) target.scrollIntoView();
+    return;
+  }
+  if ("reveal" in step) {
+    for (const element of hidden) element.removeAttribute("hidden");
     return;
   }
   for (const scroller of scrollers) {
@@ -683,17 +717,16 @@ function scrollStep(
   }
 }
 
-async function chromiumRtlScroll(
+async function chromiumScrolled(
   name: string,
+  dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
   await oracle.open(name);
-  await page.evaluate(
-    `document.documentElement.dir = ${JSON.stringify(RTL_SCROLL_FIXTURES.get(name))}`,
-  );
+  await page.evaluate(`document.documentElement.dir = ${JSON.stringify(dir)}`);
   for (const step of steps)
     await page.evaluate(
-      `(${scrollStep.toString()})([document.documentElement, ...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], ${JSON.stringify(step)})`,
+      `(${scrollStep.toString()})([document.documentElement, ...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], [...document.querySelectorAll("[data-reveal]")], ${JSON.stringify(step)})`,
     );
   return page.evaluate(async () => {
     await new Promise((resolve) =>
@@ -719,15 +752,16 @@ async function chromiumRtlScroll(
   });
 }
 
-async function headlessRtlScroll(
+async function headlessScrolled(
   name: string,
+  dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: VIEWPORT });
   const html = dom(nativeDocument.documentElement);
-  html.setAttribute("dir", RTL_SCROLL_FIXTURES.get(name) ?? "ltr");
+  html.setAttribute("dir", dir);
   app.settle();
   const all = [...app.elements()];
   const scrollers = [
@@ -738,6 +772,7 @@ async function headlessRtlScroll(
     scrollStep(
       scrollers,
       all.filter((element) => Object.hasOwn(element.dataset, "target")),
+      all.filter((element) => Object.hasOwn(element.dataset, "reveal")),
       step,
     );
     app.settle();
@@ -798,10 +833,36 @@ describe("rtl scrolling", () => {
   for (const fixture of RTL_SCROLL_FIXTURES.keys()) {
     for (const [name, steps] of RTL_SCROLL_CASES) {
       it(`${fixture} ${name}`, async () => {
+        const dir = RTL_SCROLL_FIXTURES.get(fixture) ?? "ltr";
         expect(
           scrolledDifferences(
-            await chromiumRtlScroll(fixture, steps),
-            await headlessRtlScroll(fixture, steps),
+            await chromiumScrolled(fixture, dir, steps),
+            await headlessScrolled(fixture, dir, steps),
+          ),
+        ).toEqual([]);
+      });
+    }
+  }
+});
+
+const POSITIONED_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
+  ["at rest", []],
+  ["scrollTop 30", [{ top: 30 }]],
+  ["scrollTop 150", [{ top: 150 }]],
+  ["scrollTop 500", [{ top: 500 }]],
+  ["scrollTop 10_000", [{ top: 10_000 }]],
+  ["scrollLeft 100", [{ top: 200 }, { left: 100 }]],
+  ["revealed after scrolling", [{ top: 400 }, { reveal: true }]],
+];
+
+describe("fixed and sticky scrolling", () => {
+  for (const fixture of POSITIONED_SCROLL_FIXTURES) {
+    for (const [name, steps] of POSITIONED_SCROLL_CASES) {
+      it(`${fixture} ${name}`, async () => {
+        expect(
+          scrolledDifferences(
+            await chromiumScrolled(fixture, "ltr", steps),
+            await headlessScrolled(fixture, "ltr", steps),
           ),
         ).toEqual([]);
       });

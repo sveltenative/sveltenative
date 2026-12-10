@@ -100,8 +100,32 @@ struct Background {
   }
 }
 
+struct TableEdge {
+  var kind: UInt8
+  var rect: CGRect
+  var start: CGPoint
+  var end: CGPoint
+  var width: CGFloat
+  var intervals: Array<Float>
+  var color: CGColor?
+
+  init(_ edge: SnEdge) {
+    kind = edge.kind
+    let (a, b, c, d) = (CGFloat(edge.rect.0), CGFloat(edge.rect.1), CGFloat(edge.rect.2), CGFloat(edge.rect.3))
+    rect = CGRect(x: a, y: b, width: c, height: d)
+    start = CGPoint(x: a, y: b)
+    end = CGPoint(x: c, y: d)
+    width = CGFloat(edge.width)
+    intervals = [edge.intervals.0, edge.intervals.1]
+    color = edge.color.cgColor
+  }
+}
+
 struct Effects {
   var key: UInt64
+  var area: CGRect?
+  var edges: Array<TableEdge>
+  var holes: Array<CGRect>
   var shadows: Array<Shadow>
   var backgrounds: Array<Background>
   var filters: Array<FilterStep>
@@ -113,6 +137,9 @@ struct Effects {
 
   private init() {
     key = 0
+    area = nil
+    edges = []
+    holes = []
     shadows = []
     backgrounds = []
     filters = []
@@ -123,6 +150,12 @@ struct Effects {
 
   init(_ paint: SnPaint, key: UInt64) {
     self.key = key
+    let (x, y, width, height) = paint.area
+    area = width > 0 || height > 0 ? CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height)) : nil
+    edges = UnsafeBufferPointer(start: paint.edges, count: paint.edge_count).map(TableEdge.init)
+    holes = UnsafeBufferPointer(start: paint.holes, count: paint.hole_count).map { hole in
+      CGRect(x: CGFloat(hole.0), y: CGFloat(hole.1), width: CGFloat(hole.2), height: CGFloat(hole.3))
+    }
     shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
     backgrounds = UnsafeBufferPointer(start: paint.layers, count: paint.layer_count).map(Background.init)
     let filters = UnsafeBufferPointer(start: paint.filters, count: paint.filter_count)
@@ -263,12 +296,12 @@ final class ShadowLayer: CALayer {
     fatalError("init(coder:) is not supported")
   }
 
-  func show(_ shadows: Array<Shadow>, size: CGSize, radii: Array<CGSize>) {
+  func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
     let reach = shadows.map(\.reach).max() ?? 0
     self.shadows = shadows
     self.radii = radii
-    frame = CGRect(origin: .zero, size: size).insetBy(dx: -reach, dy: -reach)
-    box = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    frame = area.insetBy(dx: -reach, dy: -reach)
+    box = CGRect(origin: CGPoint(x: reach, y: reach), size: area.size)
     setNeedsDisplay()
   }
 
@@ -411,6 +444,32 @@ private func perimeter(_ rect: CGRect, _ radii: Array<CGSize>) -> CGFloat {
     length += .pi / 4 * (3 * (a + b) - ((3 * a + b) * (a + 3 * b)).squareRoot()) - a - b
   }
   return length
+}
+
+func drawTableEdges(_ context: CGContext, _ edges: Array<TableEdge>, bounds: CGRect, holes: Array<CGRect>) {
+  guard !edges.isEmpty else { return }
+  context.saveGState()
+  defer { context.restoreGState() }
+  if !holes.isEmpty {
+    context.addRect(holes.reduce(bounds) { $0.union($1) }.insetBy(dx: -100, dy: -100))
+    for hole in holes { context.addRect(hole) }
+    context.clip(using: .evenOdd)
+  }
+  for edge in edges {
+    guard let color = edge.color else { continue }
+    if edge.kind == 0 {
+      context.setFillColor(color)
+      context.fill(edge.rect)
+      continue
+    }
+    context.saveGState()
+    context.setStrokeColor(color)
+    context.setLineWidth(edge.width)
+    dash(context, edge.kind, edge.intervals)
+    context.addLines(between: [edge.start, edge.end])
+    context.strokePath()
+    context.restoreGState()
+  }
 }
 
 func drawBorders(_ context: CGContext, _ rect: CGRect, radii: Array<CGSize>, _ edges: Edges) {

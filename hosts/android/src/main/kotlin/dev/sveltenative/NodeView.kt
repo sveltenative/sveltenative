@@ -116,9 +116,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var placeholderItalic = false
   private var placeholderLetterSpacing = 0f
   private var caretColor = 0
-  private var decoration = 0
-  private var decorationStyle = 0
-  private var decorationColor = 0
+  private val decorations = IntArray(9)
   private var restoreX = 0f
   private var restoreY = 0f
   private var image: String? = null
@@ -230,9 +228,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     contentHeight = Float.fromBits(frame[at + 37])
     scrollOriginX = Float.fromBits(frame[at + 87])
     scrollOriginY = Float.fromBits(frame[at + 88])
-    decoration = frame[at + 38]
-    decorationStyle = frame[at + 39]
-    decorationColor = frame[at + 40]
+    for (entry in 0 until 3) {
+      val packed = if (entry < 2) frame[at + 38] ushr (entry * 16) else frame[at + 39]
+      decorations[entry * 3] = packed and 0xff
+      decorations[entry * 3 + 1] = (packed ushr 8) and 0xff
+      decorations[entry * 3 + 2] = frame[at + if (entry == 0) 40 else 88 + entry]
+    }
     index = frame[at + 41]
     restoreX = Float.fromBits(frame[at + 46])
     restoreY = Float.fromBits(frame[at + 47])
@@ -334,6 +335,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val isolates = flags and STACKING != 0 && container.nodes().any { it.blend != 0 }
     val filter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || effects.needsSoftware) null else effects.colorFilter()
     blender = blendPaint(blend)?.apply { colorFilter = filter }
+    underlay =
+      if (blend == 1 && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        Paint().apply {
+          xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OVER)
+          colorFilter = filter
+        }
+      } else {
+        null
+      }
     if (blender != null || filter == null && !isolates) {
       if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
       return
@@ -342,19 +352,29 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   private var blender: Paint? = null
+  private var underlay: Paint? = null
 
   override fun draw(canvas: Canvas) {
     if (rendering) return super.draw(canvas)
     if (Backdrop.skips(this)) return
-    val w = width.toFloat()
-    val h = height.toFloat()
     val reach = overflow()
-    val faded = groupAlpha < 1f && alpha == 1f
-    val blended = blender?.let { canvas.saveLayer(-reach, -reach, w + reach, h + reach, it) } ?: -1
-    val count = if (faded) canvas.saveLayerAlpha(-reach, -reach, w + reach, h + reach, (groupAlpha * 255).roundToInt()) else -1
+    val bounds = RectF(-reach, -reach, width + reach, height + reach)
+    val blender = blender ?: return drawFaded(canvas, bounds)
+    val blended = canvas.saveLayer(bounds, blender)
+    drawFaded(canvas, bounds)
+    val underlay = underlay
+    if (underlay != null) canvas.drawColor(Color.WHITE, PorterDuff.Mode.DST_OVER)
+    canvas.restoreToCount(blended)
+    if (underlay == null) return
+    val under = canvas.saveLayer(bounds, underlay)
+    drawFaded(canvas, bounds)
+    canvas.restoreToCount(under)
+  }
+
+  private fun drawFaded(canvas: Canvas, bounds: RectF) {
+    val count = if (groupAlpha < 1f && alpha == 1f) canvas.saveLayerAlpha(bounds, (groupAlpha * 255).roundToInt()) else -1
     if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
     if (count >= 0) canvas.restoreToCount(count)
-    if (blended >= 0) canvas.restoreToCount(blended)
   }
 
   private fun overflow(): Float {
@@ -644,13 +664,19 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (isLowered) drawLowered(canvas, w, h)
     if (flags and VISIBLE == 0) return
     backdrop?.let { drawBackdrop(canvas, it, w, h) }
-    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, w, h, outerRadii(), root.density, fill)
+    val density = root.density
+    val area = if (effects.hasArea) FloatArray(4) { effects.area[it] * density } else floatArrayOf(0f, 0f, w, h)
+    val decorated = canvas.save()
+    canvas.translate(area[0], area[1])
+    if (effects.shadows.isNotEmpty()) canvas.drawOuterShadows(effects.shadows, area[2], area[3], outerRadii(), density, fill)
     val native = flags and APPEARANCE != 0
     when {
       native && isToggle -> drawToggle(canvas, w, h)
       native && field != null -> drawField(canvas, w, h)
-      else -> drawBox(canvas, w, h)
+      else -> drawBox(canvas, area[2], area[3])
     }
+    canvas.restoreToCount(decorated)
+    canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
     text?.let { drawText(canvas, it) }
@@ -915,10 +941,24 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val width = boxWidth * density
     val y = baseline * density
     root.typesetter.draw(canvas, text, paint, family, fontWeight, flags and ITALIC != 0, width, y, flags and RTL != 0, wordSpacing * density)
-    if (decoration != 0 && width > 0f) drawDecoration(canvas, paint, 0f, width, y)
+    if (width > 0f) {
+      for (entry in 0 until 3) {
+        val lines = decorations[entry * 3]
+        if (lines != 0) drawDecoration(canvas, paint, lines, decorations[entry * 3 + 1], decorations[entry * 3 + 2], 0f, width, y)
+      }
+    }
   }
 
-  private fun drawDecoration(canvas: Canvas, paint: TextPaint, start: Float, end: Float, baseline: Float) {
+  private fun drawDecoration(
+    canvas: Canvas,
+    paint: TextPaint,
+    decoration: Int,
+    decorationStyle: Int,
+    decorationColor: Int,
+    start: Float,
+    end: Float,
+    baseline: Float,
+  ) {
     val metrics = paint.fontMetrics
     val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     val thickness = max(1f, if (modern) paint.underlineThickness else paint.textSize / 18f)
@@ -964,7 +1004,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private val hoisting: MutableSet<NodeView> = Collections.newSetFromMap(WeakHashMap())
 
     const val NONE = -1
-    const val STRIDE = 89
+    const val STRIDE = 91
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

@@ -145,6 +145,43 @@ struct Sizing {
 
 const OVERLAY_SCROLLBAR: f32 = 4.0;
 
+const INVALID_AVERAGE_WIDTH: [&str; 34] = [
+    "American Typewriter",
+    "Arial Hebrew",
+    "Chalkboard",
+    "Cochin",
+    "Corsiva Hebrew",
+    "Courier",
+    "Euphemia UCAS",
+    "Geneva",
+    "Gill Sans",
+    "Hei",
+    "Helvetica",
+    "Hoefler Text",
+    "InaiMathi",
+    "Kai",
+    "Lucida Grande",
+    "Marker Felt",
+    "Monaco",
+    "Mshtakan",
+    "New Peninim MT",
+    "Osaka",
+    "Raanana",
+    "STHeiti",
+    "Symbol",
+    "Times",
+    "Apple Braille",
+    "Apple LiGothic",
+    "Apple LiSung",
+    "Apple Symbols",
+    "AppleGothic",
+    "AppleMyungjo",
+    "#GungSeo",
+    "#HeadLineA",
+    "#PCMyungjo",
+    "#PilGi",
+];
+
 pub(crate) fn snap(px: f32) -> f32 {
     (px * 64.0).trunc() / 64.0
 }
@@ -243,6 +280,7 @@ fn box_style(style: &ComputedStyle) -> Style {
 }
 
 fn flow_style(style: &ComputedStyle) -> Style {
+    let contained = crate::container::used_contain(style, false);
     let side = |values: [Option<Len>; 4]| Rect {
         top: lpa(values[0]),
         right: lpa(values[1]),
@@ -262,7 +300,10 @@ fn flow_style(style: &ComputedStyle) -> Style {
             | Display::TableCaption => TaffyDisplay::FlowRoot,
             _ if style.overflow_x != taffy::Overflow::Visible
                 || style.overflow_y != taffy::Overflow::Visible
-                || style.container_type != crate::container::NORMAL =>
+                || style.container_type != crate::container::NORMAL
+                || contained
+                    & (crate::container::CONTAIN_LAYOUT | crate::container::CONTAIN_PAINT)
+                    != 0 =>
             {
                 TaffyDisplay::FlowRoot
             }
@@ -342,6 +383,21 @@ fn flow_style(style: &ComputedStyle) -> Style {
             width: lp(style.column_gap.unwrap_or(Len::ZERO)),
             height: lp(style.row_gap.unwrap_or(Len::ZERO)),
         },
+        contain: [
+            (
+                crate::container::CONTAIN_LAYOUT,
+                taffy::style::Contain::LAYOUT,
+            ),
+            (
+                crate::container::CONTAIN_PAINT,
+                taffy::style::Contain::PAINT,
+            ),
+        ]
+        .into_iter()
+        .filter(|(bit, _)| contained & bit != 0)
+        .fold(taffy::style::Contain::NONE, |all, (_, kind)| {
+            all.union(kind)
+        }),
         ..Style::default()
     }
 }
@@ -429,6 +485,7 @@ struct BoxNode {
     hoisted: Vec<usize>,
     detailed: DetailedLayoutInfo,
     claim: u32,
+    holds: bool,
     marker: Option<usize>,
     first: Option<f32>,
     up: usize,
@@ -439,6 +496,8 @@ struct BoxNode {
     adopted: Vec<usize>,
     slot: usize,
     queued: u32,
+    hidden: bool,
+    claimed: Vec<usize>,
 }
 
 impl BoxNode {
@@ -465,6 +524,7 @@ impl BoxNode {
             hoisted: Vec::new(),
             detailed: DetailedLayoutInfo::None,
             claim: 0,
+            holds: false,
             marker: None,
             first: None,
             up: usize::MAX,
@@ -475,6 +535,8 @@ impl BoxNode {
             adopted: Vec::new(),
             slot: usize::MAX,
             queued: 0,
+            hidden: false,
+            claimed: Vec::new(),
         }
     }
 }
@@ -495,6 +557,22 @@ pub struct Stats {
     pub accessible: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgePaint {
+    pub kind: u8,
+    pub rect: [f32; 4],
+    pub width: f32,
+    pub intervals: [f32; 2],
+    pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TablePaint {
+    pub area: Option<[f32; 4]>,
+    pub edges: Vec<EdgePaint>,
+    pub holes: Vec<[f32; 4]>,
+}
+
 #[derive(Default)]
 pub struct LayoutState {
     pub stats: Stats,
@@ -509,7 +587,9 @@ pub struct LayoutState {
     next_synthetic: u32,
     pass: u32,
     borders: HashMap<NodeId, ([f32; 4], [Rgba; 4])>,
+    tables: HashMap<NodeId, TablePaint>,
     pub surfaces: HashSet<NodeId>,
+    pub top_layer: Vec<NodeId>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
     performed: Vec<usize>,
     hoisted: Vec<usize>,
@@ -583,11 +663,21 @@ impl LayoutState {
             .map(|index| index as usize)
     }
 
+    pub fn is_lifted(&self, tree: &Tree, id: NodeId) -> bool {
+        !self.top_layer.is_empty()
+            && (self.top_layer.contains(&id)
+                || is_pseudo(id)
+                    && tree
+                        .element(id)
+                        .is_some_and(|element| element.tag == Pseudo::Backdrop.tag()))
+    }
+
     pub fn invalidate(&mut self, tree: &Tree, id: NodeId) {
         if self.root.is_none() {
             return;
         }
-        let mut current = Some(id);
+        let lifted = self.box_of(id).is_none() && self.is_lifted(tree, id);
+        let mut current = Some(if lifted { HTML } else { id });
         while let Some(node) = current {
             if self.box_of(node).is_some() || self.surfaces.contains(&node) {
                 break;
@@ -613,6 +703,13 @@ impl LayoutState {
 
     fn flags(&self, id: NodeId) -> u8 {
         self.flags.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn table_paint(&self, id: NodeId) -> Option<&TablePaint> {
+        if self.tables.is_empty() {
+            return None;
+        }
+        self.tables.get(&id)
     }
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [Rgba; 4])> {
@@ -690,7 +787,18 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.numeric != b.numeric
         || a.font_features != b.font_features
         || (a.display == Display::Inline && a.opacity != b.opacity)
+        || a.container_type != b.container_type
+        || a.contain != b.contain
+        || a.contain_intrinsic != b.contain_intrinsic
         || taffy_style(a) != taffy_style(b)
+        || holds_fixed(a) != holds_fixed(b)
+}
+
+pub fn holds_fixed(style: &ComputedStyle) -> bool {
+    !matches!(
+        style.display,
+        Display::Inline | Display::Contents | Display::None
+    ) && style.paint.holds_fixed()
 }
 
 pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
@@ -806,6 +914,9 @@ impl<'a> Layout<'a> {
         self.state.of[id] = VACANT;
         if !self.state.borders.is_empty() {
             self.state.borders.remove(&id);
+        }
+        if !self.state.tables.is_empty() {
+            self.state.tables.remove(&id);
         }
     }
 
@@ -947,6 +1058,7 @@ impl<'a> Layout<'a> {
         node.element = Some(id);
         node.style_of = id;
         node.style = node_style;
+        node.holds = holds_fixed(style);
         node.children = children;
         node.content = content;
         node.inline = inline;
@@ -1215,10 +1327,24 @@ impl<'a> Layout<'a> {
                         .is_some_and(|element| element.tag == "summary")
                 })
             });
-        self.tree.children(id).filter(move |&child| {
-            Some(child) != outside
-                && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
-        })
+        let lifted = if id == HTML {
+            self.state
+                .top_layer
+                .iter()
+                .flat_map(|&open| [self.tree.pseudo(open, Pseudo::Backdrop), Some(open)])
+                .flatten()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.tree
+            .children(id)
+            .filter(move |&child| {
+                Some(child) != outside
+                    && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
+                    && !self.state.is_lifted(self.tree, child)
+            })
+            .chain(lifted)
     }
 
     fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -1526,7 +1652,7 @@ impl<'a> Layout<'a> {
         out.push(b);
     }
 
-    fn relative_offset(&self, node: NodeId, basis: f32) -> (f32, f32) {
+    fn relative_offset(&self, node: NodeId, basis: f32, height: Option<f32>) -> (f32, f32) {
         let Some(style) = self
             .style(node)
             .filter(|style| style.position == Position::Relative)
@@ -1538,11 +1664,7 @@ impl<'a> Layout<'a> {
             (None, Some(right)) => -right.resolve(basis),
             (None, None) => 0.0,
         };
-        let y = match (style.inset[0], style.inset[2]) {
-            (Some(top), _) => top.px,
-            (None, Some(bottom)) => -bottom.px,
-            (None, None) => 0.0,
-        };
+        let y = inline::vertical_offset([style.inset[0], style.inset[2]], height);
         (snap(x), snap(y))
     }
 
@@ -1729,8 +1851,35 @@ impl<'a> Layout<'a> {
             Control::TextField | Control::TextArea => {
                 let font = self.state.fonts.id(style, self.measurer);
                 let metrics = self.state.fonts.metrics(font);
-                let zero = self.state.fonts.width(font, "0", style, self.measurer);
+                let zero = ceil64(f64::from(self.state.fonts.width(
+                    font,
+                    "0",
+                    style,
+                    self.measurer,
+                )));
                 let is_area = sizing.control == Control::TextArea;
+                let family = style
+                    .font_family
+                    .split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches(['"', '\'']);
+                let average = metrics.avg_char_width;
+                let (average, extra) = if average > 0.0
+                    && average <= zero * 1.7
+                    && !INVALID_AVERAGE_WIDTH.contains(&family)
+                {
+                    let average = average.max(average.round());
+                    let extra = if is_area {
+                        0.0
+                    } else {
+                        (metrics.max_char_width - average).max(0.0)
+                    };
+                    (average, extra)
+                } else {
+                    (zero, 0.0)
+                };
                 let gutter = |overflow: taffy::Overflow, auto: bool| {
                     if is_area && overflow == taffy::Overflow::Scroll && auto {
                         OVERLAY_SCROLLBAR
@@ -1738,10 +1887,17 @@ impl<'a> Layout<'a> {
                         0.0
                     }
                 };
+                let line = style.used_line_height(metrics.line_height);
+                let whole = line.trunc();
+                let normal = !is_area
+                    && (style.font_size >= whole
+                        || style
+                            .height
+                            .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: (sizing.columns * ceil64(f64::from(zero)) - 1e-3).ceil()
+                    width: (sizing.columns * average + extra - 1e-3).ceil()
                         + gutter(style.overflow_y, true),
-                    height: sizing.rows * style.used_line_height(metrics.line_height)
+                    height: sizing.rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }
             }
@@ -1764,18 +1920,30 @@ impl<'a> Layout<'a> {
     }
 
     fn contain(&self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        use crate::container::{CONTAIN_INLINE_SIZE, CONTAIN_SIZE};
         let node = &self.state.boxes[b];
-        let kind = node
+        let replaced = matches!(
+            node.content,
+            Content::Image | Content::Vector(_) | Content::Control(_)
+        );
+        let Some(style) = node
             .element
+            .filter(|&id| id == node.style_of)
             .and_then(|id| self.style(id))
-            .map_or(crate::container::NORMAL, |style| style.container_type);
+        else {
+            return inputs;
+        };
+        let contained = crate::container::used_contain(style, replaced);
         let known = inputs.known_dimensions;
-        let height = kind == crate::container::SIZE;
-        if kind == crate::container::NORMAL
+        let height = contained & CONTAIN_SIZE != 0;
+        if contained & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE) == 0
             || known.width.is_some() && (!height || known.height.is_some())
         {
             return inputs;
         }
+        let [width, tall] = style
+            .contain_intrinsic
+            .map(|value| value.length.unwrap_or(0.0));
         let empty = taffy::compute_leaf_layout(
             LayoutInput {
                 run_mode: RunMode::ComputeSize,
@@ -1783,7 +1951,10 @@ impl<'a> Layout<'a> {
             },
             &node.style,
             resolve_calc,
-            |_, _| Size::ZERO,
+            |_, _| Size {
+                width,
+                height: tall,
+            },
         )
         .size;
         LayoutInput {
@@ -1856,7 +2027,17 @@ impl<'a> Layout<'a> {
             {
                 output.baselines.last = tree.last_baseline(b);
             }
+            if tree.state.boxes[b].style.contain.suppresses_baseline() {
+                output.baselines.first = None;
+                output.baselines.last = None;
+            }
             taffy::compute_oof_layout(tree, node, &mut output);
+            let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
+            if !claimed.is_empty() {
+                let claimed: Vec<taffy::NodeId> =
+                    claimed.into_iter().map(taffy::NodeId::from).collect();
+                tree.add_hoisted_children(node, &claimed);
+            }
             tree.state.boxes[b].first = output.baselines.first;
             if let Some(marker) = tree.state.boxes[b].marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
@@ -2276,7 +2457,7 @@ impl<'a> Layout<'a> {
                     {
                         return false;
                     }
-                    fresh.push((fragment.node, b, fragment_node(fragment, x, y)));
+                    fresh.push((fragment.node, b, fragment_node(fragment, x, y, node.hidden)));
                 }
                 fresh[from..].sort_by_key(|&(node, _, _)| node);
             }
@@ -2332,7 +2513,7 @@ impl<'a> Layout<'a> {
             let parent = if node == top {
                 None
             } else {
-                let mut current = self.tree.node(node).parent;
+                let mut current = self.paint_parent(node, top);
                 loop {
                     let Some(parent) = current else {
                         break None;
@@ -2550,7 +2731,8 @@ impl<'a> Layout<'a> {
                     .map_or(0, |inline| inline.fragments.len() as u32);
             node.inline_nodes = inline_nodes(node.inline.as_deref());
             if let Some(element) = node.element
-                && self.state.borders.contains_key(&element)
+                && (self.state.borders.contains_key(&element)
+                    || self.state.tables.contains_key(&element))
             {
                 laid.touched.push(element);
             }
@@ -2619,7 +2801,7 @@ impl<'a> Layout<'a> {
             content,
             origin,
             paint: Paint::Box,
-            hidden: false,
+            hidden: self.state.boxes[b].hidden,
         }
     }
 
@@ -2632,6 +2814,14 @@ impl<'a> Layout<'a> {
             (viewport.scroll_width(), 0.0)
         };
         [width + reach, height + viewport.scroll_height(), origin]
+    }
+
+    fn paint_parent(&self, node: NodeId, top: NodeId) -> Option<NodeId> {
+        if top == HTML && self.state.is_lifted(self.tree, node) {
+            Some(HTML)
+        } else {
+            self.tree.node(node).parent
+        }
     }
 
     fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
@@ -2656,7 +2846,7 @@ impl<'a> Layout<'a> {
             }
             if let Some(inline) = &node.inline {
                 for fragment in &inline.fragments {
-                    out.push(fragment_node(fragment, x, y));
+                    out.push(fragment_node(fragment, x, y, node.hidden));
                 }
             }
             let emitted = (out.len() - before) as u32;
@@ -2702,7 +2892,7 @@ impl<'a> Layout<'a> {
             if node.node == top {
                 continue;
             }
-            let mut current = self.tree.node(node.node).parent;
+            let mut current = self.paint_parent(node.node, top);
             while let Some(parent) = current {
                 if let Some((x, y)) = origin[parent] {
                     node.parent = Some(parent);
@@ -2781,7 +2971,7 @@ fn inline_nodes(inline: Option<&Inline>) -> Vec<NodeId> {
     out
 }
 
-fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
+fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32, hidden: bool) -> RenderNode {
     RenderNode {
         id: fragment.node,
         node: fragment.node,
@@ -2798,7 +2988,7 @@ fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
         content: [fragment.width, fragment.height],
         origin: [0.0, 0.0],
         paint: fragment.paint.clone(),
-        hidden: fragment.hidden,
+        hidden: hidden || fragment.hidden,
     }
 }
 
@@ -2910,15 +3100,84 @@ impl TraversePartialTree for Layout<'_> {
 
 impl TraverseTree for Layout<'_> {}
 
+pub struct Container<'a>(&'a Style, bool);
+
+impl taffy::CoreStyle for Container<'_> {
+    type CustomIdent = String;
+
+    fn box_generation_mode(&self) -> taffy::BoxGenerationMode {
+        self.0.box_generation_mode()
+    }
+    fn is_block(&self) -> bool {
+        self.0.is_block()
+    }
+    fn is_compressible_replaced(&self) -> bool {
+        self.0.is_compressible_replaced()
+    }
+    fn is_replaced(&self) -> bool {
+        self.0.is_replaced()
+    }
+    fn box_sizing(&self) -> taffy::BoxSizing {
+        self.0.box_sizing()
+    }
+    fn direction(&self) -> taffy::Direction {
+        self.0.direction()
+    }
+    fn overflow(&self) -> Point<taffy::Overflow> {
+        self.0.overflow()
+    }
+    fn scrollbar_width(&self) -> f32 {
+        self.0.scrollbar_width()
+    }
+    fn position(&self) -> TaffyPosition {
+        self.0.position()
+    }
+    fn inset(&self) -> Rect<taffy::LengthPercentageAuto> {
+        self.0.inset()
+    }
+    fn is_containing_block(&self) -> taffy::ContainingBlockClaims {
+        let contained = self.0.contain.establishes_independent_formatting_context() || self.1;
+        taffy::ContainingBlockClaims {
+            absolute: contained || self.0.position.is_positioned(),
+            fixed: contained,
+        }
+    }
+    fn size(&self) -> Size<taffy::Dimension> {
+        self.0.size()
+    }
+    fn min_size(&self) -> Size<taffy::LengthPercentageAuto> {
+        self.0.min_size()
+    }
+    fn max_size(&self) -> Size<taffy::LengthPercentageAuto> {
+        self.0.max_size()
+    }
+    fn aspect_ratio(&self) -> Option<f32> {
+        self.0.aspect_ratio()
+    }
+    fn margin(&self) -> Rect<taffy::LengthPercentageAuto> {
+        self.0.margin()
+    }
+    fn padding(&self) -> Rect<taffy::LengthPercentage> {
+        self.0.padding()
+    }
+    fn border(&self) -> Rect<taffy::LengthPercentage> {
+        self.0.border()
+    }
+    fn contain(&self) -> taffy::style::Contain {
+        self.0.contain
+    }
+}
+
 impl LayoutPartialTree for Layout<'_> {
     type CoreContainerStyle<'b>
-        = &'b Style
+        = Container<'b>
     where
         Self: 'b;
     type CustomIdent = String;
 
     fn get_core_container_style(&self, node: taffy::NodeId) -> Self::CoreContainerStyle<'_> {
-        &self.state.boxes[usize::from(node)].style
+        let node = &self.state.boxes[usize::from(node)];
+        Container(&node.style, node.holds)
     }
 
     fn set_unrounded_layout(&mut self, node: taffy::NodeId, layout: &taffy::Layout) {

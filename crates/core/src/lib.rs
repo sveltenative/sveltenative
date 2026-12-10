@@ -53,6 +53,12 @@ pub mod op {
     pub const SET_BASE_URL: u32 = 15;
     pub const SET_TITLE: u32 = 16;
     pub const SET_LABEL: u32 = 17;
+    pub const ADD_SCOPED_SHEET: u32 = 18;
+    pub const ATTACH_SHADOW: u32 = 19;
+    pub const ASSIGN_SLOT: u32 = 20;
+    pub const SET_CUSTOM_STATES: u32 = 21;
+    pub const SET_DEFAULT_ARIA: u32 = 22;
+    pub const SET_TOP_LAYER: u32 = 23;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -137,6 +143,7 @@ pub struct Core {
     restyle: tree::NodeVec<u8>,
     full_restyle: bool,
     touched: Vec<NodeId>,
+    slots: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -149,9 +156,12 @@ pub struct Core {
     font_status: rustc_hash::FxHashMap<String, u8>,
     font_times: rustc_hash::FxHashMap<String, (f64, Option<f64>)>,
     font_gates: rustc_hash::FxHashMap<String, font::Gate>,
+    fonts_reported: bool,
     font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
+    pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    pins_stale: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
@@ -178,6 +188,7 @@ impl Core {
             styles: tree::NodeVec::new(),
             restyle: tree::NodeVec::new(),
             touched: Vec::new(),
+            slots: rustc_hash::FxHashMap::default(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -194,9 +205,12 @@ impl Core {
             font_status: rustc_hash::FxHashMap::default(),
             font_times: rustc_hash::FxHashMap::default(),
             font_gates: rustc_hash::FxHashMap::default(),
+            fonts_reported: false,
             font_due: None,
             dirty: true,
             timelines_moved: false,
+            pins: rustc_hash::FxHashMap::default(),
+            pins_stale: true,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
@@ -580,8 +594,8 @@ impl Core {
 
     fn element_siblings(&self, id: NodeId, reach: Reach, forward: bool) -> Vec<NodeId> {
         let step = |id: NodeId| {
-            let node = self.tree.node(id);
-            if forward { node.next } else { node.prev }
+            let links = self.tree.node(id).dom;
+            if forward { links.next } else { links.prev }
         };
         let siblings = std::iter::successors(step(id), |&id| step(id))
             .filter(|&id| self.tree.element(id).is_some());
@@ -676,6 +690,7 @@ impl Core {
                 | op::REMOVE_SHEET
                 | op::DESTROY
                 | op::SET_BASE_URL
+                | op::SET_TOP_LAYER
                 | op::SET_TITLE => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
@@ -683,8 +698,12 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_LABEL
-                | op::ADD_SHEET => 2,
-                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE => 3,
+                | op::ADD_SHEET
+                | op::ATTACH_SHADOW
+                | op::ASSIGN_SLOT
+                | op::SET_CUSTOM_STATES
+                | op::SET_DEFAULT_ARIA => 2,
+                op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE | op::ADD_SCOPED_SHEET => 3,
                 _ => return Err(OpError::Unknown(code, at)),
             };
             let args = words
@@ -696,10 +715,14 @@ impl Core {
                 | op::REMOVE_ATTR
                 | op::SET_STATE
                 | op::SET_NATURAL_SIZE
+                | op::SET_CUSTOM_STATES
+                | op::SET_DEFAULT_ARIA
+                | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
                     stale(code, args[0]);
                 }
+                op::DESTROY if self.tree.get(args[0]).is_none() => {}
                 op::CREATE_ELEMENT => self
                     .tree
                     .create(args[0], Kind::Element(Element::new(text(args[1])?))),
@@ -716,21 +739,25 @@ impl Core {
                         }
                     }
                     let is_cycle = std::iter::successors(Some(args[0]), |&id| {
-                        self.tree.get(id).and_then(|node| node.parent)
+                        self.tree
+                            .get(id)
+                            .and_then(|_| self.tree.composed_parent(id))
                     })
                     .any(|id| id == args[1]);
                     if is_cycle
+                        || self.tree.is_shadow_root(args[1])
                         || anchor.is_some_and(|anchor| {
-                            anchor == args[1] || self.tree.node(anchor).parent != Some(args[0])
+                            anchor == args[1] || self.tree.dom_parent(anchor) != Some(args[0])
                         })
                     {
                         return Err(OpError::Hierarchy(at));
                     }
                     self.vector_changed(args[0]);
                     self.vector_changed(args[1]);
-                    let moved: Vec<NodeId> = match self.tree.node(args[1]).kind {
-                        Kind::Fragment => self.tree.children(args[1]).collect(),
-                        _ => vec![args[1]],
+                    let moved: Vec<NodeId> = if self.tree.is_fragment(args[1]) {
+                        self.tree.dom_children(args[1]).collect()
+                    } else {
+                        vec![args[1]]
                     };
                     for &id in &moved {
                         if let Some(parent) = self.tree.node(id).parent {
@@ -747,7 +774,10 @@ impl Core {
                     }
                     self.focus_moved(&moved);
                     self.tree.insert(args[0], args[1], anchor);
-                    self.layout.invalidate(&self.tree, args[0]);
+                    let target = self.tree.flat_target(args[0]);
+                    if let Some(target) = target {
+                        self.layout.invalidate(&self.tree, target);
+                    }
                     for &id in &moved {
                         self.invalidate(id, RESTYLE_SUBTREE);
                         self.position_changed(id);
@@ -756,7 +786,9 @@ impl Core {
                     }
                     self.focus_moved(&moved);
                     self.children_changed(args[0]);
-                    self.a11y.siblings_changed(&self.tree, args[0]);
+                    if let Some(target) = target {
+                        self.a11y.siblings_changed(&self.tree, target);
+                    }
                 }
                 op::REMOVE if self.tree.get(args[0]).is_none() => {
                     return Err(OpError::MissingNode(args[0], at));
@@ -768,6 +800,7 @@ impl Core {
                     }
                     self.vector_changed(args[0]);
                     let parent = self.tree.node(args[0]).parent;
+                    let dom_parent = self.tree.dom_parent(args[0]);
                     if let Some(parent) = parent {
                         self.layout.invalidate(&self.tree, parent);
                     }
@@ -776,6 +809,9 @@ impl Core {
                     self.a11y.detach(&self.tree, args[0]);
                     self.layout.forget(self.subtree(args[0]));
                     self.tree.detach(args[0]);
+                    if let Some(dom_parent) = dom_parent {
+                        self.children_changed(dom_parent);
+                    }
                     if let Some(parent) = parent {
                         self.children_changed(parent);
                         self.a11y.mark(&self.tree, parent, false);
@@ -866,6 +902,75 @@ impl Core {
                     self.full_restyle = true;
                     self.a11y.invalidate();
                 }
+                op::ADD_SCOPED_SHEET => {
+                    let sheet = text(args[1])?;
+                    let resolved = self
+                        .base_url
+                        .as_ref()
+                        .and_then(|base| css::absolutize(sheet, base));
+                    self.styler.add_scoped_sheet(
+                        args[0],
+                        resolved.as_deref().unwrap_or(sheet),
+                        (args[2] != op::NONE).then_some(args[2]),
+                    );
+                    self.full_restyle = true;
+                    self.a11y.invalidate();
+                }
+                op::ATTACH_SHADOW => {
+                    if self.tree.get(args[0]).is_none() {
+                        return Err(OpError::MissingNode(args[0], at));
+                    }
+                    self.tree.attach_shadow(args[0], args[1]);
+                }
+                op::ASSIGN_SLOT => {
+                    let nodes = self.slots.entry(args[0]).or_default();
+                    if args[1] != op::NONE {
+                        nodes.push(args[1]);
+                    }
+                }
+                op::SET_CUSTOM_STATES => {
+                    let states = text(args[1])?
+                        .split_ascii_whitespace()
+                        .map(str::to_owned)
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.states = states;
+                    }
+                    self.state_changed(args[0]);
+                }
+                op::SET_TOP_LAYER => {
+                    let top_layer: Vec<NodeId> = text(args[0])?
+                        .split_ascii_whitespace()
+                        .filter_map(|id| id.parse().ok())
+                        .collect();
+                    if top_layer != self.layout.top_layer {
+                        let moved: Vec<NodeId> = self
+                            .layout
+                            .top_layer
+                            .iter()
+                            .chain(&top_layer)
+                            .filter_map(|&id| self.tree.get(id).and_then(|node| node.parent))
+                            .chain([tree::HTML])
+                            .collect();
+                        self.layout.top_layer = top_layer;
+                        for id in moved {
+                            self.layout.invalidate(&self.tree, id);
+                        }
+                        self.a11y.mark(&self.tree, tree::HTML, true);
+                    }
+                }
+                op::SET_DEFAULT_ARIA => {
+                    let defaults: Vec<(String, String)> = text(args[1])?
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                    }
+                    self.a11y.relink();
+                    self.a11y.mark(&self.tree, args[0], true);
+                }
                 op::REMOVE_SHEET => {
                     self.styler.remove_sheet(args[0]);
                     self.full_restyle = true;
@@ -908,9 +1013,51 @@ impl Core {
             }
             at += 1 + arity;
         }
+        self.reflow();
         self.relative_changed();
         self.dirty = true;
         Ok(())
+    }
+
+    fn box_parent(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = self.tree.node(id).parent;
+        while let Some(parent) = current {
+            if self
+                .styles
+                .get(parent)
+                .and_then(Option::as_ref)
+                .is_none_or(|style| style.display != style::Display::Contents)
+            {
+                return Some(parent);
+            }
+            current = self.tree.node(parent).parent;
+        }
+        None
+    }
+
+    fn reflow(&mut self) {
+        for (slot, mut nodes) in std::mem::take(&mut self.slots) {
+            if self.tree.get(slot).is_none() {
+                continue;
+            }
+            nodes.retain(|&node| self.tree.get(node).is_some());
+            self.tree.assign(slot, nodes);
+        }
+        for id in self.tree.take_reflow() {
+            let touched = self.tree.reflat(id);
+            for changed in std::iter::once(id).chain(touched) {
+                self.flat_changed(changed);
+            }
+        }
+    }
+
+    fn flat_changed(&mut self, id: NodeId) {
+        self.vector_changed(id);
+        self.layout.restructure();
+        self.layout.invalidate(&self.tree, id);
+        self.invalidate(id, RESTYLE_SUBTREE);
+        self.children_changed(id);
+        self.a11y.invalidate();
     }
 
     fn relative_changed(&mut self) {
@@ -929,7 +1076,7 @@ impl Core {
                 if !seen.insert(node) {
                     break;
                 }
-                current = entry.parent;
+                current = entry.dom.parent;
                 let mut sibling = Some(node);
                 while let Some(candidate) = sibling {
                     let Some(entry) = self.tree.get(candidate) else {
@@ -939,7 +1086,7 @@ impl Core {
                     if flags != 0 {
                         anchors.push((candidate, flags));
                     }
-                    sibling = entry.prev;
+                    sibling = entry.dom.prev;
                 }
             }
         }
@@ -1278,6 +1425,9 @@ impl Core {
     }
 
     pub fn update(&mut self) {
+        if std::mem::take(&mut self.fonts_reported) {
+            self.update_font_gates();
+        }
         if !self.dirty {
             return;
         }
@@ -1362,15 +1512,166 @@ impl Core {
                     self.changes.reparented.extend_from_slice(&laid.reparented);
                 }
                 self.merge(laid, &specs);
+                self.pins_stale = true;
             }
             let containers = self.sync_containers();
             if !self.sync_timelines() && !containers {
                 break;
             }
         }
+        self.sync_pins();
         self.sync_drawings();
         self.tree.recycle();
         self.dirty = false;
+    }
+
+    fn sync_pins(&mut self) {
+        if std::mem::take(&mut self.pins_stale) {
+            let mut pins = rustc_hash::FxHashMap::default();
+            for node in &self.render[..self.main_len] {
+                if node.id == node.style_of
+                    && self.style(node.id).is_some_and(|style| {
+                        matches!(
+                            style.position,
+                            style::Position::Fixed | style::Position::Sticky
+                        )
+                    })
+                {
+                    pins.insert(
+                        node.id,
+                        self.pins.get(&node.id).copied().unwrap_or_default(),
+                    );
+                }
+            }
+            self.pins = pins;
+        }
+        let mut moved = false;
+        self.pins.retain(|&id, _| self.tree.get(id).is_some());
+        let ids: Vec<NodeId> = self.pins.keys().copied().collect();
+        for id in ids {
+            let pin = self
+                .render_index
+                .get(&id)
+                .map_or([0.0, 0.0], |&index| self.pin(index, false));
+            if self.pins.insert(id, pin) != Some(pin) {
+                self.changes.touched.push(id);
+                moved = true;
+            }
+        }
+        self.timelines_moved |= moved;
+    }
+
+    pub(crate) fn pin(&self, index: usize, painted: bool) -> [f32; 2] {
+        let Some(node) = self.render[..self.main_len].get(index) else {
+            return [0.0, 0.0];
+        };
+        if node.id != node.style_of {
+            return [0.0, 0.0];
+        }
+        match self.style(node.id).map(|style| style.position) {
+            Some(style::Position::Fixed) => self.fixed_pin(node, painted),
+            Some(style::Position::Sticky) => self.sticky_pin(node),
+            _ => [0.0, 0.0],
+        }
+    }
+
+    fn fixed_pin(&self, node: &RenderNode, painted: bool) -> [f32; 2] {
+        let mut total = [0.0, 0.0];
+        let mut anchored = !painted;
+        let mut current = node.parent;
+        while let Some(id) = current {
+            let Some(ancestor) = self.render_node(id) else {
+                break;
+            };
+            if self.style(id).is_some_and(|style| {
+                layout::holds_fixed(style)
+                    || container::used_contain(style, false)
+                        & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                        != 0
+            }) {
+                return [0.0, 0.0];
+            }
+            anchored |= self.layer(ancestor).stacking;
+            if anchored {
+                let (x, y) = self.scroll_offset(id);
+                total = [total[0] + x, total[1] + y];
+            }
+            current = ancestor.parent;
+        }
+        total
+    }
+
+    fn sticky_pin(&self, node: &RenderNode) -> [f32; 2] {
+        let Some(style) = self.style(node.id) else {
+            return [0.0, 0.0];
+        };
+        let scroller = self.scroll_container(node.id);
+        let (Some(origin), Some(scroller_node)) =
+            (self.layout_origin(node.id), self.render_node(scroller))
+        else {
+            return [0.0, 0.0];
+        };
+        let size = self.client_size(scroller_node);
+        let (sx, sy) = self.scroll_offset(scroller);
+        let port = if scroller == HTML {
+            [sx, sy]
+        } else {
+            let Some([x, y, _, _]) = self.padding_box(scroller) else {
+                return [0.0, 0.0];
+            };
+            [x + sx, y + sy]
+        };
+        let Some(parent) = self.tree.get(node.id).and_then(|node| node.parent) else {
+            return [0.0, 0.0];
+        };
+        let (Some(block), Some(parent_node)) = (self.padding_box(parent), self.render_node(parent))
+        else {
+            return [0.0, 0.0];
+        };
+        let extent = if parent == scroller {
+            [
+                block[2].max(parent_node.content[0]),
+                block[3].max(parent_node.content[1]),
+            ]
+        } else {
+            [block[2], block[3]]
+        };
+        let padding = parent_node.padding;
+        let mut out = [0.0, 0.0];
+        for axis in 0..2 {
+            let (start_side, end_side) = if axis == 1 { (0, 2) } else { (3, 1) };
+            let length = if axis == 1 {
+                node.frame.height
+            } else {
+                node.frame.width
+            };
+            let position = origin[axis];
+            let block_start = block[axis] + padding[start_side];
+            let block_end = block[axis] + extent[axis] - padding[end_side];
+            let port_start = port[axis] + scroller_node.padding[start_side];
+            let port_end = port[axis] + size[axis] - scroller_node.padding[end_side];
+            let mut delta = 0.0f32;
+            if let Some(inset) = style.inset[start_side] {
+                let limit = port_start + inset.resolve(size[axis]);
+                if position < limit {
+                    delta = (limit - position)
+                        .min(block_end - (position + length))
+                        .max(0.0);
+                }
+            }
+            if delta == 0.0
+                && let Some(inset) = style.inset[end_side]
+            {
+                let limit = port_end - inset.resolve(size[axis]);
+                if position + length > limit {
+                    delta = (limit - (position + length))
+                        .max(block_start - position)
+                        .min(0.0);
+                }
+            }
+            out[axis] = delta;
+        }
+        out
     }
 
     fn merge(&mut self, laid: layout::Laid, specs: &[SurfaceSpec]) {
@@ -1702,9 +2003,7 @@ impl Core {
                 style.display,
                 style::Display::None | style::Display::Contents
             ) && self
-                .tree
-                .node(id)
-                .parent
+                .box_parent(id)
                 .and_then(|parent| self.style(parent))
                 .is_some_and(|parent| {
                     matches!(
@@ -1939,6 +2238,27 @@ impl Core {
         })
     }
 
+    fn is_height_definite(&self, id: NodeId) -> bool {
+        use style::Position;
+        let Some(style) = self.style(id) else {
+            return true;
+        };
+        match style.height {
+            Some(len) if len.pct == 0.0 => true,
+            Some(_) if matches!(style.position, Position::Absolute | Position::Fixed) => true,
+            Some(_) => self
+                .tree
+                .node(id)
+                .parent
+                .is_none_or(|parent| self.is_height_definite(parent)),
+            None => {
+                matches!(style.position, Position::Absolute | Position::Fixed)
+                    && style.inset[0].is_some()
+                    && style.inset[2].is_some()
+            }
+        }
+    }
+
     fn used_inset(&self, id: NodeId, style: &ComputedStyle, side: usize) -> Option<f32> {
         use style::{Display, Position};
         if matches!(style.display, Display::None | Display::Contents)
@@ -1952,9 +2272,14 @@ impl Core {
         let viewport = [0.0, 0.0, self.env.width, self.env.height];
         match style.position {
             Position::Relative => {
-                let parent = self.tree.node(id).parent?;
+                let parent = self.ancestors(id).find(|&ancestor| {
+                    self.style(ancestor).is_some_and(|style| {
+                        !matches!(style.display, Display::Inline | Display::Contents)
+                    })
+                })?;
                 let parent_node = self.render_node(parent)?;
                 let parent_style = self.style(parent)?;
+                let definite = !vertical || self.is_height_definite(parent);
                 let [start, end] = if vertical { [0, 2] } else { [3, 1] };
                 let size = if vertical {
                     parent_node.frame.height
@@ -1966,11 +2291,18 @@ impl Core {
                     - parent_node.padding[end]
                     - parent_style.border(start)
                     - parent_style.border(end);
-                Some(match (style.inset[side], style.inset[(side + 2) % 4]) {
-                    (Some(len), _) => len.resolve(basis),
-                    (None, Some(opposite)) => -opposite.resolve(basis),
-                    (None, None) => 0.0,
-                })
+                let usable =
+                    |len: Option<values::Len>| len.filter(|len| definite || len.pct == 0.0);
+                Some(
+                    match (
+                        usable(style.inset[side]),
+                        usable(style.inset[(side + 2) % 4]),
+                    ) {
+                        (Some(len), _) => len.resolve(basis),
+                        (None, Some(opposite)) => -opposite.resolve(basis),
+                        (None, None) => 0.0,
+                    },
+                )
             }
             Position::Sticky => {
                 let len = style.inset[side].filter(|len| len.pct != 0.0)?;
@@ -1987,17 +2319,22 @@ impl Core {
                 Some(len.resolve(scrollport[2 + axis]))
             }
             _ => {
-                let block = if style.position == Position::Fixed {
-                    viewport
-                } else {
-                    self.ancestors(id)
-                        .find(|&ancestor| {
-                            self.style(ancestor)
-                                .is_some_and(|style| style.position != Position::Static)
+                let fixed = style.position == Position::Fixed;
+                let lifted = self.layout.is_lifted(&self.tree, id);
+                let block = self
+                    .ancestors(id)
+                    .filter(|_| !lifted)
+                    .find(|&ancestor| {
+                        self.style(ancestor).is_some_and(|style| {
+                            container::used_contain(style, false)
+                                & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                                != 0
+                                || layout::holds_fixed(style)
+                                || !fixed && style.position != Position::Static
                         })
-                        .and_then(|ancestor| self.padding_box(ancestor))
-                        .unwrap_or(viewport)
-                };
+                    })
+                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .unwrap_or(viewport);
                 if let Some(len) = style.inset[side] {
                     return Some(len.resolve(block[2 + axis]));
                 }
@@ -2074,7 +2411,8 @@ impl Core {
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        let moves = self.animation.has_timelines() && self.scroll_offset(id) != (x, y);
+        let moves = (self.animation.has_timelines() || !self.pins.is_empty())
+            && self.scroll_offset(id) != (x, y);
         if moves {
             self.dirty = true;
         }
@@ -2107,7 +2445,7 @@ impl Core {
     }
 
     fn scroll_container(&self, id: NodeId) -> NodeId {
-        let mut current = self.tree.node(id).parent;
+        let mut current = self.tree.get(id).and_then(|node| node.parent);
         while let Some(node) = current {
             if node == HTML {
                 break;
@@ -2574,7 +2912,7 @@ impl Core {
             _ => {}
         }
         self.font_status.insert(key, status.min(3));
-        self.update_font_gates();
+        self.fonts_reported = true;
     }
 
     fn face_gate(&self, face: &font::FontFace, now: f64) -> (font::Gate, Option<f64>) {
@@ -2728,7 +3066,12 @@ impl Core {
     fn step(&self, index: usize, scrolled: bool) -> paint::Projective {
         let node = &self.render[index];
         let (sx, sy) = self.shift_of(node.parent, node.id, scrolled);
-        self.local(index, [node.frame.x - sx, node.frame.y - sy])
+        let [px, py] = if scrolled {
+            self.pin(index, false)
+        } else {
+            [0.0, 0.0]
+        };
+        self.local(index, [node.frame.x - sx + px, node.frame.y - sy + py])
     }
 
     fn parent_index(&self, index: usize) -> Option<usize> {
@@ -2754,6 +3097,10 @@ impl Core {
 
     pub fn used_border(&self, id: NodeId) -> Option<&([f32; 4], [values::Rgba; 4])> {
         self.layout.used_border(id)
+    }
+
+    pub fn table_paint(&self, id: NodeId) -> Option<&layout::TablePaint> {
+        self.layout.table_paint(id)
     }
 
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
@@ -2793,14 +3140,21 @@ impl Core {
         let range = self.range_of(root)?;
         let tree = self.paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
-        for index in tree.painted() {
+        for index in range.clone() {
             let node = &self.render[index];
-            let parent = tree.parent(index);
-            let (sx, sy) =
-                self.shift_of(parent.map(|parent| self.render[parent].id), node.id, true);
-            let [ox, oy] = tree.offset(index);
-            let step = self.local(index, [ox - sx, oy - sy]);
-            placements[index - range.start] = match parent {
+            let reference = tree.reference(index);
+            let (sx, sy) = self.shift_of(
+                reference.map(|parent| self.render[parent].id),
+                node.id,
+                true,
+            );
+            let [ox, oy] = tree.step(index);
+            let [px, py] = self.pin(index, true);
+            let step = match tree.local(index) {
+                Some(local) => *local,
+                None => self.local(index, [ox - sx + px, oy - sy + py]),
+            };
+            placements[index - range.start] = match reference {
                 Some(parent) => paint::project(&placements[parent - range.start], &step),
                 None => step,
             };
@@ -2821,36 +3175,85 @@ impl Core {
         placements: &[paint::Projective],
     ) -> Option<NodeId> {
         let node = &self.render[index];
-        if node.id == node.node
-            && self
-                .tree
-                .element(node.node)
-                .is_some_and(|element| element.attr("inert").is_some())
+        if tree.is_hidden(index)
+            || node.id == node.node
+                && self
+                    .tree
+                    .element(node.node)
+                    .is_some_and(|element| element.attr("inert").is_some())
         {
             return None;
+        }
+        if tree.clip(index).is_some() {
+            let mut clipper = tree.clip(index);
+            while let Some(at) = clipper {
+                if !self.clips_point(at, &placements[at - tree.start], x, y) {
+                    return None;
+                }
+                clipper = tree.chain(at);
+            }
         }
         let style = self.style(node.style_of);
         let (lx, ly) =
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
-        let inside = lx >= 0.0 && ly >= 0.0 && lx < width && ly < height;
+        let inside = lx >= 0.0
+            && ly >= 0.0
+            && lx < width
+            && ly < height
+            && style.is_none_or(|style| {
+                node.id != node.style_of
+                    || Self::within_rounded(style, [lx, ly], [width, height], false)
+            });
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
-            && style.is_some_and(|style| {
-                (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
-                    && !(lx >= style.border(3)
-                        && ly >= style.border(0)
-                        && lx < width - style.border(1)
-                        && ly < height - style.border(2))
-            });
+            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height));
         let children = if clipped { &[] } else { tree.children(index) };
         let split = children.partition_point(|&child| tree.layer(child).order < 0);
         let (below, above) = children.split_at(split);
         let search = |list: &[usize]| {
-            list.iter()
-                .rev()
-                .find_map(|&child| self.hit_node(tree, child, x, y, placements))
+            let mut end = list.len();
+            while end > 0 {
+                let key = tree.key(list[end - 1]);
+                let begin = list[..end]
+                    .iter()
+                    .rposition(|&child| tree.key(child) != key)
+                    .map_or(0, |at| at + 1);
+                let run = &list[begin..end];
+                end = begin;
+                if run.len() > 1 && run.iter().any(|&child| tree.plane(child).is_some()) {
+                    let mut best: Option<(f64, NodeId)> = None;
+                    for &child in run.iter().rev() {
+                        let Some(hit) = self.hit_node(tree, child, x, y, placements) else {
+                            continue;
+                        };
+                        let depth = tree.plane(child).map_or(0.0, |plane| {
+                            let (lx, ly) = paint::unproject(&placements[child - tree.start], x, y)
+                                .unwrap_or((0.0, 0.0));
+                            let (lx, ly) = (f64::from(lx), f64::from(ly));
+                            let z = plane[2] * lx + plane[6] * ly + plane[14];
+                            let w = plane[3] * lx + plane[7] * ly + plane[15];
+                            if w > 1e-9 { z / w } else { f64::NEG_INFINITY }
+                        });
+                        if best.is_none_or(|(top, _)| depth > top) {
+                            best = Some((depth, hit));
+                        }
+                    }
+                    if let Some((_, hit)) = best {
+                        return Some(hit);
+                    }
+                    continue;
+                }
+                if let Some(hit) = run
+                    .iter()
+                    .rev()
+                    .find_map(|&child| self.hit_node(tree, child, x, y, placements))
+                {
+                    return Some(hit);
+                }
+            }
+            None
         };
         if let Some(hit) = search(above) {
             return Some(hit);
@@ -2878,10 +3281,131 @@ impl Core {
                             | Display::TableColumnGroup
                     )
             })
+            && !self.is_blocked(node.style_of)
         {
-            return Some(node.style_of);
+            let slotted = node.node != node.style_of
+                && self
+                    .tree
+                    .get(node.node)
+                    .is_some_and(|text| text.slot.is_some());
+            return Some(if slotted {
+                self.tree.dom_parent(node.node).unwrap_or(node.style_of)
+            } else {
+                node.style_of
+            });
         }
         if stacking { None } else { search(below) }
+    }
+
+    fn within_rounded(style: &ComputedStyle, point: [f32; 2], size: [f32; 2], inset: bool) -> bool {
+        let [lx, ly] = point;
+        let edges = if inset {
+            [0, 1, 2, 3].map(|side| style.border(side))
+        } else {
+            [0.0; 4]
+        };
+        let (left, top) = (edges[3], edges[0]);
+        let (right, bottom) = (size[0] - edges[1], size[1] - edges[2]);
+        if !(lx >= left && ly >= top && lx < right && ly < bottom) {
+            return false;
+        }
+        let radii = ffi::corner_radii(style, size[0], size[1], |_| false);
+        let corners = [
+            (
+                left,
+                top,
+                radii[0] - edges[3],
+                radii[1] - edges[0],
+                1.0,
+                1.0,
+            ),
+            (
+                right,
+                top,
+                radii[2] - edges[1],
+                radii[3] - edges[0],
+                -1.0,
+                1.0,
+            ),
+            (
+                right,
+                bottom,
+                radii[4] - edges[1],
+                radii[5] - edges[2],
+                -1.0,
+                -1.0,
+            ),
+            (
+                left,
+                bottom,
+                radii[6] - edges[3],
+                radii[7] - edges[2],
+                1.0,
+                -1.0,
+            ),
+        ];
+        corners.iter().all(|&(cx, cy, rx, ry, sx, sy)| {
+            if rx <= 0.0 || ry <= 0.0 {
+                return true;
+            }
+            let (ox, oy) = (cx + sx * rx, cy + sy * ry);
+            let (dx, dy) = ((lx - ox) * sx, (ly - oy) * sy);
+            if dx >= 0.0 || dy >= 0.0 {
+                return true;
+            }
+            (dx / rx).powi(2) + (dy / ry).powi(2) <= 1.0
+        })
+    }
+
+    fn clips_local(style: &ComputedStyle, lx: f32, ly: f32, width: f32, height: f32) -> bool {
+        let scrolls =
+            style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible;
+        if !scrolls && !container::clips(style) {
+            return false;
+        }
+        let inset = scrolls;
+        !Self::within_rounded(style, [lx, ly], [width, height], inset)
+    }
+
+    fn clips_point(&self, index: usize, placement: &paint::Projective, x: f32, y: f32) -> bool {
+        let node = &self.render[index];
+        let Some(style) = self.style(node.style_of) else {
+            return true;
+        };
+        let (lx, ly) = paint::unproject(placement, x, y).unwrap_or((f32::NAN, f32::NAN));
+        !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
+    }
+
+    pub fn top_layer_len(&self) -> usize {
+        self.layout.top_layer.len()
+    }
+
+    pub fn top_layer_rank(&self, id: NodeId) -> Option<usize> {
+        self.layout.top_layer.iter().position(|&open| open == id)
+    }
+
+    fn top_modal(&self) -> Option<NodeId> {
+        self.layout.top_layer.iter().rev().copied().find(|&open| {
+            self.tree
+                .element(open)
+                .is_some_and(|element| element.state.has(tree::State::MODAL))
+        })
+    }
+
+    pub fn is_blocked(&self, id: NodeId) -> bool {
+        let Some(modal) = self.top_modal() else {
+            return false;
+        };
+        let start = self.tree.originating(id);
+        !std::iter::successors(Some(start), |&current| self.tree.composed_parent(current))
+            .any(|current| current == modal)
+    }
+
+    pub fn holds_modal(&self, id: NodeId) -> bool {
+        self.top_modal().is_some_and(|modal| {
+            std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
+                .any(|current| current == id)
+        })
     }
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
@@ -2902,8 +3426,30 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .reduce(Frame::union)
+    }
+
+    fn client(&self, id: NodeId, index: usize) -> Option<Frame> {
+        let frame = self.absolute(index, true)?;
+        let column = self
+            .styles
+            .get(id)
+            .and_then(Option::as_ref)
+            .is_some_and(|style| {
+                matches!(
+                    style.display,
+                    style::Display::TableColumn | style::Display::TableColumnGroup
+                )
+            });
+        Some(if column && frame.width == 0.0 {
+            Frame {
+                height: 0.0,
+                ..frame
+            }
+        } else {
+            frame
+        })
     }
 
     pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 4]> {
@@ -3154,7 +3700,7 @@ impl Core {
         let start = self.render_index[&id];
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
-            .filter_map(|index| self.absolute(index, true))
+            .filter_map(|index| self.client(id, index))
             .collect()
     }
 

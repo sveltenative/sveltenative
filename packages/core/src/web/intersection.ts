@@ -1,5 +1,7 @@
-import type { DOMRectLike, SNDocument } from "#renderer";
+import type { SNDocument } from "#renderer";
 import { html, nativeHost, onLayout, SNElement } from "#renderer";
+import { DOMException } from "./events.ts";
+import { DOMRectReadOnly } from "./geometry.ts";
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -8,9 +10,9 @@ export type IntersectionObserverEntry = {
   time: number;
   isIntersecting: boolean;
   intersectionRatio: number;
-  boundingClientRect: DOMRectLike;
-  intersectionRect: DOMRectLike;
-  rootBounds: DOMRectLike | null;
+  boundingClientRect: DOMRectReadOnly;
+  intersectionRect: DOMRectReadOnly;
+  rootBounds: DOMRectReadOnly | null;
 };
 
 type Options = {
@@ -27,17 +29,8 @@ type Callback = (
 const observers = new Set<IntersectionObserver>();
 const state = { isScheduled: false, scrollers: new Map<SNElement, boolean>() };
 
-function rectLike({ x, y, width, height }: Box): DOMRectLike {
-  return {
-    x,
-    y,
-    width,
-    height,
-    top: y,
-    left: x,
-    right: x + width,
-    bottom: y + height,
-  };
+function readOnly({ x, y, width, height }: Box): DOMRectReadOnly {
+  return new DOMRectReadOnly(x, y, width, height);
 }
 
 function intersect(a: Box, b: Box): Box | null {
@@ -64,25 +57,54 @@ function viewport(): Box {
   return { x: 0, y: 0, width, height };
 }
 
-function marginValue(part: string | undefined, size: number): number {
-  const match = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|%)?$/.exec(part ?? "");
-  if (match == null) return 0;
-  const number = Number(match[1]);
-  return match[2] === "%" ? (number / 100) * size : number;
+const CONSTRUCT = "Failed to construct 'IntersectionObserver': ";
+const MARGIN = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|%)$/i;
+
+type Margin = { value: number; isPercent: boolean };
+
+function parseMargins(text: string): [Margin, Margin, Margin, Margin] {
+  const parts = text.split(/[\t\n\f\r ]+/).filter((part) => part !== "");
+  const parsed: Array<Margin> = [];
+  for (const part of parts) {
+    if (parsed.length === 4)
+      throw new DOMException(
+        `${CONSTRUCT}Extra text found at the end of rootMargin.`,
+        "SyntaxError",
+      );
+    const match = MARGIN.exec(part);
+    if (match == null)
+      throw new DOMException(
+        `${CONSTRUCT}rootMargin must be specified in absolute length units or percent.`,
+        "SyntaxError",
+      );
+    const isPercent = match[2] === "%";
+    const value = Number(match[1]);
+    parsed.push({ value: isPercent ? value : Math.trunc(value), isPercent });
+  }
+  const zero = { value: 0, isPercent: false };
+  const [top = zero, right = top, bottom = top, left = right] = parsed;
+  return [top, right, bottom, left];
 }
 
-function margins(
-  rootMargin: string,
-  root: Box,
-): [number, number, number, number] {
-  const parts = rootMargin.trim().split(/\s+/);
-  const [top, right = top, bottom = top, left = right] = parts;
-  return [
-    marginValue(top, root.height),
-    marginValue(right, root.width),
-    marginValue(bottom, root.height),
-    marginValue(left, root.width),
-  ];
+function marginValue({ value, isPercent }: Margin, size: number): number {
+  return isPercent ? (value / 100) * size : value;
+}
+
+function thresholdsOf(threshold: number | Array<number>): Array<number> {
+  const values = (Array.isArray(threshold) ? threshold : [threshold]).map(
+    Number,
+  );
+  if (values.some((value) => !Number.isFinite(value)))
+    throw new TypeError(
+      `${CONSTRUCT}Failed to read the 'threshold' property from 'IntersectionObserverInit': The provided double value is non-finite.`,
+    );
+  if (values.some((value) => value < 0 || value > 1))
+    throw new RangeError(
+      `${CONSTRUCT}Threshold values must be numbers between 0 and 1`,
+    );
+  return values.length === 0
+    ? [0]
+    : values.map((value) => Math.fround(value)).toSorted((a, b) => a - b);
 }
 
 export class IntersectionObserver {
@@ -92,6 +114,7 @@ export class IntersectionObserver {
     { index: number; isIntersecting: boolean }
   >();
   private records: Array<IntersectionObserverEntry> = [];
+  private readonly margins: [Margin, Margin, Margin, Margin];
   readonly root: SNElement | SNDocument | null;
   readonly rootMargin: string;
   readonly thresholds: ReadonlyArray<number>;
@@ -99,17 +122,11 @@ export class IntersectionObserver {
   constructor(callback: Callback, options: Options = {}) {
     this.callback = callback;
     this.root = options.root ?? null;
-    this.rootMargin = options.rootMargin ?? "0px";
-    const threshold = options.threshold ?? 0;
-    this.thresholds = (
-      Array.isArray(threshold) ? threshold : [threshold]
-    ).toSorted((a, b) => a - b);
-    if (
-      this.thresholds.some(
-        (value) => value < 0 || value > 1 || Number.isNaN(value),
-      )
-    )
-      throw new RangeError("Threshold values must be numbers between 0 and 1.");
+    this.margins = parseMargins(options.rootMargin ?? "");
+    this.rootMargin = this.margins
+      .map(({ value, isPercent }) => `${value}${isPercent ? "%" : "px"}`)
+      .join(" ");
+    this.thresholds = thresholdsOf(options.threshold ?? 0);
   }
 
   private measure(
@@ -142,11 +159,11 @@ export class IntersectionObserver {
       time,
       isIntersecting: visible != null,
       intersectionRatio: ratio,
-      boundingClientRect: box,
-      intersectionRect: rectLike(
+      boundingClientRect: readOnly(box),
+      intersectionRect: readOnly(
         visible ?? { x: 0, y: 0, width: 0, height: 0 },
       ),
-      rootBounds: rectLike(bounds),
+      rootBounds: readOnly(bounds),
     };
   }
   observe(target: SNElement): void {
@@ -177,7 +194,12 @@ export class IntersectionObserver {
       this.root instanceof SNElement
         ? this.root.getBoundingClientRect()
         : viewport();
-    const [top, right, bottom, left] = margins(this.rootMargin, rootBox);
+    const [top, right, bottom, left] = [
+      marginValue(this.margins[0], rootBox.height),
+      marginValue(this.margins[1], rootBox.width),
+      marginValue(this.margins[2], rootBox.height),
+      marginValue(this.margins[3], rootBox.width),
+    ];
     const bounds: Box = {
       x: rootBox.x - left,
       y: rootBox.y - top,

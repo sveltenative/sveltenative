@@ -96,6 +96,8 @@ export const PROPERTIES = [
   "overscroll-behavior-x",
   "overscroll-behavior-y",
   "isolation",
+  "transform-style",
+  "backface-visibility",
   "transition-property",
   "transition-duration",
   "transition-timing-function",
@@ -135,6 +137,7 @@ export const PROPERTIES = [
   "border-spacing",
   "table-layout",
   "caption-side",
+  "empty-cells",
   "width",
   "height",
   "min-width",
@@ -253,7 +256,7 @@ export type Measured = {
   geometry: Geometry | null;
 };
 
-export const PSEUDOS = ["marker", "before", "after"] as const;
+export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
 
 export const PSEUDO_PROPERTIES = [
   "display",
@@ -332,7 +335,14 @@ export function isSameStyle(
 export const SEEK_FIXTURES = ["Seek", "Interpolation", "FontAxes"];
 export const SCROLL_FIXTURES = ["Timelines"];
 export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
-export const PAINT_FIXTURES = ["Stacking", "Perspective"];
+export const PAINT_FIXTURES = [
+  "Stacking",
+  "StackingClips",
+  "Perspective",
+  "Preserve3d",
+  "ContainmentPaint",
+  "TopLayer",
+];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];

@@ -24,6 +24,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewConfiguration
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
@@ -54,7 +55,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  private val appFiles = AppFiles(context.assets, baseURL, files)
+  internal val appFiles = AppFiles(context.assets, baseURL, files)
   private val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
@@ -94,6 +95,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
   private var pressed = NodeView.NONE
+  private var stranded: View? = null
   private var downX = 0f
   private var downY = 0f
   private var touching = false
@@ -281,14 +283,32 @@ public class SvelteNativeView @JvmOverloads public constructor(
     }
   }
 
+  private fun touch(target: View, down: Long, action: Int, x: Float, y: Float) {
+    val pointer = MotionEvent.PointerProperties().apply {
+      id = 0
+      toolType = MotionEvent.TOOL_TYPE_FINGER
+    }
+    val coords =
+      MotionEvent.PointerCoords().apply {
+        this.x = x * density
+        this.y = y * density
+        pressure = 1f
+        size = 1f
+      }
+    val event =
+      MotionEvent.obtain(
+        down, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_TOUCHSCREEN, 0,
+      )
+    target.dispatchTouchEvent(event)
+    event.recycle()
+  }
+
   internal fun tap(x: Float, y: Float, surface: Int) {
     val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
-    val time = SystemClock.uptimeMillis()
-    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-      val event = MotionEvent.obtain(time, time, action, x * density, y * density, 0)
-      target.dispatchTouchEvent(event)
-      event.recycle()
-    }
+    val down = SystemClock.uptimeMillis()
+    touch(target, down, MotionEvent.ACTION_DOWN, x, y)
+    touch(target, down, MotionEvent.ACTION_UP, x, y)
   }
 
   internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
@@ -297,13 +317,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val down = SystemClock.uptimeMillis()
     fun send(action: Int, step: Int) {
       val progress = step.toFloat() / steps
-      val time = SystemClock.uptimeMillis()
-      val px = (x + (toX - x) * progress) * density
-      val py = (y + (toY - y) * progress) * density
-      val event = MotionEvent.obtain(down, time, action, px, py, 0)
-      event.source = InputDevice.SOURCE_TOUCHSCREEN
-      target.dispatchTouchEvent(event)
-      event.recycle()
+      touch(target, down, action, x + (toX - x) * progress, y + (toY - y) * progress)
     }
     send(MotionEvent.ACTION_DOWN, 0)
     for (step in 1..steps) {
@@ -578,6 +592,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
           host.sync()
         }
         overlays.arm(view, hit, event)
+        stranded = touchTarget(view, hit)?.takeUnless { reaches(view, it, event) }
       }
       MotionEvent.ACTION_MOVE -> {
         if (hypot(event.x - downX, event.y - downY) > touchSlop) isTap = false
@@ -594,9 +609,13 @@ public class SvelteNativeView @JvmOverloads public constructor(
         if (pressed != NodeView.NONE) release()
       }
     }
-    deliver(event)
+    val target = stranded
+    if (target == null) deliver(event) else forward(view, target, event)
     val action = event.actionMasked
-    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+      touching = false
+      stranded = null
+    }
     if (action == MotionEvent.ACTION_UP) overlays.disarm()
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
@@ -606,6 +625,43 @@ public class SvelteNativeView @JvmOverloads public constructor(
       if (isTap && contains(target, hitTest(surface, x, y))) activate(target, x, y)
     }
     return true
+  }
+
+  private fun touchTarget(view: ViewGroup, hit: Int): View? {
+    val node = views[hit] ?: return null
+    node.embedded?.takeIf { it.isShown }?.let { return it }
+    node.scroll?.let { return it }
+    var current = node.parent
+    while (current != null && current !== view) {
+      if (current is ScrollBox) return current
+      current = current.parent
+    }
+    return null
+  }
+
+  private fun reaches(view: ViewGroup, target: View, event: MotionEvent): Boolean {
+    val at = IntArray(2)
+    view.getLocationInWindow(at)
+    val x = at[0] + event.x
+    val y = at[1] + event.y
+    var current: View = target
+    while (current !== view) {
+      current.getLocationInWindow(at)
+      if (x < at[0] || y < at[1] || x >= at[0] + current.width || y >= at[1] + current.height) return false
+      current = current.parent as? View ?: return false
+    }
+    return true
+  }
+
+  private fun forward(view: ViewGroup, target: View, event: MotionEvent) {
+    val from = IntArray(2)
+    val to = IntArray(2)
+    view.getLocationInWindow(from)
+    target.getLocationInWindow(to)
+    val moved = MotionEvent.obtain(event)
+    moved.offsetLocation((from[0] - to[0]).toFloat(), (from[1] - to[1]).toFloat())
+    target.dispatchTouchEvent(moved)
+    moved.recycle()
   }
 
   private fun hitTest(surface: Int, x: Float, y: Float): Int =
@@ -661,6 +717,10 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   internal fun type(id: Int, text: String) {
+    (natives.view(id) as? FrameView)?.let {
+      it.insert(text)
+      return
+    }
     val field = views[id]?.field ?: return
     if (!field.isFocused) {
       field.requestFocus()

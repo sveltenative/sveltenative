@@ -1,4 +1,6 @@
+import type { DOMRectList } from "#web/geometry";
 import { DOMException, Event } from "#web/events";
+import { DOMRect, rectList } from "#web/geometry";
 
 const ELEMENT = 1;
 const TEXT = 3;
@@ -18,37 +20,14 @@ export type TreeNode = {
   removeChild: (child: TreeNode) => TreeNode;
   appendChild: (node: TreeNode) => TreeNode;
   dispatchEvent: (event: Event) => boolean;
-  getBoundingClientRect?: () => RectLike;
+  getBoundingClientRect?: () => DOMRect;
   nodeId?: number;
 };
 type TreeDocument = TreeNode & {
   createTextNode: (data: string) => TreeNode;
   createDocumentFragment: () => TreeNode;
 };
-type RectLike = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  top: number;
-  left: number;
-  right: number;
-  bottom: number;
-};
 type Point = [TreeNode, number];
-
-function toRect(x: number, y: number, width: number, height: number): RectLike {
-  return {
-    x,
-    y,
-    width,
-    height,
-    top: y,
-    left: x,
-    right: x + width,
-    bottom: y + height,
-  };
-}
 
 const geometry: {
   rects: (parts: Array<Array<number>>) => Array<Array<number>>;
@@ -638,9 +617,9 @@ export class Range {
     this.selectNode(parent);
   }
 
-  getBoundingClientRect(): RectLike {
+  getBoundingClientRect(): DOMRect {
     const [first, ...rest] = this.getClientRects();
-    if (first == null) return toRect(0, 0, 0, 0);
+    if (first == null) return new DOMRect();
     let { left, top, right, bottom } = first;
     for (const rect of rest) {
       left = Math.min(left, rect.left);
@@ -648,24 +627,24 @@ export class Range {
       right = Math.max(right, rect.right);
       bottom = Math.max(bottom, rect.bottom);
     }
-    return toRect(left, top, right - left, bottom - top);
+    return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  getClientRects(): Array<RectLike> {
+  getClientRects(): DOMRectList {
     const parts = this.geometryParts();
-    if (parts.length === 0) return [];
-    const out: Array<RectLike> = [];
+    const out: Array<DOMRect> = [];
+    if (parts.length === 0) return rectList(out);
     for (const values of geometry.rects(parts))
       for (let index = 0; index + 3 < values.length; index += 4)
         out.push(
-          toRect(
+          new DOMRect(
             values[index] ?? 0,
             values[index + 1] ?? 0,
             values[index + 2] ?? 0,
             values[index + 3] ?? 0,
           ),
         );
-    return out;
+    return rectList(out);
   }
 
   contains(node: TreeNode): boolean {
@@ -713,7 +692,7 @@ export class CaretPosition {
     this.offset = offset;
   }
 
-  getClientRect(): RectLike {
+  getClientRect(): DOMRect {
     const range = new Range();
     range.setStart(this.offsetNode, this.offset);
     return range.getBoundingClientRect();

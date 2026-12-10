@@ -9,16 +9,18 @@ pub enum Pseudo {
     Marker,
     Before,
     After,
+    Backdrop,
 }
 
 impl Pseudo {
-    pub const ALL: [Self; 3] = [Self::Marker, Self::Before, Self::After];
+    pub const ALL: [Self; 4] = [Self::Marker, Self::Before, Self::After, Self::Backdrop];
 
     pub fn tag(self) -> &'static str {
         match self {
             Self::Marker => "::marker",
             Self::Before => "::before",
             Self::After => "::after",
+            Self::Backdrop => "::backdrop",
         }
     }
 
@@ -104,6 +106,9 @@ impl State {
     pub const IN_RANGE: u16 = 128;
     pub const OUT_OF_RANGE: u16 = 256;
     pub const CONTEXT_MENU: u16 = 512;
+    pub const UNDEFINED: u16 = 1024;
+    pub const MODAL: u16 = 2048;
+    pub const POPOVER_OPEN: u16 = 4096;
 
     pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0
@@ -121,6 +126,10 @@ pub struct Element {
     pub natural: Option<(f32, f32)>,
     pub label: Option<String>,
     pub svg: bool,
+    pub shadow: Option<NodeId>,
+    pub assigned: Vec<NodeId>,
+    pub states: Vec<String>,
+    pub aria_defaults: Option<Box<Vec<(String, String)>>>,
 }
 
 pub const NO_FILE: &str = "No file chosen";
@@ -185,6 +194,10 @@ impl Element {
             state: State::default(),
             natural: None,
             label: None,
+            shadow: None,
+            assigned: Vec::new(),
+            states: Vec::new(),
+            aria_defaults: None,
         }
     }
 
@@ -227,6 +240,16 @@ impl Element {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    pub fn aria(&self, name: &str) -> Option<&str> {
+        self.attr(name).or_else(|| {
+            self.aria_defaults
+                .iter()
+                .flat_map(|defaults| defaults.iter())
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        })
     }
 
     pub fn set_attr(&mut self, name: &str, value: &str) {
@@ -272,7 +295,19 @@ pub struct Node {
     pub last_child: Option<NodeId>,
     pub prev: Option<NodeId>,
     pub next: Option<NodeId>,
+    pub dom: Links,
+    pub slot: Option<NodeId>,
+    pub host: Option<NodeId>,
     pub anchors: std::cell::Cell<u8>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Links {
+    pub parent: Option<NodeId>,
+    pub first: Option<NodeId>,
+    pub last: Option<NodeId>,
+    pub prev: Option<NodeId>,
+    pub next: Option<NodeId>,
 }
 
 pub const ANCHORS_HAS: u8 = 1;
@@ -287,6 +322,9 @@ impl Node {
             last_child: None,
             prev: None,
             next: None,
+            dom: Links::default(),
+            slot: None,
+            host: None,
             anchors: std::cell::Cell::new(0),
         }
     }
@@ -305,6 +343,8 @@ pub struct Tree {
     pseudo: Vec<Option<Node>>,
     vacant: Vec<NodeId>,
     retired: Vec<NodeId>,
+    reflow: Vec<NodeId>,
+    shadows: u32,
 }
 
 impl Default for Tree {
@@ -320,6 +360,8 @@ impl Tree {
             pseudo: Vec::new(),
             vacant: Vec::new(),
             retired: Vec::new(),
+            reflow: Vec::new(),
+            shadows: 0,
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -401,11 +443,15 @@ impl Tree {
     pub fn pseudo(&self, id: NodeId, pseudo: Pseudo) -> Option<NodeId> {
         let node = self.get(id)?;
         let candidates = match pseudo {
-            Pseudo::After => [node.last_child, None],
-            Pseudo::Marker | Pseudo::Before => [
-                node.first_child,
-                node.first_child.and_then(|first| self.node(first).next),
-            ],
+            Pseudo::After => [node.last_child, None, None],
+            Pseudo::Marker | Pseudo::Before | Pseudo::Backdrop => {
+                let second = node.first_child.and_then(|first| self.node(first).next);
+                [
+                    node.first_child,
+                    second,
+                    second.and_then(|second| self.node(second).next),
+                ]
+            }
         };
         candidates.into_iter().flatten().find(|&child| {
             is_pseudo(child)
@@ -483,7 +529,7 @@ impl Tree {
         }
     }
 
-    pub fn detach(&mut self, id: NodeId) {
+    fn unlink_flat(&mut self, id: NodeId) {
         let (parent, prev, next) = {
             let node = self.node(id);
             (node.parent, node.prev, node.next)
@@ -503,26 +549,96 @@ impl Tree {
         node.next = None;
     }
 
-    pub fn insert(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
-        let anchor = match anchor {
-            None if !is_pseudo(child) => self.pseudo(parent, Pseudo::After),
-            anchor => anchor,
+    fn unassign(&mut self, id: NodeId) {
+        let Some(slot) = self.node_mut(id).slot.take() else {
+            return;
         };
-        if matches!(self.node(child).kind, Kind::Fragment) {
-            while let Some(first) = self.node(child).first_child {
+        if let Some(element) = self.element_mut(slot) {
+            element.assigned.retain(|&node| node != id);
+            self.reflow.push(slot);
+        }
+    }
+
+    pub fn detach(&mut self, id: NodeId) {
+        self.unassign(id);
+        let Links {
+            parent, prev, next, ..
+        } = self.node(id).dom;
+        if let Some(parent) = parent {
+            match prev {
+                Some(prev) => self.node_mut(prev).dom.next = next,
+                None => self.node_mut(parent).dom.first = next,
+            }
+            match next {
+                Some(next) => self.node_mut(next).dom.prev = prev,
+                None => self.node_mut(parent).dom.last = prev,
+            }
+            let links = &mut self.node_mut(id).dom;
+            links.parent = None;
+            links.prev = None;
+            links.next = None;
+        }
+        self.unlink_flat(id);
+    }
+
+    pub fn insert(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
+        if self.is_fragment(child) {
+            while let Some(first) = self.node(child).dom.first {
                 self.insert(parent, first, anchor);
             }
             return;
         }
         self.detach(child);
         let prev = match anchor {
-            Some(anchor) => self.node(anchor).prev,
-            None => self.node(parent).last_child,
+            Some(anchor) => self.node(anchor).dom.prev,
+            None => self.node(parent).dom.last,
         };
         assert!(
             prev != Some(child) && anchor != Some(child),
             "node {child} cannot be inserted next to itself"
         );
+        {
+            let links = &mut self.node_mut(child).dom;
+            links.parent = Some(parent);
+            links.prev = prev;
+            links.next = anchor;
+        }
+        match prev {
+            Some(prev) => self.node_mut(prev).dom.next = Some(child),
+            None => self.node_mut(parent).dom.first = Some(child),
+        }
+        match anchor {
+            Some(anchor) => self.node_mut(anchor).dom.prev = Some(child),
+            None => self.node_mut(parent).dom.last = Some(child),
+        }
+        if let Some(target) = self.flat_target(parent) {
+            let anchor = anchor.or_else(|| self.pseudo(target, Pseudo::After));
+            self.link_flat(target, child, anchor);
+        }
+        let inside = self
+            .element(parent)
+            .is_some_and(|element| element.svg && element.tag != "foreignObject");
+        self.adopt(child, inside);
+    }
+
+    pub fn insert_flat(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
+        let anchor = match anchor {
+            None if !is_pseudo(child) => self.pseudo(parent, Pseudo::After),
+            anchor => anchor,
+        };
+        self.link_flat(parent, child, anchor);
+        let inside = self
+            .element(parent)
+            .is_some_and(|element| element.svg && element.tag != "foreignObject");
+        self.adopt(child, inside);
+    }
+
+    fn link_flat(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
+        self.unlink_flat(child);
+        let prev = match anchor {
+            Some(anchor) => self.node(anchor).prev,
+            None => self.node(parent).last_child,
+        };
         {
             let node = self.node_mut(child);
             node.parent = Some(parent);
@@ -537,10 +653,158 @@ impl Tree {
             Some(anchor) => self.node_mut(anchor).prev = Some(child),
             None => self.node_mut(parent).last_child = Some(child),
         }
-        let inside = self
-            .element(parent)
-            .is_some_and(|element| element.svg && element.tag != "foreignObject");
-        self.adopt(child, inside);
+    }
+
+    pub fn is_fragment(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        matches!(node.kind, Kind::Fragment) && node.host.is_none()
+    }
+
+    pub fn is_shadow_root(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|node| node.host.is_some())
+    }
+
+    pub fn flat_target(&self, parent: NodeId) -> Option<NodeId> {
+        let node = self.node(parent);
+        if node.host.is_some() {
+            return node.host;
+        }
+        match &node.kind {
+            Kind::Element(element) if element.shadow.is_some() || !element.assigned.is_empty() => {
+                None
+            }
+            _ => Some(parent),
+        }
+    }
+
+    pub fn attach_shadow(&mut self, host: NodeId, root: NodeId) {
+        self.create(root, Kind::Fragment);
+        self.node_mut(root).host = Some(host);
+        self.shadows += 1;
+        if let Some(element) = self.element_mut(host) {
+            element.shadow = Some(root);
+        }
+        self.reflow.push(host);
+    }
+
+    pub fn assign(&mut self, slot: NodeId, nodes: Vec<NodeId>) {
+        let previous = self
+            .element_mut(slot)
+            .map(|element| std::mem::take(&mut element.assigned))
+            .unwrap_or_default();
+        for node in previous {
+            if let Some(node) = self.get_mut(node) {
+                node.slot = None;
+            }
+        }
+        for &node in &nodes {
+            self.unassign(node);
+            self.node_mut(node).slot = Some(slot);
+        }
+        if let Some(element) = self.element_mut(slot) {
+            element.assigned = nodes;
+        }
+        self.reflow.push(slot);
+    }
+
+    pub fn take_reflow(&mut self) -> Vec<NodeId> {
+        let mut pending = std::mem::take(&mut self.reflow);
+        pending.sort_unstable();
+        pending.dedup();
+        pending.retain(|&id| self.get(id).is_some());
+        pending
+    }
+
+    pub fn reflat(&mut self, id: NodeId) -> Vec<NodeId> {
+        let current: Vec<NodeId> = self.children(id).collect();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for &child in &current {
+            if !is_pseudo(child) {
+                continue;
+            }
+            let is_after = self
+                .element(child)
+                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(Pseudo::After));
+            if is_after {
+                after.push(child);
+            } else {
+                before.push(child);
+            }
+        }
+        let content: Vec<NodeId> = match self.element(id) {
+            Some(element) if element.shadow.is_some() => {
+                self.dom_children(element.shadow.unwrap_or(id)).collect()
+            }
+            Some(element) if !element.assigned.is_empty() => element.assigned.clone(),
+            _ => self.dom_children(id).collect(),
+        };
+        for child in current {
+            self.unlink_flat(child);
+        }
+        let mut touched = Vec::new();
+        for child in before.into_iter().chain(content).chain(after) {
+            if let Some(old) = self.node(child).parent {
+                touched.push(old);
+            }
+            self.link_flat(id, child, None);
+        }
+        touched
+    }
+
+    pub fn dom_parent(&self, id: NodeId) -> Option<NodeId> {
+        self.node(id).dom.parent
+    }
+
+    pub fn dom_children(&self, id: NodeId) -> DomChildren<'_> {
+        DomChildren {
+            tree: self,
+            next: self.node(id).dom.first,
+        }
+    }
+
+    pub fn dom_element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.dom_children(id)
+            .filter(|&child| self.element(child).is_some())
+    }
+
+    pub fn containing_root(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = id;
+        while let Some(parent) = self.node(current).dom.parent {
+            current = parent;
+        }
+        self.is_shadow_root(current).then_some(current)
+    }
+
+    pub fn has_shadows(&self) -> bool {
+        self.shadows > 0
+    }
+
+    pub fn scope_of(&self, id: NodeId) -> Option<NodeId> {
+        if self.shadows == 0 {
+            return None;
+        }
+        self.containing_root(id)
+    }
+
+    pub fn scope_depth(&self, scope: Option<NodeId>) -> u32 {
+        let mut depth = 0;
+        let mut current = scope;
+        while let Some(root) = current {
+            depth += 1;
+            current = self
+                .host_of(root)
+                .and_then(|host| self.containing_root(host));
+        }
+        depth
+    }
+
+    pub fn host_of(&self, root: NodeId) -> Option<NodeId> {
+        self.get(root).and_then(|node| node.host)
+    }
+
+    pub fn composed_parent(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.node(id);
+        node.dom.parent.or(node.host)
     }
 
     fn adopt(&mut self, id: NodeId, inside: bool) {
@@ -598,7 +862,26 @@ impl Tree {
         self.detach(id);
         let mut stack = vec![id];
         while let Some(current) = stack.pop() {
-            stack.extend(self.children(current));
+            if self.get(current).is_none() {
+                continue;
+            }
+            stack.extend(self.dom_children(current));
+            stack.extend(self.children(current).filter(|&child| is_pseudo(child)));
+            self.unassign(current);
+            self.unlink_flat(current);
+            if let Some(element) = self.element(current) {
+                stack.extend(element.shadow);
+                let assigned = element.assigned.clone();
+                for node in assigned {
+                    if let Some(node) = self.get_mut(node) {
+                        node.slot = None;
+                    }
+                }
+            }
+            let flat: Vec<NodeId> = self.children(current).collect();
+            for child in flat {
+                self.unlink_flat(child);
+            }
             *self.slot(current) = None;
             if is_pseudo(current) {
                 self.retired.push(current);
@@ -615,6 +898,21 @@ impl Tree {
             current = self.get(node).and_then(|n| n.parent);
         }
         false
+    }
+}
+
+pub struct DomChildren<'a> {
+    tree: &'a Tree,
+    next: Option<NodeId>,
+}
+
+impl Iterator for DomChildren<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        let current = self.next?;
+        self.next = self.tree.node(current).dom.next;
+        Some(current)
     }
 }
 

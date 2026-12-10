@@ -29,57 +29,85 @@ fn read_number(value: &Json) -> Option<f64> {
     }
 }
 
-pub fn parse_timing(json: &Json, mut timing: Timing) -> Result<Timing, &'static str> {
+fn finite(value: &Json, key: &str) -> Result<f64, String> {
+    read_number(value).filter(|v| v.is_finite()).ok_or_else(|| {
+        format!(
+            "TypeError: Failed to read the '{key}' property from 'EffectTiming': The provided double value is non-finite."
+        )
+    })
+}
+
+fn enumerated<T>(
+    value: &Json,
+    key: &str,
+    owner: &str,
+    kind: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<T, String> {
+    let text = value.as_str().unwrap_or_default();
+    parse(text).ok_or_else(|| {
+        format!(
+            "TypeError: Failed to read the '{key}' property from '{owner}': The provided value '{text}' is not a valid enum value of type {kind}."
+        )
+    })
+}
+
+pub fn parse_easing(value: &Json) -> Result<Easing, String> {
+    let text = value.as_str().unwrap_or_default();
+    if text.is_empty() {
+        return Err("TypeError: Easing may not be the empty string".to_owned());
+    }
+    Easing::parse(text)
+        .ok_or_else(|| format!("TypeError: '{text}' is not a valid value for easing"))
+}
+
+pub fn parse_timing(json: &Json, mut timing: Timing) -> Result<Timing, String> {
     let Some(map) = json.as_object() else {
         return Ok(timing);
     };
     for (key, value) in map {
         match key.as_str() {
-            "delay" => {
-                timing.delay = read_number(value)
-                    .filter(|v| v.is_finite())
-                    .ok_or("TypeError")?
-            }
-            "endDelay" => {
-                timing.end_delay = read_number(value)
-                    .filter(|v| v.is_finite())
-                    .ok_or("TypeError")?
-            }
+            "delay" => timing.delay = finite(value, key)?,
+            "endDelay" => timing.end_delay = finite(value, key)?,
             "iterationStart" => {
-                timing.iteration_start = read_number(value)
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .ok_or("TypeError")?;
+                timing.iteration_start = finite(value, key)?;
+                if timing.iteration_start < 0.0 {
+                    return Err("TypeError: iterationStart must be non-negative".to_owned());
+                }
             }
             "iterations" => {
                 timing.iterations = read_number(value)
                     .filter(|v| !v.is_nan() && *v >= 0.0)
-                    .ok_or("TypeError")?;
+                    .ok_or("TypeError: iterationCount must be non-negative")?;
             }
             "duration" => {
                 timing.duration = match value.as_str() {
                     Some("auto") => 0.0,
                     _ => read_number(value)
                         .filter(|v| !v.is_nan() && *v >= 0.0)
-                        .ok_or("TypeError")?,
+                        .ok_or("TypeError: duration must be non-negative or auto")?,
                 };
             }
-            "fill" => timing.fill = value.as_str().and_then(Fill::parse).ok_or("TypeError")?,
+            "fill" => {
+                timing.fill = enumerated(value, key, "EffectTiming", "FillMode", Fill::parse)?
+            }
             "direction" => {
-                timing.direction = value
-                    .as_str()
-                    .and_then(Direction::parse)
-                    .ok_or("TypeError")?;
+                timing.direction = enumerated(
+                    value,
+                    key,
+                    "EffectTiming",
+                    "PlaybackDirection",
+                    Direction::parse,
+                )?;
             }
-            "easing" => {
-                timing.easing = value.as_str().and_then(Easing::parse).ok_or("TypeError")?
-            }
+            "easing" => timing.easing = parse_easing(value)?,
             _ => {}
         }
     }
     Ok(timing)
 }
 
-pub fn parse_frames(json: &Json) -> Result<Vec<Frame>, &'static str> {
+pub fn parse_frames(json: &Json) -> Result<Vec<Frame>, String> {
     let Some(list) = json.as_array() else {
         return Ok(Vec::new());
     };
@@ -89,19 +117,22 @@ pub fn parse_frames(json: &Json) -> Result<Vec<Frame>, &'static str> {
         let offset = match item.get("offset") {
             None | Some(Json::Null) => None,
             Some(value) => {
-                let offset = read_number(value).ok_or("TypeError")?;
-                if !(0.0..=1.0).contains(&offset) || offset < previous {
-                    return Err("TypeError");
+                let offset = read_number(value)
+                    .filter(|offset| (0.0..=1.0).contains(offset))
+                    .ok_or("TypeError: Offsets must be null or in the range [0,1].")?;
+                if offset < previous {
+                    return Err(
+                        "TypeError: Offsets must be monotonically non-decreasing.".to_owned()
+                    );
                 }
                 previous = offset;
                 Some(offset)
             }
         };
-        let easing_text = item
-            .get("easing")
-            .and_then(Json::as_str)
-            .unwrap_or("linear");
-        let easing = Easing::parse(easing_text).ok_or("TypeError")?;
+        let easing = match item.get("easing") {
+            None | Some(Json::Null) => Easing::parse("linear").expect("linear"),
+            Some(value) => parse_easing(value)?,
+        };
         let values = item
             .get("values")
             .and_then(Json::as_object)
@@ -157,14 +188,14 @@ fn specified_json(a: &Animation) -> Json {
     }
 }
 
-fn parse_axis(json: &Json) -> Result<Axis, &'static str> {
+fn parse_axis(json: &Json) -> Result<Axis, ()> {
     match json.as_str() {
         None => Ok(Axis::Block),
-        Some(word) => Axis::parse(word).ok_or("TypeError"),
+        Some(word) => Axis::parse(word).ok_or(()),
     }
 }
 
-fn parse_timeline(json: &Json, tree: &Tree) -> Result<Option<Source>, &'static str> {
+fn parse_timeline(json: &Json, tree: &Tree) -> Result<Option<Source>, ()> {
     let Some(map) = json.as_object() else {
         return Ok(None);
     };
@@ -184,7 +215,7 @@ fn parse_timeline(json: &Json, tree: &Tree) -> Result<Option<Source>, &'static s
         Some("view") => {
             let inset = match map.get("inset").and_then(Json::as_str) {
                 None => [None, None],
-                Some(text) => timeline::read_inset(text).ok_or("TypeError")?,
+                Some(text) => timeline::read_inset(text).ok_or(())?,
             };
             Ok(Some(node("subject").map_or(Source::None, |id| {
                 Source::ViewOf(id, axis, inset)
@@ -194,13 +225,13 @@ fn parse_timeline(json: &Json, tree: &Tree) -> Result<Option<Source>, &'static s
     }
 }
 
-fn parse_range(json: &Json) -> Result<Edge, &'static str> {
+fn parse_range(json: &Json) -> Result<Edge, ()> {
     match json.as_str() {
         None => Ok(Edge {
             range: None,
             offset: None,
         }),
-        Some(text) => timeline::parse_edge(text).ok_or("TypeError"),
+        Some(text) => timeline::parse_edge(text).ok_or(()),
     }
 }
 
@@ -356,23 +387,30 @@ impl Engine {
                     Ok(frames) => frames,
                     Err(error) => return json!({"error": error}),
                 };
-                let composite = match request.get("composite").and_then(Json::as_str) {
-                    None => Composite::Replace,
-                    Some(text) => match Composite::parse(text) {
-                        Some(composite) => composite,
-                        None => return json!({"error": "TypeError"}),
+                let composite = match request.get("composite") {
+                    None | Some(Json::Null) => Composite::Replace,
+                    Some(value) => match enumerated(
+                        value,
+                        "composite",
+                        "KeyframeEffectOptions",
+                        "CompositeOperation",
+                        Composite::parse,
+                    ) {
+                        Ok(composite) => composite,
+                        Err(error) => return json!({"error": error}),
                     },
                 };
-                let source = match parse_timeline(&request["timeline"], tree) {
-                    Ok(source) => source,
-                    Err(error) => return json!({"error": error}),
+                let Ok(source) = parse_timeline(&request["timeline"], tree) else {
+                    return json!({"error": "TypeError: Failed to read the 'timeline' property from 'KeyframeAnimationOptions': Failed to convert value to 'AnimationTimeline'."});
                 };
                 let (start, end) = match (
                     parse_range(&request["rangeStart"]),
                     parse_range(&request["rangeEnd"]),
                 ) {
                     (Ok(start), Ok(end)) => (start, end),
-                    _ => return json!({"error": "TypeError"}),
+                    _ => {
+                        return json!({"error": "TypeError: Animation range must be a name <length-percent> pair"});
+                    }
                 };
                 let play = request.get("play").and_then(Json::as_bool).unwrap_or(true);
                 let id = self.animate(target, timing.clone(), frames, false);
@@ -406,6 +444,12 @@ impl Engine {
                 json!({"now": self.time()})
             }
             "time" => json!({"now": self.time()}),
+            "validate" => match parse_timing(&request["timing"], Timing::default())
+                .and_then(|_| parse_frames(&request["frames"]))
+            {
+                Ok(_) => Json::Null,
+                Err(error) => json!({"error": error}),
+            },
             _ => {
                 let Some(i) = request
                     .get("id")
@@ -415,11 +459,11 @@ impl Engine {
                     return Json::Null;
                 };
                 let value = request.get("value").unwrap_or(&Json::Null);
-                let result = match op {
-                    "play" => self.play(i, true),
-                    "pause" => self.pause(i),
-                    "reverse" => self.reverse(i),
-                    "finish" => self.finish(i),
+                let result: Result<(), String> = match op {
+                    "play" => self.play(i, true).map_err(str::to_owned),
+                    "pause" => self.pause(i).map_err(str::to_owned),
+                    "reverse" => self.reverse(i).map_err(str::to_owned),
+                    "finish" => self.finish(i).map_err(str::to_owned),
                     "cancel" => {
                         self.cancel(i);
                         Ok(())
@@ -429,7 +473,7 @@ impl Engine {
                         self.animations[i].removed = false;
                         Ok(())
                     }
-                    "currentTime" => self.seek(i, read_number(value)),
+                    "currentTime" => self.seek(i, read_number(value)).map_err(str::to_owned),
                     "startTime" => {
                         self.set_start_time(i, read_number(value));
                         Ok(())
@@ -457,11 +501,14 @@ impl Engine {
                         parse_timing(value, base).map(|timing| self.set_timing(i, timing))
                     }
                     "frames" => parse_frames(value).map(|frames| self.set_frames(i, frames)),
-                    "composite" => value
-                        .as_str()
-                        .and_then(Composite::parse)
-                        .ok_or("TypeError")
-                        .map(|composite| self.set_composite(i, composite)),
+                    "composite" => enumerated(
+                        value,
+                        "composite",
+                        "KeyframeEffectOptions",
+                        "CompositeOperation",
+                        Composite::parse,
+                    )
+                    .map(|composite| self.set_composite(i, composite)),
                     "keyframes" => return self.frames_json(&self.animations[i]),
                     "detach" => {
                         self.detach_effect(i);

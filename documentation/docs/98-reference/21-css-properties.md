@@ -140,20 +140,25 @@ These properties are not supported:
 
 ## CSS Box Sizing
 
-| Property       | Values                                                                     | Not supported |
-| -------------- | -------------------------------------------------------------------------- | ------------- |
-| `aspect-ratio` | `auto`, `<ratio>`                                                          |               |
-| `box-sizing`   | `content-box`, `border-box`                                                |               |
-| `height`       | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `max-height`   | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `max-width`    | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `min-height`   | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `min-width`    | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
-| `width`        | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| Property                        | Values                                                                     | Not supported |
+| ------------------------------- | -------------------------------------------------------------------------- | ------------- |
+| `aspect-ratio`                  | `auto`, `<ratio>`                                                          |               |
+| `box-sizing`                    | `content-box`, `border-box`                                                |               |
+| `contain-intrinsic-block-size`  | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-height`      | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-inline-size` | `auto`, `none`, `<length>`                                                 |               |
+| `contain-intrinsic-size`        | Shorthand for `contain-intrinsic-width`, `contain-intrinsic-height`        |               |
+| `contain-intrinsic-width`       | `auto`, `none`, `<length>`                                                 |               |
+| `height`                        | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `max-height`                    | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `max-width`                     | `none`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `min-height`                    | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `min-width`                     | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
+| `width`                         | `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content` |               |
 
 These properties are not supported:
 
-`contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `frame-sizing`
+`frame-sizing`
 
 ## CSS Cascading and Inheritance
 
@@ -183,9 +188,13 @@ These properties are not supported:
 
 ## CSS Containment
 
+| Property  | Values                                                                         | Not supported |
+| --------- | ------------------------------------------------------------------------------ | ------------- |
+| `contain` | `none`, `strict`, `content`, `size`, `inline-size`, `layout`, `style`, `paint` |               |
+
 These properties are not supported:
 
-`contain`, `content-visibility`
+`content-visibility`
 
 ## CSS Display
 
@@ -520,11 +529,8 @@ These properties are not supported:
 | `border-collapse` | `separate`, `collapse` |               |
 | `border-spacing`  | `<length>`             |               |
 | `caption-side`    | `top`, `bottom`        |               |
+| `empty-cells`     | `show`, `hide`         |               |
 | `table-layout`    | `auto`, `fixed`        |               |
-
-These properties are not supported:
-
-`empty-cells`
 
 ## CSS Text
 
@@ -558,20 +564,18 @@ These properties are not supported:
 
 ## CSS Transforms
 
-| Property             | Values                                                                        | Not supported             |
-| -------------------- | ----------------------------------------------------------------------------- | ------------------------- |
-| `perspective`        | `none`, `<length>`                                                            |                           |
-| `perspective-origin` | `<position>`                                                                  |                           |
-| `rotate`             | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
-| `scale`              | `none`, `<number>`, `<percentage>`                                            |                           |
-| `transform`          | `none`, `<transform-list>`                                                    |                           |
-| `transform-box`      | `content-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`             |                           |
-| `transform-origin`   | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
-| `translate`          | `none`, `<length-percentage>`, `<length>`                                     |                           |
-
-These properties are not supported:
-
-`backface-visibility`, `transform-style`
+| Property              | Values                                                                        | Not supported             |
+| --------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| `backface-visibility` | `visible`, `hidden`                                                           |                           |
+| `perspective`         | `none`, `<length>`                                                            |                           |
+| `perspective-origin`  | `<position>`                                                                  |                           |
+| `rotate`              | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
+| `scale`               | `none`, `<number>`, `<percentage>`                                            |                           |
+| `transform`           | `none`, `<transform-list>`                                                    |                           |
+| `transform-box`       | `content-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`             |                           |
+| `transform-origin`    | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
+| `transform-style`     | `flat`, `preserve-3d`                                                         |                           |
+| `translate`           | `none`, `<length-percentage>`, `<length>`                                     |                           |
 
 ## CSS Transitions
 

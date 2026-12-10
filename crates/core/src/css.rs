@@ -1,3 +1,4 @@
+use cssparser::ToCss;
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
@@ -55,10 +56,49 @@ fn rest_of_value(input: &mut Parser) -> Result<(String, bool), ParseError<()>> {
         while inner.next_including_whitespace_and_comments().is_ok() {}
         Ok::<(), ParseError<()>>(())
     })?;
-    let value = input.slice_from(start).trim().to_owned();
+    let value = strip_comments(input.slice_from(start)).trim().to_owned();
     let important = input.try_parse(parse_important).is_ok();
     input.expect_exhausted()?;
     Ok((value, important))
+}
+
+fn strip_comments(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("/*") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                out.push(c);
+                if c == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        out.push(escaped);
+                    }
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            None if c == '/' && chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut previous = ' ';
+                for inner in chars.by_ref() {
+                    if previous == '*' && inner == '/' {
+                        break;
+                    }
+                    previous = inner;
+                }
+            }
+            None => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 struct Declarations;
@@ -198,6 +238,7 @@ struct SheetParser<'s> {
     anonymous: u32,
     starting: bool,
     selectors: SelectorParser,
+    parents: Vec<String>,
 }
 
 impl SheetParser<'_> {
@@ -211,8 +252,169 @@ impl SheetParser<'_> {
     }
 
     fn nested(&mut self, input: &mut Parser) {
-        let mut items = StyleSheetParser::new(input, self);
-        while items.next().is_some() {}
+        let Some(parent) = self.parents.last().cloned() else {
+            let mut items = StyleSheetParser::new(input, self);
+            while items.next().is_some() {}
+            return;
+        };
+        let index = self.sheet.rules.len();
+        let declarations = self.body(input);
+        if declarations.is_empty() {
+            return;
+        }
+        if let Some(selectors) = self.parse_selectors(&parent) {
+            let rule = self.rule(selectors, declarations);
+            self.sheet.rules.insert(index, rule);
+        }
+    }
+
+    fn body(&mut self, input: &mut Parser) -> Vec<Declaration> {
+        let mut body = Body { sheet: self };
+        RuleBodyParser::new(input, &mut body)
+            .filter_map(|item| match item {
+                Ok(BodyItem::Declaration(declaration)) => Some(declaration),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn parse_selectors(&self, text: &str) -> Option<Vec<Selector<Impl>>> {
+        SelectorList::parse(&self.selectors, &mut Parser::new(text), ParseRelative::No)
+            .ok()
+            .map(|list| list.slice().to_vec())
+    }
+
+    fn rule(&self, selectors: Vec<Selector<Impl>>, declarations: Vec<Declaration>) -> Rule {
+        let tags = selectors.iter().map(rightmost_tag).collect();
+        let classes = selectors.iter().map(rightmost_class).collect();
+        Rule {
+            selectors,
+            tags,
+            classes,
+            declarations,
+            layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
+            media: self.media.clone(),
+            containers: self.containers.clone(),
+            starting: self.starting,
+        }
+    }
+}
+
+enum BodyItem {
+    Declaration(Declaration),
+    Rule,
+}
+
+struct Body<'a, 's> {
+    sheet: &'a mut SheetParser<'s>,
+}
+
+impl<'i> DeclarationParser<'i> for Body<'_, '_> {
+    type Declaration = BodyItem;
+    type Error = ();
+
+    fn parse_value(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+        start: &ParserState,
+    ) -> Result<BodyItem, Fail<'i>> {
+        Declarations
+            .parse_value(name, input, start)
+            .map(BodyItem::Declaration)
+    }
+}
+
+impl<'i> AtRuleParser<'i> for Body<'_, '_> {
+    type Prelude = Prelude;
+    type AtRule = BodyItem;
+    type Error = ();
+
+    fn parse_prelude(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude, Fail<'i>> {
+        AtRuleParser::parse_prelude(self.sheet, name, input)
+    }
+
+    fn rule_without_block(
+        &mut self,
+        prelude: Prelude,
+        start: &ParserState,
+    ) -> Result<BodyItem, ()> {
+        AtRuleParser::rule_without_block(self.sheet, prelude, start).map(|()| BodyItem::Rule)
+    }
+
+    fn parse_block(
+        &mut self,
+        prelude: Prelude,
+        start: &ParserState,
+        input: &mut Parser<'i>,
+    ) -> Result<BodyItem, Fail<'i>> {
+        AtRuleParser::parse_block(self.sheet, prelude, start, input).map(|()| BodyItem::Rule)
+    }
+}
+
+impl<'i> QualifiedRuleParser<'i> for Body<'_, '_> {
+    type Prelude = (Vec<Selector<Impl>>, String);
+    type QualifiedRule = BodyItem;
+    type Error = ();
+
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Fail<'i>> {
+        QualifiedRuleParser::parse_prelude(self.sheet, input)
+    }
+
+    fn parse_block(
+        &mut self,
+        prelude: Self::Prelude,
+        start: &ParserState,
+        input: &mut Parser<'i>,
+    ) -> Result<BodyItem, Fail<'i>> {
+        QualifiedRuleParser::parse_block(self.sheet, prelude, start, input).map(|()| BodyItem::Rule)
+    }
+}
+
+impl<'i> RuleBodyItemParser<'i, BodyItem, ()> for Body<'_, '_> {
+    fn parse_declarations(&self) -> bool {
+        true
+    }
+
+    fn parse_qualified(&self) -> bool {
+        true
+    }
+}
+
+fn substitute_parent(text: &str, parent: &str) -> String {
+    let mut out = String::new();
+    let mut parser = Parser::new(text);
+    copy_substituted(&mut parser, parent, &mut out);
+    out
+}
+
+fn copy_substituted(input: &mut Parser, parent: &str, out: &mut String) {
+    loop {
+        let start = input.position();
+        let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
+            return;
+        };
+        match token {
+            Token::Delim('&') => out.push_str(parent),
+            Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock => {
+                let open = input.slice_from(start).to_owned();
+                out.push_str(&open);
+                let _ = input.parse_nested_block(|inner| {
+                    copy_substituted(inner, parent, out);
+                    Ok::<(), ParseError<()>>(())
+                });
+                out.push(if matches!(token, Token::SquareBracketBlock) {
+                    ']'
+                } else {
+                    ')'
+                });
+            }
+            _ => out.push_str(input.slice_from(start)),
+        }
     }
 }
 
@@ -447,36 +649,47 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
 }
 
 impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
-    type Prelude = Vec<Selector<Impl>>;
+    type Prelude = (Vec<Selector<Impl>>, String);
     type QualifiedRule = ();
     type Error = ();
 
     fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Fail<'i>> {
-        SelectorList::parse(&self.selectors, input, ParseRelative::No)
-            .map(|list| list.slice().to_vec())
-            .map_err(|_| ParseError::custom(()))
+        let start = input.position();
+        let Some(parent) = self.parents.last() else {
+            let list = SelectorList::parse(&self.selectors, input, ParseRelative::No)
+                .map_err(|_| ParseError::custom(()))?;
+            return Ok((
+                list.slice().to_vec(),
+                input.slice_from(start).trim().to_owned(),
+            ));
+        };
+        let relative = SelectorList::parse(&self.selectors, input, ParseRelative::ForNesting)
+            .map_err(|_| ParseError::custom(()))?;
+        let parent = if parent.contains(',') {
+            format!(":is({parent})")
+        } else {
+            parent.clone()
+        };
+        let text = substitute_parent(&relative.to_css_string(), &parent);
+        let selectors = self
+            .parse_selectors(&text)
+            .ok_or_else(|| ParseError::custom(()))?;
+        Ok((selectors, text))
     }
 
     fn parse_block(
         &mut self,
-        selectors: Self::Prelude,
+        (selectors, text): Self::Prelude,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), Fail<'i>> {
-        let declarations = parse_declarations(input);
+        let index = self.sheet.rules.len();
+        self.parents.push(text);
+        let declarations = self.body(input);
+        self.parents.pop();
         if !declarations.is_empty() {
-            let tags = selectors.iter().map(rightmost_tag).collect();
-            let classes = selectors.iter().map(rightmost_class).collect();
-            self.sheet.rules.push(Rule {
-                selectors,
-                tags,
-                classes,
-                declarations,
-                layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
-                media: self.media.clone(),
-                containers: self.containers.clone(),
-                starting: self.starting,
-            });
+            let rule = self.rule(selectors, declarations);
+            self.sheet.rules.insert(index, rule);
         }
         Ok(())
     }
@@ -489,7 +702,8 @@ pub fn supports_text(text: &str, supports: Supports) -> bool {
 
 pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
     let mut sheet = Sheet::default();
-    let mut parser = Parser::new(css);
+    let css = crate::select::rewrite_host_context(css);
+    let mut parser = Parser::new(&css);
     let mut sheet_parser = SheetParser {
         sheet: &mut sheet,
         supports,
@@ -499,6 +713,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         anonymous: 0,
         starting: false,
         selectors: SelectorParser::default(),
+        parents: Vec::new(),
     };
     sheet_parser.nested(&mut parser);
     sheet

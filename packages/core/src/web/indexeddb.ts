@@ -16,6 +16,8 @@ import type { DataStore, Entry, StoreOp } from "./data-store.ts";
 import type { Key } from "./keys.ts";
 import { deserialize, serialize } from "./clone.ts";
 import { successor } from "./data-store.ts";
+import { idbError } from "./idb-errors.ts";
+import { failures, translateErrors } from "./indexeddb-errors.ts";
 import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "./keys.ts";
 
 type RawRecord = { key: Key; value: unknown };
@@ -73,6 +75,7 @@ type RawTransaction = {
   _requests: Array<QueuedRequest>;
   _rollbackLog: Array<() => void>;
   _scope: Set<string>;
+  error: { message: string } | null;
   mode: string;
   db: { _rawDatabase: RawDatabase };
   _abort: (name: string | null) => void;
@@ -173,6 +176,8 @@ const cacheMiss = new CacheMiss("IndexedDB cache miss");
 const calls = new WeakMap<object, Call>();
 const initializers = new WeakMap<object, RawStore>();
 const prepared = new WeakSet<object>();
+const translated = new WeakSet<object>();
+const unique = new WeakSet<object>();
 const engine: { probe: Probe | null; isLoose: boolean } = {
   probe: null,
   isLoose: false,
@@ -661,6 +666,53 @@ function prototypeOf(constructor: object): object {
   return Reflect.get(constructor, "prototype") as object;
 }
 
+function translateConstraints(found: Constructors): void {
+  const store = prototypeOf(found.Store);
+  if (translated.has(store)) return;
+  translated.add(store);
+  const index = prototypeOf(found.Index);
+  const storeRecord = Reflect.get(store, "storeRecord") as (
+    this: RawStore,
+    ...args: Array<unknown>
+  ) => unknown;
+  const indexRecord = Reflect.get(index, "storeRecord") as (
+    this: RawIndex,
+    ...args: Array<unknown>
+  ) => unknown;
+  Object.defineProperty(store, "storeRecord", {
+    configurable: true,
+    writable: true,
+    value(this: RawStore, ...args: Array<unknown>): unknown {
+      try {
+        return Reflect.apply(storeRecord, this, args);
+      } catch (error) {
+        const isExhausted = (this.keyGenerator?.num ?? 0) >= MAX_KEY;
+        throw !isExhausted &&
+          error instanceof Error &&
+          error.name === "ConstraintError" &&
+          !unique.has(error)
+          ? idbError("keyExists")
+          : error;
+      }
+    },
+  });
+  Object.defineProperty(index, "storeRecord", {
+    configurable: true,
+    writable: true,
+    value(this: RawIndex, ...args: Array<unknown>): unknown {
+      try {
+        return Reflect.apply(indexRecord, this, args);
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "ConstraintError")
+          throw error;
+        const failure = idbError("notUnique", "", this.name);
+        unique.add(failure);
+        throw failure;
+      }
+    },
+  });
+}
+
 function hookBinds(prototype: object, names: Array<string>): void {
   for (const name of names) {
     const method = Reflect.get(prototype, name) as (
@@ -713,6 +765,7 @@ class Persistence {
       "getAllKeys",
       "getAllRecords",
     ];
+    translateConstraints(found);
     hookBinds(prototypeOf(found.Store), [...WRITES, ...reads]);
     hookBinds(prototypeOf(found.Index), reads);
     return found;
@@ -1383,6 +1436,9 @@ Object.assign(IDBTransaction.prototype, {
     } finally {
       engine.isLoose = false;
     }
+    const failure = failures.get(this);
+    if (failure?.name === name && this.error?.message === "")
+      this.error = failure;
     persistence?.reset(this);
   },
 });
@@ -1445,6 +1501,8 @@ Object.assign(IDBFactory.prototype, {
     return Array.from(listed, ([name, version]) => ({ name, version }));
   },
 });
+
+translateErrors();
 
 async function capture(): Promise<Constructors> {
   const request = new IDBFactory().open("capture", 1);

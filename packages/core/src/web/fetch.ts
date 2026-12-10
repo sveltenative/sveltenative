@@ -2,7 +2,6 @@ import type { ReadableStreamDefaultController } from "web-streams-polyfill";
 import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
-import { DOMException } from "./events.ts";
 import {
   Blob,
   blobBytes,
@@ -56,6 +55,26 @@ function byCodePoint(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+const TOKEN = /^[!#$%&'*+\-.^`|~\w]+$/;
+const EDGE_WHITESPACE = /^[\t\n\r ]+|[\t\n\r ]+$/g;
+const FORBIDDEN_IN_VALUE = /[\0\n\r]/;
+
+function headerName(name: string, context: string): string {
+  if (!TOKEN.test(name)) throw new TypeError(`${context}Invalid name`);
+  return name.toLowerCase();
+}
+
+function headerValue(value: string, context: string): string {
+  const normalized = value.replaceAll(EDGE_WHITESPACE, "");
+  if (FORBIDDEN_IN_VALUE.test(normalized))
+    throw new TypeError(`${context}Invalid value`);
+  return normalized;
+}
+
+function executing(method: string, owner: string): string {
+  return `Failed to execute '${method}' on '${owner}': `;
+}
+
 export class Headers {
   private readonly list = new Map<string, Array<string>>();
 
@@ -67,20 +86,28 @@ export class Headers {
         : Array.isArray(init)
           ? init
           : Object.entries(init);
-    for (const [name, value] of entries) this.append(name, value);
+    for (const [name, value] of entries)
+      this.add(name, value, "Failed to construct 'Headers': ");
+  }
+
+  private add(name: string, value: string, context: string): void {
+    const key = headerName(name, context);
+    const normalized = headerValue(value, context);
+    this.list.set(key, [...(this.list.get(key) ?? []), normalized]);
   }
 
   append(name: string, value: string): void {
-    const key = name.toLowerCase();
-    this.list.set(key, [...(this.list.get(key) ?? []), value.trim()]);
+    this.add(name, value, executing("append", "Headers"));
   }
 
   set(name: string, value: string): void {
-    this.list.set(name.toLowerCase(), [value.trim()]);
+    const context = executing("set", "Headers");
+    this.list.set(headerName(name, context), [headerValue(value, context)]);
   }
 
   get(name: string): string | null {
-    return this.list.get(name.toLowerCase())?.join(", ") ?? null;
+    const key = headerName(name, executing("get", "Headers"));
+    return this.list.get(key)?.join(", ") ?? null;
   }
 
   getSetCookie(): Array<string> {
@@ -88,11 +115,11 @@ export class Headers {
   }
 
   has(name: string): boolean {
-    return this.list.has(name.toLowerCase());
+    return this.list.has(headerName(name, executing("has", "Headers")));
   }
 
   delete(name: string): void {
-    this.list.delete(name.toLowerCase());
+    this.list.delete(headerName(name, executing("delete", "Headers")));
   }
 
   forEach(
@@ -165,12 +192,34 @@ function isBytes(value: unknown): value is Uint8Array {
 }
 
 class Body {
+  private readonly owner: "Request" | "Response";
   readonly headers: Headers;
   protected stream: ReadableStream<Uint8Array> | null;
 
-  constructor(stream: ReadableStream<Uint8Array> | null, headers: Headers) {
+  constructor(
+    stream: ReadableStream<Uint8Array> | null,
+    headers: Headers,
+    owner: "Request" | "Response",
+  ) {
     this.stream = stream;
     this.headers = headers;
+    this.owner = owner;
+  }
+
+  private async consume(method: string): Promise<Uint8Array<ArrayBuffer>> {
+    if (this.unusable())
+      throw new TypeError(
+        `${executing(method, this.owner)}body stream ${this.bodyUsed ? "already read" : "is locked"}`,
+      );
+    if (this.stream == null) return new Uint8Array(0);
+    const reader = this.stream.getReader();
+    const chunks: Array<Uint8Array> = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return join(chunks);
+      if (!isBytes(value)) throw new TypeError("Failed to fetch");
+      chunks.push(value);
+    }
   }
 
   get body(): ReadableStream<Uint8Array> | null {
@@ -188,7 +237,10 @@ class Body {
   }
 
   protected tee(): ReadableStream<Uint8Array> | null {
-    if (this.unusable()) throw new TypeError("Body has already been used.");
+    if (this.unusable())
+      throw new TypeError(
+        `${executing("clone", this.owner)}${this.owner} body is already used`,
+      );
     if (this.stream == null) return null;
     const [own, copy] = this.stream.tee();
     this.stream = own;
@@ -196,36 +248,26 @@ class Body {
   }
 
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    if (this.unusable())
-      throw new TypeError("Body is unusable: Body has already been read.");
-    if (this.stream == null) return new Uint8Array(0);
-    const reader = this.stream.getReader();
-    const chunks: Array<Uint8Array> = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return join(chunks);
-      if (!isBytes(value))
-        throw new TypeError("Body stream chunks must be Uint8Array.");
-      chunks.push(value);
-    }
+    return this.consume("bytes");
   }
 
   async arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = await this.bytes();
+    const bytes = await this.consume("arrayBuffer");
     return bytes.buffer;
   }
 
   async blob(): Promise<Blob> {
-    const bytes = await this.bytes();
+    const bytes = await this.consume("blob");
     return new Blob([bytes], { type: this.headers.get("content-type") ?? "" });
   }
 
   async text(): Promise<string> {
-    return new TextDecoder().decode(await this.bytes());
+    return new TextDecoder().decode(await this.consume("text"));
   }
 
   async json(): Promise<unknown> {
-    return JSON.parse(await this.text()) as unknown;
+    const text = new TextDecoder().decode(await this.consume("json"));
+    return JSON.parse(text) as unknown;
   }
 }
 
@@ -250,6 +292,25 @@ function baseURL(): string | undefined {
   return (globalThis as { location?: { href: string } }).location?.href;
 }
 
+const CONSTRUCT_REQUEST = "Failed to construct 'Request': ";
+const CONSTRUCT_RESPONSE = "Failed to construct 'Response': ";
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
+function requestURL(input: string): string {
+  try {
+    return new URL(input, baseURL()).href;
+  } catch {
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Failed to parse URL from ${input}`,
+    );
+  }
+}
+
+function withStatus(response: Response, status: number): Response {
+  Object.defineProperty(response, "status", { value: status });
+  return response;
+}
+
 export class Request extends Body {
   readonly url: string;
   readonly method: string;
@@ -267,7 +328,7 @@ export class Request extends Body {
     if (init.body instanceof ReadableStream) {
       if (init.duplex !== "half")
         throw new TypeError(
-          "The duplex member must be specified for a request with a streaming body.",
+          `${CONSTRUCT_REQUEST}The \`duplex\` member must be specified for a request with a streaming body`,
         );
       stream = init.body;
     } else if (init.body != null) {
@@ -275,13 +336,15 @@ export class Request extends Body {
       stream = streamOf(payload);
     } else if (from?.stream != null) {
       if (from.unusable())
-        throw new TypeError("Request body has already been used.");
+        throw new TypeError(
+          `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
+        );
       stream = from.stream.pipeThrough(new TransformStream());
       payload = payloads.get(from) ?? null;
     }
-    super(stream, new Headers(init.headers ?? from?.headers));
+    super(stream, new Headers(init.headers ?? from?.headers), "Request");
     if (payload != null) payloads.set(this, payload);
-    this.url = from?.url ?? new URL(String(input), baseURL()).href;
+    this.url = from?.url ?? requestURL(String(input));
     const method = init.method ?? from?.method ?? "GET";
     this.method = NORMALIZED.has(method.toUpperCase())
       ? method.toUpperCase()
@@ -294,7 +357,9 @@ export class Request extends Body {
     this.cache = init.cache ?? from?.cache ?? "default";
     this.redirect = init.redirect ?? from?.redirect ?? "follow";
     if (stream != null && (this.method === "GET" || this.method === "HEAD"))
-      throw new TypeError("Request with GET/HEAD method cannot have body.");
+      throw new TypeError(
+        `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
+      );
   }
 
   clone(): Request {
@@ -330,12 +395,16 @@ export class Response extends Body {
   }
 
   static error(): Response {
-    const response = new this(null, { status: 0 });
+    const response = withStatus(new this(null), 0);
     Object.defineProperty(response, "type", { value: "error" });
     return response;
   }
 
   static redirect(url: string, status = 302): Response {
+    if (!REDIRECT_STATUS.has(status))
+      throw new RangeError(
+        `${executing("redirect", "Response")}Invalid status code`,
+      );
     return new this(null, {
       status,
       headers: { location: new URL(url, baseURL()).href },
@@ -358,11 +427,17 @@ export class Response extends Body {
       type = extracted.type;
       stream = streamOf(extracted.bytes);
     }
-    super(stream, new Headers(init.headers));
+    super(stream, new Headers(init.headers), "Response");
     this.status = init.status ?? 200;
     this.statusText = init.statusText ?? "";
+    if (this.status < 200 || this.status > 599)
+      throw new RangeError(
+        `${CONSTRUCT_RESPONSE}The status provided (${this.status}) is outside the range [200, 599].`,
+      );
     if (stream != null && NULL_BODY_STATUS.has(this.status))
-      throw new TypeError("Response with null body status cannot have body.");
+      throw new TypeError(
+        `${CONSTRUCT_RESPONSE}Response with null body status cannot have body`,
+      );
     if (type != null && !this.headers.has("content-type"))
       this.headers.set("content-type", type);
     this.type = "default";
@@ -373,7 +448,13 @@ export class Response extends Body {
   }
 
   clone(): Response {
-    const copy = new Response(this.tee(), this);
+    const copy = withStatus(
+      new Response(this.tee(), {
+        headers: this.headers,
+        statusText: this.statusText,
+      }),
+      this.status,
+    );
     copy.url = this.url;
     copy.redirected = this.redirected;
     return copy;
@@ -406,7 +487,10 @@ export function createFetch(
             if (pending.delete(id)) native.cancelRequest?.(id);
           },
         });
-    const response = new Response(body, { status, statusText, headers });
+    const response = withStatus(
+      new Response(body, { statusText, headers }),
+      status,
+    );
     response.url = url;
     response.redirected = url !== entry.url;
     entry.resolve(response);
@@ -504,9 +588,7 @@ export function createFetch(
           if (!pending.has(id)) return;
           pending.delete(id);
           native.cancelRequest?.(id);
-          const reason =
-            signal.reason ??
-            new DOMException("The operation was aborted.", "AbortError");
+          const reason: unknown = signal.reason;
           if (entry.controller == null) reject(reason);
           else entry.controller.error(reason);
         },
@@ -571,8 +653,7 @@ export function createFetch(
             return;
           }
           if (done) break;
-          if (!isBytes(value))
-            throw new TypeError("Body stream chunks must be Uint8Array.");
+          if (!isBytes(value)) throw new TypeError("Failed to fetch");
           send("upload.chunk", new Uint8Array(value).buffer);
         }
         send("upload.end");

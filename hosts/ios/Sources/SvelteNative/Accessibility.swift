@@ -549,6 +549,7 @@ final class Accessibility {
     actionOwners[id] = owner == 0 ? nil : owner
     if item.kind == Kind.embedded.rawValue {
       if let view = embedded(id) {
+        if view is FrameView { view.accessibilityLabel = item.label.isEmpty ? nil : item.label }
         embeddedIDs[ObjectIdentifier(view)] = id
         parentOf[ObjectIdentifier(view)] = container
         out.append(view)

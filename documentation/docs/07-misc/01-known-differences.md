@@ -6,15 +6,8 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Layout
 
-- `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
-- `container-type: size` and `inline-size` don't apply size containment, which means a container's size can still depend on its content (give the container a definite size)
-- 3D transforms are flattened to 2D, with `perspective()` dropped as well
-- a relatively positioned inline element ignores a percentage `top` or `bottom`, and an absolutely positioned box inside a relatively positioned inline box uses the wrong containing block
-- a `<textarea>` with no width takes its width from `cols` times the average character width, while Chromium makes it 271px
-- tables ignore `visibility: collapse`, `empty-cells`, `position: relative` on cells and rows, and percentage heights inside cells
-- an absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow
-- the hosts paint a table's background and border behind its caption too, and draw borders on rows and row groups in the separated border model, where Chromium draws none
-- collapsed table borders draw as two half-width borders in the winning edge's color, which means double, dotted, and dashed collapsed borders look different from Chromium
+- on iOS and Android, `z-index` can't lift an element above content outside a parent that clips or scrolls but isn't a stacking context, although taps already reach it (give that parent a `z-index` of its own)
+- 3D planes that intersect aren't split, so where they cross, one plane covers the other
 
 ## Inline SVG
 
@@ -23,12 +16,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
 - `<text>` takes only solid colors for `fill` and `stroke`, and ignores `textLength`, `lengthAdjust`, and vertical writing modes
 - `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
-
-## Text and fonts
-
-- text decorations still reach into inline-blocks and out-of-flow descendants, where Chromium stops them
-- on Android, a web font's character coverage comes from its `cmap` only for format 4 and 12 tables, and for other fonts, every character in the `unicode-range` counts as covered
-- an element with no `font-family` draws `system-ui`, and buttons inherit `font-family` from their parent instead of getting Chromium's `Arial`
 
 ## Animations
 

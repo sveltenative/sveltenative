@@ -185,6 +185,8 @@ pub struct Paint {
     pub overscroll: [u8; 2],
     pub isolate: bool,
     pub animated: bool,
+    pub preserve_3d: bool,
+    pub backface_hidden: bool,
 }
 
 impl Default for Paint {
@@ -216,11 +218,35 @@ impl Default for Paint {
             overscroll: [0, 0],
             isolate: false,
             animated: false,
+            preserve_3d: false,
+            backface_hidden: false,
         }
     }
 }
 
 impl Paint {
+    pub fn holds_fixed(&self) -> bool {
+        self.has_transform()
+            || self.perspective.is_some()
+            || self.preserve_3d
+            || !self.filters.is_empty()
+            || !self.backdrop.is_empty()
+            || &*self.will_change != "auto"
+                && self.will_change.split(", ").any(|name| {
+                    matches!(
+                        name,
+                        "transform"
+                            | "translate"
+                            | "scale"
+                            | "rotate"
+                            | "perspective"
+                            | "transform-style"
+                            | "filter"
+                            | "backdrop-filter"
+                    )
+                })
+    }
+
     pub fn has_transform(&self) -> bool {
         !self.transform.is_empty()
             || self.translate.is_some()
@@ -941,6 +967,8 @@ pub fn is_longhand(name: &str) -> bool {
             | "overscroll-behavior-x"
             | "overscroll-behavior-y"
             | "isolation"
+            | "transform-style"
+            | "backface-visibility"
     )
 }
 
@@ -1122,6 +1150,22 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             };
             true
         }
+        "transform-style" => {
+            paint.preserve_3d = match value {
+                "flat" => false,
+                "preserve-3d" => true,
+                _ => return false,
+            };
+            true
+        }
+        "backface-visibility" => {
+            paint.backface_hidden = match value {
+                "visible" => false,
+                "hidden" => true,
+                _ => return false,
+            };
+            true
+        }
         _ => false,
     }
 }
@@ -1153,6 +1197,8 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
         "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
         "isolation" => paint.isolate = from.isolate,
+        "transform-style" => paint.preserve_3d = from.preserve_3d,
+        "backface-visibility" => paint.backface_hidden = from.backface_hidden,
         _ => {}
     }
 }
@@ -1614,6 +1660,18 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
         "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
+        "transform-style" => if paint.preserve_3d {
+            "preserve-3d"
+        } else {
+            "flat"
+        }
+        .to_owned(),
+        "backface-visibility" => if paint.backface_hidden {
+            "hidden"
+        } else {
+            "visible"
+        }
+        .to_owned(),
         _ => return None,
     })
 }
@@ -1687,7 +1745,7 @@ pub fn map(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
     ))
 }
 
-pub fn unproject(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
+fn invert_exact(m: &Projective) -> Option<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = m.map(f64::from);
     let cofactors = [
         e * i - f * h,
@@ -1701,12 +1759,17 @@ pub fn unproject(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
         a * e - b * d,
     ];
     let det = a * cofactors[0] + d * cofactors[1] + g * cofactors[2];
-    if det.abs() < 1e-12 {
-        return None;
-    }
+    (det.abs() >= 1e-12).then(|| cofactors.map(|value| value / det))
+}
+
+pub fn invert_projective(m: &Projective) -> Option<Projective> {
+    invert_exact(m).map(|inverse| inverse.map(|value| value as f32))
+}
+
+pub fn unproject(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
+    let inverse = invert_exact(m)?;
     let (x, y) = (f64::from(x), f64::from(y));
-    let [u, v, w] = [0, 1, 2]
-        .map(|row| (cofactors[row] * x + cofactors[3 + row] * y + cofactors[6 + row]) / det);
+    let [u, v, w] = [0, 1, 2].map(|row| inverse[row] * x + inverse[3 + row] * y + inverse[6 + row]);
     if w.abs() < 1e-12 {
         return None;
     }

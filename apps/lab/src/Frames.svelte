@@ -17,6 +17,7 @@
   const SRCDOC = `<style>body{font:15px system-ui;margin:12px;color:#222}</style>
 <p id="out">Waiting for the page</p>
 <button id="hello">Say hello</button>
+<input id="name" aria-label="Name">
 <script>
   const out = document.getElementById("out");
   addEventListener("message", (event) => {

@@ -117,6 +117,9 @@ export class TimeRanges {
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
 const states = new WeakMap<SNElement, Media>();
+const released = new FinalizationRegistry<CustomView>((view) => {
+  view.destroy();
+});
 const installed = { isDone: false, isScheduled: false };
 const fullscreen: { element: SNElement | null } = { element: null };
 
@@ -632,7 +635,6 @@ class Media {
   }
 
   push(): void {
-    if (this.element.isDestroyed) return;
     const props = this.props();
     const key = JSON.stringify(props);
     if (key === this.sent) return;
@@ -640,12 +642,14 @@ class Media {
     if (this.view == null) {
       if (this.currentSrc === "" && this.element.tag === "audio") return;
       if (nativeHost()?.native == null) return;
+      const media = new WeakRef(this);
       this.view = new CustomView(
         MEDIA_VIEW,
         this.element.nodeId,
         props,
-        (type, detail) => this.receive(type, detail),
+        (type, detail) => media.deref()?.receive(type, detail),
       );
+      released.register(this, this.view);
       return;
     }
     this.view.update(props);
@@ -653,10 +657,6 @@ class Media {
 
   sync(): void {
     const { element } = this;
-    if (element.isDestroyed) {
-      this.destroy();
-      return;
-    }
     if (this.wasConnected && !element.isConnected) this.pause();
     this.wasConnected = element.isConnected;
     if (
@@ -666,13 +666,6 @@ class Media {
     )
       this.select();
     if (this.view != null || element.isConnected) this.push();
-  }
-
-  destroy(): void {
-    this.generation += 1;
-    this.view?.destroy();
-    this.view = null;
-    if (fullscreen.element === this.element) fullscreen.element = null;
   }
 
   load(): void {
@@ -1103,11 +1096,6 @@ function attributeChanged(element: SNElement, name: string): void {
 function syncMedia(): void {
   for (const elements of watched)
     for (const element of elements) {
-      if (element.isDestroyed) {
-        states.get(element)?.destroy();
-        elements.delete(element);
-        continue;
-      }
       const media =
         states.get(element) ??
         (element.isConnected && hasSources(element) ? mediaOf(element) : null);

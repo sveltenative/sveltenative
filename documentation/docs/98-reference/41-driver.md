@@ -30,7 +30,7 @@ sveltenative drive a11y
 
 ## reader
 
-Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects.
+Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.
 
 ```sh
 sveltenative drive reader
@@ -62,7 +62,7 @@ sveltenative drive screenshot
 
 ## tap
 
-Taps the center of the matched element, or a point, through the host's own touch handling.
+Taps the center of the matched element, or a point, through the host's own touch handling. A tap that lands on an iframe goes into the frame's web view as a real touch, so the page inside the frame receives it (on iOS, only in debug builds).
 
 ```sh
 sveltenative drive tap <selector> | <x> <y>
@@ -78,7 +78,7 @@ sveltenative drive drag <x1> <y1> <x2> <y2> [ms]
 
 ## type
 
-Types text into the matched input or textarea, where `\n` starts a new line.
+Types text into the matched input or textarea, where `\n` starts a new line. When the selector matches an iframe, the text goes to whichever field has focus inside the frame.
 
 ```sh
 sveltenative drive type <selector> <text...>

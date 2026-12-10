@@ -120,6 +120,47 @@ fn cascade_specificity_importance_and_layers() {
 }
 
 #[test]
+fn nested_rules_resolve_against_their_parents() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".card { padding-top: 1px; .title { margin-top: 2px; } &.wide { width: 30px; } \
+         > p { margin-left: 3px; } @media (min-width: 1px) { padding-left: 4px; .title { margin-left: 5px; } } \
+         .a, .b { & + & { height: 6px; } } } \
+         .x { --tone: #ff0000 /* red */; border-color: var(--tone); border-style: solid; }",
+    );
+    let card = b.element(BODY, "div", &[("class", "card wide x")]);
+    let title = b.element(card, "p", &[("class", "title")]);
+    let first = b.element(card, "i", &[("class", "a")]);
+    let second = b.element(card, "i", &[("class", "b")]);
+    let mut core = b.core();
+    let card_style = core.computed(card).expect("styled");
+    assert_eq!(card_style.css_value("padding-top").as_deref(), Some("1px"));
+    assert_eq!(card_style.css_value("padding-left").as_deref(), Some("4px"));
+    assert_eq!(card_style.css_value("width").as_deref(), Some("30px"));
+    assert_eq!(
+        card_style.css_value("border-bottom-color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+    let title_style = core.computed(title).expect("styled");
+    assert_eq!(title_style.css_value("margin-top").as_deref(), Some("2px"));
+    assert_eq!(title_style.css_value("margin-left").as_deref(), Some("5px"));
+    assert_eq!(
+        core.computed(first)
+            .expect("styled")
+            .css_value("height")
+            .as_deref(),
+        Some("auto")
+    );
+    assert_eq!(
+        core.computed(second)
+            .expect("styled")
+            .css_value("height")
+            .as_deref(),
+        Some("6px")
+    );
+}
+
+#[test]
 fn tailwind_variables_and_calc() {
     let mut b = Builder::new();
     b.sheet(
@@ -243,13 +284,89 @@ fn incremental_updates_match_a_full_update() {
         0x1656_67b1,
     ]) {
         for sheet in sheets {
-            patched += incremental_round_trip(seed, sheet);
+            patched += incremental_round_trip(seed, sheet, false);
         }
     }
     assert!(patched > 1200, "only {patched} layouts were patched");
 }
 
-fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
+#[test]
+fn incremental_updates_with_shadow_roots_match_a_full_update() {
+    let sheets = [
+        ".a::part(p) { width: 11px } ::part(p) { margin-right: 2px } .b ::part(p) { height: 6px }",
+        ".x .c { padding-top: 3px } [data-on]::part(p) { margin-left: 4px } [slot] { width: 15px }",
+    ];
+    for n in 1..9u32 {
+        let seed = n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f;
+        for sheet in sheets {
+            incremental_round_trip(seed, sheet, true);
+        }
+    }
+}
+
+const SHADOW_CSS: &str = "
+    :host { padding-top: 3px }
+    :host(.a) { margin-left: 5px }
+    :host(.x) .c { width: 7px }
+    :host([data-on]) span { height: 8px }
+    ::slotted(.c) { height: 9px }
+    ::slotted(*) { padding-left: 1px }
+    ::slotted([data-on]) { margin-top: 2px }
+    .c { border-left: 2px solid }
+    span { color: blue }
+    :host-context(.b) span { margin-top: 4px }
+    :host-context([data-on]) .c { padding-bottom: 3px }
+";
+
+fn assignments(core: &Core, hosts: &[(u32, u32)], batch: &mut Builder) {
+    let tree = core.tree();
+    for &(host, root) in hosts {
+        if tree.get(host).is_none() || tree.get(root).is_none() {
+            continue;
+        }
+        let mut slots = Vec::new();
+        let mut stack: Vec<u32> = tree.dom_children(root).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            if tree
+                .element(id)
+                .is_some_and(|element| element.tag == "slot")
+            {
+                slots.push(id);
+            }
+            let start = stack.len();
+            stack.extend(tree.dom_children(id));
+            stack[start..].reverse();
+        }
+        let mut taken = Vec::new();
+        for slot in slots {
+            let name = tree
+                .element(slot)
+                .and_then(|element| element.attr("name"))
+                .unwrap_or("")
+                .to_owned();
+            batch.words.extend([op::ASSIGN_SLOT, slot, op::NONE]);
+            if taken.contains(&name) {
+                continue;
+            }
+            for child in tree.dom_children(host) {
+                let wanted = match &tree.node(child).kind {
+                    sveltenative_core::tree::Kind::Element(element) => {
+                        element.attr("slot").unwrap_or("")
+                    }
+                    sveltenative_core::tree::Kind::Text(_) => "",
+                    _ => continue,
+                };
+                if wanted == name {
+                    batch.words.extend([op::ASSIGN_SLOT, slot, child]);
+                }
+            }
+            taken.push(name);
+        }
+    }
+}
+
+fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
     let css = "
         :root { --gap: 4px; font-size: 16px }
         .a { color: red; padding: var(--gap) }
@@ -306,6 +423,7 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
     let mut frames = sveltenative_core::ffi::Frames::default();
     let mut patched = 0;
     let mut width = 400.0;
+    let mut hosts: Vec<(u32, u32)> = Vec::new();
     for round in 0..120 {
         let live: Vec<u32> = (BODY..next)
             .filter(|&id| incremental.tree().is_attached(id) && incremental.tag(id).is_some())
@@ -314,8 +432,39 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         batch.next = next;
         let mut removed = Vec::new();
         let quiet = round % 2 == 1;
+        if shadow && !quiet && random(3) == 0 {
+            let target = live[random(live.len())];
+            let has_shadow = incremental
+                .tree()
+                .element(target)
+                .is_none_or(|element| element.shadow.is_some() || element.tag == "input");
+            if target != BODY && !has_shadow {
+                let root = batch.next;
+                batch.next += 1;
+                let css = batch.string(SHADOW_CSS);
+                batch.words.extend([
+                    op::ATTACH_SHADOW,
+                    target,
+                    root,
+                    op::ADD_SCOPED_SHEET,
+                    10_000 + root,
+                    css,
+                    root,
+                ]);
+                let wrap = batch.element(root, "div", &[("class", "c")]);
+                batch.element(wrap, "span", &[("part", "p")]);
+                batch.element(wrap, "slot", &[]);
+                batch.element(root, "slot", &[("name", "n")]);
+                batch.element(root, "span", &[("class", "c"), ("part", "p q")]);
+                hosts.push((target, root));
+            }
+        }
         for _ in 0..1 + random(4) {
             let target = live[random(live.len())];
+            let target = match incremental.tree().element(target).and_then(|e| e.shadow) {
+                Some(root) if shadow && random(2) == 0 => root,
+                _ => target,
+            };
             match if quiet { 5 + random(5) } else { random(10) } {
                 0..=3 => {
                     let class = classes[random(classes.len())];
@@ -323,7 +472,7 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
                     let id = batch.element(target, tag, &[("class", class)]);
                     let siblings: Vec<u32> = incremental
                         .tree()
-                        .element_children(target)
+                        .dom_element_children(target)
                         .filter(|sibling| !removed.contains(sibling))
                         .collect();
                     if !siblings.is_empty() {
@@ -370,7 +519,8 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
                     );
                 }
                 8 if target != BODY && random(3) == 0 => {
-                    let name = batch.string(["data-on", "id"][random(2)]);
+                    let name =
+                        batch.string(["data-on", "id", "slot"][random(if shadow { 3 } else { 2 })]);
                     match random(3) {
                         0 => batch.words.extend([op::REMOVE_ATTR, target, name]),
                         choice => {
@@ -389,6 +539,14 @@ fn incremental_round_trip(seed: u32, extra: &str) -> u32 {
         }
         next = batch.next;
         incremental.apply(&batch.words, &batch.strings).unwrap();
+        if shadow {
+            let mut assigned = Builder::new();
+            assignments(&incremental, &hosts, &mut assigned);
+            incremental
+                .apply(&assigned.words, &assigned.strings)
+                .unwrap();
+            batch.words.extend_from_slice(&assigned.words);
+        }
         let press = (round % 7 == 0).then(|| live.get(random(live.len())).copied());
         if let Some(target) = press {
             incremental.press(target);
@@ -1141,6 +1299,198 @@ fn foreign_objects_lay_out_html_inside_the_svg_and_follow_changes() {
 }
 
 #[test]
+fn absolute_boxes_follow_their_relative_inline_ancestor() {
+    let mut b = Builder::new();
+    b.sheet(".anchor { position: relative } .pin { position: absolute; left: 0; right: 0; top: 0; bottom: 0 }");
+    let line = b.element(BODY, "div", &[]);
+    b.text(line, "aa ");
+    let anchor = b.element(line, "span", &[("class", "anchor")]);
+    let text = b.text(anchor, "b");
+    let pin = b.element(anchor, "span", &[("class", "pin")]);
+    let mut core = b.core();
+    assert_eq!(core.frame(pin), frame(48.0, 0.0, 16.0, 16.0));
+    let strings = vec!["bbb".to_owned()];
+    core.apply(&[op::SET_TEXT, text, 0], &strings)
+        .expect("set text");
+    assert_eq!(core.frame(pin), frame(48.0, 0.0, 48.0, 16.0));
+}
+
+#[test]
+fn shadow_trees_scope_styles_and_render_slotted_children() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".c { width: 20px } #host { padding-top: 10px; color: rgb(255, 0, 0) !important } \
+         ::part(p) { margin-top: 2px } .a::part(q) { margin-top: 6px } span { height: 1px } \
+         :state(on) { margin-right: 3px }",
+    );
+    let host = b.element(BODY, "div", &[("id", "host"), ("class", "a")]);
+    let light = b.element(host, "p", &[("class", "c"), ("slot", "n")]);
+    let plain = b.element(host, "span", &[]);
+    let hidden = b.element(host, "b", &[("slot", "missing")]);
+    let root = b.next;
+    b.next += 1;
+    let css = b.string(
+        ":host { padding-top: 3px; color: rgb(0, 0, 255) !important } :host(.a) { margin-left: 5px } \
+         .c { width: 7px } ::slotted(.c) { height: 9px } span { height: 4px } \
+         :host-context(body) .c { padding-left: 1px }",
+    );
+    b.words.extend([
+        op::ATTACH_SHADOW,
+        host,
+        root,
+        op::ADD_SCOPED_SHEET,
+        99,
+        css,
+        root,
+    ]);
+    let inner = b.element(root, "div", &[("class", "c"), ("part", "p q")]);
+    let named = b.element(inner, "slot", &[("name", "n")]);
+    let default = b.element(root, "slot", &[]);
+    b.words.extend([
+        op::ASSIGN_SLOT,
+        named,
+        op::NONE,
+        op::ASSIGN_SLOT,
+        named,
+        light,
+        op::ASSIGN_SLOT,
+        default,
+        op::NONE,
+        op::ASSIGN_SLOT,
+        default,
+        plain,
+    ]);
+    let mut core = b.core();
+    core.update();
+    let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name);
+    assert_eq!(value(&mut core, inner, "width").as_deref(), Some("7px"));
+    assert_eq!(
+        value(&mut core, inner, "padding-left").as_deref(),
+        Some("1px")
+    );
+    assert_eq!(
+        value(&mut core, inner, "margin-top").as_deref(),
+        Some("6px")
+    );
+    assert_eq!(
+        value(&mut core, host, "padding-top").as_deref(),
+        Some("10px")
+    );
+    assert_eq!(
+        value(&mut core, host, "margin-left").as_deref(),
+        Some("5px")
+    );
+    assert_eq!(
+        value(&mut core, host, "color").as_deref(),
+        Some("rgb(0, 0, 255)")
+    );
+    assert_eq!(value(&mut core, light, "height").as_deref(), Some("9px"));
+    assert_eq!(value(&mut core, light, "width").as_deref(), Some("20px"));
+    assert_eq!(value(&mut core, plain, "height").as_deref(), Some("1px"));
+    assert!(core.frame(hidden).is_none());
+    let light_frame = core
+        .absolute_frame(light)
+        .expect("slotted child is laid out");
+    let inner_frame = core
+        .absolute_frame(inner)
+        .expect("shadow child is laid out");
+    assert_eq!(light_frame.y, inner_frame.y);
+    assert_eq!(core.query(BODY, ".c"), Some(vec![light]));
+    assert_eq!(core.query(root, ".c"), Some(vec![inner]));
+    let states = b.string("on");
+    core.apply(&[op::SET_CUSTOM_STATES, plain, states], &b.strings)
+        .expect("states apply");
+    core.update();
+    assert_eq!(
+        value(&mut core, plain, "margin-right").as_deref(),
+        Some("3px")
+    );
+    core.apply(&[op::ASSIGN_SLOT, named, op::NONE], &b.strings)
+        .expect("unassign");
+    core.update();
+    assert!(core.frame(light).is_none());
+}
+
+#[test]
+fn identical_sheets_in_separate_scopes_stay_scoped_and_share_safely() {
+    let mut b = Builder::new();
+    let shared = ".s { width: 12px } :host(.big) .s { width: 30px }";
+    b.sheet(shared);
+    let mut spans = Vec::new();
+    for class in ["big", "small"] {
+        let host = b.element(BODY, "div", &[("class", class)]);
+        let root = b.next;
+        b.next += 1;
+        let css = b.string(shared);
+        b.words.extend([
+            op::ATTACH_SHADOW,
+            host,
+            root,
+            op::ADD_SCOPED_SHEET,
+            200 + root,
+            css,
+            root,
+        ]);
+        spans.push(b.element(root, "span", &[("class", "s")]));
+    }
+    let light = b.element(BODY, "span", &[("class", "s")]);
+    let mut core = b.core();
+    core.update();
+    assert_eq!(core.css_value(spans[0], "width").as_deref(), Some("30px"));
+    assert_eq!(core.css_value(spans[1], "width").as_deref(), Some("12px"));
+    assert_eq!(core.css_value(light, "width").as_deref(), Some("12px"));
+    let class = b.string("class");
+    let big = b.string("big");
+    let host = core
+        .tree()
+        .host_of(core.tree().containing_root(spans[1]).unwrap())
+        .unwrap();
+    core.apply(&[op::SET_ATTR, host, class, big], &b.strings)
+        .expect("class change");
+    core.update();
+    assert_eq!(core.css_value(spans[1], "width").as_deref(), Some("30px"));
+}
+
+#[test]
+fn part_and_host_context_rules_follow_outer_attribute_changes() {
+    let mut b = Builder::new();
+    b.sheet(".q::part(p) { width: 11px } [data-x] > div::part(p) { height: 7px }");
+    let outer = b.element(BODY, "section", &[]);
+    let host = b.element(outer, "div", &[]);
+    let root = b.next;
+    b.next += 1;
+    let css = b.string(":host-context(.ctx) span { margin-left: 4px }");
+    b.words.extend([
+        op::ATTACH_SHADOW,
+        host,
+        root,
+        op::ADD_SCOPED_SHEET,
+        300,
+        css,
+        root,
+    ]);
+    let span = b.element(root, "span", &[("part", "p")]);
+    let mut core = b.core();
+    core.update();
+    assert_eq!(core.css_value(span, "width").as_deref(), Some("auto"));
+    let class = b.string("class");
+    let q = b.string("q");
+    let ctx = b.string("ctx");
+    let data = b.string("data-x");
+    let empty = b.string("");
+    for (target, name, value, property, expected) in [
+        (host, class, q, "width", "11px"),
+        (outer, class, ctx, "margin-left", "4px"),
+        (outer, data, empty, "height", "7px"),
+    ] {
+        core.apply(&[op::SET_ATTR, target, name, value], &b.strings)
+            .expect("attribute change");
+        core.update();
+        assert_eq!(core.css_value(span, property).as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn touch_action_computes_and_intersects_up_to_the_scroller() {
     let mut b = Builder::new();
     b.sheet(
@@ -1172,4 +1522,106 @@ fn touch_action_computes_and_intersects_up_to_the_scroller() {
     assert_eq!(core.touch_action(manipulation), 7);
     assert_eq!(core.touch_action(BODY), 15);
     assert_eq!(core.touch_action(inside), 1);
+}
+
+#[test]
+fn destroying_a_subtree_then_its_children_is_quiet() {
+    let mut b = Builder::new();
+    let parent = b.element(BODY, "div", &[]);
+    let child = b.element(parent, "span", &[]);
+    let kept = b.element(BODY, "p", &[]);
+    let mut core = b.core();
+    let words = [
+        op::REMOVE,
+        parent,
+        op::DESTROY,
+        parent,
+        op::DESTROY,
+        child,
+        op::DESTROY,
+        child,
+    ];
+    core.apply(&words, &[])
+        .expect("destroying freed nodes applies");
+    assert!(core.absolute_frame(parent).is_none());
+    assert!(core.absolute_frame(child).is_none());
+    assert!(core.absolute_frame(kept).is_some());
+}
+
+#[test]
+fn destroying_pinned_nodes_before_layout_is_safe() {
+    let mut b = Builder::new();
+    let scroller = b.element(BODY, "div", &[("style", "height: 50px; overflow: auto")]);
+    let sticky = b.element(
+        scroller,
+        "div",
+        &[("style", "position: sticky; top: 0; height: 10px")],
+    );
+    let fixed = b.element(
+        scroller,
+        "div",
+        &[("style", "position: fixed; top: 0; width: 5px; height: 5px")],
+    );
+    b.element(scroller, "div", &[("style", "height: 200px")]);
+    let mut core = b.core();
+    core.update();
+    core.set_scroll(scroller, 0.0, 20.0);
+    core.update();
+    let words = [
+        op::REMOVE,
+        sticky,
+        op::REMOVE,
+        fixed,
+        op::DESTROY,
+        sticky,
+        op::DESTROY,
+        fixed,
+    ];
+    core.apply(&words, &[])
+        .expect("removing and destroying applies");
+    core.set_scroll(scroller, 0.0, 30.0);
+    assert_ne!(core.hit_test(12.0, 12.0), Some(sticky));
+    core.update();
+    assert!(core.absolute_frame(sticky).is_none());
+    assert!(core.absolute_frame(fixed).is_none());
+}
+
+#[test]
+fn destroying_a_shadow_root_before_its_host_is_safe() {
+    let mut b = Builder::new();
+    let host = b.element(BODY, "div", &[]);
+    let light = b.element(host, "p", &[]);
+    let root = b.next;
+    b.next += 1;
+    b.words.extend([op::ATTACH_SHADOW, host, root]);
+    let inner = b.element(root, "div", &[]);
+    let slot = b.element(inner, "slot", &[]);
+    b.words.extend([
+        op::ASSIGN_SLOT,
+        slot,
+        op::NONE,
+        op::ASSIGN_SLOT,
+        slot,
+        light,
+    ]);
+    let mut core = b.core();
+    core.update();
+    let words = [
+        op::REMOVE,
+        host,
+        op::DESTROY,
+        root,
+        op::DESTROY,
+        host,
+        op::DESTROY,
+        inner,
+        op::DESTROY,
+        light,
+    ];
+    core.apply(&words, &[])
+        .expect("destroying in any order applies");
+    core.update();
+    for id in [host, light, root, inner, slot] {
+        assert!(core.absolute_frame(id).is_none());
+    }
 }

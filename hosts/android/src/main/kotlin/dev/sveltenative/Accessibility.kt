@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityNodeProvider
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -586,7 +587,10 @@ internal class Accessibility(
 
     private fun labeledField(id: Int): View? {
       val field = field(id) ?: return null
-      if (items[id]?.kind == EMBEDDED) return field
+      if (items[id]?.kind == EMBEDDED) {
+        (field as? FrameView)?.label = items[id]?.label ?: ""
+        return field
+      }
       if ((field.accessibilityDelegate as? FieldDelegate)?.provider !== this) field.accessibilityDelegate = FieldDelegate(id, this)
       return field
     }
@@ -764,7 +768,13 @@ internal class Accessibility(
         out.put("label", item.label)
       } else if (fieldInfo != null) {
         fieldInfo.getBoundsInScreen(frame)
-        out.put("label", fieldInfo.hintText?.toString() ?: "")
+        val label =
+          if (item.kind == EMBEDDED) {
+            AccessibilityNodeInfoCompat.wrap(fieldInfo).containerTitle?.toString() ?: (field as? FrameView)?.label
+          } else {
+            fieldInfo.hintText?.toString()
+          }
+        out.put("label", label ?: "")
         if (!fieldInfo.isEnabled) out.put("disabled", true)
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())

@@ -326,7 +326,7 @@ fn font_family(value: &str) -> String {
         .filter_map(|item| family(item.trim()))
         .collect();
     if families.is_empty() {
-        "system-ui".to_owned()
+        "Times".to_owned()
     } else {
         families.join(", ")
     }
@@ -412,6 +412,10 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
             ]),
         ),
         "gap" => (Shape::Pair, list(&["row-gap", "column-gap"])),
+        "contain-intrinsic-size" => (
+            Shape::Pair,
+            list(&["contain-intrinsic-width", "contain-intrinsic-height"]),
+        ),
         "overflow" => (Shape::Pair, list(&["overflow-x", "overflow-y"])),
         "overscroll-behavior" => (
             Shape::Pair,

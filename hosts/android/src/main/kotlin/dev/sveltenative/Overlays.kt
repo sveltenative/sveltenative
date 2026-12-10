@@ -890,11 +890,11 @@ internal class Overlays(private val root: SvelteNativeView) {
           }
         }
       icon(entry)?.let { item.icon = it }
-      if (kind != "submenu") keepOpen(item)
+      if (kind != "submenu") keepOpen(item, menu)
       refresh(item, entry)
     }
 
-    private fun keepOpen(item: MenuItem) {
+    private fun keepOpen(item: MenuItem, menu: android.view.Menu) {
       item.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
       item.actionView = View(root.context)
       item.setOnActionExpandListener(
@@ -905,7 +905,7 @@ internal class Overlays(private val root: SvelteNativeView) {
         },
       )
       item.setOnMenuItemClickListener {
-        ids[it.itemId]?.let(::select)
+        ids[it.itemId]?.let { id -> select(id, menu) }
         false
       }
     }
@@ -918,11 +918,12 @@ internal class Overlays(private val root: SvelteNativeView) {
       if (kind == "checkbox" || (kind == "radio" && checked)) item.isChecked = checked
     }
 
-    private fun select(id: String) {
+    private fun select(id: String, from: android.view.Menu) {
       val reply = send(handle, "select", JSONObject().put("id", id))
       val selected = runCatching { JSONObject(reply) }.getOrNull()
       val fresh = selected?.optJSONArray("items")
       if (selected?.optBoolean("keep") != true || fresh == null) {
+        from.close()
         popup?.dismiss()
         return
       }

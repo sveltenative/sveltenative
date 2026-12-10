@@ -6,7 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.security.MessageDigest
 import okhttp3.Call
 import okhttp3.Callback
@@ -227,46 +226,14 @@ internal class Fonts(
   }
 
   private fun coverage(data: ByteArray): List<IntRange>? {
-    val bytes = ByteBuffer.wrap(data)
-    fun u16(at: Int) = bytes.getShort(at).toInt() and 0xffff
-    val cmap = (0 until u16(4)).map { 12 + it * 16 }.firstOrNull { bytes.getInt(it) == CMAP }?.let { bytes.getInt(it + 8) } ?: return null
-    var table = -1
-    var format = 0
-    for (record in (0 until u16(cmap + 2)).map { cmap + 4 + it * 8 }) {
-      val platform = u16(record)
-      val encoding = u16(record + 2)
-      val offset = cmap + bytes.getInt(record + 4)
-      val kind = u16(offset)
-      val unicode = platform == 0 || platform == 3 && (encoding == 1 || encoding == 10)
-      if (unicode && kind == 12 || unicode && kind == 4 && format != 12) {
-        table = offset
-        format = kind
-      }
-    }
-    val out = ArrayList<IntRange>()
-    when (format) {
-      12 -> for (group in 0 until bytes.getInt(table + 12)) {
-        val at = table + 16 + group * 12
-        out += bytes.getInt(at)..bytes.getInt(at + 4)
-      }
-      4 -> {
-        val segments = u16(table + 6) / 2
-        for (segment in 0 until segments) {
-          val end = u16(table + 14 + segment * 2)
-          val start = u16(table + 16 + segments * 2 + segment * 2)
-          if (start != 0xffff) out += start..end
-        }
-      }
-      else -> return null
-    }
-    return out.sortedBy { it.first }
+    val pairs = host().fontCoverage(data) ?: return null
+    return List(pairs.size / 2) { pairs[it * 2]..pairs[it * 2 + 1] }
   }
 
   private fun digest(text: String): String =
     MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
   private companion object {
-    const val CMAP = 0x636d6170
     val FORMATS =
       setOf(
         "", "woff", "woff2", "truetype", "opentype", "woff-variations", "woff2-variations", "truetype-variations",

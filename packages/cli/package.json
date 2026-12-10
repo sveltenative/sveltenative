@@ -15,6 +15,7 @@
     "./internal/android": "./src/android.ts",
     "./internal/build": "./src/build.ts",
     "./internal/ios": "./src/ios.ts",
+    "./internal/servers": "./src/servers.ts",
     "./internal/stamp": "./src/stamp.ts"
   },
   "bin": {

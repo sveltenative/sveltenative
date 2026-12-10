@@ -139,6 +139,60 @@ it("delivers the frame's messages to the page with origin and source", async () 
   await app.destroy();
 });
 
+it("reports a message listener that throws as an uncaught error", async () => {
+  const { app, remote } = setup();
+  const frame = app.natives.frame(remote);
+  await tick();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const failure = new Error("boom");
+  const fail = (): void => {
+    throw failure;
+  };
+  const errors: Array<ErrorEvent> = [];
+  const listener = (event: ErrorEvent): void => {
+    errors.push(event);
+  };
+  addEventListener("message", fail);
+  addEventListener("error", listener);
+  frame.reply("hi");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]?.error).toBe(failure);
+  expect(errors[0]?.message).toBe("Uncaught Error: boom");
+  expect(logged).toHaveBeenCalledWith("Uncaught", failure);
+  logged.mockClear();
+  const shouldCancel = vi.fn((): boolean => true);
+  Reflect.set(globalThis, "onerror", shouldCancel);
+  frame.reply("again");
+  Reflect.set(globalThis, "onerror", null);
+  removeEventListener("message", fail);
+  removeEventListener("error", listener);
+  expect(shouldCancel).toHaveBeenCalledWith(
+    "Uncaught Error: boom",
+    expect.any(String),
+    expect.any(Number),
+    expect.any(Number),
+    failure,
+  );
+  expect(logged).not.toHaveBeenCalled();
+  logged.mockRestore();
+  await app.destroy();
+});
+
+it("loads same-origin and srcdoc frames from the app's files", async () => {
+  const { app, remote } = setup();
+  const local = app.find((element) => element.classList.contains("local"));
+  expect(app.natives.frame(local).isLocal).toBe(true);
+  const before = app.natives.frame(remote);
+  expect(before.isLocal).toBe(false);
+  remote.setAttribute("src", "/widget.html");
+  app.settle();
+  const after = app.natives.frame(remote);
+  expect(after).not.toBe(before);
+  expect(after.isLocal).toBe(true);
+  expect(after.attributes.get("src")).toBe("http://app.test/widget.html");
+  await app.destroy();
+});
+
 it("keeps a cross-origin frame's window opaque", async () => {
   const { app, remote } = setup();
   const target = windowOf(remote);

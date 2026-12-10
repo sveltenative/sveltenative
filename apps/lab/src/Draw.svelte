@@ -297,6 +297,30 @@
       <input type="radio" checked />
       <fieldset disabled><input type="checkbox" /></fieldset>
     </div>
+  {:else if page === "decorations"}
+    <div class="decorations">
+      <p class="deco-outer">
+        Outer <span class="deco-strike">inner</span>
+        <span class="deco-wavy">wavy</span>
+      </p>
+      <div class="deco-flex">
+        flex <span class="deco-chip">item</span>
+        <span class="deco-pinned">pinned</span>
+      </div>
+      <p class="deco-under">
+        a <span class="deco-chip">chip</span> b
+        <span class="deco-pinned">abs</span>
+      </p>
+      <div class="deco-under">
+        block
+        <div>nested block</div>
+      </div>
+      <p>
+        <a href="/">link <span class="deco-gray">gray</span></a>
+        <del>deleted <span class="deco-gray">gray</span></del>
+      </p>
+      <p class="deco-plain">Default font</p>
+    </div>
   {:else if page === "scroll"}
     {#each rows as row (row)}
       <article class="row">
@@ -313,10 +337,127 @@
         </div>
       </article>
     {/each}
+  {:else if page === "tables"}
+    <table class="captioned">
+      <caption>Caption</caption>
+      <tbody>
+        <tr><td>A</td><td>B</td></tr>
+        <tr><td>C</td><td>D</td></tr>
+      </tbody>
+    </table>
+    <table class="separated">
+      <tbody class="group">
+        <tr class="line"><td>A</td><td>B</td></tr>
+        <tr class="line"><td>C</td><td>D</td></tr>
+      </tbody>
+    </table>
+    <table class="collapsed">
+      <tbody>
+        <tr>
+          <td class="double">Double</td>
+          <td class="dotted">Dotted</td>
+          <td class="dashed">Dashed</td>
+        </tr>
+        <tr>
+          <td class="dashed">Dashed</td>
+          <td class="double">Double</td>
+          <td class="dotted">Dotted</td>
+        </tr>
+      </tbody>
+    </table>
+  {:else if page === "stacking"}
+    <div class="stack-row">
+      <div class="stack-clip">
+        <div class="stack-raised">raised</div>
+      </div>
+      <div class="stack-after">after</div>
+    </div>
+    <div class="stack-row">
+      <div class="stack-clip">
+        <div class="stack-escape">escape</div>
+      </div>
+    </div>
+    <div class="stack-row">
+      <p class="stack-line">overflowing text over a later block</p>
+      <div class="stack-cover"></div>
+    </div>
+    <div class="stack-row">
+      text <span class="stack-lifted">lifted</span> more
+      <div class="stack-cover"></div>
+    </div>
+  {:else if page === "3d"}
+    <div class="scene3d">
+      <div class="cube3d">
+        <div class="face3d front3d">front</div>
+        <div class="face3d back3d">back</div>
+        <div class="face3d side3d">side</div>
+      </div>
+    </div>
+    <div class="scene3d">
+      <div class="stage3d">
+        <div class="sheet3d behind3d">behind</div>
+        <div class="sheet3d ahead3d">ahead</div>
+      </div>
+    </div>
+    <div class="scene3d">
+      <div class="card3d turned3d">hidden</div>
+      <div class="card3d">front</div>
+      <div class="card3d flipped3d">flipped</div>
+    </div>
   {/if}
 </main>
 
 <style>
+  .decorations {
+    position: relative;
+    display: grid;
+    gap: 12px;
+    font-family: sans-serif;
+    font-size: 22px;
+  }
+
+  .deco-outer {
+    text-decoration: underline red;
+  }
+
+  .deco-strike {
+    color: blue;
+    text-decoration: line-through;
+  }
+
+  .deco-wavy {
+    text-decoration: underline wavy green;
+  }
+
+  .deco-flex {
+    display: flex;
+    gap: 8px;
+    text-decoration: underline;
+  }
+
+  .deco-chip {
+    display: inline-block;
+    padding: 0 4px;
+    background: #e0e7ff;
+  }
+
+  .deco-pinned {
+    position: absolute;
+    right: 0;
+  }
+
+  .deco-under {
+    text-decoration: underline overline;
+  }
+
+  .deco-gray {
+    color: #9ca3af;
+  }
+
+  .deco-plain {
+    font-family: initial;
+  }
+
   .draw {
     padding: 70px 12px 24px;
     background: #ffffff;
@@ -821,5 +962,205 @@
 
   .row-shadow {
     filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4));
+  }
+
+  .captioned {
+    margin-bottom: 16px;
+    border: 4px solid #7c3aed;
+    background: #fde68a;
+    box-shadow: 0 4px 8px rgb(0 0 0 / 0.3);
+  }
+
+  .captioned caption {
+    padding: 4px;
+    background: #e5e7eb;
+  }
+
+  .captioned td {
+    padding: 6px 12px;
+    background: #ffffff;
+  }
+
+  .separated {
+    margin-bottom: 16px;
+    border-spacing: 6px;
+  }
+
+  .separated .group {
+    border: 4px solid #dc2626;
+    background: #dbeafe;
+  }
+
+  .separated .line {
+    border: 3px solid #16a34a;
+  }
+
+  .separated td {
+    padding: 6px 12px;
+    border: 1px solid #111827;
+  }
+
+  .stack-row {
+    position: relative;
+    height: 90px;
+    margin-bottom: 12px;
+    isolation: isolate;
+  }
+
+  .stack-clip {
+    height: 60px;
+    overflow: hidden;
+    background: #e5e7eb;
+  }
+
+  .stack-raised {
+    position: relative;
+    z-index: 1;
+    height: 50px;
+    background: #2563eb;
+    color: #ffffff;
+  }
+
+  .stack-after {
+    margin-top: -30px;
+    height: 40px;
+    background: #f59e0b;
+  }
+
+  .stack-escape {
+    position: absolute;
+    top: 30px;
+    left: 40px;
+    width: 120px;
+    height: 60px;
+    background: #16a34a;
+    color: #ffffff;
+  }
+
+  .stack-line {
+    margin: 0;
+    width: 120px;
+    white-space: nowrap;
+    font-size: 20px;
+  }
+
+  .stack-cover {
+    margin-top: -20px;
+    margin-left: 60px;
+    height: 40px;
+    background: #fca5a5;
+  }
+
+  .stack-lifted {
+    position: relative;
+    top: 10px;
+    z-index: 1;
+    background: #fde047;
+  }
+
+  .scene3d {
+    position: relative;
+    height: 130px;
+    perspective: 500px;
+  }
+
+  .cube3d {
+    position: absolute;
+    left: 100px;
+    top: 10px;
+    width: 120px;
+    height: 100px;
+    transform-style: preserve-3d;
+    transform: rotateY(35deg) rotateX(-15deg);
+  }
+
+  .face3d {
+    position: absolute;
+    width: 120px;
+    height: 100px;
+    color: #ffffff;
+    font-size: 20px;
+  }
+
+  .front3d {
+    transform: translateZ(60px);
+    background: #0d9488;
+  }
+
+  .back3d {
+    transform: rotateY(180deg) translateZ(60px);
+    backface-visibility: hidden;
+    background: #b45309;
+  }
+
+  .side3d {
+    transform: rotateY(-90deg) translateZ(60px);
+    background: #7c3aed;
+  }
+
+  .stage3d {
+    width: 300px;
+    height: 110px;
+    background: #fef3c7;
+    transform-style: preserve-3d;
+  }
+
+  .sheet3d {
+    position: absolute;
+    top: 20px;
+    width: 140px;
+    height: 70px;
+    color: #ffffff;
+  }
+
+  .behind3d {
+    left: 20px;
+    transform: translateZ(-60px);
+    background: #dc2626;
+  }
+
+  .ahead3d {
+    left: 120px;
+    transform: translateZ(40px) rotateX(25deg);
+    background: #2563eb;
+  }
+
+  .card3d {
+    display: inline-block;
+    width: 90px;
+    height: 90px;
+    background: #0d9488;
+    color: #ffffff;
+  }
+
+  .turned3d {
+    transform: rotateY(180deg);
+    backface-visibility: hidden;
+  }
+
+  .flipped3d {
+    transform: rotateY(180deg);
+  }
+
+  .collapsed {
+    border-collapse: collapse;
+    border: 2px solid #111827;
+  }
+
+  .collapsed td {
+    padding: 8px 10px;
+    background: #f3f4f6;
+  }
+
+  .collapsed .double {
+    border: 7px double #dc2626;
+  }
+
+  .collapsed .dotted {
+    border: 4px dotted #2563eb;
+  }
+
+  .collapsed .dashed {
+    border: 3px dashed #16a34a;
   }
 </style>

@@ -7,6 +7,9 @@ import {
   DOMMatrixReadOnly,
   DOMPoint,
   DOMPointReadOnly,
+  DOMRect,
+  DOMRectList,
+  DOMRectReadOnly,
   matrixInit,
 } from "./geometry.ts";
 
@@ -1953,5 +1956,8 @@ export const canvasGlobals = {
   DOMMatrixReadOnly,
   DOMPoint,
   DOMPointReadOnly,
+  DOMRect,
+  DOMRectList,
+  DOMRectReadOnly,
   createImageBitmap,
 };
