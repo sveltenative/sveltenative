@@ -180,7 +180,7 @@ Without `locales`, the plugin reads them from a Paraglide project's `project.inl
 
 This isn't free. With one locale, the polyfills add 1.55 MB minified (423 KB gzipped), plus about 330 KB for each extra locale. The first use of each API costs time too: about 10 ms for `PluralRules`, 21 ms for `NumberFormat`, and around 180 ms for `DateTimeFormat`, measured on the iOS simulator.
 
-`navigator.language` and `navigator.languages` follow the device's preferred languages, as in a browser. When a polyfill stands in, its default locale is the first of those languages that you bundled, or `en` otherwise. The plugin always bundles `en`, because some libraries ask for `en-US` by name.
+`navigator.language` and `navigator.languages` follow the device's preferred languages, as in a browser. If you bundled that language, a polyfill that stands in for an `Intl` API uses `navigator.language` as its default locale, the same locale a native `Intl` reports. If you didn't, the polyfill formats in `en-US`. The plugin always bundles `en`, because some libraries ask for `en-US` by name.
 
 ## `document.fonts`
 

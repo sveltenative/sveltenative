@@ -39,7 +39,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 These are the differences you're most likely to hit (the [web APIs](web-apis) guide covers the DOM facade in detail):
 
-- when a FormatJS polyfill stands in for an `Intl` API, its default locale is the first of the device's preferred languages that you bundled, or `en` (if you need a specific one, pass a locale every time you format)
 - a selection over text that isn't editable exists only in JavaScript, so nothing on screen highlights it and the user can't select that text with a touch
 - a selection the user makes in a text field reports its `selectionDirection` as `"none"`
 - `XMLHttpRequest` doesn't support synchronous requests
