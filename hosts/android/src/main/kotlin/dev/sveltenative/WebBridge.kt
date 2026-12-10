@@ -90,8 +90,8 @@ internal class WebBridge(
     if (isKnown) emit("scale", 0.0, JSONObject().put("scale", next.toDouble()))
   }
 
-  fun selectionChanged(id: Int, start: Int, end: Int) =
-    emit("selection", id.toDouble(), JSONObject().put("start", start).put("end", end).put("direction", "none"))
+  fun selectionChanged(id: Int, anchor: Int, focus: Int) =
+    emit("selection", id.toDouble(), JSONObject().put("anchor", anchor).put("focus", focus))
 
   fun reset() {
     generation++
@@ -133,7 +133,8 @@ internal class WebBridge(
 
   private fun select(id: Int, detail: JSONObject) {
     val start = detail.optInt("start")
-    view.field(id)?.select(start, detail.optInt("end", start))
+    val end = detail.optInt("end", start)
+    if (detail.optString("direction") == "backward") view.field(id)?.select(end, start) else view.field(id)?.select(start, end)
   }
 
   private fun showBubble(detail: JSONObject) {

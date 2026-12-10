@@ -16,6 +16,7 @@ import {
 import {
   attachRangeDocument,
   controlSelection,
+  directionOf,
   moveCaretToEnd,
   onControlSelection,
   queueSelectionChange,
@@ -1943,9 +1944,11 @@ onHostEvent("file.picked", (id, { files }, data) => {
 onHostEvent("selection", (id, detail) => {
   const element = bridge.element(id);
   if (element?.isSelectable !== true) return;
-  const start = Number(detail.start);
-  const end = Number(detail.end);
-  selectControl(element, start, end, String(detail.direction ?? "none"), {
+  const anchor = Number(detail.anchor);
+  const focus = Number(detail.focus);
+  const start = Math.min(anchor, focus);
+  const end = Math.max(anchor, focus);
+  selectControl(element, start, end, directionOf(anchor, focus), {
     isSelectFired: start !== end,
     isPushed: false,
   });

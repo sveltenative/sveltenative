@@ -1,4 +1,5 @@
 import type { Host } from "./host.ts";
+import { directionOf } from "./dom/selection.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { decodeRange, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
@@ -305,14 +306,13 @@ export class HeadlessWeb {
     this.emit("scale", 0, { scale });
   }
 
-  selectRange(
-    id: number,
-    start: number,
-    end: number,
-    direction = "none",
-  ): void {
-    this.selections.set(id, { start, end, direction });
-    this.emit("selection", id, { start, end, direction });
+  selectRange(id: number, anchor: number, focus: number): void {
+    this.selections.set(id, {
+      start: Math.min(anchor, focus),
+      end: Math.max(anchor, focus),
+      direction: directionOf(anchor, focus),
+    });
+    this.emit("selection", id, { anchor, focus });
   }
 
   choose(files: Array<HeadlessFile>): void {

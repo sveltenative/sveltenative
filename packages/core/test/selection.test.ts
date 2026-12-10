@@ -30,10 +30,18 @@ it("keeps a text field's selection in sync with the native field both ways", asy
     name.selectionStart,
     name.selectionEnd,
     name.selectionDirection,
-  ]).toEqual([0, 4, "none"]);
+  ]).toEqual([0, 4, "forward"]);
   expect(document.getSelection().toString()).toBe("hell");
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(events).toEqual(["selectionchange", "select"]);
+  app.web.selectRange(name.nodeId, 4, 1);
+  expect([
+    name.selectionStart,
+    name.selectionEnd,
+    name.selectionDirection,
+  ]).toEqual([1, 4, "backward"]);
+  app.web.selectRange(name.nodeId, 3, 3);
+  expect(name.selectionDirection).toBe("none");
   app.web.selectRange(name.nodeId, 2, 2);
   app.type(name, "!");
   expect([name.value, name.selectionStart]).toEqual(["hello!", 6]);

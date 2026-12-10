@@ -87,6 +87,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private let control: (UInt32) -> (any TextControl)?
   private let bottomInset: () -> CGFloat
   private var uploads: Dictionary<UInt32, Upload> = [:]
+  private var selections: Dictionary<UInt32, (start: Int, end: Int, anchor: Int)> = [:]
   private var sockets: Dictionary<Double, URLSessionWebSocketTask> = [:]
   private var socketIDs: Dictionary<Int, Double> = [:]
   private var socketSession: URLSession?
@@ -146,11 +147,18 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     guard let range = control.selectedTextRange else { return }
     let start = control.offset(from: control.beginningOfDocument, to: range.start)
     let end = control.offset(from: control.beginningOfDocument, to: range.end)
-    emit("selection", Double(control.nodeID), ["start": start, "end": end, "direction": "none"])
+    var anchor = start
+    if let last = selections[control.nodeID], start != end {
+      if start == last.start, end == last.end { anchor = last.anchor }
+      else if end == last.end { anchor = end }
+    }
+    selections[control.nodeID] = (start, end, anchor)
+    emit("selection", Double(control.nodeID), ["anchor": anchor, "focus": anchor == start ? end : start])
   }
 
   func reset() {
     generation += 1
+    selections.removeAll()
     for task in sockets.values { task.cancel(with: .goingAway, reason: nil) }
     sockets.removeAll()
     socketIDs.removeAll()
@@ -211,7 +219,9 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private func select(_ id: UInt32, _ detail: Dictionary<String, Any>) {
     guard let control = control(id) else { return }
     let start = detail["start"] as? Int ?? 0
-    let range = NSRange(location: start, length: max(0, (detail["end"] as? Int ?? start) - start))
+    let end = detail["end"] as? Int ?? start
+    selections[id] = (start, end, detail["direction"] as? String == "backward" ? end : start)
+    let range = NSRange(location: start, length: max(0, end - start))
     control.requestedSelection = range
     control.select(range)
   }
