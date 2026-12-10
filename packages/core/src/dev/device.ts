@@ -1,4 +1,3 @@
-import "#web/globals";
 import { host } from "#host";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";

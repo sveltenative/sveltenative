@@ -124,6 +124,26 @@ it("drives the app over the hub", async () => {
   expect(a11y).toContain('"role":"button","focusable":true,"name":"+"');
 });
 
+it("gives the app the same web classes that the globals use", async () => {
+  expect(
+    await drive("eval", [
+      `(() => {
+        const rect = document.body.getBoundingClientRect();
+        const copy = structuredClone(rect);
+        const blob = structuredClone(new Blob(["a"]));
+        return [
+          rect.constructor === window.DOMRect,
+          copy instanceof DOMRect,
+          copy.width === rect.width,
+          structuredClone(new DOMRectReadOnly(1, 2, 3, 4)) instanceof DOMRectReadOnly,
+          blob instanceof Blob,
+          new Event("x") instanceof Event,
+        ];
+      })()`,
+    ]),
+  ).toEqual([true, true, true, true, true, true]);
+});
+
 it("drags a finger through the host's touch handling", async () => {
   await drive("eval", [
     "globalThis.dragged = []; for (const type of ['pointerdown', 'pointermove', 'pointerup']) document.body.addEventListener(type, (event) => dragged.push(event.type + ' ' + Math.round(event.clientX))); 0",

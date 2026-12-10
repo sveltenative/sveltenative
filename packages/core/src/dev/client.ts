@@ -38,7 +38,11 @@ function receiveVite(payload: Payload): void {
   vite.deliver?.(payload as HotPayload);
 }
 
-async function boot(entry: string, driver: string): Promise<void> {
+async function boot(
+  entry: string,
+  driver: string,
+  globals: string,
+): Promise<void> {
   const runner = new ModuleRunner(
     {
       transport,
@@ -73,6 +77,7 @@ async function boot(entry: string, driver: string): Promise<void> {
       : undefined;
   };
   try {
+    await runner.import(globals);
     await runner.import(driver);
     await runner.import(entry);
   } catch (error) {
@@ -83,5 +88,5 @@ async function boot(entry: string, driver: string): Promise<void> {
 listen((message) => {
   if (message.channel === "vite") receiveVite(message.payload as Payload);
   else if (message.channel === "start")
-    void boot(message.entry, message.driver);
+    void boot(message.entry, message.driver, message.globals);
 });
