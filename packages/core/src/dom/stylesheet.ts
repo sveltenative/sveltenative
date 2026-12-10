@@ -14,6 +14,7 @@ import {
   watchSheetOwners,
 } from "#renderer";
 import { dispatch, DOMException, Event, trust } from "#web/events";
+import { illegal } from "#web/idl";
 import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
 
 type Scope = {
@@ -217,36 +218,184 @@ class CSSStyleSheet extends cssom.CSSStyleSheet {
   }
 }
 
-class StyleSheetList {
-  private readonly scope: Scope;
+const sheetScopes = new WeakMap<object, Scope>();
+const LIST = Symbol("StyleSheetList");
 
-  constructor(scope: Scope) {
-    this.scope = scope;
-    return new Proxy(this, {
+function isIndex(key: string | symbol): key is string {
+  return typeof key === "string" && /^\d+$/.test(key);
+}
+
+function listScope(list: object): Scope {
+  const scope = sheetScopes.get(list);
+  if (scope == null) throw illegal();
+  return scope;
+}
+
+class StyleSheetList {
+  constructor(token?: symbol, scope?: Scope) {
+    if (token !== LIST || scope == null)
+      throw new TypeError(
+        "Failed to construct 'StyleSheetList': Illegal constructor",
+      );
+    const list = new Proxy(this, {
       get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key))
-          return target.item(Number(key)) ?? undefined;
+        if (isIndex(key)) return orderedSheets(scope)[Number(key)];
         return Reflect.get(target, key, receiver) as unknown;
       },
       has(target, key) {
-        if (typeof key === "string" && /^\d+$/.test(key))
-          return Number(key) < target.length;
+        if (isIndex(key)) return Number(key) < orderedSheets(scope).length;
         return Reflect.has(target, key);
       },
+      ownKeys(target) {
+        return [
+          ...orderedSheets(scope).map((_, index) => String(index)),
+          ...Reflect.ownKeys(target),
+        ];
+      },
+      getOwnPropertyDescriptor(target, key) {
+        const sheet = isIndex(key) ? orderedSheets(scope)[Number(key)] : null;
+        if (sheet == null) return Reflect.getOwnPropertyDescriptor(target, key);
+        return {
+          value: sheet,
+          writable: false,
+          enumerable: true,
+          configurable: true,
+        };
+      },
     });
+    sheetScopes.set(list, scope);
+    return list;
   }
 
   get length(): number {
-    return orderedSheets(this.scope).length;
+    return orderedSheets(listScope(this)).length;
   }
 
   item(index: number): CSSStyleSheet | null {
-    return orderedSheets(this.scope)[index] ?? null;
+    return orderedSheets(listScope(this))[index] ?? null;
   }
 
   *[Symbol.iterator](): Iterator<CSSStyleSheet> {
-    yield* orderedSheets(this.scope);
+    yield* orderedSheets(listScope(this));
   }
+}
+
+const hiddenFields = new WeakMap<object, Record<string, unknown>>();
+
+function ruleList(rules: Array<unknown>): object {
+  const target: object = Object.create(
+    Object.getPrototypeOf(rules) as object | null,
+  ) as object;
+  return new Proxy(target, {
+    get(object, key, receiver) {
+      if (key === "length") return rules.length;
+      if (isIndex(key)) return rules[Number(key)];
+      return Reflect.get(object, key, receiver) as unknown;
+    },
+    set(object, key, value: unknown, receiver) {
+      if (key === "length") rules.length = Number(value);
+      else if (isIndex(key)) rules[Number(key)] = value;
+      else return Reflect.set(object, key, value, receiver);
+      return true;
+    },
+    has(object, key) {
+      if (key === "length") return true;
+      if (isIndex(key)) return Number(key) < rules.length;
+      return Reflect.has(object, key);
+    },
+    deleteProperty(object, key) {
+      if (!isIndex(key)) return Reflect.deleteProperty(object, key);
+      Reflect.deleteProperty(rules, key);
+      return true;
+    },
+    ownKeys(object) {
+      return [...Array.from(rules.keys(), String), ...Reflect.ownKeys(object)];
+    },
+    getOwnPropertyDescriptor(object, key) {
+      if (!isIndex(key) || Number(key) >= rules.length)
+        return Reflect.getOwnPropertyDescriptor(object, key);
+      return {
+        value: rules[Number(key)],
+        writable: false,
+        enumerable: true,
+        configurable: true,
+      };
+    },
+    defineProperty(object, key, descriptor) {
+      if (!isIndex(key)) return Reflect.defineProperty(object, key, descriptor);
+      rules[Number(key)] = descriptor.value;
+      return true;
+    },
+  });
+}
+
+function setHidden(object: object, name: string, value: unknown): void {
+  let fields = hiddenFields.get(object);
+  if (fields == null) {
+    fields = {};
+    hiddenFields.set(object, fields);
+  }
+  fields[name] =
+    name === "__cssRules" && Array.isArray(value) ? ruleList(value) : value;
+}
+
+function hideFields(prototype: object, names: Array<string>): void {
+  for (const name of names)
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      get(this: object): unknown {
+        return hiddenFields.get(this)?.[name];
+      },
+      set(this: object, value: unknown) {
+        setHidden(this, name, value);
+      },
+    });
+}
+
+const HIDDEN = [
+  "__baseURL",
+  "__conditionText",
+  "__constructed",
+  "__cssRules",
+  "__disallowModification",
+  "__end",
+  "__ends",
+  "__href",
+  "__inherits",
+  "__initialValue",
+  "__layerName",
+  "__media",
+  "__name",
+  "__namespaceURI",
+  "__ownerNode",
+  "__ownerRule",
+  "__parentRule",
+  "__parentStyleSheet",
+  "__parseId",
+  "__prefix",
+  "__props",
+  "__selectorText",
+  "__start",
+  "__starts",
+  "__style",
+  "__styleSheet",
+  "__supportsText",
+  "__syntax",
+  "__title",
+];
+
+function hideMediaLength(): void {
+  const lengths = new WeakMap<object, number>();
+  Object.defineProperty(cssom.MediaList.prototype, "length", {
+    configurable: true,
+    enumerable: true,
+    get(this: object): number {
+      return lengths.get(this) ?? 0;
+    },
+    set(this: object, value: unknown) {
+      lengths.set(this, Number(value));
+    },
+  });
 }
 
 function watchPrototype(prototype: object): void {
@@ -312,18 +461,28 @@ function matchKeyframes(): void {
     Object.getOwnPropertyDescriptor(prototype, "cssText") ?? {},
     "get",
   );
+  const spaced: object =
+    typeof serialize === "function"
+      ? (Object.create(prototype, {
+          cssText: {
+            configurable: true,
+            get(this: object) {
+              return String(Reflect.apply(serialize, this, [])).replace(
+                " {\n",
+                " { \n",
+              );
+            },
+          },
+        }) as object)
+      : prototype;
   Object.defineProperty(prototype, "name", {
     configurable: true,
     get(this: object) {
       return names.get(this) ?? "";
     },
     set(this: object, value: unknown) {
-      if (typeof serialize === "function" && !names.has(this))
-        Object.defineProperty(this, "cssText", {
-          configurable: true,
-          get: () =>
-            String(Reflect.apply(serialize, this, [])).replace(" {\n", " { \n"),
-        });
+      if (Object.getPrototypeOf(this) === prototype)
+        Object.setPrototypeOf(this, spaced);
       names.set(this, String(value));
       edited(this);
     },
@@ -409,18 +568,23 @@ function closeLastDescriptor(): void {
   const prototype: object = cssom.CSSPropertyRule.prototype;
   const parse: unknown = Reflect.get(prototype, "parse");
   if (typeof parse !== "function") return;
+  const closed = Object.create(prototype, {
+    parse: {
+      configurable: true,
+      value(this: object, text: string): unknown {
+        return Reflect.apply(parse, this, [text.replace(/;?\s*\}\s*$/, ";}")]);
+      },
+    },
+  }) as object;
   Object.defineProperty(prototype, "__name", {
     configurable: true,
-    get: () => "",
+    get(this: object): unknown {
+      return hiddenFields.get(this)?.__name;
+    },
     set(this: object, value: unknown) {
-      Object.defineProperties(this, {
-        __name: { value, writable: true, enumerable: true, configurable: true },
-        parse: {
-          configurable: true,
-          value: (text: string): unknown =>
-            Reflect.apply(parse, this, [text.replace(/;?\s*\}\s*$/, ";}")]),
-        },
-      });
+      if (Object.getPrototypeOf(this) === prototype)
+        Object.setPrototypeOf(this, closed);
+      setHidden(this, "__name", value);
     },
   });
 }
@@ -567,6 +731,10 @@ function setUp(): Record<string, unknown> {
   const globals: Record<string, unknown> = {};
   matchChromiumRuleErrors();
   const errors = { DOMException, TypeError, RangeError, SyntaxError };
+  for (const prototype of [cssom.CSSRule.prototype, cssom.StyleSheet.prototype])
+    hideFields(prototype, HIDDEN);
+  hideFields(RuleStyle.prototype, ["__starts", "__ends"]);
+  hideMediaLength();
   for (const [name, value] of Object.entries(cssom)) {
     if (typeof value !== "function" || !EXPOSED.has(name)) continue;
     Object.defineProperty(value, "name", { value: name });
@@ -883,7 +1051,7 @@ function sheetList(scopeId: number | undefined): StyleSheetList {
   const scope = scopeOf(scopeId);
   const found = sheetLists.get(scope);
   if (found != null) return found;
-  const list = new StyleSheetList(scope);
+  const list = new StyleSheetList(LIST, scope);
   sheetLists.set(scope, list);
   return list;
 }
