@@ -439,5 +439,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
 - A full-page navigation in a release app is untested on Android.
+- Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

@@ -1602,3 +1602,19 @@ fn wide_gamut_colors_reach_the_hosts_as_extended_srgb() {
         assert_eq!((color.r, color.g, color.b), (1.0, 0.0, 0.0));
     });
 }
+
+#[test]
+fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .scroller { position: relative; height: 40px; overflow-y: auto; }
+         .scroller > div { height: 100px; }
+         .after { height: 20px; }",
+    );
+    let scroller = b.element(BODY, "div", &[("class", "scroller")]);
+    b.element(scroller, "div", &[]);
+    let after = b.element(BODY, "div", &[("class", "after")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(10.0, 50.0), Some(after));
+}

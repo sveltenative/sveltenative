@@ -312,8 +312,16 @@ internal class WebBridge(
 
         override fun contentLength(): Long = -1
 
+        override fun isOneShot(): Boolean = true
+
         override fun writeTo(sink: BufferedSink) {
-          pipe.fold(sink)
+          val chunk = Buffer()
+          pipe.source.use { source ->
+            while (source.read(chunk, PIPE_BYTES) != -1L) {
+              sink.write(chunk, chunk.size)
+              sink.flush()
+            }
+          }
         }
       }
     }

@@ -1263,6 +1263,10 @@ export class SNElement extends SNContainer {
     return this.attributes.get("for") ?? "";
   }
 
+  set htmlFor(value: string) {
+    writeAttribute(this, "for", value);
+  }
+
   get control(): SNElement | null {
     return this.tag === "label" ? labeledControl(this) : null;
   }
@@ -3817,12 +3821,21 @@ export function hostInput(id: number, value: string): void {
   const selected = element.isSelectable
     ? { ...controlSelection(element) }
     : null;
-  element.value = value;
-  if (selected != null)
-    selectControl(element, selected.start, selected.end, selected.direction, {
+  const previous = element.value.length;
+  element.isValueDirty = true;
+  writeAttribute(
+    element,
+    "value",
+    value,
+    element.tag !== "input" && element.tag !== "textarea",
+  );
+  if (selected != null) {
+    const caret = selected.end + element.value.length - previous;
+    selectControl(element, caret, caret, "none", {
       isSelectFired: false,
       isPushed: false,
     });
+  }
   element.isUserEdited = true;
   markValidity();
   if (element === focus.element) focus.isEdited = true;
