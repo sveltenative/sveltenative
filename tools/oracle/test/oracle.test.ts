@@ -6,6 +6,7 @@ import type { Geometry, Measured } from "#properties";
 import { fixtures } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
+  isSameStyle,
   PROPERTIES,
   PSEUDO_PROPERTIES,
   PSEUDOS,
@@ -276,7 +277,7 @@ function styleDifferences(want: Measured, got: Measured): Array<string> {
   return PROPERTIES.filter(
     (property) =>
       !skipped.includes(property) &&
-      want.styles[property] !== got.styles[property],
+      !isSameStyle(want.styles[property], got.styles[property]),
   ).map(
     (property) =>
       `${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
@@ -327,7 +328,7 @@ function pseudoDifferences(
         `${want.where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
       );
     for (const property of PSEUDO_PROPERTIES) {
-      if (want.styles[property] !== got.styles[property])
+      if (!isSameStyle(want.styles[property], got.styles[property]))
         out.push(
           `${want.where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
         );

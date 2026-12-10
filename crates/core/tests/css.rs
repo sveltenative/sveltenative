@@ -898,3 +898,20 @@ fn a_resize_restyles_only_what_depends_on_the_viewport() {
     assert_eq!(core.frame(units).map(|f| f.width), Some(30.0));
     assert_eq!(core.frame(inline).map(|f| f.width), Some(60.0));
 }
+
+#[test]
+fn predefined_color_spaces_convert_to_srgb() {
+    use sveltenative_core::values::{ColorValue, Rgba, color};
+    let bytes = |css: &str| match color(css, Rgba::BLACK, false) {
+        Some(ColorValue::Rgba(rgba)) => {
+            [rgba.r, rgba.g, rgba.b].map(|channel| (channel * 255.0).round() as u8)
+        }
+        _ => panic!("{css} does not parse"),
+    };
+    assert_eq!(bytes("color(xyz 0.2 0.3 0.4)"), [0, 167, 164]);
+    assert_eq!(bytes("color(xyz-d50 0.2 0.3 0.4)"), [0, 168, 189]);
+    assert_eq!(bytes("color(a98-rgb 0.2 0.3 0.4)"), [29, 75, 103]);
+    assert_eq!(bytes("color(prophoto-rgb 0.2 0.3 0.4)"), [0, 100, 125]);
+    assert_eq!(bytes("color(rec2020 0.2 0.3 0.4)"), [36, 94, 118]);
+    assert_eq!(bytes("color(prophoto-rgb 0.9 0.1 0.1)"), [255, 0, 24]);
+}
