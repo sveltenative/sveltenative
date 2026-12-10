@@ -1003,6 +1003,7 @@ impl Frames {
                     check(node, forced.contains(&node.node));
                 }
             }
+            nodes.sort_by_key(|node| core.render_position(node.id).unwrap_or(usize::MAX));
         }
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
     }

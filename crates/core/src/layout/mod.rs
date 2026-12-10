@@ -141,6 +141,8 @@ struct Sizing {
     rows: f32,
 }
 
+const OVERLAY_SCROLLBAR: f32 = 4.0;
+
 pub(crate) fn snap(px: f32) -> f32 {
     (px * 64.0).trunc() / 64.0
 }
@@ -1503,9 +1505,19 @@ impl<'a> Layout<'a> {
                 let font = self.state.fonts.id(style, self.measurer);
                 let metrics = self.state.fonts.metrics(font);
                 let zero = self.state.fonts.width(font, "0", style, self.measurer);
+                let is_area = sizing.control == Control::TextArea;
+                let gutter = |overflow: taffy::Overflow, auto: bool| {
+                    if is_area && overflow == taffy::Overflow::Scroll && auto {
+                        OVERLAY_SCROLLBAR
+                    } else {
+                        0.0
+                    }
+                };
                 Size {
-                    width: (sizing.columns * ceil64(f64::from(zero)) - 1e-3).ceil(),
-                    height: sizing.rows * style.used_line_height(metrics.line_height),
+                    width: (sizing.columns * ceil64(f64::from(zero)) - 1e-3).ceil()
+                        + gutter(style.overflow_y, true),
+                    height: sizing.rows * style.used_line_height(metrics.line_height)
+                        + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }
             }
         }
@@ -1526,6 +1538,38 @@ impl<'a> Layout<'a> {
         })
     }
 
+    fn contain(&self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        let node = &self.state.boxes[b];
+        let kind = node
+            .element
+            .and_then(|id| self.style(id))
+            .map_or(crate::container::NORMAL, |style| style.container_type);
+        let known = inputs.known_dimensions;
+        let height = kind == crate::container::SIZE;
+        if kind == crate::container::NORMAL
+            || known.width.is_some() && (!height || known.height.is_some())
+        {
+            return inputs;
+        }
+        let empty = taffy::compute_leaf_layout(
+            LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                ..inputs
+            },
+            &node.style,
+            resolve_calc,
+            |_, _| Size::ZERO,
+        )
+        .size;
+        LayoutInput {
+            known_dimensions: Size {
+                width: known.width.or(Some(empty.width)),
+                height: known.height.or(height.then_some(empty.height)),
+            },
+            ..inputs
+        }
+    }
+
     fn algorithm(
         &mut self,
         b: usize,
@@ -1534,6 +1578,7 @@ impl<'a> Layout<'a> {
     ) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
         let display = self.state.boxes[b].style.display;
+        let inputs = self.contain(b, inputs);
         match self.state.boxes[b].content {
             Content::Inline => self.compute_inline(b, inputs),
             Content::Table => self.compute_table(b, inputs),

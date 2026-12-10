@@ -12,6 +12,8 @@ import path from "node:path";
 
 const SKIPPED = /^main\.js$|\.map$|^\.vite(?:\/|$)/;
 
+export const DEV_APP = "dev.sveltenative.devapp";
+
 export type NativePlatform = "ios" | "android";
 
 export type Host = {

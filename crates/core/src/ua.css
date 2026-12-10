@@ -376,12 +376,11 @@ textarea,
 select,
 button {
   margin: 0;
-  font-size: 13.3333px;
-  font-weight: 400;
-  font-style: normal;
-  line-height: normal;
+  font: 13.3333px Arial;
   letter-spacing: normal;
+  word-spacing: normal;
   text-transform: none;
+  text-indent: 0;
   display: inline-block;
   text-align: start;
 }
@@ -442,6 +441,7 @@ textarea {
   background-color: field;
   font-family: monospace;
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   appearance: auto;
   overflow: auto;
 }

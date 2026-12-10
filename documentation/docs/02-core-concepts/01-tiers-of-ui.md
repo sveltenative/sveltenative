@@ -6,7 +6,7 @@ Svelte Native gives you three kinds of UI to build with, which we call _tiers_:
 
 - Tier 1: HTML elements, which the core lays out and each platform draws with its own views
 - Tier 2: `@sveltenative/ui`, which presents the platform's own dialogs, sheets, popovers, and menus behind the Bits UI API, and renders Bits UI itself on the web
-- Tier 3: any native view or API, through a seam that only `@sveltenative/ui` can use so far
+- Tier 3: any native view or API you write in Swift or Kotlin and call from your components
 
 Most of an app is Tier 1. We recommend starting there and moving up only for a control that users expect the platform to draw.
 
@@ -80,11 +80,20 @@ If you'd rather keep Bits UI's HTML versions on a device too, turn the aliasing 
 
 ## Tier 3: native views and APIs
 
-Tier 3 is for anything else the platform offers, such as a map view or a camera. For now, it's the seam that Tier 2 is built on, and it isn't open to apps yet: you can't register a view or a module of your own.
+Tier 3 covers anything else the platform offers, such as a map view, a camera, haptics, or a vendor SDK. You write the native part in Swift or Kotlin, declare its types once in TypeScript, and use it from your components. Because you attach a native view to an element, CSS sizes it and the core lays it out like any other box:
 
-The seam is the `NativeView` class from `@sveltenative/core/native`. It makes one synchronous call each way: JavaScript calls the host with a view name, a method (`create`, `update`, or `destroy`, for example), and props as JSON. The host sends events back to a listener. The listener's return value reaches the host synchronously too, which is how a dismiss request gets its answer before the sheet starts to move.
+```svelte
+<div class="map" {@attach map(() => ({ center, onmove }))}></div>
+```
 
-Each host keeps a fixed table of names (`sheet`, `dialog`, `alert`, `popover`, and `menu`) and creates the matching UIKit or Android controller for each. `hasNativeView(name)` asks the host whether it knows a name.
+A native module is an object whose functions return a value, or a Promise when the native side does the work in the background:
+
+```ts
+Device.haptic("light");
+const level = await Device.battery();
+```
+
+Each one also needs a web version, since the web build has no native code. [Custom native code](custom-native-code) covers views, modules, linking, and testing.
 
 ## Further reading
 

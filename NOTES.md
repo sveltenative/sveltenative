@@ -11,6 +11,23 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A full restyle on each flush costs more on large pages. If that shows up in a profile, the next step is the invalidation Blink uses for `:has()`, which marks only the anchors whose subjects a change can reach.
 - Prior art checked: Blink's `:has()` invalidation design, WebKit's `:has()` style invalidation, and Stylo's relative selector invalidation.
 
+### 2026-12-09: Tier 3 native views and modules
+
+- An app's own native view is an attachment on a plain element: `{@attach slider(() => ({ value, onchange }))}`, from `nativeView<Props, Events>(name, { web })` on `/native`. CSS sizes the element and the core lays it out. The native view fills its content box below the element's children, like an `<iframe>`. The attachment takes props from a getter and sends only the ones that changed. An `on<event>` prop receives the event detail, and its return value goes back to the native side synchronously. For `bind:value`, the app writes a small wrapper component with `$bindable`, because a generic component can't forward `bind:`.
+- A native module is an object from `nativeModule<Functions, Events>(name, { web })`. A call returns its value when the native side defines it with `Function`, or a Promise when the side uses `AsyncFunction`. `Module.on(type, listener)` returns its cleanup, so that it fits in `$effect`. The first listener starts native observation and the last one stops it.
+- Types are written once in TypeScript, and the same types check the web fallback and the headless stubs. There is no codegen. At runtime, the host decides, and an unknown view, module, or function fails with an error that names it.
+- On the web, a view needs a `web` component, which the attachment mounts into the element with the same props. A module takes optional `web.functions` and `web.events` and, on the web, throws when a call has no web implementation. Headless accepts every view and module, records each call in `natives.log`, takes stubs through `render(App, { modules })`, and sends events with `natives.emit()`.
+- The hosts have an Expo-style DSL in Swift and Kotlin: `Name`, `Function`, `AsyncFunction`, `Events`, `OnStartObserving`, `OnStopObserving`, `OnCreate`, `OnDestroy`, and `View(name, factory) { Prop(...) }`. Arguments decode through `Decodable` in Swift and reified types in Kotlin. `Function`, props, and `emit` run on the main thread, where JS runs. `AsyncFunction` runs off it (a Swift `async` closure, or a coroutine on `Dispatchers.Default`) and settles on the main thread. Apps register modules with `SvelteNativeView.register(...)`. Each JS runtime creates its modules on first use and destroys them when it goes away. On iOS, `HostingView` wraps SwiftUI content, and on Android, any `View`, including a Compose view, works.
+- The core gives an element with `data-sveltenative-view` the `EmbeddedObject` role and the platform kind `embedded` (17). iOS puts the real view into the flat accessibility list, and Android adds it as a real child, the way it adds `EditText`. The view supplies its own semantics.
+- Linking: a `sveltenative` field in `package.json`, in the app and in its direct dependencies, lists the following: `ios.modules`, `ios.sources` (default `ios`), `ios.packages`, `ios.info`, `android.modules`, `android.sources` (default `android`), `android.dependencies`, `android.permissions`, and `android.compose`. The CLI compiles the sources into the generated project and generates the registration: `registerAppModules()` in Swift and a `ModulesApplication` with a manifest overlay on Android.
+- Dev loop: an app with native code gets its own dev app (`dev.sveltenative.devapp.<name>`), whose stamp hashes the host sources together with every linked native file. Outside the repo, `sveltenative dev` rebuilds it when the stamp changes. In the repo, the CLI prints `pnpm dev-app:ios <app>`, and `compile-hosts` takes an app directory too.
+- Prior art checked: Expo Modules API (its DSL, `requireNativeView`, observe hooks, `registerWebModule`, and autolinking), React Native Fabric native components and TurboModules (codegen from TS specs, sync JSI calls), Capacitor plugins (`WebPlugin`, `notifyListeners`), Flutter platform views and method and event channels (Pigeon, `onListen`, and `onCancel`), and NativeScript (direct native API access and `platforms/` folders).
+
+### 2026-12-09: stale node IDs at the C ABI
+
+- The C ABI never aborts on a node ID that the core no longer knows. Stale IDs are normal: JS keeps references to destroyed elements, as the DOM allows, and the hosts hold IDs in views and overlays across asynchronous callbacks. When an op sets the text, an attribute, the element state, or the natural size of an unknown node, the core skips that op (and logs it to stderr in a debug build) and applies the rest of the batch. Every query that takes an ID returns its empty answer for an unknown node. `sn_core_changes` drops the changes recorded for nodes that were destroyed before the call. Destroying a node also clears its computed style. Ops that change the tree's structure still fail the batch, since the renderer never sends them for a destroyed node. The FFI functions don't use `catch_unwind`, since a panic still means a bug in the core.
+- Prior art checked: Taffy defines `TaffyError::InvalidInputNode`, but its getters index the slot map and panic on a stale key, which works there because the caller owns every ID. Both of our hosts look up IDs in maps and ignore a miss. In React Native's Fabric on Android, `SurfaceMountingManager` logs a missing view tag as a soft exception and skips the instruction. Recent releases moved the remaining throwing paths to that pattern after they crashed apps.
+
 ### 2026-12-09: public entry points
 
 - `@sveltenative/core` has four public entry points: `.` (`start`), `/vite` (`sveltenative()`, plus the `AppOptions`, `IntlOptions`, and `KitConfig` types of its options), `/headless`, and `/native`. The docs cover only these four.
@@ -173,6 +190,9 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- A native view has no imperative methods. Because it can't size itself, CSS must give its element a size.
+- On Android, TalkBack doesn't reach the children of an element that hosts a native view.
+- The default release app ID is `com.example.<name>`, which Android rejects when the name is a Java keyword (for example `native`).
 - Swipe navigation is untested, since VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. Tests read the platform tree through the `reader` op. On Android, they also read it through `uiautomator dump` and TalkBack's own initial focus.
 - Neither host offers a long press or custom actions to the screen reader, because the core never sets ShowContextMenu or CustomAction.
 - iOS presents lists flat, without list containers.
@@ -183,23 +203,12 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
 - The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
-- Text decorations still propagate into inline-blocks and out-of-flow descendants.
-- A textarea's intrinsic width comes from `cols` times the average character width, while Chromium gives the default textarea 271px.
 - Android does not draw `:active` styles on controls, because the node data has no pressed state.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
-- When two dev servers serve the same app, the second overwrites the app's `.sveltenative/dev.json`. Unless the CLI gets `--port`, it talks to the second server.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
-- `color-mix()` serializes as `rgb()`, while Chromium keeps the mix's color space.
-- The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
-- `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
 - Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
 - 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
-- A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
-- `container-type: size` and `inline-size` do not apply size containment to layout.
-- Container query units used only in `style` attributes do not mark the container dependency.
-- A gradient's interpolation hint becomes a single midpoint stop.
-- The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves.
 - The iOS host does not draw the `blur()` filter.
 - The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.
@@ -213,8 +222,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
-- On iOS, saving a component while an `AlertDialog` from `@sveltenative/ui` is open crashes the dev app. `sn_core_changes` panics with "unknown node" in `Tree::node` (`crates/core/src/tree.rs`), which aborts the process because the FFI function can't unwind.
-- On iOS, a checkbox or radio button inside a line of text (for example `<label><input type="checkbox" /> Label</label>` in a block or grid) isn't drawn, but layout still reserves its 13-point box, which stays empty. It draws when it's a block or flex item.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
 - When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `sveltenative drive` reads a negative number argument as an option unless it comes after `--`.

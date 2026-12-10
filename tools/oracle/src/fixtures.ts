@@ -5,6 +5,7 @@ const modules: Record<string, Component> = import.meta.glob<Component>(
     "../fixtures/*.svelte",
     "../a11y/*.svelte",
     "../../../apps/*/src/App.svelte",
+    "!../../../apps/native/src/App.svelte",
   ],
   { eager: true, import: "default" },
 );

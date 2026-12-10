@@ -947,7 +947,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
   }
 
-  private companion object {
+  companion object {
     val KINDS = setOf("sheet", "dialog", "alert", "popover", "menu")
     const val NO_LIMIT = -1
     const val MAX_SHEET_WIDTH = 640f

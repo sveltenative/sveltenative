@@ -51,6 +51,7 @@ const OP = {
   removeSheet: 12,
   destroy: 13,
   setNaturalSize: 14,
+  setBaseURL: 15,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -89,6 +90,8 @@ class Bridge {
   private strings: Array<string> = [];
   private backend: Backend | null = null;
   private isScheduled = false;
+  private base: string | null = null;
+  private isBaseSynced = false;
   private nextId = 2;
   private nextSheet = 1;
   private readonly detached = new Set<SNChild>();
@@ -126,11 +129,23 @@ class Bridge {
     this.backend = backend;
     this.words = [];
     this.strings = [];
+    this.base = null;
+    this.isBaseSynced = false;
     for (const node of this.detached) this.forget(node);
     this.detached.clear();
+    this.syncBase();
     for (const [css, id] of this.sheets)
       this.emit(OP.addSheet, id, this.string(css));
     this.flush();
+  }
+
+  syncBase(): void {
+    if (this.isBaseSynced) return;
+    this.isBaseSynced = true;
+    const base = roots().document.baseURI;
+    if (base === this.base) return;
+    this.base = base;
+    this.emit(OP.setBaseURL, this.string(base));
   }
 
   register(element: SNElement): SNElement {
@@ -155,6 +170,7 @@ class Bridge {
     if (known != null) return known;
     const id = this.nextSheet++;
     this.sheets.set(css, id);
+    this.syncBase();
     this.emit(OP.addSheet, id, this.string(css));
     return id;
   }
@@ -169,6 +185,7 @@ class Bridge {
   flush(): void {
     syncValidity();
     this.isScheduled = false;
+    this.isBaseSynced = false;
     for (const node of this.detached) {
       if (node.parent != null) {
         continue;
@@ -1648,8 +1665,14 @@ export class SNDocument extends EventTarget {
   }
 
   get baseURI(): string {
-    const base = head.querySelector("base[href]")?.getAttribute("href");
-    return base == null ? this.URL : new URL(base, this.URL).href;
+    for (const node of head.nodes()) {
+      const base =
+        node instanceof SNElement && node.tag === "base"
+          ? node.getAttribute("href")
+          : null;
+      if (base != null) return new URL(base, this.URL).href;
+    }
+    return this.URL;
   }
 
   get referrer(): string {
@@ -2079,6 +2102,7 @@ function writeAttribute(
   element.attributes.set(name, text);
   attributeChanged(element, name, text);
   if (name === "src" && element.tag === "img") element.complete = text === "";
+  if (name === "style") bridge.syncBase();
   bridge.emit(
     OP.setAttribute,
     element.nodeId,

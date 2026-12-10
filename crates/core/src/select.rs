@@ -465,8 +465,13 @@ impl selectors::Element for El<'_> {
             PseudoClass::Focus => data.state.has(State::FOCUS),
             PseudoClass::FocusVisible => data.state.has(State::FOCUS_VISIBLE),
             PseudoClass::FocusWithin => self.has_focus_within(),
-            PseudoClass::Disabled => data.attr("disabled").is_some(),
-            PseudoClass::Enabled => data.attr("disabled").is_none(),
+            PseudoClass::Disabled => self.tree.is_disabled(self.id),
+            PseudoClass::Enabled => {
+                matches!(
+                    &*data.tag,
+                    "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
+                ) && !self.tree.is_disabled(self.id)
+            }
             PseudoClass::Checked => data.attr("checked").is_some(),
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)

@@ -1003,7 +1003,8 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut boxes: Vec<&str> = Vec::new();
         let mut after_slash = false;
         for part in words(layer) {
-            let (part, slash) = match part.split_once('/') {
+            let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
+            let (part, slash) = match slash_at.map(|(at, _)| (&part[..at], &part[at + 1..])) {
                 Some((before, after)) => {
                     if !before.trim().is_empty() {
                         position_words.push(before.trim());
@@ -1530,16 +1531,6 @@ pub fn geometry(gradient: &Gradient, width: f32, height: f32) -> Geometry {
     }
 }
 
-fn mix(a: Rgba, b: Rgba) -> Rgba {
-    Rgba {
-        r: (a.r + b.r) / 2.0,
-        g: (a.g + b.g) / 2.0,
-        b: (a.b + b.b) / 2.0,
-        a: (a.a + b.a) / 2.0,
-        modern: None,
-    }
-}
-
 pub fn resolve_stops(gradient: &Gradient, length: f32, current: Rgba) -> Vec<(Rgba, f32)> {
     let count = gradient.stops.len();
     let mut offsets: Vec<Option<f32>> = gradient
@@ -1588,15 +1579,69 @@ pub fn resolve_stops(gradient: &Gradient, length: f32, current: Rgba) -> Vec<(Rg
         .iter()
         .map(|stop| stop.color.map(|color| color.resolve(current)))
         .collect();
-    (0..count)
-        .map(|at| {
-            let offset = offsets[at].unwrap_or(0.0);
-            let color = colors[at].unwrap_or_else(|| {
-                let previous = colors[at - 1].unwrap_or(Rgba::TRANSPARENT);
-                let next = colors[at + 1].unwrap_or(Rgba::TRANSPARENT);
-                mix(previous, next)
-            });
-            (color, offset)
+    let (space, hue) = match &gradient.space {
+        Some((space, hue)) => (space.as_str(), hue.as_deref()),
+        None => ("srgb", None),
+    };
+    let stop = |at: usize| {
+        (
+            colors[at].unwrap_or(Rgba::TRANSPARENT),
+            offsets[at].unwrap_or(0.0),
+        )
+    };
+    let mut out = Vec::with_capacity(count);
+    for at in 0..count {
+        if colors[at].is_some() {
+            out.push(stop(at));
+        } else {
+            let hint = offsets[at].unwrap_or(0.0);
+            out.extend(hint_stops(stop(at - 1), stop(at + 1), hint, space, hue));
+        }
+    }
+    out
+}
+
+fn hint_stops(
+    (from, start): (Rgba, f32),
+    (to, end): (Rgba, f32),
+    hint: f32,
+    space: &str,
+    hue: Option<&str>,
+) -> Vec<(Rgba, f32)> {
+    let nearly = |a: f32, b: f32| (a - b).abs() <= f32::EPSILON;
+    let (before, after) = (hint - start, end - hint);
+    if nearly(before, after) {
+        return Vec::new();
+    }
+    if nearly(before, 0.0) {
+        return vec![(to, hint)];
+    }
+    if nearly(after, 0.0) {
+        return vec![(from, hint)];
+    }
+    let offsets: [f32; 9] = std::array::from_fn(|index| {
+        let index = index as f32;
+        if before > after {
+            if index < 7.0 {
+                start + before * (7.0 + index) / 13.0
+            } else {
+                hint + after * (index - 6.0) / 3.0
+            }
+        } else if index < 2.0 {
+            start + before * (index + 1.0) / 3.0
+        } else {
+            hint + after * (index - 2.0) / 13.0
+        }
+    });
+    let total = end - start;
+    let exponent = 0.5_f32.ln() / (before / total).ln();
+    offsets
+        .into_iter()
+        .filter_map(|offset| {
+            let weight = ((offset - start) / total).powf(exponent);
+            weight
+                .is_finite()
+                .then(|| (values::interpolate(from, to, weight, space, hue), offset))
         })
         .collect()
 }

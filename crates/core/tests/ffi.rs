@@ -1,8 +1,11 @@
 use std::ffi::c_void;
 
 use sveltenative_core::ffi::{
-    SnEnv, SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_background_color, sn_core_changes,
-    sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_new, sn_core_press, sn_core_set_env,
+    SnCore, SnEnv, SnFont, SnMeasured, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
+    sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_computed,
+    sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_new, sn_core_paint,
+    sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
+    sn_core_set_scroll, sn_core_set_surface, sn_core_svg, sn_core_svg_image,
 };
 use sveltenative_core::op;
 
@@ -218,6 +221,196 @@ fn checkboxes_keep_native_appearance_under_author_borders() {
         };
         assert!(appearance(2));
         assert!(!appearance(3));
+        sn_core_free(core);
+    }
+}
+
+unsafe fn apply(core: *mut SnCore, words: &[u32], strings: &[&str]) -> bool {
+    let strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
+    unsafe {
+        sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len(),
+        )
+    }
+}
+
+#[test]
+fn stale_ids_are_ignored_across_the_c_abi() {
+    let strings = ["div", "text", "inert", "", "p", "color", "*"];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let build = [
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::CREATE_TEXT,
+            3,
+            1,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+            op::CREATE_ELEMENT,
+            4,
+            4,
+            op::INSERT,
+            1,
+            4,
+            op::NONE,
+        ];
+        assert!(apply(core, &build, &strings));
+        sn_core_changes(core);
+
+        let teardown = [
+            op::SET_ATTR,
+            2,
+            2,
+            3,
+            op::REMOVE_ATTR,
+            2,
+            2,
+            op::REMOVE,
+            2,
+            op::DESTROY,
+            2,
+        ];
+        assert!(apply(core, &teardown, &strings));
+        let late = [
+            op::SET_ATTR,
+            2,
+            2,
+            3,
+            op::REMOVE_ATTR,
+            3,
+            2,
+            op::SET_STATE,
+            2,
+            4,
+            op::SET_TEXT,
+            3,
+            1,
+            op::SET_NATURAL_SIZE,
+            2,
+            10,
+            10,
+        ];
+        assert!(apply(core, &late, &strings));
+        let changes = sn_core_changes(core);
+        let removed = std::slice::from_raw_parts(changes.removed, changes.removed_count);
+        assert!(removed.contains(&2) && removed.contains(&3));
+
+        let mut rect = [0.0f32; 4];
+        for id in [2, 3, 99] {
+            assert!(!sn_core_rect(core, id, rect.as_mut_ptr()));
+            assert!(!sn_core_scroll_size(core, id, rect.as_mut_ptr()));
+            assert_eq!(sn_core_hit_test_surface(core, id, 1.0, 1.0), u32::MAX);
+            sn_core_set_surface(core, id, 200.0, std::ptr::null());
+            sn_core_set_surface(core, id, -1.0, std::ptr::null());
+            sn_core_set_scroll(core, id, 0.0, 10.0);
+            sn_core_press(core, id);
+            sn_core_press(core, u32::MAX);
+            assert_eq!(sn_core_computed(core, id, str_of(strings[5])).len, 0);
+            assert_eq!(sn_core_background_color(core, id).a, 0.0);
+            assert_eq!(sn_core_attribute(core, id, str_of(strings[2])).len, 0);
+            assert_eq!(sn_core_query(core, id, str_of(strings[6])).len, 0);
+            assert_eq!(sn_core_paint(core, id).layer_count, 0);
+            assert_eq!(sn_core_svg(core, id).count, 0);
+            assert_eq!(sn_core_svg_image(core, id, 10.0, 10.0).count, 0);
+        }
+        sn_core_a11y_tree(core);
+        sn_core_a11y_changes(core);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        assert!(nodes.iter().all(|node| node.id != 2 && node.id != 3));
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn changes_list_a_new_parent_before_its_children() {
+    let strings = [
+        "p", "first", "div", "label", "input", "type", "checkbox", " Label",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let page = [
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::CREATE_TEXT,
+            3,
+            1,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &page, &strings));
+        sn_core_changes(core);
+
+        let checkbox = [
+            op::CREATE_ELEMENT,
+            4,
+            2,
+            op::CREATE_ELEMENT,
+            5,
+            3,
+            op::CREATE_ELEMENT,
+            6,
+            4,
+            op::SET_ATTR,
+            6,
+            5,
+            6,
+            op::CREATE_TEXT,
+            7,
+            7,
+            op::INSERT,
+            5,
+            6,
+            op::NONE,
+            op::INSERT,
+            5,
+            7,
+            op::NONE,
+            op::INSERT,
+            4,
+            5,
+            op::NONE,
+            op::INSERT,
+            1,
+            4,
+            op::NONE,
+        ];
+        assert!(apply(core, &checkbox, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let sent: Vec<u32> = nodes.iter().map(|node| node.id).collect();
+        let input = nodes
+            .iter()
+            .find(|node| node.id == 6)
+            .expect("checkbox sent");
+        assert_eq!(input.control, 3);
+        let parent = sent
+            .iter()
+            .position(|&id| id == input.parent)
+            .expect("parent sent");
+        let child = sent.iter().position(|&id| id == 6).expect("child sent");
+        assert!(parent < child, "{sent:?}");
         sn_core_free(core);
     }
 }
