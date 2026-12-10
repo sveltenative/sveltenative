@@ -60,6 +60,7 @@ pub enum Paint {
         rtl: bool,
         word_spacing: f32,
         opacity: f32,
+        line: [f32; 2],
     },
 }
 

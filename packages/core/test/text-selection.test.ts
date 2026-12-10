@@ -169,6 +169,54 @@ it("moves by character on iOS", () => {
   expect(document.getSelection()?.toString()).toBe("ha beta g");
 });
 
+it("keeps touch selections directionless on Android, as Chrome does", () => {
+  const view = open();
+  const targets: Array<string> = [];
+  listen("selectstart", (event) => {
+    targets.push((event.target as Node).nodeName);
+  });
+  view.longPressAt(70, 13);
+  expect(targets).toEqual(["#text"]);
+  expect(document.getSelection()?.direction).toBe("none");
+  view.dragHandle("start", [
+    { x: 68, y: 30 },
+    { x: 10, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("alpha beta");
+  expect(document.getSelection()?.direction).toBe("none");
+});
+
+it("makes touch selections directional on iOS, with the anchor at the handle that stays", () => {
+  const view = open();
+  const host = nativeHost();
+  if (host != null) host.platform = "ios";
+  view.longPressAt(70, 13);
+  const selection = document.getSelection();
+  expect(selection?.direction).toBe("forward");
+  view.dragHandle("start", [
+    { x: 68, y: 30 },
+    { x: 40, y: 30 },
+  ]);
+  expect(selection?.direction).toBe("backward");
+  expect(selection?.anchorOffset).toBe(10);
+  view.dragHandle("end", [
+    { x: 108, y: 30 },
+    { x: 125, y: 30 },
+  ]);
+  expect(selection?.direction).toBe("forward");
+});
+
+it("highlights the whole line box, as Chromium paints a selection", () => {
+  const view = open();
+  const line = view.rect(
+    view.find((element) => element.classList.contains("tall")),
+  );
+  view.longPressAt(line.x + 5, line.y + 15);
+  expect(document.getSelection()?.toString()).toBe("tall");
+  const [piece] = view.textSelection()?.pieces ?? [];
+  expect([piece?.y, piece?.height]).toEqual([line.y, 30]);
+});
+
 it("hides the menu while a handle moves", () => {
   const view = open();
   view.longPressAt(70, 13);
@@ -203,7 +251,7 @@ it("selects everything from the menu", () => {
   view.longPressAt(70, 13);
   view.textMenu("selectAll");
   expect(document.getSelection()?.toString()).toBe(
-    "alpha beta gamma\n\nred text\n\nown menu\n\nhidden words here\n\nclicks 0\n\n中华人民共和国成立了\n\nwhite on blue\n\ntinted\n\na link",
+    "alpha beta gamma\n\nred text\n\nown menu\n\nhidden words here\n\nclicks 0\n\n中华人民共和国成立了\n\nwhite on blue\n\ntinted\n\na link\n\ntall line",
   );
 });
 

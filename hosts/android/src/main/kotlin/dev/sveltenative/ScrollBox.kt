@@ -163,12 +163,13 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   private var isDragging = false
   var settleX = 0
   var settleY = 0
+  private var slack = 1
 
   val isSettled: Boolean
     get() =
       !isDragging &&
-        (abs(offsetX - settleX) <= 1 || !horizontal.canScrollHorizontally((settleX - offsetX).sign)) &&
-        (abs(offsetY - settleY) <= 1 || !canScrollVertically((settleY - offsetY).sign))
+        (abs(offsetX - settleX) <= slack || !horizontal.canScrollHorizontally((settleX - offsetX).sign)) &&
+        (abs(offsetY - settleY) <= slack || !canScrollVertically((settleY - offsetY).sign))
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -180,6 +181,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     val isEnd = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
     if (isEnd) {
       isDragging = false
+      slack = 1
       settleX = offsetX
       settleY = offsetY
     }
@@ -208,6 +210,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     val target = (current as? SvelteNativeView)?.snap(this, dx, dy) ?: return false
     settleX = target[0]
     settleY = target[1]
+    slack = 0
     horizontal.smoothScrollTo(target[0] + originX, 0)
     smoothScrollTo(0, target[1] + originY)
     return true

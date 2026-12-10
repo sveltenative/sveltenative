@@ -13,6 +13,7 @@
 <p class="styled">white on blue</p>
 <p class="tinted">tinted</p>
 <p><a href="#here">a link</a></p>
+<p class="tall">tall line</p>
 
 <style>
   p,
@@ -28,6 +29,10 @@
 
   .none {
     user-select: none;
+  }
+
+  .tall {
+    line-height: 30px;
   }
 
   .styled::selection {

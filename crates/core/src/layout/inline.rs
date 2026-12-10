@@ -2183,6 +2183,7 @@ impl Layout<'_> {
                                     } else {
                                         owner_box.opacity
                                     },
+                                    line: [owner_box.ascent - base_of(owner), height],
                                 },
                                 hidden,
                                 margin: [0.0; 4],
@@ -2236,6 +2237,7 @@ impl Layout<'_> {
                                 rtl: false,
                                 word_spacing: 0.0,
                                 opacity: 0.0,
+                                line: [owner_box.ascent - base_of(owner), height],
                             },
                             hidden: true,
                             margin: [0.0; 4],
@@ -2339,6 +2341,7 @@ impl Layout<'_> {
                         rtl,
                         word_spacing: 0.0,
                         opacity: 1.0,
+                        line: [root_box.ascent - baseline, height],
                     },
                     hidden,
                     margin: [0.0; 4],
