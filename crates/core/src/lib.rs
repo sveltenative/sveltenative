@@ -4603,8 +4603,16 @@ impl Core {
                 let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
                 self.clips_node(node, style, probe)
             })
-            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
-                if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
+            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, node: owner, .. })
+            if !self.drawn(*svg).is_some_and(|list| {
+                if *owner != node.id
+                    && self.tree.element(*owner).is_some_and(|element| element.tag == "foreignObject")
+                {
+                    list.within_box(clips, lx, ly)
+                } else {
+                    list.within(clips, lx, ly)
+                }
+            }));
         if let Some(Member {
             role: Role::Run { pieces, .. },
             svg,
