@@ -76,6 +76,28 @@ jsi::Array pairs(jsi::Runtime &rt, NSArray<NSArray<NSString *> *> *items) {
   return out;
 }
 
+jsi::Array wordBreaks(jsi::Runtime &rt, NSString *text) {
+  if (text.length == 0) return jsi::Array(rt, 0);
+  CFStringRef source = (__bridge CFStringRef)text;
+  CFRange whole = CFRangeMake(0, static_cast<CFIndex>(text.length));
+  NSString *language = (__bridge_transfer NSString *)CFStringTokenizerCopyBestStringLanguage(source, whole);
+  CFLocaleRef locale = CFLocaleCreate(kCFAllocatorDefault, (__bridge CFStringRef)(language ?: @""));
+  CFStringTokenizerRef tokenizer =
+      CFStringTokenizerCreate(kCFAllocatorDefault, source, whole, kCFStringTokenizerUnitWordBoundary, locale);
+  std::vector<CFIndex> breaks{0};
+  while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+    CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+    if (token.location > breaks.back()) breaks.push_back(token.location);
+    if (token.location + token.length > breaks.back()) breaks.push_back(token.location + token.length);
+  }
+  if (breaks.back() < whole.length) breaks.push_back(whole.length);
+  CFRelease(tokenizer);
+  if (locale != nullptr) CFRelease(locale);
+  jsi::Array out(rt, breaks.size());
+  for (size_t i = 0; i < breaks.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(breaks[i]));
+  return out;
+}
+
 jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *values) {
   jsi::Object out(rt);
   for (NSString *key in values) out.setProperty(rt, key.UTF8String, values[key].doubleValue);
@@ -645,6 +667,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                               text:string(rt, args[2])
                                url:string(rt, args[3])];
     return jsi::Value::undefined();
+  });
+  method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return wordBreaks(rt, string(rt, args[0]));
   });
   method(host, "readClipboard", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineReadClipboard]));

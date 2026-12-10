@@ -107,6 +107,8 @@ private let measure: SnMeasure = { context, text, font in
       return result
     }
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    selectionOverlay.fragment = { [unowned self] id in renderer.node(id) }
+    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -681,7 +683,7 @@ private let measure: SnMeasure = { context, text, font in
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y])
+    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y, "claimed": overlays.claims(point)])
   }
 
   public func gestureRecognizer(

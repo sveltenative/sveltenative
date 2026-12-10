@@ -116,7 +116,7 @@ internal class Overlays(private val root: SvelteNativeView) {
   private val themes = arrayOfNulls<Context>(2)
   private var armed: Menu? = null
   private val point = IntArray(2)
-  private val longPress = Runnable(::longPressed)
+  private val longPress = Runnable { longPressed() }
 
   val isEmpty get() = overlays.isEmpty()
 
@@ -186,7 +186,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     point[0] += event.x.roundToInt()
     point[1] += event.y.roundToInt()
     armed = menu
-    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+    if (view !== root) handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
   }
 
   fun disarm() {
@@ -195,11 +195,13 @@ internal class Overlays(private val root: SvelteNativeView) {
     handler.removeCallbacks(longPress)
   }
 
-  private fun longPressed() {
-    val menu = armed ?: return
+  fun longPressed(): Boolean {
+    val menu = armed ?: return false
     armed = null
+    handler.removeCallbacks(longPress)
     root.cancelPress()
     menu.open(point.copyOf())
+    return true
   }
 
   private fun send(handle: Int, type: String, detail: JSONObject? = null): String =

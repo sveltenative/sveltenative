@@ -1,4 +1,5 @@
 import { installWindow, render } from "@sveltenative/core/headless";
+import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
 import { startOracle, VIEWPORT } from "./harness.ts";
@@ -339,6 +340,117 @@ describe("touch selection matches Chromium", () => {
       const ours = await headlessGestures(steps);
       const theirs = await chromiumGestures(steps);
       expect(ours).toEqual(theirs);
+    });
+});
+
+const WORDS: Array<[id: string, index: number, word: string]> = [
+  ["zh", 1, "中华"],
+  ["zh", 3, "人民"],
+  ["zh", 5, "共和国"],
+  ["zh", 8, "成立"],
+  ["zh", 9, "了"],
+  ["zh-food", 2, "喜欢"],
+  ["zh-food", 3, "吃"],
+  ["zh-food", 5, "苹果"],
+  ["ja", 1, "吾輩"],
+  ["ja", 3, "猫"],
+  ["ja", 6, "ある"],
+  ["ja-cat", 1, "が"],
+  ["ja-cat", 3, "好き"],
+  ["ja-cat", 4, "です"],
+  ["mixed", 2, "hello"],
+  ["mixed", 6, "世界"],
+  ["tr", 2, "İstanbul'da"],
+  ["tr", 13, "güzel"],
+  ["tr", 20, "çiçekler"],
+  ["latin", 1, "naïve"],
+  ["latin", 15, "lait"],
+  ["latin", 21, "don't"],
+  ["canceled", 11, "menu"],
+  ["link", 6, ""],
+];
+
+const DICTIONARY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+function letterPoint(
+  document: Document,
+  [id, index]: [string, number],
+): { x: number; y: number } {
+  const element = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  const walker = document.createTreeWalker(
+    element ?? document.body,
+    NodeFilter.SHOW_TEXT,
+  );
+  let node = walker.nextNode();
+  while (node != null && (node.textContent ?? "").trim() === "")
+    node = walker.nextNode();
+  const text = node?.textContent ?? "";
+  const at = text.length - text.trimStart().length + index;
+  const range = document.createRange();
+  if (node != null) {
+    range.setStart(node, at);
+    range.setEnd(node, at + 1);
+  }
+  const box = range.getBoundingClientRect();
+  return { x: box.x + box.width * 0.3, y: box.y + box.height / 2 };
+}
+
+function icuBreaks(text: string): Array<number> {
+  const breaks = [0];
+  const segments = new Intl.Segmenter("und", { granularity: "word" }).segment(
+    text,
+  );
+  for (const { index, segment } of segments)
+    breaks.push(index + segment.length);
+  return text === "" ? [] : breaks;
+}
+
+async function chromiumWord(id: string, index: number): Promise<string> {
+  await oracle.open("SelectionWords");
+  const { x, y } = await page.evaluate<{ x: number; y: number }>(
+    `(${letterPoint.toString()})(document, ${JSON.stringify([id, index])})`,
+  );
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.synthesizeTapGesture", {
+    x,
+    y,
+    duration: 1200,
+    tapCount: 1,
+    gestureSourceType: "touch",
+  });
+  await page.waitForTimeout(400);
+  await session.detach();
+  return page.evaluate(() => document.getSelection()?.toString() ?? "");
+}
+
+async function headlessWord(
+  id: string,
+  index: number,
+  breaks?: (text: string) => Array<number>,
+): Promise<string> {
+  const component = fixtures.get("SelectionWords");
+  if (component == null) throw new Error("unknown fixture SelectionWords");
+  const app = render(component, { viewport: VIEWPORT });
+  app.settle();
+  const host = nativeHost();
+  if (host == null) throw new Error("no host");
+  expect(host.wordBreaks).toBeUndefined();
+  if (breaks != null) host.wordBreaks = breaks;
+  document.getSelection()?.removeAllRanges();
+  const { x, y } = letterPoint(document, [id, index]);
+  app.longPressAt(x, y);
+  const result = document.getSelection()?.toString() ?? "";
+  await app.destroy();
+  return result;
+}
+
+describe("long press finds the words that Chromium finds", () => {
+  for (const [id, index, word] of WORDS)
+    it(`${id} at ${index}`, async () => {
+      expect(await chromiumWord(id, index)).toBe(word);
+      expect(await headlessWord(id, index, icuBreaks)).toBe(word);
+      if (!DICTIONARY.test(word))
+        expect(await headlessWord(id, index)).toBe(word);
     });
 });
 

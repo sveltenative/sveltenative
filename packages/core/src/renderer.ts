@@ -2738,27 +2738,47 @@ export function letterPoint(x: number, y: number): [SNText, number] | null {
   return node instanceof SNText ? [node, found[1]] : null;
 }
 
-export function wordBounds(text: string): Array<number> {
-  return textQuery<Array<number>>({ op: "words", text }) ?? [];
-}
-
-export function highlightRects(
-  parts: Array<Array<number>>,
-): Array<Array<number>> {
+export function wordBreaks(text: string): Array<number> {
   return (
-    textQuery<Array<Array<number>>>({ op: "rects", parts, clip: true }) ?? []
+    nativeHost()?.wordBreaks?.(text) ??
+    textQuery<Array<number>>({ op: "words", text }) ??
+    []
   );
 }
 
-export function highlightColor(element: SNElement): string | null {
-  const colors = textQuery<Array<string>>({
+export type HighlightPiece = [
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fragment: number,
+  left: number,
+  top: number,
+  baseline: number,
+  text: string,
+];
+
+export function highlightPieces(
+  parts: Array<Array<number>>,
+): Array<Array<HighlightPiece>> {
+  return textQuery<Array<Array<HighlightPiece>>>({ op: "pieces", parts }) ?? [];
+}
+
+export function highlightStyle(
+  element: SNElement,
+): {
+  color: string;
+  background: string;
+  isSet: boolean;
+  isDark: boolean;
+} | null {
+  const found = textQuery<[string, string, boolean, boolean]>({
     op: "highlight",
     node: element.nodeId,
   });
-  const background = colors?.[1];
-  return background == null || background === "rgba(0, 0, 0, 0)"
-    ? null
-    : background;
+  if (found == null) return null;
+  const [color, background, isSet, isDark] = found;
+  return { color, background, isSet, isDark };
 }
 
 export const textHooks: {

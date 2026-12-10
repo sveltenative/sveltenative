@@ -4,8 +4,8 @@ import {
   computedOf,
   document,
   flush,
-  highlightColor,
-  highlightRects,
+  highlightPieces,
+  highlightStyle,
   letterPoint,
   nativeHost,
   onLayout,
@@ -16,7 +16,7 @@ import {
   SNText,
   suppressClick,
   textHooks,
-  wordBounds,
+  wordBreaks,
 } from "#renderer";
 import { callHost, onHostEvent } from "#web/channel";
 import { Event, MouseEvent } from "#web/events";
@@ -25,23 +25,55 @@ import { Range, selectionHooks } from "./selection.ts";
 
 type Point = [TreeNode, number];
 type Handle = "start" | "end";
+type Strategy = {
+  state: "cleared" | "expanding" | "shrinking";
+  isWord: boolean;
+  offset: number;
+  diff: [number, number];
+};
+type Drag = { handle: Handle; dx: number; dy: number; strategy: Strategy };
+type Block = {
+  pieces: Array<[SNText | null, string]>;
+  starts: Array<number>;
+  text: string;
+};
+type Piece = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  background: string | null;
+  color: string;
+  fragment: number;
+  left: number;
+  top: number;
+  baseline: number;
+  text: string;
+};
 
 const MENUS: Record<string, Array<string>> = {
   ios: ["copy", "lookUp", "translate", "share"],
   android: ["copy", "share", "selectAll"],
 };
 
+const SELECTION_COLORS = {
+  light: { color: "rgb(0, 0, 0)", background: "rgba(51, 181, 229, 0.4)" },
+  dark: { color: "rgb(59, 59, 59)", background: "rgba(85, 163, 255, 0.6)" },
+};
+
 const state: {
   isActive: boolean;
   isMenuShown: boolean;
   isApplying: boolean;
+  isPressing: boolean;
   isQueued: boolean;
-  drag: { handle: Handle; dy: number } | null;
+  drag: Drag | null;
   shown: string;
 } = {
   isActive: false,
   isMenuShown: false,
   isApplying: false,
+  isPressing: false,
   isQueued: false,
   drag: null,
   shown: "null",
@@ -174,27 +206,38 @@ function locate(
   return null;
 }
 
-function wordAround(node: SNText, offset: number): Range | null {
+function blockText(node: SNText): Block | null {
   const block = blockOf(node);
   if (block == null) return null;
   const pieces: Array<[SNText | null, string]> = [];
   collectRun(block, pieces);
   const starts: Array<number> = [];
   let text = "";
-  let at = -1;
-  for (const [piece, data] of pieces) {
+  for (const [, data] of pieces) {
     starts.push(text.length);
-    if (piece === node) at = text.length + offset;
     text += data;
   }
-  if (at < 0) return null;
-  const bounds = wordBounds(text);
-  for (let index = 0; index + 1 < bounds.length; index += 2) {
-    const start = bounds[index] ?? 0;
-    const end = bounds[index + 1] ?? 0;
+  return { pieces, starts, text };
+}
+
+function offsetIn(block: Block, node: SNText, offset: number): number | null {
+  for (const [index, [piece]] of block.pieces.entries())
+    if (Object.is(piece, node)) return (block.starts[index] ?? 0) + offset;
+  return null;
+}
+
+function wordAround(node: SNText, offset: number): Range | null {
+  const block = blockText(node);
+  const at = block == null ? null : offsetIn(block, node, offset);
+  if (block == null || at == null) return null;
+  const breaks = wordBreaks(block.text);
+  for (let index = 0; index + 1 < breaks.length; index++) {
+    const start = breaks[index] ?? 0;
+    const end = breaks[index + 1] ?? 0;
     if (at < start || at >= end) continue;
-    const first = locate(pieces, starts, start, false);
-    const last = locate(pieces, starts, end, true);
+    if (block.text.slice(start, end).trim() === "") return null;
+    const first = locate(block.pieces, block.starts, start, false);
+    const last = locate(block.pieces, block.starts, end, true);
     if (first == null || last == null) return null;
     const range = new Range();
     range.setStart(first[0], first[1]);
@@ -202,6 +245,16 @@ function wordAround(node: SNText, offset: number): Range | null {
     return range;
   }
   return null;
+}
+
+function isLink(element: SNElement | null): boolean {
+  for (let current = element; current != null; current = current.parentElement)
+    if (
+      (current.tag === "a" || current.tag === "area") &&
+      current.hasAttribute("href")
+    )
+      return true;
+  return false;
 }
 
 function canSelect(node: TreeNode): boolean {
@@ -222,7 +275,7 @@ function apply(range: Range | null, isActive: boolean): void {
   state.isApplying = false;
   state.isActive = isActive;
   state.isMenuShown = isActive;
-  render();
+  if (!state.isPressing) render();
 }
 
 function didSelectAt(x: number, y: number, hit: SNElement): boolean {
@@ -249,13 +302,19 @@ function didSelectAt(x: number, y: number, hit: SNElement): boolean {
   return true;
 }
 
-function didLongPress(x: number, y: number): boolean {
+function didLongPress(x: number, y: number, isClaimed: boolean): boolean {
   flush();
+  if (isClaimed) {
+    state.isMenuShown = false;
+    render();
+    return false;
+  }
   const hit = document.elementFromPoint(x, y);
   if (hit == null || isControl(hit)) return false;
-  const isHandled = didSelectAt(x, y, hit);
-  if (isHandled) suppressClick();
-  hit.dispatchEvent(
+  state.isPressing = true;
+  const isHandled = !isLink(hit) && didSelectAt(x, y, hit);
+  suppressClick();
+  const isShown = hit.dispatchEvent(
     new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
@@ -264,6 +323,9 @@ function didLongPress(x: number, y: number): boolean {
       button: 2,
     }),
   );
+  state.isPressing = false;
+  if (!isShown) state.isMenuShown = false;
+  render();
   return isHandled;
 }
 
@@ -301,10 +363,10 @@ function current(): Range | null {
 
 function highlightParts(
   range: Range,
-): Array<{ part: Array<number>; color: string | null }> {
+): Array<{ part: Array<number>; element: SNElement }> {
   const root = elementOf(range.commonAncestorContainer);
   if (root == null) return [];
-  const parts: Array<{ part: Array<number>; color: string | null }> = [];
+  const parts: Array<{ part: Array<number>; element: SNElement }> = [];
   for (const text of textsIn(root)) {
     const parent = text.parentElement;
     if (
@@ -318,12 +380,23 @@ function highlightParts(
       ? range.endOffset
       : text.data.length;
     if (end > start)
-      parts.push({
-        part: [text.nodeId, start, end],
-        color: highlightColor(parent),
-      });
+      parts.push({ part: [text.nodeId, start, end], element: parent });
   }
   return parts;
+}
+
+function selectionColors(element: SNElement): {
+  color: string;
+  background: string | null;
+} {
+  const style = highlightStyle(element);
+  if (style?.isSet === true)
+    return { color: style.color, background: style.background };
+  if (nativeHost()?.platform === "ios")
+    return { color: style?.color ?? "rgb(0, 0, 0)", background: null };
+  const { color, background } =
+    style?.isDark === true ? SELECTION_COLORS.dark : SELECTION_COLORS.light;
+  return { color, background };
 }
 
 function platformMenu(): Array<string> {
@@ -334,33 +407,49 @@ function snapshot(): string {
   const range = current();
   if (range == null) return "null";
   const parts = highlightParts(range);
-  const boxes = highlightRects(parts.map(({ part }) => part));
-  const rects: Array<[number, number, number, number, string | null]> = [];
-  for (const [index, values] of boxes.entries())
-    for (let at = 0; at + 3 < values.length; at += 4) {
-      const width = values[at + 2] ?? 0;
-      if (width > 0)
-        rects.push([
-          values[at] ?? 0,
-          values[at + 1] ?? 0,
-          width,
-          values[at + 3] ?? 0,
-          parts[index]?.color ?? null,
-        ]);
-    }
-  if (rects.length === 0) return "null";
-  const first = rects[0];
-  const last = rects.at(-1);
+  const found = highlightPieces(parts.map(({ part }) => part));
+  const pieces: Array<Piece> = [];
+  for (const [index, list] of found.entries()) {
+    const element = parts[index]?.element;
+    if (element == null) continue;
+    const { color, background } = selectionColors(element);
+    for (const [
+      x,
+      y,
+      width,
+      height,
+      fragment,
+      left,
+      top,
+      baseline,
+      text,
+    ] of list)
+      pieces.push({
+        x,
+        y,
+        width,
+        height,
+        background,
+        color,
+        fragment,
+        left,
+        top,
+        baseline,
+        text,
+      });
+  }
+  const first = pieces[0];
+  const last = pieces.at(-1);
+  if (first == null || last == null) return "null";
   const isShown = state.isActive;
   return JSON.stringify({
-    rects,
-    handles:
-      isShown && first !== undefined && last !== undefined
-        ? [
-            [first[0], first[1], first[3]],
-            [last[0] + last[2], last[1], last[3]],
-          ]
-        : null,
+    pieces,
+    handles: isShown
+      ? [
+          [first.x, first.y, first.height],
+          [last.x + last.width, last.y, last.height],
+        ]
+      : null,
     menu:
       isShown && state.isMenuShown && state.drag == null
         ? platformMenu()
@@ -391,11 +480,167 @@ function queueRender(): void {
   queueMicrotask(render);
 }
 
-function caretRect(point: Point): [number, number] | null {
+function caretBox(point: Point): DOMRect | null {
   const range = new Range();
   range.setStart(point[0], point[1]);
-  const rect = range.getClientRects()[0];
-  return rect == null ? null : [rect.top, rect.height];
+  return range.getClientRects()[0] ?? null;
+}
+
+function location(point: Point): [number, number] | null {
+  const box = caretBox(point);
+  return box == null ? null : [box.left, box.bottom];
+}
+
+function order(first: Point, second: Point): number {
+  const range = new Range();
+  range.setStart(first[0], first[1]);
+  return -range.comparePoint(second[0], second[1]);
+}
+
+function isSame(first: Point, second: Point): boolean {
+  if (order(first, second) === 0) return true;
+  const a: unknown = first[0];
+  const b: unknown = second[0];
+  if (!(a instanceof SNText) || !(b instanceof SNText)) return false;
+  const block = blockText(a);
+  if (block == null || !Object.is(blockOf(a), blockOf(b))) return false;
+  return offsetIn(block, a, first[1]) === offsetIn(block, b, second[1]);
+}
+
+function isInOrder(first: Point, second: Point, expected: number): boolean {
+  const found = order(first, second);
+  if (expected === 0) return found === 0;
+  return expected > 0 ? found > 0 : found < 0;
+}
+
+function wordBound(
+  point: Point,
+  isForward: boolean,
+  isNextIfOnBound: boolean,
+): Point {
+  const value: unknown = point[0];
+  if (!(value instanceof SNText)) return point;
+  const block = blockText(value);
+  const at = block == null ? null : offsetIn(block, value, point[1]);
+  if (block == null || at == null) return point;
+  const breaks = wordBreaks(block.text);
+  const bound = isForward
+    ? (breaks.find((found) => (isNextIfOnBound ? found > at : found >= at)) ??
+      block.text.length)
+    : (breaks.findLast((found) =>
+        isNextIfOnBound ? found < at : found <= at,
+      ) ?? 0);
+  return (
+    locate(block.pieces, block.starts, bound, isForward) ??
+    locate(block.pieces, block.starts, bound, !isForward) ??
+    point
+  );
+}
+
+function positionAt(x: number, y: number): Point | null {
+  const point = caretPoint(x, y);
+  if (point == null || userSelect(elementOf(point[0])) === "none") return null;
+  return point;
+}
+
+function isSameLine(first: Point, second: Point): boolean {
+  const a = caretBox(first);
+  const b = caretBox(second);
+  return a != null && b != null && a.top < b.bottom && b.top < a.bottom;
+}
+
+function offsetExtent(
+  strategy: Strategy,
+  focusLocation: [number, number],
+  extent: [number, number],
+): [number, number] {
+  if (strategy.offset === 0) return [extent[0], extent[1]];
+  const dx =
+    extent[0] - (focusLocation[0] + strategy.diff[0] - strategy.offset);
+  if (strategy.offset > 0 && dx > 0)
+    strategy.offset = Math.max(0, strategy.offset - dx);
+  else if (strategy.offset < 0 && dx < 0)
+    strategy.offset = Math.min(0, strategy.offset - dx);
+  return [extent[0] + strategy.offset, extent[1]];
+}
+
+function changeGranularity(
+  strategy: Strategy,
+  anchor: Point,
+  focus: Point,
+  position: Point,
+): { order: number; isShrunk: boolean } | null {
+  const oldOrder = order(focus, anchor) > 0 ? 1 : -1;
+  if (isSame(position, focus))
+    return strategy.isWord ? { order: oldOrder, isShrunk: false } : null;
+  const isExpanded = isInOrder(position, focus, oldOrder);
+  const isSwitched = !isExpanded && !isInOrder(position, anchor, oldOrder);
+  const newOrder = isSwitched ? -oldOrder : oldOrder;
+  const bound = isSwitched
+    ? wordBound(anchor, newOrder > 0, true)
+    : wordBound(focus, oldOrder > 0, strategy.state === "shrinking");
+  if (isSwitched) strategy.isWord = false;
+  const isShrunk = !isSwitched && !isExpanded;
+  if (!isShrunk && isInOrder(position, bound, newOrder)) strategy.isWord = true;
+  else if (isShrunk) strategy.isWord = false;
+  return { order: newOrder, isShrunk };
+}
+
+function wordExtent(
+  strategy: Strategy,
+  focus: Point,
+  position: Point,
+  points: { offset: [number, number]; extent: [number, number] },
+  direction: number,
+): Point | null {
+  const before = wordBound(position, false, false);
+  const after = wordBound(position, true, false);
+  const left = location(before)?.[0];
+  const right = location(after)?.[0];
+  if (left == null || right == null) return null;
+  const isBeforeMiddle = points.offset[0] < Math.trunc((left + right) / 2);
+  const next = isBeforeMiddle ? before : after;
+  const isAhead = direction > 0 ? !isBeforeMiddle : isBeforeMiddle;
+  if (isAhead && !isSame(next, focus))
+    strategy.offset = (isBeforeMiddle ? left : right) - points.extent[0];
+  return next;
+}
+
+function directionExtent(
+  strategy: Strategy,
+  anchor: Point,
+  focus: Point,
+  extent: [number, number],
+): Point | null {
+  if (strategy.state === "cleared") strategy.state = "expanding";
+  const focusLocation = location(focus);
+  if (focusLocation == null) return null;
+  let offset = offsetExtent(strategy, focusLocation, extent);
+  let position = positionAt(offset[0], offset[1]);
+  const isVertical =
+    position != null && location(position)?.[1] !== focusLocation[1];
+  if (isVertical) {
+    strategy.offset = 0;
+    strategy.isWord = false;
+    offset = [extent[0], extent[1]];
+    position = positionAt(extent[0], extent[1]);
+  }
+  if (position == null || isSame(position, anchor)) return null;
+  if (isVertical && isSameLine(position, focus)) return position;
+  const change = changeGranularity(strategy, anchor, focus, position);
+  if (change == null) return null;
+  const next = strategy.isWord
+    ? wordExtent(strategy, focus, position, { offset, extent }, change.order)
+    : position;
+  if (next == null) return null;
+  if (!isSame(next, focus))
+    strategy.state = change.isShrunk ? "shrinking" : "expanding";
+  const nextLocation = location(next) ?? extent;
+  strategy.diff = [
+    extent[0] + strategy.offset - nextLocation[0],
+    extent[1] - nextLocation[1],
+  ];
+  return next;
 }
 
 function dragHandle(detail: HostDetail): void {
@@ -409,37 +654,44 @@ function dragHandle(detail: HostDetail): void {
       handle === "start"
         ? [range.startContainer, range.startOffset]
         : [range.endContainer, range.endOffset];
-    const rect = caretRect(moving);
-    state.drag = { handle, dy: rect == null ? 0 : y - (rect[0] + rect[1] / 2) };
+    const box = caretBox(moving);
+    state.drag = {
+      handle,
+      dx: box == null ? 0 : x - box.left,
+      dy: box == null ? 0 : y - (box.top + box.height / 2),
+      strategy: { state: "cleared", isWord: false, offset: 0, diff: [0, 0] },
+    };
     render();
     return;
   }
   const drag = state.drag;
   if (drag == null) return;
-  moveHandle(range, drag, x, y);
+  moveHandle(range, drag, x - drag.dx, y - drag.dy);
   if (detail.phase !== "end") return;
   state.drag = null;
   state.isMenuShown = true;
   render();
 }
 
-function moveHandle(
-  range: Range,
-  drag: { handle: Handle; dy: number },
-  x: number,
-  y: number,
-): void {
-  const point = caretPoint(x, y - drag.dy);
-  if (point == null || userSelect(elementOf(point[0])) === "none") return;
-  const fixed: Point =
+function moveHandle(range: Range, drag: Drag, x: number, y: number): void {
+  const anchor: Point =
     drag.handle === "start"
       ? [range.endContainer, range.endOffset]
       : [range.startContainer, range.startOffset];
+  const focus: Point =
+    drag.handle === "start"
+      ? [range.startContainer, range.startOffset]
+      : [range.endContainer, range.endOffset];
+  const point =
+    nativeHost()?.platform === "ios"
+      ? positionAt(x, y)
+      : directionExtent(drag.strategy, anchor, focus, [x, y]);
+  if (point == null) return;
   const next = new Range();
-  next.setStart(fixed[0], fixed[1]);
+  next.setStart(anchor[0], anchor[1]);
   if (next.comparePoint(point[0], point[1]) < 0) {
     next.setStart(point[0], point[1]);
-    next.setEnd(fixed[0], fixed[1]);
+    next.setEnd(anchor[0], anchor[1]);
     drag.handle = "start";
   } else {
     next.setEnd(point[0], point[1]);
@@ -505,7 +757,11 @@ export function installTextSelection(): void {
   };
   onLayout(queueRender);
   onHostEvent("text.press", (_id, detail) => ({
-    handled: didLongPress(Number(detail.x), Number(detail.y)),
+    handled: didLongPress(
+      Number(detail.x),
+      Number(detail.y),
+      detail.claimed === true,
+    ),
   }));
   onHostEvent("text.handle", (_id, detail) => {
     dragHandle(detail);
