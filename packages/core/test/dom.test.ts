@@ -35,7 +35,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({
     body: "<!doctype html><html><head></head><body></body></html>",
-    contentType: "text/html",
+    contentType: "text/html; charset=utf-8",
   }),
 );
 await page.goto(ORIGIN);

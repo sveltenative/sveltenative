@@ -1,4 +1,7 @@
+import { methodProbes } from "./method-probes.ts";
+
 export const probes: Record<string, () => unknown> = {
+  ...methodProbes,
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");
