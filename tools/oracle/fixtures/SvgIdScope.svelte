@@ -86,7 +86,7 @@
   }
   .clipped {
     width: 120px;
-    height: 50px;
+    height: 60px;
     background: rgb(0 160 0);
     clip-path: url(#band);
   }

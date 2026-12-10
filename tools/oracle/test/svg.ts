@@ -3,12 +3,12 @@ import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { internals, own } from "@sveltenative/core/internal/headless";
 import { Buffer } from "node:buffer";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import type { Image } from "#pixels";
 import { fixtures } from "#fixtures";
 import { mismatch } from "#pixels";
 import { SVG_PIXEL_SKIPPED } from "#properties";
-import { startOracle } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 const SCALE = 3;
 const HTML_PIXELS = new Set([
@@ -17,7 +17,8 @@ const HTML_PIXELS = new Set([
   "FilterHtml",
   "MaskHtml",
 ]);
-const oracle = await startOracle("svg", { scale: SCALE });
+const oracle = await startOracle({ scale: SCALE });
+const { group, test } = sharded();
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
@@ -116,9 +117,9 @@ const names = [...fixtures.keys()].filter(
     SVG_PIXEL_SKIPPED[name] == null,
 );
 
-describe("svg pixels against Chromium", () => {
+group("svg pixels against Chromium", () => {
   for (const name of names) {
-    it(name, async () => {
+    test(name, async () => {
       const component = fixtures.get(name);
       if (component == null) throw new Error(`unknown fixture ${name}`);
       const app = render(component, { viewport: oracle.viewport });
