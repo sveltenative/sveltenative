@@ -33,6 +33,7 @@ import {
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
+  SnapEvent,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -799,9 +800,12 @@ export function installWindow(): void {
   define("History", History);
   define("scrollTo", windowScroll);
   define("scroll", windowScroll);
-  define("scrollBy", (x: number, y: number) => {
-    html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
-  });
+  define(
+    "scrollBy",
+    (x: number | { left?: number; top?: number } = {}, y = 0) => {
+      html.scrollBy(x, y);
+    },
+  );
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -843,6 +847,7 @@ export function installWindow(): void {
     KeyboardEvent,
     FocusEvent,
     InputEvent,
+    SnapEvent,
     SubmitEvent,
     ValidityState,
     PopStateEvent,

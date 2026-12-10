@@ -381,6 +381,8 @@ SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
+bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
+
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 
 bool sn_core_media_matches(SnCore *core, SnStr query);

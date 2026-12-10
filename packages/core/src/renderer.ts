@@ -50,6 +50,7 @@ import {
   PointerEvent,
   resetActivation,
   scroll,
+  SnapEvent,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -83,6 +84,7 @@ const OP = {
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
+const SIDES = ["top", "right", "bottom", "left"] as const;
 const CONTEXT_MENU_STATE = 512;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
@@ -252,6 +254,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
+    resnap();
   }
 }
 
@@ -1631,7 +1634,12 @@ export class SNElement extends SNContainer {
   }
 
   set scrollTop(y: number) {
-    this.scrollTo(this.scrollLeft, y);
+    const scroller = scrollerOf(this);
+    scrollWith(
+      scroller,
+      { x: scroller.scrollPosition.x, y },
+      { kind: "end", x: false, y: true },
+    );
   }
 
   get scrollLeft(): number {
@@ -1639,7 +1647,12 @@ export class SNElement extends SNContainer {
   }
 
   set scrollLeft(x: number) {
-    this.scrollTo(x, this.scrollTop);
+    const scroller = scrollerOf(this);
+    scrollWith(
+      scroller,
+      { x, y: scroller.scrollPosition.y },
+      { kind: "end", x: true, y: false },
+    );
   }
 
   scrollTo(
@@ -1647,26 +1660,18 @@ export class SNElement extends SNContainer {
     y = 0,
   ): void {
     const scroller = scrollerOf(this);
-    const target =
-      typeof x === "number"
-        ? { x, y }
-        : {
-            x: x.left ?? scroller.scrollPosition.x,
-            y: x.top ?? scroller.scrollPosition.y,
-          };
-    const [width, height, originX, originY] = contentSize(scroller);
-    const position = {
-      x: Math.max(
-        0 - originX,
-        Math.min(target.x, width - scroller.clientWidth - originX),
-      ),
-      y: Math.max(
-        0 - originY,
-        Math.min(target.y, height - scroller.clientHeight - originY),
-      ),
-    };
-    scroller.scrollPosition = position;
-    nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
+    if (typeof x === "number") {
+      scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
+      return;
+    }
+    scrollWith(
+      scroller,
+      {
+        x: x.left ?? scroller.scrollPosition.x,
+        y: x.top ?? scroller.scrollPosition.y,
+      },
+      { kind: "end", x: x.left != null, y: x.top != null },
+    );
   }
 
   scroll(
@@ -1678,9 +1683,14 @@ export class SNElement extends SNContainer {
 
   scrollBy(x: number | { left?: number; top?: number } = {}, y = 0): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
-    this.scrollTo(
-      this.scrollLeft + (delta.left ?? 0),
-      this.scrollTop + (delta.top ?? 0),
+    const scroller = scrollerOf(this);
+    const dx = delta.left ?? 0;
+    const dy = delta.top ?? 0;
+    const { x: left, y: top } = scroller.scrollPosition;
+    scrollWith(
+      scroller,
+      { x: left + dx, y: top + dy },
+      { kind: "displacement", dx, dy },
     );
   }
 
@@ -1697,20 +1707,35 @@ export class SNElement extends SNContainer {
       typeof options === "boolean"
         ? { block: options ? "start" : "end" }
         : options;
+    const margin = SIDES.map((side) =>
+      lengthOf(computedOf(this, `scroll-margin-${side}`), 0),
+    );
     for (const [scroller, port] of scrollports(this)) {
-      const target = this.getBoundingClientRect();
+      const box = this.getBoundingClientRect();
+      const target = rectFrom(
+        box.left - (margin[3] ?? 0),
+        box.top - (margin[0] ?? 0),
+        box.right + (margin[1] ?? 0),
+        box.bottom + (margin[2] ?? 0),
+      );
+      const padding = SIDES.map((side, index) =>
+        lengthOf(
+          computedOf(scroller, `scroll-padding-${side}`),
+          index % 2 === 0 ? port.height : port.width,
+        ),
+      );
       const dx = alignment(
         target.left,
         target.right,
-        port.left,
-        port.right,
+        port.left + (padding[3] ?? 0),
+        port.right - (padding[1] ?? 0),
         inline,
       );
       const dy = alignment(
         target.top,
         target.bottom,
-        port.top,
-        port.bottom,
+        port.top + (padding[0] ?? 0),
+        port.bottom - (padding[2] ?? 0),
         block,
       );
       if (dx !== 0 || dy !== 0)
@@ -2305,6 +2330,153 @@ function roots(): {
 
 function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
+}
+
+function lengthOf(value: string, basis: number): number {
+  const calc = /^calc\((-?[\d.]+)% ([+-]) ([\d.]+)px\)$/.exec(value);
+  if (calc != null)
+    return (
+      (Number(calc[1]) / 100) * basis +
+      (calc[2] === "-" ? -1 : 1) * Number(calc[3])
+    );
+  const number = Number(value.replace(/(?:px|%)$/, ""));
+  if (Number.isNaN(number)) return 0;
+  return value.endsWith("%") ? (number / 100) * basis : number;
+}
+
+type Landing = {
+  id: number;
+  x?: number;
+  y?: number;
+  block: number | null;
+  inline: number | null;
+};
+
+type SnapRequest =
+  | { kind: "end"; x: boolean; y: boolean }
+  | { kind: "displacement" | "page"; dx: number; dy: number };
+
+const snapEvents = new WeakMap<
+  SNElement,
+  { changing: string | null; change: string | null }
+>();
+
+function askCore(request: Record<string, unknown>): unknown {
+  const host = nativeHost();
+  if (host?.animations == null) return null;
+  bridge.flush();
+  return JSON.parse(host.animations(JSON.stringify(request))) as unknown;
+}
+
+function fireSnap(
+  scroller: SNElement,
+  type: "scrollsnapchanging" | "scrollsnapchange",
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  const target = (id: number | null): SNElement | null =>
+    id == null ? null : (bridge.element(id) ?? null);
+  const event = new SnapEvent(type, {
+    snapTargetBlock: target(landing.block),
+    snapTargetInline: target(landing.inline),
+  });
+  event.isTrusted = true;
+  dispatch(scroller, event);
+}
+
+function snapChanging(
+  scroller: SNElement,
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  const state = snapEvents.get(scroller) ?? { changing: null, change: null };
+  snapEvents.set(scroller, state);
+  const key = `${landing.block} ${landing.inline}`;
+  if (state.changing === key) return;
+  state.changing = key;
+  fireSnap(scroller, "scrollsnapchanging", landing);
+}
+
+function snapChange(
+  scroller: SNElement,
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  snapChanging(scroller, landing);
+  const state = snapEvents.get(scroller);
+  const key = `${landing.block} ${landing.inline}`;
+  if (state == null || state.change === key) return;
+  state.change = key;
+  fireSnap(scroller, "scrollsnapchange", landing);
+}
+
+function scrollWith(
+  scroller: SNElement,
+  target: { x: number; y: number },
+  request: SnapRequest,
+): void {
+  const from = request.kind === "end" ? target : scroller.scrollPosition;
+  const landing = askCore({
+    op: "snap",
+    id: scroller.nodeId,
+    left: from.x,
+    top: from.y,
+    ...request,
+  }) as Landing | null;
+  const end =
+    landing?.x == null || landing.y == null
+      ? target
+      : { x: Math.round(landing.x), y: Math.round(landing.y) };
+  const [width, height, originX, originY] = contentSize(scroller);
+  const position = {
+    x: Math.max(
+      0 - originX,
+      Math.min(end.x, width - scroller.clientWidth - originX),
+    ),
+    y: Math.max(
+      0 - originY,
+      Math.min(end.y, height - scroller.clientHeight - originY),
+    ),
+  };
+  const isMoving =
+    position.x !== scroller.scrollPosition.x ||
+    position.y !== scroller.scrollPosition.y;
+  if (!isMoving) return;
+  if (landing != null) snapChanging(scroller, landing);
+  scroller.scrollPosition = position;
+  nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
+  if (landing != null) snapChange(scroller, landing);
+}
+
+function resnap(): void {
+  const landings = askCore({ op: "resnap" });
+  if (!Array.isArray(landings)) return;
+  for (const landing of landings as Array<Landing>) {
+    const scroller = landing.id === 0 ? html : bridge.element(landing.id);
+    if (scroller == null) continue;
+    const state = snapEvents.get(scroller) ?? {
+      changing: `${landing.block} ${landing.inline}`,
+      change: null,
+    };
+    snapEvents.set(scroller, state);
+    const { x, y } = scroller.scrollPosition;
+    if (landing.x != null && landing.y != null) {
+      const left = Math.round(landing.x);
+      const top = Math.round(landing.y);
+      if (left !== x || top !== y) {
+        scroller.scrollPosition = { x: left, y: top };
+        nativeHost()?.scrollTo?.(scroller.nodeId, left, top);
+      }
+    }
+    snapChange(scroller, landing);
+  }
+}
+
+function followSnap(element: SNElement): void {
+  if (!snapEvents.has(element)) return;
+  const snapped = askCore({ op: "snapped", id: element.nodeId }) as
+    | (Pick<Landing, "block" | "inline"> & { settled: boolean })
+    | null;
+  if (snapped == null) return;
+  if (snapped.settled) snapChange(element, snapped);
+  else snapChanging(element, snapped);
 }
 
 type ScrollAlignment = "start" | "center" | "end" | "nearest";
@@ -3996,7 +4168,11 @@ function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
       ? (nativeHost()?.viewport?.() ?? [0, 0])
       : [scroller.clientWidth, scroller.clientHeight];
   const { x, y } = scroller.scrollPosition;
-  scroller.scrollTo(x + dx * width, y + dy * height);
+  scrollWith(
+    scroller,
+    { x: x + dx * width, y: y + dy * height },
+    { kind: "page", dx, dy },
+  );
   return true;
 }
 
@@ -4159,6 +4335,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
   if (element == null) return;
   element.scrollPosition = { x, y };
   fire(element, "scroll");
+  followSnap(element);
   for (const listener of layoutListeners) listener();
 }
 

@@ -21,6 +21,7 @@ use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
 use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
+use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
 use crate::tree::{NodeId, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -407,6 +408,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: bool,
     pub touch_action: u8,
+    pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
     pub inert: Rc<Vec<(&'static str, String)>>,
@@ -549,6 +551,7 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: true,
             touch_action: TOUCH_AUTO,
+            snap: Rc::new(Snap::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
         }
@@ -814,7 +817,13 @@ pub(crate) fn logical(name: &str) -> Option<String> {
         "inline-end" => Some("right"),
         _ => None,
     };
-    for prefix in ["margin", "padding", "inset"] {
+    for prefix in [
+        "margin",
+        "padding",
+        "inset",
+        "scroll-margin",
+        "scroll-padding",
+    ] {
         if let Some(rest) = name.strip_prefix(prefix).and_then(|r| r.strip_prefix('-'))
             && let Some(side) = map(rest)
         {
@@ -947,6 +956,12 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     match name {
         "margin" => sides("margin", ""),
         "padding" => sides("padding", ""),
+        "scroll-margin" => sides("scroll-margin", ""),
+        "scroll-padding" => sides("scroll-padding", ""),
+        "scroll-margin-block" => pair("scroll-margin-top", "scroll-margin-bottom"),
+        "scroll-margin-inline" => pair("scroll-margin-left", "scroll-margin-right"),
+        "scroll-padding-block" => pair("scroll-padding-top", "scroll-padding-bottom"),
+        "scroll-padding-inline" => pair("scroll-padding-left", "scroll-padding-right"),
         "inset" => sides("", ""),
         "border-width" => sides("border", "-width"),
         "border-style" => sides("border", "-style"),
@@ -1632,6 +1647,9 @@ impl ComputedStyle {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
             }
+            _ if snap::is_longhand(name) => {
+                snap::copy(Rc::make_mut(&mut self.snap), name, &from.snap)
+            }
             _ if motion::index(name).is_some() => {
                 motion::copy(Rc::make_mut(&mut self.motion), name, &from.motion);
             }
@@ -1660,6 +1678,9 @@ impl ComputedStyle {
         }
         if NO_EFFECT.contains(&name) {
             return self.set_inert(name, value);
+        }
+        if snap::is_longhand(name) {
+            return snap::set(Rc::make_mut(&mut self.snap), name, value, units);
         }
         if motion::index(name).is_some() {
             return motion::set(Rc::make_mut(&mut self.motion), name, value);
@@ -2616,6 +2637,7 @@ impl ComputedStyle {
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
+            _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
             _ => {

@@ -463,9 +463,37 @@ These properties are not supported:
 
 ## CSS Scroll Snap
 
+| Property                      | Values                                                                                                     | Not supported |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------- |
+| `scroll-margin`               | Shorthand for `scroll-margin-bottom`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top`     |               |
+| `scroll-margin-block`         | Shorthand for `scroll-margin-block-start`, `scroll-margin-block-end`                                       |               |
+| `scroll-margin-block-end`     | `<length>`                                                                                                 |               |
+| `scroll-margin-block-start`   | `<length>`                                                                                                 |               |
+| `scroll-margin-bottom`        | `<length>`                                                                                                 |               |
+| `scroll-margin-inline`        | Shorthand for `scroll-margin-inline-start`, `scroll-margin-inline-end`                                     |               |
+| `scroll-margin-inline-end`    | `<length>`                                                                                                 |               |
+| `scroll-margin-inline-start`  | `<length>`                                                                                                 |               |
+| `scroll-margin-left`          | `<length>`                                                                                                 |               |
+| `scroll-margin-right`         | `<length>`                                                                                                 |               |
+| `scroll-margin-top`           | `<length>`                                                                                                 |               |
+| `scroll-padding`              | Shorthand for `scroll-padding-bottom`, `scroll-padding-left`, `scroll-padding-right`, `scroll-padding-top` |               |
+| `scroll-padding-block`        | Shorthand for `scroll-padding-block-start`, `scroll-padding-block-end`                                     |               |
+| `scroll-padding-block-end`    | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-block-start`  | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-bottom`       | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-inline`       | Shorthand for `scroll-padding-inline-start`, `scroll-padding-inline-end`                                   |               |
+| `scroll-padding-inline-end`   | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-inline-start` | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-left`         | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-right`        | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-padding-top`          | `auto`, `<length-percentage>`                                                                              |               |
+| `scroll-snap-align`           | `none`, `start`, `end`, `center`                                                                           |               |
+| `scroll-snap-stop`            | `normal`, `always`                                                                                         |               |
+| `scroll-snap-type`            | `none`, `x`, `y`, `block`, `inline`, `both`, `mandatory`, `proximity`                                      |               |
+
 These properties are not supported:
 
-`scroll-initial-target`, `scroll-margin`, `scroll-margin-block`, `scroll-margin-block-end`, `scroll-margin-block-start`, `scroll-margin-bottom`, `scroll-margin-inline`, `scroll-margin-inline-end`, `scroll-margin-inline-start`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top`, `scroll-padding`, `scroll-padding-block`, `scroll-padding-block-end`, `scroll-padding-block-start`, `scroll-padding-bottom`, `scroll-padding-inline`, `scroll-padding-inline-end`, `scroll-padding-inline-start`, `scroll-padding-left`, `scroll-padding-right`, `scroll-padding-top`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`
+`scroll-initial-target`
 
 ## CSS Scrollbars Styling
 

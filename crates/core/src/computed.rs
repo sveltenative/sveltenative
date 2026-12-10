@@ -396,6 +396,8 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
     Some(match name {
         "margin" => (Shape::Sides, sides("margin-", "")),
         "padding" => (Shape::Sides, sides("padding-", "")),
+        "scroll-margin" => (Shape::Sides, sides("scroll-margin-", "")),
+        "scroll-padding" => (Shape::Sides, sides("scroll-padding-", "")),
         "inset" => (Shape::Sides, sides("", "")),
         "border-width" => (Shape::Sides, sides("border-", "-width")),
         "border-style" => (Shape::Sides, sides("border-", "-style")),
@@ -439,7 +441,10 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
         "border-inline" => (Shape::Same, list(&["border-left", "border-right"])),
         _ => {
             let (prefix, suffix) = name.split_once("-block").or(name.split_once("-inline"))?;
-            if !matches!(prefix, "margin" | "padding" | "inset" | "border") {
+            if !matches!(
+                prefix,
+                "margin" | "padding" | "inset" | "border" | "scroll-margin" | "scroll-padding"
+            ) {
                 return None;
             }
             let axis = if name.contains("-block") {

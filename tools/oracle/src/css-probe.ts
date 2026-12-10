@@ -125,6 +125,8 @@ const MODIFIERS: Record<string, string> = {
   unsafe: "unsafe center",
   first: "first baseline",
   last: "last baseline",
+  mandatory: "x mandatory",
+  proximity: "x proximity",
 };
 
 function tokenProbes(token: string, seen: Set<string>): Array<Probe> {

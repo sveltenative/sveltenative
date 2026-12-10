@@ -1536,6 +1536,27 @@ pub unsafe extern "C" fn sn_core_attribute(core: *mut SnCore, id: u32, name: SnS
 }
 
 /// # Safety
+/// `core` must be live and `out` must hold two floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_snap(
+    core: *mut SnCore,
+    id: u32,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    out: *mut f32,
+) -> bool {
+    let core = unsafe { &mut *core };
+    let Some([left, top]) = core.core.snap_release(id, [x, y], [dx, dy]) else {
+        return false;
+    };
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out.copy_from_slice(&[left, top]);
+    true
+}
+
+/// # Safety
 /// `core` must be live. Returns true when scroll-driven animations follow the new offset, so the
 /// host should tick and render before the frame commits.
 #[unsafe(no_mangle)]
