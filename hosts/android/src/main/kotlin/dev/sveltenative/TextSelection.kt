@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -17,26 +18,32 @@ import android.view.MotionEvent
 import android.view.View
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 private const val DEFAULT_HIGHLIGHT = 0x6633B5E5
-private const val MAX_ALPHA = 0x66
 
-private fun cssColor(value: Any?): Int {
-  val css = value as? String ?: return DEFAULT_HIGHLIGHT
+private fun cssColor(value: Any?): Int? {
+  val css = value as? String ?: return null
   val parts = Regex("[0-9.]+").findAll(css).map { it.value.toDouble() }.toList()
-  if (parts.size < 3) return DEFAULT_HIGHLIGHT
-  val alpha = ((if (parts.size > 3) parts[3] else 1.0) * 255).toInt().coerceAtMost(MAX_ALPHA)
-  return (alpha shl 24) or (parts[0].toInt() shl 16) or (parts[1].toInt() shl 8) or parts[2].toInt()
+  if (parts.size < 3) return null
+  val alpha = ((if (parts.size > 3) parts[3] else 1.0) * 255).roundToInt()
+  return (alpha shl 24) or (parts[0].roundToInt() shl 16) or (parts[1].roundToInt() shl 8) or parts[2].roundToInt()
 }
 
+private class Piece(val bounds: RectF, val background: Int, val color: Int, val fragment: Int, val left: Float, val top: Float)
+
 @SuppressLint("ViewConstructor")
-internal class TextSelectionOverlay(context: Context, private val emit: (String, JSONObject) -> String) : View(context) {
+internal class TextSelectionOverlay(
+  context: Context,
+  private val fragment: (Int) -> NodeView?,
+  private val emit: (String, JSONObject) -> String,
+) : View(context) {
   private val density = resources.displayMetrics.density
   private val paint = Paint()
   private val drawables: List<Drawable?> =
     context.obtainStyledAttributes(intArrayOf(android.R.attr.textSelectHandleLeft, android.R.attr.textSelectHandleRight))
       .let { attributes -> listOf(attributes.getDrawable(0), attributes.getDrawable(1)).also { attributes.recycle() } }
-  private var highlights: List<Pair<RectF, Int>> = emptyList()
+  private var pieces: List<Piece> = emptyList()
   private var handles: List<Rect> = emptyList()
   private var area = RectF()
   private var text = ""
@@ -58,18 +65,22 @@ internal class TextSelectionOverlay(context: Context, private val emit: (String,
 
   fun update(json: String) {
     val state = if (json.isEmpty()) JSONObject() else JSONObject(json)
-    val rects = state.optJSONArray("rects") ?: JSONArray()
+    val list = state.optJSONArray("pieces") ?: JSONArray()
     area = RectF()
-    highlights = (0 until rects.length()).mapNotNull { index ->
-      val rect = rects.optJSONArray(index) ?: return@mapNotNull null
-      val bounds = RectF(
-        rect.optDouble(0).toFloat() * density,
-        rect.optDouble(1).toFloat() * density,
-        (rect.optDouble(0) + rect.optDouble(2)).toFloat() * density,
-        (rect.optDouble(1) + rect.optDouble(3)).toFloat() * density,
-      )
+    pieces = (0 until list.length()).mapNotNull { index ->
+      val piece = list.optJSONObject(index) ?: return@mapNotNull null
+      val x = piece.optDouble("x").toFloat()
+      val y = piece.optDouble("y").toFloat()
+      val bounds = RectF(x * density, y * density, (x + piece.optDouble("width").toFloat()) * density, (y + piece.optDouble("height").toFloat()) * density)
       area.union(bounds)
-      bounds to cssColor(if (rect.isNull(4)) null else rect.opt(4))
+      Piece(
+        bounds,
+        cssColor(if (piece.isNull("background")) null else piece.opt("background")) ?: DEFAULT_HIGHLIGHT,
+        cssColor(piece.opt("color")) ?: Color.BLACK,
+        piece.optInt("fragment"),
+        piece.optDouble("left").toFloat() * density,
+        piece.optDouble("top").toFloat() * density,
+      )
     }
     val points = state.optJSONArray("handles")
     handles = (0 until (points?.length() ?: 0)).mapNotNull { index ->
@@ -105,9 +116,15 @@ internal class TextSelectionOverlay(context: Context, private val emit: (String,
   }
 
   override fun onDraw(canvas: Canvas) {
-    for ((bounds, color) in highlights) {
-      paint.color = color
-      canvas.drawRect(bounds, paint)
+    for (piece in pieces) {
+      paint.color = piece.background
+      canvas.drawRect(piece.bounds, paint)
+      val node = fragment(piece.fragment) ?: continue
+      val saved = canvas.save()
+      canvas.clipRect(piece.bounds)
+      canvas.translate(piece.left, piece.top)
+      node.drawSelectedText(canvas, piece.color)
+      canvas.restoreToCount(saved)
     }
     for ((index, bounds) in handles.withIndex()) {
       val drawable = drawables[index] ?: continue

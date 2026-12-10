@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.AssetManager
+import android.icu.text.BreakIterator
+import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -240,6 +242,19 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   }
 
   fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
+
+  fun wordBreaks(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val words = BreakIterator.getWordInstance(ULocale.getDefault())
+    words.setText(text)
+    val breaks = ArrayList<Int>()
+    var at = words.first()
+    while (at != BreakIterator.DONE) {
+      breaks.add(at)
+      at = words.next()
+    }
+    return breaks.toIntArray()
+  }
 
   private val clipboard: ClipboardManager
     get() = view.context.getSystemService(ClipboardManager::class.java)

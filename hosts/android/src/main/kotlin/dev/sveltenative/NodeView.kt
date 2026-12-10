@@ -934,6 +934,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
 
+  fun drawSelectedText(canvas: Canvas, tint: Int) {
+    text?.let { drawText(canvas, it, tint) }
+  }
+
   private fun drawText(canvas: Canvas, text: String, tint: Int = color) {
     val density = root.density
     val paint = textPaint()

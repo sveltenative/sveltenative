@@ -3906,8 +3906,7 @@ impl Styler {
                 }
                 self.starting |= rule.starting;
                 self.highlights |= rule.selectors.iter().any(|selector| {
-                    selector.pseudo_element().copied()
-                        == Some(PseudoElement::Unrendered("selection"))
+                    selector.pseudo_element().copied() == Some(PseudoElement::Selection)
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
@@ -4215,7 +4214,7 @@ impl Styler {
         initial: &ComputedStyle,
         env: &Env,
     ) -> Option<[Option<Rgba>; 2]> {
-        let pseudo = PseudoElement::Unrendered("selection");
+        let pseudo = PseudoElement::Selection;
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), false, &mut matched);
         if matched.is_empty() {

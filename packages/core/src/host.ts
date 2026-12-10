@@ -39,6 +39,7 @@ export type Host = Backend & {
   share?: (id: number, title: string, text: string, url: string) => void;
   shared?: (id: number, isDone: boolean) => void;
   readClipboard?: () => string;
+  wordBreaks?: (text: string) => Array<number>;
   writeClipboard?: (text: string) => void;
   back?: () => boolean;
   visibility?: (isHidden: boolean) => void;

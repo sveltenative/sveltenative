@@ -873,6 +873,10 @@ final class Overlays {
     overlays[handle] as? Menu
   }
 
+  func claims(_ location: CGPoint) -> Bool {
+    contextMenu(at: location, surface: noNode) != nil
+  }
+
   fileprivate func contextMenu(at location: CGPoint, surface: UInt32) -> Menu? {
     var id = owner.hit(at: location, surface: surface)
     while id != noNode {

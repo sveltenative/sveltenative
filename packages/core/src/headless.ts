@@ -68,11 +68,41 @@ import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 export type HeadlessAction = AXAction | "escape";
 
 type TextSelectionState = {
-  rects: Array<[number, number, number, number, string | null]>;
+  pieces: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    background: string | null;
+    color: string;
+    fragment: number;
+    left: number;
+    top: number;
+    baseline: number;
+    text: string;
+  }>;
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
 };
+
+type SelectionPaint =
+  | {
+      kind: "background";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      color: string | null;
+    }
+  | {
+      kind: "text";
+      text: string;
+      x: number;
+      baseline: number;
+      clip: [number, number, number, number];
+      color: string;
+    };
 
 export type HeadlessViewport = {
   width: number;
@@ -342,6 +372,22 @@ class Headless {
     return true;
   }
 
+  private contextMenuOf(element: SNElement): number | null {
+    for (
+      let current: SNElement | null = element;
+      current != null;
+      current = current.parentElement
+    )
+      for (const view of this.internal.natives.views.values())
+        if (
+          view.name === "menu" &&
+          view.props.mode === "context" &&
+          view.props.anchor === current.nodeId
+        )
+          return view.handle;
+    return null;
+  }
+
   get natives(): HeadlessNativeTools {
     return this.internal.natives;
   }
@@ -551,9 +597,17 @@ class Headless {
     if (element == null) return false;
     const point = { x, y };
     activate(element, "pointerdown", point);
-    const result = this.internal.web.emit("text.press", 0, { x, y });
-    activate(element, "pointerup", point);
-    activate(element, "click", point);
+    const menu = this.contextMenuOf(element);
+    if (menu != null) this.internal.natives.open(menu);
+    const result = this.internal.web.emit("text.press", 0, {
+      x,
+      y,
+      claimed: menu != null,
+    });
+    if (menu == null) {
+      activate(element, "pointerup", point);
+      activate(element, "click", point);
+    } else activate(element, "pointercancel", point);
     this.settle();
     return (result as { handled?: boolean } | null)?.handled === true;
   }
@@ -581,6 +635,26 @@ class Headless {
     this.settle();
     flushTextSelection();
     return this.internal.web.textSelection as TextSelectionState | null;
+  }
+
+  selectionPaint(): Array<SelectionPaint> {
+    const drawn: Array<SelectionPaint> = [];
+    const pieces = this.textSelection()?.pieces ?? [];
+    for (const piece of pieces) {
+      const { x, y, width, height } = piece;
+      drawn.push(
+        { kind: "background", x, y, width, height, color: piece.background },
+        {
+          kind: "text",
+          text: piece.text,
+          x: piece.left,
+          baseline: piece.top + piece.baseline,
+          clip: [x, y, width, height],
+          color: piece.color,
+        },
+      );
+    }
+    return drawn;
   }
 
   copied(): { text: string; html: string } | null {

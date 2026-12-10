@@ -1,7 +1,9 @@
 import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
-import { nativeHost, document as root } from "#renderer";
+import { nativeHost, document as root, wordBreaks } from "#renderer";
 import { render } from "@sveltenative/core/headless";
+import { own } from "@sveltenative/core/internal/headless";
+import { NativeView } from "@sveltenative/core/internal/native";
 import TextSelection from "./fixtures/TextSelection.svelte";
 
 function asDocument(value: object): Document {
@@ -15,6 +17,16 @@ const listeners: Array<[string, (event: Event) => void]> = [];
 function listen(type: string, listener: (event: Event) => void): void {
   listeners.push([type, listener]);
   document.addEventListener(type, listener);
+}
+
+function icuBreaks(text: string): Array<number> {
+  const breaks = [0];
+  const segments = new Intl.Segmenter("und", { granularity: "word" }).segment(
+    text,
+  );
+  for (const { index, segment } of segments)
+    breaks.push(index + segment.length);
+  return text === "" ? [] : breaks;
 }
 
 function open(): Headless {
@@ -45,8 +57,20 @@ it("selects a word on long press and shows highlights, handles, and the menu", a
   await changes();
   expect(document.getSelection()?.toString()).toBe("beta");
   expect(events).toEqual(["selectstart", "contextmenu", "selectionchange"]);
-  expect(view.textSelection()).toEqual({
-    rects: [[68, 8, 40, 10, null]],
+  expect(view.textSelection()).toMatchObject({
+    pieces: [
+      {
+        x: 68,
+        y: 8,
+        width: 40,
+        height: 10,
+        background: "rgba(51, 181, 229, 0.4)",
+        color: "rgb(0, 0, 0)",
+        left: 8,
+        top: 8,
+        text: "beta",
+      },
+    ],
     handles: [
       [68, 8, 10],
       [108, 8, 10],
@@ -86,6 +110,65 @@ it("extends the selection by dragging a handle", () => {
   expect(document.getSelection()?.toString()).toBe("alpha beta gamma");
 });
 
+it("extends by word on Android once a handle moves into the next word", () => {
+  const view = open();
+  view.longPressAt(70, 13);
+  view.dragHandle("end", [
+    { x: 108, y: 30 },
+    { x: 125, y: 30 },
+  ]);
+  expect(document.getSelection()?.getRangeAt(0).toString()).toBe("beta ");
+  view.dragHandle("end", [
+    { x: 118, y: 30 },
+    { x: 125, y: 30 },
+    { x: 150, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("beta gamma");
+});
+
+it("moves by character on Android inside the word and while shrinking", () => {
+  const view = open();
+  view.longPressAt(70, 13);
+  view.dragHandle("end", [
+    { x: 108, y: 30 },
+    { x: 90, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("be");
+  view.dragHandle("end", [
+    { x: 88, y: 30 },
+    { x: 80, y: 30 },
+    { x: 100, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("bet");
+  view.dragHandle("start", [
+    { x: 68, y: 30 },
+    { x: 40, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe(" bet");
+  view.dragHandle("start", [
+    { x: 58, y: 30 },
+    { x: 30, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("alpha bet");
+});
+
+it("moves by character on iOS", () => {
+  const view = open();
+  const host = nativeHost();
+  if (host != null) host.platform = "ios";
+  view.longPressAt(70, 13);
+  view.dragHandle("end", [
+    { x: 108, y: 30 },
+    { x: 125, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("beta g");
+  view.dragHandle("start", [
+    { x: 68, y: 30 },
+    { x: 40, y: 30 },
+  ]);
+  expect(document.getSelection()?.toString()).toBe("ha beta g");
+});
+
 it("hides the menu while a handle moves", () => {
   const view = open();
   view.longPressAt(70, 13);
@@ -118,7 +201,7 @@ it("selects everything from the menu", () => {
   view.longPressAt(70, 13);
   view.textMenu("selectAll");
   expect(document.getSelection()?.toString()).toBe(
-    "alpha beta gamma\n\nred text\n\nown menu\n\nhidden words here\n\nclicks 0",
+    "alpha beta gamma\n\nred text\n\nown menu\n\nhidden words here\n\nclicks 0\n\n中华人民共和国成立了\n\nwhite on blue\n\ntinted\n\na link",
   );
 });
 
@@ -149,10 +232,51 @@ it("doesn't select user-select none text or text controls", () => {
   expect(view.textSelection()).toBeNull();
 });
 
-it("selects even when the page cancels contextmenu", () => {
+it("selects without the menu when the page cancels contextmenu", () => {
   const view = open();
   expect(view.longPressAt(30, 43)).toBe(true);
   expect(document.getSelection()?.toString()).toBe("own");
+  expect(view.textSelection()?.handles).not.toBeNull();
+  expect(view.textSelection()?.menu).toBeNull();
+});
+
+it("leaves a press that a native context menu claimed to the menu", () => {
+  const view = open();
+  const requests: Array<string> = [];
+  view.longPressAt(70, 13);
+  const events: Array<string> = [];
+  for (const type of ["selectstart", "contextmenu"])
+    listen(type, () => {
+      events.push(type);
+    });
+  const menu = new NativeView(
+    "menu",
+    { anchor: own(view.byText("own menu")).nodeId, mode: "context" },
+    (type) => {
+      requests.push(type);
+      return [];
+    },
+  );
+  expect(view.longPressAt(30, 43)).toBe(false);
+  menu.destroy();
+  expect(requests).toEqual(["menu-request"]);
+  expect(events).toEqual([]);
+  expect(document.getSelection()?.toString()).toBe("beta");
+  expect(view.textSelection()?.menu).toBeNull();
+});
+
+it("doesn't select a link", () => {
+  const view = open();
+  const events: Array<string> = [];
+  for (const type of ["selectstart", "contextmenu"])
+    listen(type, () => {
+      events.push(type);
+    });
+  const link = view.byText("a link");
+  const box = view.rect(link);
+  expect(view.longPressAt(box.x + 3, box.y + 5)).toBe(false);
+  expect(events).toEqual(["contextmenu"]);
+  expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
 });
 
 it("respects a canceled selectstart", () => {
@@ -164,20 +288,115 @@ it("respects a canceled selectstart", () => {
   expect(document.getSelection()?.rangeCount).toBe(0);
 });
 
+function selectText(
+  view: Headless,
+  label: string,
+  start: number,
+  end: number,
+): void {
+  const text = view.byText(label).firstChild;
+  if (text == null) throw new Error("no text");
+  document.getSelection()?.setBaseAndExtent(text, start, text, end);
+}
+
 it("draws a script selection without handles and with ::selection colors", () => {
   const view = open();
-  const painted = view.byText("red text");
-  const text = painted.firstChild;
-  if (text == null) throw new Error("no text");
-  document.getSelection()?.setBaseAndExtent(text, 0, text, 3);
-  expect(view.textSelection()).toEqual({
-    rects: [[8, 18, 30, 10, "rgb(255, 0, 0)"]],
+  selectText(view, "red text", 0, 3);
+  expect(view.textSelection()).toMatchObject({
+    pieces: [
+      {
+        x: 8,
+        y: 18,
+        width: 30,
+        height: 10,
+        background: "rgb(255, 0, 0)",
+        color: "rgb(0, 0, 0)",
+        text: "red",
+      },
+    ],
     handles: null,
     menu: null,
     text: "",
   });
   document.getSelection()?.removeAllRanges();
   expect(view.textSelection()).toBeNull();
+});
+
+it("paints the selected text over its background in the ::selection color", () => {
+  const view = open();
+  selectText(view, "white on blue", 6, 13);
+  const box = view.rect(view.byText("white on blue"));
+  const [background, run] = view.selectionPaint();
+  expect(background).toEqual({
+    kind: "background",
+    x: 68,
+    y: box.y,
+    width: 70,
+    height: 10,
+    color: "rgb(0, 0, 255)",
+  });
+  expect(run).toMatchObject({
+    kind: "text",
+    text: "on blue",
+    x: 8,
+    clip: [68, box.y, 70, 10],
+    color: "rgb(255, 255, 255)",
+  });
+  expect(run?.kind === "text" && run.baseline > box.y).toBe(true);
+});
+
+it("uses the platform's selection colors by default", () => {
+  const view = open();
+  selectText(view, "tinted", 0, 4);
+  expect(view.selectionPaint().map(({ color }) => color)).toEqual([
+    "rgba(51, 181, 229, 0.4)",
+    "rgb(0, 0, 0)",
+  ]);
+  view.prefer({ dark: true });
+  selectText(view, "tinted", 1, 4);
+  expect(view.selectionPaint().map(({ color }) => color)).toEqual([
+    "rgba(85, 163, 255, 0.6)",
+    "rgb(59, 59, 59)",
+  ]);
+  const host = nativeHost();
+  if (host != null) host.platform = "ios";
+  view.prefer({ dark: false });
+  selectText(view, "tinted", 0, 3);
+  expect(view.selectionPaint().map(({ color }) => color)).toEqual([
+    null,
+    "rgb(0, 128, 0)",
+  ]);
+});
+
+it("finds words with the host's word breaker", () => {
+  const view = open();
+  const host = nativeHost();
+  if (host == null) throw new Error("no host");
+  host.wordBreaks = icuBreaks;
+  const box = view.rect(view.byText("中华人民共和国成立了"));
+  view.longPressAt(box.x + 13, box.y + 5);
+  expect(document.getSelection()?.toString()).toBe("中华");
+  view.longPressAt(box.x + 53, box.y + 5);
+  expect(document.getSelection()?.toString()).toBe("共和国");
+});
+
+it("falls back to Unicode word boundaries only without a host word breaker", () => {
+  const view = open();
+  expect(nativeHost()?.wordBreaks).toBeUndefined();
+  const box = view.rect(view.byText("中华人民共和国成立了"));
+  view.longPressAt(box.x + 13, box.y + 5);
+  expect(document.getSelection()?.toString()).toBe("华");
+});
+
+it("agrees with ICU on Latin, Turkish, and mixed strings", () => {
+  open();
+  for (const text of [
+    "alpha beta gamma",
+    "İstanbul'da güzel çiçekler açtı.",
+    "naïve café-au-lait, don't stop: 3.14 x2",
+    "e-mail me@example.com (now)",
+  ])
+    expect(wordBreaks(text)).toEqual(icuBreaks(text));
 });
 
 it("clips highlights to scroll containers", () => {
@@ -187,6 +406,8 @@ it("clips highlights to scroll containers", () => {
     view.find((element) => element.className.includes("scroller")),
   );
   document.getSelection()?.selectAllChildren(hidden);
-  const rects = view.textSelection()?.rects ?? [];
-  expect(rects).toEqual([[8, box.y + 5, 170, 5, null]]);
+  const pieces = view.textSelection()?.pieces ?? [];
+  expect(
+    pieces.map(({ x, y, width, height }) => [x, y, width, height]),
+  ).toEqual([[8, box.y + 5, 170, 5]]);
 });

@@ -61,14 +61,15 @@ public class SvelteNativeView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
-  internal val selection = TextSelectionOverlay(context) { op, detail ->
+  internal val selection = TextSelectionOverlay(context, { nodeView(it) }) { op, detail ->
     host.webEvent(op, 0.0, detail.toString()).also { host.sync() }
   }
   private var isHandleDrag = false
   private var pressX = 0f
   private var pressY = 0f
   private val longPress = Runnable {
-    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density}}")
+    val claimed = overlays.longPressed()
+    val result = host.webEvent("text.press", 0.0, "{\"x\":${pressX / density},\"y\":${pressY / density},\"claimed\":$claimed}")
     host.sync()
     if (result.contains("true")) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
   }

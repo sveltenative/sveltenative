@@ -1,3 +1,4 @@
+import SvelteNativeCore
 import SwiftUI
 import Translation
 import UIKit
@@ -5,13 +6,11 @@ import UniformTypeIdentifiers
 
 private let handleReach: CGFloat = 22
 
-private func color(_ css: Any?, fallback: UIColor) -> UIColor {
-  guard let css = css as? String else { return fallback }
-  let parts = css.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
-  guard parts.count >= 3 else { return fallback }
-  let alpha = parts.count > 3 ? parts[3] : 1
-  return UIColor(
-    red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: min(alpha, 0.4))
+private func color(_ css: Any?) -> SnColor? {
+  guard let css = css as? String else { return nil }
+  let parts = css.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Float($0) }
+  guard parts.count >= 3 else { return nil }
+  return SnColor(r: parts[0] / 255, g: parts[1] / 255, b: parts[2] / 255, a: parts.count > 3 ? parts[3] : 1)
 }
 
 private final class SelectionHandle: UIView {
@@ -57,6 +56,8 @@ private struct TranslationSheet: View {
 final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionDelegate {
   var emit: (String, Dictionary<String, Any>) -> String = { _, _ in "" }
   var presenter: () -> UIViewController? = { nil }
+  var fragment: (UInt32) -> Node? = { _ in nil }
+  var engine: TextEngine?
   private var highlights: Array<UIView> = []
   private let start = SelectionHandle(isStart: true)
   private let end = SelectionHandle(isStart: false)
@@ -88,17 +89,29 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
 
   func update(_ json: String) {
     let state = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? Dictionary<String, Any> ?? [:]
-    let rects = state["rects"] as? Array<Array<Any>> ?? []
+    let pieces = state["pieces"] as? Array<Dictionary<String, Any>> ?? []
     for view in highlights { view.removeFromSuperview() }
     highlights.removeAll()
     area = .null
-    for rect in rects {
-      let numbers = rect.prefix(4).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
-      guard numbers.count == 4 else { continue }
-      let frame = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+    for piece in pieces {
+      let number = { (key: String) in CGFloat((piece[key] as? NSNumber)?.doubleValue ?? 0) }
+      let frame = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
       let view = UIView(frame: frame)
       view.isUserInteractionEnabled = false
-      view.backgroundColor = color(rect.count > 4 ? rect[4] : nil, fallback: tintColor.withAlphaComponent(0.2))
+      view.clipsToBounds = true
+      view.backgroundColor =
+        if let background = color(piece["background"]) {
+          background.cgColor.map(UIColor.init(cgColor:)) ?? .clear
+        } else {
+          tintColor.withAlphaComponent(0.2)
+        }
+      if let engine, let node = fragment(UInt32(number("fragment"))), let tint = color(piece["color"]) {
+        let text = TextLayer()
+        text.contentsScale = window?.screen.scale ?? traitCollection.displayScale
+        let content = CGRect(origin: CGPoint(x: number("left") - frame.minX, y: number("top") - frame.minY), size: node.frame.size)
+        text.show(node, engine: engine, color: tint, in: content)
+        view.layer.addSublayer(text)
+      }
       insertSubview(view, at: 0)
       highlights.append(view)
       area = area.union(frame)
