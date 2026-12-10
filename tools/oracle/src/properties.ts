@@ -345,6 +345,7 @@ export const PAINT_FIXTURES = [
   "CollapsedColumns",
   "ClipProxies",
   "IntersectingPlanes",
+  "SvgForeignOrder",
 ];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

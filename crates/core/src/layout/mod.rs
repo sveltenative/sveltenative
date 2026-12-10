@@ -628,6 +628,11 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn synthetic(&mut self) -> NodeId {
+        self.next_synthetic = (self.next_synthetic + 1) & !SYNTHETIC;
+        SYNTHETIC | self.next_synthetic
+    }
+
     pub(crate) fn ascent(&mut self, style: &ComputedStyle, measurer: &dyn TextMeasurer) -> f32 {
         let font = self.fonts.id(style, measurer);
         self.fonts.metrics(font).ascent

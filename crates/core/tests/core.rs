@@ -1279,7 +1279,10 @@ fn foreign_objects_lay_out_html_inside_the_svg_and_follow_changes() {
         [30.0, 10.0, 100.0, 20.0]
     );
     assert_eq!(core.hit_test(origin.x + 40.0, origin.y + 15.0), Some(div));
-    assert_eq!(core.hit_test(origin.x + 40.0, origin.y + 45.0), Some(svg));
+    assert_eq!(
+        core.hit_test(origin.x + 40.0, origin.y + 45.0),
+        Some(object)
+    );
 
     let mut change = Builder::new();
     let (name, value) = (change.string("x"), change.string("20"));
@@ -1624,4 +1627,227 @@ fn destroying_a_shadow_root_before_its_host_is_safe() {
     for id in [host, light, root, inner, slot] {
         assert!(core.absolute_frame(id).is_none());
     }
+}
+
+#[test]
+fn foreign_objects_interleave_with_shapes_in_document_order() {
+    use sveltenative_core::{Member, Role};
+    let mut b = Builder::new();
+    let svg = b.element(
+        BODY,
+        "svg",
+        &[
+            ("width", "300"),
+            ("height", "200"),
+            ("viewBox", "0 0 150 100"),
+        ],
+    );
+    let under = b.element(
+        svg,
+        "rect",
+        &[("width", "60"), ("height", "40"), ("fill", "red")],
+    );
+    let first = b.element(
+        svg,
+        "foreignObject",
+        &[("x", "20"), ("y", "10"), ("width", "60"), ("height", "40")],
+    );
+    let div = b.element(first, "div", &[("style", "height: 30px")]);
+    let circle = b.element(
+        svg,
+        "circle",
+        &[("cx", "70"), ("cy", "40"), ("r", "15"), ("fill", "blue")],
+    );
+    let group = b.element(svg, "g", &[("opacity", "0.5")]);
+    let green = b.element(
+        group,
+        "rect",
+        &[
+            ("x", "90"),
+            ("y", "5"),
+            ("width", "40"),
+            ("height", "40"),
+            ("fill", "green"),
+        ],
+    );
+    let inner = b.element(group, "g", &[("opacity", "0.5")]);
+    let second = b.element(
+        inner,
+        "foreignObject",
+        &[("x", "100"), ("y", "20"), ("width", "45"), ("height", "30")],
+    );
+    let field = b.element(second, "div", &[("style", "height: 5px")]);
+    let line = b.element(
+        group,
+        "path",
+        &[
+            ("d", "M95 60 L145 60"),
+            ("stroke", "black"),
+            ("stroke-width", "6"),
+            ("fill", "none"),
+        ],
+    );
+    let frame_rect = b.element(
+        svg,
+        "rect",
+        &[
+            ("x", "10"),
+            ("y", "60"),
+            ("width", "50"),
+            ("height", "30"),
+            ("fill", "none"),
+            ("stroke", "purple"),
+            ("stroke-width", "4"),
+        ],
+    );
+    b.element(
+        svg,
+        "rect",
+        &[
+            ("x", "70"),
+            ("y", "70"),
+            ("width", "10"),
+            ("height", "10"),
+            ("fill", "orange"),
+            ("pointer-events", "none"),
+        ],
+    );
+    b.element(
+        svg,
+        "rect",
+        &[
+            ("x", "85"),
+            ("y", "70"),
+            ("width", "10"),
+            ("height", "10"),
+            ("fill", "teal"),
+            ("visibility", "hidden"),
+        ],
+    );
+    let mut core = b.core();
+    core.update();
+    let nodes: Vec<(u32, u32, Option<u32>)> = core
+        .render_nodes()
+        .iter()
+        .map(|node| (node.id, node.node, node.parent))
+        .collect();
+    let at = nodes.iter().position(|&(id, ..)| id == svg).expect("svg");
+    let parts: Vec<(u32, Option<u32>)> = nodes[at + 1..]
+        .iter()
+        .map(|&(_, node, parent)| (node, parent))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (under, Some(svg)),
+            (first, Some(svg)),
+            (div, Some(first)),
+            (circle, Some(svg)),
+            (group, Some(svg)),
+            (green, Some(group)),
+            (second, Some(group)),
+            (field, Some(second)),
+            (line, Some(group)),
+            (frame_rect, Some(svg)),
+        ]
+    );
+    let run = nodes[at + 1].0;
+    assert!(run >= 0x8000_0000);
+    assert_eq!(core.svg_key(svg), 0);
+    assert_ne!(core.svg_key(run), 0);
+    assert!(matches!(
+        core.member(group),
+        Some(Member { role: Role::Group { opacity }, .. }) if *opacity == 0.5
+    ));
+    assert!(matches!(
+        core.member(second),
+        Some(Member { role: Role::Foreign { opacity }, parent, .. })
+            if *opacity == 0.5 && *parent == group
+    ));
+    assert_eq!(core.member(inner), None);
+
+    let origin = core.absolute_frame(svg).expect("svg");
+    let at = |core: &mut sveltenative_core::Core, x: f32, y: f32| {
+        core.hit_test(origin.x + x * 2.0, origin.y + y * 2.0)
+    };
+    assert_eq!(at(&mut core, 5.0, 5.0), Some(under));
+    assert_eq!(at(&mut core, 30.0, 20.0), Some(div));
+    assert_eq!(at(&mut core, 30.0, 45.0), Some(first));
+    assert_eq!(at(&mut core, 60.0, 35.0), Some(circle));
+    assert_eq!(at(&mut core, 110.0, 21.0), Some(field));
+    assert_eq!(at(&mut core, 110.0, 30.0), Some(second));
+    assert_eq!(at(&mut core, 92.0, 10.0), Some(green));
+    assert_eq!(at(&mut core, 120.0, 60.0), Some(line));
+    assert_eq!(at(&mut core, 120.0, 65.0), Some(svg));
+    assert_eq!(at(&mut core, 10.0, 75.0), Some(frame_rect));
+    assert_eq!(at(&mut core, 30.0, 75.0), Some(svg));
+    assert_eq!(at(&mut core, 75.0, 75.0), Some(svg));
+    assert_eq!(at(&mut core, 90.0, 75.0), Some(svg));
+
+    let bounds = core.absolute_frame(group).expect("group");
+    assert_eq!(
+        [
+            bounds.x - origin.x,
+            bounds.y - origin.y,
+            bounds.width,
+            bounds.height
+        ],
+        [180.0, 10.0, 110.0, 110.0]
+    );
+    let layers: std::collections::HashMap<u32, u32> = core.paint_layers().into_iter().collect();
+    assert_eq!(layers[&under], layers[&svg]);
+    assert_eq!(layers[&group], layers[&svg]);
+    assert_eq!(layers[&line], layers[&svg]);
+    assert_ne!(layers[&first], layers[&svg]);
+    assert_ne!(layers[&second], layers[&first]);
+
+    let mut hide = Builder::new();
+    let (name, value) = (hide.string("display"), hide.string("none"));
+    hide.words.extend([
+        op::SET_ATTR,
+        first,
+        name,
+        value,
+        op::SET_ATTR,
+        second,
+        name,
+        value,
+    ]);
+    core.apply(&hide.words, &hide.strings).expect("ops apply");
+    core.update();
+    assert_eq!(core.member(group), None);
+    assert_ne!(core.svg_key(svg), 0);
+    assert!(core.render_nodes().iter().all(|node| node.id < 0x8000_0000));
+    assert_eq!(core.hit_test(origin.x + 10.0, origin.y + 10.0), Some(under));
+}
+
+#[test]
+fn plain_svg_hits_the_shape_under_the_point() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "100"), ("height", "50")]);
+    let rect = b.element(
+        svg,
+        "rect",
+        &[("width", "40"), ("height", "20"), ("fill", "gray")],
+    );
+    let ring = b.element(
+        svg,
+        "circle",
+        &[
+            ("cx", "70"),
+            ("cy", "25"),
+            ("r", "15"),
+            ("fill", "none"),
+            ("stroke", "black"),
+            ("stroke-width", "4"),
+        ],
+    );
+    let mut core = b.core();
+    core.update();
+    let origin = core.absolute_frame(svg).expect("svg");
+    let mut at = |x: f32, y: f32| core.hit_test(origin.x + x, origin.y + y);
+    assert_eq!(at(10.0, 10.0), Some(rect));
+    assert_eq!(at(10.0, 30.0), Some(svg));
+    assert_eq!(at(55.0, 25.0), Some(ring));
+    assert_eq!(at(70.0, 25.0), Some(svg));
 }

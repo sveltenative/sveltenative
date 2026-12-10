@@ -228,6 +228,20 @@ async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
   app.settle();
 }
 
+function headlessHit(
+  app: ReturnType<typeof render>,
+  elements: Array<Element>,
+  ids: Array<number>,
+  x: number,
+  y: number,
+): number {
+  const target = internals(app).core.hitTest(x, y);
+  const found = target == null ? -1 : ids.indexOf(target);
+  const struck = elements[found];
+  const svg = struck == null ? null : outerSvg(own(struck));
+  return svg == null ? found : ids.indexOf(svg.nodeId);
+}
+
 async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
@@ -257,8 +271,7 @@ async function headlessMeasure(name: string): Promise<Measurement> {
         rect.height,
       ],
     );
-    const target = internals(app).core.hitTest(x + width / 2, y + height / 2);
-    const hit = target == null ? -1 : ids.indexOf(target);
+    const hit = headlessHit(app, elements, ids, x + width / 2, y + height / 2);
     const owner = outerSvg(node);
     const commands =
       owner == null || !SHAPES.includes(node.tag)
