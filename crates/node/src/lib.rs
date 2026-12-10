@@ -333,6 +333,13 @@ impl Core {
     }
 
     #[napi]
+    pub fn snap(&mut self, id: u32, x: f64, y: f64, dx: f64, dy: f64) -> Option<Vec<f64>> {
+        self.inner
+            .snap_release(id, [x as f32, y as f32], [dx as f32, dy as f32])
+            .map(|position| position.map(f64::from).to_vec())
+    }
+
+    #[napi]
     pub fn scroll(&mut self, id: u32) -> Option<Vec<f64>> {
         self.inner.update();
         let node = self

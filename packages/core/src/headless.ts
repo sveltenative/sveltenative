@@ -470,6 +470,18 @@ class Headless {
     this.settle();
   }
 
+  release(element: Element, x: number, y: number, dx = 0, dy = 0): void {
+    const target = own(element);
+    const id = target === body ? html.nodeId : target.nodeId;
+    this.settle();
+    this.scrollTo(id, x, y);
+    this.settle();
+    const [left = x + dx, top = y + dy] =
+      this.core.snap(id, x, y, dx, dy) ?? [];
+    this.scrollTo(id, left, top);
+    this.settle();
+  }
+
   surfaces(): Array<HeadlessSurface> {
     this.settle();
     return this.internal.natives.presented();

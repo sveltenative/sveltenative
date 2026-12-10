@@ -651,6 +651,11 @@ public class SvelteNativeView @JvmOverloads public constructor(
     report(box)
   }
 
+  internal fun snap(box: ScrollBox, dx: Int, dy: Int): IntArray? {
+    val target = host.snap(box.nodeId, box.offsetX / density, box.offsetY / density, dx / density, dy / density) ?: return null
+    return intArrayOf((target[0] * density).roundToInt(), (target[1] * density).roundToInt())
+  }
+
   private fun box(id: Int): ScrollBox? = if (id == 0) viewport else views[id]?.scroll
 
   private fun silently(body: () -> Unit) {

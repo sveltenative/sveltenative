@@ -53,6 +53,13 @@ export type NativeCore = {
   ) => void;
   setScroll: (id: number, x: number, y: number) => void;
   scroll: (id: number) => Array<number> | null;
+  snap: (
+    id: number,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ) => Array<number> | null;
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string) => boolean | null;
   mediaMatches: (query: string) => boolean;

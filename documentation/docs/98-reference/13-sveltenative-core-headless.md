@@ -95,6 +95,13 @@ export interface Headless {
   keyboard(inset: number): void;
   blur(): void;
   scroll(element: Element, x: number, y: number): void;
+  release(
+    element: Element,
+    x: number,
+    y: number,
+    dx?: number,
+    dy?: number,
+  ): void;
   surfaces(): Array<HeadlessSurface>;
   dismiss(reason?: "outside" | "escape"): boolean;
   select(title: string): void;
