@@ -1,5 +1,5 @@
 import type { SNParent } from "#renderer";
-import { document, html, SNElement } from "#renderer";
+import { document, html, nodesOf, SNElement } from "#renderer";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("HTMLCollection");
@@ -136,7 +136,7 @@ export class HTMLCollection {
 }
 
 function* tree(root: SNParent): Generator<SNElement> {
-  for (const child of root.nodes()) {
+  for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* tree(child);

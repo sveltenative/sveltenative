@@ -8,6 +8,7 @@ struct Builder {
     words: Vec<u32>,
     strings: Vec<String>,
     next: u32,
+    svg: Vec<u32>,
 }
 
 impl Builder {
@@ -16,6 +17,7 @@ impl Builder {
             words: Vec::new(),
             strings: Vec::new(),
             next: 2,
+            svg: Vec::new(),
         }
     }
 
@@ -27,8 +29,18 @@ impl Builder {
     fn element(&mut self, parent: u32, tag: &str, attrs: &[(&str, &str)]) -> u32 {
         let id = self.next;
         self.next += 1;
-        let tag = self.string(tag);
-        self.words.extend([op::CREATE_ELEMENT, id, tag]);
+        let is_svg = tag == "svg" || self.svg.contains(&parent);
+        if is_svg && tag != "foreignObject" {
+            self.svg.push(id);
+        }
+        let name = self.string(tag);
+        if is_svg {
+            let namespace = self.string("http://www.w3.org/2000/svg");
+            self.words
+                .extend([op::CREATE_ELEMENT_NS, id, name, namespace]);
+        } else {
+            self.words.extend([op::CREATE_ELEMENT, id, name]);
+        }
         for (name, value) in attrs {
             let (name, value) = (self.string(name), self.string(value));
             self.words.extend([op::SET_ATTR, id, name, value]);

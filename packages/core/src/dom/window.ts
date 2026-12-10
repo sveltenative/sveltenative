@@ -1,17 +1,20 @@
 import type { Host } from "#host";
+import type { SNElement } from "#renderer";
 import {
   beginFrame,
   didRequestClose,
   document,
   flush,
   html,
+  HTMLDocument,
+  interfaces,
   nativeHost,
   onLayout,
   scrollToFragment,
   selection,
+  SNCharacterData,
   SNComment,
   SNDocument,
-  SNElement,
   SNFragment,
   SNNode,
   SNShadowRoot,
@@ -69,11 +72,10 @@ import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
-import { elementInterface, installCustomElements } from "./custom-elements.ts";
+import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
-import { HTMLElement } from "./html-element.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
@@ -592,274 +594,19 @@ export function getComputedStyle(
   });
 }
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
-
-const SVG_INTERFACES: Record<string, string> = {
-  a: "SVGAElement SVGGraphicsElement",
-  animate: "SVGAnimateElement SVGAnimationElement",
-  animateMotion: "SVGAnimateMotionElement SVGAnimationElement",
-  animateTransform: "SVGAnimateTransformElement SVGAnimationElement",
-  circle: "SVGCircleElement SVGGeometryElement SVGGraphicsElement",
-  clipPath: "SVGClipPathElement",
-  defs: "SVGDefsElement SVGGraphicsElement",
-  desc: "SVGDescElement",
-  ellipse: "SVGEllipseElement SVGGeometryElement SVGGraphicsElement",
-  feBlend: "SVGFEBlendElement",
-  feColorMatrix: "SVGFEColorMatrixElement",
-  feComponentTransfer: "SVGFEComponentTransferElement",
-  feComposite: "SVGFECompositeElement",
-  feConvolveMatrix: "SVGFEConvolveMatrixElement",
-  feDiffuseLighting: "SVGFEDiffuseLightingElement",
-  feDisplacementMap: "SVGFEDisplacementMapElement",
-  feDistantLight: "SVGFEDistantLightElement",
-  feDropShadow: "SVGFEDropShadowElement",
-  feFlood: "SVGFEFloodElement",
-  feFuncA: "SVGFEFuncAElement SVGComponentTransferFunctionElement",
-  feFuncB: "SVGFEFuncBElement SVGComponentTransferFunctionElement",
-  feFuncG: "SVGFEFuncGElement SVGComponentTransferFunctionElement",
-  feFuncR: "SVGFEFuncRElement SVGComponentTransferFunctionElement",
-  feGaussianBlur: "SVGFEGaussianBlurElement",
-  feImage: "SVGFEImageElement",
-  feMerge: "SVGFEMergeElement",
-  feMergeNode: "SVGFEMergeNodeElement",
-  feMorphology: "SVGFEMorphologyElement",
-  feOffset: "SVGFEOffsetElement",
-  fePointLight: "SVGFEPointLightElement",
-  feSpecularLighting: "SVGFESpecularLightingElement",
-  feSpotLight: "SVGFESpotLightElement",
-  feTile: "SVGFETileElement",
-  feTurbulence: "SVGFETurbulenceElement",
-  filter: "SVGFilterElement",
-  foreignObject: "SVGForeignObjectElement SVGGraphicsElement",
-  g: "SVGGElement SVGGraphicsElement",
-  image: "SVGImageElement SVGGraphicsElement",
-  line: "SVGLineElement SVGGeometryElement SVGGraphicsElement",
-  linearGradient: "SVGLinearGradientElement SVGGradientElement",
-  marker: "SVGMarkerElement",
-  mask: "SVGMaskElement",
-  metadata: "SVGMetadataElement",
-  mpath: "SVGMPathElement",
-  path: "SVGPathElement SVGGeometryElement SVGGraphicsElement",
-  pattern: "SVGPatternElement",
-  polygon: "SVGPolygonElement SVGGeometryElement SVGGraphicsElement",
-  polyline: "SVGPolylineElement SVGGeometryElement SVGGraphicsElement",
-  radialGradient: "SVGRadialGradientElement SVGGradientElement",
-  rect: "SVGRectElement SVGGeometryElement SVGGraphicsElement",
-  script: "SVGScriptElement",
-  set: "SVGSetElement SVGAnimationElement",
-  stop: "SVGStopElement",
-  style: "SVGStyleElement",
-  svg: "SVGSVGElement SVGGraphicsElement",
-  switch: "SVGSwitchElement SVGGraphicsElement",
-  symbol: "SVGSymbolElement SVGGraphicsElement",
-  text: "SVGTextElement SVGTextPositioningElement SVGTextContentElement SVGGraphicsElement",
-  textPath: "SVGTextPathElement SVGTextContentElement SVGGraphicsElement",
-  title: "SVGTitleElement",
-  tspan:
-    "SVGTSpanElement SVGTextPositioningElement SVGTextContentElement SVGGraphicsElement",
-  use: "SVGUseElement SVGGraphicsElement",
-  view: "SVGViewElement",
-};
-
-function svgChain(element: SNElement): Array<string> {
-  if (element.namespaceURI !== SVG_NAMESPACE) return [];
-  return [...(SVG_INTERFACES[element.tag]?.split(" ") ?? []), "SVGElement"];
-}
-
-const SVG_NAMES = new Set(
-  Object.values(SVG_INTERFACES).flatMap((chain) => chain.split(" ")),
-);
-
-const INTERFACES: Record<string, Array<string>> = {
-  HTMLAnchorElement: ["a"],
-  HTMLAreaElement: ["area"],
-  HTMLAudioElement: ["audio"],
-  HTMLBaseElement: ["base"],
-  HTMLBodyElement: ["body"],
-  HTMLBRElement: ["br"],
-  HTMLButtonElement: ["button"],
-  HTMLCanvasElement: ["canvas"],
-  HTMLDataElement: ["data"],
-  HTMLDataListElement: ["datalist"],
-  HTMLDetailsElement: ["details"],
-  HTMLDialogElement: ["dialog"],
-  HTMLDirectoryElement: ["dir"],
-  HTMLDivElement: ["div"],
-  HTMLDListElement: ["dl"],
-  HTMLFieldSetElement: ["fieldset"],
-  HTMLFontElement: ["font"],
-  HTMLFormElement: ["form"],
-  HTMLFrameSetElement: ["frameset"],
-  HTMLHeadElement: ["head"],
-  HTMLHeadingElement: ["h1", "h2", "h3", "h4", "h5", "h6"],
-  HTMLHRElement: ["hr"],
-  HTMLHtmlElement: ["html"],
-  HTMLIFrameElement: ["iframe"],
-  HTMLImageElement: ["img"],
-  HTMLInputElement: ["input"],
-  HTMLLabelElement: ["label"],
-  HTMLLegendElement: ["legend"],
-  HTMLLIElement: ["li"],
-  HTMLLinkElement: ["link"],
-  HTMLMapElement: ["map"],
-  HTMLMarqueeElement: ["marquee"],
-  HTMLMediaElement: ["audio", "video"],
-  HTMLMenuElement: ["menu"],
-  HTMLMetaElement: ["meta"],
-  HTMLMeterElement: ["meter"],
-  HTMLModElement: ["del", "ins"],
-  HTMLOListElement: ["ol"],
-  HTMLOptGroupElement: ["optgroup"],
-  HTMLOptionElement: ["option"],
-  HTMLOutputElement: ["output"],
-  HTMLParagraphElement: ["p"],
-  HTMLParamElement: ["param"],
-  HTMLPictureElement: ["picture"],
-  HTMLPreElement: ["listing", "pre", "xmp"],
-  HTMLProgressElement: ["progress"],
-  HTMLQuoteElement: ["blockquote", "q"],
-  HTMLScriptElement: ["script"],
-  HTMLSelectedContentElement: ["selectedcontent"],
-  HTMLSelectElement: ["select"],
-  HTMLSlotElement: ["slot"],
-  HTMLSourceElement: ["source"],
-  HTMLSpanElement: ["span"],
-  HTMLStyleElement: ["style"],
-  HTMLTableCaptionElement: ["caption"],
-  HTMLTableCellElement: ["td", "th"],
-  HTMLTableColElement: ["col", "colgroup"],
-  HTMLTableElement: ["table"],
-  HTMLTableRowElement: ["tr"],
-  HTMLTableSectionElement: ["tbody", "tfoot", "thead"],
-  HTMLTemplateElement: ["template"],
-  HTMLTextAreaElement: ["textarea"],
-  HTMLTimeElement: ["time"],
-  HTMLTitleElement: ["title"],
-  HTMLTrackElement: ["track"],
-  HTMLUListElement: ["ul"],
-  HTMLVideoElement: ["video"],
-};
-
-const INTERFACE_OF = new Map<string, string>(
-  Object.entries(INTERFACES).flatMap(([name, tags]) =>
-    name === "HTMLMediaElement" ? [] : tags.map((tag) => [tag, name] as const),
-  ),
-);
-
-const PLAIN_ELEMENTS = new Set([
-  "abbr",
-  "acronym",
-  "address",
-  "article",
-  "aside",
-  "b",
-  "basefont",
-  "bdi",
-  "bdo",
-  "big",
-  "center",
-  "cite",
-  "code",
-  "dd",
-  "dfn",
-  "dt",
-  "em",
-  "figcaption",
-  "figure",
-  "footer",
-  "header",
-  "hgroup",
-  "i",
-  "kbd",
-  "main",
-  "mark",
-  "nav",
-  "nobr",
-  "noembed",
-  "noframes",
-  "noscript",
-  "plaintext",
-  "rb",
-  "rp",
-  "rt",
-  "rtc",
-  "ruby",
-  "s",
-  "samp",
-  "search",
-  "section",
-  "small",
-  "strike",
-  "strong",
-  "sub",
-  "summary",
-  "sup",
-  "tt",
-  "u",
-  "var",
-  "wbr",
-]);
-
-const UNSUPPORTED_ELEMENTS = new Set(["embed", "frame", "object"]);
-
-function interfaceNameOf(element: SNElement): string {
-  if (element.namespaceURI === SVG_NAMESPACE)
-    return svgChain(element)[0] ?? "SVGElement";
-  if (element.namespaceURI === MATHML_NAMESPACE) return "MathMLElement";
-  if (element.namespaceURI !== HTML_NAMESPACE) return "Element";
-  const found = INTERFACE_OF.get(element.tag);
-  if (found != null) return found;
-  if (UNSUPPORTED_ELEMENTS.has(element.tag)) return "HTMLUnknownElement";
-  return PLAIN_ELEMENTS.has(element.tag) || element.tag.includes("-")
-    ? "HTMLElement"
-    : "HTMLUnknownElement";
-}
-
-function neverInstance(): object {
-  return elementInterface(() => false);
-}
-
-function interfaces(): Record<string, unknown> {
-  const found: Record<string, unknown> = {
+function interfaceGlobals(): Record<string, unknown> {
+  return {
+    ...Object.fromEntries(interfaces.byName),
     Node: SNNode,
-    Element: SNElement,
-    CharacterData: SNText,
+    CharacterData: SNCharacterData,
     Text: SNText,
     Comment: SNComment,
     DocumentFragment: SNFragment,
     Document: SNDocument,
-    HTMLDocument: SNDocument,
-    HTMLElement: elementInterface(
-      (element) => element.namespaceURI === HTML_NAMESPACE,
-      HTMLElement,
-    ),
-    HTMLUnknownElement: elementInterface(
-      (element) => interfaceNameOf(element) === "HTMLUnknownElement",
-    ),
-    SVGElement: elementInterface(
-      (element) => element.namespaceURI === SVG_NAMESPACE,
-    ),
-    MathMLElement: elementInterface(
-      (element) => element.namespaceURI === MATHML_NAMESPACE,
-    ),
+    HTMLDocument,
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
-    HTMLObjectElement: neverInstance(),
-    HTMLEmbedElement: neverInstance(),
-    HTMLFrameElement: neverInstance(),
   };
-  for (const [name, tags] of Object.entries(INTERFACES))
-    found[name] = elementInterface(
-      (element) =>
-        element.namespaceURI === HTML_NAMESPACE && tags.includes(element.tag),
-    );
-  for (const name of SVG_NAMES)
-    found[name] = elementInterface((element) =>
-      svgChain(element).includes(name),
-    );
-  return found;
 }
 
 function scrollPosition(axis: "x" | "y"): number {
@@ -939,29 +686,8 @@ function installStorageManager(): { storage?: StorageManager } {
   return { storage: new StorageManager(store) };
 }
 
-function installInterfaceTags(): void {
-  for (const [type, name] of [
-    [SNText, "Text"],
-    [SNComment, "Comment"],
-    [SNFragment, "DocumentFragment"],
-    [SNShadowRoot, "ShadowRoot"],
-    [SNDocument, "HTMLDocument"],
-  ] as const)
-    Object.defineProperty(type.prototype, Symbol.toStringTag, {
-      configurable: true,
-      value: name,
-    });
-  Object.defineProperty(SNElement.prototype, Symbol.toStringTag, {
-    configurable: true,
-    get(this: SNElement): string {
-      return interfaceNameOf(this);
-    },
-  });
-}
-
 export function installWindow(): void {
   const host = nativeHost();
-  installInterfaceTags();
   history.load(initialURL());
   installFrames();
   installCanvas();
@@ -1098,7 +824,7 @@ export function installWindow(): void {
   );
   define("dispatchEvent", windowTarget.dispatchEvent.bind(windowTarget));
   const globals = {
-    ...interfaces(),
+    ...interfaceGlobals(),
     Event,
     CustomEvent,
     UIEvent,

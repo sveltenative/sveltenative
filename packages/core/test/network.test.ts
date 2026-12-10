@@ -81,10 +81,17 @@ const web = new HeadlessWeb();
 const requests = new Map<number, AbortController>();
 const host: Host = {
   apply: () => {},
-  request: (id, method, url, headers, body) => {
+  request: (id, method, url, headers, body, hasCredentials) => {
     const controller = new AbortController();
     requests.set(id, controller);
-    void transfer(host, id, url, { method, headers, body }, controller.signal);
+    void transfer(
+      host,
+      id,
+      url,
+      { method, headers, body },
+      controller.signal,
+      hasCredentials ? web.cookies : null,
+    );
   },
   cancelRequest: (id) => {
     requests.get(id)?.abort();

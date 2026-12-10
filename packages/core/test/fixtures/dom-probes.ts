@@ -2762,4 +2762,301 @@ export const probes: Record<string, () => unknown> = {
     box.remove();
     return out;
   },
+  interfaceChains() {
+    const svg = "http://www.w3.org/2000/svg";
+    const nameOf = (value: object): string =>
+      Object.hasOwn(value, "constructor")
+        ? (value as { constructor: { name: string } }).constructor.name
+        : "?";
+    const chain = (value: object): string => {
+      const names: Array<string> = [];
+      for (
+        let current: unknown = Object.getPrototypeOf(value);
+        typeof current === "object" &&
+        current != null &&
+        current !== Object.prototype;
+        current = Object.getPrototypeOf(current)
+      )
+        names.push(nameOf(current));
+      return names.join(" > ");
+    };
+    const nodes: Record<string, Node> = {};
+    for (const tag of "a audio button canvas dialog div embed foo form frame h1 iframe img input label li object option select span td template textarea ul video x-foo".split(
+      " ",
+    ))
+      nodes[tag] = document.createElement(tag);
+    for (const tag of "a circle foreignObject g image linearGradient path rect style svg text tspan unknownThing use".split(
+      " ",
+    ))
+      nodes[`svg:${tag}`] = document.createElementNS(svg, tag);
+    nodes.mi = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    nodes.other = document.createElementNS("urn:x", "x:thing");
+    nodes.text = document.createTextNode("");
+    nodes.comment = document.createComment("");
+    nodes.fragment = document.createDocumentFragment();
+    nodes.document = document;
+    const read = (name: string): unknown => Reflect.get(globalThis, name);
+    const pairs: Array<[string, string]> = [
+      ["div", "HTMLElement"],
+      ["svg:rect", "HTMLElement"],
+      ["svg:rect", "SVGGeometryElement"],
+      ["svg:svg", "SVGGraphicsElement"],
+      ["mi", "SVGElement"],
+      ["mi", "MathMLElement"],
+      ["other", "HTMLElement"],
+      ["other", "Element"],
+      ["comment", "CharacterData"],
+      ["text", "CharacterData"],
+      ["fragment", "Element"],
+      ["audio", "HTMLMediaElement"],
+      ["foo", "HTMLUnknownElement"],
+      ["x-foo", "HTMLUnknownElement"],
+      ["document", "Node"],
+      ["document", "Document"],
+      ["document", "HTMLDocument"],
+    ];
+    const types =
+      "CharacterData Comment DocumentFragment Element HTMLAudioElement HTMLDivElement HTMLElement HTMLMediaElement HTMLUnknownElement MathMLElement Node SVGElement SVGGeometryElement SVGGraphicsElement SVGRectElement SVGTSpanElement Text".split(
+        " ",
+      );
+    const attempt = (run: () => unknown): string => {
+      try {
+        run();
+        return "ok";
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    return {
+      chains: Object.fromEntries(
+        Object.entries(nodes).map(([key, node]) => [key, chain(node)]),
+      ),
+      tags: Object.values(nodes).map((node) =>
+        Object.prototype.toString.call(node),
+      ),
+      types: types.map((name) => {
+        const type = read(name) as { name: string; prototype: object };
+        const descriptor = Object.getOwnPropertyDescriptor(type, "prototype");
+        return [
+          type.name,
+          nameOf(Object.getPrototypeOf(type) as object),
+          Object.prototype.toString.call(type.prototype),
+          descriptor?.writable,
+          (type.prototype as { constructor: unknown }).constructor === type,
+        ].join(" ");
+      }),
+      instances: pairs.map(
+        ([key, name]) => nodes[key] instanceof (read(name) as typeof Node),
+      ),
+      constructed: [
+        () => Reflect.construct(read("HTMLDivElement") as typeof Node, []),
+        () => Reflect.apply(read("HTMLDivElement") as () => unknown, null, []),
+        () => Reflect.construct(read("SVGRectElement") as typeof Node, []),
+        () => Reflect.construct(read("HTMLElement") as typeof Node, []),
+      ].map((run) => attempt(run)),
+      image: [
+        Reflect.get(read("Image") as object, "prototype") ===
+          Reflect.get(read("HTMLImageElement") as object, "prototype"),
+        Reflect.get(read("Audio") as object, "prototype") ===
+          Reflect.get(read("HTMLAudioElement") as object, "prototype"),
+        Reflect.construct(read("Image") as typeof Node, []) instanceof
+          (read("HTMLImageElement") as typeof Node),
+      ],
+      enumerable: [
+        Object.getOwnPropertyDescriptor(HTMLElement.prototype, "click")
+          ?.enumerable,
+        Object.getOwnPropertyDescriptor(Element.prototype, "id")?.enumerable,
+        Object.getOwnPropertyDescriptor(Node.prototype, "firstChild")
+          ?.enumerable,
+      ],
+      document: [
+        document.nodeType,
+        document.nodeName,
+        document.lastChild === document.documentElement,
+        document.firstElementChild === document.documentElement,
+        document.childElementCount,
+        document.hasChildNodes(),
+        document.nextSibling,
+        document.textContent,
+        document.nodeValue,
+        document.onclick,
+        document.onvisibilitychange,
+        document.compareDocumentPosition(document.body),
+        document.compareDocumentPosition(document),
+        Object.hasOwn(document, "nodeType"),
+        Node.ELEMENT_NODE,
+        Node.DOCUMENT_POSITION_CONTAINED_BY,
+        document.body.DOCUMENT_TYPE_NODE,
+        Reflect.get(read("HTMLDocument") as object, "name"),
+        attempt(() =>
+          Reflect.construct(read("HTMLDocument") as typeof Node, []),
+        ),
+      ],
+      media: [
+        Reflect.get(read("HTMLMediaElement") as object, "HAVE_ENOUGH_DATA"),
+        Reflect.get(nodes.video ?? {}, "HAVE_ENOUGH_DATA"),
+      ],
+    };
+  },
+
+  interfaceMembers() {
+    const svg = "http://www.w3.org/2000/svg";
+    const nodes: Record<string, Node> = {};
+    for (const tag of "a canvas div form iframe img input link output select style template textarea video".split(
+      " ",
+    ))
+      nodes[tag] = document.createElement(tag);
+    for (const tag of "a image rect style svg use".split(" "))
+      nodes[`svg:${tag}`] = document.createElementNS(svg, tag);
+    nodes.mi = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    nodes.other = document.createElementNS("urn:x", "x:thing");
+    nodes.text = document.createTextNode("");
+    nodes.comment = document.createComment("");
+    nodes.fragment = document.createDocumentFragment();
+    const names =
+      "after animate append assignedSlot attachInternals autofocus before blur checked children className click complete currentSrc dataset dir disabled firstElementChild focus form getElementById getElementsByTagName hidden href inert innerText labels lang length media name naturalWidth nextElementSibling offsetParent offsetTop onbeforecopy onclick onpointerdown options popover querySelector remove replaceWith requestFullscreen role sheet src style tabIndex title type value".split(
+        " ",
+      );
+    return Object.fromEntries(
+      Object.entries(nodes).map(([key, node]) => [
+        key,
+        names.filter((name) => Reflect.has(node, name)).join(" "),
+      ]),
+    );
+  },
+
+  interfaceValues() {
+    const svg = "http://www.w3.org/2000/svg";
+    const make = (
+      tag: string,
+      attributes: Record<string, string> = {},
+    ): HTMLElement => {
+      const element = document.createElement(tag);
+      for (const [name, value] of Object.entries(attributes))
+        element.setAttribute(name, value);
+      return element;
+    };
+    const typeOf = (element: Element): unknown => Reflect.get(element, "type");
+    const select = make("select") as HTMLSelectElement;
+    select.append(make("option"), make("option"), make("option"));
+    const form = make("form");
+    form.append(make("input"), make("button"), make("p"));
+    const output = make("output") as HTMLOutputElement;
+    output.textContent = "seven";
+    const rect = document.createElementNS(svg, "rect");
+    let calls = 0;
+    const div = make("div");
+    const handler = (): void => {
+      calls++;
+    };
+    const before = [div.onclick, rect.onclick];
+    div.onclick = handler;
+    rect.onclick = handler;
+    div.click();
+    rect.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const handled = [div.onclick === handler, calls];
+    Reflect.set(div, "onclick", "alert(1)");
+    return {
+      types: [
+        make("input"),
+        make("input", { type: "CHECKBOX" }),
+        make("input", { type: "bogus" }),
+        make("button"),
+        make("button", { type: "RESET" }),
+        make("button", { type: "bogus" }),
+        make("select"),
+        make("select", { multiple: "" }),
+        make("textarea"),
+        make("output"),
+        make("fieldset"),
+        make("a", { type: "Text/HTML" }),
+        make("link", { type: "TEXT/css" }),
+        make("ol", { type: "A" }),
+        make("li", { type: "I" }),
+        make("script", { type: "Module" }),
+        make("style", { type: "Text/CSS" }),
+        make("source", { type: "Video/MP4" }),
+      ].map((element) => typeOf(element)),
+      lengths: [select.length, Reflect.get(form, "length")],
+      output: [output.value, output.defaultValue],
+      handlers: [...before, ...handled, div.onclick],
+      own: [
+        Object.hasOwn(make("img"), "naturalWidth"),
+        Object.hasOwn(make("template"), "content"),
+        "content" in make("div"),
+        "naturalWidth" in rect,
+      ],
+    };
+  },
+
+  namespacedRendering() {
+    const svg = "http://www.w3.org/2000/svg";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const stray = document.createElementNS(svg, "rect");
+    stray.setAttribute("width", "30");
+    stray.setAttribute("height", "30");
+    stray.append("stray");
+    host.append(stray);
+    const root = document.createElementNS(svg, "svg");
+    root.setAttribute("width", "100");
+    root.setAttribute("height", "50");
+    host.append(root);
+    const lost = document.createElement("div");
+    lost.style.width = "40px";
+    lost.style.height = "20px";
+    root.append(lost);
+    const object = document.createElementNS(svg, "foreignObject");
+    object.setAttribute("width", "80");
+    object.setAttribute("height", "40");
+    root.append(object);
+    const inner = document.createElement("p");
+    inner.style.margin = "0";
+    inner.style.height = "10px";
+    object.append(inner);
+    const fake = document.createElement("foreignObject");
+    const svgDiv = document.createElementNS(svg, "div");
+    const other = document.createElementNS("urn:x", "Thing");
+    const math = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    host.append(fake, svgDiv, other, math);
+    const size = (element: Element): Array<number> => {
+      const rect = element.getBoundingClientRect();
+      return [rect.width, rect.height];
+    };
+    const out = {
+      sizes: [stray, lost, inner, root].map((element) => size(element)),
+      text: Reflect.get(host, "innerText").includes("stray"),
+      origins: [stray, root, lost].map(
+        (element) => getComputedStyle(element).transformOrigin,
+      ),
+      matches: [
+        object.matches("foreignObject"),
+        object.matches("foreignobject"),
+        fake.matches("foreignObject"),
+        fake.localName,
+        svgDiv.matches("div"),
+        svgDiv.matches("DIV"),
+        stray.matches("svg rect"),
+        inner.matches("foreignObject > p"),
+        host.querySelectorAll("rect").length,
+        other.matches("Thing"),
+        other.matches("thing"),
+        math.matches("mi"),
+        math.matches("MI"),
+        getComputedStyle(other).display,
+      ],
+    };
+    host.remove();
+    return out;
+  },
 };

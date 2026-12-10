@@ -606,6 +606,7 @@ type Hop = {
   headers: Headers;
   body: Uint8Array<ArrayBuffer> | null;
   stream: ReadableStream<Uint8Array> | null;
+  hasCredentials: boolean;
 };
 
 type Wire = {
@@ -848,6 +849,7 @@ function* preflight(
     headers: asked,
     body: null,
     stream: null,
+    hasCredentials: false,
   };
   answer.discard();
   const reason = preflightFailure(flow, answer, unsafe);
@@ -905,12 +907,16 @@ function hopOf(flow: Flow, current: URL): Hop {
     (flow.method !== "GET" && flow.method !== "HEAD")
   )
     headers.set("origin", originOf(flow));
+  const { credentials } = flow.request;
   return {
     method: flow.method,
     url: current.href,
     headers,
     body: flow.payload,
     stream: flow.upload,
+    hasCredentials:
+      credentials === "include" ||
+      (credentials === "same-origin" && flow.tainting === "basic"),
   };
 }
 
@@ -1045,6 +1051,7 @@ function fetchSync(
       outgoing(hop.headers),
       bufferOf(hop.body),
       remaining,
+      hop.hasCredentials,
     );
     const reply = JSON.parse(json) as SyncWire;
     if ("error" in reply) return reply.isTimeout === true ? "timeout" : "error";
@@ -1200,7 +1207,14 @@ export function createFetch(
           upload(id, hop, headers, hop.stream);
           return;
         }
-        native.request?.(id, hop.method, hop.url, headers, bufferOf(hop.body));
+        native.request?.(
+          id,
+          hop.method,
+          hop.url,
+          headers,
+          bufferOf(hop.body),
+          hop.hasCredentials,
+        );
       });
     };
     const steps = fetching(request, clientOrigin(), body, stream, preflights);
@@ -1235,6 +1249,7 @@ export function createFetch(
               method: request.method,
               url: request.url,
               headers,
+              credentials: request.hasCredentials,
             })
           : "{}",
         data,

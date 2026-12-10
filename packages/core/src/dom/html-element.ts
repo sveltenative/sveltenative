@@ -1,4 +1,4 @@
-type Construct = (target: unknown) => object;
+type Construct = (target: unknown, name: string) => object;
 
 const late: { construct: Construct | null } = { construct: null };
 
@@ -13,7 +13,7 @@ export function constructElement(target: unknown, name: string): object {
     );
   if (late.construct == null)
     throw new TypeError(`Failed to construct '${name}': Illegal constructor`);
-  return late.construct(target);
+  return late.construct(target, name);
 }
 
 export function shadowModeError(mode: unknown): TypeError {

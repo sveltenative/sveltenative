@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.CookieJar
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -20,20 +21,29 @@ import okhttp3.Response
 
 internal class Network(shared: OkHttpClient, private val host: () -> NativeHost) {
   private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
+  private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
   private val main = Handler(Looper.getMainLooper())
   private val calls = HashMap<Int, Any>()
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
-    start(id, method, url, headers) { type -> payload(method, body, type) }
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
+    start(id, method, url, headers, credentials) { type -> payload(method, body, type) }
 
-  fun requestSync(method: String, url: String, headers: Array<String>, body: ByteArray?, timeout: Double): Array<Any?> {
+  fun requestSync(
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    timeout: Double,
+    credentials: Boolean,
+  ): Array<Any?> {
     val request =
       try {
         build(method, url, headers) { type -> payload(method, body, type) }
       } catch (error: IllegalArgumentException) {
         return failure(error.message ?: error.toString(), false)
       }
-    val timed = if (timeout > 0) client.newBuilder().callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).build() else client
+    val chosen = clientFor(credentials)
+    val timed = if (timeout > 0) chosen.newBuilder().callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).build() else chosen
     val done = CountDownLatch(1)
     var reply = failure("no response", false)
     timed.newCall(request).enqueue(
@@ -68,6 +78,8 @@ internal class Network(shared: OkHttpClient, private val host: () -> NativeHost)
     return reply
   }
 
+  private fun clientFor(credentials: Boolean): OkHttpClient = if (credentials) client else anonymous
+
   private fun failure(message: String, isTimeout: Boolean): Array<Any?> =
     arrayOf(JSONObject().put("error", message).put("isTimeout", isTimeout).toString(), null)
 
@@ -84,10 +96,17 @@ internal class Network(shared: OkHttpClient, private val host: () -> NativeHost)
     return builder.method(method, body(type)).build()
   }
 
-  fun start(id: Int, method: String, url: String, headers: Array<String>, body: (MediaType?) -> RequestBody?) {
+  fun start(
+    id: Int,
+    method: String,
+    url: String,
+    headers: Array<String>,
+    credentials: Boolean,
+    body: (MediaType?) -> RequestBody?,
+  ) {
     val call =
       try {
-        client.newCall(build(method, url, headers, body))
+        clientFor(credentials).newCall(build(method, url, headers, body))
       } catch (error: IllegalArgumentException) {
         val token = Any()
         calls[id] = token

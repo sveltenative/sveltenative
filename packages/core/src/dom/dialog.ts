@@ -7,6 +7,7 @@ import {
   elementInScope,
   ElementSet,
   focusTo,
+  interfaces,
   isComposedInclusiveAncestor,
   isConnectedNode,
   setDialogHooks,
@@ -613,9 +614,10 @@ class DialogMembers {
 
 export function installDialogs(): Record<string, unknown> {
   setDialogHooks(hooks);
-  const members = Object.getOwnPropertyDescriptors(DialogMembers.prototype);
-  for (const [name, descriptor] of Object.entries(members))
-    if (name !== "constructor")
-      Object.defineProperty(SNElement.prototype, name, descriptor);
+  const members: PropertyDescriptorMap = {};
+  const own = Object.getOwnPropertyDescriptors(DialogMembers.prototype);
+  for (const [name, descriptor] of Object.entries(own))
+    if (name !== "constructor") members[name] = descriptor;
+  interfaces.define(members);
   return { ToggleEvent };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { stats } from "#headless-internals";
 import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
@@ -52,14 +52,22 @@ describe("incremental updates", () => {
       list.append(item);
     }
     document.body.append(list);
-    let owner: object | null = list;
-    while (owner != null && !Object.hasOwn(owner, "nodes"))
-      owner = Object.getPrototypeOf(owner) as object | null;
-    if (owner == null) throw new Error("no nodes() on the element prototype");
-    const walks = vi.spyOn(owner as { nodes: () => unknown }, "nodes");
+    let walks = 0;
+    for (const node of [list, ...list.children]) {
+      let first: unknown = Reflect.get(node, "first");
+      Object.defineProperty(node, "first", {
+        configurable: true,
+        get: () => {
+          walks++;
+          return first;
+        },
+        set: (value: unknown) => {
+          first = value;
+        },
+      });
+    }
     while (list.lastChild != null) list.lastChild.remove();
-    expect(walks.mock.calls.length).toBeLessThan(2000);
-    walks.mockRestore();
+    expect(walks).toBeLessThan(2000);
     list.remove();
     await app.destroy();
   });

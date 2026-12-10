@@ -435,7 +435,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     let headers = detail["headers"] as? Array<Array<String>> ?? []
     guard
       let stream = transport.startStream(
-        id, method: detail["method"] as? String ?? "POST", url: detail["url"] as? String ?? "", headers: headers)
+        id, method: detail["method"] as? String ?? "POST", url: detail["url"] as? String ?? "", headers: headers,
+        credentials: detail["credentials"] as? Bool ?? true)
     else { return }
     uploads[id] = Upload(stream: stream)
   }
