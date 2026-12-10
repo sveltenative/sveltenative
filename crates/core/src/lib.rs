@@ -101,6 +101,7 @@ pub struct Core {
     styles: tree::NodeVec<Option<ComputedStyle>>,
     restyle: tree::NodeVec<u8>,
     full_restyle: bool,
+    touched: Vec<NodeId>,
     active: Vec<NodeId>,
     focused: Vec<NodeId>,
     layout: LayoutState,
@@ -133,6 +134,7 @@ impl Core {
             env: Env::default(),
             styles: tree::NodeVec::new(),
             restyle: tree::NodeVec::new(),
+            touched: Vec::new(),
             full_restyle: true,
             active: Vec::new(),
             focused: Vec::new(),
@@ -356,6 +358,9 @@ impl Core {
         }
         self.restyle.ensure(&self.tree, 0);
         self.restyle[id] |= bits;
+        if bits & (RESTYLE_SELF | RESTYLE_SUBTREE) != 0 && self.styler.dependencies().relative {
+            self.touched.push(id);
+        }
         let mut current = self.tree.node(id).parent;
         while let Some(parent) = current {
             let flags = &mut self.restyle[parent];
@@ -682,11 +687,52 @@ impl Core {
             }
             at += 1 + arity;
         }
-        if self.styler.dependencies().relative {
-            self.full_restyle = true;
-        }
+        self.relative_changed();
         self.dirty = true;
         Ok(())
+    }
+
+    fn relative_changed(&mut self) {
+        let touched = std::mem::take(&mut self.touched);
+        if self.full_restyle {
+            return;
+        }
+        let mut anchors = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        for id in touched {
+            let mut current = Some(id);
+            while let Some(node) = current {
+                let Some(entry) = self.tree.get(node) else {
+                    break;
+                };
+                if !seen.insert(node) {
+                    break;
+                }
+                current = entry.parent;
+                let mut sibling = Some(node);
+                while let Some(candidate) = sibling {
+                    let Some(entry) = self.tree.get(candidate) else {
+                        break;
+                    };
+                    let flags = entry.anchors.get();
+                    if flags != 0 {
+                        anchors.push((candidate, flags));
+                    }
+                    sibling = entry.prev;
+                }
+            }
+        }
+        for (anchor, flags) in anchors {
+            if flags & tree::ANCHORS_HAS_NON_SUBJECT == 0 {
+                self.invalidate(anchor, RESTYLE_SELF);
+                continue;
+            }
+            self.invalidate(anchor, RESTYLE_SUBTREE);
+            for sibling in self.element_siblings(anchor, Reach::All, true) {
+                self.invalidate(sibling, RESTYLE_SUBTREE);
+            }
+        }
+        self.touched.clear();
     }
 
     fn attribute_changed(&mut self, id: NodeId, name: &str) {

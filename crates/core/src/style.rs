@@ -2716,7 +2716,7 @@ fn matching_context(
         None,
         caches,
         QuirksMode::NoQuirks,
-        NeedsSelectorFlags::No,
+        NeedsSelectorFlags::Yes,
         MatchingForInvalidation::No,
     )
 }

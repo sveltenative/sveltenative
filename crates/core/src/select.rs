@@ -513,7 +513,19 @@ impl selectors::Element for El<'_> {
         false
     }
 
-    fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
+    fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
+        let mut anchors = 0;
+        if flags.contains(ElementSelectorFlags::ANCHORS_RELATIVE_SELECTOR) {
+            anchors |= crate::tree::ANCHORS_HAS;
+        }
+        if flags.contains(ElementSelectorFlags::ANCHORS_RELATIVE_SELECTOR_NON_SUBJECT) {
+            anchors |= crate::tree::ANCHORS_HAS_NON_SUBJECT;
+        }
+        if anchors != 0 {
+            let cell = &self.tree.node(self.id).anchors;
+            cell.set(cell.get() | anchors);
+        }
+    }
 
     fn is_link(&self) -> bool {
         let data = self.data();
