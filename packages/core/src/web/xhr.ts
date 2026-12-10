@@ -7,7 +7,7 @@ import {
   ProgressEvent,
   withEventHandlers,
 } from "./events.ts";
-import { Request } from "./fetch.ts";
+import { Request, synchronousFetch } from "./fetch.ts";
 import { Blob } from "./form-data.ts";
 
 const UNSENT = 0;
@@ -34,6 +34,11 @@ const RESPONSE_TYPES = new Set([
   "json",
   "text",
 ]);
+
+const MAIN_THREAD_LIMIT = 5000;
+const DEPRECATION =
+  "[Deprecation] Synchronous XMLHttpRequest on the main thread is deprecated because of its detrimental effects to the end user's experience. For more help, check https://xhr.spec.whatwg.org/.";
+const warning = { isLogged: false };
 
 type ResponseType = "" | "arraybuffer" | "blob" | "document" | "json" | "text";
 type Fetch = (request: Request) => Promise<Response>;
@@ -97,6 +102,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   private target = "";
   private headers: Array<[string, string]> = [];
   private isSent = false;
+  private isSync = false;
   private type: ResponseType = "";
   private mime: string | null = null;
   private controller: AbortController | null = null;
@@ -171,7 +177,8 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       return;
     }
     const total = this.total();
-    this.progress("progress", this.received, total, total > 0);
+    if (!this.isSync)
+      this.progress("progress", this.received, total, total > 0);
     this.progress("load", this.received, total, total > 0);
     this.progress("loadend", this.received, total, total > 0);
   }
@@ -179,6 +186,44 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   private total(): number {
     const length = Number(this.response_?.headers.get("content-length") ?? "");
     return Number.isFinite(length) ? length : 0;
+  }
+
+  private isDocument(): boolean {
+    return synchronousFetch()?.isWorker !== true;
+  }
+
+  private sendSync(request: Request): void {
+    const transport = synchronousFetch();
+    if (transport == null) return;
+    const isDocument = !transport.isWorker;
+    if (isDocument && !warning.isLogged) {
+      warning.isLogged = true;
+      console.warn(DEPRECATION);
+    }
+    this.isSent = true;
+    this.reset();
+    const generation = ++this.generation;
+    const reply = transport.send(
+      request,
+      isDocument ? MAIN_THREAD_LIMIT : this.wait,
+    );
+    this.isSent = false;
+    this.readyState = DONE;
+    if (typeof reply === "string") {
+      this.response_ = null;
+      throw failure(
+        "send",
+        `Failed to load '${this.target}'.`,
+        reply === "timeout" && !isDocument ? "TimeoutError" : "NetworkError",
+      );
+    }
+    this.response_ = reply.response;
+    this.chunks = [reply.bytes];
+    this.received = reply.bytes.byteLength;
+    this.fire("readystatechange");
+    if (generation !== this.generation)
+      throw failure("send", `Failed to load '${this.target}'.`, "NetworkError");
+    this.finish("load");
   }
 
   private uploaded(size: number): void {
@@ -255,6 +300,11 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   }
 
   set timeout(value: unknown) {
+    if (this.isSync && this.isDocument())
+      throw new DOMException(
+        "Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.",
+        "InvalidAccessError",
+      );
     this.wait = Math.max(0, Math.trunc(Number(value)) || 0);
   }
 
@@ -267,6 +317,11 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       throw new DOMException(
         "Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.",
         "InvalidStateError",
+      );
+    if (this.isSync && this.isDocument())
+      throw new DOMException(
+        "Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be changed for synchronous requests made from a document.",
+        "InvalidAccessError",
       );
     if (RESPONSE_TYPES.has(value)) this.type = value as ResponseType;
   }
@@ -357,10 +412,22 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     } catch {
       throw failure("open", "Invalid URL", "SyntaxError");
     }
-    if (!isAsync)
+    if (!isAsync && synchronousFetch() == null)
       throw failure(
         "open",
         "Synchronous requests are not supported.",
+        "InvalidAccessError",
+      );
+    if (!isAsync && this.isDocument() && this.wait > 0)
+      throw failure(
+        "open",
+        "Synchronous requests must not set a timeout.",
+        "InvalidAccessError",
+      );
+    if (!isAsync && this.isDocument() && this.type !== "")
+      throw failure(
+        "open",
+        "Synchronous requests from a document must not set a response type.",
         "InvalidAccessError",
       );
     if (username != null || password != null) {
@@ -372,6 +439,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.target = parsed.href;
     this.headers = [];
     this.isSent = false;
+    this.isSync = !isAsync;
     this.response_ = null;
     this.reset();
     if (this.readyState === OPENED) return;
@@ -443,6 +511,10 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       signal: controller.signal,
       credentials: this.withCredentials ? "include" : "same-origin",
     });
+    if (this.isSync) {
+      this.sendSync(request);
+      return;
+    }
     this.isSent = true;
     this.controller = controller;
     this.reset();

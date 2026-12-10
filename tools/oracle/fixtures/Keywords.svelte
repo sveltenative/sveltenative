@@ -22,8 +22,37 @@
 </div>
 <div class="touch-manipulation"></div>
 <div class="touch-full"></div>
+<div class="snap-both">
+  <div class="snap-center"></div>
+</div>
+<div class="snap-inline" dir="rtl">
+  <div class="snap-logical"></div>
+</div>
 
 <style>
+  .snap-both {
+    scroll-snap-type: both proximity;
+    scroll-padding: 1em 2px;
+  }
+
+  .snap-center {
+    scroll-snap-align: center center;
+    scroll-snap-stop: always;
+    scroll-margin: 1em -2px 3px;
+  }
+
+  .snap-inline {
+    scroll-snap-type: inline mandatory;
+    scroll-padding-block: 1px 3px;
+    scroll-padding-inline: 10% auto;
+  }
+
+  .snap-logical {
+    scroll-snap-align: none end;
+    scroll-margin-inline: 4px 2px;
+    scroll-margin-block-end: 5px;
+  }
+
   .touch-none {
     touch-action: none;
   }

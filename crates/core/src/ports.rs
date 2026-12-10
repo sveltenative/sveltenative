@@ -1,8 +1,10 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type Wake = Box<dyn Fn() + Send>;
+
+pub const DISENTANGLED: &str = "5";
 
 pub struct Message {
     pub port: u32,
@@ -32,11 +34,23 @@ struct Runtime {
     scheduled: bool,
 }
 
+#[derive(Clone)]
+pub struct Blob {
+    pub kind: String,
+    pub bytes: Arc<[u8]>,
+    runtime: u32,
+}
+
+fn blob_key(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(key, _)| key)
+}
+
 #[derive(Default)]
 pub struct Router {
     ports: HashMap<u32, Port>,
     runtimes: HashMap<u32, Runtime>,
     groups: HashMap<String, Vec<u32>>,
+    blobs: HashMap<String, Blob>,
     next_port: u32,
     next_runtime: u32,
     seq: u64,
@@ -87,6 +101,7 @@ impl Router {
         for child in children {
             self.detach(child);
         }
+        self.blobs.retain(|_, blob| blob.runtime != runtime);
         let owned: Vec<u32> = self
             .ports
             .iter()
@@ -236,8 +251,19 @@ impl Router {
         let Some(port) = self.ports.remove(&id) else {
             return;
         };
-        if let Some(peer) = port.peer.and_then(|peer| self.ports.get_mut(&peer)) {
+        if let Some(peer_id) = port.peer
+            && let Some(peer) = self.ports.get_mut(&peer_id)
+        {
             peer.peer = None;
+            self.seq += 1;
+            peer.queue.push_back(Message {
+                port: peer_id,
+                json: DISENTANGLED.to_owned(),
+                data: Vec::new(),
+                ports: Vec::new(),
+                seq: self.seq,
+            });
+            self.notify(peer_id);
         }
         if let Some(name) = &port.group
             && let Some(members) = self.groups.get_mut(name)
@@ -290,6 +316,29 @@ impl Router {
 
     pub fn ports(&self) -> usize {
         self.ports.len()
+    }
+
+    pub fn register_blob(&mut self, runtime: u32, url: &str, kind: String, bytes: Vec<u8>) -> bool {
+        if !self.runtimes.contains_key(&runtime) {
+            return false;
+        }
+        self.blobs.insert(
+            blob_key(url).to_owned(),
+            Blob {
+                kind,
+                bytes: bytes.into(),
+                runtime,
+            },
+        );
+        true
+    }
+
+    pub fn revoke_blob(&mut self, url: &str) {
+        self.blobs.remove(blob_key(url));
+    }
+
+    pub fn blob(&self, url: &str) -> Option<Blob> {
+        self.blobs.get(blob_key(url)).cloned()
     }
 }
 
@@ -385,6 +434,50 @@ mod tests {
         router.close(main, a);
         router.close(main, c);
         assert_eq!(router.ports(), 0);
+    }
+
+    #[test]
+    fn blobs_live_until_revoked_or_their_runtime_detaches() {
+        let mut router = Router::default();
+        let (_, wake) = counter();
+        let main = router.attach(wake, None);
+        let (_, other) = counter();
+        let worker = router.attach(other, Some(main));
+        assert!(router.register_blob(
+            main,
+            "blob:http://a.test/1",
+            "text/plain".into(),
+            b"hi".to_vec()
+        ));
+        assert!(router.register_blob(worker, "blob:http://a.test/2", String::new(), vec![1, 2]));
+        assert!(!router.register_blob(99, "blob:http://a.test/3", String::new(), Vec::new()));
+        let found = router.blob("blob:http://a.test/1#frag").unwrap();
+        assert_eq!(
+            (found.kind.as_str(), &*found.bytes),
+            ("text/plain", &b"hi"[..])
+        );
+        assert!(router.blob("blob:http://a.test/2").is_some());
+        router.detach(worker);
+        assert!(router.blob("blob:http://a.test/2").is_none());
+        router.revoke_blob("blob:http://a.test/1#other");
+        assert!(router.blob("blob:http://a.test/1").is_none());
+    }
+
+    #[test]
+    fn closing_a_port_tells_its_started_peer() {
+        let mut router = Router::default();
+        let (wakes, wake) = counter();
+        let main = router.attach(wake, None);
+        let (a, b) = router.channel(main);
+        router.start(main, b);
+        router.post(main, a, "last".into(), Vec::new(), Vec::new());
+        router.close(main, a);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(text(&router.next(main).unwrap()), "last");
+        let notice = router.next(main).unwrap();
+        assert_eq!((notice.port, text(&notice)), (b, DISENTANGLED));
+        assert!(router.post(main, b, "lost".into(), Vec::new(), Vec::new()));
+        assert!(router.next(main).is_none());
     }
 
     #[test]

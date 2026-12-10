@@ -40,6 +40,7 @@ import {
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
+  SnapEvent,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -55,6 +56,7 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
+import { installCollections } from "./collections.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
@@ -66,6 +68,7 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { ClipboardEvent, DataTransfer } from "./text-selection.ts";
 import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -557,11 +560,24 @@ onLayout(() => {
   });
 });
 
+const HIGHLIGHTED = ["color", "background-color"];
+
 export function getComputedStyle(
   element: SNElement,
+  pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
+  const isSelection = pseudo?.toLowerCase() === "::selection";
   return computedStyle((name) => {
     flush();
+    const slot = HIGHLIGHTED.indexOf(name);
+    if (isSelection && slot !== -1) {
+      const result = nativeHost()?.text?.(
+        JSON.stringify({ op: "highlight", node: element.nodeId }),
+      );
+      const colors =
+        result == null ? null : (JSON.parse(result) as Array<string> | null);
+      return colors?.[slot] ?? null;
+    }
     return nativeHost()?.computed?.(element.nodeId, name) ?? null;
   });
 }
@@ -884,6 +900,7 @@ export function installWindow(): void {
     onLine: true,
     cookieEnabled: true,
     maxTouchPoints: 5,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
@@ -932,9 +949,12 @@ export function installWindow(): void {
   define("History", History);
   define("scrollTo", windowScroll);
   define("scroll", windowScroll);
-  define("scrollBy", (x: number, y: number) => {
-    html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
-  });
+  define(
+    "scrollBy",
+    (x: number | { left?: number; top?: number } = {}, y = 0) => {
+      html.scrollBy(x, y);
+    },
+  );
   define("reportError", reportError);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
@@ -977,6 +997,7 @@ export function installWindow(): void {
     KeyboardEvent,
     FocusEvent,
     InputEvent,
+    SnapEvent,
     SubmitEvent,
     ValidityState,
     PopStateEvent,
@@ -987,12 +1008,15 @@ export function installWindow(): void {
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    ClipboardEvent,
+    DataTransfer,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
     ...installTraversal(),
     ...installCustomElements(),
     ...installDialogs(),
+    ...installCollections(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

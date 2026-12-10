@@ -202,14 +202,14 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 - A streamed request body (a `ReadableStream` with `duplex: "half"`) goes out as `upload.start`, `upload.chunk`, and `upload.end`. The iOS host writes the chunks into a bound stream pair behind `httpBodyStream`. The Android host writes them into an okio `Pipe` behind a `RequestBody` of unknown length. Both stream over HTTP/1.1 with chunked encoding, where Chromium rejects a streamed upload that isn't on HTTP/2.
 - `WebSocket` is JS over URLSessionWebSocketTask and OkHttp. URL parsing, subprotocol checks, close code checks, and their error messages copy Chromium, and the `networkErrors` DOM probe compares them.
 - `EventSource` is the `eventsource` package (5.1.7) over the facade's `fetch`, which gives reconnection, `Last-Event-ID`, and `retry`.
-- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages. A synchronous request throws an `InvalidAccessError`, because blocking the UI thread on the network breaks axiom 4.
+- `XMLHttpRequest` is our own, built on the facade's `fetch`: ready states, progress, upload events, `timeout`, `abort()`, and `responseType` with Chromium's messages.
 - `sessionStorage` lives in a host store keyed by origin for the life of the process, so it survives a reload and a full-page navigation but not an app restart.
 - Prior art checked: React Native (`XMLHttpRequest` and `WebSocket` over native modules, `fetch` as whatwg-fetch over XHR, no `EventSource` or upload streaming), react-native-sse, xhr-shim and xmlhttprequest-polyfill (both unmaintained), the `eventsource` package (maintained, built on `fetch`), Chromium's upload streaming rules, and browsers' per-tab `sessionStorage`.
 
 ### 2026-12-09: selection
 
 - Text controls keep their selection in JS and push each change to the native field through `selection.set`. The host reports a selection the user makes as a `selection` event with its anchor and focus, which updates the state synchronously and queues `selectionchange`. `selectionchange` coalesces per target, and `select` fires only when the selection changed, as in Chromium. A user selection reports `selectionDirection` from its anchor and focus: `"forward"` when the focus follows the anchor, `"backward"` when it comes before, and `"none"` for a caret. Android's `EditText` keeps the anchor itself (its selection start can be greater than its end). UIKit has no anchor, so when the user drags one handle, the iOS host takes the end that stayed put. For a new selection, it takes the start.
-- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. A selection over text that isn't editable stays in JS: the hosts draw no highlight and offer no touch selection of static text, because native views hold no text node boundaries to map back. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
+- `Range` and the document `Selection` are a full DOM-standard model over the JS mirror, with live updates on insertion, removal, and text changes. While a text control has focus, `getSelection()` reports it the way Chromium does. The `textSelection` and `ranges` DOM probes compare with Chromium.
 - Prior art checked: the Selection API and DOM Range standards, Chromium's text control selection and event order, React Native's `TextInput` `selection` prop and `onSelectionChange` (asynchronous), and NativeScript (no DOM selection).
 
 ### 2026-12-09: devicePixelRatio
@@ -463,9 +463,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
 - `scrollWidth` and `scrollHeight` leave out the block-end margin of the last in-flow child, which Chromium counts as scrollable overflow, so the accessibility tree drops an `overflow: hidden` parent that Chromium keeps when only that margin overflows.
 - On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
-- A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
-- `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
-- In a worker, IndexedDB errors that only the engine can detect arrive as request `error` events instead of synchronous throws (such as an in-line key path that yields an invalid key or a `continue()` key behind the cursor).
 - Cloudflare Turnstile renders nothing on native until shadow roots and `document.styleSheets` exist, because it puts its iframe in a closed shadow root and counts the page's style sheets before answering the frame.
 - The Android iframe view compiles but hasn't run on an emulator. Still untested there: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, and the iframe follow-ups (finger taps into the web view, typing, `evaluate`, `containerTitle`, and `shouldInterceptRequest`).
 - The iOS iframe follow-ups compile but haven't run on a simulator: the `sveltenative:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
@@ -507,7 +504,5 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
-- Since `URL.createObjectURL` throws on Hermes, blob URLs need our own implementation.
-- `document.images` is missing on native, so code that reads it gets `undefined`.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.

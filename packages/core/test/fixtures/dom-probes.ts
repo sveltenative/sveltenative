@@ -1,4 +1,95 @@
 export const probes: Record<string, () => unknown> = {
+  documentCollections() {
+    const names = [
+      "images",
+      "forms",
+      "links",
+      "anchors",
+      "scripts",
+      "embeds",
+      "plugins",
+      "applets",
+    ];
+    const read = (name: string): HTMLCollection =>
+      Reflect.get(document, name) as HTMLCollection;
+    const images = document.images;
+    const before = names.map((name) => {
+      const first = read(name);
+      return [
+        Object.prototype.toString.call(first),
+        first === read(name),
+        first instanceof HTMLCollection,
+        first.length,
+      ];
+    });
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<img id="logo" name="mark"><a name="top">t</a><a href="/x" id="item">x</a><map><area href="/y"></map><a>none</a><form id="f1" name="signup"></form><embed id="e1">';
+    document.body.append(box);
+    const image = box.querySelector("img");
+    const errors: Array<unknown> = [];
+    for (const run of [
+      () => new (HTMLCollection as unknown as new () => unknown)(),
+      () =>
+        Reflect.apply(
+          Reflect.get(HTMLCollection.prototype, "item") as () => unknown,
+          images,
+          [],
+        ),
+      () =>
+        Reflect.apply(
+          Reflect.get(HTMLCollection.prototype, "namedItem") as () => unknown,
+          images,
+          [],
+        ),
+      () =>
+        new (class {
+          constructor() {
+            (images as unknown as Record<number, unknown>)[0] = 1;
+          }
+        })(),
+    ]) {
+      try {
+        run();
+        errors.push(null);
+      } catch (error) {
+        errors.push([(error as Error).name, (error as Error).message]);
+      }
+    }
+    const links = document.links;
+    const after = [
+      images.length,
+      images[0] === image,
+      images.item(0) === image,
+      images.item(Number("0")) === image,
+      images.namedItem("logo") === image,
+      images.namedItem("mark") === image,
+      Reflect.get(images, "logo") === image,
+      Reflect.get(images, "mark") === image,
+      images.namedItem("missing"),
+      images.item(7),
+      images[7] === undefined,
+      "0" in images,
+      "logo" in images,
+      "7" in images,
+      Object.keys(images),
+      Object.getOwnPropertyNames(images),
+      [...images].length,
+      read("anchors").length,
+      links.length,
+      [...links].map((link) => link.getAttribute("href")),
+      typeof Reflect.get(links, "item"),
+      document.forms.length,
+      Reflect.get(document.forms, "signup") === box.querySelector("form"),
+      document.embeds.length,
+      document.plugins === document.embeds,
+      read("applets").length,
+      Object.getOwnPropertyNames(HTMLCollection.prototype).toSorted(),
+      errors,
+    ];
+    box.remove();
+    return [before, after, images.length, document.forms.length];
+  },
   styleElements() {
     const target = document.createElement("p");
     target.className = "sheet-probe";

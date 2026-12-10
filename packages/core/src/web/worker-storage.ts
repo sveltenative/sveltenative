@@ -17,6 +17,7 @@ import {
 import { Request, Response } from "./fetch.ts";
 import {
   canInjectKey,
+  checkDurability,
   compareKeys,
   DIRECTIONS,
   enforceRange,
@@ -571,6 +572,7 @@ class IDBDatabase extends EventTarget {
     const [storeNames, mode = "readonly", options = {}] = args;
     if (!MODES.has(mode))
       throw idbError("enumValue", context, mode, "IDBTransactionMode");
+    checkDurability(options, context);
     const core = coreOf(databases, this);
     if (core.upgrade != null && !core.upgrade.isFinished)
       throw idbError("upgradeRunning", context);
