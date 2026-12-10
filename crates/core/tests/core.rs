@@ -1823,6 +1823,27 @@ fn destroying_pinned_nodes_before_layout_is_safe() {
 }
 
 #[test]
+fn hit_testing_follows_scrolling_and_mutations() {
+    let mut b = Builder::new();
+    let scroller = b.element(
+        BODY,
+        "div",
+        &[("style", "height: 50px; overflow: auto; margin: 0")],
+    );
+    let first = b.element(scroller, "div", &[("style", "height: 40px")]);
+    let second = b.element(scroller, "div", &[("style", "height: 40px")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(20.0, 20.0), Some(first));
+    core.set_scroll(scroller, 0.0, 30.0);
+    assert_eq!(core.hit_test(20.0, 20.0), Some(second));
+    core.set_scroll(scroller, 0.0, 0.0);
+    assert_eq!(core.hit_test(20.0, 20.0), Some(first));
+    core.apply(&[op::REMOVE, first], &[])
+        .expect("removing applies");
+    assert_eq!(core.hit_test(20.0, 20.0), Some(second));
+}
+
+#[test]
 fn destroying_a_shadow_root_before_its_host_is_safe() {
     let mut b = Builder::new();
     let host = b.element(BODY, "div", &[]);
