@@ -8,7 +8,6 @@ const native = binding as {
     strings: Array<string>,
     data: Buffer | null,
   ) => Buffer;
-  canvasRead: (id: number) => Buffer | null;
 };
 
 export const canvasRun: NonNullable<Host["canvas"]> = (
@@ -27,7 +26,3 @@ export const canvasRun: NonNullable<Host["canvas"]> = (
     result.byteOffset + result.byteLength,
   ) as ArrayBuffer;
 };
-
-export function canvasPixels(id: number): Uint8Array | null {
-  return native.canvasRead(id);
-}

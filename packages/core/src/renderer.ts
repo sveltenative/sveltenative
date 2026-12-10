@@ -410,6 +410,10 @@ class Bridge {
     return id;
   }
 
+  styles(): ReadonlyMap<number, { css: string; scope: number | undefined }> {
+    return this.sheets;
+  }
+
   removeSheet(id: number): void {
     if (!this.sheets.delete(id)) return;
     this.emit(OP.removeSheet, id);
@@ -515,6 +519,13 @@ export function appendStyles(
     insertNode(style, createText(css.code), null);
     insertNode(target, style, null);
   });
+}
+
+export function styles(): ReadonlyMap<
+  number,
+  { css: string; scope: number | undefined }
+> {
+  return bridge.styles();
 }
 
 export function removeStyle(id: number): void {
@@ -953,6 +964,26 @@ export function parentOf(node: SNNode): SNParent | SNDocument | null {
   return slots(node).parent ?? documentParents.get(node) ?? null;
 }
 
+export const nodeTree = {
+  parent: (node: object): SNParent | SNDocument | null =>
+    kindOf(node) === "document" ? null : parentOf(node as SNNode),
+  first: (node: object): SNChild | null => states.get(node)?.first ?? null,
+  last: (node: object): SNChild | null => states.get(node)?.last ?? null,
+  next: (node: object): SNChild | null =>
+    kindOf(node) === "document" ? null : slots(node as SNNode).next,
+  previous: (node: object): SNChild | null =>
+    kindOf(node) === "document" ? null : slots(node as SNNode).prev,
+  element: (node: object): SNElement | null => {
+    if (kindOf(node) === "document") return null;
+    const { parent } = slots(node as SNNode);
+    return parent instanceof SNElement ? parent : null;
+  },
+  owner: (node: object): SNDocument | null =>
+    kindOf(node) === "document" ? null : ownerOf(node),
+  children: (node: object): Array<SNChild> => [...nodesOf(node as SNNode)],
+  type: (node: object): number => NODE_TYPES[kindOf(node)],
+};
+
 export function ownerOf(node: object): SNDocument {
   return owners.get(node) ?? roots().document;
 }
@@ -1007,7 +1038,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   get nodeType(): number {
-    return NODE_TYPES[kindOf(this)];
+    return nodeTree.type(this);
   }
 
   get nodeName(): string {
@@ -1019,21 +1050,19 @@ export abstract class SNNode extends EventTarget {
   }
 
   get parentNode(): SNParent | SNDocument | null {
-    return kindOf(this) === "document" ? null : parentOf(this);
+    return nodeTree.parent(this);
   }
 
   get parentElement(): SNElement | null {
-    if (kindOf(this) === "document") return null;
-    const { parent } = slots(this);
-    return parent instanceof SNElement ? parent : null;
+    return nodeTree.element(this);
   }
 
   get nextSibling(): SNChild | null {
-    return kindOf(this) === "document" ? null : slots(this).next;
+    return nodeTree.next(this);
   }
 
   get previousSibling(): SNChild | null {
-    return kindOf(this) === "document" ? null : slots(this).prev;
+    return nodeTree.previous(this);
   }
 
   get ownerDocument(): SNDocument | null {
@@ -1105,11 +1134,11 @@ export abstract class SNNode extends EventTarget {
   }
 
   get firstChild(): SNChild | null {
-    return states.get(this)?.first ?? null;
+    return nodeTree.first(this);
   }
 
   get lastChild(): SNChild | null {
-    return states.get(this)?.last ?? null;
+    return nodeTree.last(this);
   }
 
   get childNodes(): NodeList {
@@ -1119,7 +1148,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   hasChildNodes(): boolean {
-    return this.firstChild != null;
+    return nodeTree.first(this) != null;
   }
 
   getRootNode(options?: { composed?: boolean }): SNNode | SNDocument {
@@ -1378,7 +1407,7 @@ export abstract class SNNode extends EventTarget {
       settleSlots();
       if (slots(this).assignedTo != null) return slots(this).assignedTo;
     }
-    return this.parentNode;
+    return nodeTree.parent(this);
   }
 }
 
@@ -5068,9 +5097,9 @@ const fixup = { isPending: false, isPosted: false };
 function canKeepFocus(element: SNElement): boolean {
   if (!isFocusable(element) || !isRendered(element)) return false;
   for (
-    let current: SNElement = element, parent = current.parentElement;
+    let current: SNElement = element, parent = nodeTree.element(current);
     parent != null;
-    current = parent, parent = parent.parentElement
+    current = parent, parent = nodeTree.element(parent)
   )
     if (
       slots(parent).tag === "details" &&
@@ -5647,7 +5676,7 @@ function isRendered(element: SNElement): boolean {
   for (
     let current: SNElement | null = element;
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   )
     if (computedOf(current, "display") === "none") return false;
   return true;
@@ -5687,7 +5716,7 @@ function isLineContinued(range: Range): boolean {
   const rest = range.cloneRange();
   rest.collapse(false);
   const end = treeNode(block);
-  rest.setEnd(end, end.childNodes.length);
+  rest.setEnd(end, [...nodesOf(block)].length);
   const out = new TextBuilder();
   out.text = "\0";
   for (const child of nodesOf(block)) collectText(child, out, block, rest);
@@ -5697,6 +5726,9 @@ function isLineContinued(range: Range): boolean {
 selectionHooks.text = (range) => rangeText(range);
 selectionHooks.nodeId = (node) =>
   node instanceof SNNode ? slots(node).nodeId : null;
+selectionHooks.parent = nodeTree.parent;
+selectionHooks.children = nodeTree.children;
+selectionHooks.type = nodeTree.type;
 
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);

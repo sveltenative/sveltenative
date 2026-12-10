@@ -29,10 +29,10 @@ type Emitter = {
   }) => string;
 };
 
-export const WORKER_ENTRY = "sveltenative:worker-entry";
-export const RUNTIME_FILE = RUNTIME_PATH.slice(1);
-export const MANIFEST_FILE = "__sveltenative/workers.json";
-export const WORKER_PATH = "/__sveltenative/worker";
+const WORKER_ENTRY = "sveltenative:worker-entry";
+const RUNTIME_FILE = RUNTIME_PATH.slice(1);
+const MANIFEST_FILE = "__sveltenative/workers.json";
+const WORKER_PATH = "/__sveltenative/worker";
 
 const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
@@ -92,7 +92,7 @@ function isChunk(
   return item.type === "chunk";
 }
 
-export async function bundleWorker(
+async function bundleWorker(
   config: ResolvedConfig,
   entry: string,
   mode: string,
@@ -323,7 +323,7 @@ export function serveWorkers(
   const bundles = new Map<string, Promise<Bundle>>();
   const watched = new Map<string, Set<string>>();
   server.watcher.on("change", (file) => {
-    const entries = watched.get(path.resolve(file));
+    const entries = watched.get(normalizePath(path.resolve(file)));
     if (entries == null) return;
     for (const entry of entries) bundles.delete(entry);
     server.environments.native?.hot.send({ type: "full-reload" });
@@ -349,9 +349,10 @@ export function serveWorkers(
     try {
       const result = await bundle;
       for (const file of result.files) {
-        const set = watched.get(file) ?? new Set<string>();
+        const key = normalizePath(file);
+        const set = watched.get(key) ?? new Set<string>();
         set.add(entry);
-        watched.set(file, set);
+        watched.set(key, set);
         server.watcher.add(file);
       }
       return result;

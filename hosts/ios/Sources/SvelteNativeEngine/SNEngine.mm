@@ -1,6 +1,7 @@
 #import "SNEngine.h"
 #import "SNDateFormats.h"
 #import "SNIntlData.h"
+#import "SNImageCodec.h"
 
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -452,6 +453,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if ((self = [super init])) {
     _core = core;
     _delegate = delegate;
+    SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
     _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files, delegate), _ports);

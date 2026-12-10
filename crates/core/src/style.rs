@@ -3811,6 +3811,26 @@ impl Styler {
         }
         if self.entries.len() != before {
             self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
+            self.rank_entries();
+        }
+    }
+
+    fn rank_entries(&mut self) {
+        self.layers = Layers::default();
+        self.registered.clear();
+        for entry in &mut self.entries {
+            for layer in &entry.sheet.layers {
+                self.layers.register(layer);
+            }
+            for (name, registration) in &entry.sheet.properties {
+                self.registered.insert(name.clone(), registration.clone());
+            }
+            entry.ranks = entry
+                .sheet
+                .rules
+                .iter()
+                .map(|rule| self.layers.rank(rule.layer.as_ref()))
+                .collect();
         }
     }
 

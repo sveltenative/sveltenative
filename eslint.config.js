@@ -181,7 +181,10 @@ export default antfu(
   },
   {
     files: ["packages/core/test/fixtures/*.svelte"],
-    rules: { "svelte/no-at-html-tags": "off" },
+    rules: {
+      "svelte/no-at-html-tags": "off",
+      "svelte/no-navigation-without-resolve": "off",
+    },
   },
   {
     files: [

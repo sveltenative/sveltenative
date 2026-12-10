@@ -19,6 +19,7 @@ const steps: Array<{
     command: [
       "node",
       "scripts/heavy.ts",
+      "--mem=12000",
       "pnpm",
       "exec",
       "vitest",

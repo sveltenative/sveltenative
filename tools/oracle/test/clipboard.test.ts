@@ -1,12 +1,12 @@
 import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
-import { fixtures } from "#fixtures";
-import { startOracle } from "./harness.ts";
+import { fixtureNames } from "#fixtures";
+import { isolatedFixture, startOracle } from "./harness.ts";
 
 installWindow();
 
-const oracle = await startOracle();
+const oracle = await startOracle({ hasOwnBrowser: true });
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
@@ -163,7 +163,7 @@ const PROBES: Record<string, Probe> = {
   },
 };
 
-const [[, FIXTURE] = []] = fixtures;
+const FIXTURE = await isolatedFixture(fixtureNames[0] ?? "");
 
 async function chromium(probe: Probe): Promise<unknown> {
   await page.bringToFront();
@@ -171,7 +171,6 @@ async function chromium(probe: Probe): Promise<unknown> {
 }
 
 async function headless(probe: Probe): Promise<unknown> {
-  if (FIXTURE == null) throw new Error("no fixtures");
   const app = render(FIXTURE, { viewport: oracle.viewport });
   const host = nativeHost();
   if (host != null) host.url = "http://localhost:5173/";

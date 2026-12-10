@@ -3,8 +3,8 @@ import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, expect } from "vitest";
-import { fixtures } from "#fixtures";
-import { sharded, startOracle } from "./harness.ts";
+import { fixtureNames } from "#fixtures";
+import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -271,8 +271,7 @@ function coreLines(
 }
 
 async function coreSnapshot(name: string): Promise<Snapshot> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   document.title = "";
   const app = render(component, { viewport: oracle.viewport });
   for (let round = 0; round < 10; round++) await Promise.resolve();
@@ -289,7 +288,7 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
 }
 
 group("chromium accessibility oracle", () => {
-  for (const name of fixtures.keys()) {
+  for (const name of fixtureNames) {
     test(name, async () => {
       const expected = await chromiumSnapshot(name);
       const actual = await coreSnapshot(name);

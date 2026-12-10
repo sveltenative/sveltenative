@@ -1,14 +1,14 @@
 import { installWindow } from "@sveltenative/core/headless";
 import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, inject, it } from "vitest";
 import { ahem } from "#ahem";
 import { DRAWINGS, measure } from "#canvas";
 import { mismatch } from "#pixels";
 
 installWindow();
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage();
 await page.evaluate(
   async (bytes) => {

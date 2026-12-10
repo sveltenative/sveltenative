@@ -8,11 +8,11 @@ export type StoreOp =
   | { type: "delete"; key: Uint8Array }
   | { type: "range"; lower: Uint8Array; upper: Uint8Array };
 export type Estimate = { usage: number; quota: number };
-export type ReadOptions = {
+type ReadOptions = {
   limit?: number | undefined;
   isReverse?: boolean | undefined;
 };
-export type Range = [Uint8Array, Uint8Array];
+type Range = [Uint8Array, Uint8Array];
 export type DataStore = {
   readRanges: (
     ranges: Array<Range>,
@@ -48,7 +48,7 @@ function frame(parts: Array<Uint8Array | number>): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function encodeWrite(ops: Array<StoreOp>): Uint8Array<ArrayBuffer> {
+function encodeWrite(ops: Array<StoreOp>): Uint8Array<ArrayBuffer> {
   const parts: Array<Uint8Array | number> = [];
   for (const op of ops) {
     parts.push(OPS[op.type]);
@@ -110,7 +110,7 @@ export function decodeEntries(bytes: Uint8Array): Array<Entry> {
   return entries;
 }
 
-export function splitEntries(entries: Array<Entry>): Array<Array<Entry>> {
+function splitEntries(entries: Array<Entry>): Array<Array<Entry>> {
   const groups: Array<Array<Entry>> = [[]];
   for (const entry of entries) {
     if (entry[0].byteLength === 0) groups.push([]);
