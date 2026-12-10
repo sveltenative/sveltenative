@@ -41,10 +41,12 @@ pub mod op {
     pub const REMOVE_SHEET: u32 = 12;
     pub const DESTROY: u32 = 13;
     pub const SET_NATURAL_SIZE: u32 = 14;
+    pub const SET_BASE_URL: u32 = 15;
     pub const NONE: u32 = u32::MAX;
 }
 
 pub const SURFACE: &str = "data-sveltenative-surface";
+pub const NATIVE_VIEW: &str = "data-sveltenative-view";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {
@@ -120,6 +122,7 @@ pub struct Core {
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    base_url: Option<url::Url>,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
@@ -154,6 +157,7 @@ impl Core {
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
+            base_url: None,
             drawings: rustc_hash::FxHashMap::default(),
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
@@ -467,7 +471,8 @@ impl Core {
                 | op::CREATE_FRAGMENT
                 | op::REMOVE
                 | op::REMOVE_SHEET
-                | op::DESTROY => 1,
+                | op::DESTROY
+                | op::SET_BASE_URL => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
                 | op::SET_TEXT
@@ -586,8 +591,13 @@ impl Core {
                 }
                 op::SET_ATTR => {
                     let (name, value) = (text(args[1])?, text(args[2])?);
+                    let resolved = self
+                        .base_url
+                        .as_ref()
+                        .filter(|_| name == "style")
+                        .and_then(|base| css::absolutize(value, base));
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.set_attr(name, value);
+                        element.set_attr(name, resolved.as_deref().unwrap_or(value));
                     }
                     if name == SURFACE {
                         self.surface_changed(args[0]);
@@ -623,8 +633,15 @@ impl Core {
                     }
                     self.layout.invalidate(&self.tree, args[0]);
                 }
+                op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
                 op::ADD_SHEET => {
-                    self.styler.add_sheet(args[0], text(args[1])?);
+                    let sheet = text(args[1])?;
+                    let resolved = self
+                        .base_url
+                        .as_ref()
+                        .and_then(|base| css::absolutize(sheet, base));
+                    self.styler
+                        .add_sheet(args[0], resolved.as_deref().unwrap_or(sheet));
                     self.full_restyle = true;
                     self.a11y.invalidate();
                 }
@@ -1191,7 +1208,13 @@ impl Core {
             .map(|(id, _)| *id)
             .collect();
         self.containers = sizes;
-        if !self.styler.dependencies().containers {
+        if !self.styler.dependencies().containers
+            && !(0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+        {
             return false;
         }
         for id in &changed {
@@ -1559,12 +1582,7 @@ impl Core {
     }
 
     pub fn is_disabled(&self, id: NodeId) -> bool {
-        self.tree.element(id).is_some_and(|element| {
-            matches!(
-                &*element.tag,
-                "button" | "input" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
-            ) && element.attr("disabled").is_some()
-        })
+        self.tree.get(id).is_some() && self.tree.is_disabled(id)
     }
 
     pub fn press(&mut self, id: Option<NodeId>) {

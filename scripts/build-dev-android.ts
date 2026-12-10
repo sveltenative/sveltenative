@@ -1,6 +1,5 @@
 import { buildAndroidDevApp } from "@sveltenative/cli/android";
 import { devShell } from "@sveltenative/cli/build";
-import { sourceStamp } from "@sveltenative/cli/stamp";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -8,7 +7,11 @@ import process from "node:process";
 
 const EMULATOR = process.env.SN_EMULATOR ?? "sn-android";
 
-const root = path.resolve(import.meta.dirname, "..");
+const [target] = process.argv.slice(2);
+const root =
+  target == null
+    ? path.resolve(import.meta.dirname, "..")
+    : path.resolve(target);
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library", "Android", "sdk");
 const adb = path.join(sdk, "platform-tools", "adb");
@@ -30,7 +33,5 @@ function serial(): string {
   throw new Error(`the ${EMULATOR} emulator is not running`);
 }
 
-const apk = buildAndroidDevApp(devShell(root, sourceStamp("android")), [
-  "arm64-v8a",
-]);
+const apk = buildAndroidDevApp(devShell(root, "android"), ["arm64-v8a"]);
 execFileSync(adb, ["-s", serial(), "install", "-r", apk], { stdio: "inherit" });

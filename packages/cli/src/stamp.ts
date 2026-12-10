@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { NativePlatform } from "./hosts.ts";
+import type { Linked } from "./link.ts";
 import { host } from "./hosts.ts";
 
 export function sourceStamp(platform: NativePlatform): string {
@@ -41,11 +42,27 @@ export function sourceStamp(platform: NativePlatform): string {
   return hash.digest("hex").slice(0, 16);
 }
 
+export function devStamp(platform: NativePlatform, linked: Linked): string {
+  const base = sourceStamp(platform);
+  if (linked[platform].modules.length === 0) return base;
+  const hash = createHash("sha256");
+  hash.update(base);
+  for (const file of linked.files) {
+    hash.update(file);
+    hash.update("\0");
+    hash.update(readFileSync(file));
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
 export function rebuildCommand(
   platform: NativePlatform,
   device: string,
+  app?: string,
 ): string {
+  const target = app == null ? "" : ` ${app}`;
   return platform === "ios"
-    ? `SN_SIMULATOR=${device} pnpm dev-app:ios`
-    : `SN_EMULATOR=${device} pnpm dev-app:android`;
+    ? `SN_SIMULATOR=${device} pnpm dev-app:ios${target}`
+    : `SN_EMULATOR=${device} pnpm dev-app:android${target}`;
 }

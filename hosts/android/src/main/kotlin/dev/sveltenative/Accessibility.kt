@@ -36,10 +36,11 @@ private const val POPUP_BUTTON = 13
 private const val TAB = 14
 private const val OPTION = 15
 private const val MENU_ITEM = 16
+private const val EMBEDDED = 17
 private val KIND_NAMES =
   arrayOf(
     "none", "text", "button", "link", "heading", "image", "checkbox", "radio", "switch", "textField", "searchField",
-    "adjustable", "progress", "popupButton", "tab", "option", "menuItem",
+    "adjustable", "progress", "popupButton", "tab", "option", "menuItem", "embedded",
   )
 private const val DISABLED = 1
 private const val MODAL = 1 shl 4
@@ -377,6 +378,7 @@ internal class Accessibility(
 
   private fun field(id: Int): View? {
     val kind = items[id]?.kind ?: return null
+    if (kind == EMBEDDED) return root.natives.view(id)?.takeIf { it.isAttachedToWindow }
     if (kind != TEXT_FIELD && kind != SEARCH_FIELD) return null
     return root.nodeView(id)?.field?.takeIf { it.isAttachedToWindow }
   }
@@ -510,6 +512,7 @@ internal class Accessibility(
 
     private fun labeledField(id: Int): View? {
       val field = field(id) ?: return null
+      if (items[id]?.kind == EMBEDDED) return field
       if ((field.accessibilityDelegate as? FieldDelegate)?.provider !== this) field.accessibilityDelegate = FieldDelegate(id, this)
       return field
     }

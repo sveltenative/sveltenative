@@ -2,11 +2,11 @@ use std::ops::Range;
 
 use taffy::style::Overflow;
 
+use crate::Core;
 use crate::layout::{Paint, RenderNode};
 use crate::paint::{self, Projective};
 use crate::style::{Display, Position};
 use crate::tree::{BODY, HTML, NodeId};
-use crate::{Core, container};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Layer {
@@ -113,11 +113,7 @@ impl Core {
             || !paint.filters.is_empty()
             || paint.isolate
             || paint.perspective.is_some()
-            || promised
-            || matches!(
-                style.container_type,
-                container::SIZE | container::INLINE_SIZE
-            );
+            || promised;
         let layered = positioned || stacking;
         let clips = node.id != BODY
             && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible);

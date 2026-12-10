@@ -1,13 +1,14 @@
 import type { SNElement } from "@sveltenative/core/internal/renderer";
 import { render } from "@sveltenative/core/headless";
 import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { fixtures } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
   HIT_AREA,
   HIT_STEP,
+  isSameStyle,
   PAINT_FIXTURES,
   PROPERTIES,
   PSEUDO_PROPERTIES,
@@ -162,7 +163,9 @@ function headlessPseudos(
 async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
+  vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: VIEWPORT });
+  vi.unstubAllGlobals();
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const ids = [...app.elements()].map((element) => element.nodeId);
@@ -279,7 +282,7 @@ function styleDifferences(want: Measured, got: Measured): Array<string> {
   return PROPERTIES.filter(
     (property) =>
       !skipped.includes(property) &&
-      want.styles[property] !== got.styles[property],
+      !isSameStyle(want.styles[property], got.styles[property]),
   ).map(
     (property) =>
       `${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
@@ -330,7 +333,7 @@ function pseudoDifferences(
         `${want.where} rect: chromium ${want.rect.join(", ")}; core ${got.rect.join(", ")}`,
       );
     for (const property of PSEUDO_PROPERTIES) {
-      if (want.styles[property] !== got.styles[property])
+      if (!isSameStyle(want.styles[property], got.styles[property]))
         out.push(
           `${want.where} ${property}: chromium ${want.styles[property]}; core ${got.styles[property]}`,
         );

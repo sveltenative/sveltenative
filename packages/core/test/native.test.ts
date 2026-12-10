@@ -1,0 +1,171 @@
+import { expect, it } from "vitest";
+import type { AXNode, HeadlessElement } from "@sveltenative/core/headless";
+import type { ReaderTree } from "@sveltenative/core/internal/a11y";
+import { render, walk } from "@sveltenative/core/headless";
+import { readerMismatches } from "@sveltenative/core/internal/a11y";
+import Native from "./fixtures/native/Native.svelte";
+import { Clock } from "./fixtures/native/native.ts";
+
+type App = ReturnType<typeof render>;
+
+function byClass(app: App, name: string): HeadlessElement {
+  return app.find((element) =>
+    (element.attributes.get("class") ?? "").split(" ").includes(name),
+  );
+}
+
+it("creates a native view on the element with its props and node", async () => {
+  const app = render(Native);
+  const view = app.natives.view("Dial");
+  const element = byClass(app, "dial");
+  expect(view.node).toBe(element.nodeId);
+  expect(view.props).toEqual({ value: 3, label: "Volume 3" });
+  expect(element.attributes.get("data-sveltenative-view")).toBe("Dial");
+  expect(app.rect(element)).toMatchObject({ width: 128, height: 48 });
+  await app.destroy();
+});
+
+it("sends only the props that changed", async () => {
+  const app = render(Native);
+  app.click(byClass(app, "more"));
+  expect(app.natives.log.filter((call) => call.method === "update")).toEqual([
+    { name: "Dial", method: "update", args: [{ value: 4, label: "Volume 4" }] },
+  ]);
+  expect(app.natives.view("Dial").props.value).toBe(4);
+  await app.destroy();
+});
+
+it("delivers native events to callbacks and answers synchronously", async () => {
+  const app = render(Native);
+  const view = app.natives.view("Dial");
+  expect(app.natives.emit(view, "change", { value: 7 })).toBeNull();
+  expect(app.text(byClass(app, "state"))).toBe("7|0|");
+  expect(view.props).toEqual({ value: 7, label: "Volume 7" });
+  expect(app.natives.emit(view, "confirm", { value: 7 })).toBe(true);
+  expect(app.natives.emit(view, "confirm", { value: 2 })).toBe(false);
+  await app.destroy();
+});
+
+it("destroys the native view when the element goes away", async () => {
+  const app = render(Native);
+  app.click(byClass(app, "hide"));
+  expect(app.natives.custom.size).toBe(0);
+  expect(app.natives.log.at(-1)).toEqual({
+    name: "Dial",
+    method: "destroy",
+    args: [],
+  });
+  await app.destroy();
+});
+
+it("exposes the element as an embedded object to the screen reader", async () => {
+  const app = render(Native);
+  const embedded = [];
+  for (const each of walk(app.a11y()))
+    if (each.role === "EmbeddedObject") embedded.push(each);
+  const [node] = embedded;
+  expect(node).toMatchObject({ kind: "embedded", name: "Volume" });
+  await app.destroy();
+});
+
+it("calls module functions synchronously and asynchronously", async () => {
+  const app = render(Native, {
+    modules: {
+      Clock: {
+        now: () => 42,
+        zone: async (city: string) => `Europe/${city}`,
+        fail: () => {
+          throw new Error("no clock");
+        },
+      },
+    },
+  });
+  expect(Clock.now()).toBe(42);
+  expect(() => Clock.fail()).toThrow("no clock");
+  app.click(byClass(app, "zone"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  app.settle();
+  expect(app.text(byClass(app, "state"))).toBe("3|0|Europe/Paris");
+  expect(app.natives.log).toContainEqual({
+    name: "Clock",
+    method: "zone",
+    args: ["Paris"],
+  });
+  await app.destroy();
+});
+
+it("records calls to a module without a stub", async () => {
+  const app = render(Native);
+  expect(Clock.now()).toBeUndefined();
+  expect(app.natives.log).toEqual([
+    expect.objectContaining({ name: "Dial", method: "create" }),
+    { name: "Clock", method: "now", args: [] },
+  ]);
+  await app.destroy();
+});
+
+it("observes module events only while something listens", async () => {
+  const app = render(Native);
+  expect(app.natives.isObserved("Clock", "tick")).toBe(false);
+  app.click(byClass(app, "listen"));
+  expect(app.natives.isObserved("Clock", "tick")).toBe(true);
+  app.natives.emit("Clock", "tick", { count: 5 });
+  expect(app.text(byClass(app, "state"))).toBe("3|5|");
+  app.click(byClass(app, "listen"));
+  expect(app.natives.isObserved("Clock", "tick")).toBe(false);
+  await app.destroy();
+});
+
+function readerFor(root: AXNode): ReaderTree {
+  const elements: ReaderTree["containers"][number]["elements"] = [];
+  const visit = (node: AXNode): void => {
+    const kind = node.kind ?? "none";
+    if (kind !== "none" && (kind !== "text" || (node.name ?? "") !== "")) {
+      const checked = node.checked ?? node.pressed;
+      elements.push({
+        id: node.id,
+        kind,
+        label: node.name ?? "",
+        ...(checked != null && { checked }),
+        frame: [0, 0, 0, 0],
+      });
+      if (kind !== "embedded") return;
+    }
+    const children = node.children ?? [];
+    for (const child of children) visit(child);
+  };
+  visit(root);
+  return { active: true, containers: [{ surface: 0, elements }] };
+}
+
+it("expects the screen reader to reach the native view and the element's children", async () => {
+  const app = render(Native);
+  const root = app.a11y();
+  const reader = readerFor(root);
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const [container] = reader.containers;
+  if (container == null) throw new Error("no container");
+  container.elements = container.elements.filter(
+    (element) => element.label !== "Dial",
+  );
+  expect(readerMismatches(root, reader)).toEqual([
+    'text "Dial" is missing from the screen reader tree',
+  ]);
+  await app.destroy();
+});
+
+it("tears down native views and observers with the app", async () => {
+  const app = render(Native);
+  app.click(byClass(app, "listen"));
+  expect(app.natives.isObserved("Clock", "tick")).toBe(true);
+  const { natives } = app;
+  await app.destroy();
+  expect(natives.custom.size).toBe(0);
+  expect(natives.log.slice(-2)).toEqual(
+    expect.arrayContaining([
+      { name: "Clock", method: "unobserve", args: ["tick"] },
+      { name: "Dial", method: "destroy", args: [] },
+    ]),
+  );
+  expect(natives.isObserved("Clock", "tick")).toBe(false);
+});

@@ -261,6 +261,8 @@ final class NodeView: UIView {
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
+  private(set) var embedded: UIView?
+  private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
   private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
   private(set) var paintOrder = 0
@@ -287,6 +289,18 @@ final class NodeView: UIView {
 
   func childFrame(_ frame: CGRect) -> CGRect {
     scroller == nil && clipper == nil ? frame : frame.offsetBy(dx: -inset.left, dy: -inset.top)
+  }
+
+  func embed(_ view: UIView?) {
+    if embedded !== view {
+      if embedded?.superview === self || embedded?.superview === clipper { embedded?.removeFromSuperview() }
+      embedded = view
+    }
+    guard let view else { return }
+    let host = clipper ?? self
+    if view.superview !== host { host.insertSubview(view, at: 0) }
+    let frame = host === self ? contentBox : contentBox.offsetBy(dx: -inset.left, dy: -inset.top)
+    if view.frame != frame { view.frame = frame }
   }
 
   func prepareForReuse() {
@@ -332,6 +346,7 @@ final class NodeView: UIView {
     paintOrder = node.paintOrder
 
     let size = frame.size
+    contentBox = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
     var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
     var borderColors = node.borderColors
     var borderStyles = node.borderStyles

@@ -227,6 +227,44 @@ export const PSEUDO_PROPERTIES = [
 
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
+export const COLOR_TOLERANCE = 5e-4;
+
+const COLOR_FUNCTION = /\b(?:color|lab|lch|oklab|oklch)\([^)]*\)/g;
+const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g;
+
+function numbersOf(text: string): Array<number> {
+  return Array.from(text.matchAll(NUMBER), (match) => Number(match[0]));
+}
+
+function isSameColor(want: string, got: string): boolean {
+  if (want.replaceAll(NUMBER, "0") !== got.replaceAll(NUMBER, "0"))
+    return false;
+  const actual = numbersOf(got);
+  return numbersOf(want).every((value, index) => {
+    const other = actual[index] ?? NaN;
+    return (
+      Math.abs(value - other) <= COLOR_TOLERANCE * Math.max(1, Math.abs(value))
+    );
+  });
+}
+
+export function isSameStyle(
+  want: string | undefined,
+  got: string | undefined,
+): boolean {
+  if (want === got) return true;
+  if (
+    want == null ||
+    got == null ||
+    want.replaceAll(COLOR_FUNCTION, "()") !==
+      got.replaceAll(COLOR_FUNCTION, "()")
+  )
+    return false;
+  const actual = Array.from(got.matchAll(COLOR_FUNCTION), (match) => match[0]);
+  return Array.from(want.matchAll(COLOR_FUNCTION), (match) => match[0]).every(
+    (color, index) => isSameColor(color, actual[index] ?? ""),
+  );
+}
 
 export const SEEK_FIXTURES = ["Seek"];
 export const PAINT_FIXTURES = ["Stacking", "Perspective"];

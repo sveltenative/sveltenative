@@ -119,6 +119,7 @@ export const KINDS = [
   "tab",
   "option",
   "menuItem",
+  "embedded",
 ] as const;
 const TRISTATE = [undefined, "false", "true", "mixed"] as const;
 const LIVE = ["off", "polite", "assertive"] as const;
@@ -467,7 +468,7 @@ function presented(
   out: Map<number, Array<AXNode>>,
 ): void {
   const own = node.surface === true ? node.id : surface;
-  if (node.kind != null && node.kind !== "none") {
+  if (node.kind != null && node.kind !== "none" && node.kind !== "embedded") {
     if (node.kind !== "text" || (node.name ?? "") !== "") {
       const list = out.get(own) ?? [];
       list.push(node);
@@ -489,7 +490,9 @@ export function readerMismatches(
   for (const container of reader.containers) {
     const wanted = expected.get(container.surface) ?? [];
     const found = new Map(
-      container.elements.map((element) => [element.id, element]),
+      container.elements
+        .filter((element) => element.kind !== "embedded")
+        .map((element) => [element.id, element]),
     );
     for (const node of wanted) {
       const element = found.get(node.id);
