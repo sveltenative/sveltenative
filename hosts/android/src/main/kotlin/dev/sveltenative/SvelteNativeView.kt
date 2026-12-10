@@ -24,6 +24,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewConfiguration
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
@@ -83,6 +84,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private val keyboard = context.getSystemService(InputMethodManager::class.java)
   private var pressed = NodeView.NONE
+  private var stranded: View? = null
   private var downX = 0f
   private var downY = 0f
   private var touching = false
@@ -548,6 +550,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
           host.sync()
         }
         overlays.arm(view, hit, event)
+        stranded = touchTarget(view, hit)?.takeUnless { reaches(view, it, event) }
       }
       MotionEvent.ACTION_MOVE -> {
         if (hypot(event.x - downX, event.y - downY) > touchSlop) isTap = false
@@ -564,9 +567,13 @@ public class SvelteNativeView @JvmOverloads public constructor(
         if (pressed != NodeView.NONE) release()
       }
     }
-    deliver(event)
+    val target = stranded
+    if (target == null) deliver(event) else forward(view, target, event)
     val action = event.actionMasked
-    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+      touching = false
+      stranded = null
+    }
     if (action == MotionEvent.ACTION_UP) overlays.disarm()
     if (action == MotionEvent.ACTION_UP && pressed != NodeView.NONE) {
       val target = pressed
@@ -576,6 +583,43 @@ public class SvelteNativeView @JvmOverloads public constructor(
       if (isTap && contains(target, hitTest(surface, x, y))) activate(target, x, y)
     }
     return true
+  }
+
+  private fun touchTarget(view: ViewGroup, hit: Int): View? {
+    val node = views[hit] ?: return null
+    node.embedded?.takeIf { it.isShown }?.let { return it }
+    node.scroll?.let { return it }
+    var current = node.parent
+    while (current != null && current !== view) {
+      if (current is ScrollBox) return current
+      current = current.parent
+    }
+    return null
+  }
+
+  private fun reaches(view: ViewGroup, target: View, event: MotionEvent): Boolean {
+    val at = IntArray(2)
+    view.getLocationInWindow(at)
+    val x = at[0] + event.x
+    val y = at[1] + event.y
+    var current: View = target
+    while (current !== view) {
+      current.getLocationInWindow(at)
+      if (x < at[0] || y < at[1] || x >= at[0] + current.width || y >= at[1] + current.height) return false
+      current = current.parent as? View ?: return false
+    }
+    return true
+  }
+
+  private fun forward(view: ViewGroup, target: View, event: MotionEvent) {
+    val from = IntArray(2)
+    val to = IntArray(2)
+    view.getLocationInWindow(from)
+    target.getLocationInWindow(to)
+    val moved = MotionEvent.obtain(event)
+    moved.offsetLocation((from[0] - to[0]).toFloat(), (from[1] - to[1]).toFloat())
+    target.dispatchTouchEvent(moved)
+    moved.recycle()
   }
 
   private fun hitTest(surface: Int, x: Float, y: Float): Int =
