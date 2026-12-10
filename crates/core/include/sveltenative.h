@@ -338,7 +338,7 @@ typedef struct {
   uint8_t align;
   bool slice;
   SnFont font;
-  SnColor stroke_color;
+  SnSvgPaint stroke_paint;
 } SnSvgCommand;
 
 typedef struct {

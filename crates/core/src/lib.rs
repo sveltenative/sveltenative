@@ -5182,6 +5182,7 @@ impl Core {
                     node,
                     run,
                     transform,
+                    ..
                 } => (node, Some(list.runs[*run].cells()), transform),
                 _ => continue,
             };

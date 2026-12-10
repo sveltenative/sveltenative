@@ -442,7 +442,10 @@ impl Painter<'_> {
     }
 
     fn shape(&mut self, command: &SnSvgCommand, matrix: Transform) {
-        let (Some(path), Some(shader)) = (path(&command.path), shader(&command.paint)) else {
+        let (Some(path), Some(shader)) = (
+            path(&command.path),
+            shader(&command.paint, Transform::identity()),
+        ) else {
             return;
         };
         let transform = matrix.pre_concat(affine(command.path.transform));
@@ -553,9 +556,18 @@ impl Painter<'_> {
         let transform = matrix
             .pre_concat(affine(command.path.transform))
             .pre_translate(command.rect[0], command.rect[1]);
-        let fill = (command.paint.kind == SN_SVG_PAINT_COLOR).then(|| solid(command.paint.color));
-        let stroke = (command.stroke_color.a > 0.0 && command.width > 0.0)
-            .then(|| (solid(command.stroke_color), command.width));
+        let origin = Transform::from_translate(-command.rect[0], -command.rect[1]);
+        let paint = |source: &SnSvgPaint| {
+            Some(Paint {
+                shader: shader(source, origin)?,
+                anti_alias: true,
+                ..Paint::default()
+            })
+        };
+        let fill = paint(&command.paint);
+        let stroke = paint(&command.stroke_paint)
+            .filter(|_| command.width > 0.0)
+            .map(|outline| (outline, command.width));
         let request = TextRequest {
             text: &text,
             font: &font_spec(&command.font),
@@ -896,7 +908,7 @@ fn solid(value: SnColor) -> Paint<'static> {
     }
 }
 
-fn shader(paint: &SnSvgPaint) -> Option<Shader<'static>> {
+fn shader(paint: &SnSvgPaint, origin: Transform) -> Option<Shader<'static>> {
     let stops = || {
         unsafe { slice(paint.stops, paint.stop_count) }
             .iter()
@@ -916,7 +928,7 @@ fn shader(paint: &SnSvgPaint) -> Option<Shader<'static>> {
             point(paint.end),
             stops(),
             spread,
-            affine(paint.transform),
+            origin.pre_concat(affine(paint.transform)),
         ),
         SN_SVG_PAINT_RADIAL => RadialGradient::new(
             point(paint.start),
@@ -925,7 +937,7 @@ fn shader(paint: &SnSvgPaint) -> Option<Shader<'static>> {
             paint.radius,
             stops(),
             spread,
-            affine(paint.transform),
+            origin.pre_concat(affine(paint.transform)),
         ),
         _ => None,
     }

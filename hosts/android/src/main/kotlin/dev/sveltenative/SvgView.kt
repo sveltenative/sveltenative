@@ -46,8 +46,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     val italic: Boolean,
     val letterSpacing: Float,
     val features: String,
-    val fill: Int?,
-    val stroke: Int?,
+    val fill: Paint?,
+    val stroke: Paint?,
     val width: Float,
   ) : Command
 
@@ -126,8 +126,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val weight = reader.int()
           val italic = reader.int() == 1
           val letterSpacing = reader.float()
-          val fill = Paint().also(reader::paint).takeIf { it.color != Color.TRANSPARENT }?.color
-          val stroke = reader.color().takeIf { Color.alpha(it) > 0 }
+          val fill = reader.textPaint()
+          val stroke = reader.textPaint()
           val width = reader.float()
           val family = reader.string()
           val text = reader.string()
@@ -172,12 +172,19 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     canvas.scale(1f / density, 1f / density)
     val baseline = command.y * density
     val passes = listOfNotNull(command.fill?.let { it to Paint.Style.FILL }, command.stroke?.let { it to Paint.Style.STROKE })
-    for ((color, style) in passes) {
-      paint.color = color
+    for ((source, style) in passes) {
+      if (style == Paint.Style.STROKE && command.width <= 0f) continue
+      val shader = source.shader
+      val base = Matrix().also { shader?.getLocalMatrix(it) }
+      shader?.setLocalMatrix(Matrix(base).apply { postTranslate(-command.x, 0f); postScale(density, density) })
+      paint.color = source.color
+      paint.shader = shader
       paint.style = style
       paint.strokeWidth = command.width * density
       typesetter.draw(canvas, command.text, paint, command.family, command.weight, command.italic, 0f, baseline, false, 0f)
+      shader?.setLocalMatrix(base)
     }
+    paint.shader = null
     paint.style = Paint.Style.FILL
     paint.strokeWidth = 0f
     canvas.restoreToCount(count)
@@ -244,6 +251,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
       }
       return path to transform
     }
+
+    fun textPaint(): Paint? = Paint().also(::paint).takeIf { it.shader != null || Color.alpha(it.color) > 0 }
 
     fun paint(paint: Paint) {
       when (val kind = int()) {

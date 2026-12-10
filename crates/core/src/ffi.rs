@@ -584,7 +584,7 @@ pub struct SnSvgCommand {
     pub align: u8,
     pub slice: bool,
     pub font: SnFont,
-    pub stroke_color: SnColor,
+    pub stroke_paint: SnSvgPaint,
 }
 
 #[repr(C)]
@@ -2462,8 +2462,9 @@ pub unsafe extern "C" fn sn_border_dash(
 /// (x, y, width, height in the border box). A picture command draws the image at the URL in `text`
 /// into `rect` through `path.transform`, fitted by `align` (0 for `none`, then `xMinYMin` through
 /// `xMaxYMax` row by row) and `slice`. A text command draws the string in `text` in `font` through
-/// `path.transform`, with its baseline starting at `rect[0]`, `rect[1]`, filled with `paint` when
-/// that is a color and stroked `width` wide in `stroke_color` when that isn't transparent. `key`
+/// `path.transform`, with its baseline starting at `rect[0]`, `rect[1]`, filled with `paint` and
+/// stroked `width` wide with `stroke_paint`, each in `path.transform` coordinates like a shape's
+/// paint, and skipped when its kind is none. `key`
 /// matches the node's `svg` field, and is 0 when the node draws no SVG.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
@@ -2604,7 +2605,7 @@ pub(crate) fn export_svg(
             numeric: 0,
             features: SnStr::of(""),
         },
-        stroke_color: Rgba::TRANSPARENT.into(),
+        stroke_paint: svg_paint(None, svg_stops),
     };
     let push = |opacity: f32, clips: (usize, usize)| SnSvgCommand {
         kind: SN_SVG_PUSH,
@@ -2673,15 +2674,17 @@ pub(crate) fn export_svg(
                 out.pixel_height = bitmap.height;
             }
             Command::Shape { .. } | Command::Foreign { .. } => continue,
-            Command::Text { run, .. }
-                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
-            {
-                continue;
-            }
+            Command::Text {
+                fill: None,
+                stroke: None,
+                ..
+            } => continue,
             Command::Text {
                 node,
                 run,
                 transform,
+                fill,
+                stroke,
             } => {
                 let run = &list.runs[*run];
                 out.kind = SN_SVG_TEXT;
@@ -2700,13 +2703,10 @@ pub(crate) fn export_svg(
                 out.font.italic = run.italic;
                 out.font.letter_spacing = run.letter_spacing;
                 out.font.features = SnStr::of(&run.features);
-                if let Some(fill) = run.fill {
-                    out.paint.kind = SN_SVG_PAINT_COLOR;
-                    out.paint.color = fill.into();
-                }
-                if let Some((color, width)) = run.stroke {
-                    out.stroke_color = color.into();
-                    out.width = width;
+                out.paint = svg_paint(fill.as_ref(), svg_stops);
+                if let Some((paint, width)) = stroke {
+                    out.stroke_paint = svg_paint(Some(paint), svg_stops);
+                    out.width = *width;
                 }
             }
             Command::Picture {

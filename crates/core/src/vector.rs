@@ -133,6 +133,7 @@ pub struct Markup {
     pub viewports: HashMap<NodeId, [f32; 2]>,
     pub images: HashMap<NodeId, Picture>,
     pub runs: HashMap<String, crate::svg_text::Run>,
+    pub carriers: HashMap<String, NodeId>,
     pub foreign: HashSet<NodeId>,
 }
 
@@ -383,6 +384,48 @@ impl Writer<'_> {
     fn runs(&mut self, id: NodeId) {
         let runs =
             crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
+        let mut bounds: Option<[f32; 4]> = None;
+        let mut owners: Vec<NodeId> = Vec::new();
+        for run in &runs {
+            let [x, y, width, height] = run.cells();
+            bounds = Some(bounds.map_or([x, y, width, height], |rect| {
+                let left = rect[0].min(x);
+                let top = rect[1].min(y);
+                [
+                    left,
+                    top,
+                    (rect[0] + rect[2]).max(x + width) - left,
+                    (rect[1] + rect[3]).max(y + height) - top,
+                ]
+            }));
+            if !owners.contains(&run.owner) {
+                owners.push(run.owner);
+            }
+        }
+        let [x, y, width, height] = bounds.unwrap_or_default();
+        for owner in owners {
+            let Some(style) = self.styles.get(owner).and_then(Option::as_ref) else {
+                continue;
+            };
+            let svg = &style.svg;
+            let served = |paint: &SvgPaint| matches!(paint, SvgPaint::Url(..));
+            if !served(&svg.fill) && !served(&svg.stroke) {
+                continue;
+            }
+            let name = format!("{GENERATED}paint{owner}");
+            let out = &mut self.markup.text;
+            out.push_str("<rect");
+            attribute(out, "id", &name);
+            for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
+                attribute(out, key, &value.to_string());
+            }
+            attribute(out, "visibility", "hidden");
+            paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, style.color);
+            paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, style.color);
+            attribute(out, "stroke-width", &length(svg.stroke_width));
+            out.push_str("/>");
+            self.markup.carriers.insert(name, owner);
+        }
         for run in runs {
             let name = format!("{RUN_PREFIX}{}", self.markup.runs.len());
             let out = &mut self.markup.text;
@@ -1001,6 +1044,44 @@ pub enum Paint {
     },
 }
 
+impl Paint {
+    fn transformed(self, by: &Affine) -> Self {
+        match self {
+            Self::Color(_) => self,
+            Self::Linear {
+                start,
+                end,
+                transform,
+                spread,
+                stops,
+            } => Self::Linear {
+                start,
+                end,
+                transform: concat(by, &transform),
+                spread,
+                stops,
+            },
+            Self::Radial {
+                focal,
+                center,
+                radius,
+                focal_radius,
+                transform,
+                spread,
+                stops,
+            } => Self::Radial {
+                focal,
+                center,
+                radius,
+                focal_radius,
+                transform: concat(by, &transform),
+                spread,
+                stops,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stroke {
     pub width: f32,
@@ -1252,6 +1333,8 @@ pub enum Command {
         node: NodeId,
         run: usize,
         transform: Affine,
+        fill: Option<Paint>,
+        stroke: Option<(Paint, f32)>,
     },
 }
 
@@ -1385,8 +1468,11 @@ fn affine(transform: usvg::Transform) -> Affine {
     ]
 }
 
+type Carried = (Option<Paint>, Option<(Paint, f32)>);
+
 struct Flattener<'a> {
     markup: &'a Markup,
+    carried: HashMap<NodeId, Carried>,
     offset: [f32; 2],
     scale: f32,
     split: HashSet<*const usvg::Group>,
@@ -1504,14 +1590,21 @@ impl Flattener<'_> {
             }
             return;
         }
+        if let Some(&owner) = self.markup.carriers.get(path.id()) {
+            let user = usvg::Transform::identity();
+            let fill = path
+                .fill()
+                .and_then(|fill| self.paint(fill.paint(), fill.opacity().get(), user));
+            let stroke = path.stroke().and_then(|stroke| {
+                let paint = self.paint(stroke.paint(), stroke.opacity().get(), user)?;
+                Some((paint, stroke.width().get()))
+            });
+            self.carried.insert(owner, (fill, stroke));
+            return;
+        }
         if !path.is_visible() {
             if let Some(run) = self.markup.runs.get(path.id()) {
-                let run = crate::svg_text::Run {
-                    fill: None,
-                    stroke: None,
-                    ..run.clone()
-                };
-                self.text(run, transform);
+                self.text(run.clone(), transform, false);
             } else if node != u32::MAX {
                 let shape = self.shape(path.data(), affine(transform), 0);
                 let stroke = path.stroke().map(|stroke| self.stroke(stroke));
@@ -1525,7 +1618,7 @@ impl Flattener<'_> {
             return;
         }
         if let Some(run) = self.markup.runs.get(path.id()) {
-            self.text(run.clone(), transform);
+            self.text(run.clone(), transform, true);
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {
@@ -1598,16 +1691,33 @@ impl Flattener<'_> {
         }
     }
 
-    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform) {
+    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform, painted: bool) {
         let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
             usvg::Transform::from_row(a, b, c, d, e, f)
                 .invert()
                 .map(|inverse| transform.pre_concat(inverse))
         });
+        let (fill, stroke) = if painted {
+            self.carried.get(&run.owner).cloned().unwrap_or((
+                run.fill.map(Paint::Color),
+                run.stroke
+                    .map(|(color, width)| (Paint::Color(color), width)),
+            ))
+        } else {
+            (None, None)
+        };
+        let drawn = run
+            .paint
+            .or(run.local)
+            .and_then(|[a, b, c, d, e, f]| usvg::Transform::from_row(a, b, c, d, e, f).invert())
+            .map_or(paint::IDENTITY_AFFINE, affine);
+        let into = |paint: Paint| paint.transformed(&drawn);
         self.list.commands.push(Command::Text {
             node: run.owner,
             run: self.list.runs.len(),
             transform: affine(ctm.unwrap_or(transform)),
+            fill: fill.map(into),
+            stroke: stroke.map(|(paint, width)| (into(paint), width)),
         });
         self.list.runs.push(run);
     }
@@ -1902,6 +2012,7 @@ fn content(
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
     let mut flattener = Flattener {
         markup,
+        carried: HashMap::default(),
         offset,
         scale,
         split: HashSet::default(),
@@ -2105,10 +2216,15 @@ impl DisplayList {
             Command::Picture {
                 rect, transform, ..
             } => Some(extent(*rect, transform)),
-            Command::Text { run, transform, .. } => {
+            Command::Text {
+                run,
+                transform,
+                stroke,
+                ..
+            } => {
                 let (rect, transform) = self.text_box(*run, transform);
-                let item = &self.runs[*run];
-                let pad = item.size * 0.5 + item.stroke.map_or(0.0, |(_, width)| width);
+                let pad =
+                    self.runs[*run].size * 0.5 + stroke.as_ref().map_or(0.0, |(_, width)| *width);
                 Some(extent(
                     [
                         rect[0] - pad,

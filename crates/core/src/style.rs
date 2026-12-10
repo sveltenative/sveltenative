@@ -3622,6 +3622,11 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let mut hints = css::parse_style_attribute(&css);
     for (name, value) in &element.attrs {
         let value = value.trim();
+        let name = match (element.tag.as_str(), name.as_str()) {
+            ("linearGradient" | "radialGradient", "gradientTransform")
+            | ("pattern", "patternTransform") => "transform",
+            _ => name.as_str(),
+        };
         let value = if name == "transform" {
             svg::transform_attribute(value)
         } else if !svg::maps(&element.tag, name) {
@@ -3629,7 +3634,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         } else if name == "d" {
             Some(format!("path(\"{value}\")"))
         } else if matches!(
-            name.as_str(),
+            name,
             "width" | "height" | "font-size" | "letter-spacing" | "word-spacing"
         ) && value.parse::<f32>().is_ok()
         {
@@ -3643,7 +3648,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         hints.extend(
             css::parse_style_attribute(&format!("{name}: {value}"))
                 .into_iter()
-                .filter(|declaration| declaration.name == *name),
+                .filter(|declaration| declaration.name == name),
         );
     }
     hints

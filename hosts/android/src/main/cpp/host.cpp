@@ -374,7 +374,7 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.insert(out.end(), {command.font.size, static_cast<float>(command.font.weight), command.font.italic ? 1.0f : 0.0f,
                              command.font.letter_spacing});
       encodePaint(out, command.paint);
-      encodeColor(out, command.stroke_color);
+      encodePaint(out, command.stroke_paint);
       out.push_back(command.width);
       for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len),
                                    utf16(command.font.features.ptr, command.font.features.len)}) {
