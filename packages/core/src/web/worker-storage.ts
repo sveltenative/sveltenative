@@ -5,6 +5,7 @@ import type {
   IndexSchema,
   ObjectStoreSchema,
 } from "./indexeddb.ts";
+import type { Worker } from "./messaging.ts";
 import { fromWire, toWire } from "./caches.ts";
 import {
   dispatch,
@@ -32,7 +33,13 @@ import {
   reading,
   setting,
 } from "./idb-errors.ts";
-import { logError, post, serveStorage, STORAGE } from "./messaging.ts";
+import {
+  logError,
+  post,
+  serveStorage,
+  STORAGE,
+  workerStorage,
+} from "./messaging.ts";
 import { settings } from "./worker-host.ts";
 
 type Handler = ((event: Event) => unknown) | null;
@@ -43,10 +50,7 @@ type Waiting = {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 };
-type Route = {
-  worker: { storage: (message: Array<unknown>) => void };
-  client: number;
-};
+type Route = { worker: Worker; client: number };
 type RequestInfo = Request | string | URL;
 
 const TOKEN = Symbol("IndexedDB");
@@ -1626,7 +1630,8 @@ export function receiveStorage(message: Array<unknown>): void {
   ];
   if (to !== 0) {
     const route = routes.get(to);
-    route?.worker.storage([route.client, type, handle, ...rest]);
+    if (route != null)
+      workerStorage(route.worker, [route.client, type, handle, ...rest]);
     return;
   }
   if (type === "reply") {
