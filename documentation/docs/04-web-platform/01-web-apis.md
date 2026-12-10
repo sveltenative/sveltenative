@@ -142,7 +142,6 @@ The set holds only the faces that come from `@font-face` rules. The `FontFace` c
 
 These have no native version yet. Code that needs them should check that they exist first, or run only in the web build:
 
-- Web Workers
 - IndexedDB and the Cache API
 - shadow DOM and custom elements
 - `<canvas>` drawing, `<video>`, and `<audio>`

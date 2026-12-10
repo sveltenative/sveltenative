@@ -74,7 +74,7 @@ These are the differences you're most likely to hit (the [web APIs](web-apis) gu
 - a selection over text that isn't editable exists only in JavaScript, so nothing on screen highlights it and the user can't select that text with a touch
 - a selection the user makes in a text field reports its `selectionDirection` as `"none"`
 - `XMLHttpRequest` doesn't support synchronous requests
-- there are no Web Workers, IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
+- there are no IndexedDB, Cache API, shadow DOM, custom elements, `<canvas>` drawing, `<video>`, or `<audio>`
 
 ## SvelteKit
 

@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: Web Workers
+
+- Each dedicated worker runs on its own thread (8 MB stack) with its own Hermes runtime on iOS and Android, and on a Node `worker_threads` thread in a `vm` context on both headless hosts. Because the worker runtime is a separate script (`/__sveltenative/worker-runtime.js`) that sets up the worker scope and then loads the user's script, classic scripts and `importScripts` work as they do on the web.
+- Messages travel through one process-wide port router in the Rust core (`crates/core/src/ports.rs`), behind `sn_ports_*` on the C ABI and `ports*` in the Node binding. Because iOS, Android, and the headless hosts share the same router, the headless tests exercise the code that ships. The router owns port queues, transfers ports between runtimes, groups `BroadcastChannel` members, and wakes a runtime only when one of its started ports has a message. Detaching a runtime closes its ports and detaches its child workers.
+- The host side of a runtime is one header-only C++ file, `crates/core/include/sveltenative_workers.hpp`, which both hosts share. Each host supplies its own fetch, logger, random source, and thread hooks. The main thread wakes through `dispatch_async` on iOS and through an `eventfd` on the main `ALooper` on Android.
+- `postMessage` uses our own structured clone (`web/clone.ts`), which replaces `@ungap/structured-clone` and copies Chromium's `DataCloneError` messages. A message crosses runtimes as JSON plus one byte buffer, so transferred buffers are copied; the source is detached only where the engine has `ArrayBuffer.prototype.transfer`.
+- A worker has no networking of its own: `fetch`, `WebSocket`, and the rest proxy through the parent runtime's host channel. Proxying through that channel keeps the hosts' network code single-threaded, at the cost that a busy main thread delays a worker's responses.
+- `terminate()` calls `asyncTriggerTimeout()` to interrupt a running worker. Release builds compile worker bundles with `-emit-async-break-check`, since the main bundle doesn't need the checks. Reloads, full-page navigations, and view teardown terminate every worker.
+- The Vite plugin handles both worker syntaxes in the native environment itself, because Vite's worker plugins share one bundle cache between environments and use the client's target. Each worker is a nested native build of its own entry. In dev, the server bundles it on request at `/__sveltenative/worker` and reloads the app when its sources change. A release build emits the bundles as assets with a `__sveltenative/workers.json` manifest that the CLI compiles to `.hbc`, and the hosts prefer an `.hbc` sibling of a requested `.js`.
+- Prior art checked: NativeScript workers (one V8 or JavaScriptCore runtime per thread, JSON messages), react-native-worklets-core and react-native-multithreading (shared-memory worklets on extra runtimes, not the Worker API), react-native-threads (unmaintained, a separate React Native bundle per thread), Hermes' support for many runtimes on many threads (one thread per runtime at a time, `asyncTriggerTimeout` for interruption), and Vite's worker plugins.
+
 ### 2026-12-09: web host channel and network APIs
 
 - Host-bridged web APIs share one generic channel instead of a host method each. JS calls `host.web(op, id, json, data?)`, which returns a JSON string synchronously, and the host answers with `webEvent(op, id, json, data?)`. Binary payloads travel as an optional byte buffer beside the JSON. `HeadlessWeb` implements the same channel over Node's `fetch` and `WebSocket` for both headless hosts.
@@ -258,6 +269,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
+- `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
 - On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
 - The root of the accessibility tree has no name, while Chromium names it after `document.title`.
