@@ -878,3 +878,49 @@ fn computed_keywords_serialize_as_chromium() {
     assert_eq!(value(submit, "cursor"), "pointer");
     assert_eq!(core.frame(min).map(|frame| frame.width), Some(112.0));
 }
+
+#[test]
+fn font_display_gates_web_fonts_by_period() {
+    let mut b = Builder::new();
+    b.sheet(
+        "@font-face { font-family: Late; src: url(late.woff2); font-display: optional; }
+         @font-face { font-family: Slow; src: url(slow.woff2); font-display: fallback; }
+         @font-face { font-family: Wait; src: url(wait.woff2); font-display: block; }
+         .late { font-family: Late, serif; }
+         .slow { font-family: Slow, serif; }
+         .wait { font-family: Wait, serif; }",
+    );
+    let late = b.element(BODY, "p", &[("class", "late")]);
+    b.text(late, "late");
+    let slow = b.element(BODY, "p", &[("class", "slow")]);
+    b.text(slow, "slow");
+    let wait = b.element(BODY, "p", &[("class", "wait")]);
+    b.text(wait, "wait");
+    let mut core = b.core();
+    core.tick(0.0);
+    for index in 0..3 {
+        core.set_font_status(index, 1);
+    }
+    let used = |core: &mut sveltenative_core::Core, id: u32| {
+        let style = core.computed(id).expect("styled");
+        (style.font_family.to_string(), style.font_blocked)
+    };
+    core.tick(50.0);
+    assert_eq!(used(&mut core, late), ("Late, serif".to_owned(), true));
+    assert_eq!(used(&mut core, slow), ("Slow, serif".to_owned(), true));
+    core.tick(150.0);
+    assert_eq!(used(&mut core, late), ("serif".to_owned(), false));
+    assert_eq!(used(&mut core, slow), ("Slow, serif".to_owned(), false));
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), true));
+    core.set_font_status(0, 2);
+    assert_eq!(used(&mut core, late), ("serif".to_owned(), false));
+    assert_eq!(
+        core.css_value(late, "font-family").as_deref(),
+        Some("Late, serif")
+    );
+    core.tick(3200.0);
+    assert_eq!(used(&mut core, slow), ("serif".to_owned(), false));
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), false));
+    core.set_font_status(2, 2);
+    assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), false));
+}

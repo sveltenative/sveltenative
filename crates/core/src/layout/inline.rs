@@ -2073,7 +2073,11 @@ impl Layout<'_> {
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
-                                    opacity: owner_box.opacity,
+                                    opacity: if style.font_blocked {
+                                        0.0
+                                    } else {
+                                        owner_box.opacity
+                                    },
                                 },
                                 hidden,
                                 margin: [0.0; 4],

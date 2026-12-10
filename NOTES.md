@@ -319,7 +319,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - No host draws `background-clip: text`.
 - On Android 9 through 11, the host skips `blur()` and `drop-shadow()`. It draws the color filters through a hardware layer, which clips overflowing shadows and outlines.
 - `groove`, `ridge`, `inset`, and `outset` outlines draw as `solid`.
-- Every `font-display` value behaves as `swap`.
 - `background-repeat: space` and `round` behave as `repeat`.
 - On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.

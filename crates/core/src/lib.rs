@@ -122,6 +122,9 @@ pub struct Core {
     surface_nodes: Vec<(NodeId, Vec<RenderNode>)>,
     surfaces: rustc_hash::FxHashMap<NodeId, Surface>,
     font_status: rustc_hash::FxHashMap<String, u8>,
+    font_times: rustc_hash::FxHashMap<String, (f64, Option<f64>)>,
+    font_gates: rustc_hash::FxHashMap<String, font::Gate>,
+    font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
     measurer: Box<dyn TextMeasurer>,
@@ -160,6 +163,9 @@ impl Core {
             surface_nodes: Vec::new(),
             surfaces: rustc_hash::FxHashMap::default(),
             font_status: rustc_hash::FxHashMap::default(),
+            font_times: rustc_hash::FxHashMap::default(),
+            font_gates: rustc_hash::FxHashMap::default(),
+            font_due: None,
             dirty: true,
             timelines_moved: false,
             measurer,
@@ -204,10 +210,25 @@ impl Core {
 
     pub fn tick(&mut self, now: f64) -> u32 {
         self.update();
-        let moved = std::mem::take(&mut self.timelines_moved);
+        let mut moved = std::mem::take(&mut self.timelines_moved);
+        self.animation.observe(now);
+        if self
+            .font_due
+            .is_some_and(|deadline| self.animation.time() >= deadline)
+            && self.update_font_gates()
+        {
+            moved = true;
+        }
         if !self.animation.has_any() {
-            self.animation.observe(now);
-            return if moved { ffi::SN_TICK_CHANGED } else { 0 };
+            if moved {
+                self.update();
+            }
+            let active = if self.font_due.is_some() {
+                ffi::SN_TICK_ACTIVE
+            } else {
+                0
+            };
+            return active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
         let changed = moved || !outcome.changed.is_empty();
@@ -228,7 +249,8 @@ impl Core {
     }
 
     pub fn animating(&self) -> bool {
-        self.animation.animating()
+        self.font_due.is_some()
+            || self.animation.animating()
             || self.animation.has_events()
             || (self.dirty && self.animation.has_timelines())
     }
@@ -948,6 +970,7 @@ impl Core {
                         animated
                     }
                 };
+                let style = self.gate_fonts(style);
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
@@ -1946,9 +1969,105 @@ impl Core {
     }
 
     pub fn set_font_status(&mut self, index: usize, status: u8) {
-        if let Some(face) = self.styler.font_faces().nth(index) {
-            self.font_status.insert(face.key(), status.min(3));
+        let Some(key) = self.styler.font_faces().nth(index).map(font::FontFace::key) else {
+            return;
+        };
+        let now = self.animation.time();
+        match status {
+            1 => {
+                self.font_times.insert(key.clone(), (now, None));
+            }
+            2 => {
+                let entry = self.font_times.entry(key.clone()).or_insert((now, None));
+                entry.1.get_or_insert(now);
+            }
+            _ => {}
         }
+        self.font_status.insert(key, status.min(3));
+        self.update_font_gates();
+    }
+
+    fn face_gate(&self, face: &font::FontFace, now: f64) -> (font::Gate, Option<f64>) {
+        let key = face.key();
+        let (block, swap) = font::periods(face.display);
+        let (start, loaded) = self.font_times.get(&key).copied().unwrap_or((now, None));
+        match self.font_status.get(&key).copied().unwrap_or(0) {
+            0 => (font::Gate::Swap, None),
+            1 if now - start < block => (font::Gate::Blocked, Some(start + block)),
+            1 if now - start < block + swap => (
+                font::Gate::Swap,
+                (block + swap).is_finite().then_some(start + block + swap),
+            ),
+            2 if loaded.is_none_or(|at| at - start <= block + swap) => (font::Gate::Usable, None),
+            _ => (font::Gate::Dropped, None),
+        }
+    }
+
+    fn update_font_gates(&mut self) -> bool {
+        let now = self.animation.time();
+        let mut gates: rustc_hash::FxHashMap<String, font::Gate> = rustc_hash::FxHashMap::default();
+        let mut due: Option<f64> = None;
+        for face in self.styler.font_faces() {
+            let (gate, deadline) = self.face_gate(face, now);
+            if let Some(deadline) = deadline {
+                due = Some(due.map_or(deadline, |due| due.min(deadline)));
+            }
+            let slot = gates.entry(font::unquoted(&face.family)).or_insert(gate);
+            *slot = match (*slot, gate) {
+                (font::Gate::Usable, _) | (_, font::Gate::Usable) => font::Gate::Usable,
+                (font::Gate::Blocked, _) | (_, font::Gate::Blocked) => font::Gate::Blocked,
+                (font::Gate::Swap, _) | (_, font::Gate::Swap) => font::Gate::Swap,
+                _ => font::Gate::Dropped,
+            };
+        }
+        self.font_due = due;
+        if gates == self.font_gates {
+            return false;
+        }
+        self.font_gates = gates;
+        self.invalidate(HTML, RESTYLE_SUBTREE);
+        self.layout.reset(false);
+        self.dirty = true;
+        true
+    }
+
+    fn gate_fonts(&self, mut style: ComputedStyle) -> ComputedStyle {
+        if self.font_gates.is_empty() {
+            return style;
+        }
+        let declared = style
+            .declared_family
+            .clone()
+            .unwrap_or_else(|| style.font_family.clone());
+        let mut kept: Vec<&str> = Vec::new();
+        let mut blocked = false;
+        let mut settled = false;
+        for family in values::split_top_level(&declared, ',') {
+            let gate = self.font_gates.get(&font::unquoted(family)).copied();
+            if !settled {
+                match gate {
+                    Some(font::Gate::Dropped) => continue,
+                    Some(font::Gate::Blocked) => {
+                        blocked = true;
+                        settled = true;
+                    }
+                    _ => settled = true,
+                }
+            } else if gate == Some(font::Gate::Dropped) {
+                continue;
+            }
+            kept.push(family.trim());
+        }
+        let used: std::rc::Rc<str> = std::rc::Rc::from(kept.join(", "));
+        style.font_blocked = blocked;
+        if *used == *declared {
+            style.declared_family = None;
+            style.font_family = declared;
+        } else {
+            style.declared_family = Some(declared);
+            style.font_family = used;
+        }
+        style
     }
 
     pub fn fonts_report(&self) -> String {

@@ -83,6 +83,30 @@ pub const OBLIQUE: u8 = 2;
 
 const DISPLAYS: [&str; 5] = ["auto", "block", "swap", "fallback", "optional"];
 
+pub fn periods(display: u8) -> (f64, f64) {
+    match display {
+        2 => (0.0, f64::INFINITY),
+        3 => (100.0, 3000.0),
+        4 => (100.0, 0.0),
+        _ => (3000.0, f64::INFINITY),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Usable,
+    Blocked,
+    Swap,
+    Dropped,
+}
+
+pub fn unquoted(family: &str) -> String {
+    family
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_ascii_lowercase()
+}
+
 type Fail = ParseError<()>;
 
 fn whole<T>(value: &str, parse: impl FnOnce(&mut Parser) -> Result<T, Fail>) -> Option<T> {

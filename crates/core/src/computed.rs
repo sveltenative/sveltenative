@@ -79,7 +79,9 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
                 }
             },
         )),
-        "font-family" => Some(font_family(&style.font_family)),
+        "font-family" => Some(font_family(
+            style.declared_family.as_ref().unwrap_or(&style.font_family),
+        )),
         "text-align" => keyword(match style.text_align {
             TextAlign::Start => "start",
             TextAlign::End => "end",

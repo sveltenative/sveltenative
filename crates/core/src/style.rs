@@ -359,6 +359,8 @@ pub struct ComputedStyle {
     pub italic: bool,
     pub oblique: Option<Option<f32>>,
     pub font_family: Rc<str>,
+    pub declared_family: Option<Rc<str>>,
+    pub font_blocked: bool,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
     pub border_collapse: bool,
@@ -488,6 +490,8 @@ impl ComputedStyle {
             italic: false,
             oblique: None,
             font_family: Rc::from(""),
+            declared_family: None,
+            font_blocked: false,
             line_height: LineHeight::Normal,
             text_align: TextAlign::Start,
             border_collapse: false,
@@ -545,7 +549,13 @@ impl ComputedStyle {
             font_weight: parent.font_weight,
             italic: parent.italic,
             oblique: parent.oblique,
-            font_family: parent.font_family.clone(),
+            font_family: parent
+                .declared_family
+                .as_ref()
+                .unwrap_or(&parent.font_family)
+                .clone(),
+            declared_family: None,
+            font_blocked: false,
             line_height: parent.line_height,
             text_align: parent.text_align,
             border_collapse: parent.border_collapse,
