@@ -2,6 +2,7 @@ import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { FontFaceSet } from "./dom/fonts.ts";
+import type { TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
@@ -15,10 +16,12 @@ import {
 } from "./dom/mutation.ts";
 import {
   attachRangeDocument,
+  CaretPosition,
   controlSelection,
   directionOf,
   moveCaretToEnd,
   onControlSelection,
+  onRangeGeometry,
   queueSelectionChange,
   Range,
   rangesChanged,
@@ -1924,6 +1927,43 @@ export const selection = new Selection(() => {
   return element?.isSelectable === true ? element : null;
 });
 
+function treeNode(node: object): TreeNode {
+  return node as TreeNode;
+}
+
+function caretPoint(x: number, y: number): [TreeNode, number] | null {
+  bridge.flush();
+  const result = nativeHost()?.text?.(JSON.stringify({ op: "caret", x, y }));
+  if (result == null) return null;
+  const found = JSON.parse(result) as
+    | [number, number, number | null, number]
+    | null;
+  if (found == null) return null;
+  const [id, offset, parentId, placement] = found;
+  const element = id === html.nodeId ? html : bridge.element(id);
+  if (element != null) {
+    if (placement === 2)
+      return [treeNode(element), [...element.nodes()].length];
+    if (placement === 0) return [treeNode(element), offset];
+    const parent = element.parent;
+    return parent == null
+      ? null
+      : [treeNode(parent), [...parent.nodes()].indexOf(element)];
+  }
+  const parent =
+    parentId === html.nodeId ? html : bridge.element(parentId ?? -1);
+  if (parent == null) return null;
+  for (const child of parent.nodes())
+    if (child.nodeId === id) return [treeNode(child), offset];
+  return null;
+}
+
+onRangeGeometry((parts) => {
+  bridge.flush();
+  const result = nativeHost()?.text?.(JSON.stringify({ op: "rects", parts }));
+  return result == null ? [] : (JSON.parse(result) as Array<Array<number>>);
+});
+
 onControlSelection((control, { start, end, direction }) => {
   callHost("selection.set", control.nodeId, { start, end, direction });
 });
@@ -2188,6 +2228,19 @@ export class SNDocument extends EventTarget {
 
   getSelection(): Selection {
     return selection;
+  }
+
+  caretPositionFromPoint(x: number, y: number): CaretPosition | null {
+    const point = caretPoint(x, y);
+    return point == null ? null : new CaretPosition(point[0], point[1]);
+  }
+
+  caretRangeFromPoint(x: number, y: number): Range | null {
+    const point = caretPoint(x, y);
+    if (point == null) return null;
+    const range = new Range();
+    range.setStart(point[0], point[1]);
+    return range;
   }
 
   createEvent(): never {

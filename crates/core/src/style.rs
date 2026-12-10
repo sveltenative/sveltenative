@@ -313,6 +313,7 @@ impl Placeholder {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub placeholder: Option<Rc<Placeholder>>,
+    pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
     pub display: Display,
     pub position: Position,
     pub inset: [Option<Len>; 4],
@@ -408,6 +409,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: bool,
     pub touch_action: u8,
+    pub user_select: u8,
     pub snap: Rc<Snap>,
     pub vars: Rc<HashMap<String, String>>,
     pub explicit_inherit: bool,
@@ -489,6 +491,7 @@ impl ComputedStyle {
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
             placeholder: None,
+            highlight: None,
             z_index: None,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -551,6 +554,7 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: true,
             touch_action: TOUCH_AUTO,
+            user_select: 0,
             snap: Rc::new(Snap::default()),
             vars: Rc::new(HashMap::default()),
             inert: Rc::new(Vec::new()),
@@ -580,6 +584,8 @@ impl ComputedStyle {
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
+            user_select: parent.user_select,
+            highlight: parent.highlight.clone(),
             white_space: parent.white_space,
             letter_spacing: parent.letter_spacing,
             text_transform: parent.text_transform,
@@ -686,8 +692,11 @@ fn touch_action_css(action: u8) -> String {
     }
 }
 
+pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+
 const INHERITED: &[&str] = &[
     "color",
+    "user-select",
     "font-size",
     "font-weight",
     "font-style",
@@ -985,6 +994,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
         "-webkit-appearance" => vec![("appearance".to_owned(), value.to_owned())],
+        "-webkit-user-select" => vec![("user-select".to_owned(), value.to_owned())],
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
             .map(|longhand| ((*longhand).to_owned(), value.to_owned()))
@@ -1578,6 +1588,7 @@ impl ComputedStyle {
             }
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
+            "user-select" => self.user_select = from.user_select,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
             "opacity" => self.opacity = from.opacity,
@@ -2168,6 +2179,16 @@ impl ComputedStyle {
                 };
                 true
             }
+            "user-select" => {
+                let Some(index) = USER_SELECT
+                    .iter()
+                    .position(|known| known.eq_ignore_ascii_case(value))
+                else {
+                    return false;
+                };
+                self.user_select = index as u8;
+                true
+            }
             "touch-action" => {
                 let Some(action) = parse_touch_action(value) else {
                     return false;
@@ -2558,6 +2579,7 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => if self.pointer_events { "auto" } else { "none" }.to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "object-fit" => ObjectFit::KEYWORDS
                 .iter()
                 .find(|(_, fit)| *fit == self.object_fit)
@@ -3209,6 +3231,7 @@ pub struct Styler {
     unkeyed_pseudo: Vec<usize>,
     content_rules: [Vec<(usize, usize)>; 3],
     starting: bool,
+    highlights: bool,
     font_generation: u32,
 }
 
@@ -3496,6 +3519,7 @@ impl Styler {
             unkeyed_pseudo: Vec::new(),
             content_rules: Default::default(),
             starting: false,
+            highlights: false,
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
@@ -3696,12 +3720,17 @@ impl Styler {
         self.unkeyed_pseudo.clear();
         self.content_rules = Default::default();
         self.starting = false;
+        self.highlights = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if !rule.media.iter().all(|query| media_matches(query, env)) {
                     continue;
                 }
                 self.starting |= rule.starting;
+                self.highlights |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied()
+                        == Some(PseudoElement::Unrendered("selection"))
+                });
                 let index = self.active.len();
                 self.active.push((e, r));
                 let is_keyed = rule
@@ -3946,6 +3975,47 @@ impl Styler {
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+    }
+
+    pub fn has_highlights(&self) -> bool {
+        self.highlights
+    }
+
+    pub fn highlight(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<[Option<Rgba>; 2]> {
+        let pseudo = PseudoElement::Unrendered("selection");
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, Some(pseudo), false, &mut matched);
+        if matched.is_empty() {
+            return None;
+        }
+        let declares = |names: &[&str]| {
+            matched
+                .iter()
+                .any(|m| names.contains(&m.declaration.name.as_str()))
+        };
+        let color = declares(&["color"]);
+        let background = declares(&["background-color", "background"]);
+        let (resolved, _) = self.resolve(
+            lookup,
+            id,
+            true,
+            matched,
+            style,
+            initial,
+            env,
+            &HashMap::default(),
+        );
+        Some([
+            color.then_some(resolved.color),
+            background.then(|| resolved.background_color.resolve(resolved.color)),
+        ])
     }
 
     pub fn compute_pseudo(

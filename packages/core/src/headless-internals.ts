@@ -68,6 +68,7 @@ export type NativeCore = {
   a11yChanges: () => Uint8Array;
   a11yFocusOrder: () => Array<number>;
   animations: (request: string) => string;
+  text: (request: string) => string;
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;

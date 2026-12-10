@@ -55,6 +55,7 @@ pub enum Paint {
     },
     Text {
         text: Rc<str>,
+        source: Rc<[u32]>,
         baseline: f32,
         rtl: bool,
         word_spacing: f32,

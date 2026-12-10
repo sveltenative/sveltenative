@@ -630,7 +630,7 @@ fn forced_breaks_and_preserved_newlines() {
         .into_iter()
         .map(|(text, _)| text)
         .collect();
-    assert_eq!(texts, ["x  y", "z"]);
+    assert_eq!(texts, ["x  y", "\n", "z"]);
 }
 
 #[test]

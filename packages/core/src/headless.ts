@@ -187,6 +187,7 @@ class Headless {
       matches: (id, selector) => this.core.matches(id, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
+      text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
       loadFont: (index) => {
         void this.loadFont(index);

@@ -143,6 +143,7 @@ export type Host = Backend & {
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
+  text?: (request: string) => string;
   animationEvents?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;

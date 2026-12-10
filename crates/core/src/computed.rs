@@ -490,6 +490,7 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "list-style"
                 | "word-wrap"
                 | "-webkit-appearance"
+                | "-webkit-user-select"
         )
 }
 
@@ -638,6 +639,7 @@ pub fn shorthand(
     match name {
         "word-wrap" => get("overflow-wrap"),
         "-webkit-appearance" => get("appearance"),
+        "-webkit-user-select" => get("user-select"),
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))

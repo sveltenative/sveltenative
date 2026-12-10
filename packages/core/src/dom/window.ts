@@ -529,11 +529,24 @@ onLayout(() => {
   });
 });
 
+const HIGHLIGHTED = ["color", "background-color"];
+
 export function getComputedStyle(
   element: SNElement,
+  pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
+  const isSelection = pseudo?.toLowerCase() === "::selection";
   return computedStyle((name) => {
     flush();
+    const slot = HIGHLIGHTED.indexOf(name);
+    if (isSelection && slot !== -1) {
+      const result = nativeHost()?.text?.(
+        JSON.stringify({ op: "highlight", node: element.nodeId }),
+      );
+      const colors =
+        result == null ? null : (JSON.parse(result) as Array<string> | null);
+      return colors?.[slot] ?? null;
+    }
     return nativeHost()?.computed?.(element.nodeId, name) ?? null;
   });
 }
