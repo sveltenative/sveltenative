@@ -73,6 +73,57 @@
 <div><span class="cell">Wrapped cell</span></div>
 <p class="line">Before <span class="inline">Inline table</span> after</p>
 <table class="empty"></table>
+<table class="collapsing">
+  <tbody>
+    <tr><td>One</td><td>Two</td></tr>
+    <tr class="gone"><td>Collapsed row</td><td>x</td></tr>
+    <tr><td>Three</td><td>Four</td></tr>
+  </tbody>
+  <tbody class="gone"><tr><td>Collapsed group</td></tr></tbody>
+</table>
+<table class="collapsing">
+  <colgroup><col /><col class="gone" /><col /></colgroup>
+  <tbody><tr><td>A</td><td>Collapsed column</td><td>C</td></tr></tbody>
+</table>
+<table class="relative">
+  <tbody>
+    <tr class="shifted"><td>Row moves</td><td>b</td></tr>
+    <tr
+      ><td class="nudged">Cell moves<span class="pinned">abs</span></td><td
+        >d</td
+      ></tr
+    >
+  </tbody>
+</table>
+<table class="definite">
+  <tbody>
+    <tr
+      ><td class="tall-cell"><div class="half">Half</div></td><td
+        ><div class="half">Auto</div></td
+      ></tr
+    >
+  </tbody>
+</table>
+<table class="auto-heights">
+  <tbody>
+    <tr
+      ><td class="tall-cell"><div class="half">Half</div></td><td
+        ><div class="half">Auto</div></td
+      ></tr
+    >
+  </tbody>
+</table>
+<div class="grid positioned">
+  <div class="abs">Table child</div>
+  <div class="cell">First</div>
+  <div class="section">
+    <div class="abs group-child">Group child</div>
+    <div class="row" role="none">
+      <div class="abs row-child">Row child</div>
+      <div class="cell">Cell</div>
+    </div>
+  </div>
+</div>
 
 <style>
   table {
@@ -169,5 +220,66 @@
   }
   .empty {
     border: 2px solid;
+  }
+  .collapsing {
+    empty-cells: hide;
+  }
+  .collapsing td {
+    padding: 3px;
+  }
+  .gone {
+    visibility: collapse;
+  }
+  .relative td {
+    padding: 2px;
+  }
+  .shifted {
+    position: relative;
+    left: 7px;
+    top: 5px;
+  }
+  .nudged {
+    position: relative;
+    top: -3px;
+    right: 4px;
+  }
+  .pinned {
+    position: absolute;
+    left: 2px;
+    bottom: 1px;
+  }
+  .definite {
+    height: 80px;
+  }
+  .tall-cell {
+    height: 60px;
+  }
+  .half {
+    height: 50%;
+    background: silver;
+  }
+  .positioned {
+    position: relative;
+    margin-top: 6px;
+  }
+  .section {
+    display: table-row-group;
+  }
+  .row {
+    display: table-row;
+  }
+  .abs {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+  }
+  .abs.group-child {
+    top: auto;
+    right: auto;
+    left: 5px;
+  }
+  .abs.row-child {
+    top: auto;
+    right: auto;
   }
 </style>

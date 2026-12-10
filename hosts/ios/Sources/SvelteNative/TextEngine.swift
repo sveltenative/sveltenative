@@ -60,10 +60,20 @@ final class TextEngine {
     let descent = CTFontGetDescent(resolved).rounded()
     let string = String(text)
     let width = string.isEmpty ? 0 : CTLineGetTypographicBounds(line(string, style: style), nil, nil, nil)
+    let xHeight = CTFontGetXHeight(resolved)
     return SnMeasured(
       width: Float(width), ascent: Float(ascent), descent: Float(descent),
       line_height: Float(ascent + descent + CTFontGetLeading(resolved).rounded()),
-      x_height: Float(CTFontGetXHeight(resolved)))
+      x_height: Float(xHeight),
+      avg_char_width: Float(string.isEmpty ? averageWidth(resolved, fallback: xHeight) : 0),
+      max_char_width: Float(ascent))
+  }
+
+  private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {
+    var character = UniChar(0x78)
+    var glyph = CGGlyph(0)
+    guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1), glyph != 0 else { return fallback }
+    return CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
   }
 
   func line(_ text: String, style: TextStyle, wordSpacing: CGFloat = 0, rtl: Bool = false) -> CTLine {
@@ -192,9 +202,16 @@ final class TextEngine {
           }
         }
       }
-      let font = chosen ?? UIFont.systemFont(ofSize: style.size, weight: Self.weight(style.weight)) as CTFont
+      let font = chosen ?? UIFont(descriptor: Self.times(Self.weight(style.weight)), size: style.size) as CTFont
       if font != primary { string.addAttribute(.font, value: font, range: range) }
     }
+  }
+
+  private static func times(_ weight: UIFont.Weight) -> UIFontDescriptor {
+    UIFontDescriptor(fontAttributes: [
+      .family: "Times New Roman",
+      .traits: [UIFontDescriptor.TraitKey.weight: weight],
+    ])
   }
 
   private func system(_ family: String, _ style: TextStyle) -> UIFontDescriptor? {
@@ -202,7 +219,9 @@ final class TextEngine {
     switch family {
     case "system-ui", "-apple-system", "blinkmacsystemfont", "sans-serif", "ui-sans-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor
-    case "serif", "ui-serif":
+    case "serif", "times", "times new roman":
+      return Self.times(weight)
+    case "ui-serif":
       return UIFont.systemFont(ofSize: style.size, weight: weight).fontDescriptor.withDesign(.serif)
     case "monospace", "ui-monospace":
       return UIFont.monospacedSystemFont(ofSize: style.size, weight: weight).fontDescriptor
@@ -228,7 +247,7 @@ final class TextEngine {
       descriptor = system(family, style)
       if descriptor != nil { break }
     }
-    var resolved = descriptor ?? UIFont.systemFont(ofSize: style.size, weight: Self.weight(style.weight)).fontDescriptor
+    var resolved = descriptor ?? Self.times(Self.weight(style.weight))
     if style.italic, let italic = resolved.withSymbolicTraits(resolved.symbolicTraits.union(.traitItalic)) {
       resolved = italic
     }

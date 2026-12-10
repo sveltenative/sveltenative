@@ -3,9 +3,11 @@ use std::ops::Range;
 use taffy::style::Overflow;
 
 use crate::Core;
+use crate::animation::transform::inverse;
+use crate::container;
 use crate::layout::{Paint, RenderNode};
-use crate::paint::{self, Projective};
-use crate::style::{Display, Position};
+use crate::paint::{self, Matrix, Projective};
+use crate::style::{ComputedStyle, Display, Position};
 use crate::tree::{BODY, HTML, NodeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -13,7 +15,10 @@ pub struct Layer {
     pub order: i32,
     pub layered: bool,
     pub stacking: bool,
-    pub boundary: bool,
+    pub clips: bool,
+    pub preserves: bool,
+    pub group: Option<NodeId>,
+    pub lifted: bool,
 }
 
 pub struct PaintTree {
@@ -21,6 +26,18 @@ pub struct PaintTree {
     pub layers: Vec<Layer>,
     pub parents: Vec<Option<usize>>,
     pub offsets: Vec<[f32; 2]>,
+    pub clips: Vec<Option<usize>>,
+    pub chains: Vec<Option<usize>>,
+    pub references: Vec<Option<usize>>,
+    pub steps: Vec<[f32; 2]>,
+    pub hidden: Vec<bool>,
+    pub projections: Vec<Option<Projective>>,
+    pub planes: Vec<Option<Matrix>>,
+    pub locals: Vec<Option<Projective>>,
+    pub keys: Vec<usize>,
+    pub depths: Vec<f32>,
+    pub host_parents: Vec<Option<usize>>,
+    pub host_offsets: Vec<[f32; 2]>,
     pub children: Vec<Vec<usize>>,
     pub roots: Vec<usize>,
 }
@@ -38,18 +55,66 @@ impl PaintTree {
         self.offsets[index - self.start]
     }
 
+    pub fn clip(&self, index: usize) -> Option<usize> {
+        self.clips[index - self.start]
+    }
+
+    pub fn chain(&self, index: usize) -> Option<usize> {
+        self.chains[index - self.start]
+    }
+
+    pub fn reference(&self, index: usize) -> Option<usize> {
+        self.references[index - self.start]
+    }
+
+    pub fn step(&self, index: usize) -> [f32; 2] {
+        self.steps[index - self.start]
+    }
+
+    pub fn is_hidden(&self, index: usize) -> bool {
+        self.hidden[index - self.start]
+    }
+
+    pub fn plane(&self, index: usize) -> Option<&Matrix> {
+        self.planes[index - self.start].as_ref()
+    }
+
+    pub fn local(&self, index: usize) -> Option<&Projective> {
+        self.locals[index - self.start].as_ref()
+    }
+
+    pub fn key(&self, index: usize) -> usize {
+        self.keys[index - self.start]
+    }
+
     pub fn children(&self, index: usize) -> &[usize] {
         &self.children[index - self.start]
     }
 
     pub fn ordinals(&self) -> Vec<u32> {
+        let mut lists: Vec<Vec<usize>> = vec![Vec::new(); self.layers.len() + 1];
+        for (at, parent) in self.host_parents.iter().enumerate() {
+            let slot = parent.map_or(self.layers.len(), |parent| parent - self.start);
+            lists[slot].push(at);
+        }
         let mut out = vec![0; self.layers.len()];
-        for list in self.children.iter().chain(std::iter::once(&self.roots)) {
-            for (ordinal, &child) in list.iter().enumerate() {
-                out[child - self.start] = ordinal as u32;
+        for list in &mut lists {
+            list.sort_by(|&a, &b| self.rank(a, b));
+            for (ordinal, &at) in list.iter().enumerate() {
+                out[at] = ordinal as u32;
             }
         }
         out
+    }
+
+    fn rank(&self, a: usize, b: usize) -> std::cmp::Ordering {
+        self.layers[a]
+            .order
+            .cmp(&self.layers[b].order)
+            .then(self.layers[a].lifted.cmp(&self.layers[b].lifted))
+            .then(self.keys[a].cmp(&self.keys[b]))
+            .then(self.depths[a].total_cmp(&self.depths[b]))
+            .then(a.cmp(&b))
     }
 
     pub fn painted(&self) -> Vec<usize> {
@@ -60,6 +125,10 @@ impl PaintTree {
             stack.extend(self.children(index).iter().rev());
         }
         out
+    }
+
+    pub fn is_3d(&self) -> bool {
+        self.layers.iter().any(|layer| layer.preserves)
     }
 }
 
@@ -88,6 +157,7 @@ pub fn creates_stacking(name: &str) -> bool {
             | "mix-blend-mode"
             | "perspective"
             | "isolation"
+            | "transform-style"
     )
 }
 
@@ -96,16 +166,67 @@ pub struct Slot {
     pub parent: Option<NodeId>,
     pub offset: [f32; 2],
     pub layer: Layer,
+    pub hidden: bool,
+    pub projection: Option<Projective>,
+}
+
+impl PaintTree {
+    pub fn slot(&self, core: &Core, index: usize) -> Slot {
+        let at = index - self.start;
+        let layer = self.layers[at];
+        Slot {
+            parent: self.host_parents[at].map(|parent| core.rendered()[parent].id),
+            offset: self.host_offsets[at],
+            layer,
+            hidden: self.hidden[at],
+            projection: self.projections[at].filter(|_| layer.layered),
+        }
+    }
+}
+
+enum Flow {
+    Inline,
+    Block,
+    Other,
+}
+
+fn z_order(z: Option<i32>, layered: bool) -> i32 {
+    match z {
+        Some(z) if z < 0 => z,
+        Some(z) if z > 0 => z.saturating_add(1),
+        _ if layered => 1,
+        _ => 0,
+    }
+}
+
+fn establishes_absolute(style: &ComputedStyle) -> bool {
+    style.position != Position::Static
+        || container::used_contain(style, false)
+            & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+            != 0
+}
+
+fn depth_of(matrix: &Matrix, size: [f32; 2]) -> f32 {
+    let (x, y) = (f64::from(size[0]) / 2.0, f64::from(size[1]) / 2.0);
+    let z = matrix[2] * x + matrix[6] * y + matrix[14];
+    let w = matrix[3] * x + matrix[7] * y + matrix[15];
+    if w <= 1e-9 {
+        f32::NEG_INFINITY
+    } else {
+        (z / w) as f32
+    }
+}
+
+fn faces_away(matrix: &Matrix) -> bool {
+    inverse(matrix).is_some_and(|inverse| inverse[10] < 0.0)
 }
 
 impl Core {
     pub fn layer(&self, node: &RenderNode) -> Layer {
-        let Some(style) =
-            (node.id == node.node && node.node == node.style_of && node.paint == Paint::Box)
-                .then(|| self.style(node.node))
-                .flatten()
-        else {
-            return Layer::default();
+        let primary =
+            node.id == node.node && node.node == node.style_of && node.paint == Paint::Box;
+        let Some(style) = primary.then(|| self.style(node.node)).flatten() else {
+            return self.inline_layer(node, primary);
         };
         let positioned = style.position != Position::Static;
         let item = node
@@ -122,6 +243,18 @@ impl Core {
         let promised = paint.animated
             || (&*paint.will_change != "auto"
                 && paint.will_change.split(", ").any(creates_stacking));
+        let clips = node.id != BODY
+            && node.id != HTML
+            && (container::clips(style) || style.overflow_y != Overflow::Visible);
+        let grouped = clips
+            || style.opacity < 1.0
+            || !paint.filters.is_empty()
+            || !paint.backdrop.is_empty()
+            || paint.blend != 0
+            || paint.isolate;
+        let preserves = paint.preserve_3d
+            && !grouped
+            && !matches!(style.display, Display::Inline | Display::None);
         let stacking = node.id == HTML
             || z.is_some()
             || matches!(style.position, Position::Fixed | Position::Sticky)
@@ -132,21 +265,48 @@ impl Core {
             || paint.blend != 0
             || paint.isolate
             || paint.perspective.is_some()
+            || preserves
+            || container::used_contain(style, false)
+                & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
+                != 0
             || promised;
         let layered = positioned || stacking;
-        let clips = node.id != BODY
-            && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible);
-        let order = match z {
-            Some(z) if z < 0 => z,
-            Some(z) if z > 0 => z.saturating_add(1),
-            _ => i32::from(layered),
-        };
         Layer {
-            order,
+            order: z_order(z, layered),
             layered,
             stacking,
-            boundary: stacking || clips,
+            clips,
+            preserves,
+            group: None,
+            lifted: false,
         }
+    }
+
+    fn inline_layer(&self, node: &RenderNode, primary: bool) -> Layer {
+        let Some(owner) = node.parent else {
+            return Layer::default();
+        };
+        let tree = self.tree();
+        let mut current = if primary || node.paint == Paint::Box {
+            tree.get(node.node).and_then(|item| item.parent)
+        } else {
+            Some(node.style_of)
+        };
+        while let Some(id) = current.filter(|&id| id != owner) {
+            if let Some(style) = self.style(id)
+                && style.display == Display::Inline
+                && style.position != Position::Static
+            {
+                return Layer {
+                    order: z_order(style.z_index, true),
+                    layered: true,
+                    group: Some(id),
+                    ..Layer::default()
+                };
+            }
+            current = tree.get(id).and_then(|item| item.parent);
+        }
+        Layer::default()
     }
 
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
@@ -157,142 +317,396 @@ impl Core {
         self.layer(node).stacking
     }
 
+    fn flow_kind(&self, node: &RenderNode) -> Flow {
+        match node.paint {
+            Paint::Text { .. } | Paint::Inline { .. } => Flow::Inline,
+            Paint::Box if node.id == node.node => {
+                match self.style(node.node).map(|style| style.display) {
+                    Some(
+                        Display::Inline
+                        | Display::InlineBlock
+                        | Display::InlineFlex
+                        | Display::InlineGrid
+                        | Display::InlineTable,
+                    ) => Flow::Inline,
+                    Some(Display::TableColumn | Display::TableColumnGroup | Display::None)
+                    | None => Flow::Other,
+                    Some(_) => Flow::Block,
+                }
+            }
+            _ => Flow::Other,
+        }
+    }
+
+    fn is_ancestor(&self, ancestor: usize, mut index: usize) -> bool {
+        while let Some(parent) = self.parent_index(index) {
+            if parent == ancestor {
+                return true;
+            }
+            if parent < ancestor {
+                return false;
+            }
+            index = parent;
+        }
+        false
+    }
+
+    fn position_of(&self, node: &RenderNode) -> Position {
+        if node.id == node.node && node.paint == Paint::Box {
+            self.style(node.node)
+                .map_or(Position::Static, |style| style.position)
+        } else {
+            Position::Static
+        }
+    }
+
+    fn participates(&self, index: usize, layers: &[Layer], start: usize) -> Option<usize> {
+        let parent = self.parent_index(index).filter(|&parent| parent >= start)?;
+        let node = &self.render[index];
+        (layers[parent - start].preserves && node.id == node.node && node.paint == Paint::Box)
+            .then_some(parent)
+    }
+
     pub fn paint_tree(&self, range: Range<usize>) -> PaintTree {
         let start = range.start;
         let length = range.len();
-        let mut layers = Vec::with_capacity(length);
+        let mut layers: Vec<Layer> = Vec::with_capacity(length);
         let mut parents = Vec::with_capacity(length);
         let mut offsets = Vec::with_capacity(length);
-        let mut boundaries: Vec<usize> = Vec::with_capacity(length);
+        let mut clips = Vec::with_capacity(length);
+        let mut chains: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut references = Vec::with_capacity(length);
+        let mut steps = Vec::with_capacity(length);
+        let mut hidden = Vec::with_capacity(length);
+        let mut stacking_of: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
-        let mut children: Vec<Vec<(i32, usize)>> = vec![Vec::new(); length];
-        let mut roots = Vec::new();
+        let mut contents: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut absolutes: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut roots3: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut flow_roots: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut flow_reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
+        let mut lifting: Vec<bool> = Vec::with_capacity(length);
+        let mut inlines: Vec<Vec<(usize, f32)>> = vec![Vec::new(); length];
+        let mut matrices: Vec<Option<Matrix>> = Vec::with_capacity(length);
+        let mut projections: Vec<Option<Projective>> = Vec::with_capacity(length);
+        let mut planes: Vec<Option<Matrix>> = Vec::with_capacity(length);
+        let mut spaces: Vec<Option<Matrix>> = Vec::with_capacity(length);
+        let mut locals: Vec<Option<Projective>> = Vec::with_capacity(length);
+        let mut anchors: Vec<[f32; 2]> = Vec::with_capacity(length);
+        let mut depths: Vec<f32> = Vec::with_capacity(length);
         for index in range {
             let node = &self.render[index];
-            let layer = self.layer(node);
+            let mut layer = self.layer(node);
             let frame = [node.frame.x, node.frame.y];
             let parent = self.parent_index(index).filter(|&parent| parent >= start);
-            let (paint_parent, offset, reach, boundary) = match parent {
-                None => (None, frame, frame, index),
+            let local = |at: usize| at - start;
+            let stacking = parent.and_then(|parent| {
+                if layers[local(parent)].stacking {
+                    Some(parent)
+                } else {
+                    stacking_of[local(parent)]
+                }
+            });
+            let reach = match parent {
+                Some(parent) if Some(parent) != stacking => {
+                    let base = reaches[local(parent)];
+                    [base[0] + frame[0], base[1] + frame[1]]
+                }
+                _ => frame,
+            };
+            let mut chain = parent.and_then(|parent| match self.position_of(node) {
+                Position::Absolute => absolutes[local(parent)],
+                Position::Fixed => None,
+                _ => contents[local(parent)],
+            });
+            let content = if layer.stacking {
+                None
+            } else if layer.clips {
+                Some(index)
+            } else {
+                chain
+            };
+            let absolute = if layer.stacking {
+                None
+            } else if node.id == node.node
+                && node.paint == Paint::Box
+                && self.style(node.node).is_some_and(establishes_absolute)
+            {
+                content
+            } else {
+                parent.and_then(|parent| absolutes[local(parent)])
+            };
+            let participant = self.participates(index, &layers, start);
+            let root3 = participant.map(|parent| roots3[local(parent)].unwrap_or(parent));
+            let step3 = participant.map(|_| self.outer_3d(index));
+            let matrix = participant.zip(step3).map(|(parent, step)| {
+                paint::multiply(&matrices[local(parent)].unwrap_or(paint::IDENTITY), &step)
+            });
+            let full = participant.zip(step3).map(|(parent, step)| {
+                let above = *spaces[local(parent)].get_or_insert_with(|| self.outer_3d(parent));
+                paint::multiply(&above, &step)
+            });
+            let space_step = participant.zip(full).and_then(|(parent, full)| {
+                self.local_transform(node)?;
+                let back = paint::invert_projective(&paint::flatten(&spaces[local(parent)]?))?;
+                Some(paint::project(&back, &paint::flatten(&full)))
+            });
+            let mut is_hidden = false;
+            if let Some(style) = self.style(node.style_of).filter(|style| {
+                style.paint.backface_hidden && node.id == node.node && node.paint == Paint::Box
+            }) {
+                let facing = match full {
+                    Some(full) => full,
+                    None => {
+                        let mut own = self.local_transform(node).unwrap_or(paint::IDENTITY);
+                        if let Some(perspective) = self.perspective_of(index) {
+                            own = paint::multiply(&perspective, &own);
+                        }
+                        own
+                    }
+                };
+                is_hidden = style.visible && faces_away(&facing);
+            }
+            let (mut paint_parent, mut offset, clip, mut reference, mut step) = match parent {
+                None => (None, frame, None, None, frame),
+                Some(parent) if !layer.layered => (Some(parent), frame, None, Some(parent), frame),
                 Some(parent) => {
-                    let local = parent - start;
-                    let enclosing = boundaries[local];
-                    let base = if enclosing == parent {
-                        [0.0, 0.0]
+                    if let Some(root) = root3.filter(|_| participant.is_some()) {
+                        let mut offset = frame;
+                        let mut current = parent;
+                        while current != root {
+                            let above = &self.render[current].frame;
+                            offset = [offset[0] + above.x, offset[1] + above.y];
+                            current = self.parent_index(current).unwrap_or(root);
+                        }
+                        let base: [f32; 2] = offsets[local(root)];
+                        (
+                            parents[local(root)],
+                            [base[0] + offset[0], base[1] + offset[1]],
+                            clips[local(root)],
+                            Some(parent),
+                            frame,
+                        )
                     } else {
-                        reaches[local]
-                    };
-                    let reach = [base[0] + frame[0], base[1] + frame[1]];
-                    let (paint_parent, offset) = if layer.layered && enclosing != parent {
-                        (enclosing, reach)
-                    } else {
-                        (parent, frame)
-                    };
-                    let boundary = if layer.boundary { index } else { enclosing };
-                    (Some(paint_parent), offset, reach, boundary)
+                        let in_chain = |clipper: usize| {
+                            let mut cursor = chain;
+                            while let Some(at) = cursor {
+                                if at == clipper {
+                                    return true;
+                                }
+                                cursor = chains[local(at)];
+                            }
+                            false
+                        };
+                        let mut target = parent;
+                        loop {
+                            let above = layers[local(target)];
+                            if above.stacking || above.clips && layer.order == 1 && in_chain(target)
+                            {
+                                break;
+                            }
+                            match self.parent_index(target).filter(|&up| up >= start) {
+                                Some(up) => target = up,
+                                None => break,
+                            }
+                        }
+                        let relative = |to: usize| {
+                            if Some(to) == stacking {
+                                reach
+                            } else {
+                                let base = reaches[local(to)];
+                                [reach[0] - base[0], reach[1] - base[1]]
+                            }
+                        };
+                        match chain.filter(|&clipper| clipper != target && target != parent) {
+                            Some(clipper) => (
+                                Some(target),
+                                relative(target),
+                                Some(clipper),
+                                Some(clipper),
+                                relative(clipper),
+                            ),
+                            None if target == parent => {
+                                (Some(parent), frame, None, Some(parent), frame)
+                            }
+                            None => {
+                                let offset = relative(target);
+                                (Some(target), offset, None, Some(target), offset)
+                            }
+                        }
+                    }
                 }
             };
-            match paint_parent {
-                Some(paint_parent) => children[paint_parent - start].push((layer.order, index)),
-                None => roots.push(index),
+            let depth = match matrix {
+                Some(matrix) if layer.layered => {
+                    depth_of(&matrix, [node.frame.width, node.frame.height])
+                }
+                _ => 0.0,
+            };
+            if let Some(root) = root3.filter(|_| layer.layered) {
+                layer.order = layers[local(root)].order;
+                layer.group = Some(self.render[root].id);
+                chain = chains[local(root)].filter(|_| clips[local(root)].is_some());
+            }
+            let flow_root = parent.map(|parent| {
+                let above = layers[local(parent)];
+                if above.layered || above.stacking || above.clips {
+                    parent
+                } else {
+                    flow_roots[local(parent)].unwrap_or(parent)
+                }
+            });
+            let flow_reach = match (parent, flow_root) {
+                (Some(parent), Some(root)) if parent != root => {
+                    let base = flow_reaches[local(parent)];
+                    [base[0] + frame[0], base[1] + frame[1]]
+                }
+                _ => frame,
+            };
+            let mut lifts = parent.is_some_and(|parent| {
+                lifting[local(parent)] && flow_roots[local(parent)].or(Some(parent)) == flow_root
+            });
+            if let Some(root) = flow_root.filter(|_| !layer.layered && parent.is_some()) {
+                let top = flow_reach[1];
+                let bottom = top + node.frame.height;
+                let rect = [flow_reach[0], top, flow_reach[0] + node.frame.width, bottom];
+                match self.flow_kind(node) {
+                    Flow::Inline if lifts => {
+                        layer.lifted = true;
+                        paint_parent = Some(root);
+                        offset = flow_reach;
+                        reference = Some(root);
+                        step = flow_reach;
+                    }
+                    Flow::Inline => {
+                        let list = &mut inlines[local(root)];
+                        let reach = list.last().map_or(bottom, |&(_, below)| below.max(bottom));
+                        list.push((index, reach));
+                    }
+                    Flow::Block if rect[2] > rect[0] && rect[3] > rect[1] => {
+                        let mut lifted: Vec<usize> = Vec::new();
+                        for &(earlier, reach) in inlines[local(root)].iter().rev() {
+                            if reach <= rect[1] {
+                                break;
+                            }
+                            let at = local(earlier);
+                            let [x, y] = flow_reaches[at];
+                            let other = &self.render[earlier].frame;
+                            if layers[at].order == 0
+                                && !layers[at].lifted
+                                && x < rect[2]
+                                && x + other.width > rect[0]
+                                && y < rect[3]
+                                && y + other.height > rect[1]
+                                && !self.is_ancestor(earlier, index)
+                            {
+                                lifted.push(earlier);
+                            }
+                        }
+                        lifts |= !lifted.is_empty();
+                        for earlier in lifted {
+                            let at = local(earlier);
+                            if layers[at].order != 0 || layers[at].lifted {
+                                continue;
+                            }
+                            layers[at].lifted = true;
+                            parents[at] = Some(root);
+                            offsets[at] = flow_reaches[at];
+                            references[at] = Some(root);
+                            steps[at] = flow_reaches[at];
+                        }
+                    }
+                    _ => {}
+                }
             }
             layers.push(layer);
             parents.push(paint_parent);
             offsets.push(offset);
+            clips.push(clip);
+            chains.push(chain);
+            references.push(reference);
+            steps.push(step);
+            hidden.push(is_hidden);
+            stacking_of.push(stacking);
             reaches.push(reach);
-            boundaries.push(boundary);
+            contents.push(content);
+            absolutes.push(absolute);
+            roots3.push(root3);
+            planes.push(matrix.filter(|_| layer.layered));
+            spaces.push(full);
+            locals.push(space_step);
+            matrices.push(matrix);
+            let anchor = match (clip, root3.filter(|_| layer.layered)) {
+                (Some(_), Some(root)) => anchors[local(root)],
+                (Some(_), None) => [offset[0] - step[0], offset[1] - step[1]],
+                _ => [0.0, 0.0],
+            };
+            anchors.push(anchor);
+            projections.push(full.zip(root3).map(|(full, root)| {
+                let base = offsets[local(root)];
+                let lift = anchors[local(root)];
+                let base = [base[0] - lift[0], base[1] - lift[1]];
+                let origin = &self.render[root].frame;
+                paint::project(
+                    &paint::shift(base[0] - origin.x, base[1] - origin.y),
+                    &paint::flatten(&full),
+                )
+            }));
+            depths.push(depth);
+            flow_roots.push(flow_root);
+            flow_reaches.push(flow_reach);
+            lifting.push(lifts);
         }
-        let children = children
-            .into_iter()
-            .map(|mut list| {
-                list.sort_by_key(|&(order, index)| (order, index));
-                list.into_iter().map(|(_, index)| index).collect()
-            })
-            .collect();
-        PaintTree {
+        let mut keys: Vec<usize> = Vec::with_capacity(length);
+        for (at, layer) in layers.iter().enumerate() {
+            keys.push(
+                layer
+                    .group
+                    .and_then(|group| self.render_position(group))
+                    .unwrap_or(start + at),
+            );
+        }
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); length];
+        let mut roots = Vec::new();
+        for (at, parent) in parents.iter().enumerate() {
+            match parent {
+                Some(parent) => children[parent - start].push(start + at),
+                None => roots.push(start + at),
+            }
+        }
+        let mut host_parents = Vec::with_capacity(length);
+        let mut host_offsets = Vec::with_capacity(length);
+        for at in 0..length {
+            let anchor = anchors[at];
+            host_parents.push(clips[at].or(parents[at]));
+            host_offsets.push([offsets[at][0] - anchor[0], offsets[at][1] - anchor[1]]);
+        }
+        let mut tree = PaintTree {
             start,
             layers,
             parents,
             offsets,
+            clips,
+            chains,
+            references,
+            steps,
+            hidden,
+            projections,
+            planes,
+            locals,
+            keys,
+            depths,
+            host_parents,
+            host_offsets,
             children,
             roots,
-        }
-    }
-
-    fn enclosing_boundary(&self, mut index: usize) -> usize {
-        while let Some(parent) = self.parent_index(index) {
-            if self.layer(&self.render[index]).boundary {
-                break;
-            }
-            index = parent;
-        }
-        index
-    }
-
-    pub fn slot(&self, index: usize) -> Slot {
-        let node = &self.render[index];
-        let layer = self.layer(node);
-        let frame = [node.frame.x, node.frame.y];
-        let Some(parent) = self.parent_index(index) else {
-            return Slot {
-                parent: node.parent,
-                offset: frame,
-                layer,
-            };
         };
-        if !layer.layered {
-            return Slot {
-                parent: node.parent,
-                offset: frame,
-                layer,
-            };
+        let mut children = std::mem::take(&mut tree.children);
+        for list in &mut children {
+            list.sort_by(|&a, &b| tree.rank(a - start, b - start));
         }
-        let mut offset = frame;
-        let mut current = parent;
-        while !self.layer(&self.render[current]).boundary {
-            let Some(next) = self.parent_index(current) else {
-                break;
-            };
-            let frame = self.render[current].frame;
-            offset = [offset[0] + frame.x, offset[1] + frame.y];
-            current = next;
-        }
-        Slot {
-            parent: Some(self.render[current].id),
-            offset,
-            layer,
-        }
-    }
-
-    pub fn paint_children(&self, parent: NodeId) -> Vec<NodeId> {
-        let Some(&start) = self.render_index.get(&parent) else {
-            return Vec::new();
-        };
-        let owner = self.layer(&self.render[start]);
-        let hoists = owner.boundary || self.parent_index(start).is_none();
-        let mut seen: Vec<(bool, bool)> = vec![(false, owner.boundary)];
-        let mut list: Vec<(i32, usize)> = Vec::new();
-        let owner_node = self.render[start].node;
-        for index in start + 1..self.render.len() {
-            if self.render[index].node == owner_node {
-                seen.push((true, false));
-                continue;
-            }
-            let Some(up) = self.parent_index(index).filter(|&up| up >= start) else {
-                break;
-            };
-            let (blocked, boundary) = seen[up - start];
-            let layer = self.layer(&self.render[index]);
-            let inner = up != start && (blocked || boundary);
-            seen.push((inner, layer.boundary));
-            if up == start && !layer.layered || hoists && layer.layered && !inner {
-                list.push((layer.order, index));
-            }
-        }
-        list.sort_by_key(|&(order, index)| (order, index));
-        list.into_iter()
-            .map(|(_, index)| self.render[index].id)
-            .collect()
+        tree.children = children;
+        tree
     }
 
     pub fn render_subtree(&self, position: usize) -> Range<usize> {
@@ -309,16 +723,39 @@ impl Core {
         position..end
     }
 
-    pub fn boundary_of(&self, id: NodeId) -> Option<NodeId> {
-        let index = *self.render_index.get(&id)?;
-        Some(self.render[self.enclosing_boundary(index)].id)
-    }
-
-    pub(crate) fn perspective_of(&self, index: usize) -> Option<paint::Matrix> {
+    pub(crate) fn perspective_of(&self, index: usize) -> Option<Matrix> {
         let parent = self.parent_index(index)?;
         let node = &self.render[parent];
         let style = self.style(node.style_of)?;
         paint::perspective_matrix(&style.paint, [node.frame.width, node.frame.height])
+    }
+
+    fn preserves_at(&self, index: usize) -> bool {
+        self.layer(&self.render[index]).preserves
+    }
+
+    fn outer_3d(&self, index: usize) -> Matrix {
+        let node = &self.render[index];
+        let mut outer = paint::translation(f64::from(node.frame.x), f64::from(node.frame.y), 0.0);
+        if let Some(transform) = self.local_transform(node) {
+            outer = paint::multiply(&outer, &transform);
+        }
+        match self.perspective_of(index) {
+            Some(perspective) => paint::multiply(&perspective, &outer),
+            None => outer,
+        }
+    }
+
+    fn matrix_3d(&self, index: usize) -> Option<Matrix> {
+        let node = &self.render[index];
+        let parent = self.parent_index(index).filter(|&parent| {
+            node.id == node.node && node.paint == Paint::Box && self.preserves_at(parent)
+        })?;
+        let step = self.outer_3d(index);
+        Some(match self.matrix_3d(parent) {
+            Some(base) => paint::multiply(&base, &step),
+            None => paint::multiply(&self.outer_3d(parent), &step),
+        })
     }
 
     pub(crate) fn local(&self, index: usize, offset: [f32; 2]) -> Projective {
@@ -326,18 +763,32 @@ impl Core {
         let Some(local) = self.local_transform(node) else {
             return paint::shift(offset[0], offset[1]);
         };
+        if let Some(matrix) = self.matrix_3d(index)
+            && let Some(parent) = self.parent_index(index)
+            && let Some(back) = paint::invert_projective(&paint::flatten(
+                &self
+                    .matrix_3d(parent)
+                    .unwrap_or_else(|| self.outer_3d(parent)),
+            ))
+        {
+            return paint::project(&back, &paint::flatten(&matrix));
+        }
         placed(&local, offset, self.perspective_of(index).as_ref())
     }
 
-    pub fn host_transform(&self, index: usize) -> Projective {
+    pub fn host_transform(&self, index: usize, slot: &Slot) -> Projective {
         let node = &self.render[index];
+        if let Some(projection) = slot.projection {
+            let [x, y] = slot.offset;
+            return paint::project(&paint::shift(-x, -y), &projection);
+        }
         if self.local_transform(node).is_none() {
             return paint::IDENTITY_PROJECTIVE;
         }
-        let offset = [node.frame.x, node.frame.y];
+        let frame = [node.frame.x, node.frame.y];
         paint::project(
-            &paint::shift(-offset[0], -offset[1]),
-            &self.local(index, offset),
+            &paint::shift(-frame[0], -frame[1]),
+            &self.local(index, frame),
         )
     }
 
@@ -355,7 +806,8 @@ impl Core {
             let mut layer_of: Vec<u32> = vec![0; range.len()];
             for index in tree.painted() {
                 let layer = tree.layer(index);
-                let starts = tree.parent(index).is_none() || layer.layered || layer.boundary;
+                let starts =
+                    tree.parent(index).is_none() || layer.layered || layer.stacking || layer.clips;
                 layer_of[index - range.start] = if starts {
                     counter += 1;
                     counter

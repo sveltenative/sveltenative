@@ -367,6 +367,7 @@ pub struct ComputedStyle {
     pub border_spacing: [f32; 2],
     pub table_fixed: bool,
     pub caption_bottom: bool,
+    pub empty_cells_hide: bool,
     pub visible: bool,
     pub white_space: WhiteSpace,
     pub letter_spacing: f32,
@@ -399,6 +400,8 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub contain: u8,
+    pub contain_intrinsic: [container::Intrinsic; 2],
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
@@ -432,13 +435,32 @@ impl ObjectFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Decoration {
+pub struct Applied {
     pub lines: u8,
     pub style: u8,
     pub color: Rgba,
 }
 
+impl Applied {
+    pub const NONE: Self = Self {
+        lines: 0,
+        style: 0,
+        color: Rgba::TRANSPARENT,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    pub lines: u8,
+    pub applied: [Applied; Decoration::DEPTH],
+}
+
 impl Decoration {
+    pub const DEPTH: usize = 3;
+    pub const NONE: Self = Self {
+        lines: 0,
+        applied: [Applied::NONE; Self::DEPTH],
+    };
     pub const UNDERLINE: u8 = 1;
     pub const OVERLINE: u8 = 2;
     pub const LINE_THROUGH: u8 = 4;
@@ -504,6 +526,7 @@ impl ComputedStyle {
             border_spacing: [0.0; 2],
             table_fixed: false,
             caption_bottom: false,
+            empty_cells_hide: false,
             visible: true,
             white_space: WhiteSpace::Normal,
             letter_spacing: 0.0,
@@ -534,13 +557,11 @@ impl ComputedStyle {
             text_decoration_line: 0,
             text_decoration_style: 0,
             text_decoration_color: ColorValue::Current,
-            decoration: Decoration {
-                lines: 0,
-                style: 0,
-                color: Rgba::TRANSPARENT,
-            },
+            decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            contain: 0,
+            contain_intrinsic: [container::Intrinsic::default(); 2],
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
@@ -574,6 +595,7 @@ impl ComputedStyle {
             border_spacing: parent.border_spacing,
             table_fixed: false,
             caption_bottom: parent.caption_bottom,
+            empty_cells_hide: parent.empty_cells_hide,
             visible: parent.visible,
             collapse: parent.collapse,
             pointer_events: parent.pointer_events,
@@ -617,10 +639,22 @@ impl ComputedStyle {
         if self.text_decoration_line == 0 {
             return self.decoration;
         }
-        Decoration {
-            lines: self.decoration.lines | self.text_decoration_line,
+        let mut applied = self.decoration.applied;
+        let used = applied.iter().filter(|item| item.lines != 0).count();
+        let own = Applied {
+            lines: self.text_decoration_line,
             style: self.text_decoration_style,
             color: self.text_decoration_color.resolve(self.color),
+        };
+        if used < Decoration::DEPTH {
+            applied[used] = own;
+        } else {
+            applied.rotate_left(1);
+            applied[Decoration::DEPTH - 1] = own;
+        }
+        Decoration {
+            lines: applied.iter().fold(0, |lines, item| lines | item.lines),
+            applied,
         }
     }
 
@@ -694,6 +728,7 @@ const INHERITED: &[&str] = &[
     "border-collapse",
     "border-spacing",
     "caption-side",
+    "empty-cells",
     "visibility",
     "pointer-events",
     "white-space",
@@ -849,6 +884,8 @@ pub(crate) fn logical(name: &str) -> Option<String> {
             "min-block-size" => "min-height",
             "max-inline-size" => "max-width",
             "max-block-size" => "max-height",
+            "contain-intrinsic-inline-size" => "contain-intrinsic-width",
+            "contain-intrinsic-block-size" => "contain-intrinsic-height",
             _ => return None,
         }
         .to_owned(),
@@ -1005,6 +1042,23 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "size" => pair("width", "height"),
+        "contain-intrinsic-size" => {
+            let names = ["contain-intrinsic-width", "contain-intrinsic-height"];
+            let values = if keyword {
+                vec![value.to_owned(), value.to_owned()]
+            } else {
+                match container::split_intrinsic(value) {
+                    Some(list) if list.len() == 1 => vec![list[0].clone(), list[0].clone()],
+                    Some(list) => list,
+                    None => return Vec::new(),
+                }
+            };
+            names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| ((*name).to_owned(), value))
+                .collect()
+        }
         "container" => {
             let (name, kind) = match value.split_once('/') {
                 _ if keyword => (value, value),
@@ -1581,6 +1635,7 @@ impl ComputedStyle {
             "border-spacing" => self.border_spacing = from.border_spacing,
             "table-layout" => self.table_fixed = from.table_fixed,
             "caption-side" => self.caption_bottom = from.caption_bottom,
+            "empty-cells" => self.empty_cells_hide = from.empty_cells_hide,
             "visibility" => {
                 self.visible = from.visible;
                 self.collapse = from.collapse;
@@ -1628,6 +1683,9 @@ impl ComputedStyle {
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            "contain" => self.contain = from.contain,
+            "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
+            "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
             _ if NO_EFFECT.contains(&name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
@@ -2099,6 +2157,13 @@ impl ComputedStyle {
                 }
                 _ => false,
             },
+            "empty-cells" => match value {
+                "show" | "hide" => {
+                    self.empty_cells_hide = value == "hide";
+                    true
+                }
+                _ => false,
+            },
             "border-spacing" => {
                 let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
                     .into_iter()
@@ -2385,6 +2450,15 @@ impl ComputedStyle {
             "text-decoration-color" => values::color(value, self.color, self.dark)
                 .map(|color| self.text_decoration_color = color)
                 .is_some(),
+            "contain" => container::parse_contain(value)
+                .map(|bits| self.contain = bits)
+                .is_some(),
+            "contain-intrinsic-width" | "contain-intrinsic-height" => {
+                let axis = usize::from(name == "contain-intrinsic-height");
+                container::Intrinsic::parse(value, units)
+                    .map(|value| self.contain_intrinsic[axis] = value)
+                    .is_some()
+            }
             "container-type" => {
                 self.container_type = match value {
                     "normal" => container::NORMAL,
@@ -2505,6 +2579,12 @@ impl ComputedStyle {
             }
             "table-layout" => if self.table_fixed { "fixed" } else { "auto" }.to_owned(),
             "caption-side" => if self.caption_bottom { "bottom" } else { "top" }.to_owned(),
+            "empty-cells" => if self.empty_cells_hide {
+                "hide"
+            } else {
+                "show"
+            }
+            .to_owned(),
             "position" => format!("{:?}", self.position).to_ascii_lowercase(),
             "color" => self.color.to_css(),
             "background-color" => self.background_color.resolve(self.color).to_css(),
@@ -2598,6 +2678,9 @@ impl ComputedStyle {
             "text-indent" => len(self.text_indent),
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "contain" => container::serialize_contain(self.contain),
+            "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
+            "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
             "container-type" => match self.container_type {
                 container::INLINE_SIZE => "inline-size",
                 container::SIZE => "size",
@@ -4495,17 +4578,6 @@ impl Styler {
             }
         }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
-        if is_out_of_flow
-            || matches!(
-                style.display,
-                Display::InlineBlock
-                    | Display::InlineFlex
-                    | Display::InlineGrid
-                    | Display::InlineTable
-            )
-        {
-            style.decoration = initial.decoration;
-        }
         let container = if is_pseudo {
             parent.display
         } else {
@@ -4526,6 +4598,17 @@ impl Styler {
                 Display::InlineGrid => Display::Grid,
                 other => other,
             };
+        }
+        if is_out_of_flow
+            || matches!(
+                style.display,
+                Display::InlineBlock
+                    | Display::InlineFlex
+                    | Display::InlineGrid
+                    | Display::InlineTable
+            )
+        {
+            style.decoration = initial.decoration;
         }
         (style, important)
     }
