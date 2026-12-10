@@ -61,16 +61,18 @@ internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
 
   private fun drawNode(canvas: Canvas, node: NodeView, clip: Path?, drawingTime: Long): Boolean {
     val matrix = node.placedTransform()
-    if (matrix == null && node.proxies == 0 && clip == null) return super.drawChild(canvas, node, drawingTime)
+    val levels = node.clipPaths
+    if (matrix == null && node.proxies == 0 && clip == null && levels == null) return super.drawChild(canvas, node, drawingTime)
     val count = canvas.save()
     if (node.proxies > 0 && !node.clipProxies(canvas, this)) {
       canvas.restoreToCount(count)
       return false
     }
     matrix?.let(canvas::concat)
-    if (clip != null) {
+    if (clip != null || levels != null) {
       canvas.translate(node.left.toFloat(), node.top.toFloat())
-      canvas.clipPath(clip)
+      clip?.let(canvas::clipPath)
+      levels?.forEach(canvas::clipPath)
       canvas.translate(-node.left.toFloat(), -node.top.toFloat())
     }
     val more = super.drawChild(canvas, node, drawingTime)

@@ -1900,7 +1900,7 @@ fn foreign_objects_interleave_with_shapes_in_document_order() {
     assert_ne!(core.svg_key(run), 0);
     assert!(matches!(
         core.member(group),
-        Some(Member { role: Role::Group { opacity }, .. }) if *opacity == 0.5
+        Some(Member { role: Role::Group { opacity, clip: 0, .. }, .. }) if *opacity == 0.5
     ));
     assert!(matches!(
         core.member(second),
@@ -1993,4 +1993,68 @@ fn plain_svg_hits_the_shape_under_the_point() {
     assert_eq!(at(10.0, 30.0), Some(svg));
     assert_eq!(at(55.0, 25.0), Some(ring));
     assert_eq!(at(70.0, 25.0), Some(svg));
+}
+
+#[test]
+fn clipped_groups_clip_their_foreign_objects_for_hits() {
+    use sveltenative_core::{Member, Role};
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
+    let defs = b.element(svg, "defs", &[]);
+    let circle_clip = b.element(defs, "clipPath", &[("id", "circle")]);
+    b.element(
+        circle_clip,
+        "circle",
+        &[("cx", "50"), ("cy", "50"), ("r", "40")],
+    );
+    let band = b.element(defs, "clipPath", &[("id", "band")]);
+    b.element(
+        band,
+        "rect",
+        &[("x", "0"), ("y", "30"), ("width", "200"), ("height", "40")],
+    );
+    let word = b.element(
+        defs,
+        "clipPath",
+        &[("id", "word"), ("clip-path", "url(#band)")],
+    );
+    let text = b.element(
+        word,
+        "text",
+        &[("x", "110"), ("y", "80"), ("font-size", "40")],
+    );
+    b.text(text, "AB");
+    let round = b.element(svg, "g", &[("clip-path", "url(#circle)")]);
+    let first = b.element(
+        round,
+        "foreignObject",
+        &[("width", "100"), ("height", "100")],
+    );
+    let inside = b.element(first, "div", &[("style", "height: 100px")]);
+    let lettered = b.element(svg, "g", &[("clip-path", "url(#word)")]);
+    let second = b.element(
+        lettered,
+        "foreignObject",
+        &[("x", "100"), ("width", "100"), ("height", "100")],
+    );
+    let behind = b.element(second, "div", &[("style", "height: 100px")]);
+    let mut core = b.core();
+    core.update();
+    assert!(matches!(
+        core.member(round),
+        Some(Member { role: Role::Group { clips, clip, .. }, .. }) if clips.len() == 1 && *clip != 0
+    ));
+    assert!(matches!(
+        core.member(lettered),
+        Some(Member { role: Role::Group { clips, .. }, .. }) if clips.len() == 2
+    ));
+    let origin = core.absolute_frame(svg).expect("svg");
+    let mut at = |x: f32, y: f32| core.hit_test(origin.x + x, origin.y + y);
+    assert_eq!(at(50.0, 50.0), Some(inside));
+    assert_eq!(at(5.0, 5.0), Some(svg));
+    assert_eq!(at(120.0, 60.0), Some(behind));
+    assert_eq!(at(120.0, 75.0), Some(svg));
+    assert_eq!(at(120.0, 40.0), Some(svg));
+    assert_eq!(at(155.0, 60.0), Some(behind));
+    assert_eq!(at(195.0, 60.0), Some(svg));
 }

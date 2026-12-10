@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 95;
+constexpr int STRIDE = 96;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -1044,6 +1044,7 @@ struct Host {
       out[92] = static_cast<int32_t>(node.chain);
       out[93] = node.proxies;
       out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
+      out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -2281,6 +2282,19 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePieces(JNIE
   SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnClip clip = sn_core_clip(from(handle)->core, static_cast<uint32_t>(id));
+  std::vector<float> values{static_cast<float>(clip.level_count)};
+  size_t at = 0;
+  for (size_t level = 0; level < clip.level_count; ++level) {
+    values.push_back(static_cast<float>(clip.levels[level]));
+    for (size_t i = 0; i < clip.levels[level] && at < clip.count; ++i) encodePath(values, clip.paths[at++]);
+  }
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
 }
 

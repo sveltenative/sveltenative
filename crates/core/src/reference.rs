@@ -28,6 +28,25 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
             drawings.insert(node.id, (list.clone(), commands, [0.0, 0.0], key));
         }
     }
+    let mut clips: HashMap<u32, Vec<Vec<Shape>>> = HashMap::default();
+    for node in nodes.iter().filter(|node| node.clip != 0) {
+        let Some((list, levels)) = core.svg_clip(node.id) else {
+            continue;
+        };
+        let levels = levels
+            .iter()
+            .map(|&level| {
+                list.clips[vector::span(level)]
+                    .iter()
+                    .filter_map(|shape| {
+                        let path = ffi::svg_path(list, shape);
+                        Some((self::path(&path)?, rule(path.rule), affine(path.transform)))
+                    })
+                    .collect()
+            })
+            .collect();
+        clips.insert(node.id, levels);
+    }
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -54,6 +73,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
     let mut painter = Painter {
         size,
         drawings,
+        clips,
         children,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
@@ -61,6 +81,8 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
     painter.node(node, placed.pre_translate(node.x, node.y));
     painter.canvas.pop()
 }
+
+type Shape = (Path, FillRule, Transform);
 
 fn host_parent(node: &SnNode) -> u32 {
     if node.proxies > 0 {
@@ -82,6 +104,7 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 struct Painter<'a> {
     size: IntSize,
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
+    clips: HashMap<u32, Vec<Vec<Shape>>>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -94,6 +117,26 @@ impl Painter<'_> {
         }
         let matrix = placed.pre_concat(affine(node.transform));
         self.push(node.opacity, None);
+        let levels = self.clips.remove(&node.id).unwrap_or_default();
+        for level in &levels {
+            let shapes: Vec<(Path, FillRule, Transform)> = level
+                .iter()
+                .map(|(path, rule, transform)| (path.clone(), *rule, matrix.pre_concat(*transform)))
+                .collect();
+            let clip = self.mask(&shapes);
+            self.push(1.0, clip);
+        }
+        if node.visible
+            && node.background.a > 0.0
+            && let Some(area) = Rect::from_xywh(0.0, 0.0, node.width, node.height)
+        {
+            self.fill(
+                &PathBuilder::from_rect(area),
+                &solid(node.background),
+                FillRule::Winding,
+                matrix,
+            );
+        }
         if node.visible
             && let Some((list, commands, origin, key)) = self.drawings.remove(&node.id)
         {
@@ -111,6 +154,9 @@ impl Painter<'_> {
             self.node(child, matrix.pre_translate(child.x, child.y));
         }
         self.pop();
+        for _ in &levels {
+            self.pop();
+        }
         self.pop();
     }
 

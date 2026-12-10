@@ -348,6 +348,7 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgForeignClip",
 ];
 export const SVG_PIXEL_SKIPPED: Record<string, string> = {
   SvgForeignObject: "foreign",

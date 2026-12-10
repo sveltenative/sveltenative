@@ -170,6 +170,7 @@ pub struct SnNode {
     pub chain: u32,
     pub proxies: u8,
     pub pieces: u64,
+    pub clip: u64,
 }
 
 #[repr(C)]
@@ -331,6 +332,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.chain,
         node.proxies,
         node.pieces,
+        node.clip,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -583,6 +585,8 @@ pub struct SnCore {
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
     svg_image: crate::vector::DisplayList,
+    clip_paths: Vec<SnSvgPath>,
+    clip_levels: Vec<usize>,
     frames: Frames,
     value: String,
     ids: Vec<u32>,
@@ -625,6 +629,49 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
     SnFloats {
         ptr: pieces.as_ptr(),
         len: pieces.len(),
+    }
+}
+
+#[repr(C)]
+pub struct SnClip {
+    pub paths: *const SnSvgPath,
+    pub count: usize,
+    pub levels: *const usize,
+    pub level_count: usize,
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the clip
+/// of a node whose `clip` field isn't 0: `level_count` levels, where level `i` is the union of the
+/// next `levels[i]` paths in `paths` and the node shows only where every level covers it. Each
+/// path's transform maps its coordinates into the node's border box, and its `rule` is the
+/// `clip-rule` that fills it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
+    let SnCore {
+        core,
+        clip_paths,
+        clip_levels,
+        ..
+    } = unsafe { &mut *core };
+    core.update();
+    clip_paths.clear();
+    clip_levels.clear();
+    if let Some((list, levels)) = core.svg_clip(id) {
+        for &level in levels {
+            clip_levels.push(level.1);
+            clip_paths.extend(
+                list.clips[crate::vector::span(level)]
+                    .iter()
+                    .map(|shape| svg_path(list, shape)),
+            );
+        }
+    }
+    SnClip {
+        paths: clip_paths.as_ptr(),
+        count: clip_paths.len(),
+        levels: clip_levels.as_ptr(),
+        level_count: clip_levels.len(),
     }
 }
 
@@ -767,6 +814,7 @@ fn node_of(
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
+        clip: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -921,8 +969,9 @@ fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: b
             out.tag = SnStr::EMPTY;
             *opacity
         }
-        crate::Role::Group { opacity } => {
+        crate::Role::Group { opacity, clip, .. } => {
             out.clips = false;
+            out.clip = *clip;
             *opacity
         }
     };
@@ -1042,6 +1091,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
         svg_image: crate::vector::DisplayList::default(),
+        clip_paths: Vec::new(),
+        clip_levels: Vec::new(),
         frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
@@ -2064,7 +2115,10 @@ pub unsafe extern "C" fn sn_layer_tile(
     out[4..].copy_from_slice(&step);
 }
 
-fn svg_path(list: &crate::vector::DisplayList, shape: &crate::vector::Shape) -> SnSvgPath {
+pub(crate) fn svg_path(
+    list: &crate::vector::DisplayList,
+    shape: &crate::vector::Shape,
+) -> SnSvgPath {
     let verbs = list.verbs(shape);
     let points = list.points(shape);
     SnSvgPath {

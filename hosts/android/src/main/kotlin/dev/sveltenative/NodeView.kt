@@ -43,6 +43,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var pieces: List<PlanePiece>? = null
     private set
+  private var clipKey = 0
+  var clipPaths: List<Path>? = null
+    private set
   var index = 0
     private set
   var absoluteX = Float.NaN
@@ -212,6 +215,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       piecesKey = frame[at + 94]
       pieces = if (piecesKey == 0) null else readPieces(root.pieces(nodeId))
     }
+    if (frame[at + 95] != clipKey) {
+      clipKey = frame[at + 95]
+      clipPaths = if (clipKey == 0) null else readClip(root.clip(nodeId))
+      (this.parent as? View)?.invalidate()
+    }
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
@@ -299,6 +307,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     place(parent)
     updateImage()
     invalidate()
+  }
+
+  private fun readClip(values: FloatArray): List<Path> {
+    val reader = SvgDrawing.Reader(values)
+    val scale = Matrix().apply { setScale(root.density, root.density) }
+    return List(reader.int()) {
+      val level = Path()
+      repeat(reader.int()) {
+        val (path, transform) = reader.path()
+        path.transform(transform)
+        level.op(path, Path.Op.UNION)
+      }
+      level.apply { transform(scale) }
+    }
   }
 
   private fun readPieces(values: FloatArray): List<PlanePiece> {
@@ -1100,7 +1122,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
 
   companion object {
     const val NONE = -1
-    const val STRIDE = 95
+    const val STRIDE = 96
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

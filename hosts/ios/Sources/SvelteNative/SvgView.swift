@@ -201,6 +201,22 @@ extension SvgDrawing {
   }
 }
 
+extension SvgDrawing {
+  static func clip(_ clip: SnClip) -> CGPath? {
+    let paths = UnsafeBufferPointer(start: clip.paths, count: clip.count)
+    var start = 0
+    var out: CGPath?
+    for count in UnsafeBufferPointer(start: clip.levels, count: clip.level_count) {
+      let level = UnsafeBufferPointer(rebasing: paths[start..<min(start + count, paths.count)])
+      start += count
+      let union = level.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let covered = union ?? CGMutablePath()
+      out = out.map { $0.intersection(covered) } ?? covered
+    }
+    return out
+  }
+}
+
 extension UnsafeBufferPointer<SnSvgPath> {
   fileprivate func union(_ convert: (SnSvgPath) -> CGPath) -> CGPath? {
     var union: CGPath?

@@ -13,6 +13,7 @@ final class Entry {
   var stamp = 0
   var effects = Effects.none
   var pieces: (key: UInt64, context: UInt32, list: Array<Piece>) = (0, 0, [])
+  var clip: (key: UInt64, path: CGPath?) = (0, nil)
 
   init(_ node: Node) {
     self.node = node
@@ -312,6 +313,9 @@ final class Renderer {
       entry.pieces = (node.pieces, context, list)
       if node.pieces == 0 { pieced.remove(node.id) } else { pieced.insert(node.id) }
     }
+    if node.clip != entry.clip.key {
+      entry.clip = (node.clip, node.clip == 0 ? nil : owner.clip(node.id))
+    }
     guard node.effectsKey != entry.effects.key else { return }
     entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
   }
@@ -482,6 +486,7 @@ final class Renderer {
     }
     view.pieces = entry.pieces.list
     view.pieceContext = entry.pieces.context
+    view.clipPath = entry.clip.path
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
