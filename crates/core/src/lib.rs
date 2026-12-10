@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+mod bsp;
 pub mod canvas;
 pub mod compositor;
 pub mod computed;
@@ -12,6 +13,7 @@ pub mod grid;
 mod initial;
 mod invalidation;
 pub mod layout;
+mod markup;
 pub mod motion;
 pub mod paint;
 pub mod ports;
@@ -170,6 +172,7 @@ pub struct Core {
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     snapping: rustc_hash::FxHashMap<NodeId, snap::State>,
     snap_containers: rustc_hash::FxHashSet<NodeId>,
+    snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     base_url: Option<url::Url>,
     title: String,
@@ -219,6 +222,7 @@ impl Core {
             scroll: rustc_hash::FxHashMap::default(),
             snapping: rustc_hash::FxHashMap::default(),
             snap_containers: rustc_hash::FxHashSet::default(),
+            snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
@@ -331,7 +335,7 @@ impl Core {
                 results.push(self.timeline_state(op));
                 continue;
             }
-            if let Some(kind @ ("snap" | "resnap" | "snapped")) =
+            if let Some(kind @ ("snap" | "resnap" | "snapped" | "pending" | "snapTarget")) =
                 op.get("op").and_then(serde_json::Value::as_str)
             {
                 results.push(self.snap_request(kind, op));
@@ -382,29 +386,44 @@ impl Core {
             }
             out
         };
+        let flag = |key: &str| {
+            op.get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true)
+        };
         match kind {
             "resnap" => serde_json::Value::Array(
                 self.resnap()
                     .iter()
-                    .map(|(id, found)| landing(*id, found))
+                    .map(|snapped| {
+                        let mut out = landing(snapped.id, &snapped.landing);
+                        out["deferred"] = serde_json::json!(snapped.deferred);
+                        out["removed"] = serde_json::json!(snapped.removed);
+                        out
+                    })
                     .collect(),
             ),
             "snapped" => self
-                .snapped(id)
-                .map_or(serde_json::Value::Null, |(targets, settled)| {
+                .snapping
+                .get(&id)
+                .map_or(serde_json::Value::Null, |state| {
                     serde_json::json!({
-                        "inline": targets[0],
-                        "block": targets[1],
-                        "settled": settled,
+                        "inline": state.targets[0],
+                        "block": state.targets[1],
                     })
                 }),
+            "pending" => self
+                .pending(id, [number("left"), number("top")], [flag("x"), flag("y")])
+                .map_or(serde_json::Value::Null, |found| landing(id, &found)),
+            "snapTarget" => {
+                self.snap_target = op
+                    .get("target")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|id| u32::try_from(id).ok());
+                serde_json::Value::Null
+            }
             _ => {
                 let step = [number("dx"), number("dy")];
-                let flag = |key: &str| {
-                    op.get(key)
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(true)
-                };
                 let request = match op.get("kind").and_then(serde_json::Value::as_str) {
                     Some("displacement") => snap::Request::Displacement(step, false),
                     Some("direction") => snap::Request::Direction(step, false),
@@ -2501,7 +2520,7 @@ impl Core {
         })
     }
 
-    fn client_size(&self, node: &RenderNode) -> [f32; 2] {
+    pub(crate) fn client_size(&self, node: &RenderNode) -> [f32; 2] {
         if node.id == HTML {
             return [self.env.width, self.env.height];
         }
@@ -2602,11 +2621,12 @@ impl Core {
             };
             let [top, right, bottom, left] = style.snap.margin;
             let exact = |value: f32| (value * 64.0).round() / 64.0;
+            let [x, y] = [exact(frame.x + shift[0]), exact(frame.y + shift[1])];
             let rect = snap::Rect {
-                x: exact(frame.x + shift[0]) - left,
-                y: exact(frame.y + shift[1]) - top,
-                width: frame.width + left + right,
-                height: frame.height + top + bottom,
+                x: x - left,
+                y: y - top,
+                width: exact(frame.x + frame.width + shift[0]) - x + left + right,
+                height: exact(frame.y + frame.height + shift[1]) - y + top + bottom,
             };
             let flip = if rect.width > outer { style.rtl } else { rtl };
             indices.push(Some(areas.len()));
@@ -2616,8 +2636,17 @@ impl Core {
                 align: style.snap.physical_align(flip),
                 always: style.snap.always,
                 parent: parent.and_then(|parent| indices[parent]),
+                focus_within: self
+                    .focused
+                    .iter()
+                    .any(|&focused| self.is_inclusive_ancestor(node, focused)),
             });
         }
+        let targeted = std::iter::successors(self.snap_target, |&id| {
+            self.tree.get(id).and_then(|node| node.parent)
+        })
+        .take_while(|&ancestor| ancestor != id)
+        .find(|ancestor| areas.iter().any(|area| area.id == *ancestor));
         Some((
             snap::Container {
                 axes,
@@ -2625,10 +2654,40 @@ impl Core {
                 rect,
                 max: [max_x - min_x, max_y - min_y],
                 areas,
+                targeted,
             },
             [min_x, min_y],
             [width, height],
         ))
+    }
+
+    fn is_inclusive_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
+        std::iter::successors(Some(node), |&id| {
+            self.tree.get(id).and_then(|node| node.parent)
+        })
+        .any(|id| id == ancestor)
+    }
+
+    fn find_snap(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        request: snap::Request,
+    ) -> Option<(snap::Landing, snap::Container)> {
+        self.update();
+        let (container, min, page) = self.snap_container(id)?;
+        let current = [offset[0] - min[0], offset[1] - min[1]];
+        let strategy = request.strategy(current, page);
+        let targets = self
+            .snapping
+            .get(&id)
+            .map(|state| state.targets)
+            .unwrap_or_default();
+        let mut landing = container.find(&strategy, targets);
+        landing.position = landing
+            .position
+            .map(|position| [position[0] + min[0], position[1] + min[1]]);
+        Some((landing, container))
     }
 
     pub fn snap(
@@ -2637,19 +2696,21 @@ impl Core {
         offset: [f32; 2],
         request: snap::Request,
     ) -> Option<snap::Landing> {
-        self.update();
-        let (container, min, page) = self.snap_container(id)?;
-        let current = [offset[0] - min[0], offset[1] - min[1]];
-        let strategy = request.strategy(current, page);
+        let (landing, container) = self.find_snap(id, offset, request)?;
         let state = self.snapping.entry(id).or_default();
-        let mut landing = container.find(&strategy, state.targets);
-        landing.position = landing
-            .position
-            .map(|position| [position[0] + min[0], position[1] + min[1]]);
         state.targets = landing.targets;
-        state.destination = landing.position;
         state.container = Some(container);
         Some(landing)
+    }
+
+    pub fn pending(
+        &mut self,
+        id: NodeId,
+        offset: [f32; 2],
+        scrolled: [bool; 2],
+    ) -> Option<snap::Landing> {
+        self.find_snap(id, offset, snap::Request::End(scrolled))
+            .map(|(landing, _)| landing)
     }
 
     pub fn snap_release(
@@ -2666,7 +2727,7 @@ impl Core {
         self.snap(id, offset, request)?.position
     }
 
-    pub fn resnap(&mut self) -> Vec<(NodeId, snap::Landing)> {
+    pub fn resnap(&mut self) -> Vec<snap::Resnapped> {
         self.update();
         let mut ids: Vec<NodeId> = self
             .snap_containers
@@ -2680,7 +2741,12 @@ impl Core {
         for id in ids {
             let Some((container, min, _)) = self.snap_container(id) else {
                 if self.snapping.remove(&id).is_some() {
-                    out.push((id, snap::Landing::default()));
+                    out.push(snap::Resnapped {
+                        id,
+                        landing: snap::Landing::default(),
+                        deferred: false,
+                        removed: true,
+                    });
                 }
                 continue;
             };
@@ -2688,35 +2754,37 @@ impl Core {
             if state.container.as_ref() == Some(&container) {
                 continue;
             }
+            let previous = state.targets;
+            let resized = state
+                .container
+                .as_ref()
+                .is_some_and(|old| old.max != container.max);
             let (x, y) = self.scroll.get(&id).copied().unwrap_or_default();
-            let state = self.snapping.entry(id).or_default();
             let current = [x - min[0], y - min[1]];
             let mut landing = if container.areas.is_empty() {
-                snap::Landing {
-                    position: None,
-                    targets: [None, None],
-                }
+                snap::Landing::default()
             } else {
-                container.find(&snap::Strategy::target(current), state.targets)
+                container.find(&snap::Strategy::target(current), previous)
             };
             landing.position = landing
                 .position
                 .map(|position| [position[0] + min[0], position[1] + min[1]]);
+            let lost = previous.iter().flatten().any(|&target| {
+                !container.areas.iter().any(|area| area.id == target)
+                    && self.fragments(target).is_empty()
+            });
+            let deferred = resized && (landing.targets == previous || lost);
+            let state = self.snapping.entry(id).or_default();
             state.targets = landing.targets;
-            state.destination = landing.position;
             state.container = Some(container);
-            out.push((id, landing));
+            out.push(snap::Resnapped {
+                id,
+                landing,
+                deferred,
+                removed: false,
+            });
         }
         out
-    }
-
-    pub fn snapped(&self, id: NodeId) -> Option<([Option<NodeId>; 2], bool)> {
-        let state = self.snapping.get(&id)?;
-        let (x, y) = self.scroll_offset(id);
-        let settled = state
-            .destination
-            .is_none_or(|[dx, dy]| (dx - x).abs() < 0.5 && (dy - y).abs() < 0.5);
-        Some((state.targets, settled))
     }
 
     fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {

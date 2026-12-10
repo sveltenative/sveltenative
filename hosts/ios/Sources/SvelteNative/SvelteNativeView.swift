@@ -52,6 +52,7 @@ private let measure: SnMeasure = { context, text, font in
   private var isEvaluated = false
   private var isDrawn = false
   private var reported: Dictionary<UInt32, CGPoint> = [:]
+  private var settling: Set<UInt32> = []
   private var env: SnEnv?
   private var fontScale: Float?
   private var reducedMotion: Bool?
@@ -107,6 +108,8 @@ private let measure: SnMeasure = { context, text, font in
       return result
     }
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
+    selectionOverlay.fragment = { [unowned self] id in renderer.node(id) }
+    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -274,6 +277,30 @@ private let measure: SnMeasure = { context, text, font in
 
   func svgImage(_ id: UInt32, size: CGSize) -> UIImage? {
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
+  }
+
+  func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
+    let list = sn_core_pieces(core, id)
+    guard list.len > 0, let base = list.ptr else { return (0, []) }
+    let values = UnsafeBufferPointer(start: base, count: list.len)
+    var pieces: Array<Piece> = []
+    var at = 1
+    while at < values.count {
+      let count = Int(values[at + 1])
+      let start = at + 2
+      var path: CGPath?
+      if count > 0 {
+        let polygon = CGMutablePath()
+        polygon.addLines(between: (0..<count).map {
+          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
+        })
+        polygon.closeSubpath()
+        path = polygon
+      }
+      pieces.append(Piece(order: values[at], path: path))
+      at = start + count * 2
+    }
+    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {
@@ -619,7 +646,29 @@ private let measure: SnMeasure = { context, text, font in
       return
     }
     targetContentOffset.pointee = scroller.contentOffset
+    guard target != scroller.contentOffset else { return }
+    settling.insert(scroller.nodeID)
     DispatchQueue.main.async { scroller.setContentOffset(target, animated: true) }
+  }
+
+  public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    settling.remove(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    guard let scroller = scrollView as? Scroller, !decelerate, !settling.contains(scroller.nodeID) else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller else { return }
+    engine?.scrollEnded(scroller.nodeID)
+  }
+
+  public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+    guard let scroller = scrollView as? Scroller, settling.remove(scroller.nodeID) != nil else { return }
+    engine?.scrollEnded(scroller.nodeID)
   }
 
   private func reportable(_ scroller: Scroller) -> CGPoint {
@@ -681,7 +730,7 @@ private let measure: SnMeasure = { context, text, font in
   @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
     guard gesture.state == .began else { return }
     let point = gesture.location(in: self)
-    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y])
+    _ = selectionOverlay.emit("text.press", ["x": point.x, "y": point.y, "claimed": overlays.claims(point)])
   }
 
   public func gestureRecognizer(
@@ -1081,6 +1130,7 @@ private final class Drag {
   var target = noNode
   var step = 0
   var timer: Timer?
+  var samples: Array<(CFTimeInterval, CGPoint)> = []
 
   init(view: SvelteNativeView, from: CGPoint, to: CGPoint, steps: Int, surface: UInt32) {
     self.view = view
@@ -1097,7 +1147,7 @@ private final class Drag {
   func send(_ point: CGPoint, _ phase: UITouch.Phase) {
     guard let view else { return }
     if let scroller {
-      scroller.contentOffset = scroller.clamp(CGPoint(x: offset.x - point.x + from.x, y: offset.y - point.y + from.y))
+      pan(scroller, to: point, phase, delegate: view)
       return
     }
     if let window {
@@ -1109,6 +1159,34 @@ private final class Drag {
     case .ended: view.release(target, at: point, surface: surface)
     default: view.move(target, to: point)
     }
+  }
+
+  private func pan(_ scroller: Scroller, to point: CGPoint, _ phase: UITouch.Phase, delegate: UIScrollViewDelegate) {
+    let now = CACurrentMediaTime()
+    if phase == .began {
+      samples = []
+      delegate.scrollViewWillBeginDragging?(scroller)
+    }
+    scroller.contentOffset = scroller.clamp(CGPoint(x: offset.x - point.x + from.x, y: offset.y - point.y + from.y))
+    samples.append((now, scroller.contentOffset))
+    samples = samples.filter { now - $0.0 <= 0.1 }
+    guard phase == .ended, let first = samples.first else { return }
+    let elapsed = max(now - first.0, 0.001)
+    let velocity = CGPoint(
+      x: (scroller.contentOffset.x - first.1.x) / elapsed / 1000, y: (scroller.contentOffset.y - first.1.y) / elapsed / 1000)
+    let rate = scroller.decelerationRate.rawValue
+    var target = scroller.clamp(
+      CGPoint(
+        x: scroller.contentOffset.x + velocity.x * rate / (1 - rate),
+        y: scroller.contentOffset.y + velocity.y * rate / (1 - rate)))
+    let isFling = abs(velocity.x) > 0.05 || abs(velocity.y) > 0.05
+    delegate.scrollViewWillEndDragging?(scroller, withVelocity: isFling ? velocity : .zero, targetContentOffset: &target)
+    delegate.scrollViewDidEndDragging?(scroller, willDecelerate: isFling && target != scroller.contentOffset)
+    guard isFling, target != scroller.contentOffset else { return }
+    UIView.animate(
+      withDuration: 0.4, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
+      animations: { scroller.contentOffset = target },
+      completion: { _ in delegate.scrollViewDidEndDecelerating?(scroller) })
   }
 
   func advance() {

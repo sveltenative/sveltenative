@@ -138,6 +138,15 @@ fn samples(
 }
 
 impl Core {
+    fn in_3d_context(&self, id: NodeId) -> bool {
+        let preserves = |id: NodeId| {
+            self.styles[id]
+                .as_ref()
+                .is_some_and(|style| style.paint.preserve_3d)
+        };
+        preserves(id) || self.tree.node(id).parent.is_some_and(preserves)
+    }
+
     fn placement(&self, id: NodeId) -> Option<Placement> {
         let &index = self.render_index.get(&id)?;
         let node = &self.render[index];
@@ -172,6 +181,9 @@ impl Core {
                     continue;
                 };
                 for property in GROUPS {
+                    if property == TRANSFORM && self.in_3d_context(id) {
+                        continue;
+                    }
                     let Some((span, key)) = self.animation.composited(id, property) else {
                         continue;
                     };

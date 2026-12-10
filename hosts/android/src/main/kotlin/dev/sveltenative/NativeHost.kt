@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.AssetManager
+import android.icu.text.BreakIterator
+import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -44,6 +46,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun svgPixels(id: Int): ByteArray = if (handle == 0L) ByteArray(0) else nativeSvgPixels(handle, id)
 
   fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
+
+  fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
 
   fun svgImage(id: Int, width: Float, height: Float): FloatArray =
     if (handle == 0L) FloatArray(1) else nativeSvgImage(handle, id, width, height)
@@ -115,6 +119,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
+
+  fun scrollEnded(id: Int) { if (handle != 0L) nativeScrollEnded(handle, id) }
 
   fun snap(id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray? =
     if (handle == 0L) null else nativeSnap(handle, id, x, y, dx, dy)
@@ -242,6 +248,19 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
 
+  fun wordBreaks(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val words = BreakIterator.getWordInstance(ULocale.getDefault())
+    words.setText(text)
+    val breaks = ArrayList<Int>()
+    var at = words.first()
+    while (at != BreakIterator.DONE) {
+      breaks.add(at)
+      at = words.next()
+    }
+    return breaks.toIntArray()
+  }
+
   private val clipboard: ClipboardManager
     get() = view.context.getSystemService(ClipboardManager::class.java)
 
@@ -285,6 +304,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
+  private external fun nativePieces(handle: Long, id: Int): FloatArray
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray
 
@@ -322,6 +342,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeShot(handle: Long, png: String)
   private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeScrollEnded(handle: Long, id: Int)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
   private external fun nativeLoaded(handle: Long, id: Int, width: Int, height: Int)

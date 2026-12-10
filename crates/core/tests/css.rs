@@ -1192,6 +1192,43 @@ fn preserve_3d_sorts_participants_by_depth_beside_the_context_root() {
 }
 
 #[test]
+fn wrapped_layers_reach_the_host_with_their_clip_chain() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .row { position: relative; isolation: isolate; }
+         .clip { overflow: hidden; height: 40px; }
+         .scroll { overflow: auto; height: 30px; }
+         .raised { position: relative; z-index: 1; height: 60px; }
+         .after { height: 20px; }",
+    );
+    let row = b.element(BODY, "div", &[("class", "row")]);
+    let clip = b.element(row, "div", &[("class", "clip")]);
+    let scroll = b.element(clip, "div", &[("class", "scroll")]);
+    let raised = b.element(scroll, "div", &[("class", "raised")]);
+    let after = b.element(row, "div", &[("class", "after")]);
+    let mut core = b.core();
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    let layer = sent(raised);
+    assert_eq!(layer.parent, scroll);
+    assert_eq!(layer.layer_parent, row);
+    assert_eq!(layer.chain, scroll);
+    assert_eq!(layer.proxies, 2);
+    assert_eq!(sent(scroll).chain, clip);
+    assert_eq!(sent(after).proxies, 0);
+    assert!(sent(after).index < layer.index);
+    assert!(sent(clip).index < sent(after).index);
+}
+
+#[test]
 fn perspective_projects_rects_and_hit_testing() {
     let mut b = Builder::new();
     b.sheet(
@@ -1888,4 +1925,39 @@ fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
     let after = b.element(BODY, "div", &[("class", "after")]);
     let mut core = b.core();
     assert_eq!(core.hit_test(10.0, 50.0), Some(after));
+}
+
+#[test]
+fn crossing_planes_draw_as_interleaved_fragments() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".scene { width: 240px; height: 160px; perspective: 500px; }
+         .stage { position: relative; width: 240px; height: 160px; transform-style: preserve-3d; }
+         .plane { position: absolute; left: 40px; top: 20px; width: 160px; height: 120px; }
+         .first { background: crimson; transform: rotateY(40deg); }
+         .second { background: royalblue; transform: rotateY(-40deg); }",
+    );
+    let scene = b.element(BODY, "div", &[("class", "scene")]);
+    let stage = b.element(scene, "div", &[("class", "stage")]);
+    let first = b.element(stage, "div", &[("class", "plane first")]);
+    let second = b.element(stage, "div", &[("class", "plane second")]);
+    let mut core = b.core();
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let order = |id: u32| {
+        let pieces = &frames.pieces[&id];
+        assert_eq!(pieces[0].to_bits(), stage);
+        let mut out = Vec::new();
+        let mut at = 1;
+        while at < pieces.len() {
+            out.push(pieces[at]);
+            at += 2 + 2 * pieces[at + 1] as usize;
+        }
+        out
+    };
+    let (a, b) = (order(first), order(second));
+    assert!(a.len() > 1 && b.len() > 1);
+    let low = |list: &[f32]| list.iter().copied().fold(f32::MAX, f32::min);
+    let high = |list: &[f32]| list.iter().copied().fold(f32::MIN, f32::max);
+    assert!(low(&a) < high(&b) && low(&b) < high(&a));
 }

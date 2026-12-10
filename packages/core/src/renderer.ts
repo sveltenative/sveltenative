@@ -295,7 +295,9 @@ class Bridge {
   schedule(): void {
     if (this.isScheduled) return;
     this.isScheduled = true;
-    queueMicrotask(() => this.flush());
+    queueMicrotask(() => {
+      this.flush(true);
+    });
   }
 
   connect(backend: Backend): void {
@@ -346,7 +348,7 @@ class Bridge {
     this.emit(OP.removeSheet, id);
   }
 
-  flush(): void {
+  flush(isScheduled = false): void {
     syncValidity();
     for (const listener of flushStarting) listener();
     this.isScheduled = false;
@@ -370,7 +372,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
-    resnap();
+    resnap(isScheduled);
   }
 }
 
@@ -518,29 +520,6 @@ const DOCUMENT_FRAGMENT_NODE = 11;
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const SVG_TAGS = new Set([
-  "svg",
-  "path",
-  "g",
-  "circle",
-  "ellipse",
-  "line",
-  "polygon",
-  "polyline",
-  "rect",
-  "defs",
-  "use",
-  "symbol",
-  "text",
-  "tspan",
-  "clipPath",
-  "mask",
-  "linearGradient",
-  "radialGradient",
-  "stop",
-  "pattern",
-  "foreignObject",
-]);
 
 type NodeLike = SNChild | string;
 
@@ -1014,8 +993,72 @@ function reflect(
   }
 }
 
+const HREF_TAGS = new Set(["a", "area", "base", "link"]);
+const URI_REFERENCES = new Set([
+  "a",
+  "feImage",
+  "filter",
+  "image",
+  "linearGradient",
+  "mpath",
+  "pattern",
+  "radialGradient",
+  "script",
+  "textPath",
+  "use",
+]);
+const animatedStrings = new WeakMap<
+  SNElement,
+  Map<string, SVGAnimatedString>
+>();
+
+const ANIMATED = Symbol("animated");
+
+export class SVGAnimatedString {
+  readonly #element: SNElement;
+  readonly #name: string;
+
+  constructor(token?: symbol, element?: SNElement, name?: string) {
+    if (token !== ANIMATED || element == null || name == null)
+      throw new TypeError("Illegal constructor");
+    this.#element = element;
+    this.#name = name;
+  }
+
+  get baseVal(): string {
+    const attributes = this.#element.attributes;
+    if (this.#name !== "href") return attributes.get(this.#name) ?? "";
+    return attributes.get("href") ?? attributes.get("xlink:href") ?? "";
+  }
+
+  set baseVal(value: string) {
+    writeAttribute(this.#element, this.#name, value);
+  }
+
+  get animVal(): string {
+    return this.baseVal;
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "SVGAnimatedString";
+  }
+}
+
+function animated(element: SNElement, name: string): SVGAnimatedString {
+  const map =
+    animatedStrings.get(element) ?? new Map<string, SVGAnimatedString>();
+  animatedStrings.set(element, map);
+  const found = map.get(name) ?? new SVGAnimatedString(ANIMATED, element, name);
+  map.set(name, found);
+  return found;
+}
+
 function urlPart(element: SNElement): URL | null {
-  const href = element.attributes.get("href");
+  const href =
+    element.attributes.get("href") ??
+    (element.namespaceURI === SVG_NAMESPACE
+      ? element.attributes.get("xlink:href")
+      : undefined);
   if (href == null) return null;
   try {
     return new URL(href, roots().document.baseURI);
@@ -1095,7 +1138,7 @@ export class SNElement extends SNContainer {
   private fileList: FileList | null = null;
   readonly kind = "element";
   readonly tag: string;
-  readonly namespaceURI: string;
+  readonly namespaceURI: string | null;
   readonly attributes = new AttributeMap(this);
   scrollPosition = { x: 0, y: 0 };
   naturalWidth = 0;
@@ -1117,10 +1160,14 @@ export class SNElement extends SNContainer {
   slotNodes: Array<SNChild> = [];
   manualNodes: Array<SNChild> = [];
 
-  constructor(nodeId: number, tag: string) {
+  constructor(
+    nodeId: number,
+    tag: string,
+    namespace: string | null = HTML_NAMESPACE,
+  ) {
     super(nodeId);
     this.tag = tag;
-    this.namespaceURI = SVG_TAGS.has(tag) ? SVG_NAMESPACE : HTML_NAMESPACE;
+    this.namespaceURI = namespace;
     if (tag === "template")
       Object.defineProperty(this, "content", {
         get: () => this.templateFragment(),
@@ -1237,12 +1284,14 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "id", value);
   }
 
-  get className(): string {
+  get className(): string | SVGAnimatedString {
+    if (this.namespaceURI === SVG_NAMESPACE) return animated(this, "class");
     return this.attributes.get("class") ?? "";
   }
 
   set className(value: string) {
-    writeAttribute(this, "class", value);
+    if (this.namespaceURI !== SVG_NAMESPACE)
+      writeAttribute(this, "class", value);
   }
 
   get classList(): DOMTokenList {
@@ -1475,12 +1524,17 @@ export class SNElement extends SNContainer {
     writeAttribute(this, "src", next);
   }
 
-  get href(): string {
+  get href(): string | SVGAnimatedString | undefined {
+    if (this.namespaceURI === SVG_NAMESPACE)
+      return URI_REFERENCES.has(this.tag) ? animated(this, "href") : undefined;
+    if (this.namespaceURI !== HTML_NAMESPACE || !HREF_TAGS.has(this.tag))
+      return undefined;
     return urlPart(this)?.href ?? this.attributes.get("href") ?? "";
   }
 
   set href(value: string) {
-    writeAttribute(this, "href", value);
+    if (this.namespaceURI !== SVG_NAMESPACE)
+      writeAttribute(this, "href", value);
   }
 
   get origin(): string {
@@ -2705,7 +2759,9 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   return null;
 }
 
-function textQuery<Result>(request: Record<string, unknown>): Result | null {
+export function textQuery<Result>(
+  request: Record<string, unknown>,
+): Result | null {
   bridge.flush();
   const result = nativeHost()?.text?.(JSON.stringify(request));
   return result == null ? null : (JSON.parse(result) as Result | null);
@@ -2741,27 +2797,47 @@ export function letterPoint(x: number, y: number): [SNText, number] | null {
   return node instanceof SNText ? [node, found[1]] : null;
 }
 
-export function wordBounds(text: string): Array<number> {
-  return textQuery<Array<number>>({ op: "words", text }) ?? [];
-}
-
-export function highlightRects(
-  parts: Array<Array<number>>,
-): Array<Array<number>> {
+export function wordBreaks(text: string): Array<number> {
   return (
-    textQuery<Array<Array<number>>>({ op: "rects", parts, clip: true }) ?? []
+    nativeHost()?.wordBreaks?.(text) ??
+    textQuery<Array<number>>({ op: "words", text }) ??
+    []
   );
 }
 
-export function highlightColor(element: SNElement): string | null {
-  const colors = textQuery<Array<string>>({
+export type HighlightPiece = [
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fragment: number,
+  left: number,
+  top: number,
+  baseline: number,
+  text: string,
+];
+
+export function highlightPieces(
+  parts: Array<Array<number>>,
+): Array<Array<HighlightPiece>> {
+  return textQuery<Array<Array<HighlightPiece>>>({ op: "pieces", parts }) ?? [];
+}
+
+export function highlightStyle(
+  element: SNElement,
+): {
+  color: string;
+  background: string;
+  isSet: boolean;
+  isDark: boolean;
+} | null {
+  const found = textQuery<[string, string, boolean, boolean]>({
     op: "highlight",
     node: element.nodeId,
   });
-  const background = colors?.[1];
-  return background == null || background === "rgba(0, 0, 0, 0)"
-    ? null
-    : background;
+  if (found == null) return null;
+  const [color, background, isSet, isDark] = found;
+  return { color, background, isSet, isDark };
 }
 
 export const textHooks: {
@@ -2971,11 +3047,15 @@ export class SNDocument extends EventTarget {
   createElement(name: string, options?: string | { is?: string }): SNElement {
     const customName =
       typeof options === "object" ? (options.is ?? null) : null;
-    return reacting(() => createElement(name.toLowerCase(), true, customName));
+    return reacting(() =>
+      createElement(name.toLowerCase(), true, customName, HTML_NAMESPACE),
+    );
   }
 
-  createElementNS(_namespace: string | null, name: string): SNElement {
-    return createElement(name);
+  createElementNS(namespace: string | null, name: string): SNElement {
+    const resolved = namespace === "" ? null : namespace;
+    const tag = resolved === HTML_NAMESPACE ? name.toLowerCase() : name;
+    return reacting(() => createElement(tag, true, null, resolved));
   }
 
   createTextNode(data: string): SNText {
@@ -3104,15 +3184,19 @@ function createElement(
   name: string,
   isSynchronous = true,
   customName: string | null = null,
+  namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
-  const element = createBareElement(name);
+  const element = createBareElement(name, namespace);
   element.customName = customName;
   custom.hooks?.created(element, isSynchronous);
   return element;
 }
 
-export function createBareElement(name: string): SNElement {
-  const element = bridge.register(new SNElement(bridge.id(), name));
+export function createBareElement(
+  name: string,
+  namespace: string | null = HTML_NAMESPACE,
+): SNElement {
+  const element = bridge.register(new SNElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
@@ -3188,7 +3272,12 @@ function fromParsed(
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const customName =
     node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
-  const element = createElement(node.tagName, false, customName);
+  const element = createElement(
+    node.tagName,
+    false,
+    customName,
+    node.namespaceURI,
+  );
   watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
@@ -3233,7 +3322,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNText) return createText(node.data);
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
-    const copy = createElement(node.tag, false, node.customName);
+    const copy = createElement(
+      node.tag,
+      false,
+      node.customName,
+      node.namespaceURI,
+    );
     for (const [name, value] of node.attributes.entries())
       writeAttribute(copy, name, value);
     if (node.shadow?.clonable === true) {
@@ -3292,7 +3386,11 @@ type Landing = {
   y?: number;
   block: number | null;
   inline: number | null;
+  deferred?: boolean;
+  removed?: boolean;
 };
+
+type Targets = Pick<Landing, "block" | "inline">;
 
 type SnapRequest =
   | { kind: "end"; x: boolean; y: boolean }
@@ -3303,6 +3401,67 @@ const snapEvents = new WeakMap<
   { changing: string | null; change: string | null }
 >();
 
+const gestures = new WeakMap<SNElement, { x: number; y: number }>();
+
+const frames: {
+  index: number;
+  lag: number;
+  isInside: boolean;
+  isRequested: boolean;
+  queue: Array<{ at: number; target: EventTarget; event: Event }>;
+} = { index: 0, lag: 0, isInside: false, isRequested: false, queue: [] };
+
+function requestFrame(): void {
+  if (frames.isRequested || !("requestAnimationFrame" in globalThis)) return;
+  frames.isRequested = true;
+  requestAnimationFrame(() => {
+    frames.isRequested = false;
+    beginFrame();
+  });
+}
+
+export function beginFrame(): void {
+  if (!frames.isInside) {
+    frames.isInside = true;
+    frames.index += 1;
+    setTimeout(endFrame, 0);
+  }
+  const due = frames.queue.filter(({ at }) => at <= frames.index);
+  frames.queue = frames.queue.filter(({ at }) => at > frames.index);
+  for (const { target, event } of due) dispatch(target, event);
+  if (frames.queue.length > 0) requestFrame();
+}
+
+export function endFrame(): void {
+  frames.isInside = false;
+}
+
+function queueEvent(target: EventTarget, event: Event, at: number): void {
+  const isQueued = frames.queue.some(
+    (queued) =>
+      queued.at === at &&
+      queued.target === target &&
+      queued.event.type === event.type,
+  );
+  if (isQueued) return;
+  event.isTrusted = true;
+  frames.queue.push({ at, target, event });
+  requestFrame();
+}
+
+function scrollTarget(scroller: SNElement): EventTarget {
+  return scroller === roots().html ? roots().document : scroller;
+}
+
+function queueScroll(
+  scroller: SNElement,
+  type: "scroll" | "scrollend",
+  at: number,
+): void {
+  const target = scrollTarget(scroller);
+  queueEvent(target, new Event(type, { bubbles: target !== scroller }), at);
+}
+
 function askCore(request: Record<string, unknown>): unknown {
   const host = nativeHost();
   if (host?.animations == null) return null;
@@ -3310,43 +3469,47 @@ function askCore(request: Record<string, unknown>): unknown {
   return JSON.parse(host.animations(JSON.stringify(request))) as unknown;
 }
 
-function fireSnap(
+function queueSnap(
   scroller: SNElement,
   type: "scrollsnapchanging" | "scrollsnapchange",
-  landing: Pick<Landing, "block" | "inline">,
+  landing: Targets,
+  at: number,
 ): void {
-  const target = (id: number | null): SNElement | null =>
+  const element = (id: number | null): SNElement | null =>
     id == null ? null : (bridge.element(id) ?? null);
+  const target = scrollTarget(scroller);
   const event = new SnapEvent(type, {
-    snapTargetBlock: target(landing.block),
-    snapTargetInline: target(landing.inline),
+    bubbles: target !== scroller,
+    snapTargetBlock: element(landing.block),
+    snapTargetInline: element(landing.inline),
   });
-  event.isTrusted = true;
-  dispatch(scroller, event);
+  queueEvent(target, event, at);
 }
 
-function snapChanging(
-  scroller: SNElement,
-  landing: Pick<Landing, "block" | "inline">,
-): void {
+function snapState(scroller: SNElement): {
+  changing: string | null;
+  change: string | null;
+} {
   const state = snapEvents.get(scroller) ?? { changing: null, change: null };
   snapEvents.set(scroller, state);
+  return state;
+}
+
+function snapChanging(scroller: SNElement, landing: Targets, at: number): void {
+  const state = snapState(scroller);
   const key = `${landing.block} ${landing.inline}`;
   if (state.changing === key) return;
   state.changing = key;
-  fireSnap(scroller, "scrollsnapchanging", landing);
+  queueSnap(scroller, "scrollsnapchanging", landing, at);
 }
 
-function snapChange(
-  scroller: SNElement,
-  landing: Pick<Landing, "block" | "inline">,
-): void {
-  snapChanging(scroller, landing);
-  const state = snapEvents.get(scroller);
+function snapChange(scroller: SNElement, landing: Targets, at: number): void {
+  snapChanging(scroller, landing, at);
+  const state = snapState(scroller);
   const key = `${landing.block} ${landing.inline}`;
-  if (state == null || state.change === key) return;
+  if (state.change === key) return;
   state.change = key;
-  fireSnap(scroller, "scrollsnapchange", landing);
+  queueSnap(scroller, "scrollsnapchange", landing, at);
 }
 
 function scrollWith(
@@ -3381,42 +3544,75 @@ function scrollWith(
     position.x !== scroller.scrollPosition.x ||
     position.y !== scroller.scrollPosition.y;
   if (!isMoving) return;
-  if (landing != null) snapChanging(scroller, landing);
   scroller.scrollPosition = position;
   nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
-  if (landing != null) snapChange(scroller, landing);
+  const at = frames.index + 1 + frames.lag;
+  if (landing != null) snapChanging(scroller, landing, at);
+  queueScroll(scroller, "scroll", at);
+  if (landing != null) snapChange(scroller, landing, at);
+  queueScroll(scroller, "scrollend", at);
 }
 
-function resnap(): void {
+function didSnapTo(scroller: SNElement, landing: Landing): boolean {
+  const { x, y } = scroller.scrollPosition;
+  const left = landing.x == null ? x : Math.round(landing.x);
+  const top = landing.y == null ? y : Math.round(landing.y);
+  if (left === x && top === y) return false;
+  scroller.scrollPosition = { x: left, y: top };
+  nativeHost()?.scrollTo?.(scroller.nodeId, left, top);
+  return true;
+}
+
+function resnapScroller(
+  scroller: SNElement,
+  landing: Landing,
+  at: number,
+  scrollAt: number,
+): void {
+  if (landing.removed === true) {
+    snapEvents.delete(scroller);
+    queueSnap(scroller, "scrollsnapchange", landing, at);
+    return;
+  }
+  if (!snapEvents.has(scroller))
+    snapEvents.set(scroller, {
+      changing: landing.x == null ? null : `${landing.block} ${landing.inline}`,
+      change: null,
+    });
+  const isMoving = didSnapTo(scroller, landing);
+  if (landing.deferred === true) snapChange(scroller, landing, at);
+  else snapChanging(scroller, landing, at);
+  if (isMoving) queueScroll(scroller, "scroll", scrollAt);
+  snapChange(scroller, landing, at);
+  if (isMoving) queueScroll(scroller, "scrollend", scrollAt);
+}
+
+function resnap(isScheduled: boolean): void {
   const landings = askCore({ op: "resnap" });
   if (!Array.isArray(landings)) return;
+  const at = frames.index + (isScheduled && !frames.isInside ? 2 : 1);
+  const deferredAt = isScheduled || frames.isInside ? at : frames.index + 2;
   for (const landing of landings as Array<Landing>) {
     const scroller = landing.id === 0 ? html : bridge.element(landing.id);
-    if (scroller?.isConnected !== true) continue;
-    const key = `${landing.block} ${landing.inline}`;
-    const state = snapEvents.get(scroller) ?? { changing: key, change: key };
-    snapEvents.set(scroller, state);
-    const { x, y } = scroller.scrollPosition;
-    if (landing.x != null && landing.y != null) {
-      const left = Math.round(landing.x);
-      const top = Math.round(landing.y);
-      if (left !== x || top !== y) {
-        scroller.scrollPosition = { x: left, y: top };
-        nativeHost()?.scrollTo?.(scroller.nodeId, left, top);
-      }
-    }
-    snapChange(scroller, landing);
+    if (scroller?.isConnected === true)
+      resnapScroller(
+        scroller,
+        landing,
+        at,
+        landing.deferred === true ? deferredAt : at,
+      );
   }
 }
 
-function followSnap(element: SNElement): void {
-  if (!snapEvents.has(element)) return;
-  const snapped = askCore({ op: "snapped", id: element.nodeId }) as
-    | (Pick<Landing, "block" | "inline"> & { settled: boolean })
-    | null;
-  if (snapped == null) return;
-  if (snapped.settled) snapChange(element, snapped);
-  else snapChanging(element, snapped);
+export function scrollToFragment(
+  target: SNElement | null,
+  isTop: boolean,
+): void {
+  askCore({ op: "snapTarget", target: target?.nodeId ?? null });
+  frames.lag = frames.isInside ? 0 : 1;
+  if (target != null) target.scrollIntoView();
+  else if (isTop) html.scrollTo(0, 0);
+  frames.lag = 0;
 }
 
 type ScrollAlignment = "start" | "center" | "end" | "nearest";
@@ -3565,12 +3761,7 @@ class TextBuilder {
   private breaks = 0;
   private space = false;
   private isLineStart = true;
-  readonly isOriginal: boolean;
   text = "";
-
-  constructor(isOriginal = false) {
-    this.isOriginal = isOriginal;
-  }
 
   private flush(): void {
     if (this.text !== "" && this.breaks > 0) {
@@ -3636,9 +3827,7 @@ function collectTextNode(
   out: TextBuilder,
   parent: SNElement,
 ): void {
-  const data = out.isOriginal
-    ? raw
-    : transformed(raw, computedOf(parent, "text-transform"));
+  const data = transformed(raw, computedOf(parent, "text-transform"));
   if (computedOf(parent, "visibility") !== "visible") {
     out.invisible(data);
     return;
@@ -3716,12 +3905,12 @@ function isRendered(element: SNElement): boolean {
   return true;
 }
 
-export function rangeText(range: Range, isOriginal = false): string {
+function rangeText(range: Range): string {
   const root = snNode(range.commonAncestorContainer);
   const parent = root instanceof SNElement ? root : root.parent;
   if (!(parent instanceof SNElement) || !isRendered(parent))
     return range.toString();
-  const out = new TextBuilder(isOriginal);
+  const out = new TextBuilder();
   const start = snNode(range.startContainer);
   if (
     start instanceof SNText &&
@@ -3735,38 +3924,6 @@ export function rangeText(range: Range, isOriginal = false): string {
 }
 
 selectionHooks.text = (range) => rangeText(range);
-
-function isCollapsedAway(node: SNText): boolean {
-  if (node.data.trim() !== "") return false;
-  const found = textQuery<Array<Array<number>>>({
-    op: "rects",
-    parts: [[node.nodeId, 0, node.data.length]],
-  });
-  return (found?.[0]?.length ?? 0) === 0;
-}
-
-function rangeMarkup(node: SNNode, range: Range): string {
-  if (!range.intersectsNode(treeNode(node))) return "";
-  if (node instanceof SNText) {
-    const data = rangeSlice(node, range);
-    return data == null || isCollapsedAway(node) ? "" : escapeText(data);
-  }
-  if (!(node instanceof SNElement) || computedOf(node, "display") === "none")
-    return "";
-  const open = openTag(node);
-  if (VOID_TAGS.has(node.tag)) return open;
-  const inner = [...node.nodes()]
-    .map((child) => rangeMarkup(child, range))
-    .join("");
-  if (inner === "" && computedOf(node, "user-select") === "none") return "";
-  return `${open}${inner}</${node.tag}>`;
-}
-
-export function rangeHtml(range: Range): string {
-  const root = snNode(range.commonAncestorContainer);
-  if (!(root instanceof SNElement)) return rangeMarkup(root, range);
-  return [...root.nodes()].map((child) => rangeMarkup(child, range)).join("");
-}
 
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
@@ -4339,7 +4496,10 @@ function download(anchor: SNElement, url: URL): void {
 }
 
 function followLink(anchor: SNElement): void {
-  const href = anchor.href;
+  const href =
+    anchor.namespaceURI === SVG_NAMESPACE
+      ? (urlPart(anchor)?.href ?? "")
+      : String(anchor.href);
   if (href === "") return;
   let url: URL;
   try {
@@ -4375,7 +4535,12 @@ function* nodesInOrder(root: SNParent): Generator<SNNode> {
 
 function titleElement(): SNElement | undefined {
   for (const node of nodesInOrder(head)) {
-    if (node instanceof SNElement && node.localName === "title") return node;
+    if (
+      node instanceof SNElement &&
+      node.localName === "title" &&
+      node.namespaceURI === HTML_NAMESPACE
+    )
+      return node;
   }
   return undefined;
 }
@@ -5841,10 +6006,41 @@ export function hostFailed(id: number): void {
 export function hostScrolled(id: number, x: number, y: number): void {
   const element = id === 0 ? html : bridge.element(id);
   if (element == null) return;
-  element.scrollPosition = { x, y };
-  fire(element, "scroll");
-  followSnap(element);
+  const from = element.scrollPosition;
+  const pixel =
+    0.75 /
+    Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
+  if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
+    beginFrame();
+    const start = gestures.get(element) ?? from;
+    gestures.set(element, start);
+    element.scrollPosition = { x, y };
+    queueScroll(element, "scroll", frames.index);
+    const pending = askCore({
+      op: "pending",
+      id: element.nodeId,
+      left: x,
+      top: y,
+      x: x !== start.x,
+      y: y !== start.y,
+    }) as Targets | null;
+    if (pending != null) snapChanging(element, pending, frames.index);
+    beginFrame();
+  }
   for (const listener of layoutListeners) listener();
+}
+
+export function hostScrollEnded(id: number): void {
+  const element = id === 0 ? html : bridge.element(id);
+  if (element == null || !gestures.delete(element)) return;
+  beginFrame();
+  const snapped = askCore({
+    op: "snapped",
+    id: element.nodeId,
+  }) as Targets | null;
+  if (snapped != null) snapChange(element, snapped, frames.index);
+  queueScroll(element, "scrollend", frames.index);
+  beginFrame();
 }
 
 export default createRenderer<{
@@ -5854,7 +6050,8 @@ export default createRenderer<{
   comment: SNComment;
 }>({
   createFragment,
-  createElement,
+  createElement: (name: string, namespace?: string) =>
+    createElement(name, true, null, namespace ?? HTML_NAMESPACE),
   createText,
   createComment,
   getNodeType(node) {

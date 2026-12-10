@@ -38,7 +38,7 @@ internal class BlobFetcher(private val url: String, private val options: Options
 
   object Factory : Fetcher.Factory<Uri> {
     override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
-      if (data.scheme == "blob") BlobFetcher(data.toString(), options) else null
+      data.toString().let { url -> if (url.startsWith("blob:")) BlobFetcher(url, options) else null }
   }
 }
 

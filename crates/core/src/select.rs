@@ -145,7 +145,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "selection",
     "first-line",
     "first-letter",
     "cue",
@@ -226,6 +225,7 @@ pub enum PseudoElement {
     Marker,
     FileSelectorButton,
     Backdrop,
+    Selection,
     Unrendered(&'static str),
 }
 
@@ -238,6 +238,7 @@ impl ToCss for PseudoElement {
             Self::Marker => "::marker",
             Self::FileSelectorButton => "::file-selector-button",
             Self::Backdrop => "::backdrop",
+            Self::Selection => "::selection",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
@@ -409,6 +410,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "placeholder" => PseudoElement::Placeholder,
             "marker" => PseudoElement::Marker,
             "backdrop" => PseudoElement::Backdrop,
+            "selection" => PseudoElement::Selection,
             "file-selector-button" | "-webkit-file-upload-button" => {
                 PseudoElement::FileSelectorButton
             }
@@ -636,7 +638,8 @@ impl selectors::Element for El<'_> {
     }
 
     fn has_local_name(&self, local_name: &str) -> bool {
-        self.data().tag == local_name
+        let tag = &self.data().tag;
+        tag == local_name || self.data().svg && tag.eq_ignore_ascii_case(local_name)
     }
 
     fn has_namespace(&self, ns: &str) -> bool {
@@ -657,9 +660,18 @@ impl selectors::Element for El<'_> {
         local_name: &Name,
         operation: &AttrSelectorOperation<&Name>,
     ) -> bool {
-        self.data()
-            .attr(&local_name.0)
-            .is_some_and(|value| operation.eval_str(value))
+        let data = self.data();
+        let value = data.attr(&local_name.0).or_else(|| {
+            data.svg
+                .then(|| {
+                    data.attrs
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case(&local_name.0))
+                })
+                .flatten()
+                .map(|(_, value)| value.as_str())
+        });
+        value.is_some_and(|value| operation.eval_str(value))
     }
 
     fn match_non_ts_pseudo_class(

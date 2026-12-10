@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 91;
+constexpr int STRIDE = 95;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -553,6 +553,7 @@ struct Host {
   jmethodID share;
   jmethodID readClipboard;
   jmethodID writeClipboard;
+  jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
   jmethodID scrollTo;
@@ -1039,6 +1040,10 @@ struct Host {
       out[84] = argb(node.outline_shades[0]);
       out[85] = argb(node.outline_shades[1]);
       out[86] = node.blend;
+      out[91] = static_cast<int32_t>(node.layer_parent);
+      out[92] = static_cast<int32_t>(node.chain);
+      out[93] = node.proxies;
+      out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -1575,6 +1580,21 @@ struct Host {
       e->DeleteLocalRef(link);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "wordBreaks", function("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value(rt, jsi::Array(rt, 0));
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
+      auto breaks = static_cast<jintArray>(e->CallObjectMethod(owner, wordBreaks, text));
+      e->DeleteLocalRef(text);
+      check(rt, e);
+      jsize length = e->GetArrayLength(breaks);
+      std::vector<jint> values(static_cast<size_t>(length));
+      e->GetIntArrayRegion(breaks, 0, length, values.data());
+      e->DeleteLocalRef(breaks);
+      jsi::Array out(rt, values.size());
+      for (size_t i = 0; i < values.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+      return jsi::Value(rt, out);
+    }));
     bridge.setProperty(rt, "readClipboard", function("readClipboard", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto text = static_cast<jstring>(e->CallObjectMethod(owner, readClipboard));
@@ -1884,6 +1904,10 @@ struct Host {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
 
+  void scrollEnded(uint32_t id) {
+    enter([&] { callBridge("scrollEnded", static_cast<double>(id)); });
+  }
+
   void loaded(uint32_t id, int32_t width, int32_t height) {
     enter([&] { callBridge("loaded", static_cast<double>(id), static_cast<double>(width), static_cast<double>(height)); });
   }
@@ -2015,6 +2039,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->readClipboard = env->GetMethodID(type, "readClipboard", "()Ljava/lang/String;");
   host->writeClipboard = env->GetMethodID(type, "writeClipboard", "(Ljava/lang/String;)V");
+  host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
   host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
@@ -2188,6 +2213,10 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrolled(JNIEnv*, 
   from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
 }
 
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
+  from(handle)->scrollEnded(static_cast<uint32_t>(id));
+}
+
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
   from(handle)->animate(nanos);
 }
@@ -2263,6 +2292,13 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JN
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
   return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
+  if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
+  return out;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,

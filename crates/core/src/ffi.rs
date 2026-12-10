@@ -165,6 +165,10 @@ pub struct SnNode {
     pub effects_key: u64,
     pub blend: u8,
     pub svg: u64,
+    pub layer_parent: u32,
+    pub chain: u32,
+    pub proxies: u8,
+    pub pieces: u64,
 }
 
 #[repr(C)]
@@ -319,7 +323,15 @@ fn fingerprint(node: &SnNode) -> u64 {
     let color = |hasher: &mut rustc_hash::FxHasher, value: SnColor| {
         floats(hasher, &[value.r, value.g, value.b, value.a]);
     };
-    (node.parent, node.index).hash(&mut hasher);
+    (
+        node.parent,
+        node.index,
+        node.layer_parent,
+        node.chain,
+        node.proxies,
+        node.pieces,
+    )
+        .hash(&mut hasher);
     text(&mut hasher, node.tag);
     text(&mut hasher, node.text);
     text(&mut hasher, node.font.family);
@@ -593,6 +605,28 @@ pub struct SnBytes {
 }
 
 #[repr(C)]
+pub struct SnFloats {
+    pub ptr: *const f32,
+    pub len: usize,
+}
+
+/// # Safety
+/// `core` must be live. When the BSP sort splits a plane of the node's 3D rendering context,
+/// the result lists the context root's id (as float bits), then each of the node's fragments:
+/// its position in the context's drawing order, its point count (0 when the fragment is the
+/// whole node), and that many x and y pairs of a clip polygon in the node's own coordinates.
+/// It stays valid until the next frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats {
+    let core = unsafe { &*core };
+    let pieces = core.frames.pieces.get(&id).map_or(&[][..], Vec::as_slice);
+    SnFloats {
+        ptr: pieces.as_ptr(),
+        len: pieces.len(),
+    }
+}
+
+#[repr(C)]
 pub struct SnIds {
     pub ptr: *const u32,
     pub len: usize,
@@ -727,6 +761,10 @@ fn node_of(
     SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
+        layer_parent: slot.target.unwrap_or(u32::MAX),
+        chain: slot.chain.unwrap_or(u32::MAX),
+        proxies: slot.proxies,
+        pieces: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -1055,6 +1093,9 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
     let mut hasher = rustc_hash::FxHasher::default();
     (
         slot.parent,
+        slot.target,
+        slot.chain,
+        slot.proxies,
         ordinal,
         slot.layer.order,
         slot.hidden,
@@ -1069,6 +1110,7 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
 pub struct Frames {
     pub nodes: Vec<SnNode>,
     pub removed: Vec<u32>,
+    pub pieces: HashMap<u32, Vec<f32>>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1089,6 +1131,7 @@ impl Frames {
         let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
+        self.pieces.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
@@ -1128,6 +1171,15 @@ impl Frames {
             let slot = tree.slot(core, position);
             let mut converted = node_of(core, node, style, position, slot);
             converted.index = ordinals[position];
+            let pieces = tree.pieces(position);
+            if !pieces.is_empty() {
+                let mut hasher = rustc_hash::FxHasher::default();
+                for value in pieces {
+                    value.to_bits().hash(&mut hasher);
+                }
+                converted.pieces = hasher.finish().max(1);
+                self.pieces.insert(node.id, pieces.to_vec());
+            }
             let print = fingerprint(&converted);
             if previous.get(&converted.id).map(|sent| sent.print) != Some(print)
                 || forced.contains(&converted.id)

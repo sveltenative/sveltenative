@@ -27,6 +27,7 @@ export async function startOracle(name: string): Promise<Oracle> {
     plugins: sveltenative(),
     server: {
       port: 0,
+      hmr: false,
       fs: { allow: [new URL("../../..", import.meta.url).pathname] },
     },
   });

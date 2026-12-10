@@ -10,7 +10,8 @@ import {
 import { deserialize, serializeMessage, transferList } from "#web/clone";
 import { dispatch, DOMException, Event, MessageEvent } from "#web/events";
 import { IntersectionObserver } from "#web/intersection";
-import { decode, encode, FRAME_VIEW, shell } from "./frame-wire.ts";
+import { shell } from "./frame-shell.ts";
+import { decode, encode, FRAME_VIEW } from "./frame-wire.ts";
 import { DOMTokenList, SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 

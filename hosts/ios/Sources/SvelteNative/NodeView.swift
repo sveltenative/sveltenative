@@ -57,6 +57,10 @@ struct Node {
   var transform: CATransform3D
   var paintOrder: Int
   var isStacking: Bool
+  var layerParent: UInt32
+  var chain: UInt32
+  var proxies: Int
+  var pieces: UInt64
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -130,6 +134,10 @@ struct Node {
     transform.m44 = CGFloat(p.2)
     paintOrder = Int(node.paint_order)
     isStacking = node.stacking
+    layerParent = node.layer_parent
+    chain = node.chain
+    proxies = Int(node.proxies)
+    pieces = node.pieces
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -275,6 +283,29 @@ final class Scroller: UIScrollView {
   }
 }
 
+final class ClipProxy: UIView {
+  let content = UIView()
+  var size = CGSize.zero
+  var radii: Array<CGSize> = []
+
+  init() {
+    super.init(frame: .zero)
+    clipsToBounds = true
+    isUserInteractionEnabled = false
+    content.isUserInteractionEnabled = false
+    addSubview(content)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    nil
+  }
+}
+
 final class NodeView: UIView {
   override class var layerClass: AnyClass { NodeLayer.self }
 
@@ -285,8 +316,6 @@ final class NodeView: UIView {
     "linearDodgeBlendMode", "linearBurnBlendMode",
   ]
   private(set) static var filtered = 0
-  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
-  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
   static let backdrops = NSHashTable<NodeView>.weakObjects()
@@ -302,13 +331,17 @@ final class NodeView: UIView {
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
+  var pieces: Array<Piece> = []
+  var pieceContext: UInt32 = 0
+  private(set) var pieceLayers: Array<CALayer> = []
+  private static let snapshotted = NSHashTable<NodeView>.weakObjects()
+  private static var clock: PieceClock?
   private var filterImage: CALayer?
   private let blank = CALayer()
   private var face: NodeLayer?
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
-  private(set) var lower: UIView?
   private(set) var embedded: UIView?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
@@ -320,15 +353,12 @@ final class NodeView: UIView {
   private var displayScale: CGFloat = 1
   private var displayAlpha: CGFloat = 1
   private var borderRadii = Array(repeating: CGSize.zero, count: 4)
-  private var hasNegative = false
   private var isDirty = false
   var kind = ViewKind.box
   var imageKey: String?
   var vector: SvgLayer?
 
   var contentView: UIView { scroller?.content ?? clipper ?? self }
-
-  func container(for order: Int) -> UIView { order < 0 ? lower ?? contentView : contentView }
 
   init() {
     super.init(frame: .zero)
@@ -348,11 +378,6 @@ final class NodeView: UIView {
   override func didMoveToSuperview() {
     super.didMoveToSuperview()
     placeFilter()
-    if superview == nil, let lower, lower.superview !== self {
-      lower.removeFromSuperview()
-      self.lower = nil
-      Self.hoisted.remove(self)
-    }
   }
 
   func childFrame(_ frame: CGRect) -> CGRect {
@@ -384,64 +409,31 @@ final class NodeView: UIView {
     Self.invalidate(from: self)
   }
 
-  var isLowered: Bool { face != nil }
-
-  func restack(isStacking: Bool, negative: Bool, host: UIView?) -> Bool {
-    hasNegative = negative
-    let lowers = negative && !isStacking
-    var changed = false
-    let wantsLower = lowers && (scroller != nil || clipper != nil)
-    let target = host ?? self
-    if wantsLower, lower?.superview !== target {
-      let under = lower ?? UIView()
-      under.clipsToBounds = true
-      under.isUserInteractionEnabled = false
-      target.insertSubview(under, at: 0)
-      lower = under
-      if host == nil { Self.hoisted.remove(self) } else { Self.hoisted.add(self) }
-      shapeLower()
-      changed = true
-    } else if !wantsLower, let lower {
-      lower.removeFromSuperview()
-      self.lower = nil
-      Self.hoisted.remove(self)
-      changed = true
+  func reface() {
+    guard let backdropLayer else {
+      face?.removeFromSuperlayer()
+      face = nil
+      return
     }
-    let inside = lower.map { $0.superview === self } ?? false
-    let lowered = lowers && (inside || subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 })
-    guard lowered || backdropLayer != nil else {
-      guard let face else { return changed }
-      face.removeFromSuperlayer()
-      self.face = nil
-      return true
-    }
-    let created = face == nil
-    let drawn = face ?? NodeLayer()
+    guard face == nil else { return }
+    let drawn = NodeLayer()
     face = drawn
-    if let lower, inside {
-      layer.insertSublayer(drawn, above: lower.layer)
-    } else if lowered, let above = subviews.first(where: { ($0 as? NodeView).map { $0.paintOrder >= 0 } ?? false }) {
-      layer.insertSublayer(drawn, below: above.layer)
-    } else if let backdropLayer {
-      layer.insertSublayer(drawn, above: backdropLayer)
-    } else {
-      layer.addSublayer(drawn)
-    }
-    return created || changed
+    layer.insertSublayer(drawn, above: backdropLayer)
   }
 
-  static let hoisted = NSHashTable<NodeView>.weakObjects()
-
-  func shapeLower() {
-    guard let lower, let clip = scroller ?? clipper, let host = lower.superview else { return }
-    let frame = host === self ? clip.frame : convert(clip.frame, to: host)
-    if lower.frame != frame { lower.frame = frame }
-    lower.bounds.origin = scroller?.position ?? .zero
-    lower.layer.mask = Self.mask(frame.size, radii: shrink(borderRadii, by: inset))
-  }
-
-  func scrolled() {
-    lower?.bounds.origin = scroller?.position ?? .zero
+  func shape(_ proxy: ClipProxy) {
+    guard let host = proxy.superview else { return }
+    let clip = scroller ?? clipper ?? self
+    let frame = clip.convert(clip.bounds, to: host)
+    if proxy.frame != frame { proxy.frame = frame }
+    let origin = clip.convert(clip.bounds.origin, to: contentView)
+    let shift = CGPoint(x: -origin.x, y: -origin.y)
+    if proxy.content.frame.origin != shift { proxy.content.frame.origin = shift }
+    let radii = shrink(borderRadii, by: inset)
+    guard proxy.size != frame.size || proxy.radii != radii else { return }
+    proxy.size = frame.size
+    proxy.radii = radii
+    proxy.layer.mask = Self.mask(frame.size, radii: radii)
   }
 
   func update(
@@ -497,10 +489,7 @@ final class NodeView: UIView {
       backdropImage = image
       Self.backdrops.add(self)
     }
-    let host = lower?.superview === self ? nil : lower?.superview
-    if (face != nil) != (backdropLayer != nil || (hasNegative && !node.isStacking && host == nil)) {
-      _ = restack(isStacking: node.isStacking, negative: hasNegative, host: host)
-    }
+    if (face != nil) != (backdropLayer != nil) { reface() }
     if let backdropLayer {
       backdropLayer.frame = CGRect(origin: .zero, size: size)
       Self.round(backdropLayer, radii: radii)
@@ -631,7 +620,7 @@ final class NodeView: UIView {
         ] {
           edge.isHidden = true
         }
-        insertSubview(scroller, at: lower?.superview === self ? 1 : 0)
+        insertSubview(scroller, at: 0)
         self.scroller = scroller
       }
       inset = borders
@@ -646,7 +635,6 @@ final class NodeView: UIView {
       self.scroller = nil
       if clipper == nil { inset = .zero }
     }
-    shapeLower()
 
     if node.text.isEmpty || !node.visible {
       textLayer?.removeFromSuperlayer()
@@ -661,13 +649,7 @@ final class NodeView: UIView {
         decoration: node.decoration, baseline: node.baseline, size: size, scale: scale, fonts: engine.generation)
       if text.key != key {
         text.key = key
-        text.show(
-          engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
-          font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
-          baseline: node.baseline, in: CGRect(origin: .zero, size: size),
-          overhang: (node.textStyle.size / 2).rounded(.up),
-          rtl: node.rtl,
-          space: node.color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+        text.show(node, engine: engine, color: node.color, in: CGRect(origin: .zero, size: size))
       }
     }
 
@@ -737,6 +719,139 @@ final class NodeView: UIView {
     displayAlpha = node.opacity * effects.opacity
     filterSteps = node.visible ? effects.filters : []
     applyFilter()
+    applyPieces()
+  }
+
+  private func applyPieces() {
+    filterLayer?.mask = nil
+    guard pieces.count > 1 else {
+      for piece in pieceLayers { piece.removeFromSuperlayer() }
+      pieceLayers = []
+      register()
+      return
+    }
+    while pieceLayers.count < pieces.count - 1 {
+      let host = CALayer()
+      host.addSublayer(CALayer())
+      host.mask = CAShapeLayer()
+      pieceLayers.append(host)
+    }
+    while pieceLayers.count > pieces.count - 1 { pieceLayers.removeLast().removeFromSuperlayer() }
+    let live = CAShapeLayer()
+    live.path = pieces[0].path
+    if let filterLayer { filterLayer.mask = live } else { layer.mask = live }
+    for (host, piece) in zip(pieceLayers, pieces.dropFirst()) {
+      (host.mask as? CAShapeLayer)?.path = piece.path
+    }
+    placePieces()
+    register()
+    Self.invalidate(from: self)
+  }
+
+  private func register() {
+    if filterLayer != nil || !pieceLayers.isEmpty { Self.snapshotted.add(self) } else { Self.snapshotted.remove(self) }
+  }
+
+  var shownLayer: CALayer { filterLayer ?? layer }
+
+  func clearPieces() {
+    pieces = []
+    applyPieces()
+  }
+
+  func placePieces() {
+    let shown = shownLayer
+    for host in pieceLayers {
+      host.bounds = layer.bounds
+      host.anchorPoint = layer.anchorPoint
+      host.position = layer.position
+      host.transform = layer.transform
+      host.opacity = shown.opacity
+      host.compositingFilter = shown.compositingFilter
+    }
+  }
+
+  private func snapshotPieces() {
+    guard !pieceLayers.isEmpty else { return }
+    let rect: CGRect
+    let shot: Any?
+    if let filterImage, !filterSteps.isEmpty {
+      rect = filterImage.frame
+      shot = filterImage.contents
+    } else {
+      (rect, shot, _) = capture(reach: 0)
+    }
+    for host in pieceLayers {
+      guard let image = host.sublayers?.first else { continue }
+      image.frame = rect.isNull ? .zero : rect
+      image.contents = shot
+    }
+  }
+
+  private func capture(reach: CGFloat) -> (CGRect, CGImage?, CGFloat) {
+    let (mask, opacity) = (layer.mask, layer.opacity)
+    layer.mask = nil
+    layer.opacity = 1
+    Effecter.display(layer)
+    var moved: Array<(CALayer, String, Any?)> = []
+    var stack = layer.sublayers ?? []
+    while let current = stack.popLast() {
+      stack.append(contentsOf: current.sublayers ?? [])
+      guard let keys = current.animationKeys(), let presented = current.presentation() else { continue }
+      for key in keys {
+        guard let path = (current.animation(forKey: key) as? CAPropertyAnimation)?.keyPath else { continue }
+        moved.append((current, path, current.value(forKeyPath: path)))
+        current.setValue(presented.value(forKeyPath: path), forKeyPath: path)
+      }
+    }
+    let rect = Effecter.extent(of: layer, in: layer).insetBy(dx: -reach, dy: -reach).integral
+      .intersection(bounds.insetBy(dx: -2048, dy: -2048))
+    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
+    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
+    for (current, path, value) in moved.reversed() { current.setValue(value, forKeyPath: path) }
+    layer.mask = mask
+    layer.opacity = opacity
+    return (rect, shot, scale)
+  }
+
+  private var isAnimating: Bool {
+    var stack = [layer]
+    while let current = stack.popLast() {
+      let now = current.convertTime(CACurrentMediaTime(), from: nil)
+      for key in current.animationKeys() ?? [] {
+        guard let animation = current.animation(forKey: key) else { continue }
+        let span = animation.repeatDuration > 0
+          ? animation.repeatDuration
+          : animation.duration * Double(max(animation.repeatCount, 1)) * (animation.autoreverses ? 2 : 1)
+        if now < animation.beginTime + span { return true }
+      }
+      stack.append(contentsOf: current.sublayers ?? [])
+    }
+    return false
+  }
+
+  static func watchAnimations() {
+    guard clock == nil, snapshotted.allObjects.contains(where: \.isAnimating) else { return }
+    clock = PieceClock()
+  }
+
+  fileprivate static func tickSnapshots() -> Bool {
+    var isRunning = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for view in snapshotted.allObjects where view.isAnimating {
+      isRunning = true
+      view.snapshot()
+      if view.filterLayer == nil {
+        for host in view.pieceLayers { host.opacity = (view.layer.presentation() ?? view.layer).opacity }
+      }
+    }
+    CATransaction.commit()
+    if !isRunning {
+      clock = nil
+      for view in snapshotted.allObjects { invalidate(from: view) }
+    }
+    return isRunning
   }
 
   private func applyFilter() {
@@ -747,6 +862,7 @@ final class NodeView: UIView {
         self.filterLayer = nil
         filterImage = nil
         Self.filtered -= 1
+        register()
       }
       layer.compositingFilter = blendMode
       return
@@ -763,6 +879,7 @@ final class NodeView: UIView {
     layer.compositingFilter = nil
     layer.mask = blank
     placeFilter()
+    register()
     Self.invalidate(from: self)
   }
 
@@ -786,17 +903,9 @@ final class NodeView: UIView {
 
   private func snapshot() {
     isDirty = false
+    defer { snapshotPieces() }
     guard let filterImage, !filterSteps.isEmpty else { return }
-    layer.mask = nil
-    layer.opacity = 1
-    Effecter.display(layer)
-    let reach = Effecter.reach(filterSteps).rounded(.up)
-    let rect = Effecter.extent(of: layer, in: layer).insetBy(dx: -reach, dy: -reach).integral
-      .intersection(bounds.insetBy(dx: -2048, dy: -2048))
-    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
-    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
-    layer.mask = blank
-    layer.opacity = Float(displayAlpha)
+    let (rect, shot, scale) = capture(reach: Effecter.reach(filterSteps).rounded(.up))
     filterImage.frame = rect.isNull ? .zero : rect
     filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
   }
@@ -830,10 +939,10 @@ final class NodeView: UIView {
   }
 
   static func invalidate(from view: UIView) {
-    guard filtered > 0 else { return }
+    guard snapshotted.count > 0 else { return }
     var cursor: UIView? = view
     while let current = cursor {
-      if let node = current as? NodeView, node.filterLayer != nil, !node.isDirty {
+      if let node = current as? NodeView, node.filterLayer != nil || !node.pieceLayers.isEmpty, !node.isDirty {
         node.isDirty = true
         dirty.append(node)
       }
@@ -855,6 +964,7 @@ final class NodeView: UIView {
     }
     for view in textClips.allObjects { view.refreshClipText() }
     for view in backdrops.allObjects { view.refreshBackdrop() }
+    watchAnimations()
   }
 
   private var depth: Int {
@@ -1036,6 +1146,8 @@ struct TextKey: Equatable {
 }
 
 final class TextLayer: CALayer {
+  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
+  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   var key: TextKey?
   private var line: CTLine?
   private var font: CTFont?
@@ -1046,7 +1158,15 @@ final class TextLayer: CALayer {
   private var overhang: CGFloat = 0
   private var rtl = false
 
-  func show(
+  func show(_ node: Node, engine: TextEngine, color: SnColor, in content: CGRect) {
+    show(
+      engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
+      font: engine.font(for: node.textStyle), color: color.cgColor, decoration: node.decoration,
+      baseline: node.baseline, in: content, overhang: (node.textStyle.size / 2).rounded(.up), rtl: node.rtl,
+      space: color.isNarrow && node.decoration.isNarrow ? Self.narrowSpace : Self.wideSpace)
+  }
+
+  private func show(
     _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
     overhang: CGFloat, rtl: Bool, space: CGColorSpace?
   ) {
@@ -1184,5 +1304,28 @@ extension SnColor {
   var cgColor: CGColor? {
     guard a > 0, let space = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
     return CGColor(colorSpace: space, components: [CGFloat(r), CGFloat(g), CGFloat(b), CGFloat(a)])
+  }
+}
+
+struct Piece {
+  let order: Float
+  let path: CGPath?
+}
+
+@MainActor
+private final class PieceClock: NSObject {
+  private var link: CADisplayLink?
+
+  override init() {
+    super.init()
+    let link = CADisplayLink(target: self, selector: #selector(tick))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func tick() {
+    guard !NodeView.tickSnapshots() else { return }
+    link?.invalidate()
+    link = nil
   }
 }

@@ -4,6 +4,7 @@ use taffy::style::Overflow;
 
 use crate::Core;
 use crate::animation::transform::inverse;
+use crate::bsp;
 use crate::container;
 use crate::layout::{Paint, RenderNode};
 use crate::paint::{self, Matrix, Projective};
@@ -38,6 +39,8 @@ pub struct PaintTree {
     pub depths: Vec<f32>,
     pub host_parents: Vec<Option<usize>>,
     pub host_offsets: Vec<[f32; 2]>,
+    pub proxies: Vec<u8>,
+    pub pieces: Vec<Vec<f32>>,
     pub children: Vec<Vec<usize>>,
     pub roots: Vec<usize>,
 }
@@ -87,6 +90,10 @@ impl PaintTree {
         self.keys[index - self.start]
     }
 
+    pub fn pieces(&self, index: usize) -> &[f32] {
+        &self.pieces[index - self.start]
+    }
+
     pub fn children(&self, index: usize) -> &[usize] {
         &self.children[index - self.start]
     }
@@ -94,6 +101,11 @@ impl PaintTree {
     pub fn ordinals(&self) -> Vec<u32> {
         let mut lists: Vec<Vec<usize>> = vec![Vec::new(); self.layers.len() + 1];
         for (at, parent) in self.host_parents.iter().enumerate() {
+            let parent = if self.proxies[at] > 0 {
+                self.parents[at]
+            } else {
+                *parent
+            };
             let slot = parent.map_or(self.layers.len(), |parent| parent - self.start);
             lists[slot].push(at);
         }
@@ -168,18 +180,26 @@ pub struct Slot {
     pub layer: Layer,
     pub hidden: bool,
     pub projection: Option<Projective>,
+    pub target: Option<NodeId>,
+    pub chain: Option<NodeId>,
+    pub proxies: u8,
 }
 
 impl PaintTree {
     pub fn slot(&self, core: &Core, index: usize) -> Slot {
         let at = index - self.start;
         let layer = self.layers[at];
+        let id = |index: usize| core.rendered()[index].id;
+        let proxies = self.proxies[at];
         Slot {
-            parent: self.host_parents[at].map(|parent| core.rendered()[parent].id),
+            parent: self.host_parents[at].map(id),
             offset: self.host_offsets[at],
             layer,
             hidden: self.hidden[at],
             projection: self.projections[at].filter(|_| layer.layered),
+            target: self.parents[at].filter(|_| proxies > 0).map(id),
+            chain: self.chains[at].map(id),
+            proxies,
         }
     }
 }
@@ -422,6 +442,7 @@ impl Core {
         let mut locals: Vec<Option<Projective>> = Vec::with_capacity(length);
         let mut anchors: Vec<[f32; 2]> = Vec::with_capacity(length);
         let mut depths: Vec<f32> = Vec::with_capacity(length);
+        let mut proxies: Vec<u8> = Vec::with_capacity(length);
         for index in range {
             let node = &self.render[index];
             let mut layer = self.layer(node);
@@ -669,9 +690,18 @@ impl Core {
             spaces.push(full);
             locals.push(space_step);
             matrices.push(matrix);
+            let mut proxied = 0u8;
+            let mut cursor = clip;
+            while let Some(at) = cursor
+                && paint_parent.is_none_or(|target| self.is_ancestor(target, at))
+            {
+                proxied = proxied.saturating_add(1);
+                cursor = chains[local(at)];
+            }
+            proxies.push(proxied);
             let anchor = match (clip, root3.filter(|_| layer.layered)) {
                 (Some(_), Some(root)) => anchors[local(root)],
-                (Some(_), None) => [offset[0] - step[0], offset[1] - step[1]],
+                (Some(_), None) if proxied > 0 => [offset[0] - step[0], offset[1] - step[1]],
                 _ => [0.0, 0.0],
             };
             anchors.push(anchor);
@@ -699,6 +729,42 @@ impl Core {
                     .unwrap_or(start + at),
             );
         }
+        let mut contexts: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (at, root) in roots3.iter().enumerate() {
+            let Some(root) = root.filter(|_| layers[at].layered && !hidden[at]) else {
+                continue;
+            };
+            match contexts.iter_mut().find(|(owner, _)| *owner == root) {
+                Some((_, members)) => members.push(start + at),
+                None => contexts.push((root, vec![root, start + at])),
+            }
+        }
+        let mut pieces: Vec<Vec<f32>> = vec![Vec::new(); length];
+        for (root, mut members) in contexts {
+            members.sort_by(|&a, &b| {
+                depths[a - start]
+                    .total_cmp(&depths[b - start])
+                    .then(a.cmp(&b))
+            });
+            let planes: Vec<bsp::Plane> = members
+                .iter()
+                .map(|&index| {
+                    let frame = &self.render[index].frame;
+                    bsp::Plane {
+                        matrix: spaces[index - start].unwrap_or_else(|| self.outer_3d(index)),
+                        size: [frame.width, frame.height],
+                        opaque: self.opaque(index),
+                    }
+                })
+                .collect();
+            let Some(sorted) = bsp::sort(&planes, self.render[root].id) else {
+                continue;
+            };
+            for ((&index, first), list) in members.iter().zip(sorted.first).zip(sorted.pieces) {
+                depths[index - start] = first as f32;
+                pieces[index - start] = list;
+            }
+        }
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); length];
         let mut roots = Vec::new();
         for (at, parent) in parents.iter().enumerate() {
@@ -711,7 +777,11 @@ impl Core {
         let mut host_offsets = Vec::with_capacity(length);
         for at in 0..length {
             let anchor = anchors[at];
-            host_parents.push(clips[at].or(parents[at]));
+            host_parents.push(if proxies[at] > 0 {
+                clips[at]
+            } else {
+                parents[at]
+            });
             host_offsets.push([offsets[at][0] - anchor[0], offsets[at][1] - anchor[1]]);
         }
         let mut tree = PaintTree {
@@ -731,6 +801,8 @@ impl Core {
             depths,
             host_parents,
             host_offsets,
+            proxies,
+            pieces,
             children,
             roots,
         };
@@ -765,6 +837,15 @@ impl Core {
 
     fn preserves_at(&self, index: usize) -> bool {
         self.layer(&self.render[index]).preserves
+    }
+
+    fn opaque(&self, index: usize) -> bool {
+        let node = &self.render[index];
+        node.id == node.node
+            && node.paint == Paint::Box
+            && self.style(node.style_of).is_some_and(|style| {
+                style.opacity >= 1.0 && style.background_color.resolve(style.color).a >= 1.0
+            })
     }
 
     fn outer_3d(&self, index: usize) -> Matrix {

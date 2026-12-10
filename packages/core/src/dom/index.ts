@@ -12,6 +12,7 @@ import {
   hostInput,
   hostLoaded,
   hostScrolled,
+  hostScrollEnded,
   shouldInsertKey,
 } from "#renderer";
 import { settleAfterHostEvents } from "#web/channel";
@@ -63,6 +64,10 @@ native.focused = (id) => {
 };
 native.scrolled = (id, x, y) => {
   hostScrolled(id, x, y);
+  settle();
+};
+native.scrollEnded = (id) => {
+  hostScrollEnded(id);
   settle();
 };
 native.loaded = (id, width, height) => {

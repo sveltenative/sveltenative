@@ -107,6 +107,36 @@ async function conflict(): Promise<unknown> {
   return { outcome, aborted, rejected };
 }
 
+async function late(): Promise<unknown> {
+  const db = await open();
+  const transaction = db.transaction("notes", "readwrite");
+  const events: Array<string> = [];
+  const request = transaction
+    .objectStore("notes")
+    .put({ id: 7, title: "Late" });
+  request.onsuccess = () => {
+    events.push("success");
+  };
+  request.onerror = () => {
+    events.push(
+      `error ${String(request.error?.name)}: ${String(request.error?.message)}`,
+    );
+  };
+  for (const end = performance.now() + 200; performance.now() < end;);
+  transaction.abort();
+  await new Promise<void>((resolve) => {
+    transaction.onabort = () => {
+      events.push("abort");
+      resolve();
+    };
+  });
+  const count = await done(
+    db.transaction("notes").objectStore("notes").count(7),
+  );
+  db.close();
+  return { events, count };
+}
+
 async function keep(): Promise<unknown> {
   const db = await open();
   db.addEventListener("versionchange", (event) => {
@@ -144,6 +174,7 @@ async function run(op: string, value: unknown): Promise<unknown> {
     write: async () => write(value as Array<unknown>),
     read,
     conflict,
+    late,
     keep,
     remove,
     cache: async () => cache(value),
