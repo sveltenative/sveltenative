@@ -95,6 +95,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private var bubbleGeneration = 0
   private var picking: Double?
   private weak var picker: UIViewController?
+  private var valuePicker: ValuePicker?
   private var scale: Float = 0
   private var generation = 0
 
@@ -123,6 +124,11 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "selection.set": select(UInt32(id), detail)
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
+    case "picker.open": openPicker(id, detail)
+    case "picker.complete":
+      guard let valuePicker else { return "false" }
+      valuePicker.complete(detail["value"] as? String)
+      return "true"
     case "file.pick": pick(id, detail)
     case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
     case "upload.start": startUpload(UInt32(id), detail)
@@ -167,6 +173,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     hideBubble()
     picking = nil
     picker?.dismiss(animated: false)
+    valuePicker?.controller?.dismiss(animated: false)
+    valuePicker = nil
   }
 
   private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {
@@ -261,6 +269,26 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     var top = host.window?.rootViewController
     while let next = top?.presentedViewController { top = next }
     return top
+  }
+
+  private func openPicker(_ id: Double, _ detail: Dictionary<String, Any>) {
+    valuePicker?.complete(nil)
+    let text = { (key: String) in detail[key] as? String ?? "" }
+    let number = { (key: String) in CGFloat(detail[key] as? Double ?? 0) }
+    let picker = ValuePicker(type: text("type"), value: text("value")) { [weak self] value in
+      guard let self else { return }
+      valuePicker = nil
+      emit("picker.picked", id, ["value": value ?? NSNull()])
+    }
+    guard let presenter = presenter() else {
+      emit("picker.picked", id, ["value": NSNull()])
+      return
+    }
+    valuePicker = picker
+    picker.present(
+      from: presenter, in: host,
+      anchor: CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height")),
+      low: text("min"), high: text("max"), step: text("step"))
   }
 
   private func pick(_ id: Double, _ detail: Dictionary<String, Any>) {

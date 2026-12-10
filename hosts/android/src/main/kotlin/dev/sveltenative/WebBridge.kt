@@ -56,6 +56,7 @@ internal class WebBridge(
   private var scale = 0f
   private var pickCount = 0
   private var picking: ((List<Uri>) -> Unit)? = null
+  private var valuePicker: ValuePicker? = null
   private var generation = 0
 
   fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
@@ -72,6 +73,12 @@ internal class WebBridge(
       "selection.set" -> select(id.toInt(), detail)
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
+      "picker.open" -> openPicker(id, detail)
+      "picker.complete" -> {
+        val open = valuePicker ?: return "false"
+        open.complete(if (detail.isNull("value")) null else detail.optString("value"))
+        return "true"
+      }
       "file.pick" -> pick(id, detail)
       "file.complete" -> return complete(detail, data ?: ByteArray(0)).toString()
       "upload.start" -> startUpload(id.toInt(), detail)
@@ -97,6 +104,8 @@ internal class WebBridge(
   fun reset() {
     generation++
     picking = null
+    valuePicker?.complete(null)
+    valuePicker = null
     for (socket in sockets.values) socket.cancel()
     sockets.clear()
     for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
@@ -178,6 +187,19 @@ internal class WebBridge(
   private fun hideBubble() {
     bubble?.dismiss()
     bubble = null
+  }
+
+  private fun openPicker(id: Double, detail: JSONObject) {
+    valuePicker?.complete(null)
+    val current = generation
+    val picker =
+      ValuePicker(view.context, detail.optString("type"), detail.optString("value"), detail.optString("min"), detail.optString("max")) {
+        value ->
+        valuePicker = null
+        if (current == generation) emit("picker.picked", id, JSONObject().put("value", value ?: JSONObject.NULL))
+      }
+    valuePicker = picker
+    picker.show()
   }
 
   private fun pick(id: Double, detail: JSONObject) {

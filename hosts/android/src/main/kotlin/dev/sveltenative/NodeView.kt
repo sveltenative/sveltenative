@@ -958,17 +958,24 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val surface = if (isDisabled) palette.disabledFill else palette.fill
     stroke.strokeWidth = line
     if (control == CHECKBOX) {
+      val mixed = flags and INDETERMINATE != 0
+      val marked = checked || mixed
       val corner = 2 * density
-      fill.color = if (checked) on else surface
+      fill.color = if (marked) on else surface
       canvas.drawRoundRect(box, corner, corner, fill)
-      stroke.color = if (checked) on else edge
+      stroke.color = if (marked) on else edge
       canvas.drawRoundRect(box, corner, corner, stroke)
-      if (!checked) return
+      if (!marked) return
       val mark =
         Path().apply {
-          moveTo(w * 0.2f, h * 0.5f)
-          rLineTo(w * 0.2f, h * 0.2f)
-          lineTo(w * 0.8f, h * 0.3f)
+          if (mixed) {
+            moveTo(w * 0.25f, h * 0.5f)
+            lineTo(w * 0.75f, h * 0.5f)
+          } else {
+            moveTo(w * 0.2f, h * 0.5f)
+            rLineTo(w * 0.2f, h * 0.2f)
+            lineTo(w * 0.8f, h * 0.3f)
+          }
         }
       stroke.strokeWidth = h * 0.16f
       stroke.color = if (isDisabled) palette.fill else contrasting(tint, palette.darkMark)
@@ -1123,6 +1130,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private const val DASHED = 3
     private const val WAVY = 4
     const val DARK = 1 shl 9
+    const val INDETERMINATE = 1 shl 11
     const val STACKING = 1 shl 10
 
     private class Palette(
