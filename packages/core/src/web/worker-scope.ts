@@ -154,6 +154,7 @@ define(
     languages,
     onLine: true,
     platform: settings.platform,
+    hardwareConcurrency: native.hardwareConcurrency ?? 1,
   }),
 );
 

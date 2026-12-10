@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { Worker as Thread } from "node:worker_threads";
 import { binding } from "#binding";
 import type { Host } from "./host.ts";
@@ -26,6 +27,14 @@ type Ports = {
   portsClose: (runtime: number, port: number) => void;
   portsTransfer: (from: number, port: number, to: number) => boolean;
   portsNext: (runtime: number) => Delivery | null;
+  blobsRegister: (
+    runtime: number,
+    url: string,
+    kind: string,
+    data: Uint8Array | null,
+  ) => boolean;
+  blobsRevoke: (url: string) => void;
+  blobsRead: (url: string) => { kind: string; data: Uint8Array } | null;
 };
 
 export type WorkerHost = Required<
@@ -38,6 +47,10 @@ export type WorkerHost = Required<
     | "portJoin"
     | "workerStart"
     | "workerTerminate"
+    | "blobRegister"
+    | "blobRevoke"
+    | "blobRead"
+    | "hardwareConcurrency"
   >
 >;
 
@@ -46,6 +59,11 @@ const THREAD = new URL(
   `headless-worker${import.meta.filename.slice(import.meta.filename.lastIndexOf("."))}`,
   import.meta.url,
 );
+
+export function blobSource(url: string): string | null {
+  const found = ports.blobsRead(url);
+  return found == null ? null : new TextDecoder().decode(found.data);
+}
 
 function arrayBuffer(bytes: Uint8Array | null): ArrayBuffer | null {
   if (bytes == null) return null;
@@ -191,6 +209,18 @@ export class HeadlessWorkers {
       workerTerminate: (id) => {
         this.terminate(id);
       },
+      blobRegister: (url, type, data) =>
+        ports.blobsRegister(runtime, url, type, new Uint8Array(data)),
+      blobRevoke: (url) => {
+        ports.blobsRevoke(url);
+      },
+      blobRead: (url) => {
+        const found = ports.blobsRead(url);
+        return found == null
+          ? null
+          : [found.kind, arrayBuffer(found.data) ?? new ArrayBuffer(0)];
+      },
+      hardwareConcurrency: availableParallelism(),
     };
   }
 

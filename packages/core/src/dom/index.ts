@@ -3,8 +3,8 @@ import { host } from "#host";
 import {
   activate,
   connect,
+  didHostKey,
   didPerformAction,
-  didTabFocus,
   elementById,
   flush,
   hostFailed,
@@ -53,8 +53,8 @@ native.action = (id, action, value) => {
   settle();
   return isDone;
 };
-native.tab = (isBackward) => {
-  const isDone = didTabFocus(isBackward);
+native.hardwareKey = (key, isDown, isShift, isRepeat) => {
+  const isDone = didHostKey(key, isDown, isShift, isRepeat);
   settle();
   return isDone;
 };

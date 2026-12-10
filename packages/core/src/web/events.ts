@@ -712,6 +712,7 @@ export type KeyboardEventInit = UIEventInit &
     isComposing?: boolean;
     location?: number;
     keyCode?: number;
+    charCode?: number;
     which?: number;
   };
 
@@ -722,6 +723,7 @@ export class KeyboardEvent extends UIEvent {
   readonly isComposing: boolean;
   readonly location: number;
   readonly keyCode: number;
+  readonly charCode: number;
   readonly which: number;
   readonly ctrlKey: boolean;
   readonly shiftKey: boolean;
@@ -736,6 +738,7 @@ export class KeyboardEvent extends UIEvent {
     this.isComposing = init.isComposing ?? false;
     this.location = init.location ?? 0;
     this.keyCode = init.keyCode ?? 0;
+    this.charCode = init.charCode ?? 0;
     this.which = init.which ?? this.keyCode;
     this.ctrlKey = init.ctrlKey ?? false;
     this.shiftKey = init.shiftKey ?? false;

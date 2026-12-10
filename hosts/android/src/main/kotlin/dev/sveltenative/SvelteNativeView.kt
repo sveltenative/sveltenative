@@ -19,6 +19,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.view.Choreographer
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -313,6 +314,21 @@ public class SvelteNativeView @JvmOverloads public constructor(
     touch(target, down, MotionEvent.ACTION_UP, x, y)
   }
 
+  internal fun press(key: String, shift: Boolean) {
+    val code =
+      when (key) {
+        "Enter" -> KeyEvent.KEYCODE_ENTER
+        " " -> KeyEvent.KEYCODE_SPACE
+        else -> KeyEvent.KEYCODE_TAB
+      }
+    val meta = if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+    val time = SystemClock.uptimeMillis()
+    for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+      val event = KeyEvent(time, time, action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+      if (!rootView.dispatchKeyEvent(event)) hardwareKey(event)
+    }
+  }
+
   internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
     val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
     val steps = maxOf(2, (duration / 16).toInt())
@@ -433,15 +449,22 @@ public class SvelteNativeView @JvmOverloads public constructor(
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
 
-  private val tabListener = OnUnhandledKeyEventListener { _, event -> tab(event) }
+  private val keyListener = OnUnhandledKeyEventListener { _, event -> hardwareKey(event) }
 
-  private fun tab(event: KeyEvent): Boolean {
-    if (event.keyCode != KeyEvent.KEYCODE_TAB || event.isCtrlPressed || event.isAltPressed) return false
-    if (event.action == KeyEvent.ACTION_DOWN) host.tab(event.isShiftPressed)
-    return true
+  private fun hardwareKey(event: KeyEvent): Boolean {
+    val key =
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_TAB -> "Tab"
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
+        KeyEvent.KEYCODE_SPACE -> " "
+        else -> return false
+      }
+    if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || event.action == KeyEvent.ACTION_MULTIPLE) return false
+    val handled = host.hardwareKey(key, event.action == KeyEvent.ACTION_DOWN, event.isShiftPressed, event.repeatCount > 0)
+    return handled || key == "Tab"
   }
 
-  override fun dispatchKeyEvent(event: KeyEvent): Boolean = tab(event) || super.dispatchKeyEvent(event)
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean = hardwareKey(event) || super.dispatchKeyEvent(event)
 
   internal fun reader(): String = accessibility.readerJSON()
 
@@ -846,7 +869,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
     holdFocus()
     accessibility.attach()
-    addOnUnhandledKeyEventListener(tabListener)
+    addOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.registerContentObserver(
       Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
       false,
@@ -880,7 +903,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
     accessibility.detach()
-    removeOnUnhandledKeyEventListener(tabListener)
+    removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)
     backCallback.remove()
     backDispatcher = null

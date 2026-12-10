@@ -22,6 +22,14 @@ final class Images {
 
   var count: Int { sources.count }
 
+  private static func request(_ url: URL) -> ImageRequest {
+    guard url.scheme == "blob" else { return ImageRequest(url: url) }
+    return ImageRequest(id: url.absoluteString) {
+      guard let entry = Blobs.read(url) else { throw URLError(.fileDoesNotExist) }
+      return entry.data
+    }
+  }
+
   var cacheBytes: Int { (pipeline.configuration.imageCache as? ImageCache)?.totalCost ?? 0 }
 
   var cacheLimit: Int { (pipeline.configuration.imageCache as? ImageCache)?.costLimit ?? 0 }
@@ -54,7 +62,7 @@ final class Images {
     let key = "\(url.absoluteString)#\(Int(pixels))"
     guard view.imageKey != key else { return }
     view.imageKey = key
-    var request = ImageRequest(url: url)
+    var request = Self.request(url)
     request.thumbnail = ImageRequest.ThumbnailOptions(maxPixelSize: pixels)
     source.display?.cancel()
     if let cached = pipeline.cache[request]?.image.cgImage {
@@ -73,7 +81,7 @@ final class Images {
   }
 
   func background(_ url: URL) -> CGImage? {
-    let request = ImageRequest(url: url)
+    let request = Self.request(url)
     if let cached = pipeline.cache[request]?.image.cgImage { return cached }
     guard !loading.contains(url) else { return nil }
     loading.insert(url)
@@ -102,7 +110,7 @@ final class Images {
     source.load = Task { [weak self, pipeline] in
       let size: CGSize?
       do {
-        let (data, _) = try await pipeline.data(for: ImageRequest(url: url))
+        let (data, _) = try await pipeline.data(for: Self.request(url))
         size = await Self.naturalSize(of: data)
       } catch {
         size = nil

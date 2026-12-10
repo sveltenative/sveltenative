@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cctype>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -98,6 +100,66 @@ jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
 
 inline uint32_t id(const jsi::Value &value) {
   return value.isNumber() ? static_cast<uint32_t>(value.getNumber()) : 0;
+}
+
+inline SnStr str(const std::string &text) { return {reinterpret_cast<const uint8_t *>(text.data()), text.size()}; }
+
+inline int hexDigit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+inline int base64Digit(uint8_t c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+
+inline std::optional<std::vector<uint8_t>> dataBytes(const std::string &url) {
+  if (url.rfind("data:", 0) != 0) return std::nullopt;
+  size_t comma = url.find(',');
+  if (comma == std::string::npos) return std::nullopt;
+  std::string meta = url.substr(5, comma - 5);
+  meta.erase(std::remove(meta.begin(), meta.end(), ' '), meta.end());
+  std::transform(meta.begin(), meta.end(), meta.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  size_t end = url.find('#', comma);
+  std::vector<uint8_t> decoded;
+  for (size_t index = comma + 1; index < std::min(end, url.size()); ++index) {
+    char c = url[index];
+    if (c == '%' && index + 2 < url.size() && hexDigit(url[index + 1]) >= 0 && hexDigit(url[index + 2]) >= 0) {
+      decoded.push_back(static_cast<uint8_t>(hexDigit(url[index + 1]) * 16 + hexDigit(url[index + 2])));
+      index += 2;
+    } else {
+      decoded.push_back(static_cast<uint8_t>(c));
+    }
+  }
+  if (meta.size() < 7 || meta.compare(meta.size() - 7, 7, ";base64") != 0) return decoded;
+  std::vector<uint8_t> bytes;
+  uint32_t bits = 0;
+  int count = 0;
+  for (uint8_t c : decoded) {
+    if (c == '=' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') continue;
+    int digit = base64Digit(c);
+    if (digit < 0) return std::nullopt;
+    bits = (bits << 6) | static_cast<uint32_t>(digit);
+    count += 6;
+    if (count >= 8) {
+      count -= 8;
+      bytes.push_back(static_cast<uint8_t>((bits >> count) & 0xff));
+    }
+  }
+  return bytes;
+}
+
+inline std::optional<std::vector<uint8_t>> blobBytes(const std::string &url) {
+  SnBlob blob{};
+  if (url.rfind("blob:", 0) != 0 || !sn_blobs_read(str(url), &blob)) return std::nullopt;
+  return std::vector<uint8_t>(blob.data.ptr, blob.data.ptr + blob.data.len);
 }
 
 }
@@ -270,7 +332,10 @@ class Worker {
   }
 
   bool load(facebook::jsi::Runtime &rt, const std::string &url) {
-    auto bytes = platform_->fetch ? platform_->fetch(url) : std::nullopt;
+    std::optional<std::vector<uint8_t>> bytes;
+    if (url.rfind("blob:", 0) == 0) bytes = detail::blobBytes(url);
+    else if (url.rfind("data:", 0) == 0) bytes = detail::dataBytes(url);
+    else if (platform_->fetch) bytes = platform_->fetch(url);
     if (!bytes) return false;
     rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
     return true;
@@ -456,6 +521,27 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     SnBytes result = sn_canvas_run(reinterpret_cast<const double *>(commands.data(rt)), length, views.data(), views.size(), data);
     if (result.len == 0) return jsi::Value::null();
     return detail::arrayBuffer(rt, result.ptr, result.len);
+  }));
+  host.setProperty(rt, "hardwareConcurrency", static_cast<double>(std::max(1u, std::thread::hardware_concurrency())));
+  host.setProperty(rt, "blobRegister", detail::function(rt, "blobRegister", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3 || !args[2].isObject() || !args[2].getObject(rt).isArrayBuffer(rt)) return jsi::Value(false);
+    std::string url = args[0].asString(rt).utf8(rt);
+    std::string kind = args[1].asString(rt).utf8(rt);
+    jsi::ArrayBuffer buffer = args[2].getObject(rt).getArrayBuffer(rt);
+    return jsi::Value(sn_blobs_register(runtime_, detail::str(url), detail::str(kind), {buffer.data(rt), buffer.size(rt)}));
+  }));
+  host.setProperty(rt, "blobRevoke", detail::function(rt, "blobRevoke", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count >= 1) sn_blobs_revoke(detail::str(args[0].asString(rt).utf8(rt)));
+    return jsi::Value::undefined();
+  }));
+  host.setProperty(rt, "blobRead", detail::function(rt, "blobRead", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 1) return jsi::Value::null();
+    SnBlob blob{};
+    if (!sn_blobs_read(detail::str(args[0].asString(rt).utf8(rt)), &blob)) return jsi::Value::null();
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, jsi::String::createFromUtf8(rt, blob.kind.ptr, blob.kind.len));
+    out.setValueAtIndex(rt, 1, detail::arrayBuffer(rt, blob.data.ptr, blob.data.len));
+    return jsi::Value(rt, out);
   }));
   host.setProperty(rt, "portChannel", detail::function(rt, "portChannel", 0, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     uint32_t ports[2] = {0, 0};

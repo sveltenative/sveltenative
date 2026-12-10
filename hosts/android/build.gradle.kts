@@ -89,6 +89,7 @@ dependencies {
   implementation("com.facebook.hermes:hermes-android:$hermesVersion")
   implementation("com.facebook.soloader:nativeloader:0.12.1")
   implementation("androidx.core:core:1.19.1")
+  implementation("androidx.webkit:webkit:1.17.0")
   api("androidx.activity:activity:1.13.0")
   api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
   api("com.squareup.okhttp3:okhttp:5.5.1")

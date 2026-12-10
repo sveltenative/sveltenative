@@ -29,7 +29,7 @@ public object Clients {
 
   internal fun cookies(context: Context): Cookies =
     cookies ?: synchronized(this) {
-      cookies ?: Cookies(context.applicationContext.filesDir.resolve("sveltenative-cookies.json")).also { cookies = it }
+      cookies ?: Cookies(context.applicationContext).also { cookies = it }
     }
 
   internal fun images(context: Context): ImageLoader =
@@ -40,6 +40,7 @@ public object Clients {
         ImageLoader.Builder(application)
           .components {
             add(Images.Probe)
+            add(BlobFetcher.Factory)
             add(OkHttpNetworkFetcherFactory(callFactory = { network }))
           }
           .memoryCache { MemoryCache.Builder().maxSizePercent(application, MEMORY_CACHE_PERCENT).build() }

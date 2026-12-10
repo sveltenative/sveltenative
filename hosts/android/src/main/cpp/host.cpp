@@ -540,6 +540,7 @@ struct Host {
   jmethodID screenshot;
   jmethodID sweep;
   jmethodID tap;
+  jmethodID press;
   jmethodID drag;
   jmethodID prefer;
   jmethodID send;
@@ -1441,6 +1442,15 @@ struct Host {
       check(rt, e);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "press", function("press", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::undefined();
+      JNIEnv* e = env();
+      jstring key = javaString(e, args[0].asString(rt).utf16(rt));
+      e->CallVoidMethod(owner, press, key, static_cast<jboolean>(args[1].getBool()));
+      e->DeleteLocalRef(key);
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "drag", function("drag", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 5) return jsi::Value::undefined();
       jint surface = count > 5 && args[5].isNumber() ? static_cast<jint>(args[5].asNumber()) : -1;
@@ -1824,10 +1834,10 @@ struct Host {
     return result;
   }
 
-  bool tab(bool backward) {
+  bool hardwareKey(const std::string& key, bool down, bool shift, bool repeat) {
     bool result = false;
     enter([&] {
-      jsi::Value out = callBridge("tab", backward);
+      jsi::Value out = callBridge("hardwareKey", jsi::String::createFromUtf8(*runtime, key), down, shift, repeat);
       result = out.isBool() && out.getBool();
     });
     return result;
@@ -2012,6 +2022,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
   host->sweep = env->GetMethodID(type, "sweep", "(IFD)V");
   host->tap = env->GetMethodID(type, "tap", "(FFI)V");
+  host->press = env->GetMethodID(type, "press", "(Ljava/lang/String;Z)V");
   host->drag = env->GetMethodID(type, "drag", "(FFFFDI)V");
   host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
@@ -2143,8 +2154,12 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv*
   return from(handle)->action(static_cast<uint32_t>(id), action, nativeString(env, value));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeTab(JNIEnv*, jobject, jlong handle, jboolean backward) {
-  return from(handle)->tab(backward);
+JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring key,
+                                                                              jboolean down, jboolean shift, jboolean repeat) {
+  const char* chars = env->GetStringUTFChars(key, nullptr);
+  std::string name = chars;
+  env->ReleaseStringUTFChars(key, chars);
+  return from(handle)->hardwareKey(name, down, shift, repeat);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {
@@ -2431,6 +2446,26 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
   delete host;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string address(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  SnBlob blob{};
+  if (!sn_blobs_read({reinterpret_cast<const uint8_t*>(address.data()), address.size()}, &blob)) return nullptr;
+  std::string kind = blob.kind.len == 0 ? std::string() : std::string(reinterpret_cast<const char*>(blob.kind.ptr), blob.kind.len);
+  jbyteArray data = env->NewByteArray(static_cast<jsize>(blob.data.len));
+  env->SetByteArrayRegion(data, 0, static_cast<jsize>(blob.data.len), reinterpret_cast<const jbyte*>(blob.data.ptr));
+  jclass object = env->FindClass("java/lang/Object");
+  jobjectArray out = env->NewObjectArray(2, object, nullptr);
+  jstring type = env->NewStringUTF(kind.c_str());
+  env->SetObjectArrayElement(out, 0, type);
+  env->SetObjectArrayElement(out, 1, data);
+  env->DeleteLocalRef(type);
+  env->DeleteLocalRef(data);
+  env->DeleteLocalRef(object);
+  return out;
 }
 
 JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,

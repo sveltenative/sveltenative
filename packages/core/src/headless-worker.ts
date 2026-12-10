@@ -9,7 +9,7 @@ import { workerData } from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { hermesGlobals } from "./headless-globals.ts";
-import { HeadlessWorkers } from "./headless-workers.ts";
+import { blobSource, HeadlessWorkers } from "./headless-workers.ts";
 
 const FETCH = `fetch(process.argv[1]).then(async (response) => {
   if (!response.ok) process.exit(2);
@@ -84,6 +84,7 @@ const state = { isClosed: false };
 process.on("unhandledRejection", () => {});
 
 function text(url: string): string | null {
+  if (url.startsWith("blob:")) return blobSource(url);
   try {
     if (url.startsWith("file:"))
       return readFileSync(fileURLToPath(url), "utf8");

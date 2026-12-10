@@ -66,7 +66,12 @@ export type Host = Backend & {
   a11y?: () => ArrayBuffer;
   a11yRoles?: () => Array<string>;
   focusOrder?: () => Array<number>;
-  tab?: (isBackward: boolean) => boolean;
+  hardwareKey?: (
+    key: string,
+    isDown: boolean,
+    isShift: boolean,
+    isRepeat: boolean,
+  ) => boolean;
   reader?: () => string;
   scrolled?: (id: number, x: number, y: number) => void;
   scrollEnded?: (id: number) => void;
@@ -128,6 +133,7 @@ export type Host = Backend & {
     done: (result: Record<string, number>) => void,
   ) => void;
   tap?: (x: number, y: number, surface?: number) => void;
+  press?: (key: string, isShift: boolean) => void;
   drag?: (
     x: number,
     y: number,
@@ -168,6 +174,10 @@ export type Host = Backend & {
     data: ArrayBuffer | null,
     ports: Array<number>,
   ) => void;
+  blobRegister?: (url: string, type: string, data: ArrayBuffer) => boolean;
+  blobRevoke?: (url: string) => void;
+  blobRead?: (url: string) => [type: string, data: ArrayBuffer] | null;
+  hardwareConcurrency?: number;
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;

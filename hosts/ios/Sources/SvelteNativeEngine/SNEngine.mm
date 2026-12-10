@@ -616,6 +616,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineTapAtX:args[0].asNumber() y:args[1].asNumber() surface:surface];
     return jsi::Value::undefined();
   });
+  method(host, "press", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePress:string(rt, args[0]) shift:args[1].getBool()];
+    return jsi::Value::undefined();
+  });
   method(host, "drag", 5, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     uint32_t surface = count >= 6 && args[5].isNumber() ? static_cast<uint32_t>(args[5].getNumber()) : UINT32_MAX;
     [engine->_delegate engineDragFromX:args[0].asNumber()
@@ -920,10 +924,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return done;
 }
 
-- (BOOL)tab:(BOOL)backward {
+- (BOOL)hardwareKey:(NSString *)key down:(BOOL)down shift:(BOOL)shift repeat:(BOOL)repeat {
   bool done = false;
   enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "tab", static_cast<bool>(backward));
+    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, key), static_cast<bool>(down), static_cast<bool>(shift),
+                                 static_cast<bool>(repeat));
     done = result.isBool() && result.getBool();
   });
   return done;

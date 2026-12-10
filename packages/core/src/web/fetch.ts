@@ -2,6 +2,7 @@ import type { ReadableStreamDefaultController } from "web-streams-polyfill";
 import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
+import { resolveBlobURL } from "./blob-url.ts";
 import {
   Blob,
   blobBytes,
@@ -287,6 +288,7 @@ type RequestInit = {
 
 const NORMALIZED = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
 const payloads = new WeakMap<Request, Uint8Array<ArrayBuffer>>();
+const blobs = new WeakMap<Request, Blob | null>();
 
 function baseURL(): string | undefined {
   return (globalThis as { location?: { href: string } }).location?.href;
@@ -304,6 +306,16 @@ function requestURL(input: string): string {
       `${CONSTRUCT_REQUEST}Failed to parse URL from ${input}`,
     );
   }
+}
+
+function captureBlob(request: Request, from: Request | null): void {
+  if (!request.url.startsWith("blob:")) return;
+  blobs.set(
+    request,
+    from != null && blobs.has(from)
+      ? (blobs.get(from) ?? null)
+      : resolveBlobURL(request.url),
+  );
 }
 
 function withStatus(response: Response, status: number): Response {
@@ -356,6 +368,7 @@ export class Request extends Body {
     this.mode = init.mode ?? from?.mode ?? "cors";
     this.cache = init.cache ?? from?.cache ?? "default";
     this.redirect = init.redirect ?? from?.redirect ?? "follow";
+    captureBlob(this, from);
     if (stream != null && (this.method === "GET" || this.method === "HEAD"))
       throw new TypeError(
         `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
@@ -374,6 +387,7 @@ export class Request extends Body {
       redirect: this.redirect,
     });
     copy.stream = stream;
+    if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
     if (payload != null) payloads.set(copy, payload);
     return copy;
@@ -461,6 +475,56 @@ export class Response extends Body {
   }
 }
 
+function byteRange(
+  header: string | null,
+  size: number,
+): [start: number, end: number] | null | undefined {
+  if (header == null) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (match == null) return undefined;
+  const [, first = "", last = ""] = match;
+  if (first === "" && last === "") return undefined;
+  if (first === "") {
+    const length = Number(last);
+    if (length === 0 || size === 0) return undefined;
+    return [Math.max(0, size - length), size - 1];
+  }
+  const start = Number(first);
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  if (start >= size || start > end) return undefined;
+  return [start, end];
+}
+
+function blobResponse(
+  request: Request,
+  hasBody: boolean,
+): { response: Response; bytes: Uint8Array<ArrayBuffer> } {
+  const blob = blobs.get(request) ?? null;
+  if (blob == null || request.method !== "GET")
+    throw new TypeError("Failed to fetch");
+  const whole = blobBytes(blob);
+  const range = byteRange(request.headers.get("range"), whole.byteLength);
+  if (range === undefined) throw new TypeError("Failed to fetch");
+  const bytes = range == null ? whole : whole.slice(range[0], range[1] + 1);
+  const headers = new Headers({
+    "content-length": String(bytes.byteLength),
+    "content-type": blob.type,
+  });
+  if (range != null)
+    headers.set(
+      "content-range",
+      `bytes ${range[0]}-${range[1]}/${whole.byteLength}`,
+    );
+  const response = new Response(hasBody ? streamOf(bytes) : null, {
+    status: range == null ? 200 : 206,
+    statusText: "OK",
+    headers,
+  });
+  Object.defineProperty(response, "type", { value: "basic" });
+  response.url = request.url.split("#", 1)[0] ?? request.url;
+  return { response, bytes };
+}
+
 type Pending = {
   resolve: (response: Response) => void;
   reject: (error: unknown) => void;
@@ -531,6 +595,13 @@ export function createFetch(
     sync.fetch = {
       isWorker: native.worker != null,
       send(request, timeout) {
+        if (blobs.has(request)) {
+          try {
+            return blobResponse(request, false);
+          } catch {
+            return "error";
+          }
+        }
         const body = payloads.get(request) ?? null;
         const [json, data] = requestSync(
           request.method,
@@ -564,6 +635,7 @@ export function createFetch(
     const request = new Request(input, init);
     const { signal } = request;
     signal?.throwIfAborted();
+    if (blobs.has(request)) return blobResponse(request, true).response;
     const stream =
       native.web != null && !payloads.has(request) ? request.body : null;
     const body =

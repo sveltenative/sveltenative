@@ -609,6 +609,32 @@ pub fn ports_next(runtime: u32) -> Option<Delivery> {
     })
 }
 
+#[napi(object)]
+pub struct StoredBlob {
+    pub kind: String,
+    pub data: Buffer,
+}
+
+#[napi]
+pub fn blobs_register(runtime: u32, url: String, kind: String, data: Option<Buffer>) -> bool {
+    let data = data.map(|data| data.to_vec()).unwrap_or_default();
+    ports::with(|router| router.register_blob(runtime, &url, kind, data))
+}
+
+#[napi]
+pub fn blobs_revoke(url: String) {
+    ports::with(|router| router.revoke_blob(&url));
+}
+
+#[napi]
+pub fn blobs_read(url: String) -> Option<StoredBlob> {
+    let blob = ports::with(|router| router.blob(&url))?;
+    Some(StoredBlob {
+        kind: blob.kind,
+        data: Buffer::from(blob.bytes.to_vec()),
+    })
+}
+
 #[napi]
 pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buffer>) -> Buffer {
     let borrowed: Vec<&str> = strings.iter().map(String::as_str).collect();
