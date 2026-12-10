@@ -6,7 +6,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Layout
 
-- a percentage `border-radius` resolves against the shorter side of the box for both axes, so `border-radius: 50%` on a box that isn't square draws a pill rather than an ellipse
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
 - logical properties like `margin-inline-start`, `padding-inline-end`, and `inset-inline-start` always map to the left or right side, whatever the `direction` (in right-to-left layouts, set the physical side under a `[dir="rtl"]` selector)
 - `container-type: size` and `inline-size` don't apply size containment, which means a container's size can still depend on its content (give the container a definite size)
