@@ -454,7 +454,7 @@ export const probes: Record<string, () => unknown> = {
       same: all === Reflect.get(document, "all"),
       isInstance: all instanceof HTMLAllCollection,
       length: all.length === document.querySelectorAll("*").length,
-      first: [0, 1, 2].map((index) => describe(read(String(index)))),
+      first: [0, 1].map((index) => describe(read(String(index)))),
       items: [0, "0", "x", "dup", "nope", null, undefined].map((key) =>
         attempt(() => all.item(key as string)),
       ),

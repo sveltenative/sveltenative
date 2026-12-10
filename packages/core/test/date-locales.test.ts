@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "playwright-core";
-import { expect, it } from "vitest";
+import { expect, inject, it } from "vitest";
 import type { DateFormats, DateLocale } from "#date-locale";
 import { dateLocale, EN_US_LOCALE } from "#date-locale";
 import { pickerLabel } from "#temporal";
+
+const { context: PHONE, args: PHONE_ARGS, meta: PHONE_META } = inject("phone");
 
 type Case = {
   type: string;
@@ -108,6 +110,7 @@ async function launch(
     "--no-first-run",
     "--no-default-browser-check",
     `--lang=${language}`,
+    ...PHONE_ARGS,
   ];
   if (process.platform === "darwin")
     args.push("-AppleLanguages", `(${language})`);
@@ -321,9 +324,9 @@ async function render(
 ): Promise<{ expected: Array<string>; actual: Array<string>; week: string }> {
   const { browser, close } = await launch(language);
   try {
-    const context = browser.contexts()[0] ?? (await browser.newContext());
+    const context = await browser.newContext(PHONE);
     const page = await context.newPage();
-    await page.setContent(markup([...CASES, ...SAMPLES]));
+    await page.setContent(PHONE_META + markup([...CASES, ...SAMPLES]));
     const cdp = await context.newCDPSession(page);
     const everything = await read(cdp);
     let shown = everything.slice(0, CASES.length);

@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { phone, PHONE_ARGS, PHONE_META } from "#phone";
 import type { Area, ChromiumSide } from "./shared.ts";
 import { AREAS, cachedChromium, storeChromium } from "./shared.ts";
 
@@ -36,13 +37,13 @@ export async function chromiumSides(
     else sides[area] = cached;
   }
   if (missing.length > 0) {
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({ args: PHONE_ARGS });
     try {
       for (const area of missing) {
-        const page = await browser.newPage();
+        const page = await browser.newPage(phone());
         await page.route(`${ORIGIN}**`, async (route) =>
           route.fulfill({
-            body: "<!doctype html><html><head></head><body></body></html>",
+            body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
             contentType: "text/html; charset=utf-8",
           }),
         );

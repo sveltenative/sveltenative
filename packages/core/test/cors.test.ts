@@ -10,6 +10,8 @@ import { HeadlessWeb, transfer } from "#headless-web";
 import { attachChannel } from "#web/channel";
 import { createFetch, Headers, Request, Response } from "#web/fetch";
 
+const { context: PHONE } = inject("phone");
+
 const PROBE = readFileSync(
   new URL("fixtures/cors-probe.txt", import.meta.url),
   "utf8",
@@ -119,7 +121,7 @@ afterAll(async () => {
 });
 
 it("types, filters, and checks responses across origins as Chromium does", async () => {
-  const page = await browser.newPage();
+  const page = await browser.newPage(PHONE);
   await page.goto(`${a}/page`);
   const expected: unknown = await page.evaluate(
     `(${PROBE})(${JSON.stringify(a)}, ${JSON.stringify(b)})`,

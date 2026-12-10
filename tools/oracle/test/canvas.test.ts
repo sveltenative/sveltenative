@@ -4,12 +4,13 @@ import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { ahem } from "#ahem";
 import { DRAWINGS, measure } from "#canvas";
+import { phone } from "#phone";
 import { mismatch } from "#pixels";
 
 installWindow();
 
 const browser = await chromium.connect(inject("chromium"));
-const page = await browser.newPage();
+const page = await browser.newPage(phone());
 await page.evaluate(
   async (bytes) => {
     const face = new FontFace("Ahem", new Uint8Array(bytes));
