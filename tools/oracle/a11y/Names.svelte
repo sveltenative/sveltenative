@@ -44,3 +44,8 @@
 <button><span style="display: none">gone</span>visible</button>
 <input type="text" aria-placeholder="Aria place" />
 <input type="text" placeholder="Native place" title="Title beats" />
+<div role="button" tabindex="0">
+  <span style="display: inline-block">Boxed</span><span>Run</span><span
+    style="display: inline-flex">Flexed</span
+  >
+</div>

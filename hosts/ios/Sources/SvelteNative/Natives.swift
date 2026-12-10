@@ -36,7 +36,7 @@ private final class Hosted {
 final class Natives {
   static var registered: Array<any Module.Type> = []
 
-  private unowned let owner: SvelteNativeView
+  unowned let owner: SvelteNativeView
   private var loaded: Array<Loaded>?
   private var modules: Dictionary<String, Loaded> = [:]
   private var bound: Dictionary<Double, Loaded> = [:]

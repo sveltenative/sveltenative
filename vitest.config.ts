@@ -4,6 +4,7 @@ import { sveltenative } from "./packages/core/src/vite.ts";
 export default defineConfig({
   plugins: [sveltenative()],
   test: {
+    css: { include: [/@awesome\.me\/webawesome/] },
     server: {
       deps: { inline: ["bits-ui", "vaul-svelte", "svelte-toolbelt", "runed"] },
     },

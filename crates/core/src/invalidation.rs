@@ -113,6 +113,13 @@ impl Map {
                 Component::Host(Some(inner)) | Component::Slotted(inner) => {
                     self.walk(inner, &path, is_nth);
                 }
+                Component::NonTSPseudoClass(crate::select::PseudoClass::HostContext(list)) => {
+                    let mut outer = vec![Combinator::Descendant];
+                    outer.extend_from_slice(&path);
+                    for inner in list.slice() {
+                        self.walk(inner, &outer, is_nth);
+                    }
+                }
                 _ => {}
             }
         }

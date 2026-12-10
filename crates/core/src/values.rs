@@ -156,6 +156,76 @@ fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail>
                 _ => Err(fail()),
             }
         }
+        "round" => {
+            let strategy = input
+                .try_parse(|inner| {
+                    let ident = inner.expect_ident()?.to_ascii_lowercase();
+                    inner.expect_comma()?;
+                    Ok::<_, Fail>(ident)
+                })
+                .unwrap_or_else(|_| "nearest".to_owned());
+            let value = sum(input, units)?;
+            let interval = if input.try_parse(|inner| inner.expect_comma()).is_ok() {
+                sum(input, units)?
+            } else {
+                Term::Num(1.0)
+            };
+            stepped(value, interval, |a, b| {
+                let ratio = a / b;
+                let steps = match strategy.as_str() {
+                    "nearest" => (ratio + 0.5).floor(),
+                    "up" => ratio.ceil(),
+                    "down" => ratio.floor(),
+                    "to-zero" => ratio.trunc(),
+                    _ => return None,
+                };
+                Some(steps * b)
+            })
+        }
+        "mod" | "rem" => {
+            let value = sum(input, units)?;
+            input.expect_comma()?;
+            let interval = sum(input, units)?;
+            let is_mod = name == "mod";
+            stepped(value, interval, |a, b| {
+                let steps = if is_mod {
+                    (a / b).floor()
+                } else {
+                    (a / b).trunc()
+                };
+                Some(a - steps * b)
+            })
+        }
+        "abs" => match sum(input, units)? {
+            Term::Num(value) => Ok(Term::Num(value.abs())),
+            Term::Len(len) if len.pct == 0.0 => Ok(Term::Len(Len::px(len.px.abs()))),
+            Term::Len(_) => Err(fail()),
+        },
+        "sign" => match sum(input, units)? {
+            Term::Num(value) => Ok(Term::Num(sign(value))),
+            Term::Len(len) if len.pct == 0.0 => Ok(Term::Num(sign(len.px))),
+            Term::Len(_) => Err(fail()),
+        },
+        _ => Err(fail()),
+    }
+}
+
+fn sign(value: f32) -> f32 {
+    if value == 0.0 { value } else { value.signum() }
+}
+
+fn stepped(
+    value: Term,
+    interval: Term,
+    step: impl Fn(f32, f32) -> Option<f32>,
+) -> Result<Term, Fail> {
+    match (value, interval) {
+        (Term::Num(a), Term::Num(b)) if b != 0.0 => step(a, b).map(Term::Num).ok_or_else(fail),
+        (Term::Len(a), Term::Len(b)) if a.pct == 0.0 && b.pct == 0.0 && b.px != 0.0 => {
+            step(a.px, b.px)
+                .map(|px| Term::Len(Len::px(px)))
+                .ok_or_else(fail)
+        }
         _ => Err(fail()),
     }
 }

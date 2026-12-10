@@ -11,6 +11,7 @@ import {
   SNElement,
   SNFragment,
   SNNode,
+  SNShadowRoot,
   SNText,
 } from "#renderer";
 import { ValidityState } from "#validity";
@@ -38,6 +39,7 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  uncaughtEvent,
   userActivation,
   UserActivation,
   withEventHandlers,
@@ -46,8 +48,10 @@ import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
+import { elementInterface, installCustomElements } from "./custom-elements.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
+import { HTMLElement } from "./html-element.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
@@ -391,6 +395,29 @@ class Location {
 
 const location = new Location();
 
+const reporting = { isActive: false };
+
+function logUncaught(error: unknown): void {
+  const log: unknown = Reflect.get(console, "error");
+  if (typeof log === "function")
+    Reflect.apply(log, console, ["Uncaught", error]);
+}
+
+function reportError(error: unknown): void {
+  if (reporting.isActive) {
+    logUncaught(error);
+    return;
+  }
+  reporting.isActive = true;
+  try {
+    const event = uncaughtEvent(error, location.href);
+    fireOnWindow(event);
+    if (!event.defaultPrevented) logUncaught(error);
+  } finally {
+    reporting.isActive = false;
+  }
+}
+
 type MediaListener = (event: Event) => void;
 
 class MediaQueryList extends EventTarget {
@@ -589,20 +616,6 @@ const INTERFACES: Record<string, Array<string>> = {
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-function elementInterface(isMatch: (element: SNElement) => boolean): object {
-  const type = class {
-    static [Symbol.hasInstance](value: unknown): boolean {
-      return value instanceof SNElement && isMatch(value);
-    }
-
-    constructor() {
-      throw new TypeError("Illegal constructor");
-    }
-  };
-  Object.setPrototypeOf(type.prototype, SNElement.prototype);
-  return type;
-}
-
 function neverInstance(): object {
   return elementInterface(() => false);
 }
@@ -619,6 +632,7 @@ function interfaces(): Record<string, unknown> {
     HTMLDocument: SNDocument,
     HTMLElement: elementInterface(
       (element) => element.namespaceURI !== SVG_NAMESPACE,
+      HTMLElement,
     ),
     HTMLUnknownElement: elementInterface((element) =>
       Object.values(INTERFACES).every((tags) => !tags.includes(element.tag)),
@@ -628,7 +642,7 @@ function interfaces(): Record<string, unknown> {
     ),
     SVGSVGElement: elementInterface((element) => element.tag === "svg"),
     SVGAElement: neverInstance(),
-    ShadowRoot: neverInstance(),
+    ShadowRoot: SNShadowRoot,
     HTMLObjectElement: neverInstance(),
     HTMLEmbedElement: neverInstance(),
     HTMLFrameElement: neverInstance(),
@@ -804,6 +818,7 @@ export function installWindow(): void {
   define("scrollBy", (x: number, y: number) => {
     html.scrollTo(scrollPosition("x") + x, scrollPosition("y") + y);
   });
+  define("reportError", reportError);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -859,6 +874,7 @@ export function installWindow(): void {
     ...installFonts(),
     ...installStyleSheets(),
     ...installTraversal(),
+    ...installCustomElements(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;

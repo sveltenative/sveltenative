@@ -63,6 +63,9 @@ const DEV_CLIENT = fileURLToPath(new URL(`dev/client${EXT}`, import.meta.url));
 const REMOTE = fileURLToPath(new URL(`dev/remote${EXT}`, import.meta.url));
 const GLOBALS = fileURLToPath(new URL(`web/globals${EXT}`, import.meta.url));
 const DOM = fileURLToPath(new URL(`dom/index${EXT}`, import.meta.url));
+const ELEMENT_BASE = fileURLToPath(
+  new URL(`dom/html-element${EXT}`, import.meta.url),
+);
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SVELTE_SHIM = fileURLToPath(new URL(`kit/svelte${EXT}`, import.meta.url));
 const VITE_CLIENT = fileURLToPath(
@@ -138,6 +141,11 @@ function motionCall(code: string, node: Call): string | null {
   return `$.animation(${slice(element)}, ${fn}, ${params})`;
 }
 
+function injectStyles(code: string): string {
+  if (!code.includes("$.append_styles(")) return code;
+  return `import { appendStyles as __sn_append_styles } from ${JSON.stringify(RENDERER)};\n${code.replaceAll("$.append_styles(", "__sn_append_styles($.effect, ")}`;
+}
+
 function restoreMotion(code: string): string {
   if (!code.includes(TRANSITION_MARKER) && !code.includes(ANIMATE_MARKER))
     return code;
@@ -197,7 +205,7 @@ function inlineStyles(plugin: Plugin): void {
       | null
       | undefined;
     if (result == null) return result;
-    result.code = restoreMotion(result.code);
+    result.code = injectStyles(restoreMotion(result.code));
     const match = VIRTUAL_CSS.exec(result.code);
     if (match == null) return result;
     const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
@@ -376,7 +384,7 @@ function nativeSource(entry: string): Plugin {
         return { code: `${imports([REMOTE])}${code}`, map: null };
       if (file === entryFile)
         return {
-          code: `${imports([...(isBuild ? [GLOBALS] : []), ...(hasDriver ? [REMOTE] : []), INTL_MODULE, DOM])}${code}`,
+          code: `${imports([ELEMENT_BASE, ...(isBuild ? [GLOBALS] : []), ...(hasDriver ? [REMOTE] : []), INTL_MODULE, DOM])}${code}`,
           map: null,
         };
       return null;
@@ -563,6 +571,8 @@ async function serveDevClient(
 
 const UNBUNDLED = ["svelte", "@sveltejs/kit", "@sveltenative/core"];
 
+const ABSENT_CSSSTYLE = "\0sveltenative:absent-cssstyle";
+
 function isSvelteLibrary(json: Record<string, unknown>): boolean {
   return (
     json.svelte != null ||
@@ -659,6 +669,19 @@ function native(
                     ...(await nativeOptimizeDeps(userConfig)),
                     noDiscovery: false,
                     entries: [],
+                    rolldownOptions: {
+                      plugins: [
+                        {
+                          name: "sveltenative:without-cssstyle",
+                          resolveId: (id) =>
+                            id === "cssstyle" ? ABSENT_CSSSTYLE : null,
+                          load: (id) =>
+                            id === ABSENT_CSSSTYLE
+                              ? "module.exports = {};"
+                              : null,
+                        },
+                      ],
+                    },
                   }
                 : { noDiscovery: true, include: [] },
             define: {
@@ -685,6 +708,11 @@ function native(
               rolldownOptions: {
                 input: workerEntry ?? entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
+                onLog(level, log, handler) {
+                  if (log.code === "EVAL" && log.id?.includes("@acemir/cssom"))
+                    return;
+                  handler(level, log);
+                },
                 output: {
                   format: "iife",
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",
@@ -756,7 +784,13 @@ export function nativePlugins({
       ...svelteOptions.compilerOptions,
       experimental: { customRenderer: "@sveltenative/core/internal/renderer" },
     },
-    dynamicCompileOptions: () => ({ generate: "client", hmr: isServe }),
+    dynamicCompileOptions: ({ code }) => ({
+      generate: "client",
+      hmr: isServe,
+      ...(/<svelte:options\s[^>]*\bcustomElement\b/.test(code) && {
+        customElement: true,
+      }),
+    }),
   });
   for (const plugin of nativeSvelte) inlineStyles(plugin);
   return [

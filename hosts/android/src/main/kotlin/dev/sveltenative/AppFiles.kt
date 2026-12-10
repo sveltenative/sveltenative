@@ -24,14 +24,17 @@ internal class AppFiles(private val assets: AssetManager, baseURL: String, priva
     return asset.takeIf { known.getOrPut(it) { runCatching { assets.open(it).close() }.isSuccess } }
   }
 
+  fun type(asset: String): String =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(asset.substringAfterLast('.', "").lowercase())
+      ?: "application/octet-stream"
+
   fun uri(url: String): String = asset(url)?.let { "file:///android_asset/$it" } ?: url
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val request = chain.request()
     val asset = if (request.method == "GET" || request.method == "HEAD") asset(request.url.toString()) else null
     if (asset == null) return chain.proceed(request)
-    val extension = asset.substringAfterLast('.', "").lowercase()
-    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+    val type = type(asset)
     val bytes = assets.open(asset).use { it.readBytes() }
     return Response.Builder()
       .request(request)

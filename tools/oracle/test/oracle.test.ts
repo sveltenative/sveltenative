@@ -1,5 +1,6 @@
+import "#window";
 import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@sveltenative/core/headless";
 import {
   dom,
   internals,
@@ -35,6 +36,8 @@ import {
 import { seekDifferences } from "#seek";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
+installWindow();
+
 const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
@@ -57,7 +60,9 @@ type DomNode = {
   nodeType: number;
   nodeName: string;
   pseudoType?: string;
+  shadowRootType?: string;
   children?: Array<DomNode>;
+  shadowRoots?: Array<DomNode>;
   pseudoElements?: Array<DomNode>;
 };
 
@@ -66,6 +71,9 @@ function elementsUnder(node: DomNode, out: Array<DomNode>): void {
   for (const child of children) {
     if (child.nodeType !== 1) continue;
     out.push(child);
+    const roots = child.shadowRoots ?? [];
+    for (const root of roots)
+      if (root.shadowRootType !== "user-agent") elementsUnder(root, out);
     elementsUnder(child, out);
   }
 }
@@ -121,16 +129,8 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
       if (pseudo == null) continue;
       const rect = bounds(await quadsOf(pseudo.nodeId));
       if (rect == null) continue;
-      const styles = await page.evaluate(
-        ([at, type, properties]) => {
-          const target = document.body.querySelectorAll("*")[at];
-          if (target == null) return {};
-          const computed = getComputedStyle(target, `::${type}`);
-          return Object.fromEntries(
-            properties.map((name) => [name, computed.getPropertyValue(name)]),
-          );
-        },
-        [index, kind, PSEUDO_PROPERTIES] as const,
+      const styles = await page.evaluate<Record<string, string>>(
+        `pseudoStyles(${index}, ${JSON.stringify(kind)}, ${JSON.stringify(PSEUDO_PROPERTIES)})`,
       );
       out.push({ where: `#${index} ::${kind}`, rect, styles });
     }
@@ -205,12 +205,31 @@ function headlessPseudos(
   return out;
 }
 
+function headlessStyles(
+  app: ReturnType<typeof render>,
+  element: HTMLElement,
+): Record<string, string> {
+  const styles: Record<string, string> = {};
+  const isUnstyled = app.style(element, "display") == null;
+  for (const property of COMPARED)
+    styles[property] = isUnstyled
+      ? ""
+      : (app.style(element, property) ?? "(unsupported)");
+  return styles;
+}
+
+async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  app.settle();
+}
+
 async function headlessMeasure(name: string): Promise<Measurement> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: VIEWPORT });
   vi.unstubAllGlobals();
+  await settleMicrotasks(app);
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const elements = [...app.elements()];
@@ -219,9 +238,7 @@ async function headlessMeasure(name: string): Promise<Measurement> {
     const node = own(element);
     pseudos.push(...headlessPseudos(app, element, index));
     const { x, y, width, height } = app.rect(element);
-    const styles: Record<string, string> = {};
-    for (const property of COMPARED)
-      styles[property] = app.style(element, property) ?? "(unsupported)";
+    const styles = headlessStyles(app, element);
     const text: Array<[number, number, number, number]> = [];
     for (const rect of app.textRects(element)) {
       if (rect.width > 0) text.push([rect.x, rect.y, rect.width, rect.height]);
@@ -431,7 +448,7 @@ async function chromiumSeek(name: string, time: number): Promise<Seeked> {
       animation.pause();
       animation.currentTime = ${time};
     }
-    return [...document.body.querySelectorAll("*")].map((element) => {
+    return shadowIncluding().map((element) => {
       const computed = getComputedStyle(element);
       return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
     });
@@ -479,7 +496,7 @@ async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
   return page.evaluate<Seeked>(`(async () => {
     for (const element of document.querySelectorAll("[data-scroll]")) element.scrollTop = ${offset};
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return [...document.body.querySelectorAll("*")].map((element) => {
+    return shadowIncluding().map((element) => {
       const computed = getComputedStyle(element);
       return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
     });
@@ -570,20 +587,9 @@ function gridPoints(): Array<[number, number]> {
 
 async function chromiumPaint(name: string): Promise<Painted> {
   await oracle.open(name);
-  const hits = await page.evaluate((points) => {
-    const all = [
-      ...document.body.querySelectorAll<HTMLElement | SVGElement>("*"),
-    ];
-    for (const [index, element] of all.entries())
-      element.dataset.paint = String(index);
-    const positions = new Map<Element, number>(
-      all.map((element, index) => [element, index]),
-    );
-    return points.map(([x, y]) => {
-      const target = document.elementFromPoint(x, y);
-      return [target == null ? -1 : (positions.get(target) ?? -1)];
-    });
-  }, gridPoints());
+  const hits = await page.evaluate<Array<Array<number>>>(
+    `paintHits(${JSON.stringify(gridPoints())})`,
+  );
   const snapshot = (await cdp.send("DOMSnapshot.captureSnapshot", {
     computedStyles: [],
     includePaintOrder: true,
