@@ -121,11 +121,12 @@ function readerFor(root: AXNode): ReaderTree {
   const visit = (node: AXNode): void => {
     const kind = node.kind ?? "none";
     if (kind !== "none" && (kind !== "text" || (node.name ?? "") !== "")) {
+      const checked = node.checked ?? node.pressed;
       elements.push({
         id: node.id,
         kind,
         label: node.name ?? "",
-        checked: node.checked ?? node.pressed,
+        ...(checked != null && { checked }),
         frame: [0, 0, 0, 0],
       });
       if (kind !== "embedded") return;
