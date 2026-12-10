@@ -40,7 +40,7 @@ pub struct PaintTree {
     pub host_parents: Vec<Option<usize>>,
     pub host_offsets: Vec<[f32; 2]>,
     pub proxies: Vec<u8>,
-    pub cuts: Vec<Vec<f32>>,
+    pub pieces: Vec<Vec<f32>>,
     pub children: Vec<Vec<usize>>,
     pub roots: Vec<usize>,
 }
@@ -90,8 +90,8 @@ impl PaintTree {
         self.keys[index - self.start]
     }
 
-    pub fn cuts(&self, index: usize) -> &[f32] {
-        &self.cuts[index - self.start]
+    pub fn pieces(&self, index: usize) -> &[f32] {
+        &self.pieces[index - self.start]
     }
 
     pub fn children(&self, index: usize) -> &[usize] {
@@ -728,8 +728,8 @@ impl Core {
                 None => contexts.push((root, vec![root, start + at])),
             }
         }
-        let mut sorted = Vec::new();
-        for (_, mut members) in contexts {
+        let mut pieces: Vec<Vec<f32>> = vec![Vec::new(); length];
+        for (root, mut members) in contexts {
             members.sort_by(|&a, &b| {
                 depths[a - start]
                     .total_cmp(&depths[b - start])
@@ -746,13 +746,13 @@ impl Core {
                     }
                 })
                 .collect();
-            let Some(last) = bsp::order(&planes) else {
+            let Some(sorted) = bsp::sort(&planes, self.render[root].id) else {
                 continue;
             };
-            for (layer, &index) in members.iter().enumerate() {
-                depths[index - start] = last[layer] as f32;
+            for ((&index, first), list) in members.iter().zip(sorted.first).zip(sorted.pieces) {
+                depths[index - start] = first as f32;
+                pieces[index - start] = list;
             }
-            sorted.push((members, planes));
         }
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); length];
         let mut roots = Vec::new();
@@ -791,7 +791,7 @@ impl Core {
             host_parents,
             host_offsets,
             proxies,
-            cuts: vec![Vec::new(); length],
+            pieces,
             children,
             roots,
         };
@@ -800,21 +800,6 @@ impl Core {
             list.sort_by(|&a, &b| tree.rank(a - start, b - start));
         }
         tree.children = children;
-        if !sorted.is_empty() {
-            let mut position = vec![0; length];
-            for (at, index) in tree.painted().into_iter().enumerate() {
-                position[index - start] = at;
-            }
-            for (members, planes) in sorted {
-                let drawn: Vec<usize> = members
-                    .iter()
-                    .map(|&index| position[index - start])
-                    .collect();
-                for (cuts, index) in bsp::holes(&planes, &drawn).into_iter().zip(members) {
-                    tree.cuts[index - start] = cuts;
-                }
-            }
-        }
         tree
     }
 
@@ -848,18 +833,7 @@ impl Core {
         node.id == node.node
             && node.paint == Paint::Box
             && self.style(node.style_of).is_some_and(|style| {
-                style.opacity >= 1.0
-                    && style.background_color.resolve(style.color).a >= 1.0
-                    && style.paint.clips.last() == Some(&0)
-                    && style.paint.filters.is_empty()
-                    && style.paint.blend == 0
-                    && style.svg.clip_path.is_none()
-                    && style.svg.mask.is_none()
-                    && style
-                        .border_radius
-                        .iter()
-                        .flatten()
-                        .all(|radius| radius.px == 0.0 && radius.pct == 0.0)
+                style.opacity >= 1.0 && style.background_color.resolve(style.color).a >= 1.0
             })
     }
 

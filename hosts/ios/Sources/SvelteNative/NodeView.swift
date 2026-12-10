@@ -60,7 +60,7 @@ struct Node {
   var layerParent: UInt32
   var chain: UInt32
   var proxies: Int
-  var cuts: UInt64
+  var pieces: UInt64
   var pointerEvents: Bool
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
@@ -137,7 +137,7 @@ struct Node {
     layerParent = node.layer_parent
     chain = node.chain
     proxies = Int(node.proxies)
-    cuts = node.cuts
+    pieces = node.pieces
     pointerEvents = node.pointer_events
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
@@ -330,7 +330,10 @@ final class NodeView: UIView {
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
-  var cuts: CGPath?
+  var pieces: Array<Piece> = []
+  var pieceContext: UInt32 = 0
+  private(set) var pieceLayers: Array<CALayer> = []
+  private static var pieced = 0
   private var filterImage: CALayer?
   private let blank = CALayer()
   private var face: NodeLayer?
@@ -713,18 +716,66 @@ final class NodeView: UIView {
     displayAlpha = node.opacity * effects.opacity
     filterSteps = node.visible ? effects.filters : []
     applyFilter()
-    applyCuts()
+    applyPieces()
   }
 
-  private func applyCuts() {
-    let target = filterLayer ?? layer
-    guard let cuts else {
-      if target !== layer { target.mask = nil }
+  private func applyPieces() {
+    guard pieces.count > 1 else {
+      if !pieceLayers.isEmpty {
+        for piece in pieceLayers { piece.removeFromSuperlayer() }
+        pieceLayers = []
+        Self.pieced -= 1
+      }
       return
     }
-    let mask = CAShapeLayer()
-    mask.path = cuts
-    target.mask = mask
+    if pieceLayers.isEmpty { Self.pieced += 1 }
+    while pieceLayers.count < pieces.count - 1 {
+      let host = CALayer()
+      host.addSublayer(CALayer())
+      host.mask = CAShapeLayer()
+      pieceLayers.append(host)
+    }
+    while pieceLayers.count > pieces.count - 1 { pieceLayers.removeLast().removeFromSuperlayer() }
+    let live = CAShapeLayer()
+    live.path = pieces[0].path
+    layer.mask = live
+    for (host, piece) in zip(pieceLayers, pieces.dropFirst()) {
+      (host.mask as? CAShapeLayer)?.path = piece.path
+    }
+    placePieces()
+    Self.invalidate(from: self)
+  }
+
+  func clearPieces() {
+    pieces = []
+    applyPieces()
+  }
+
+  func placePieces() {
+    for host in pieceLayers {
+      host.bounds = layer.bounds
+      host.anchorPoint = layer.anchorPoint
+      host.position = layer.position
+      host.transform = layer.transform
+      host.opacity = layer.opacity
+      host.compositingFilter = layer.compositingFilter
+    }
+  }
+
+  private func snapshotPieces() {
+    guard !pieceLayers.isEmpty else { return }
+    let mask = layer.mask
+    layer.mask = nil
+    Effecter.display(layer)
+    let rect = Effecter.extent(of: layer, in: layer).intersection(bounds.insetBy(dx: -2048, dy: -2048)).integral
+    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
+    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
+    layer.mask = mask
+    for host in pieceLayers {
+      guard let image = host.sublayers?.first else { continue }
+      image.frame = rect.isNull ? .zero : rect
+      image.contents = shot
+    }
   }
 
   private func applyFilter() {
@@ -774,6 +825,7 @@ final class NodeView: UIView {
 
   private func snapshot() {
     isDirty = false
+    snapshotPieces()
     guard let filterImage, !filterSteps.isEmpty else { return }
     layer.mask = nil
     layer.opacity = 1
@@ -818,10 +870,10 @@ final class NodeView: UIView {
   }
 
   static func invalidate(from view: UIView) {
-    guard filtered > 0 else { return }
+    guard filtered > 0 || pieced > 0 else { return }
     var cursor: UIView? = view
     while let current = cursor {
-      if let node = current as? NodeView, node.filterLayer != nil, !node.isDirty {
+      if let node = current as? NodeView, node.filterLayer != nil || !node.pieceLayers.isEmpty, !node.isDirty {
         node.isDirty = true
         dirty.append(node)
       }
@@ -1169,4 +1221,9 @@ extension SnColor {
     guard a > 0, let space = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
     return CGColor(colorSpace: space, components: [CGFloat(r), CGFloat(g), CGFloat(b), CGFloat(a)])
   }
+}
+
+struct Piece {
+  let order: Float
+  let path: CGPath?
 }

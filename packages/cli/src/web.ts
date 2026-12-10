@@ -447,6 +447,15 @@ export class WebDevice {
     }
   }
 
+  private async screenshot(
+    page: Page,
+    args: Array<string>,
+  ): Promise<{ png: string }> {
+    if (args.length > 0) await this.drive("scroll", args);
+    const png = await page.screenshot();
+    return { png: png.toString("base64") };
+  }
+
   private async drive(op: Op, args: Array<string>): Promise<unknown> {
     if (this.started == null) throw new Error("the browser has not started");
     const { page, cdp } = this.started;
@@ -467,8 +476,7 @@ export class WebDevice {
         return accessibilityTree(cdp);
       }
       case "screenshot": {
-        const png = await page.screenshot();
-        return { png: png.toString("base64") };
+        return this.screenshot(page, args);
       }
       case "tap": {
         const point =

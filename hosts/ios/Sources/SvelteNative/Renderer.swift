@@ -12,7 +12,7 @@ final class Entry {
   var proxies: Array<ClipProxy> = []
   var stamp = 0
   var effects = Effects.none
-  var cuts: (key: UInt64, path: CGPath?) = (0, nil)
+  var pieces: (key: UInt64, context: UInt32, list: Array<Piece>) = (0, 0, [])
 
   init(_ node: Node) {
     self.node = node
@@ -28,6 +28,7 @@ final class Renderer {
   let compositor = Compositor()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
+  private var pieced: Set<UInt32> = []
   private unowned let owner: SvelteNativeView
   private let text: TextEngine
   private var top = UInt32(0)
@@ -202,6 +203,7 @@ final class Renderer {
       guard let entry = entries[id], let view = entry.view, entry.stamp != stamp else { continue }
       view.accessibilityLabel = label(entry)
     }
+    arrangePieces()
     shapeProxies()
     NodeView.flush()
     last = (changes.count, removed.count, configured - start)
@@ -305,8 +307,10 @@ final class Renderer {
 
   private func refresh(_ entry: Entry) {
     let node = entry.node
-    if node.cuts != entry.cuts.key {
-      entry.cuts = (node.cuts, node.cuts == 0 ? nil : owner.cuts(node.id))
+    if node.pieces != entry.pieces.key {
+      let (context, list) = node.pieces == 0 ? (0, []) : owner.pieces(node.id)
+      entry.pieces = (node.pieces, context, list)
+      if node.pieces == 0 { pieced.remove(node.id) } else { pieced.insert(node.id) }
     }
     guard node.effectsKey != entry.effects.key else { return }
     entry.effects = node.hasEffects ? owner.paint(node.id, key: node.effectsKey) : .none
@@ -441,6 +445,7 @@ final class Renderer {
     regions[entry.node.id] = nil
     if let control = view.control, control.isFirstResponder { owner.resign(control) }
     view.embed(nil)
+    view.clearPieces()
     view.removeFromSuperview()
     entry.proxies.first?.removeFromSuperview()
     entry.proxies = []
@@ -475,7 +480,8 @@ final class Renderer {
     for (index, background) in effects.backgrounds.enumerated() where background.kind == 1 {
       effects.backgrounds[index].place(backgroundImage(background.url, for: node.id))
     }
-    view.cuts = entry.cuts.path
+    view.pieces = entry.pieces.list
+    view.pieceContext = entry.pieces.context
     view.update(
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
@@ -587,6 +593,33 @@ final class Renderer {
       for child in wanted { container.bringSubviewToFront(child) }
     }
     placeFilters(in: container)
+  }
+
+  private func arrangePieces() {
+    var containers: Array<UIView> = []
+    for id in pieced {
+      guard let container = entries[id]?.view?.superview, !containers.contains(where: { $0 === container }) else {
+        continue
+      }
+      containers.append(container)
+    }
+    for container in containers {
+      let members = container.subviews.compactMap { $0 as? NodeView }.filter { !$0.pieces.isEmpty }
+      for context in Set(members.map(\.pieceContext)) {
+        let items = members.filter { $0.pieceContext == context }
+          .flatMap { view in
+            view.pieces.enumerated().map { at, piece in
+              (piece.order, at == 0 ? view.layer : view.pieceLayers[at - 1], at == 0)
+            }
+          }
+          .sorted { $0.0 < $1.0 }
+        var previous: CALayer?
+        for (_, layer, live) in items {
+          if !live, let previous { container.layer.insertSublayer(layer, above: previous) }
+          previous = layer
+        }
+      }
+    }
   }
 
   private func placeFilters(in container: UIView) {

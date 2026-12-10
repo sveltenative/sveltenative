@@ -279,23 +279,28 @@ private let measure: SnMeasure = { context, text, font in
     SvgDrawing(sn_core_svg_image(core, id, Float(size.width), Float(size.height))).image(size: size)
   }
 
-  func cuts(_ id: UInt32) -> CGPath? {
-    let list = sn_core_cuts(core, id)
-    guard list.len > 0, let base = list.ptr else { return nil }
+  func pieces(_ id: UInt32) -> (UInt32, Array<Piece>) {
+    let list = sn_core_pieces(core, id)
+    guard list.len > 0, let base = list.ptr else { return (0, []) }
     let values = UnsafeBufferPointer(start: base, count: list.len)
-    let holes = CGMutablePath()
-    var at = 0
+    var pieces: Array<Piece> = []
+    var at = 1
     while at < values.count {
-      let count = Int(values[at])
-      let start = at + 1
-      holes.addLines(between: (0..<count).map {
-        CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
-      })
-      holes.closeSubpath()
+      let count = Int(values[at + 1])
+      let start = at + 2
+      var path: CGPath?
+      if count > 0 {
+        let polygon = CGMutablePath()
+        polygon.addLines(between: (0..<count).map {
+          CGPoint(x: CGFloat(values[start + $0 * 2]), y: CGFloat(values[start + $0 * 2 + 1]))
+        })
+        polygon.closeSubpath()
+        path = polygon
+      }
+      pieces.append(Piece(order: values[at], path: path))
       at = start + count * 2
     }
-    return CGPath(rect: CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000), transform: nil)
-      .subtracting(holes)
+    return (values[0].bitPattern, pieces.sorted { $0.order < $1.order })
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {

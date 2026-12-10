@@ -384,7 +384,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
-  internal fun cuts(id: Int): FloatArray = host.cuts(id)
+  internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
   internal fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = host.layerTile(raw, width, height)
 

@@ -1,29 +1,55 @@
-<div class="scene">
-  <div class="stage">
-    <div class="plane first">a</div>
-    <div class="plane second">b</div>
+<div class="grid">
+  <div class="scene">
+    <div class="stage">
+      <div class="plane left">a</div>
+      <div class="plane right"></div>
+    </div>
   </div>
-</div>
-<div class="scene tilted">
-  <div class="stage">
-    <div class="plane first">c</div>
-    <div class="plane third">d</div>
-    <div class="plane fourth">e</div>
+  <div class="scene tilted">
+    <div class="stage">
+      <div class="plane left"></div>
+      <div class="plane flat"></div>
+      <div class="plane far"></div>
+    </div>
+  </div>
+  <div class="scene">
+    <div class="stage">
+      <div class="plane left"></div>
+      <div class="plane right faint"></div>
+    </div>
+  </div>
+  <div class="scene">
+    <div class="stage">
+      <div class="plane left faint"></div>
+      <div class="plane right faint"></div>
+    </div>
+  </div>
+  <div class="scene">
+    <div class="stage">
+      <div class="plane left round"></div>
+      <div class="plane right"></div>
+    </div>
   </div>
 </div>
 
 <style>
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px;
+  }
+
   .scene {
-    width: 240px;
-    height: 160px;
-    margin: 20px auto;
-    perspective: 500px;
+    width: 170px;
+    height: 130px;
+    perspective: 400px;
   }
 
   .stage {
     position: relative;
-    width: 240px;
-    height: 160px;
+    width: 170px;
+    height: 130px;
     transform-style: preserve-3d;
   }
 
@@ -34,29 +60,41 @@
 
   .plane {
     position: absolute;
-    left: 40px;
-    top: 20px;
-    width: 160px;
-    height: 120px;
+    left: 15px;
+    top: 10px;
+    width: 120px;
+    height: 100px;
   }
 
-  .first {
+  .left {
     background: crimson;
     transform: rotateY(40deg);
   }
 
-  .second {
+  .right {
     background: royalblue;
     transform: rotateY(-40deg);
   }
 
-  .third {
+  .flat {
     background: seagreen;
     transform: rotateX(50deg);
   }
 
-  .fourth {
+  .far {
     background: orange;
-    transform: translateZ(-30px) rotateY(-60deg);
+    transform: translateZ(-25px) rotateY(-60deg);
+  }
+
+  .left.faint {
+    background: rgb(220 20 60 / 60%);
+  }
+
+  .right.faint {
+    background: rgb(65 105 225 / 50%);
+  }
+
+  .round {
+    border-radius: 28px;
   }
 </style>
