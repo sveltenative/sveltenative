@@ -125,6 +125,7 @@ pub struct Element {
     pub shadow: Option<NodeId>,
     pub assigned: Vec<NodeId>,
     pub states: Vec<String>,
+    pub aria_defaults: Option<Box<Vec<(String, String)>>>,
 }
 
 pub const NO_FILE: &str = "No file chosen";
@@ -192,6 +193,7 @@ impl Element {
             shadow: None,
             assigned: Vec::new(),
             states: Vec::new(),
+            aria_defaults: None,
         }
     }
 
@@ -234,6 +236,16 @@ impl Element {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    pub fn aria(&self, name: &str) -> Option<&str> {
+        self.attr(name).or_else(|| {
+            self.aria_defaults
+                .iter()
+                .flat_map(|defaults| defaults.iter())
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        })
     }
 
     pub fn set_attr(&mut self, name: &str, value: &str) {

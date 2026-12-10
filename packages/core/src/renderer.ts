@@ -85,6 +85,7 @@ const OP = {
   attachShadow: 19,
   assignSlot: 20,
   setCustomStates: 21,
+  setDefaultAria: 22,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -139,7 +140,10 @@ export type CustomHooks = {
   ) => void;
   enter: () => void;
   leave: () => void;
+  formReset: (element: SNElement) => void;
 };
+
+export type FormAssociation = { value: unknown; validity: Validity };
 
 const custom: { hooks: CustomHooks | null } = { hooks: null };
 
@@ -411,6 +415,33 @@ export function setDefined(element: SNElement, isDefined: boolean): void {
   if (element.definedState === state) return;
   element.definedState = state;
   emitState(element);
+}
+
+export function associate(element: SNElement): void {
+  element.association ??= {
+    value: null,
+    validity: { flags: new Set(), message: "" },
+  };
+  validated.add(element);
+  markValidity();
+}
+
+export function revalidate(): void {
+  markValidity();
+}
+
+export function setDefaultAria(
+  element: SNElement,
+  defaults: Map<string, string>,
+): void {
+  const lines = [...defaults].map(
+    ([name, value]) => `${name}=${value.replaceAll("\n", " ")}`,
+  );
+  bridge.emit(
+    OP.setDefaultAria,
+    element.nodeId,
+    bridge.string(lines.join("\n")),
+  );
 }
 
 export function setCustomStates(
@@ -962,6 +993,7 @@ export class SNElement extends SNContainer {
   focusState = 0;
   definedState = 0;
   customName: string | null = null;
+  association: FormAssociation | null = null;
   validityState = 0;
   customValidity = "";
   isValueDirty = false;
@@ -1574,12 +1606,7 @@ export class SNElement extends SNContainer {
   }
 
   get form(): SNElement | null {
-    const owner = this.attributes.get("form");
-    if (owner != null) {
-      const found = byId(owner);
-      return found?.tag === "form" ? found : null;
-    }
-    return closest(this, (element) => element.tag === "form");
+    return formOwner(this);
   }
 
   get isTextControl(): boolean {
@@ -1917,7 +1944,6 @@ reflect(SNElement.prototype, {
   formTarget: "string",
   rel: "string",
   download: "string",
-  role: "string",
   autocomplete: "string",
   inputMode: "string",
   min: "string",
@@ -3511,19 +3537,41 @@ function styleChanged(node: SNNode): void {
   if (current instanceof SNElement) sheetOwners.changed(current);
 }
 
+export function formOwner(element: SNElement): SNElement | null {
+  const owner = element.attributes.get("form");
+  if (owner != null) {
+    const found = byId(owner);
+    return found?.tag === "form" ? found : null;
+  }
+  return closest(element, (ancestor) => ancestor.tag === "form");
+}
+
+function associatedEntries(
+  control: SNElement,
+  value: unknown,
+): Array<[string, string | File]> {
+  if (value instanceof FormData)
+    return [...value.entries()].map(([name, entry]) => [name, entry]);
+  const name = control.attributes.get("name") ?? "";
+  if (name === "" || (typeof value !== "string" && !(value instanceof File)))
+    return [];
+  return [[name, value]];
+}
+
 function formControls(form: SNElement): Array<SNElement> {
   return [...descendants(html)].filter(
     (element) =>
-      element.form === form &&
-      [
-        "button",
-        "fieldset",
-        "input",
-        "object",
-        "output",
-        "select",
-        "textarea",
-      ].includes(element.tag),
+      formOwner(element) === form &&
+      (element.association != null ||
+        [
+          "button",
+          "fieldset",
+          "input",
+          "object",
+          "output",
+          "select",
+          "textarea",
+        ].includes(element.tag)),
   );
 }
 
@@ -3568,6 +3616,11 @@ function formEntries(
 ): Array<[string, string | File]> {
   const entries: Array<[string, string | File]> = [];
   for (const control of formControls(form)) {
+    if (control.association != null) {
+      if (!isDisabledControl(control))
+        entries.push(...associatedEntries(control, control.association.value));
+      continue;
+    }
     const name = control.attributes.get("name");
     if (
       name == null ||
@@ -3821,7 +3874,7 @@ function attributeChanged(
     markValidity();
 }
 
-function isDisabledControl(element: SNElement): boolean {
+export function isDisabledControl(element: SNElement): boolean {
   if (element.attributes.has("disabled")) return true;
   let child: SNElement = element;
   for (
@@ -3862,7 +3915,8 @@ function willValidate(element: SNElement): boolean {
       break;
     }
     default: {
-      return false;
+      if (element.association == null || element.attributes.has("readonly"))
+        return false;
     }
   }
   return (
@@ -3915,6 +3969,7 @@ function isMissing(element: SNElement): boolean {
 }
 
 function validityOf(element: SNElement): Validity {
+  if (element.association != null) return element.association.validity;
   if (!["input", "select", "textarea", "button"].includes(element.tag))
     return { flags: new Set(), message: "" };
   return validate({
@@ -4216,14 +4271,18 @@ function focusElement(
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
 }
 
+function isLabelable(element: SNElement): boolean {
+  return LABELABLE.has(element.tag) || element.association != null;
+}
+
 function labeledControl(label: SNElement): SNElement | null {
   const target = label.attributes.get("for");
   if (target != null) {
     const found = byId(target);
-    return found != null && LABELABLE.has(found.tag) ? found : null;
+    return found != null && isLabelable(found) ? found : null;
   }
   for (const element of descendants(label)) {
-    if (LABELABLE.has(element.tag) && element.type !== "hidden") return element;
+    if (isLabelable(element) && element.type !== "hidden") return element;
   }
   return null;
 }
@@ -4296,7 +4355,11 @@ function reset(form: SNElement): void {
   if (fire(form, "reset", { bubbles: true, cancelable: true }).defaultPrevented)
     return;
   for (const element of descendants(html)) {
-    if (element.form !== form) continue;
+    if (formOwner(element) !== form) continue;
+    if (element.association != null) {
+      custom.hooks?.formReset(element);
+      continue;
+    }
     if (element.isTextControl)
       element.value =
         element.tag === "input" ? (element.valueDefault ?? "") : "";

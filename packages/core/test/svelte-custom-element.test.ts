@@ -1,12 +1,20 @@
 import "#dom/html-element";
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
+import type { AXNode } from "#a11y";
+import { walk } from "#a11y";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 
 installWindow();
 const { default: GreetingUser } =
   await import("./fixtures/GreetingUser.svelte");
+const { default: Counter } = await import("./fixtures/Counter.svelte");
+
+function find(root: AXNode, role: string): AXNode | undefined {
+  for (const node of walk(root)) if (node.role === role) return node;
+  return undefined;
+}
 
 const settle = async (): Promise<void> => {
   await Promise.resolve();
@@ -37,6 +45,34 @@ describe("svelte custom element output", () => {
     host.setAttribute("count", "9");
     await settle();
     expect(line?.textContent).toBe("Hello Ada 9 3");
+    await app.destroy();
+  });
+
+  it("exposes ARIA defaults from ElementInternals to the accessibility tree", async () => {
+    const app = render(Counter);
+    class Switch extends HTMLElement {
+      internals: ElementInternals;
+
+      constructor() {
+        super();
+        this.internals = this.attachInternals();
+        this.internals.role = "switch";
+        this.internals.ariaLabel = "Wi-Fi";
+        this.internals.ariaChecked = "true";
+      }
+    }
+    customElements.define("x-switch", Switch);
+    const element = document.createElement("x-switch");
+    element.textContent = "on";
+    document.body.append(element);
+    await settle();
+    const node = find(app.a11y(), "switch");
+    expect([node?.name, node?.checked]).toEqual(["Wi-Fi", "true"]);
+    element.setAttribute("role", "checkbox");
+    element.setAttribute("aria-label", "Bluetooth");
+    await settle();
+    expect(find(app.a11y(), "checkbox")?.name).toBe("Bluetooth");
+    element.remove();
     await app.destroy();
   });
 });

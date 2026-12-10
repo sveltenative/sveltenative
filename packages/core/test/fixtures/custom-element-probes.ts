@@ -234,6 +234,168 @@ export const customElementProbes: Record<string, () => unknown> = {
       holder.firstElementChild?.matches(":defined"),
     ];
   },
+  internals() {
+    const log: Array<string> = [];
+    class Field extends HTMLElement {
+      static get formAssociated(): boolean {
+        return true;
+      }
+
+      declare internals: ElementInternals;
+
+      constructor() {
+        super();
+        this.internals = this.attachInternals();
+      }
+
+      formAssociatedCallback(form: HTMLFormElement | null): void {
+        log.push(`associated ${form?.id ?? "none"}`);
+      }
+
+      formDisabledCallback(isDisabled: boolean): void {
+        log.push(`disabled ${isDisabled}`);
+      }
+
+      formResetCallback(): void {
+        log.push("reset");
+        this.internals.setFormValue("");
+      }
+    }
+    customElements.define("x-field", Field);
+    const form = document.createElement("form");
+    form.id = "owner";
+    form.innerHTML = `<label id="caption">Name <x-field name="field"></x-field></label><fieldset><x-field name="inner"></x-field></fieldset><input name="plain" value="p">`;
+    document.body.append(form);
+    const [field, inner] = form.querySelectorAll<Field>("x-field");
+    if (field == null || inner == null) return "missing";
+    const out: Array<unknown> = [];
+    const record = (...values: Array<unknown>): void => {
+      out.push(...values);
+    };
+    field.internals.setFormValue("one");
+    const data = new FormData();
+    data.append("a", "1");
+    data.append("b", "2");
+    inner.internals.setFormValue(data);
+    record([...new FormData(form)]);
+    record(
+      field.internals.form === form,
+      field.internals.labels.length,
+      field.internals.willValidate,
+      field.internals.validity.valid,
+      field.matches(":valid"),
+    );
+    record(failure(() => field.internals.setValidity({ valueMissing: true })));
+    field.internals.setValidity({ valueMissing: true }, "Fill this in");
+    record(
+      field.internals.validity.valid,
+      field.internals.validity.valueMissing,
+      field.internals.validationMessage,
+      field.matches(":invalid"),
+      form.checkValidity(),
+      field.internals.checkValidity(),
+    );
+    field.internals.setValidity({});
+    record(field.internals.validity.valid, field.matches(":valid"));
+    form.querySelector("fieldset")?.setAttribute("disabled", "");
+    record(inner.internals.willValidate, [...new FormData(form).keys()]);
+    form.querySelector("fieldset")?.removeAttribute("disabled");
+    field.setAttribute("readonly", "");
+    record(field.internals.willValidate);
+    form.reset();
+    record([...new FormData(form)].length);
+    field.remove();
+    record(failure(() => field.attachInternals()));
+    record(failure(() => document.createElement("div").attachInternals()));
+    class Plain extends HTMLElement {
+      constructor() {
+        super();
+        this.attachInternals();
+      }
+    }
+    customElements.define("x-plain-internals", Plain);
+    const plain = document.createElement("x-plain-internals") as Plain & {
+      internals?: ElementInternals;
+    };
+    record(plain.localName);
+    form.remove();
+    return [out, log];
+  },
+  states() {
+    class Toggle extends HTMLElement {
+      declare internals: ElementInternals;
+
+      constructor() {
+        super();
+        this.internals = this.attachInternals();
+      }
+    }
+    customElements.define("x-toggle", Toggle);
+    const style = document.createElement("style");
+    style.textContent =
+      "x-toggle { display: block; width: 10px } x-toggle:state(on) { width: 20px } x-toggle:not(:state(on)) { height: 3px }";
+    document.head.append(style);
+    const toggle = document.createElement("x-toggle") as Toggle;
+    document.body.append(toggle);
+    const out: Array<unknown> = [
+      getComputedStyle(toggle).width,
+      getComputedStyle(toggle).height,
+    ];
+    toggle.internals.states.add("on");
+    out.push(
+      toggle.internals.states.has("on"),
+      toggle.internals.states.size,
+      toggle.matches(":state(on)"),
+      getComputedStyle(toggle).width,
+    );
+    toggle.internals.states.delete("on");
+    out.push(toggle.matches(":state(on)"), getComputedStyle(toggle).width);
+    toggle.internals.states.add("a");
+    toggle.internals.states.add("b");
+    out.push(
+      [...toggle.internals.states],
+      toggle.internals.states instanceof CustomStateSet,
+    );
+    toggle.internals.states.clear();
+    out.push(
+      toggle.internals.states.size,
+      failure(() => new CustomStateSet()),
+    );
+    toggle.remove();
+    style.remove();
+    return out;
+  },
+  aria() {
+    class Labeled extends HTMLElement {
+      declare internals: ElementInternals;
+
+      constructor() {
+        super();
+        this.internals = this.attachInternals();
+      }
+    }
+    customElements.define("x-labeled", Labeled);
+    const element = document.createElement("x-labeled") as Labeled;
+    element.internals.role = "button";
+    element.internals.ariaLabel = "Press";
+    const plain = document.createElement("div");
+    plain.ariaLabel = "Hi";
+    plain.role = "note";
+    const out: Array<unknown> = [
+      element.internals.role,
+      element.internals.ariaLabel,
+      element.getAttribute("role"),
+      element.role,
+      plain.getAttribute("aria-label"),
+      plain.getAttribute("role"),
+      plain.ariaLabel,
+    ];
+    plain.ariaLabel = null;
+    out.push(plain.hasAttribute("aria-label"));
+    element.internals.ariaLabel = null;
+    out.push(element.internals.ariaLabel);
+    return out;
+  },
   shadowedElement() {
     const name = "x-card";
     customElements.define(

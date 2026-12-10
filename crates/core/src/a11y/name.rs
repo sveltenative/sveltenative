@@ -122,7 +122,7 @@ impl<'a> Names<'a> {
 
     pub fn refs(&self, id: NodeId, element: &Element, attr: &str) -> Vec<NodeId> {
         element
-            .attr(attr)
+            .aria(attr)
             .map(|value| {
                 idrefs(value)
                     .filter_map(|key| self.by_id(id, key))
@@ -135,7 +135,7 @@ impl<'a> Names<'a> {
         let Some(element) = self.tree.element(id) else {
             return false;
         };
-        if element.attr("aria-hidden") == Some("true") {
+        if element.aria("aria-hidden") == Some("true") {
             return true;
         }
         self.core
@@ -152,7 +152,7 @@ impl<'a> Names<'a> {
             let hidden = self
                 .tree
                 .element(node)
-                .is_some_and(|element| element.attr("aria-hidden") == Some("true"))
+                .is_some_and(|element| element.aria("aria-hidden") == Some("true"))
                 || self
                     .core
                     .style(node)
@@ -302,7 +302,7 @@ impl<'a> Names<'a> {
             return value;
         }
         if let Some(label) = element
-            .attr("aria-label")
+            .aria("aria-label")
             .filter(|label| has_text(Some(label)))
         {
             *source = NameSource::Attribute;
@@ -347,7 +347,7 @@ impl<'a> Names<'a> {
             && matches!(element.tag.as_str(), "input" | "textarea")
             && let Some(placeholder) = element
                 .attr("placeholder")
-                .or_else(|| element.attr("aria-placeholder"))
+                .or_else(|| element.aria("aria-placeholder"))
                 .filter(|text| has_text(Some(text)))
         {
             *source = NameSource::Placeholder;
@@ -436,9 +436,9 @@ impl<'a> Names<'a> {
             ),
             Role::ComboBox | Role::ListBox => None,
             Role::Slider | Role::SpinButton | Role::ScrollBar | Role::ProgressIndicator => element
-                .attr("aria-valuetext")
+                .aria("aria-valuetext")
                 .map(str::to_owned)
-                .or_else(|| element.attr("aria-valuenow").map(str::to_owned))
+                .or_else(|| element.aria("aria-valuenow").map(str::to_owned))
                 .or_else(|| {
                     (element.tag == "input").then(|| {
                         super::range_of(element, role).map_or_else(String::new, |range| {

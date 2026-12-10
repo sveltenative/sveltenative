@@ -53,6 +53,7 @@ pub mod op {
     pub const ATTACH_SHADOW: u32 = 19;
     pub const ASSIGN_SLOT: u32 = 20;
     pub const SET_CUSTOM_STATES: u32 = 21;
+    pub const SET_DEFAULT_ARIA: u32 = 22;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -603,7 +604,8 @@ impl Core {
                 | op::ADD_SHEET
                 | op::ATTACH_SHADOW
                 | op::ASSIGN_SLOT
-                | op::SET_CUSTOM_STATES => 2,
+                | op::SET_CUSTOM_STATES
+                | op::SET_DEFAULT_ARIA => 2,
                 op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE | op::ADD_SCOPED_SHEET => 3,
                 _ => return Err(OpError::Unknown(code, at)),
             };
@@ -617,6 +619,7 @@ impl Core {
                 | op::SET_STATE
                 | op::SET_NATURAL_SIZE
                 | op::SET_CUSTOM_STATES
+                | op::SET_DEFAULT_ARIA
                 | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
@@ -836,6 +839,18 @@ impl Core {
                         element.states = states;
                     }
                     self.state_changed(args[0]);
+                }
+                op::SET_DEFAULT_ARIA => {
+                    let defaults: Vec<(String, String)> = text(args[1])?
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                    }
+                    self.a11y.relink();
+                    self.a11y.mark(&self.tree, args[0], true);
                 }
                 op::REMOVE_SHEET => {
                     self.styler.remove_sheet(args[0]);
