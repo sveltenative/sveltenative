@@ -99,7 +99,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
     "backdrop",
-    "file-selector-button",
     "selection",
     "first-line",
     "first-letter",
@@ -163,6 +162,7 @@ pub enum PseudoElement {
     After,
     Placeholder,
     Marker,
+    FileSelectorButton,
     Unrendered(&'static str),
 }
 
@@ -173,6 +173,7 @@ impl ToCss for PseudoElement {
             Self::After => "::after",
             Self::Placeholder => "::placeholder",
             Self::Marker => "::marker",
+            Self::FileSelectorButton => "::file-selector-button",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
@@ -285,6 +286,9 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "after" => PseudoElement::After,
             "placeholder" => PseudoElement::Placeholder,
             "marker" => PseudoElement::Marker,
+            "file-selector-button" | "-webkit-file-upload-button" => {
+                PseudoElement::FileSelectorButton
+            }
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()

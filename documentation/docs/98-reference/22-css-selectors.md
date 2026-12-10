@@ -36,11 +36,11 @@ These pseudo-classes are not supported:
 
 These pseudo-elements are supported:
 
-`::after`, `::before`, `::marker`, `::part()`, `::placeholder`, `::slotted()`
+`::after`, `::before`, `::file-selector-button`, `::marker`, `::part()`, `::placeholder`, `::slotted()`
 
 These pseudo-elements parse, but never render:
 
-`::backdrop`, `::cue`, `::details-content`, `::file-selector-button`, `::first-letter`, `::first-line`, `::grammar-error`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::spelling-error`, `::target-text`, `::view-transition`
+`::backdrop`, `::cue`, `::details-content`, `::first-letter`, `::first-line`, `::grammar-error`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::spelling-error`, `::target-text`, `::view-transition`
 
 These pseudo-elements are not supported:
 

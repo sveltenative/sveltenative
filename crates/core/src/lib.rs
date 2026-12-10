@@ -44,6 +44,7 @@ pub mod op {
     pub const SET_NATURAL_SIZE: u32 = 14;
     pub const SET_BASE_URL: u32 = 15;
     pub const SET_TITLE: u32 = 16;
+    pub const SET_LABEL: u32 = 17;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -267,8 +268,12 @@ impl Core {
 
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
-        let pseudo = tree::Pseudo::of_tag(tag)?;
-        self.tree.get(id)?;
+        let input = self.tree.element(id)?.labeled_input();
+        let pseudo = match (input, tag) {
+            (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
+            (Some(_), _) => return None,
+            _ => tree::Pseudo::of_tag(tag)?,
+        };
         self.tree.pseudo(id, pseudo)
     }
 
@@ -492,6 +497,7 @@ impl Core {
                 | op::SET_TEXT
                 | op::REMOVE_ATTR
                 | op::SET_STATE
+                | op::SET_LABEL
                 | op::ADD_SHEET => 2,
                 op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE => 3,
                 _ => return Err(OpError::Unknown(code, at)),
@@ -646,6 +652,15 @@ impl Core {
                             (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
                     }
                     self.changes.attributes.push(args[0]);
+                    self.layout.invalidate(&self.tree, args[0]);
+                }
+                op::SET_LABEL => {
+                    let label = text(args[1])?;
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.label = (!label.is_empty()).then(|| label.clone());
+                    }
+                    self.invalidate(args[0], RESTYLE_SELF);
+                    self.a11y.mark(&self.tree, args[0], false);
                     self.layout.invalidate(&self.tree, args[0]);
                 }
                 op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),

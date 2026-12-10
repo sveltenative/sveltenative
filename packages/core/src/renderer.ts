@@ -46,10 +46,12 @@ import {
   KeyboardEvent,
   MouseEvent,
   PointerEvent,
+  resetActivation,
   scroll,
   SubmitEvent,
   Touch,
   TouchEvent,
+  userActivation,
   withEventHandlers,
 } from "./web/events.ts";
 import { File, FileList, FormData } from "./web/form-data.ts";
@@ -75,6 +77,7 @@ const OP = {
   setNaturalSize: 14,
   setBaseURL: 15,
   setTitle: 16,
+  setLabel: 17,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -862,6 +865,15 @@ export class SNElement extends SNContainer {
     return { ...controlSelection(this) };
   }
 
+  private setFiles(list: FileList | null): void {
+    const label = fileLabel(this.fileList);
+    this.fileList = list;
+    markValidity();
+    const next = fileLabel(list);
+    if (next !== label)
+      bridge.emit(OP.setLabel, this.nodeId, bridge.string(next));
+  }
+
   private trackContextMenu(
     listener: object,
     options: boolean | { capture?: boolean } | undefined,
@@ -1289,8 +1301,7 @@ export class SNElement extends SNContainer {
           "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.",
           "InvalidStateError",
         );
-      this.fileList = null;
-      markValidity();
+      this.setFiles(null);
       return;
     }
     const previous = this.value;
@@ -1410,8 +1421,7 @@ export class SNElement extends SNContainer {
       !(list instanceof FileList)
     )
       return;
-    this.fileList = list;
-    markValidity();
+    this.setFiles(list);
   }
 
   get isSelectable(): boolean {
@@ -1706,6 +1716,8 @@ reflect(SNElement.prototype, {
   max: "string",
   step: "string",
   pattern: "string",
+  accept: "string",
+  capture: "string",
   hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",
@@ -1842,7 +1854,18 @@ onControlSelection((control, { start, end, direction }) => {
   callHost("selection.set", control.nodeId, { start, end, direction });
 });
 
+function fileLabel(list: FileList | null): string {
+  if (list == null || list.length === 0) return "";
+  return list.length === 1 ? (list[0]?.name ?? "") : `${list.length} files`;
+}
+
 function pickFiles(input: SNElement): void {
+  if (!userActivation.isActive) {
+    console.warn(
+      "File chooser dialog can only be shown with a user activation.",
+    );
+    return;
+  }
   callHost("file.pick", input.nodeId, {
     accept: input.attributes.get("accept") ?? "",
     multiple: input.attributes.has("multiple"),
@@ -3668,6 +3691,7 @@ export function emulateTyping(
 
 export function clear(): void {
   focus.element = null;
+  resetActivation();
   for (const child of body.nodes()) {
     detach(child);
     bridge.removed(child);

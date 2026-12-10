@@ -1463,6 +1463,16 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  userActivation() {
+    const activation = navigator.userActivation;
+    return [
+      typeof UserActivation,
+      activation instanceof UserActivation,
+      Object.getOwnPropertyNames(UserActivation.prototype).toSorted(),
+      typeof activation.hasBeenActive,
+      typeof activation.isActive,
+    ];
+  },
   fileInputs() {
     const attempt = (run: () => unknown): unknown => {
       try {
@@ -1504,6 +1514,11 @@ export const probes: Record<string, () => unknown> = {
       [input.validity.valueMissing, input.validationMessage],
       entries,
       [input.selectionStart, input.type],
+      (() => {
+        input.accept = "image/*,.pdf";
+        input.multiple = true;
+        return [input.getAttribute("accept"), input.hasAttribute("multiple")];
+      })(),
     ];
     form.remove();
     return result;

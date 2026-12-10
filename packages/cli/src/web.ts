@@ -1,6 +1,6 @@
 import type { AXNode, Rect } from "@sveltenative/core/internal/a11y";
 import type { Log, Message, Op } from "@sveltenative/core/internal/dev";
-import type { Browser, CDPSession, Page } from "playwright-core";
+import type { Browser, CDPSession, FileChooser, Page } from "playwright-core";
 import { HUB_PATH } from "@sveltenative/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -312,6 +312,7 @@ export class WebDevice {
   private browser: Browser | null = null;
   private started: Started | null = null;
   private socket: WebSocket | null = null;
+  private chooser: FileChooser | null = null;
   private isPaused = false;
 
   constructor(url: string) {
@@ -420,6 +421,16 @@ export class WebDevice {
       }
       case "url": {
         return { url: page.url() };
+      }
+      case "pick": {
+        const { chooser } = this;
+        if (chooser == null) throw new Error("no file picker is open");
+        this.chooser = null;
+        const files = args.map(
+          (arg) => JSON.parse(arg) as { name: string; path: string },
+        );
+        await chooser.setFiles(files.map((file) => file.path));
+        return { picked: files.map((file) => file.name) };
       }
       case "surfaces":
       case "dismiss":
@@ -585,6 +596,9 @@ export class WebDevice {
     page.on("console", (message) => {
       const level = message.type() === "warning" ? "warn" : message.type();
       this.logs.push({ level, text: message.text(), time: Date.now() });
+    });
+    page.on("filechooser", (chooser) => {
+      this.chooser = chooser;
     });
     page.on("pageerror", (error) => {
       this.logs.push({ level: "error", text: error.message, time: Date.now() });

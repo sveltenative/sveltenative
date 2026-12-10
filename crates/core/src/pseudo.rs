@@ -2,8 +2,9 @@ use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
+use crate::select::PseudoElement;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, Kind, NodeId, Pseudo, is_pseudo};
+use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, is_pseudo};
 use crate::values::Len;
 use crate::{Core, container};
 
@@ -66,6 +67,13 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
         style.margin[start_side] = Some(Len::px(start));
         style.margin[end_side] = Some(Len::px(end));
     }
+}
+
+fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
+    style.display = Display::Inline;
+    Rc::make_mut(&mut style.generated).content =
+        Content::Items(vec![Item::Text(Rc::from(text))], None);
+    style
 }
 
 fn wants_box(style: &ComputedStyle) -> bool {
@@ -196,6 +204,9 @@ impl Core {
             return None;
         }
         let element = self.tree.element(id)?;
+        if let Some(input) = element.labeled_input() {
+            return self.input_pseudo(id, input, pseudo, initial, rem);
+        }
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;
         }
@@ -210,9 +221,14 @@ impl Core {
             rem,
             viewport: [self.env.width, self.env.height],
         };
-        let resolved = self
-            .styler
-            .compute_pseudo(&lookup, id, pseudo, style, initial, &self.env)?;
+        let resolved = self.styler.compute_pseudo(
+            &lookup,
+            id,
+            PseudoElement::of(pseudo),
+            style,
+            initial,
+            &self.env,
+        )?;
         let mut resolved = resolved;
         resolve_attributes(&mut resolved, element);
         if pseudo != Pseudo::Marker {
@@ -229,6 +245,49 @@ impl Core {
             Content::Items(..) => true,
         };
         shown.then_some(marker)
+    }
+
+    fn input_pseudo(
+        &self,
+        id: NodeId,
+        input: LabeledInput,
+        pseudo: Pseudo,
+        initial: &ComputedStyle,
+        rem: f32,
+    ) -> Option<ComputedStyle> {
+        let style = self.styles[id].as_ref()?;
+        let element = self.tree.element(id)?;
+        match (input, pseudo) {
+            (LabeledInput::File, Pseudo::Before) => {
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem,
+                    viewport: [self.env.width, self.env.height],
+                };
+                let mut button = self.styler.compute_pseudo(
+                    &lookup,
+                    id,
+                    PseudoElement::FileSelectorButton,
+                    style,
+                    initial,
+                    &self.env,
+                )?;
+                Rc::make_mut(&mut button.generated).content =
+                    Content::Items(vec![Item::Text(Rc::from(element.file_button()))], None);
+                (button.display != Display::None).then_some(button)
+            }
+            (LabeledInput::File, Pseudo::After) => Some(labeled(
+                ComputedStyle::inheriting(style, initial),
+                element.file_status(),
+            )),
+            (LabeledInput::File, Pseudo::Marker) | (_, Pseudo::Marker | Pseudo::After) => None,
+            (_, Pseudo::Before) => Some(labeled(
+                ComputedStyle::inheriting(style, initial),
+                element.button_label(),
+            )),
+        }
     }
 
     pub(crate) fn generate(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) {
