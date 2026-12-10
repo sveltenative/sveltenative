@@ -159,7 +159,10 @@ export default antfu(
     },
   },
   {
-    files: ["packages/create/template/**"],
+    files: [
+      "packages/create/template/**",
+      "packages/core/test/fixtures/workers/storage.ts",
+    ],
     rules: { "no-restricted-imports": "off" },
   },
   {

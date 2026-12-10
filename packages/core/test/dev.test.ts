@@ -47,7 +47,7 @@ function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
 }
 
 async function until(isReady: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try {
       if (await isReady()) return;
     } catch {}

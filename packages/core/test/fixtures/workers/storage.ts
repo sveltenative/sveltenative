@@ -1,3 +1,5 @@
+import { errorProbes } from "../error-probes.ts";
+
 type Scope = {
   onmessage:
     | ((event: MessageEvent<{ op: string; value?: unknown }>) => void)
@@ -146,6 +148,7 @@ async function run(op: string, value: unknown): Promise<unknown> {
     remove,
     cache: async () => cache(value),
     databases: async () => indexedDB.databases(),
+    errors: async () => errorProbes.indexedDBErrors?.(globalThis),
   };
   return tasks[op]?.();
 }

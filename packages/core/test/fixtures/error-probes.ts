@@ -614,4 +614,254 @@ export const errorProbes: Record<
       await caught(() => walker.nextNode()),
     ];
   },
+  async indexedDBErrors({ indexedDB, IDBKeyRange }: typeof globalThis) {
+    const out: Array<string> = [];
+    const describe = (error: unknown): string => {
+      if (error == null) return String(error);
+      const { name, message } = error as { name: string; message: string };
+      return `${name}: ${message}`;
+    };
+    const attempt = (run: () => unknown): void => {
+      try {
+        run();
+        out.push("no error");
+      } catch (error) {
+        out.push(describe(error));
+      }
+    };
+    const settle = async (request: IDBRequest): Promise<unknown> =>
+      new Promise((resolve) => {
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", (event) => {
+          event.preventDefault();
+          resolve(request.error);
+        });
+      });
+    const ended = async (transaction: IDBTransaction): Promise<string> =>
+      new Promise((resolve) => {
+        transaction.addEventListener("complete", () => resolve("complete"));
+        transaction.addEventListener("abort", () =>
+          resolve(
+            transaction.error == null ? "abort" : describe(transaction.error),
+          ),
+        );
+      });
+    const name = "errors-probe";
+    const invalid = {} as IDBValidKey;
+    const missing = null as unknown as IDBValidKey;
+    await settle(indexedDB.deleteDatabase(name));
+
+    attempt(() => indexedDB.open(name, 0));
+    attempt(() => indexedDB.open(name, -1));
+    attempt(() => indexedDB.open(name, NaN));
+    attempt(() => indexedDB.open(name, Infinity));
+    attempt(() => indexedDB.cmp({}, 1));
+    attempt(() => Reflect.apply(indexedDB.cmp, indexedDB, [1]));
+    attempt(() => IDBKeyRange.bound(2, 1));
+    attempt(() => IDBKeyRange.bound(1, 1, true, false));
+    attempt(() => IDBKeyRange.bound({}, 1));
+    attempt(() => IDBKeyRange.only({}));
+    attempt(() => IDBKeyRange.lowerBound(NaN));
+    attempt(() => IDBKeyRange.only(1).includes({}));
+
+    const opening = indexedDB.open(name, 1);
+    opening.addEventListener("upgradeneeded", () => {
+      const db = opening.result;
+      const upgrade = opening.transaction;
+      const store = db.createObjectStore("items", { keyPath: "id" });
+      store.createIndex("by_slug", "slug", { unique: true });
+      db.createObjectStore("plain");
+      db.createObjectStore("counter", { autoIncrement: true });
+      db.createObjectStore("auto", { keyPath: "id", autoIncrement: true });
+      attempt(() => db.createObjectStore("items"));
+      attempt(() => db.createObjectStore("bad", { keyPath: "a b" }));
+      attempt(() =>
+        db.createObjectStore("bad", { keyPath: "", autoIncrement: true }),
+      );
+      attempt(() =>
+        db.createObjectStore("bad", { keyPath: ["a"], autoIncrement: true }),
+      );
+      attempt(() => db.deleteObjectStore("missing"));
+      attempt(() => store.createIndex("by_slug", "x"));
+      attempt(() => store.createIndex("bad", "a b"));
+      attempt(() => store.createIndex("bad", ["a", "b"], { multiEntry: true }));
+      attempt(() => store.index("missing"));
+      attempt(() => store.deleteIndex("missing"));
+      attempt(() => {
+        store.name = "plain";
+      });
+      attempt(() => {
+        store.createIndex("other", "other");
+        store.index("other").name = "by_slug";
+      });
+      const doomed = db.createObjectStore("doomed");
+      const doomedIndex = doomed.createIndex("by_x", "x");
+      db.deleteObjectStore("doomed");
+      attempt(() => doomed.put(1, 1));
+      attempt(() => doomed.index("by_x"));
+      attempt(() => doomed.createIndex("y", "y"));
+      attempt(() => doomedIndex.get(1));
+      const gone = store.createIndex("gone", "gone");
+      store.deleteIndex("gone");
+      attempt(() => gone.count());
+      attempt(() => {
+        if (upgrade == null) throw new Error("no upgrade");
+        return upgrade.objectStore("missing");
+      });
+    });
+    const db = (await settle(opening)) as IDBDatabase;
+
+    attempt(() => db.createObjectStore("late"));
+    attempt(() => db.deleteObjectStore("items"));
+    attempt(() => db.transaction("missing"));
+    attempt(() => db.transaction([]));
+    attempt(() => db.transaction("items", "bad" as IDBTransactionMode));
+    attempt(() => db.transaction("items", "versionchange"));
+
+    const read = db.transaction(["items", "plain", "counter", "auto"]);
+    const items = read.objectStore("items");
+    attempt(() => read.objectStore("missing"));
+    attempt(() => items.put({ id: 1 }));
+    attempt(() => items.add({ id: 1 }));
+    attempt(() => items.delete(1));
+    attempt(() => items.clear());
+    attempt(() => Reflect.apply(items.get, items, []));
+    attempt(() => items.get(invalid));
+    attempt(() => items.get(missing));
+    attempt(() => items.getAll(null, -1));
+    attempt(() => items.getKey(invalid));
+    attempt(() => items.count(invalid));
+    attempt(() => items.getAll(invalid));
+    attempt(() => items.openCursor(invalid));
+    attempt(() => items.openCursor(null, "sideways" as IDBCursorDirection));
+    attempt(() => items.index("by_slug").get(invalid));
+    attempt(() => {
+      items.name = "renamed";
+    });
+    attempt(() => items.createIndex("x", "x"));
+    attempt(() => items.deleteIndex("by_slug"));
+    const pending = items.get(1);
+    attempt(() => pending.result);
+    attempt(() => pending.error);
+    await settle(pending);
+    out.push(await ended(read));
+    attempt(() => items.get(1));
+    attempt(() => read.objectStore("items"));
+    attempt(() => read.abort());
+    attempt(() => read.commit());
+    attempt(() => items.index("by_slug"));
+
+    const write = db.transaction(
+      ["items", "plain", "counter", "auto"],
+      "readwrite",
+    );
+    const store = write.objectStore("items");
+    const plain = write.objectStore("plain");
+    attempt(() => store.put({ id: 1 }, 1));
+    attempt(() => plain.put("value"));
+    attempt(() => plain.put("value", invalid));
+    attempt(() => store.put({ other: 1 }));
+    attempt(() => store.put({ id: {} }));
+    attempt(() => plain.put(new WeakMap(), 1));
+    attempt(() => plain.put(Symbol("x"), 1));
+    attempt(() => write.objectStore("counter").put(1, invalid));
+    attempt(() => write.objectStore("auto").put(5));
+    attempt(() => write.objectStore("auto").put({ id: undefined }));
+    attempt(() => Reflect.apply(store.delete, store, []));
+    attempt(() => store.delete(invalid));
+    attempt(() => store.delete(missing));
+    out.push(String(await settle(store.add({ id: 1, slug: "a" }))));
+    out.push(describe(await settle(store.add({ id: 1, slug: "b" }))));
+    out.push(describe(await settle(store.put({ id: 2, slug: "a" }))));
+    plain.put("x", 1);
+    plain.put("y", 2);
+    const cursorRequest = plain.openCursor();
+    const cursor = (await settle(cursorRequest)) as IDBCursorWithValue;
+    attempt(() => cursor.continue(0));
+    attempt(() => cursor.continue(invalid));
+    attempt(() => cursor.advance(0));
+    attempt(() => cursor.advance(-1));
+    attempt(() => cursor.continuePrimaryKey(1, 1));
+    attempt(() => cursor.update(new WeakMap()));
+    cursor.continue();
+    attempt(() => cursor.continue());
+    attempt(() => cursor.advance(1));
+    attempt(() => cursor.update("z"));
+    attempt(() => cursor.delete());
+    await settle(cursorRequest);
+    const keyCursorRequest = plain.openKeyCursor();
+    const keyCursor = (await settle(keyCursorRequest)) as IDBCursor;
+    attempt(() =>
+      Reflect.apply(
+        Reflect.get(keyCursor, "update") as () => unknown,
+        keyCursor,
+        ["z"],
+      ),
+    );
+    attempt(() =>
+      Reflect.apply(
+        Reflect.get(keyCursor, "delete") as () => unknown,
+        keyCursor,
+        [],
+      ),
+    );
+    const storeCursorRequest = store.openCursor();
+    const storeCursor = (await settle(
+      storeCursorRequest,
+    )) as IDBCursorWithValue;
+    attempt(() => storeCursor.update({ id: 9 }));
+    const indexCursorRequest = store.index("by_slug").openCursor();
+    const indexCursor = (await settle(indexCursorRequest)) as IDBCursor;
+    attempt(() => indexCursor.continuePrimaryKey("a", invalid));
+    attempt(() => indexCursor.continuePrimaryKey("a", 0));
+    const prevRequest = plain.openCursor(null, "prev");
+    const prevCursor = (await settle(prevRequest)) as IDBCursor;
+    attempt(() => prevCursor.continue(9));
+    const uniqueRequest = store
+      .index("by_slug")
+      .openKeyCursor(null, "nextunique");
+    const uniqueCursor = (await settle(uniqueRequest)) as IDBCursor;
+    attempt(() => uniqueCursor.continuePrimaryKey("a", 1));
+    out.push(await ended(write));
+
+    const readCursor = db.transaction("plain");
+    const readCursorRequest = readCursor.objectStore("plain").openCursor();
+    const readOnlyCursor = (await settle(
+      readCursorRequest,
+    )) as IDBCursorWithValue;
+    attempt(() => readOnlyCursor.update("z"));
+    attempt(() => readOnlyCursor.delete());
+    await ended(readCursor);
+    attempt(() => readOnlyCursor.continue());
+
+    const committed = db.transaction("plain", "readwrite");
+    committed.commit();
+    attempt(() => committed.commit());
+    attempt(() => committed.objectStore("plain").get(1));
+    await ended(committed);
+    const aborting = db.transaction("plain", "readwrite");
+    const lost = aborting.objectStore("plain").put("x", 5);
+    aborting.abort();
+    out.push(describe(await settle(lost)));
+    out.push(await ended(aborting));
+    attempt(() => aborting.abort());
+
+    const failing = db.transaction("items", "readwrite");
+    failing.objectStore("items").add({ id: 1, slug: "z" });
+    out.push(await ended(failing));
+
+    db.close();
+    attempt(() => db.transaction("items"));
+
+    const higher = indexedDB.open(name, 3);
+    higher.addEventListener("upgradeneeded", () => {
+      higher.transaction?.abort();
+    });
+    out.push(describe(await settle(higher)));
+    const upgraded = (await settle(indexedDB.open(name, 2))) as IDBDatabase;
+    upgraded.close();
+    out.push(describe(await settle(indexedDB.open(name, 1))));
+    await settle(indexedDB.deleteDatabase(name));
+    return out;
+  },
 };

@@ -9,6 +9,7 @@ import { DOMException } from "#web/events";
 import { Blob } from "#web/form-data";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
+import { errorProbes } from "./fixtures/error-probes.ts";
 import Echo from "./fixtures/workers/echo.ts?worker";
 import echoURL from "./fixtures/workers/echo.ts?worker&url";
 
@@ -364,6 +365,15 @@ async function notes(): Promise<Array<Note>> {
 }
 
 describe("storage in workers", () => {
+  it("throws the same IndexedDB errors in a worker as on the page", async () => {
+    const probe = errorProbes.indexedDBErrors;
+    if (probe == null) throw new Error("no IndexedDB error probe");
+    const page = await probe(globalThis);
+    const worker = storage();
+    expect(await ask(worker, "errors")).toEqual(page);
+    worker.terminate();
+  });
+
   it("lets a worker write records that the page reads", async () => {
     const worker = storage();
     expect(

@@ -592,6 +592,71 @@ fn loaded_fonts_relayout_text() {
     }
 }
 
+static REPORTING: std::sync::atomic::AtomicPtr<sveltenative_core::ffi::SnCore> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+extern "C" fn reporting(
+    _context: *mut std::ffi::c_void,
+    _text: sveltenative_core::ffi::SnStr,
+    font: *const sveltenative_core::ffi::SnFont,
+) -> sveltenative_core::ffi::SnMeasured {
+    let size = unsafe { (*font).size };
+    unsafe {
+        sveltenative_core::ffi::sn_core_set_font_status(
+            REPORTING.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            1 + (size as u8 & 1),
+        );
+    }
+    sveltenative_core::ffi::SnMeasured {
+        width: size,
+        ascent: size * 0.8,
+        descent: size * 0.2,
+        line_height: size,
+        x_height: size * 0.5,
+    }
+}
+
+#[test]
+fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
+    use sveltenative_core::ffi::{sn_core_apply, sn_core_changes, sn_core_free, sn_core_new};
+    let css = "@font-face { font-family: Web; src: url(web.woff2); font-display: block; }
+               span { font: 10px Web; } .a { font-size: 11px } .b { font-size: 13px; font-weight: 100 }";
+    let strings = [
+        str_of(css),
+        str_of("span"),
+        str_of("abc"),
+        str_of("class"),
+        str_of("a"),
+        str_of("b"),
+    ];
+    let mut words = vec![op::ADD_SHEET, 1, 0];
+    for (id, class) in [(2, None), (4, Some(4)), (6, Some(5))] {
+        words.extend([op::CREATE_ELEMENT, id, 1]);
+        if let Some(class) = class {
+            words.extend([op::SET_ATTR, id, 3, class]);
+        }
+        words.extend([op::INSERT, BODY, id, op::NONE, op::CREATE_TEXT, id + 1, 2]);
+        words.extend([op::INSERT, id, id + 1, op::NONE]);
+    }
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), reporting);
+        REPORTING.store(core, std::sync::atomic::Ordering::Relaxed);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        for _ in 0..3 {
+            let changes = sn_core_changes(core);
+            assert!(changes.count < 100);
+        }
+        sn_core_free(core);
+    }
+}
+
 #[test]
 fn transitions_animations_and_keyframes_are_stored() {
     let mut b = Builder::new();
