@@ -210,7 +210,7 @@ fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bo
         }
         Kind::Element(element) => {
             if element.tag == "br" {
-                return !is_after || element.attr("role").is_none();
+                return !is_after || element.aria("role").is_none();
             }
             if element.tag == "img"
                 || element.tag == "input"
@@ -223,7 +223,7 @@ fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bo
             if !is_layout_inline(core, id) {
                 return true;
             }
-            if is_cell_role(element.attr("role")) {
+            if is_cell_role(element.aria("role")) {
                 return true;
             }
             match layout_child(core, id, is_after) {

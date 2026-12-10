@@ -1,3 +1,4 @@
+import "./dom/html-element.ts";
 import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import { flushSync, mount, unmount } from "svelte";
@@ -9,6 +10,7 @@ import type {
   HeadlessSurface,
 } from "./headless-natives.ts";
 import type { Host, HostStorage } from "./host.ts";
+import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
@@ -85,13 +87,11 @@ export type HeadlessOptions = {
   views?: Record<string, HeadlessStub>;
 };
 
-function* elements(root: SNElement): Generator<SNElement> {
+function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   for (const child of root.nodes()) {
-    if (!(child instanceof SNElement)) {
-      continue;
-    }
-
+    if (!(child instanceof SNElement)) continue;
     yield child;
+    if (child.shadow != null) yield* elements(child.shadow);
     yield* elements(child);
   }
 }

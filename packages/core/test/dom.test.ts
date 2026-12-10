@@ -1,13 +1,26 @@
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, it } from "vitest";
+import { ReadableStream } from "web-streams-polyfill";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
+import { structuredClone } from "#web/clone";
+import {
+  AbortController,
+  AbortSignal,
+  CustomEvent,
+  Event,
+  EventTarget,
+} from "#web/events";
+import { Headers, Request, Response } from "#web/fetch";
 import { FormData } from "#web/form-data";
+import { IntersectionObserver } from "#web/intersection";
+import { BroadcastChannel, MessagePort } from "#web/messaging";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { probes } from "./fixtures/dom-probes.ts";
+import { errorProbes } from "./fixtures/error-probes.ts";
 
 render(Counter);
 const host = nativeHost();
@@ -38,6 +51,38 @@ describe("the DOM facade matches Chromium", () => {
         `({ ${probe.toString()} })[${JSON.stringify(name)}]()`,
       );
       expect(await probe()).toEqual(expected);
+    });
+  }
+});
+
+const web: typeof globalThis = Object.assign(
+  Object.create(globalThis) as typeof globalThis,
+  {
+    AbortController,
+    AbortSignal,
+    BroadcastChannel,
+    CustomEvent,
+    Event,
+    EventTarget,
+    FormData,
+    Headers,
+    IntersectionObserver,
+    MessagePort,
+    ReadableStream,
+    Request,
+    Response,
+    structuredClone,
+  },
+);
+
+describe("web API errors match Chromium", () => {
+  for (const [name, probe] of Object.entries(errorProbes)) {
+    it(name, async () => {
+      const expected: unknown = await page.evaluate(
+        `({ ${probe.toString()} })[${JSON.stringify(name)}](globalThis)`,
+      );
+      const actual = await probe(web);
+      expect(actual).toEqual(expected);
     });
   }
 });

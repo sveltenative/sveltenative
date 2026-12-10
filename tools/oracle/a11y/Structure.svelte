@@ -36,3 +36,9 @@
 <h2 role="presentation" aria-label="Global">Kept heading</h2>
 <nav role="invalid navigation">Fallback</nav>
 <div role="bogus">Bogus</div>
+<div>
+  <div style="display: contents">
+    <p>Contents block</p>
+    <span>Contents inline</span>
+  </div>
+</div>

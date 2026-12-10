@@ -687,13 +687,14 @@ function bufferAt(
   index: number,
   prefix: string,
 ): ArrayBuffer {
-  if (
-    typeof item !== "object" ||
-    item === null ||
-    tagOf(item) !== "ArrayBuffer"
-  )
+  if (item === null || (typeof item !== "object" && typeof item !== "function"))
     throw new TypeError(
-      `${prefix}Value at index ${index} does not have a transferable type.`,
+      `${prefix}Failed to read the 'transfer' property from 'StructuredSerializeOptions': Failed to convert value to 'object'.`,
+    );
+  if (tagOf(item) !== "ArrayBuffer")
+    throw cloneError(
+      prefix,
+      `Value at index ${index} does not have a transferable type.`,
     );
   const buffer = item as ArrayBuffer;
   if (buffers.includes(buffer))

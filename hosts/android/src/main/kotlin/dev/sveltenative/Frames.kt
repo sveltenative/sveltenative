@@ -6,14 +6,24 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import java.io.ByteArrayInputStream
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONTokener
 
 private const val HANDLER = "sveltenative"
 private val FRAMED_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
@@ -27,6 +37,7 @@ internal class Frames : Module() {
         Events("message", "open", "navigate")
         Prop("page") { view: FrameView, page: List<String> -> view.load(page) }
         Function("run") { view: FrameView, script: String -> view.run(script) }
+        AsyncFunction("evaluate") { view: FrameView, script: String -> view.evaluate(script) }
         OnDestroy { view: FrameView -> view.close() }
       }
     }
@@ -35,6 +46,8 @@ internal class Frames : Module() {
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "JavascriptInterface")
 internal class FrameView(private val events: ViewContext) : WebView(events.context) {
   private val main = Handler(Looper.getMainLooper())
+  private val files = events.root.appFiles
+  var label = ""
 
   init {
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -72,6 +85,15 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
       return true
     }
 
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+      val method = request.method
+      if (method != "GET" && method != "HEAD") return null
+      val asset = files.asset(request.url.toString()) ?: return null
+      val type = files.type(asset)
+      val body = if (method == "HEAD") ByteArrayInputStream(ByteArray(0)) else context.assets.open(asset)
+      return WebResourceResponse(type, null, 200, "OK", mapOf("Content-Type" to type), body)
+    }
+
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
   }
 
@@ -92,13 +114,37 @@ internal class FrameView(private val events: ViewContext) : WebView(events.conte
     }
   }
 
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    AccessibilityNodeInfoCompat.wrap(info).containerTitle = label.ifEmpty { null }
+  }
+
   fun load(page: List<String>) {
-    if (page.size != 2) return
+    if (page.size < 2) return
     loadDataWithBaseURL(page[0], page[1], "text/html", "utf-8", null)
   }
 
   fun run(script: String) {
     evaluateJavascript(script, null)
+  }
+
+  suspend fun evaluate(script: String): String =
+    suspendCancellableCoroutine { continuation ->
+      evaluateJavascript(script) { result ->
+        continuation.resume(runCatching { JSONTokener(result).nextValue() as? String }.getOrNull() ?: "")
+      }
+    }
+
+  fun insert(text: String) {
+    val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+    for (char in text) {
+      val mapped = keys.getEvents(charArrayOf(char))
+      if (mapped == null) {
+        dispatchKeyEvent(KeyEvent(SystemClock.uptimeMillis(), char.toString(), KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
+        continue
+      }
+      for (event in mapped) dispatchKeyEvent(event)
+    }
   }
 
   fun close() {

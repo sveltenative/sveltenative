@@ -93,7 +93,7 @@ pub enum Explicit {
 }
 
 pub fn explicit(element: &Element) -> Option<Explicit> {
-    let value = element.attr("role")?;
+    let value = element.aria("role")?;
     for token in value.split_ascii_whitespace() {
         let token = token.to_ascii_lowercase();
         if matches!(token.as_str(), "none" | "presentation") {
@@ -107,7 +107,7 @@ pub fn explicit(element: &Element) -> Option<Explicit> {
 }
 
 pub fn vertical_offset(element: &Element) -> Option<VerticalOffset> {
-    if let Some(value) = element.attr("role") {
+    if let Some(value) = element.aria("role") {
         for token in value.split_ascii_whitespace() {
             let token = token.to_ascii_lowercase();
             match token.as_str() {

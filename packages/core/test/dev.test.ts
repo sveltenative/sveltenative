@@ -208,6 +208,21 @@ it("runs timers on the seekable clock", async () => {
   await drive("clock", ["resume"]);
 });
 
+it("logs an error that an event listener throws", async () => {
+  const reported = await drive("eval", [
+    "globalThis.reported = 0; addEventListener('error', () => { reported += 1 }, { once: true }); addEventListener('message', () => { throw new Error('listener failed') }, { once: true }); dispatchEvent(new Event('message')), reported",
+  ]);
+  expect(reported).toBe(1);
+  const logs = (await drive("logs")) as Array<{ level: string; text: string }>;
+  expect(
+    logs.some(
+      (log) =>
+        log.level === "error" &&
+        log.text.startsWith("Uncaught Error: listener failed"),
+    ),
+  ).toBe(true);
+});
+
 it("hot-swaps an edited component on every device", async () => {
   second.latency = 200;
   onTestFinished(() => {

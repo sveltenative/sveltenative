@@ -1,3 +1,4 @@
+import "#window";
 import type { Page } from "playwright-core";
 import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
