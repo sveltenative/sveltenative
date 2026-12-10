@@ -661,6 +661,75 @@ fn four<'a>(parts: &[&'a str]) -> Option<[&'a str; 4]> {
     })
 }
 
+fn registered_component(kind: &str, text: &str, units: &Units, current: Rgba) -> Option<String> {
+    let text = text.trim();
+    match kind {
+        "<length>" => values::length(text, units)
+            .filter(|len| len.pct == 0.0)
+            .map(|len| format!("{}px", values::serialize_number(len.px))),
+        "<length-percentage>" => values::length(text, units).map(|len| match (len.px, len.pct) {
+            (px, 0.0) => format!("{}px", values::serialize_number(px)),
+            (0.0, pct) => format!("{}%", values::serialize_number(pct)),
+            (px, pct) => format!(
+                "calc({}% + {}px)",
+                values::serialize_number(pct),
+                values::serialize_number(px)
+            ),
+        }),
+        "<percentage>" => values::length(text, units)
+            .filter(|len| len.px == 0.0 && text.ends_with('%'))
+            .map(|len| format!("{}%", values::serialize_number(len.pct))),
+        "<number>" => values::number(text, units).map(values::serialize_number),
+        "<integer>" => values::integer(text, units).map(|value| value.to_string()),
+        "<angle>" => {
+            crate::paint::angle(text).map(|deg| format!("{}deg", values::serialize_number(deg)))
+        }
+        "<time>" => {
+            let (number, scale) = match text.strip_suffix("ms") {
+                Some(number) => (number, 0.001),
+                None => (text.strip_suffix('s')?, 1.0),
+            };
+            let seconds: f32 = number.parse().ok()?;
+            Some(format!("{}s", values::serialize_number(seconds * scale)))
+        }
+        "<color>" => {
+            values::color(text, current, false).map(|color| color.resolve(current).to_css())
+        }
+        "<custom-ident>" => {
+            (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| text.to_owned())
+        }
+        ident if !ident.starts_with('<') => (text == ident).then(|| text.to_owned()),
+        _ => Some(text.to_owned()),
+    }
+}
+
+pub fn registered_value(syntax: &str, text: &str, units: &Units, current: Rgba) -> Option<String> {
+    let syntax = syntax.trim();
+    if syntax == "*" {
+        return Some(text.to_owned());
+    }
+    for alternative in syntax.split('|').map(str::trim) {
+        let parsed = if let Some(kind) = alternative.strip_suffix('+') {
+            text.split_whitespace()
+                .map(|part| registered_component(kind, part, units, current))
+                .collect::<Option<Vec<String>>>()
+                .map(|parts| parts.join(" "))
+        } else if let Some(kind) = alternative.strip_suffix('#') {
+            values::split_top_level(text, ',')
+                .into_iter()
+                .map(|part| registered_component(kind, part, units, current))
+                .collect::<Option<Vec<String>>>()
+                .map(|parts| parts.join(", "))
+        } else {
+            registered_component(alternative, text, units, current)
+        };
+        if parsed.is_some() {
+            return parsed;
+        }
+    }
+    None
+}
+
 fn is_inline_relative(name: &str) -> bool {
     name.contains("inline") || name.starts_with("border-start-") || name.starts_with("border-end-")
 }
@@ -3407,8 +3476,35 @@ impl Styler {
         env: &Env,
         pseudo: Option<&PseudoElement>,
     ) -> (ComputedStyle, Vec<String>) {
-        self.compute_with(lookup, id, parent, initial, env, pseudo, false)
+        self.compute_with(
+            lookup,
+            id,
+            parent,
+            initial,
+            env,
+            pseudo,
+            false,
+            &HashMap::default(),
+        )
+        .expect("computed")
+    }
+
+    pub fn compute_animated(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+        overrides: &HashMap<String, String>,
+    ) -> ComputedStyle {
+        self.compute_with(lookup, id, parent, initial, env, None, false, overrides)
             .expect("computed")
+            .0
+    }
+
+    pub fn registered(&self) -> &HashMap<String, Registration> {
+        &self.registered
     }
 
     pub fn compute_starting(
@@ -3422,8 +3518,17 @@ impl Styler {
         if !self.starting {
             return None;
         }
-        self.compute_with(lookup, id, parent, initial, env, None, true)
-            .map(|(style, _)| style)
+        self.compute_with(
+            lookup,
+            id,
+            parent,
+            initial,
+            env,
+            None,
+            true,
+            &HashMap::default(),
+        )
+        .map(|(style, _)| style)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3436,6 +3541,7 @@ impl Styler {
         env: &Env,
         pseudo: Option<&PseudoElement>,
         starting: bool,
+        overrides: &HashMap<String, String>,
     ) -> Option<(ComputedStyle, Vec<String>)> {
         let tree = lookup.tree;
         let mut matched: Vec<Matched> = Vec::new();
@@ -3471,7 +3577,16 @@ impl Styler {
                 order: (usize::MAX, 0, d),
             });
         }
-        Some(self.resolve(lookup, id, pseudo.is_some(), matched, parent, initial, env))
+        Some(self.resolve(
+            lookup,
+            id,
+            pseudo.is_some(),
+            matched,
+            parent,
+            initial,
+            env,
+            overrides,
+        ))
     }
 
     pub fn compute_pseudo(
@@ -3494,7 +3609,16 @@ impl Styler {
         if matched.is_empty() && pseudo != Pseudo::Marker {
             return None;
         }
-        let (style, _) = self.resolve(lookup, id, true, matched, parent, initial, env);
+        let (style, _) = self.resolve(
+            lookup,
+            id,
+            true,
+            matched,
+            parent,
+            initial,
+            env,
+            &HashMap::default(),
+        );
         Some(style)
     }
 
@@ -3579,6 +3703,7 @@ impl Styler {
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
+        overrides: &HashMap<String, String>,
     ) -> (ComputedStyle, Vec<String>) {
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
@@ -3627,6 +3752,10 @@ impl Styler {
                     vars.insert(name.clone(), value.to_owned());
                 }
             }
+        }
+        for (name, value) in overrides {
+            custom_changed = true;
+            vars.insert(name.clone(), value.clone());
         }
         let vars = if custom_changed || vars.len() != parent.vars.len() {
             let snapshot = vars.clone();
@@ -3743,6 +3872,28 @@ impl Styler {
             }
         }
         style.rtl = rtl;
+        if !self.registered.is_empty() {
+            let mut canonical: Vec<(String, Option<String>)> = Vec::new();
+            for (name, registration) in &self.registered {
+                let Some(text) = style.vars.get(name) else {
+                    continue;
+                };
+                let value = registered_value(&registration.syntax, text, &units, style.color)
+                    .or_else(|| registration.initial.clone());
+                if value.as_ref() != Some(text) {
+                    canonical.push((name.clone(), value));
+                }
+            }
+            if !canonical.is_empty() {
+                let vars = Rc::make_mut(&mut style.vars);
+                for (name, value) in canonical {
+                    match value {
+                        Some(value) => vars.insert(name, value),
+                        None => vars.remove(&name),
+                    };
+                }
+            }
+        }
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
         if is_out_of_flow
             || matches!(

@@ -901,6 +901,17 @@ impl Core {
                             })
                             .flatten();
                         let keyframes = |name: &str| styler.keyframes(name).cloned();
+                        let recompute = |overrides: &rustc_hash::FxHashMap<String, String>| {
+                            styler.compute_animated(
+                                &lookup,
+                                id,
+                                parent_style,
+                                &initial,
+                                &env,
+                                overrides,
+                            )
+                        };
+                        self.animation.register(styler.registered());
                         let mut animated = self.animation.style(
                             id,
                             base,
@@ -910,6 +921,7 @@ impl Core {
                             units,
                             parent_hidden,
                             &keyframes,
+                            &recompute,
                         );
                         if self
                             .tree

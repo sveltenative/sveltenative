@@ -7,7 +7,7 @@ use crate::values::{ColorValue, Len, serialize_number, split_top_level};
 
 pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
     if name.starts_with("--") {
-        return style.vars.get(name).cloned();
+        return Some(style.vars.get(name).cloned().unwrap_or_default());
     }
     if let Some(content) = style.content_size(name) {
         return Some(content.keyword().to_owned());

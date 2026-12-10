@@ -147,6 +147,7 @@ pub struct Engine {
     bases: HashMap<NodeId, Base>,
     touched: Vec<NodeId>,
     pub reduced: bool,
+    registry: HashMap<String, String>,
 }
 
 fn seconds(text: &str) -> f64 {
@@ -352,7 +353,13 @@ impl Animation {
         }
     }
 
-    fn resolve(&mut self, base: &ComputedStyle, parent: &ComputedStyle, units: &Units) {
+    fn resolve(
+        &mut self,
+        base: &ComputedStyle,
+        parent: &ComputedStyle,
+        units: &Units,
+        registry: &HashMap<String, String>,
+    ) {
         self.resolved = true;
         if let Some(transition) = self.transition() {
             self.tracks = vec![Track {
@@ -382,11 +389,21 @@ impl Animation {
                     continue;
                 };
                 for (longhand, text) in style::expand(name, raw.trim()) {
-                    if motion::index(&longhand).is_some() || longhand.starts_with("--") {
+                    if motion::index(&longhand).is_some() {
                         continue;
                     }
-                    let Some(parsed) = value::parse(&mut scratch, &longhand, &text, parent, units)
-                    else {
+                    let parsed = if longhand.starts_with("--") {
+                        let syntax = registry.get(&longhand).map(String::as_str);
+                        syntax
+                            .map_or_else(
+                                || Some(text.trim().to_owned()),
+                                |syntax| style::registered_value(syntax, &text, units, base.color),
+                            )
+                            .map(|text| Value::Custom(text, value::Custom::of(syntax)))
+                    } else {
+                        value::parse(&mut scratch, &longhand, &text, parent, units)
+                    };
+                    let Some(parsed) = parsed else {
                         continue;
                     };
                     let stop = Stop {
@@ -995,7 +1012,7 @@ impl Engine {
         let now = self.time();
         for i in self.order_for(id, transitions) {
             if !self.animations[i].resolved {
-                self.animations[i].resolve(&base.style, parent, &base.units);
+                self.animations[i].resolve(&base.style, parent, &base.units, &self.registry);
             }
             let a = &self.animations[i];
             let Some(progress) = a.sample(now).and_then(|sample| sample.transformed) else {
@@ -1163,10 +1180,20 @@ impl Engine {
         let Some(before) = before else {
             return;
         };
+        let kind = value::Custom::of(None);
         for (property, index) in matching {
+            let kind = if property.starts_with("--") {
+                value::Custom::of(self.registry.get(&property).map(String::as_str))
+            } else {
+                kind
+            };
+            let typed = |value: Value| match value {
+                Value::Custom(text, _) => Value::Custom(text, kind),
+                other => other,
+            };
             let (Some(from), Some(to)) = (
-                value::read(before, &property),
-                value::read(after, &property),
+                value::read(before, &property).map(typed),
+                value::read(after, &property).map(typed),
             ) else {
                 continue;
             };
@@ -1246,6 +1273,7 @@ impl Engine {
         units: Units,
         parent_hidden: bool,
         keyframes: &dyn Fn(&str) -> Option<Keyframes>,
+        recompute: &dyn Fn(&HashMap<String, String>) -> ComputedStyle,
     ) -> ComputedStyle {
         let motion = &base.motion.0;
         let idle_motion = motion[motion::index("animation-name").expect("animation-name")]
@@ -1302,6 +1330,19 @@ impl Engine {
                 self.apply(id, &mut out, &stored, parent, false);
             }
         }
+        if self.animates_custom(id) {
+            let overrides: HashMap<String, String> = out
+                .vars
+                .iter()
+                .filter(|(name, value)| stored.style.vars.get(*name) != Some(*value))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            if !overrides.is_empty() {
+                out = recompute(&overrides);
+                self.apply(id, &mut out, &stored, parent, false);
+                self.apply(id, &mut out, &stored, parent, true);
+            }
+        }
         if self.animations.iter().any(|a| a.target == Some(id)) {
             self.bases.insert(id, stored);
         } else {
@@ -1310,7 +1351,30 @@ impl Engine {
         out
     }
 
+    pub fn register(&mut self, registered: &HashMap<String, crate::css::Registration>) {
+        if self.registry.len() != registered.len()
+            || registered
+                .iter()
+                .any(|(name, r)| self.registry.get(name) != Some(&r.syntax))
+        {
+            self.registry = registered
+                .iter()
+                .map(|(name, r)| (name.clone(), r.syntax.clone()))
+                .collect();
+        }
+    }
+
+    fn animates_custom(&self, id: NodeId) -> bool {
+        self.animations
+            .iter()
+            .filter(|a| a.target == Some(id))
+            .any(|a| a.properties().any(|name| name.starts_with("--")))
+    }
+
     pub fn resample(&mut self, id: NodeId, parent: &ComputedStyle) -> Option<ComputedStyle> {
+        if self.animates_custom(id) {
+            return None;
+        }
         let base = self.bases.get(&id)?.clone();
         let mut out = base.style.clone();
         self.apply(id, &mut out, &base, parent, false);

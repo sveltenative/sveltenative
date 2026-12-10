@@ -21,6 +21,36 @@ pub enum Value {
     Origin([Len; 2], f32),
     Visible(bool),
     Keyword(String),
+    Custom(String, Custom),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Custom {
+    Discrete,
+    Smooth,
+    Integer,
+}
+
+impl Custom {
+    pub fn of(syntax: Option<&str>) -> Self {
+        let Some(syntax) = syntax.map(str::trim) else {
+            return Self::Discrete;
+        };
+        if syntax.contains('|') {
+            return Self::Discrete;
+        }
+        match syntax.trim_end_matches(['+', '#']) {
+            "<integer>" => Self::Integer,
+            "<length>"
+            | "<number>"
+            | "<percentage>"
+            | "<length-percentage>"
+            | "<color>"
+            | "<angle>"
+            | "<time>" => Self::Smooth,
+            _ => Self::Discrete,
+        }
+    }
 }
 
 pub const ANIMATABLE: &[&str] = &[
@@ -175,6 +205,12 @@ fn optional(value: Option<Len>) -> Value {
 }
 
 pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
+    if name.starts_with("--") {
+        return style
+            .vars
+            .get(name)
+            .map(|text| Value::Custom(text.clone(), Custom::Discrete));
+    }
     let paint = &style.paint;
     let current = style.color;
     let color = |value: ColorValue| Value::Color(value.resolve(current));
@@ -285,6 +321,11 @@ pub fn write(
     match value {
         Value::Keyword(text) => {
             style.set(name, text, parent, units);
+        }
+        Value::Custom(text, _) => {
+            if style.vars.get(name) != Some(text) {
+                Rc::make_mut(&mut style.vars).insert(name.to_owned(), text.clone());
+            }
         }
         Value::Number(number) => {
             let number = clamp(name, *number);
@@ -678,6 +719,31 @@ pub fn interpolate(name: &str, a: &Value, b: &Value, p: f64) -> Option<Value> {
         } else {
             *x || *y
         }),
+        (Value::Custom(x, a), Value::Custom(y, b)) => {
+            let kind = if *a == Custom::Discrete { *b } else { *a };
+            match kind {
+                Custom::Discrete => return None,
+                _ if x == y => Value::Custom(x.clone(), kind),
+                Custom::Smooth => Value::Custom(
+                    mix_text(x, y, p).or_else(|| {
+                        let units = Units::viewport([0.0; 2], 16.0);
+                        let mixed =
+                            lerp_len(values::length(x, &units)?, values::length(y, &units)?, p);
+                        style::registered_value(
+                            "<length-percentage>",
+                            &mixed.css(),
+                            &units,
+                            Rgba::TRANSPARENT,
+                        )
+                    })?,
+                    kind,
+                ),
+                Custom::Integer => {
+                    let (from, to): (f64, f64) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
+                    Value::Custom(format!("{}", (from + (to - from) * p).round() as i64), kind)
+                }
+            }
+        }
         (Value::Keyword(x), Value::Keyword(y))
             if !matches!(name, "display" | "background-image") && x != y =>
         {

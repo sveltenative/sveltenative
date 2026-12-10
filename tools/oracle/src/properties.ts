@@ -290,4 +290,9 @@ export const SEEK_PROPERTIES = [
   "background-image",
   "background-position",
   "background-size",
+  "z-index",
+  "--size",
+  "--tint",
+  "--count",
+  "--plain",
 ];

@@ -30,6 +30,36 @@ Transitions and `@keyframes` animations behave as they do in Chromium, with the 
 
 As on the web, Svelte scopes the `@keyframes` name to the component. Each running animation shows up in `element.getAnimations()` and `document.getAnimations()` as a `CSSAnimation` or `CSSTransition`, which you can pause, seek, or cancel.
 
+An element's first style can also start a transition. Rules inside `@starting-style` set the style it transitions from, either when it first renders or when it leaves `display: none`. A custom property registered with `@property` animates smoothly if its syntax is `<length>`, `<color>`, `<number>`, or `<angle>`. Every property that reads it through `var()` follows:
+
+```svelte
+<div class="toast">Saved</div>
+
+<style>
+  @property --lift {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  .toast {
+    translate: 0 var(--lift);
+    transition:
+      opacity 200ms,
+      --lift 200ms ease-out;
+  }
+
+  @starting-style {
+    .toast {
+      opacity: 0;
+      --lift: 12px;
+    }
+  }
+</style>
+```
+
+An unregistered custom property flips halfway through, as it does in Chromium.
+
 ## Web Animations
 
 `element.animate()` returns an `Animation` with the usual controls (`play`, `pause`, `reverse`, `finish`, `cancel`, `currentTime`, `playbackRate`, and the `ready` and `finished` promises). An attachment is a good place to start one:
@@ -94,7 +124,6 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 
 ## Limits
 
-- custom properties always animate discretely, even when `@property` registers a syntax
 - keyframe `composite: add` and `accumulate`, and `animation-composition`, behave as `replace`
 - scroll-driven animations (`animation-timeline` with scroll and view timelines) and view transitions aren't supported
 
