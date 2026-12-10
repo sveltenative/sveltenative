@@ -206,6 +206,48 @@ impl Curve {
     }
 }
 
+fn split(curve: Curve, from: f32, to: f32, depth: u8, ends: &mut Vec<f32>) {
+    let far =
+        |point: [f32; 2], x: f32, y: f32| (point[0] - x).abs().max((point[1] - y).abs()) > 0.5;
+    let lerp =
+        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let half = |a: [f32; 2], b: [f32; 2]| lerp(a, b, 0.5);
+    let curvy = match curve {
+        Curve::Line(..) => false,
+        Curve::Quad(a, b, c) => far(
+            [b[0] / 2.0, b[1] / 2.0],
+            (a[0] + c[0]) / 4.0,
+            (a[1] + c[1]) / 4.0,
+        ),
+        Curve::Cubic(a, b, c, d) => {
+            let [x1, y1] = lerp(a, d, 1.0 / 3.0);
+            let [x2, y2] = lerp(a, d, 2.0 / 3.0);
+            far(b, x1, y1) || far(c, x2, y2)
+        }
+    };
+    if depth > 20 || !curvy {
+        ends.push(to);
+        return;
+    }
+    let middle = (from + to) / 2.0;
+    let (left, right) = match curve {
+        Curve::Line(..) => (curve, curve),
+        Curve::Quad(a, b, c) => {
+            let (ab, bc) = (half(a, b), half(b, c));
+            let m = half(ab, bc);
+            (Curve::Quad(a, ab, m), Curve::Quad(m, bc, c))
+        }
+        Curve::Cubic(a, b, c, d) => {
+            let (ab, bc, cd) = (half(a, b), half(b, c), half(c, d));
+            let (abc, bcd) = (half(ab, bc), half(bc, cd));
+            let m = half(abc, bcd);
+            (Curve::Cubic(a, ab, abc, m), Curve::Cubic(m, bcd, cd, d))
+        }
+    };
+    split(left, from, middle, depth + 1, ends);
+    split(right, middle, to, depth + 1, ends);
+}
+
 struct Polyline {
     points: Vec<[f32; 2]>,
     lengths: Vec<f32>,
@@ -223,12 +265,14 @@ impl Polyline {
         };
         let mut breaks = Vec::new();
         let mut current = [0.0f32; 2];
-        let add = |line: &mut Self, curve: Curve, steps: usize| {
+        let add = |line: &mut Self, curve: Curve| {
             line.curves.push(curve);
-            for step in 1..=steps {
-                let t = step as f32 / steps as f32;
+            let index = line.curves.len() - 1;
+            let mut ends = Vec::new();
+            split(curve, 0.0, 1.0, 0, &mut ends);
+            for t in ends {
                 line.points.push(curve.point(t));
-                line.marks.push(Some((line.curves.len() - 1, t)));
+                line.marks.push(Some((index, t)));
             }
         };
         for segment in svgtypes::SimplifyingPathParser::from(data) {
@@ -242,15 +286,11 @@ impl Polyline {
                     point(x, y)
                 }
                 svgtypes::SimplePathSegment::LineTo { x, y } => {
-                    add(&mut line, Curve::Line(current, point(x, y)), 1);
+                    add(&mut line, Curve::Line(current, point(x, y)));
                     point(x, y)
                 }
                 svgtypes::SimplePathSegment::Quadratic { x1, y1, x, y } => {
-                    add(
-                        &mut line,
-                        Curve::Quad(current, point(x1, y1), point(x, y)),
-                        16,
-                    );
+                    add(&mut line, Curve::Quad(current, point(x1, y1), point(x, y)));
                     point(x, y)
                 }
                 svgtypes::SimplePathSegment::CurveTo {
@@ -262,13 +302,13 @@ impl Polyline {
                     y,
                 } => {
                     let curve = Curve::Cubic(current, point(x1, y1), point(x2, y2), point(x, y));
-                    add(&mut line, curve, 16);
+                    add(&mut line, curve);
                     point(x, y)
                 }
                 svgtypes::SimplePathSegment::ClosePath => {
                     let start = breaks.last().and_then(|&at| line.points.get(at)).copied();
                     if let Some(start) = start {
-                        add(&mut line, Curve::Line(current, start), 1);
+                        add(&mut line, Curve::Line(current, start));
                     }
                     start.unwrap_or(current)
                 }
@@ -667,12 +707,8 @@ pub fn layout(
         .collect();
     let mut pending: Vec<Pending> = Vec::new();
     for (index, char) in chars.into_iter().enumerate() {
-        let turn = if char.on_path.is_some() {
-            Turn::None
-        } else {
-            let orientation = style_of(char.owner).map_or(0, |style| style.svg.text_orientation);
-            turn(char.ch, mode, orientation)
-        };
+        let orientation = style_of(char.owner).map_or(0, |style| style.svg.text_orientation);
+        let turn = turn(char.ch, mode, orientation);
         let separate = nested.contains(&index)
             || lengths
                 .iter()
@@ -929,15 +965,27 @@ pub fn layout(
                 item.hidden = true;
                 continue;
             };
-            let (sin, cos) = angle.to_radians().sin_cos();
+            let upright = item.turn == Turn::Upright;
+            let (sin, cos) = (angle - if upright { 90.0 } else { 0.0 })
+                .to_radians()
+                .sin_cos();
             let turn = [cos, sin, -sin, cos, px, py];
-            item.run.frame.angle = angle;
-            item.run.local = Some(crate::vector::concat(
-                &turn,
-                &[item.scale, 0.0, 0.0, 1.0, 0.0, 0.0],
-            ));
-            item.run.x = -item.run.width / 2.0;
-            item.run.y = item.baseline + item.pos[1 - flow.axis];
+            let cross = item.pos[1 - flow.axis];
+            item.run.frame.angle = angle - quarter;
+            if upright {
+                item.run.local = Some(crate::vector::concat(
+                    &turn,
+                    &[1.0, 0.0, 0.0, item.scale, 0.0, 0.0],
+                ));
+                item.pos = [cross, -item.measured / 2.0];
+            } else {
+                item.run.local = Some(crate::vector::concat(
+                    &turn,
+                    &[item.scale, 0.0, 0.0, 1.0, 0.0, 0.0],
+                ));
+                item.run.x = -item.run.width / 2.0;
+                item.run.y = item.baseline + if flow.axis == 1 { -cross } else { cross };
+            }
         }
     }
     placed
@@ -954,7 +1002,7 @@ pub fn layout(
                     item.run.x = x;
                     item.run.y = y + item.baseline;
                 }
-                (None, Turn::Upright) => {
+                (_, Turn::Upright) => {
                     let (ascent, descent) = (item.run.ascent, item.run.descent);
                     let center = x - item.baseline + (ascent - descent) / 2.0;
                     item.run.x = center - item.glyph / 2.0;

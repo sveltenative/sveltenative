@@ -113,6 +113,7 @@ function charHits(document: Document): unknown {
 const FIXTURES: Record<string, Record<string, Probe>> = {
   SvgTextHits: { textContent, charHits },
   SvgTextChars: { textContent, charHits },
+  SvgTextOrientation: { textContent, charHits },
 };
 
 async function chromium(fixture: string, probe: Probe): Promise<unknown> {

@@ -350,6 +350,7 @@ export const PAINT_FIXTURES = [
   "SvgForeignOrder",
   "SvgPointerEvents",
   "SvgTextHits",
+  "SvgTextOrientation",
   "SvgForeignClip",
   "SvgForeignMask",
 ];
