@@ -65,7 +65,10 @@ import { settleAfterHostEvents } from "./web/channel.ts";
 import { hostDataStore } from "./web/data-store.ts";
 import { report } from "./web/events.ts";
 import { createIndexedDB } from "./web/indexeddb.ts";
-import { IntersectionObserver } from "./web/intersection.ts";
+import {
+  IntersectionObserver,
+  IntersectionObserverEntry,
+} from "./web/intersection.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
@@ -211,7 +214,10 @@ class Headless {
         idOf: (element) => slots(own(element)).nodeId,
       },
     });
-    Object.assign(globalThis, { IntersectionObserver });
+    Object.assign(globalThis, {
+      IntersectionObserver,
+      IntersectionObserverEntry,
+    });
     for (const [name, backend] of [
       [
         "localStorage",
