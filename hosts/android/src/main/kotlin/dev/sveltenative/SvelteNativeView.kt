@@ -88,9 +88,21 @@ public class SvelteNativeView @JvmOverloads public constructor(
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
+  internal val proxied = LinkedHashSet<NodeView>()
+  private val advance =
+    ViewTreeObserver.OnPreDrawListener {
+      for (view in proxied) {
+        var id = view.chainId
+        repeat(view.proxies) {
+          val clipper = views[id] ?: return@repeat
+          clipper.scroll?.advance()
+          id = clipper.chainId
+        }
+      }
+      true
+    }
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
   private val unordered = LinkedHashSet<NodeGroup>()
-  private val touched = ArrayList<NodeView>()
   private val pendingScrolls = LinkedHashSet<ScrollBox>()
   private val viewport = createScroll(0)
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -370,6 +382,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   internal fun paint(id: Int): FloatArray = host.paint(id)
 
+  internal fun cuts(id: Int): FloatArray = host.cuts(id)
+
   internal fun layerTile(raw: FloatArray, width: Float, height: Float): FloatArray = host.layerTile(raw, width, height)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
@@ -474,6 +488,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
       val parentView = views[parentId]
       val container =
         when {
+          frame[at + 93] > 0 -> views[frame[at + 91]]?.container
           parentView != null -> parentView.container
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content
@@ -499,6 +514,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
         parentView,
       )
       view.embed(natives.view(id))
+      if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
@@ -506,12 +522,9 @@ public class SvelteNativeView @JvmOverloads public constructor(
       } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }
-      touched.add(view)
     }
     for (container in unordered) container.reorder()
     unordered.clear()
-    for (view in touched) view.syncHoist()
-    touched.clear()
     placeViewport()
     updateBars()
   }
@@ -530,6 +543,8 @@ public class SvelteNativeView @JvmOverloads public constructor(
       container.removeViewInLayout(child)
       release(child)
     }
+    proxied.remove(view)
+    for (child in proxied.filter { it.parentId == view.nodeId }) unrealize(child)
     if (views[view.nodeId] === view) views.remove(view.nodeId)
     view.scroll?.let(::forgetScroll)
     val pool = pools.getOrPut(view.kind) { ArrayDeque() }
@@ -654,10 +669,10 @@ public class SvelteNativeView @JvmOverloads public constructor(
     val node = views[hit] ?: return null
     node.embedded?.takeIf { it.isShown }?.let { return it }
     node.scroll?.let { return it }
-    var current = node.parent
+    var current = node.geometricParent
     while (current != null && current !== view) {
       if (current is ScrollBox) return current
-      current = current.parent
+      current = (current as? NodeView)?.geometricParent ?: current.parent
     }
     return null
   }
@@ -795,7 +810,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
-    (box.parent as? NodeView)?.scrolledHoisted()
+    for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.offsetX / density, box.offsetY / density)
     accessibility.scrolled()
     if (touching && !programmatic && pressed != NodeView.NONE) release()
@@ -858,6 +873,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+    viewTreeObserver.addOnPreDrawListener(advance)
     holdFocus()
     accessibility.attach()
     addOnUnhandledKeyEventListener(keyListener)
@@ -893,6 +909,7 @@ public class SvelteNativeView @JvmOverloads public constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
+    viewTreeObserver.removeOnPreDrawListener(advance)
     accessibility.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)

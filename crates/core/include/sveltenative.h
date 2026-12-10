@@ -12,6 +12,11 @@ typedef struct SnCore SnCore;
 typedef struct SnPathSink SnPathSink;
 
 typedef struct {
+  const float *ptr;
+  size_t len;
+} SnFloats;
+
+typedef struct {
   float width;
   float ascent;
   float descent;
@@ -125,6 +130,10 @@ typedef struct {
   uint64_t effects_key;
   uint8_t blend;
   uint64_t svg;
+  uint32_t layer_parent;
+  uint32_t chain;
+  uint8_t proxies;
+  uint64_t cuts;
 } SnNode;
 
 typedef struct {
@@ -359,6 +368,8 @@ typedef float ColorMatrix[20];
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+SnFloats sn_core_cuts(SnCore *core, uint32_t id);
 
 SnCore *sn_core_new(void *context, SnMeasure measure);
 

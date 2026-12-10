@@ -1745,7 +1745,7 @@ pub fn map(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
     ))
 }
 
-fn invert_exact(m: &Projective) -> Option<[f64; 9]> {
+pub(crate) fn invert_exact(m: &Projective) -> Option<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = m.map(f64::from);
     let cofactors = [
         e * i - f * h,

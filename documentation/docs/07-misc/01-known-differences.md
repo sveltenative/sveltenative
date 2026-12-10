@@ -4,11 +4,6 @@ title: Known differences
 
 Within the supported subset of HTML and CSS, Chromium's behavior is the spec, and anything a native app does differently is a bug. These are the differences you can run into today, grouped by area, with a workaround where there is one. The [CSS properties](css-properties) and [HTML elements](html-elements) references list what's outside the subset, and the [compiler warnings](compiler-warnings) flag most of it at build time.
 
-## Layout
-
-- on iOS and Android, `z-index` can't lift an element above content outside a parent that clips or scrolls but isn't a stacking context, although taps already reach it (give that parent a `z-index` of its own)
-- 3D planes that intersect aren't split, so where they cross, one plane covers the other
-
 ## Inline SVG
 
 - the HTML inside a `<foreignObject>` draws above every other shape in its `<svg>`, regardless of document order
