@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: host filters, backdrops, and blending
+
+The iOS host draws an element with `filter` by rendering its layer tree into a bitmap and filtering that bitmap on the CPU with vImage, in the order the CSS lists the filters. Because the bitmap is static, scrolling only composites it. The host renders it again when the element or a descendant changes. Opacity and a lone `drop-shadow()` stay on Core Animation. For `backdrop-filter`, the host captures what lies beneath the element after every update and scroll (with the element and everything painted after it hidden), and filters that capture the same way. `mix-blend-mode` maps to the layer's compositing filter. On Android, the host uses `RenderEffect` from Android 12; below that, it renders the element into a bitmap and applies the same filters in software. Its backdrop capture runs before each draw and invalidates the element only when the capture changed.
+
+Prior art checked: React Native's iOS `filter` supports only `brightness()` and `opacity()` unless an experimental flag is on. React Native maps `mix-blend-mode` to `compositingFilter` on iOS and draws `blur()` and `drop-shadow()` only from Android 12. We ruled out the private CAFilter API. Core Image matched Chromium, but it read each result back from the GPU for about 2 ms per element, which dropped frames while scrolling. Because of those frame drops, the iOS host uses vImage.
+
 ### 2026-12-09: `:has()`
 
 - The selector parser accepts `:has()`, which lets rules that use it apply, and `matches`, `closest`, and `querySelector` take it. The selectors crate matches relative selectors.
@@ -215,7 +221,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
+- The core's accessibility tree keeps a `generic` node for a relatively positioned child with a negative `z-index` inside an `overflow: hidden` parent, but Chromium drops it.
+- On iOS, `drive drag` over a scroll view sets the scroll offset directly instead of synthesizing touches, so the scroll view doesn't decelerate and the page gets no touch events.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
 - The root of the accessibility tree has no name, while Chromium names it after `document.title`.
 - On native, `getBoundingClientRect` returns an empty rect for an SVG child such as `<path>`, while Chromium returns the shape's bounding box.
@@ -227,29 +234,18 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - iOS presents lists flat, without list containers.
 - On Android, the first Tab after touch input only leaves touch mode, as in other Android apps.
 - At the largest text size, an open dialog lays out wider than the screen on both platforms (48 to 464 of 411 on Android).
-- iOS driver screenshots miss the keyboard window and the popover's arrow and chrome.
 - Android menus register each item's shortcut, but the system draws shortcuts only where menu shortcuts are turned on, which phones don't do. Pressing a shortcut while the menu is open closes the menu without selecting the item.
 - Native menus close after every selection, even when an item sets `closeOnSelect={false}`, while Bits UI keeps the menu open on the web.
-- The Android driver screenshot draws the other windows in software, which loses their rounded clipping and elevation shadows. On Android 9, it still captures only the host view.
 - On Android, a sheet's grabber and theme are fixed when the sheet is created.
-- Android does not draw `:active` styles on controls, because the node data has no pressed state.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@sveltenative/core` from the workspace.
-- A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - A `z-index` inside a parent that clips or scrolls but is not a stacking context cannot rise above content outside that parent. Chromium lifts it in paint order and still clips it.
 - Because block backgrounds and inline content paint per box, a later block's background covers an earlier block's overflowing text, which Chromium paints on top.
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
-- The iOS host draws CSS radii with circular corner curves.
-- The iOS host does not draw the `blur()` filter.
-- The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.
-- No host draws `url()` images in `background-image`.
-- No host draws `background-clip: text`.
-- On Android 9 through 11, the host skips `blur()` and `drop-shadow()`. It draws the color filters through a hardware layer, which clips overflowing shadows and outlines.
-- `groove`, `ridge`, `inset`, and `outset` outlines draw as `solid`.
 - Every `font-display` value behaves as `swap`.
-- `background-repeat: space` and `round` behave as `repeat`.
-- On iOS, when a parent that clips or scrolls has a negative `z-index` child, the child draws above the parent's background instead of below it.
+- On Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines, because it blends through a hardware layer.
+- On Android, a negative `z-index` child of a parent that scrolls draws above the parent's background, and one inside a parent that clips draws above the backgrounds of the parent's ancestors.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - On Android, a scroll container with `pointer-events: none` still scrolls under a drag.
 - No host draws an image's `alt` text when the image fails to load.
@@ -272,8 +268,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - Inline SVG does not draw masks, filters, patterns, `marker-mid`, `<text>`, or `<style>`.
-- The iOS host draws SVG gradients with a `reflect` or `repeat` spread method as `pad`.
-- The Android host ignores the focal point of a radial SVG gradient below API 31.
 - SVG children ignore `transform-box` and any percentage in `transform-origin`.
 - The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
