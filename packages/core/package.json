@@ -86,7 +86,9 @@
     "@sveltenative/core-linux-arm64-gnu": "workspace:*",
     "@sveltenative/core-linux-arm64-musl": "workspace:*",
     "@sveltenative/core-linux-x64-gnu": "workspace:*",
-    "@sveltenative/core-linux-x64-musl": "workspace:*"
+    "@sveltenative/core-linux-x64-musl": "workspace:*",
+    "@sveltenative/core-win32-arm64-msvc": "workspace:*",
+    "@sveltenative/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
     "src"
