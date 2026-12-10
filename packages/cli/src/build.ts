@@ -7,9 +7,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createBuilder } from "vite";
+import type { NativePlatform } from "./hosts.ts";
+import type { Linked } from "./link.ts";
 import { buildAndroid } from "./android.ts";
-import { run } from "./hosts.ts";
+import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
+import { link } from "./link.ts";
+import { devStamp } from "./stamp.ts";
 
 export type Shell = {
   root: string;
@@ -23,6 +27,7 @@ export type Shell = {
   origin: string | null;
   stamp: string | null;
   driver: boolean;
+  linked: Linked;
 };
 export type App = Shell & { bundle: string };
 
@@ -80,19 +85,26 @@ export function compile(bundle: string): void {
   writeFileSync(`${output}.map`, composed.toString());
 }
 
-export function devShell(root: string, stamp: string): Shell {
+export function devShell(root: string, platform: NativePlatform): Shell {
+  const linked = link(root);
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  ) as { name?: string };
+  const own = slug(manifest.name ?? path.basename(root)).toLowerCase();
+  const hasNative = linked[platform].modules.length > 0 && own !== "";
   return {
     root,
     name: "Svelte Native",
     product: "DevApp",
-    id: "dev.sveltenative.devapp",
+    id: hasNative ? `${DEV_APP}.${own}` : DEV_APP,
     version: "1.0",
     build: 1,
     icon: ICON,
     splash: { image: ICON, background: "#ffffff" },
     origin: null,
-    stamp,
+    stamp: devStamp(platform, linked),
     driver: false,
+    linked,
   };
 }
 
@@ -136,6 +148,7 @@ export async function bundleApp(root: string, hasDriver = false): Promise<App> {
     },
     stamp: null,
     driver: hasDriver,
+    linked: link(root),
   };
 }
 

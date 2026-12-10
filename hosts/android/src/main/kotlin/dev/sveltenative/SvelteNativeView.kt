@@ -58,6 +58,7 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val overlays = Overlays(this)
+  internal val natives = Natives(this)
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
   private var refreshPosted = false
   internal val network = Network(http) { host }
@@ -165,6 +166,7 @@ class SvelteNativeView @JvmOverloads constructor(
     network.cancelAll()
     images.cancelAll()
     overlays.destroy()
+    natives.destroy()
     host.destroy()
     storage.flush()
   }
@@ -287,6 +289,10 @@ class SvelteNativeView @JvmOverloads constructor(
 
   internal fun nodeView(id: Int): NodeView? = views[id]
 
+  internal fun embed(id: Int) {
+    views[id]?.embed(natives.view(id))
+  }
+
   internal val isDark get() = views[0]?.isDark == true
 
   internal fun screenWidth(): Float = (if (viewportWidth > 0) viewportWidth else windowSize().first) / density
@@ -393,6 +399,7 @@ class SvelteNativeView @JvmOverloads constructor(
         strings[record * NodeView.SLOTS + 5],
         parentView,
       )
+      view.embed(natives.view(id))
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
         container.insert(view)
@@ -772,10 +779,15 @@ class SvelteNativeView @JvmOverloads constructor(
     return metrics.widthPixels to metrics.heightPixels
   }
 
-  private companion object {
-    const val TAG = "SvelteNative"
-    const val FLING_GRACE = 100L
-    const val POOL_LIMIT = 256
-    const val DARK_CANVAS = 0xFF121212.toInt()
+  companion object {
+    private const val TAG = "SvelteNative"
+    private const val FLING_GRACE = 100L
+    private const val POOL_LIMIT = 256
+    private const val DARK_CANVAS = 0xFF121212.toInt()
+
+    @JvmStatic
+    fun register(vararg modules: () -> Module) {
+      Natives.registered.addAll(modules)
+    }
   }
 }

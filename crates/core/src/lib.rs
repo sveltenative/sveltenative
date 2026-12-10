@@ -44,6 +44,7 @@ pub mod op {
 }
 
 pub const SURFACE: &str = "data-sveltenative-surface";
+pub const NATIVE_VIEW: &str = "data-sveltenative-view";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {

@@ -758,7 +758,7 @@ final class Overlays {
   unowned let owner: SvelteNativeView
   private var overlays: Dictionary<Double, Overlay> = [:]
   private(set) lazy var contextMenus = ContextMenus(overlays: self)
-  private static let names: Set<String> = ["sheet", "dialog", "alert", "popover", "menu"]
+  static let names: Set<String> = ["sheet", "dialog", "alert", "popover", "menu"]
 
   init(owner: SvelteNativeView) {
     self.owner = owner

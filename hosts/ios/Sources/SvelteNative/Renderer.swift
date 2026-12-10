@@ -204,6 +204,10 @@ final class Renderer {
     isBusy = false
   }
 
+  func embed(_ id: UInt32) {
+    entries[id]?.view?.embed(owner.natives.view(for: id))
+  }
+
   func attachSurface(_ id: UInt32) {
     guard let entry = entries[id], entry.view == nil else { return }
     begin()
@@ -396,6 +400,7 @@ final class Renderer {
     realized -= 1
     regions[entry.node.id] = nil
     if let control = view.control, control.isFirstResponder { owner.resign(control) }
+    view.embed(nil)
     view.removeFromSuperview()
     if !entry.node.image.isEmpty { images.hide(entry.node.id) }
     guard view.kind.isReusable, view.scroller == nil, view.control == nil else { return }
@@ -430,6 +435,7 @@ final class Renderer {
     view.update(
       node.filtered(filter), effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field,
       value: value, owner: owner)
+    view.embed(owner.natives.view(for: node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale) { owner.svg(node.id) }

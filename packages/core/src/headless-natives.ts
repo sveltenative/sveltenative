@@ -11,6 +11,30 @@ export type HeadlessNative = {
   items: unknown;
 };
 
+export type HeadlessView = {
+  handle: number;
+  name: string;
+  node: number;
+  props: Props;
+};
+
+export type HeadlessCall = {
+  name: string;
+  method: string;
+  args: Array<unknown>;
+};
+
+export type ModuleStub = Record<string, (...args: Array<never>) => unknown>;
+
+function handleOf(modules: Map<number, string>, name: string): number {
+  let found: number | null = null;
+  for (const [handle, each] of modules) if (each === name) found = handle;
+  if (found == null) throw new Error(`nothing uses the native module ${name}`);
+  return found;
+}
+
+type Reply = { value?: unknown; error?: string; pending?: boolean };
+
 type SurfaceCore = {
   setSurface: (
     id: number,
@@ -23,6 +47,19 @@ type Screen = { width: number; height: number; safeArea?: Array<number> };
 
 const KINDS = new Set(["sheet", "dialog", "alert", "popover", "menu"]);
 const MARGIN = 16;
+const SETTLE = "#settle";
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value != null &&
+    typeof Reflect.get(value, "then") === "function"
+  );
+}
 
 function idOf(items: unknown, title: string): string | null {
   if (!Array.isArray(items)) return null;
@@ -38,11 +75,119 @@ export class HeadlessNatives {
   private readonly core: SurfaceCore;
   private readonly screen: () => Screen;
   private host: Host | null = null;
+  private readonly stubs = new Map<string, ModuleStub>();
+  private readonly modules = new Map<number, string>();
+  private readonly observed = new Map<string, Set<string>>();
   readonly views = new Map<number, HeadlessNative>();
+  readonly custom = new Map<number, HeadlessView>();
+  readonly log: Array<HeadlessCall> = [];
 
-  constructor(core: SurfaceCore, screen: () => Screen) {
+  constructor(
+    core: SurfaceCore,
+    screen: () => Screen,
+    modules: Record<string, ModuleStub> = {},
+  ) {
     this.core = core;
     this.screen = screen;
+    for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
+  }
+
+  private moduleCall(
+    handle: number,
+    name: string,
+    method: string,
+    props: Props,
+  ): string {
+    switch (method) {
+      case "module": {
+        this.modules.set(handle, name);
+        return "true";
+      }
+      case "observe":
+      case "unobserve": {
+        const event = String(props.event);
+        this.log.push({ name, method, args: [event] });
+        const set = this.observed.get(name) ?? new Set<string>();
+        if (method === "observe") set.add(event);
+        else set.delete(event);
+        this.observed.set(name, set);
+        return "";
+      }
+      default: {
+        const fn = String(props.fn);
+        const args = Array.isArray(props.args)
+          ? (props.args as Array<unknown>)
+          : [];
+        this.log.push({ name, method: fn, args });
+        return JSON.stringify(
+          this.invoke(handle, name, fn, args, Number(props.id)),
+        );
+      }
+    }
+  }
+
+  private invoke(
+    handle: number,
+    name: string,
+    fn: string,
+    args: Array<unknown>,
+    id: number,
+  ): Reply {
+    const body = this.stubs.get(name)?.[fn];
+    if (body == null) return { value: null };
+    try {
+      const value = (body as (...each: Array<unknown>) => unknown)(...args);
+      if (!isThenable(value)) return { value: value ?? null };
+      void this.settle(handle, id, value);
+      return { pending: true };
+    } catch (error) {
+      return { error: message(error) };
+    }
+  }
+
+  private async settle(
+    handle: number,
+    id: number,
+    value: PromiseLike<unknown>,
+  ): Promise<void> {
+    try {
+      this.send(handle, SETTLE, { id, value: (await value) ?? null });
+    } catch (error) {
+      this.send(handle, SETTLE, { id, error: message(error) });
+    }
+  }
+
+  private customCall(
+    handle: number,
+    name: string,
+    method: string,
+    props: Props,
+  ): void {
+    switch (method) {
+      case "create": {
+        const created: HeadlessView = {
+          handle,
+          name,
+          node: Number(props.node),
+          props: (props.props ?? {}) as Props,
+        };
+        this.custom.set(handle, created);
+        this.log.push({ name, method, args: [created.props] });
+        break;
+      }
+      case "update": {
+        const view = this.custom.get(handle);
+        if (view != null) view.props = { ...view.props, ...props };
+        this.log.push({ name, method, args: [props] });
+        break;
+      }
+      case "destroy": {
+        this.custom.delete(handle);
+        this.log.push({ name, method, args: [] });
+        break;
+      }
+      default:
+    }
   }
 
   private create(handle: number, name: string, props: Props): void {
@@ -141,9 +286,42 @@ export class HeadlessNatives {
     return this.host?.nativeEvent?.(handle, type, JSON.stringify(detail)) ?? "";
   }
 
+  module(name: string, stub: ModuleStub): void {
+    this.stubs.set(name, stub);
+  }
+
+  view(name: string): HeadlessView {
+    for (const view of this.custom.values())
+      if (view.name === name) return view;
+    throw new Error(`no native view named ${name} is mounted`);
+  }
+
+  isObserved(name: string, event: string): boolean {
+    return this.observed.get(name)?.has(event) === true;
+  }
+
+  emit(
+    target: string | HeadlessView,
+    type: string,
+    detail: Props = {},
+  ): unknown {
+    const handle =
+      typeof target === "string"
+        ? handleOf(this.modules, target)
+        : target.handle;
+    const result = this.send(handle, type, detail);
+    return result === "" ? null : (JSON.parse(result) as unknown);
+  }
+
   call(handle: number, name: string, method: string, json: string): string {
-    if (method === "has") return String(KINDS.has(name));
+    if (method === "has" || method === "hasModule") return "true";
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
+    if (method === "module" || this.modules.has(handle))
+      return this.moduleCall(handle, name, method, props);
+    if (this.custom.has(handle) || (method === "create" && !KINDS.has(name))) {
+      this.customCall(handle, name, method, props);
+      return "";
+    }
     if (method === "create") {
       this.create(handle, name, props);
       return "";

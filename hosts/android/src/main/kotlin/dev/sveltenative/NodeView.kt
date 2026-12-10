@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.os.Build
 import android.text.TextPaint
 import android.view.View
+import android.view.ViewGroup
 import coil3.request.Disposable
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -116,8 +117,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var field: TextField? = null
     private set
+  var embedded: View? = null
+    private set
   private val scrollRect = Rect()
   private val fieldRect = Rect()
+  private val embeddedRect = Rect()
 
   val isDisabled get() = flags and DISABLED != 0
   val isToggle get() = control == CHECKBOX || control == RADIO
@@ -149,6 +153,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     absoluteX = Float.NaN
     absoluteY = Float.NaN
     field?.let { if (it.isFocused) it.clearFocus() }
+    embed(null)
     scroll?.let {
       it.restore(0, 0)
       it.reportedX = Float.NaN
@@ -282,6 +287,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     layoutFrame()
     updateScroll()
     placeField()
+    placeEmbedded()
     if (moved || oldX != containerX || oldY != containerY) for (child in container.nodes()) child.place(this)
   }
 
@@ -403,6 +409,36 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     input.layout(fieldRect.left, fieldRect.top, fieldRect.right, fieldRect.bottom)
   }
 
+  fun embed(view: View?) {
+    if (embedded !== view) {
+      embedded?.let { if (it.parent === this) removeView(it) }
+      embedded = view
+    }
+    if (view == null) return
+    if (view.parent !== this) {
+      (view.parent as? ViewGroup)?.removeView(view)
+      addView(view, 0)
+    }
+    placeEmbedded()
+  }
+
+  private fun placeEmbedded() {
+    val view = embedded ?: return
+    val left = px(absoluteX)
+    val top = px(absoluteY)
+    embeddedRect.set(
+      px(absoluteX + borderWidth[3] + padding[3]) - left,
+      px(absoluteY + borderWidth[0] + padding[0]) - top,
+      px(absoluteX + boxWidth - borderWidth[1] - padding[1]) - left,
+      px(absoluteY + boxHeight - borderWidth[2] - padding[2]) - top,
+    )
+    view.measure(
+      MeasureSpec.makeMeasureSpec(embeddedRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(embeddedRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
+    )
+    view.layout(embeddedRect.left, embeddedRect.top, embeddedRect.right, embeddedRect.bottom)
+  }
+
   private fun updateImage() {
     val source = image
     if (source == null) {
@@ -439,12 +475,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       MeasureSpec.makeMeasureSpec(fieldRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
       MeasureSpec.makeMeasureSpec(fieldRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
     )
+    embedded?.measure(
+      MeasureSpec.makeMeasureSpec(embeddedRect.width().coerceAtLeast(0), MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(embeddedRect.height().coerceAtLeast(0), MeasureSpec.EXACTLY),
+    )
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
     scroll?.layout(scrollRect.left, scrollRect.top, scrollRect.right, scrollRect.bottom)
     field?.layout(fieldRect.left, fieldRect.top, fieldRect.right, fieldRect.bottom)
+    embedded?.layout(embeddedRect.left, embeddedRect.top, embeddedRect.right, embeddedRect.bottom)
   }
 
   override fun onDraw(canvas: Canvas) {

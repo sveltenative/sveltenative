@@ -343,6 +343,19 @@ importers:
         specifier: 4.3.5
         version: 4.3.5
 
+  apps/native:
+    dependencies:
+      '@sveltenative/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+    devDependencies:
+      '@sveltenative/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+
   apps/todo:
     dependencies:
       '@sveltenative/core':

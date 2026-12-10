@@ -1164,6 +1164,10 @@ impl Accessibility {
                 role => role,
             };
         }
+        let embedded = element.attr(crate::NATIVE_VIEW).is_some();
+        if embedded {
+            role = Some(Role::EmbeddedObject);
+        }
         let presentational = role.is_none();
         let surface = self.surfaces.contains(&id);
         if surface && role.is_none() {
@@ -1188,6 +1192,7 @@ impl Accessibility {
             && tag != "body"
             && role.is_some_and(|role| {
                 surface
+                    || embedded
                     || role::is_table_like(role) && tag != "tbody"
                     || focusable
                     || explicit
