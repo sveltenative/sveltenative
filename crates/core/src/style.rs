@@ -194,6 +194,7 @@ pub enum WhiteSpace {
     Pre,
     NoWrap,
     PreWrap,
+    BreakSpaces,
     PreLine,
 }
 
@@ -320,6 +321,7 @@ pub struct ComputedStyle {
     pub min_height: Option<Len>,
     pub max_width: Option<Len>,
     pub max_height: Option<Len>,
+    pub content_size: [Option<ContentSize>; 7],
     pub margin: [Option<Len>; 4],
     pub padding: [Len; 4],
     pub border_width: [f32; 4],
@@ -338,12 +340,14 @@ pub struct ComputedStyle {
     pub align_content: AlignContent,
     pub justify_items: AlignItems,
     pub justify_self: Option<AlignItems>,
+    pub spelling: [Spelling; 6],
     pub row_gap: Option<Len>,
     pub column_gap: Option<Len>,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     pub overflow_auto: [bool; 2],
     pub aspect_ratio: Option<[f32; 2]>,
+    pub aspect_auto: bool,
     pub object_fit: ObjectFit,
     pub object_position: [Len; 2],
     pub z_index: Option<i32>,
@@ -353,6 +357,7 @@ pub struct ComputedStyle {
     pub font_size: f32,
     pub font_weight: u16,
     pub italic: bool,
+    pub oblique: Option<Option<f32>>,
     pub font_family: Rc<str>,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
@@ -396,6 +401,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: bool,
     pub vars: Rc<HashMap<String, String>>,
+    pub inert: Rc<Vec<(&'static str, String)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +449,7 @@ impl ComputedStyle {
             min_height: None,
             max_width: None,
             max_height: None,
+            content_size: [None; 7],
             margin: [Some(Len::ZERO); 4],
             padding: [Len::ZERO; 4],
             border_width: [3.0; 4],
@@ -461,12 +468,14 @@ impl ComputedStyle {
             align_content: AlignContent::NORMAL,
             justify_items: AlignItems::NORMAL,
             justify_self: None,
+            spelling: [Spelling::Plain; 6],
             row_gap: None,
             column_gap: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             overflow_auto: [false; 2],
             aspect_ratio: None,
+            aspect_auto: false,
             object_fit: ObjectFit::Fill,
             object_position: [Len { px: 0.0, pct: 50.0 }; 2],
             placeholder: None,
@@ -477,6 +486,7 @@ impl ComputedStyle {
             font_size: env.medium(),
             font_weight: 400,
             italic: false,
+            oblique: None,
             font_family: Rc::from(""),
             line_height: LineHeight::Normal,
             text_align: TextAlign::Start,
@@ -524,15 +534,17 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: true,
             vars: Rc::new(HashMap::default()),
+            inert: Rc::new(Vec::new()),
         }
     }
 
     pub(crate) fn inheriting(parent: &Self, env: &Self) -> Self {
-        Self {
+        let mut style = Self {
             color: parent.color,
             font_size: parent.font_size,
             font_weight: parent.font_weight,
             italic: parent.italic,
+            oblique: parent.oblique,
             font_family: parent.font_family.clone(),
             line_height: parent.line_height,
             text_align: parent.text_align,
@@ -559,10 +571,20 @@ impl ComputedStyle {
             color_scheme: parent.color_scheme,
             dark: parent.dark,
             vars: parent.vars.clone(),
+            inert: parent.inert.clone(),
             svg: Svg::inherited(&parent.svg),
             generated: Generated::inherit(&parent.generated),
             ..env.clone()
+        };
+        let legacy = parent.spelling[JUSTIFY_ITEMS];
+        if matches!(
+            legacy,
+            Spelling::LegacyLeft | Spelling::LegacyRight | Spelling::LegacyCenter
+        ) {
+            style.justify_items = parent.justify_items;
+            style.spelling[JUSTIFY_ITEMS] = legacy;
         }
+        style
     }
 
     pub fn used_decoration(&self) -> Decoration {
@@ -618,6 +640,13 @@ const INHERITED: &[&str] = &[
     "accent-color",
     "caret-color",
     "color-scheme",
+    "cursor",
+    "-webkit-tap-highlight-color",
+    "-webkit-font-smoothing",
+    "-moz-osx-font-smoothing",
+    "text-rendering",
+    "-webkit-text-size-adjust",
+    "text-size-adjust",
 ];
 
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
@@ -698,6 +727,27 @@ fn is_color(value: &str) -> bool {
 
 fn is_border_style(value: &str) -> bool {
     border_style(value).is_some()
+}
+
+fn alignment_groups(parts: &[&str]) -> Vec<String> {
+    let mut groups: Vec<String> = Vec::new();
+    let mut pending = false;
+    for part in parts {
+        let previous = groups.last().map(String::as_str);
+        let joins = pending
+            || (*part == "baseline" && matches!(previous, Some("first" | "last")))
+            || (previous == Some("legacy") && matches!(*part, "left" | "right" | "center"))
+            || (*part == "legacy" && matches!(previous, Some("left" | "right" | "center")));
+        match groups.last_mut() {
+            Some(last) if joins => {
+                last.push(' ');
+                last.push_str(part);
+            }
+            _ => groups.push((*part).to_owned()),
+        }
+        pending = matches!(*part, "safe" | "unsafe");
+    }
+    groups
 }
 
 pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
@@ -821,9 +871,20 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("container-type".to_owned(), kind.to_owned()),
             ]
         }
-        "place-items" => pair("align-items", "justify-items"),
-        "place-content" => pair("align-content", "justify-content"),
-        "place-self" => pair("align-self", "justify-self"),
+        "place-items" | "place-content" | "place-self" => {
+            let suffix = &name["place-".len()..];
+            let groups = alignment_groups(&parts);
+            let (first, second) = match groups.as_slice() {
+                _ if keyword => (value.to_owned(), value.to_owned()),
+                [x] => (x.clone(), x.clone()),
+                [x, y] => (x.clone(), y.clone()),
+                _ => return Vec::new(),
+            };
+            vec![
+                (format!("align-{suffix}"), first),
+                (format!("justify-{suffix}"), second),
+            ]
+        }
         "border-radius" => {
             let horizontal = value.split('/').next().unwrap_or(value);
             let parts = values::split_top_level(horizontal, ' ');
@@ -1020,16 +1081,117 @@ pub(crate) fn corner_index(name: &str) -> Option<usize> {
     .position(|corner| *corner == name)
 }
 
-fn content_alignment(value: &str) -> Option<AlignContent> {
-    let (safe, keyword) = match value.split_once(' ') {
-        Some(("safe", rest)) => (true, rest),
-        Some(("unsafe", rest)) => (false, rest),
-        _ => (false, value),
-    };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentSize {
+    MinContent,
+    MaxContent,
+    FitContent,
+}
+
+pub const SIZES: [&str; 7] = [
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "max-width",
+    "max-height",
+    "flex-basis",
+];
+
+impl ContentSize {
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "min-content" | "-webkit-min-content" => Self::MinContent,
+            "max-content" | "-webkit-max-content" => Self::MaxContent,
+            "fit-content" | "-webkit-fit-content" => Self::FitContent,
+            _ => return None,
+        })
+    }
+
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::MinContent => "min-content",
+            Self::MaxContent => "max-content",
+            Self::FitContent => "fit-content",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spelling {
+    #[default]
+    Plain,
+    Left,
+    Right,
+    LastBaseline,
+    Legacy,
+    LegacyLeft,
+    LegacyRight,
+    LegacyCenter,
+}
+
+impl Spelling {
+    pub fn keyword(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Plain => return None,
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::LastBaseline => "last baseline",
+            Self::Legacy => "legacy",
+            Self::LegacyLeft => "legacy left",
+            Self::LegacyRight => "legacy right",
+            Self::LegacyCenter => "legacy center",
+        })
+    }
+
+    pub fn flips(self, rtl: bool) -> bool {
+        rtl && matches!(
+            self,
+            Self::Left | Self::Right | Self::LegacyLeft | Self::LegacyRight
+        )
+    }
+}
+
+pub const JUSTIFY_CONTENT: usize = 0;
+pub const ALIGN_CONTENT: usize = 1;
+pub const ALIGN_ITEMS: usize = 2;
+pub const JUSTIFY_ITEMS: usize = 3;
+pub const ALIGN_SELF: usize = 4;
+pub const JUSTIFY_SELF: usize = 5;
+
+pub const ALIGNMENTS: [&str; 6] = [
+    "justify-content",
+    "align-content",
+    "align-items",
+    "justify-items",
+    "align-self",
+    "justify-self",
+];
+
+fn safety(value: &str) -> (taffy::style::AlignmentSafety, &str) {
+    use taffy::style::AlignmentSafety;
+    match value.split_once(' ') {
+        Some(("safe", rest)) => (AlignmentSafety::Safe, rest.trim()),
+        Some(("unsafe", rest)) => (AlignmentSafety::Unsafe, rest.trim()),
+        _ => (AlignmentSafety::Default, value),
+    }
+}
+
+fn content_alignment(value: &str, justify: bool) -> Option<(AlignContent, Spelling)> {
+    let (safety, keyword) = safety(value);
+    let mut spelling = Spelling::Plain;
     let alignment = match keyword {
         "normal" => AlignContent::NORMAL,
-        "start" | "left" => AlignContent::START,
-        "end" | "right" => AlignContent::END,
+        "start" => AlignContent::START,
+        "end" => AlignContent::END,
+        "left" if justify => {
+            spelling = Spelling::Left;
+            AlignContent::START
+        }
+        "right" if justify => {
+            spelling = Spelling::Right;
+            AlignContent::END
+        }
         "flex-start" => AlignContent::FLEX_START,
         "flex-end" => AlignContent::FLEX_END,
         "center" => AlignContent::CENTER,
@@ -1039,38 +1201,51 @@ fn content_alignment(value: &str) -> Option<AlignContent> {
         "stretch" => AlignContent::STRETCH,
         _ => return None,
     };
-    Some(if safe {
-        alignment.with_safety(taffy::style::AlignmentSafety::Safe)
-    } else {
-        alignment
-    })
+    Some((alignment.with_safety(safety), spelling))
 }
 
-fn item_alignment(value: &str) -> Option<Option<AlignItems>> {
-    let (safe, keyword) = match value.split_once(' ') {
-        Some(("safe", rest)) => (true, rest),
-        Some(("unsafe", rest)) => (false, rest),
-        _ => (false, value),
-    };
+fn item_alignment(value: &str, justify: bool) -> Option<(Option<AlignItems>, Spelling)> {
+    if justify {
+        let legacy = match value {
+            "legacy" => Some((AlignItems::NORMAL, Spelling::Legacy)),
+            "legacy left" | "left legacy" => Some((AlignItems::START, Spelling::LegacyLeft)),
+            "legacy right" | "right legacy" => Some((AlignItems::END, Spelling::LegacyRight)),
+            "legacy center" | "center legacy" => Some((AlignItems::CENTER, Spelling::LegacyCenter)),
+            _ => None,
+        };
+        if let Some((alignment, spelling)) = legacy {
+            return Some((Some(alignment), spelling));
+        }
+    }
+    let (safety, keyword) = safety(value);
+    let mut spelling = Spelling::Plain;
     let alignment = match keyword {
-        "auto" => return Some(None),
+        "auto" => return Some((None, Spelling::Plain)),
         "normal" => AlignItems::NORMAL,
         "stretch" => AlignItems::STRETCH,
         "start" => AlignItems::START,
         "end" => AlignItems::END,
+        "left" if justify => {
+            spelling = Spelling::Left;
+            AlignItems::START
+        }
+        "right" if justify => {
+            spelling = Spelling::Right;
+            AlignItems::END
+        }
         "self-start" => AlignItems::SELF_START,
         "self-end" => AlignItems::SELF_END,
         "flex-start" => AlignItems::FLEX_START,
         "flex-end" => AlignItems::FLEX_END,
         "center" => AlignItems::CENTER,
-        "baseline" | "first baseline" | "last baseline" => AlignItems::BASELINE,
+        "baseline" | "first baseline" => AlignItems::BASELINE,
+        "last baseline" => {
+            spelling = Spelling::LastBaseline;
+            AlignItems::BASELINE
+        }
         _ => return None,
     };
-    Some(Some(if safe {
-        alignment.with_safety(taffy::style::AlignmentSafety::Safe)
-    } else {
-        alignment
-    }))
+    Some((Some(alignment.with_safety(safety)), spelling))
 }
 
 fn overflow(value: &str) -> Option<Overflow> {
@@ -1129,24 +1304,40 @@ impl ComputedStyle {
                 }
             }
             "position" => self.position = from.position,
-            "width" => self.width = from.width,
-            "height" => self.height = from.height,
-            "min-width" => self.min_width = from.min_width,
-            "min-height" => self.min_height = from.min_height,
-            "max-width" => self.max_width = from.max_width,
-            "max-height" => self.max_height = from.max_height,
+            "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
+                match name {
+                    "width" => self.width = from.width,
+                    "height" => self.height = from.height,
+                    "min-width" => self.min_width = from.min_width,
+                    "min-height" => self.min_height = from.min_height,
+                    "max-width" => self.max_width = from.max_width,
+                    _ => self.max_height = from.max_height,
+                }
+                self.copy_content_size(name, from);
+            }
             "box-sizing" => self.box_sizing = from.box_sizing,
             "flex-direction" => self.flex_direction = from.flex_direction,
             "flex-wrap" => self.flex_wrap = from.flex_wrap,
             "flex-grow" => self.flex_grow = from.flex_grow,
             "flex-shrink" => self.flex_shrink = from.flex_shrink,
-            "flex-basis" => self.flex_basis = from.flex_basis,
-            "justify-content" => self.justify_content = from.justify_content,
-            "align-items" => self.align_items = from.align_items,
-            "align-self" => self.align_self = from.align_self,
-            "align-content" => self.align_content = from.align_content,
-            "justify-items" => self.justify_items = from.justify_items,
-            "justify-self" => self.justify_self = from.justify_self,
+            "flex-basis" => {
+                self.flex_basis = from.flex_basis;
+                self.copy_content_size(name, from);
+            }
+            "justify-content" | "align-items" | "align-self" | "align-content"
+            | "justify-items" | "justify-self" => {
+                match name {
+                    "justify-content" => self.justify_content = from.justify_content,
+                    "align-items" => self.align_items = from.align_items,
+                    "align-self" => self.align_self = from.align_self,
+                    "align-content" => self.align_content = from.align_content,
+                    "justify-items" => self.justify_items = from.justify_items,
+                    _ => self.justify_self = from.justify_self,
+                }
+                if let Some(slot) = ALIGNMENTS.iter().position(|known| *known == name) {
+                    self.spelling[slot] = from.spelling[slot];
+                }
+            }
             "row-gap" => self.row_gap = from.row_gap,
             "column-gap" => self.column_gap = from.column_gap,
             "overflow-x" => {
@@ -1157,7 +1348,10 @@ impl ComputedStyle {
                 self.overflow_y = from.overflow_y;
                 self.overflow_auto[1] = from.overflow_auto[1];
             }
-            "aspect-ratio" => self.aspect_ratio = from.aspect_ratio,
+            "aspect-ratio" => {
+                self.aspect_ratio = from.aspect_ratio;
+                self.aspect_auto = from.aspect_auto;
+            }
             "object-fit" => self.object_fit = from.object_fit,
             "object-position" => self.object_position = from.object_position,
             "z-index" => self.z_index = from.z_index,
@@ -1166,7 +1360,10 @@ impl ComputedStyle {
             "color" => self.color = from.color,
             "font-size" => self.font_size = from.font_size,
             "font-weight" => self.font_weight = from.font_weight,
-            "font-style" => self.italic = from.italic,
+            "font-style" => {
+                self.italic = from.italic;
+                self.oblique = from.oblique;
+            }
             "font-family" => self.font_family = from.font_family.clone(),
             "line-height" => self.line_height = from.line_height,
             "text-align" => self.text_align = from.text_align,
@@ -1206,6 +1403,10 @@ impl ComputedStyle {
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            _ if NO_EFFECT.contains(&name) => {
+                let value = from.inert_value(inert_key(name)).map(str::to_owned);
+                self.store_inert(inert_key(name), value);
+            }
             _ if motion::index(name).is_some() => {
                 motion::copy(Rc::make_mut(&mut self.motion), name, &from.motion);
             }
@@ -1231,6 +1432,9 @@ impl ComputedStyle {
         };
         if grid::is_longhand(name) {
             return grid::set(Rc::make_mut(&mut self.grid), name, value, units);
+        }
+        if NO_EFFECT.contains(&name) {
+            return self.set_inert(name, value);
         }
         if motion::index(name).is_some() {
             return motion::set(Rc::make_mut(&mut self.motion), name, value);
@@ -1336,11 +1540,14 @@ impl ComputedStyle {
                 true
             }
             "width" | "height" | "min-width" | "min-height" => {
+                let content = ContentSize::parse(value);
                 let parsed = match value {
-                    "auto" | "min-content" | "max-content" | "fit-content" => Some(None),
+                    "auto" => Some(None),
+                    _ if content.is_some() => Some(None),
                     _ => len(value).map(Some),
                 };
                 let Some(parsed) = parsed else { return false };
+                self.set_content_size(name, content);
                 match name {
                     "width" => self.width = parsed,
                     "height" => self.height = parsed,
@@ -1350,11 +1557,14 @@ impl ComputedStyle {
                 true
             }
             "max-width" | "max-height" => {
+                let content = ContentSize::parse(value);
                 let parsed = match value {
-                    "none" | "min-content" | "max-content" | "fit-content" => Some(None),
+                    "none" => Some(None),
+                    _ if content.is_some() => Some(None),
                     _ => len(value).map(Some),
                 };
                 let Some(parsed) = parsed else { return false };
+                self.set_content_size(name, content);
                 if name == "max-width" {
                     self.max_width = parsed;
                 } else {
@@ -1398,6 +1608,12 @@ impl ComputedStyle {
             "flex-basis" => match value {
                 "auto" | "content" => {
                     self.flex_basis = None;
+                    self.set_content_size(name, None);
+                    true
+                }
+                _ if ContentSize::parse(value).is_some() => {
+                    self.flex_basis = None;
+                    self.set_content_size(name, ContentSize::parse(value));
                     true
                 }
                 _ => len(value)
@@ -1410,22 +1626,41 @@ impl ComputedStyle {
                     })
                     .is_some(),
             },
-            "justify-content" => content_alignment(value)
-                .map(|v| self.justify_content = v)
-                .is_some(),
-            "align-content" => content_alignment(value)
-                .map(|v| self.align_content = v)
-                .is_some(),
-            "align-items" => item_alignment(value)
-                .map(|v| self.align_items = v.unwrap_or(AlignItems::NORMAL))
-                .is_some(),
-            "justify-items" => item_alignment(value)
-                .map(|v| self.justify_items = v.unwrap_or(AlignItems::NORMAL))
-                .is_some(),
-            "align-self" => item_alignment(value).map(|v| self.align_self = v).is_some(),
-            "justify-self" => item_alignment(value)
-                .map(|v| self.justify_self = v)
-                .is_some(),
+            "justify-content" | "align-content" => {
+                let justify = name == "justify-content";
+                let Some((alignment, spelling)) = content_alignment(value, justify) else {
+                    return false;
+                };
+                if justify {
+                    self.justify_content = alignment;
+                    self.spelling[JUSTIFY_CONTENT] = spelling;
+                } else {
+                    self.align_content = alignment;
+                    self.spelling[ALIGN_CONTENT] = spelling;
+                }
+                true
+            }
+            "align-items" | "justify-items" | "align-self" | "justify-self" => {
+                let justify = name.starts_with("justify");
+                let Some((alignment, spelling)) = item_alignment(value, justify) else {
+                    return false;
+                };
+                match name {
+                    "align-items" if alignment.is_some() || value == "normal" => {
+                        self.align_items = alignment.unwrap_or(AlignItems::NORMAL);
+                    }
+                    "justify-items" if alignment.is_some() || value == "normal" => {
+                        self.justify_items = alignment.unwrap_or(AlignItems::NORMAL);
+                    }
+                    "align-self" => self.align_self = alignment,
+                    "justify-self" => self.justify_self = alignment,
+                    _ => return false,
+                }
+                if let Some(slot) = ALIGNMENTS.iter().position(|known| *known == name) {
+                    self.spelling[slot] = spelling;
+                }
+                true
+            }
             "row-gap" | "column-gap" => {
                 let parsed = if value == "normal" {
                     Some(None)
@@ -1456,8 +1691,17 @@ impl ComputedStyle {
             "aspect-ratio" => {
                 if value == "auto" {
                     self.aspect_ratio = None;
+                    self.aspect_auto = false;
                     return true;
                 }
+                let (auto, value) = match value
+                    .strip_prefix("auto ")
+                    .or_else(|| value.strip_suffix(" auto"))
+                {
+                    Some(rest) => (true, rest.trim()),
+                    None => (false, value),
+                };
+                self.aspect_auto = auto;
                 let ratio = value.split_once('/').map_or_else(
                     || Some([values::number(value, units)?, 1.0]),
                     |(a, b)| {
@@ -1565,9 +1809,17 @@ impl ComputedStyle {
                 weight.map(|v| self.font_weight = v).is_some()
             }
             "font-style" => {
-                self.italic = match value.split_whitespace().next() {
-                    Some("normal") => false,
-                    Some("italic" | "oblique") => true,
+                let words: Vec<&str> = value.split_whitespace().collect();
+                (self.italic, self.oblique) = match words.as_slice() {
+                    ["normal"] => (false, None),
+                    ["italic"] => (true, None),
+                    ["oblique"] => (true, Some(None)),
+                    ["oblique", angle] => match paint::angle(angle) {
+                        Some(degrees) if (-90.0..=90.0).contains(&degrees) => {
+                            (true, Some(Some(degrees)))
+                        }
+                        _ => return false,
+                    },
                     _ => return false,
                 };
                 true
@@ -1668,7 +1920,8 @@ impl ComputedStyle {
                     "normal" => WhiteSpace::Normal,
                     "pre" => WhiteSpace::Pre,
                     "nowrap" => WhiteSpace::NoWrap,
-                    "pre-wrap" | "break-spaces" => WhiteSpace::PreWrap,
+                    "pre-wrap" => WhiteSpace::PreWrap,
+                    "break-spaces" => WhiteSpace::BreakSpaces,
                     "pre-line" => WhiteSpace::PreLine,
                     _ => return false,
                 };
@@ -1969,7 +2222,12 @@ impl ComputedStyle {
             "background-color" => self.background_color.resolve(self.color).to_css(),
             "font-size" => px(self.font_size),
             "font-weight" => self.font_weight.to_string(),
-            "font-style" => if self.italic { "italic" } else { "normal" }.to_owned(),
+            "font-style" => match self.oblique {
+                Some(Some(degrees)) => format!("oblique {}deg", trim_float(degrees)),
+                Some(None) => "oblique".to_owned(),
+                None if self.italic => "italic".to_owned(),
+                None => "normal".to_owned(),
+            },
             "line-height" => match self.line_height {
                 LineHeight::Normal => "normal".to_owned(),
                 LineHeight::Number(n) => px(n * self.font_size),
@@ -2067,6 +2325,7 @@ impl ComputedStyle {
             "z-index" => self
                 .z_index
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
+            _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if svg::is_longhand(name) => svg::css_value(&self.svg, name, self.color)?,
             _ if generated::is_longhand(name) => generated::css_value(&self.generated, name)?,
@@ -2077,8 +2336,102 @@ impl ComputedStyle {
         })
     }
 
+    fn set_content_size(&mut self, name: &str, content: Option<ContentSize>) {
+        if let Some(slot) = SIZES.iter().position(|known| *known == name) {
+            self.content_size[slot] = content;
+        }
+    }
+
+    fn copy_content_size(&mut self, name: &str, from: &Self) {
+        if let Some(slot) = SIZES.iter().position(|known| *known == name) {
+            self.content_size[slot] = from.content_size[slot];
+        }
+    }
+
+    pub fn content_size(&self, name: &str) -> Option<ContentSize> {
+        SIZES
+            .iter()
+            .position(|known| *known == name)
+            .and_then(|slot| self.content_size[slot])
+    }
+
+    fn inert_value(&self, name: &str) -> Option<&str> {
+        self.inert
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn store_inert(&mut self, name: &str, value: Option<String>) {
+        let Some(key) = NO_EFFECT.iter().find(|known| **known == name) else {
+            return;
+        };
+        let inert = Rc::make_mut(&mut self.inert);
+        inert.retain(|(known, _)| known != key);
+        if let Some(value) = value {
+            inert.push((key, value));
+        }
+    }
+
+    fn set_inert(&mut self, name: &str, value: &str) -> bool {
+        let lower = value.to_ascii_lowercase();
+        let normalized = match name {
+            "-webkit-tap-highlight-color" => match values::color(value, self.color, self.dark) {
+                Some(color) => color.resolve(self.color).to_css(),
+                None => return false,
+            },
+            "text-size-adjust" | "-webkit-text-size-adjust" => match lower.as_str() {
+                "auto" | "none" => lower,
+                _ => match values::length(value, &NO_UNITS) {
+                    Some(len) if len.px == 0.0 && len.pct >= 0.0 => {
+                        format!("{}%", values::serialize_number(len.pct))
+                    }
+                    _ => return false,
+                },
+            },
+            "cursor" => values::split_top_level(value, ',')
+                .into_iter()
+                .map(|part| {
+                    let part = part.trim();
+                    if part.starts_with("url(") {
+                        part.to_owned()
+                    } else {
+                        part.to_ascii_lowercase()
+                    }
+                })
+                .collect::<Vec<String>>()
+                .join(", "),
+            _ if is_ident(value) => lower,
+            _ => return false,
+        };
+        self.store_inert(inert_key(name), Some(normalized));
+        true
+    }
+
+    fn inert_css(&self, name: &str) -> Option<String> {
+        let name = inert_key(name);
+        if name == "-moz-osx-font-smoothing" {
+            return None;
+        }
+        Some(self.inert_value(name).map_or_else(
+            || match name {
+                "-webkit-tap-highlight-color" => "rgba(0, 0, 0, 0.18)".to_owned(),
+                _ => "auto".to_owned(),
+            },
+            str::to_owned,
+        ))
+    }
+
     pub fn ratio(&self) -> Option<f32> {
         self.aspect_ratio.map(|[width, height]| width / height)
+    }
+}
+
+fn inert_key(name: &str) -> &str {
+    if name == "-webkit-text-size-adjust" {
+        "text-size-adjust"
+    } else {
+        name
     }
 }
 
@@ -2701,6 +3054,21 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
             if let Some(value) = element.attr(name).and_then(dimension_value) {
                 css.push_str(&format!("{name}: {value};"));
             }
+        }
+    }
+    if matches!(element.tag.as_str(), "img" | "video" | "canvas") && !element.svg {
+        let number = |name: &str| {
+            element
+                .attr(name)
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .filter(|value| *value >= 0.0 && value.is_finite())
+        };
+        if let (Some(width), Some(height)) = (number("width"), number("height")) {
+            css.push_str(&format!(
+                "aspect-ratio: auto {} / {};",
+                values::serialize_number(width),
+                values::serialize_number(height)
+            ));
         }
     }
     if !element.svg {

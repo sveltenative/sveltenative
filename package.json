@@ -64,6 +64,7 @@
   },
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
-    "#core/*": "./packages/core/src/*.ts"
+    "#core/*": "./packages/core/src/*.ts",
+    "#oracle/*": "./tools/oracle/src/*.ts"
   }
 }

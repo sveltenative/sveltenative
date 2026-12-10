@@ -3,6 +3,7 @@ import { render } from "@sveltenative/core/headless";
 import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
+import { supportedProperties } from "#css-probe";
 import { fixtures } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
@@ -22,6 +23,10 @@ import {
 } from "#properties";
 import { seekDifferences } from "#seek";
 import { startOracle, VIEWPORT } from "./harness.ts";
+
+const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
+for (const forced of ["font", "font-family"]) compared.delete(forced);
+const COMPARED = [...compared];
 
 const oracle = await startOracle("oracle");
 const { page } = oracle;
@@ -127,7 +132,7 @@ type Measurement = { boxes: Array<Measured>; pseudos: Array<Pseudo> };
 async function chromiumMeasure(name: string): Promise<Measurement> {
   await oracle.open(name);
   const boxes = await page.evaluate<Array<Measured>>(
-    `measure(${JSON.stringify(PROPERTIES)}, ${JSON.stringify(SHAPES)})`,
+    `measure(${JSON.stringify(COMPARED)}, ${JSON.stringify(SHAPES)})`,
   );
   return { boxes, pseudos: await chromiumPseudos() };
 }
@@ -173,7 +178,7 @@ async function headlessMeasure(name: string): Promise<Measurement> {
     pseudos.push(...headlessPseudos(app, element, index));
     const { x, y, width, height } = app.rect(element);
     const styles: Record<string, string> = {};
-    for (const property of PROPERTIES)
+    for (const property of COMPARED)
       styles[property] = app.style(element, property) ?? "(unsupported)";
     const text: Array<[number, number, number, number]> = [];
     for (const rect of app.textRects(element)) {
@@ -283,7 +288,7 @@ function boxDifferences(want: Measured, got: Measured): Array<string> {
 
 function styleDifferences(want: Measured, got: Measured): Array<string> {
   const skipped = SKIPPED[want.tag] ?? [];
-  return PROPERTIES.filter(
+  return COMPARED.filter(
     (property) =>
       !skipped.includes(property) &&
       !isSameStyle(want.styles[property], got.styles[property]),

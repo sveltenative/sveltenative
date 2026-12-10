@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod font;
 pub mod generated;
 pub mod grid;
+mod initial;
 pub mod layout;
 pub mod motion;
 pub mod paint;
@@ -1352,13 +1353,26 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
+        self.computed_value(id, name).or_else(|| {
+            let color = self.style(id)?.color;
+            initial::value(name).map(|value| {
+                if value == "currentcolor" {
+                    color.to_css()
+                } else {
+                    value.to_owned()
+                }
+            })
+        })
+    }
+
+    fn computed_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         if let Some(physical) = style::logical(name) {
             let physical = if self.style(id)?.rtl {
                 computed::flip(&physical)
             } else {
                 physical
             };
-            return self.css_value(id, &physical);
+            return self.computed_value(id, &physical);
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();
@@ -1376,6 +1390,7 @@ impl Core {
             style.min_width
         })
         .is_none()
+            && style.content_size(name).is_none()
         {
             let item = !matches!(
                 style.position,

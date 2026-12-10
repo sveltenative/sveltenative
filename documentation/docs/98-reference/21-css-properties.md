@@ -106,15 +106,15 @@ These properties are not supported:
 
 ## CSS Box Alignment
 
-| Property        | Values                                                                                                                | Not supported                                                                 |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                 |                                                                               |
-| `justify-items` | `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`         | `first`, `last`, `unsafe`, `safe`, `left`, `right`, `legacy`, `anchor-center` |
-| `justify-self`  | `auto`, `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end` | `first`, `last`, `unsafe`, `safe`, `left`, `right`, `anchor-center`           |
-| `place-content` | Shorthand for `align-content`, `justify-content`                                                                      |                                                                               |
-| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                          |                                                                               |
-| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                            |                                                                               |
-| `row-gap`       | `normal`, `<length-percentage>`                                                                                       |                                                                               |
+| Property        | Values                                                                                                                                                                      | Not supported   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                                                                       |                 |
+| `justify-items` | `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`, `left`, `right`, `legacy` | `anchor-center` |
+| `justify-self`  | `auto`, `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`, `left`, `right`   | `anchor-center` |
+| `place-content` | Shorthand for `align-content`, `justify-content`                                                                                                                            |                 |
+| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                                                                                |                 |
+| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                                                                                  |                 |
+| `row-gap`       | `normal`, `<length-percentage>`                                                                                                                                             |                 |
 
 ## CSS Box Model
 
@@ -196,19 +196,19 @@ These properties are not supported:
 
 ## CSS Flexible Box Layout
 
-| Property          | Values                                                                                                                                    | Not supported                                      |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `align-content`   | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `center`, `start`, `end`, `flex-start`, `flex-end`                  | `first`, `last`, `baseline`, `unsafe`, `safe`      |
-| `align-items`     | `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`                             | `first`, `last`, `unsafe`, `safe`, `anchor-center` |
-| `align-self`      | `auto`, `normal`, `stretch`, `baseline`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`                     | `first`, `last`, `unsafe`, `safe`, `anchor-center` |
-| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                                                    |                                                    |
-| `flex-basis`      | `content`, `auto`, `<length-percentage>`                                                                                                  | `min-content`, `max-content`, `fit-content`        |
-| `flex-direction`  | `row`, `row-reverse`, `column`, `column-reverse`                                                                                          |                                                    |
-| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                                                               |                                                    |
-| `flex-grow`       | `<number>`                                                                                                                                |                                                    |
-| `flex-shrink`     | `<number>`                                                                                                                                |                                                    |
-| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                                                          | `balance`                                          |
-| `justify-content` | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `center`, `start`, `end`, `flex-start`, `flex-end`, `left`, `right` | `unsafe`, `safe`                                   |
+| Property          | Values                                                                                                                                                      | Not supported               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `align-content`   | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `unsafe`, `safe`, `center`, `start`, `end`, `flex-start`, `flex-end`                  | `first`, `last`, `baseline` |
+| `align-items`     | `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`            | `anchor-center`             |
+| `align-self`      | `auto`, `normal`, `stretch`, `first`, `last`, `baseline`, `unsafe`, `safe`, `center`, `start`, `end`, `self-start`, `self-end`, `flex-start`, `flex-end`    | `anchor-center`             |
+| `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                                                                                      |                             |
+| `flex-basis`      | `content`, `auto`, `<length-percentage>`, `min-content`, `max-content`, `fit-content`                                                                       |                             |
+| `flex-direction`  | `row`, `row-reverse`, `column`, `column-reverse`                                                                                                            |                             |
+| `flex-flow`       | Shorthand for `flex-direction`, `flex-wrap`                                                                                                                 |                             |
+| `flex-grow`       | `<number>`                                                                                                                                                  |                             |
+| `flex-shrink`     | `<number>`                                                                                                                                                  |                             |
+| `flex-wrap`       | `nowrap`, `wrap`, `wrap-reverse`                                                                                                                            | `balance`                   |
+| `justify-content` | `normal`, `space-between`, `space-around`, `space-evenly`, `stretch`, `unsafe`, `safe`, `center`, `start`, `end`, `flex-start`, `flex-end`, `left`, `right` |                             |
 
 These properties are not supported:
 
@@ -515,17 +515,19 @@ These properties are not supported:
 
 ## CSS Transforms
 
-| Property           | Values                                                                        | Not supported             |
-| ------------------ | ----------------------------------------------------------------------------- | ------------------------- |
-| `rotate`           | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
-| `scale`            | `none`, `<number>`, `<percentage>`                                            |                           |
-| `transform`        | `none`, `<transform-list>`                                                    |                           |
-| `transform-origin` | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
-| `translate`        | `none`, `<length-percentage>`, `<length>`                                     |                           |
+| Property             | Values                                                                        | Not supported             |
+| -------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| `perspective`        | `none`, `<length>`                                                            |                           |
+| `perspective-origin` | `<position>`                                                                  |                           |
+| `rotate`             | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
+| `scale`              | `none`, `<number>`, `<percentage>`                                            |                           |
+| `transform`          | `none`, `<transform-list>`                                                    |                           |
+| `transform-origin`   | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
+| `translate`          | `none`, `<length-percentage>`, `<length>`                                     |                           |
 
 These properties are not supported:
 
-`backface-visibility`, `perspective`, `perspective-origin`, `transform-box`, `transform-style`
+`backface-visibility`, `transform-box`, `transform-style`
 
 ## CSS Transitions
 

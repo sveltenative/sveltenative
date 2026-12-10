@@ -276,7 +276,7 @@ impl Builder {
 fn wraps(style: &ComputedStyle) -> bool {
     matches!(
         style.white_space,
-        WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine
+        WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
     )
 }
 
@@ -644,7 +644,7 @@ impl Layout<'_> {
         );
         let keeps_newlines = matches!(
             mode,
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
         );
         let font = self.state.fonts.id(style, self.measurer);
         let mut buffer = String::new();

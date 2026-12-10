@@ -350,11 +350,17 @@ bdo {
 a[href] {
   color: #0000ee;
   text-decoration: underline;
+  cursor: pointer;
 }
 
 u,
 ins {
   text-decoration: underline;
+}
+
+abbr[title],
+acronym[title] {
+  text-decoration: underline dotted;
 }
 
 s,
@@ -369,6 +375,38 @@ hr {
   border-style: inset;
   border-width: 1px;
   color: gray;
+  overflow: hidden;
+}
+
+mark {
+  background-color: mark;
+  color: marktext;
+}
+
+dialog {
+  position: absolute;
+  inset-inline: 0;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  border: solid;
+  padding: 1em;
+  background-color: canvas;
+  color: canvastext;
+}
+
+progress,
+meter {
+  appearance: auto;
+  box-sizing: border-box;
+  display: inline-block;
+  height: 1em;
+  width: 10em;
+  vertical-align: -0.2em;
+}
+
+meter {
+  width: 5em;
 }
 
 input,
@@ -389,6 +427,40 @@ input,
 textarea,
 select {
   color: fieldtext;
+}
+
+label,
+button,
+select,
+input {
+  cursor: default;
+}
+
+input:is(
+    :not([type]),
+    [type="text" i],
+    [type="search" i],
+    [type="url" i],
+    [type="tel" i],
+    [type="email" i],
+    [type="password" i],
+    [type="number" i]
+  ):enabled,
+textarea:enabled {
+  cursor: text;
+}
+
+input[type="image" i] {
+  cursor: pointer;
+}
+
+img,
+video,
+canvas,
+iframe,
+embed,
+object {
+  overflow: clip;
 }
 
 ::placeholder {
@@ -429,10 +501,19 @@ input[type="radio" i] {
 
 input[type="radio" i] {
   margin: 3px 3px 0 5px;
+  border-radius: 50%;
 }
 
 input[type="hidden" i] {
   display: none;
+}
+
+input:disabled,
+textarea:disabled {
+  color: light-dark(rgb(84, 84, 84), rgb(170, 170, 170));
+  background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3));
+  border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
+  cursor: default;
 }
 
 textarea {
@@ -454,6 +535,7 @@ button {
   color: buttontext;
   text-align: center;
   box-sizing: border-box;
+  appearance: auto;
 }
 
 button:disabled {
@@ -463,6 +545,7 @@ button:disabled {
 }
 
 fieldset {
+  min-inline-size: min-content;
   margin-inline: 2px;
   padding-block: 0.35em 0.625em;
   padding-inline: 0.75em;
@@ -475,6 +558,21 @@ fieldset {
 
 a:focus-visible {
   outline-offset: 1px;
+}
+
+legend {
+  padding-inline: 2px;
+}
+
+select {
+  box-sizing: border-box;
+  align-items: center;
+  white-space: pre;
+  background-color: field;
+  border: 1px solid light-dark(rgb(118, 118, 118), rgb(133, 133, 133));
+  border-radius: 0;
+  appearance: auto;
+  overflow: clip;
 }
 
 input:is([type="checkbox" i], [type="radio" i]):focus-visible {

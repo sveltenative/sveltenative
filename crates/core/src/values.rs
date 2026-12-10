@@ -291,6 +291,7 @@ pub fn split_top_level(value: &str, separator: char) -> Vec<&str> {
 pub struct Modern {
     pub prefix: &'static str,
     pub channels: [f32; 3],
+    pub missing: [bool; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -351,7 +352,13 @@ impl Rgba {
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let (r, g, b) = (channel(self.r), channel(self.g), channel(self.b));
         if let Some(modern) = self.modern {
-            let [first, second, third] = modern.channels.map(serialize_number);
+            let [first, second, third] = std::array::from_fn(|index| {
+                if modern.missing[index] {
+                    "none".to_owned()
+                } else {
+                    serialize_number(modern.channels[index])
+                }
+            });
             let alpha = if self.a >= 1.0 {
                 String::new()
             } else {
@@ -520,8 +527,10 @@ fn dynamic_of(color: Rgba) -> DynamicColor {
         .and_then(|modern| SPACES.iter().find(|space| space.1 == modern.prefix));
     match (space, color.modern) {
         (Some(&space), Some(modern)) => {
-            let [x, y, z] = modern.channels;
-            leave(components(space.2, [x, y, z, color.a].map(Some)), space)
+            let [x, y, z] = std::array::from_fn(|index| {
+                (!modern.missing[index]).then_some(modern.channels[index])
+            });
+            leave(components(space.2, [x, y, z, Some(color.a)]), space)
         }
         _ => components(
             ColorSpaceTag::Srgb,
@@ -589,6 +598,11 @@ fn convert(color: Color) -> ColorValue {
         modern: (!legacy).then_some(Modern {
             prefix: space.1,
             channels: [x, y, z],
+            missing: [
+                values[0].is_none(),
+                values[1].is_none(),
+                values[2].is_none(),
+            ],
         }),
         ..to_rgba(leave(components(space.2, values), space))
     })
@@ -647,6 +661,7 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
         modern: Some(Modern {
             prefix: space.1,
             channels: [x, y, z],
+            missing: [false; 3],
         }),
         ..to_rgba(srgb)
     })
@@ -660,7 +675,7 @@ fn system_color(name: &str, dark: bool) -> Option<Rgba> {
             "field" => Some(Rgba::rgb8(59, 59, 59)),
             "canvastext" | "fieldtext" | "buttontext" | "highlighttext" | "selecteditemtext"
             | "marktext" => Some(Rgba::rgb8(255, 255, 255)),
-            "buttonface" | "buttonborder" => Some(Rgba::rgb8(107, 107, 107)),
+            "buttonface" | "buttonborder" | "threedface" => Some(Rgba::rgb8(107, 107, 107)),
             "graytext" => Some(Rgba::rgb8(128, 128, 128)),
             "linktext" => Some(Rgba::rgb8(158, 158, 255)),
             "visitedtext" => Some(Rgba::rgb8(208, 173, 240)),
@@ -676,9 +691,8 @@ fn system_color(name: &str, dark: bool) -> Option<Rgba> {
     Some(match name.as_str() {
         "canvas" | "field" => Rgba::rgb8(255, 255, 255),
         "canvastext" | "fieldtext" | "buttontext" => Rgba::rgb8(0, 0, 0),
-        "buttonface" => Rgba::rgb8(239, 239, 239),
+        "buttonface" | "threedface" => Rgba::rgb8(239, 239, 239),
         "buttonborder" => Rgba::rgb8(0, 0, 0),
-        "threedface" => Rgba::rgb8(192, 192, 192),
         "graytext" => Rgba::rgb8(128, 128, 128),
         "linktext" => Rgba::rgb8(0, 0, 238),
         "visitedtext" => Rgba::rgb8(85, 26, 139),
@@ -772,6 +786,7 @@ pub fn from_oklab(lab: [f32; 3], alpha: f32) -> Rgba {
         modern: Some(Modern {
             prefix: "oklab(",
             channels: lab,
+            missing: [false; 3],
         }),
         ..to_rgba(components(ColorSpaceTag::Oklab, [l, a, b, alpha].map(Some)))
     }

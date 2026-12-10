@@ -2,41 +2,23 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
+import type { MdnProperty, Support } from "#oracle/css-probe";
 import { COMMANDS, FLAGS } from "#cli/commands";
 import { DESCRIPTORS, UNSUPPORTED_CSS } from "#core/css-support";
 import { OPERATIONS } from "#core/dev/protocol";
 import { BINDINGS, HEAD_NO_OPS, NO_NATIVE_EFFECT } from "#core/special";
+import {
+  native,
+  properties,
+  root,
+  rustStrings,
+  supportedProperties,
+} from "#oracle/css-probe";
 
-type MdnProperty = {
-  syntax: string;
-  status: string;
-  groups: Array<string>;
-  computed: string | Array<string>;
-};
 type MdnEntry = { syntax: string; status: string };
-type Core = {
-  query: (scope: number, selector: string) => Array<number> | null;
-};
-type Binding = {
-  supports: (name: string, value: string) => boolean;
-  Core: new () => Core;
-};
-type Probe = { label: string; value: string };
 
-const root = path.resolve(import.meta.dirname, "..");
 const reference = path.join(root, "documentation", "docs", "98-reference");
 const require = createRequire(import.meta.url);
-const native = require(
-  `../crates/node/npm/${process.platform}-${process.arch}${process.platform === "linux" ? "-gnu" : ""}/sveltenative.node`,
-) as Binding;
-const properties = require("mdn-data/css/properties.json") as Record<
-  string,
-  MdnProperty
->;
-const syntaxes = require("mdn-data/css/syntaxes.json") as Record<
-  string,
-  { syntax: string }
->;
 const selectors = require("mdn-data/css/selectors.json") as Record<
   string,
   MdnEntry
@@ -79,75 +61,6 @@ const LABELS = {
   descriptors: "Declarations inside these at-rules never warn:",
 };
 
-const TYPES: Record<string, Array<string>> = {
-  length: ["10px"],
-  percentage: ["10%"],
-  "length-percentage": ["10px", "10%"],
-  number: ["1.5"],
-  integer: ["2"],
-  color: ["red"],
-  time: ["1s"],
-  angle: ["45deg"],
-  string: ['"a"'],
-  url: ['url("a.png")'],
-  image: ["linear-gradient(red, blue)"],
-  "custom-ident": ["name"],
-  "dashed-ident": ["--name"],
-  ratio: ["16 / 9"],
-  flex: ["1fr"],
-  resolution: ["2x"],
-  "transform-list": ["rotate(45deg)"],
-  "easing-function": ["ease-in", "cubic-bezier(0.1, 0.7, 1, 0.1)"],
-  "family-name": ["Inter"],
-  "generic-family": ["sans-serif"],
-  shadow: ["0 1px 2px red"],
-  "filter-function-list": ["blur(2px)"],
-  "basic-shape": ["circle(50%)"],
-  position: ["center"],
-  "bg-position": ["center"],
-  "counter-style-name": ["decimal"],
-  "track-list": ["1fr 2fr"],
-  "auto-track-list": ["repeat(auto-fill, 100px)"],
-  "track-size": ["100px"],
-  "line-names": ["[a]"],
-  "grid-line": ["2"],
-  "single-animation-name": ["spin"],
-  "single-transition-property": ["opacity"],
-};
-const SAMPLES: Record<string, Array<string>> = {
-  font: ["16px sans-serif"],
-  "grid-template-areas": ['"a b"'],
-  "grid-template": ['"a" 100px / 1fr'],
-  grid: ["100px / 1fr"],
-  "grid-area": ["1 / 2"],
-  "grid-row": ["1 / 3"],
-  "grid-column": ["1 / 3"],
-  "border-radius": ["4px"],
-  transition: ["opacity 1s"],
-  animation: ["spin 1s"],
-  "list-style": ["square inside"],
-  "text-decoration": ["underline"],
-  border: ["1px solid red"],
-  outline: ["1px solid red"],
-  background: ["red"],
-  "font-family": ["Inter, sans-serif"],
-  quotes: ['"a" "b"'],
-  content: ['"a"'],
-};
-
-function rustStrings(file: string, start: string, end: string): Array<string> {
-  const source = readFileSync(path.join(root, file), "utf8");
-  const from = source.indexOf(start);
-  const to = source.indexOf(end, from + start.length);
-  if (from === -1 || to === -1)
-    throw new Error(`${file}: cannot find ${start} … ${end}`);
-  const found = [...source.slice(from, to).matchAll(/"([^"\\]+)"/g)].map(
-    ([, value = ""]) => value,
-  );
-  if (found.length === 0) throw new Error(`${file}: no strings after ${start}`);
-  return found;
-}
-
 function code(values: Iterable<string>): string {
   return [...values].map((value) => `\`${value}\``).join(", ");
 }
@@ -160,61 +73,8 @@ function isVendor(name: string): boolean {
   return /^:{0,2}-/.test(name) || name.startsWith("@-");
 }
 
-const CSS_WIDE_KEYWORDS = new Set([
-  "inherit",
-  "initial",
-  "unset",
-  "revert",
-  "revert-layer",
-]);
-
 function byName(a: string, b: string): number {
   return a.localeCompare(b);
-}
-
-function tokens(syntax: string): Array<string> {
-  return (syntax.match(/<'[^']+'>|<[^>]+>|[a-z][a-z0-9-]*\(?/gi) ?? []).filter(
-    (token) => !token.endsWith("(") && !token.endsWith("()>"),
-  );
-}
-
-function tokenProbes(token: string, seen: Set<string>): Array<Probe> {
-  if (token.startsWith("<'")) {
-    const referenced = properties[token.slice(2, -2)];
-    if (referenced == null || seen.has(token)) return [];
-    return probes(referenced.syntax, new Set([...seen, token]));
-  }
-  if (!token.startsWith("<"))
-    return CSS_WIDE_KEYWORDS.has(token) ? [] : [{ label: token, value: token }];
-  const name = token.slice(1, -1).replace(/\s*\[.*$/, "");
-  const samples = TYPES[name];
-  if (samples != null)
-    return samples.map((value) => ({ label: `<${name}>`, value }));
-  const nested = syntaxes[name];
-  if (nested == null || seen.has(name) || seen.size > 6) return [];
-  return probes(nested.syntax, new Set([...seen, name]));
-}
-
-function probes(syntax: string, seen = new Set<string>()): Array<Probe> {
-  return tokens(syntax).flatMap((token) => tokenProbes(token, seen));
-}
-
-type Support = { accepted: Set<string>; refused: Set<string> };
-
-function support(name: string, property: MdnProperty): Support | null {
-  const accepted = new Set<string>();
-  const refused = new Set<string>();
-  for (const { label, value } of probes(property.syntax)) {
-    if (native.supports(name, value)) {
-      accepted.add(label);
-      refused.delete(label);
-    } else if (!accepted.has(label)) refused.add(label);
-  }
-  const samples = SAMPLES[name] ?? [];
-  const passing = samples.filter((value) => native.supports(name, value));
-  if (accepted.size === 0 && passing.length === 0) return null;
-  if (accepted.size === 0) for (const value of passing) accepted.add(value);
-  return { accepted, refused };
 }
 
 function propertyRows(): Map<
@@ -224,15 +84,10 @@ function propertyRows(): Map<
   const noEffect = new Set(
     rustStrings("crates/core/src/style.rs", "const NO_EFFECT", "];"),
   );
-  const supported = new Map<string, Support>();
+  const supported = supportedProperties();
   const names = Object.keys(properties)
     .filter((name) => properties[name]?.status !== "obsolete")
     .toSorted(byName);
-  for (const name of names) {
-    const property = properties[name];
-    const found = property == null ? null : support(name, property);
-    if (found != null) supported.set(name, found);
-  }
   const row = (name: string, property: MdnProperty, found: Support): string => {
     let values = code(found.accepted);
     let rejected = code(found.refused);

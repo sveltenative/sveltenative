@@ -169,6 +169,12 @@ export const PROPERTIES = [
   "margin-block",
   "padding-inline",
   "inset-block",
+  "float",
+  "text-shadow",
+  "text-decoration-thickness",
+  "mask-image",
+  "backdrop-filter",
+  "order",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     side,
     `margin-${side}`,
@@ -180,7 +186,6 @@ export const PROPERTIES = [
 ];
 
 export const SKIPPED: Record<string, ReadonlyArray<string>> = {
-  img: ["overflow-x", "overflow-y", "overflow", "aspect-ratio"],
   rect: ["width", "height", "inline-size", "block-size"],
 };
 

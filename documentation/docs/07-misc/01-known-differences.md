@@ -30,7 +30,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - on iOS, color filters like `grayscale()` and `brightness()` apply to each painted color rather than to the finished element, which leaves images and inline SVG unfiltered and can make blended pixels differ from Chromium
 - on Android, a view with an outer `box-shadow` and an `opacity` below 1 fades each child separately rather than as a group, which means overlapping children show through each other while it fades
 - Android doesn't draw `:active` styles on form controls, and `:active` ignores controls disabled by a `<fieldset disabled>` ancestor
-- the user-agent stylesheet doesn't give `img` Chromium's `overflow: clip`, `button` its `appearance: auto`, or radio inputs their `border-radius: 50%`
 
 ## Inline SVG
 
@@ -47,15 +46,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - `font-variation-settings` isn't supported, which means `wght` is the only axis of a variable font you can set
 - on Android, a web font's character coverage comes from its `cmap` only for format 4 and 12 tables, and for other fonts, every character in the `unicode-range` counts as covered
 - an element with no `font-family` draws `system-ui`, and buttons inherit `font-family` from their parent instead of getting Chromium's `Arial`
-
-## Computed styles
-
-`getComputedStyle` reports a few values differently from Chromium:
-
-- `min-content`, `max-content`, and `fit-content` sizes come back as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`, and the `unsafe` alignment keyword is dropped
-- `cursor`, `float`, `text-shadow`, and `text-decoration-thickness` come back as empty strings, as do the `grid` and `list-style` shorthands
-- `color-mix()` comes back as `rgb()`. A `url()` in `background-image` comes back as written, rather than resolved against the document
-- an image's `width` and `height` attributes don't show up as an `aspect-ratio`, although the core still uses them to size the image before it loads
 
 ## Animations
 

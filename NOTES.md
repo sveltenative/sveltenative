@@ -290,7 +290,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On iOS, `drive drag` moves native views (a SwiftUI slider follows it) but not scroll views: UIScrollView's pan begins and then stops responding to the synthesized moves, even with the touch's path index and identity set. Release builds have no synthesizer, since it uses private UIKit API, so there `drag` reaches only the core's own touch handling.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
 - A text input with an `auto` width is wider on native than in Chromium, because the core sizes it from the width of "0" while Chromium uses the font's average character width.
-- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` or `backdrop-filter` returns an empty string instead of its initial value.
 - When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
 - On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
@@ -344,12 +343,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
-- The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
-- The `width` and `height` attributes of an image do not produce Chromium's `aspect-ratio: auto <width> / <height>`.
 - The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.
 - A relatively positioned inline element ignores a percentage `top` or `bottom`.
-- `getComputedStyle` reports the sizes of `min-content`, `max-content`, and `fit-content` as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`. It also drops the `unsafe` alignment keyword. Both happen because the core collapses some values when it parses them.
-- `getComputedStyle` returns an empty string for `cursor`, `float`, `text-shadow`, or `text-decoration-thickness`, because the core does not store them. The core also does not serialize the `grid` or `list-style` shorthands.
 - An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
 - The core ignores images in `content` and `@counter-style` rules.
 - An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.
@@ -357,6 +352,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Hosts paint a table's background and border over its captions too, while Chromium paints them only around the grid.
 - Hosts draw collapsed table borders as two half-width borders in the winning edge's color, so double, dotted, and dashed collapsed borders look different from Chromium.
 - Hosts paint borders on table rows and row groups in the separated border model, where Chromium paints none.
+- `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
+- An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
+- A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
+- A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
 - Tables ignore `visibility: collapse` on rows and columns, `empty-cells` and `position: relative` on cells and rows, and percentage heights inside cells.
 - An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.

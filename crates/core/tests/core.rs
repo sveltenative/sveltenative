@@ -818,3 +818,39 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     assert_eq!(shape.transform, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
     assert!(core.svg_image(text, [48.0, 48.0]).is_none());
 }
+
+#[test]
+fn computed_keywords_serialize_as_chromium() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".grid { display: grid; place-items: last baseline right; justify-self: left; }
+         .legacy { justify-items: legacy left; }
+         .min { width: min-content; max-width: fit-content; }
+         .spaces { white-space: break-spaces; font-style: oblique 10deg; }",
+    );
+    let grid = b.element(BODY, "div", &[("class", "grid")]);
+    let legacy = b.element(BODY, "div", &[("class", "legacy")]);
+    let inner = b.element(legacy, "span", &[]);
+    let min = b.element(BODY, "div", &[("class", "min")]);
+    b.text(min, "min content");
+    let spaces = b.element(BODY, "p", &[("class", "spaces")]);
+    let image = b.element(BODY, "img", &[("width", "40"), ("height", "30")]);
+    let abbr = b.element(BODY, "abbr", &[("title", "title")]);
+    let submit = b.element(BODY, "input", &[("type", "image"), ("alt", "go")]);
+    let mut core = b.core();
+    let mut value = |id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    assert_eq!(value(grid, "justify-items"), "right");
+    assert_eq!(value(grid, "align-items"), "last baseline");
+    assert_eq!(value(grid, "place-items"), "last baseline right");
+    assert_eq!(value(grid, "justify-self"), "left");
+    assert_eq!(value(inner, "justify-items"), "legacy left");
+    assert_eq!(value(min, "width"), "112px");
+    assert_eq!(value(min, "max-width"), "fit-content");
+    assert_eq!(value(spaces, "white-space"), "break-spaces");
+    assert_eq!(value(spaces, "font-style"), "oblique 10deg");
+    assert_eq!(value(image, "aspect-ratio"), "auto 40 / 30");
+    assert_eq!(value(image, "overflow"), "clip");
+    assert_eq!(value(abbr, "text-decoration"), "underline dotted");
+    assert_eq!(value(submit, "cursor"), "pointer");
+    assert_eq!(core.frame(min).map(|frame| frame.width), Some(112.0));
+}

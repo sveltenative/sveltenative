@@ -1,0 +1,104 @@
+<div class="row">
+  <p class="min">min content width</p>
+  <p class="max">max content</p>
+  <p class="fit">fit content wraps when narrow</p>
+  <p class="basis">basis</p>
+</div>
+<p class="spaces">break spaces</p>
+<p class="oblique">Oblique</p>
+<p class="slanted">Slanted</p>
+<div class="flex unsafe"><span>a</span></div>
+<div class="flex sides"><span>b</span></div>
+<div class="grid legacy"><span>c</span></div>
+<div class="grid last"><span>d</span></div>
+<img width="40" height="30" alt="" />
+<img class="block" width="60" height="20" alt="" />
+<div class="limits"></div>
+<p class="channel">Channel</p>
+<div class="stops"></div>
+
+<style>
+  .row {
+    display: flex;
+    width: 200px;
+  }
+
+  .min {
+    width: min-content;
+  }
+
+  .max {
+    width: max-content;
+  }
+
+  .fit {
+    width: fit-content;
+  }
+
+  .basis {
+    flex-basis: max-content;
+  }
+
+  .spaces {
+    white-space: break-spaces;
+  }
+
+  .oblique {
+    font-style: oblique;
+  }
+
+  .slanted {
+    font-style: oblique 10deg;
+  }
+
+  .flex {
+    display: flex;
+    width: 100px;
+  }
+
+  .unsafe {
+    justify-content: unsafe center;
+    align-items: unsafe end;
+  }
+
+  .sides {
+    justify-content: right;
+  }
+
+  .grid {
+    display: grid;
+    width: 100px;
+  }
+
+  .legacy {
+    justify-items: legacy left;
+  }
+
+  .last {
+    justify-items: right;
+    align-items: last baseline;
+    justify-self: left;
+  }
+
+  .block {
+    display: block;
+    width: 30px;
+  }
+
+  .channel {
+    color: oklch(0.5 none 120);
+  }
+
+  .stops {
+    height: 4px;
+    background-image:
+      linear-gradient(red 0%, blue), linear-gradient(red 0, blue 100%);
+  }
+
+  .limits {
+    min-width: fit-content;
+    max-width: max-content;
+    min-height: min-content;
+    max-height: fit-content;
+  }
+</style>
