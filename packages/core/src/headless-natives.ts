@@ -1,4 +1,6 @@
 import type { Host } from "./host.ts";
+import { FRAME_VIEW } from "./dom/frame-wire.ts";
+import { HeadlessFrame } from "./headless-frames.ts";
 
 type Phase = "idle" | "presenting" | "presented" | "dismissing";
 type Props = Record<string, unknown>;
@@ -82,6 +84,7 @@ export class HeadlessNatives {
   private readonly observed = new Map<string, Set<string>>();
   readonly views = new Map<number, HeadlessNative>();
   readonly custom = new Map<number, HeadlessView>();
+  readonly frames = new Map<number, HeadlessFrame>();
   readonly log: Array<HeadlessCall> = [];
 
   constructor(
@@ -200,6 +203,36 @@ export class HeadlessNatives {
       }
       case "call": {
         return this.invoke(handle, name, this.viewStubs.get(name), props);
+      }
+      default:
+    }
+    return "";
+  }
+
+  private frameCall(handle: number, method: string, props: Props): string {
+    switch (method) {
+      case "create": {
+        const page = (props.props as Props | undefined)?.page;
+        this.frames.set(
+          handle,
+          new HeadlessFrame(handle, Number(props.node), page, (type, detail) =>
+            this.send(handle, type, detail),
+          ),
+        );
+        break;
+      }
+      case "call": {
+        const args: Array<unknown> = Array.isArray(props.args)
+          ? props.args
+          : [];
+        const [script] = args;
+        this.frames.get(handle)?.run(String(script));
+        return JSON.stringify({ value: null });
+      }
+      case "destroy": {
+        this.frames.get(handle)?.close();
+        this.frames.delete(handle);
+        break;
       }
       default:
     }
@@ -333,9 +366,17 @@ export class HeadlessNatives {
     return result === "" ? null : (JSON.parse(result) as unknown);
   }
 
+  frame(node: number | { nodeId: number }): HeadlessFrame {
+    const id = typeof node === "number" ? node : node.nodeId;
+    for (const frame of this.frames.values())
+      if (frame.node === id) return frame;
+    throw new Error(`no frame is loaded for node ${id}`);
+  }
+
   call(handle: number, name: string, method: string, json: string): string {
     if (method === "has" || method === "hasModule") return "true";
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
+    if (name === FRAME_VIEW) return this.frameCall(handle, method, props);
     if (method === "module" || this.modules.has(handle))
       return this.moduleCall(handle, name, method, props);
     if (this.custom.has(handle) || (method === "create" && !KINDS.has(name)))

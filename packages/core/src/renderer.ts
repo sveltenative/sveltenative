@@ -112,6 +112,8 @@ const VALIDATED_TAGS = new Set([
 const validated = new Set<SNElement>();
 const validation = { isStale: false };
 
+const watched = new Map<string, Set<SNElement>>();
+
 class Bridge {
   private words: Array<number> = [];
   private strings: Array<string> = [];
@@ -134,6 +136,7 @@ class Bridge {
     }
 
     this.elements.delete(node.nodeId);
+    watched.get(node.tag)?.delete(node);
     for (const child of node.nodes()) this.forget(child);
   }
 
@@ -2130,8 +2133,15 @@ function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
 
+export function watchElements(tag: string): Set<SNElement> {
+  const found = watched.get(tag) ?? new Set<SNElement>();
+  watched.set(tag, found);
+  return found;
+}
+
 function createElement(name: string): SNElement {
   const element = bridge.register(new SNElement(bridge.id(), name));
+  watched.get(name)?.add(element);
   bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
   if (VALIDATED_TAGS.has(name)) {
     validated.add(element);
@@ -2177,6 +2187,7 @@ function fromParsed(node: DefaultTreeAdapterMap["childNode"]): SNChild | null {
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   const element = createElement(node.tagName);
+  watched.get("script")?.delete(element);
   for (const { name, value, prefix } of node.attrs)
     element.setAttribute(prefix == null ? name : `${prefix}:${name}`, value);
   const parent = element.templateFragment() ?? element;
