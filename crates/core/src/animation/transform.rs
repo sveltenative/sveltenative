@@ -157,7 +157,7 @@ fn determinant3(m: &Matrix) -> f64 {
         + at(m, 0, 2) * (at(m, 1, 0) * at(m, 2, 1) - at(m, 1, 1) * at(m, 2, 0))
 }
 
-fn inverse(m: &Matrix) -> Option<Matrix> {
+pub(crate) fn inverse(m: &Matrix) -> Option<Matrix> {
     let mut inv = [0.0; 16];
     inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
         + m[9] * m[7] * m[14]

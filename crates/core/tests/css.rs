@@ -1045,6 +1045,86 @@ fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
 }
 
 #[test]
+fn layers_in_clippers_reach_the_host_inside_their_clipper() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .row { position: relative; height: 60px; isolation: isolate; }
+         .clip { overflow: hidden; height: 40px; }
+         .scroll { overflow: auto; height: 40px; }
+         .raised { position: relative; z-index: 1; height: 30px; }
+         .after { margin-top: -20px; height: 30px; background: red; }
+         .escape { position: absolute; top: 20px; width: 40px; height: 60px; }",
+    );
+    let row = b.element(BODY, "div", &[("class", "row")]);
+    let clip = b.element(row, "div", &[("class", "clip")]);
+    let raised = b.element(clip, "div", &[("class", "raised")]);
+    let after = b.element(row, "div", &[("class", "after")]);
+    let scrolled = b.element(BODY, "div", &[("class", "row")]);
+    let scroll = b.element(scrolled, "div", &[("class", "scroll")]);
+    let inner = b.element(scroll, "div", &[("class", "raised")]);
+    let fixed = b.element(BODY, "div", &[("class", "row")]);
+    let plain = b.element(fixed, "div", &[("class", "clip")]);
+    let escape = b.element(plain, "div", &[("class", "escape")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(5.0, 25.0), Some(raised));
+    assert_eq!(core.hit_test(5.0, 165.0), Some(escape));
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    assert_eq!(sent(raised).parent, clip);
+    assert_eq!(sent(inner).parent, scroll);
+    assert_eq!((sent(inner).x, sent(inner).y), (0.0, 0.0));
+    assert_eq!(sent(escape).parent, fixed);
+    assert_eq!(sent(after).parent, row);
+}
+
+#[test]
+fn preserve_3d_sorts_participants_by_depth_beside_the_context_root() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .scene { position: relative; height: 100px; perspective: 400px; }
+         .stage { width: 200px; height: 80px; transform-style: preserve-3d; }
+         .sheet { position: absolute; top: 10px; left: 10px; width: 80px; height: 40px; }
+         .behind { transform: translateZ(-30px); }
+         .front { transform: translateZ(30px); }
+         .away { transform: rotateY(180deg); backface-visibility: hidden; }",
+    );
+    let scene = b.element(BODY, "div", &[("class", "scene")]);
+    let stage = b.element(scene, "div", &[("class", "stage")]);
+    let front = b.element(stage, "div", &[("class", "sheet front")]);
+    let behind = b.element(stage, "div", &[("class", "sheet behind")]);
+    let away = b.element(stage, "div", &[("class", "sheet away")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(50.0, 30.0), Some(front));
+    assert_eq!(core.hit_test(5.0, 5.0), Some(stage));
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    for id in [stage, front, behind, away] {
+        assert_eq!(sent(id).parent, scene);
+    }
+    assert!(sent(behind).index < sent(stage).index);
+    assert!(sent(stage).index < sent(front).index);
+    assert_eq!(sent(away).opacity, 0.0);
+    assert!(sent(front).perspective[2] < 1.0);
+    assert!(sent(behind).perspective[2] > 1.0);
+}
+
+#[test]
 fn perspective_projects_rects_and_hit_testing() {
     let mut b = Builder::new();
     b.sheet(

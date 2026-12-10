@@ -6,8 +6,8 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Layout
 
-- `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
-- 3D transforms are flattened to 2D, with `perspective()` dropped as well
+- on iOS and Android, `z-index` can't lift an element above content outside a parent that clips or scrolls but isn't a stacking context, although taps already reach it (give that parent a `z-index` of its own)
+- 3D planes that intersect aren't split, so where they cross, one plane covers the other
 
 ## Inline SVG
 

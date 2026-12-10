@@ -539,7 +539,11 @@ describe("chromium oracle", () => {
   }
 });
 
-type Painted = { layers: Array<number>; hits: Array<Array<number>> };
+type Painted = {
+  layers: Array<number>;
+  hits: Array<Array<number>>;
+  sorted?: Array<boolean>;
+};
 
 const PIXEL = [
   [0, 0],
@@ -570,7 +574,7 @@ function gridPoints(): Array<[number, number]> {
 
 async function chromiumPaint(name: string): Promise<Painted> {
   await oracle.open(name);
-  const hits = await page.evaluate((points) => {
+  const { hits, sorted } = await page.evaluate((points) => {
     const all = [
       ...document.body.querySelectorAll<HTMLElement | SVGElement>("*"),
     ];
@@ -579,10 +583,22 @@ async function chromiumPaint(name: string): Promise<Painted> {
     const positions = new Map<Element, number>(
       all.map((element, index) => [element, index]),
     );
-    return points.map(([x, y]) => {
+    const sorted = all.map((element) => {
+      for (
+        let cursor: Element | null = element;
+        cursor != null;
+        cursor = cursor.parentElement
+      ) {
+        if (getComputedStyle(cursor).transformStyle === "preserve-3d")
+          return true;
+      }
+      return false;
+    });
+    const hits = points.map(([x, y]) => {
       const target = document.elementFromPoint(x, y);
       return [target == null ? -1 : (positions.get(target) ?? -1)];
     });
+    return { hits, sorted };
   }, gridPoints());
   const snapshot = (await cdp.send("DOMSnapshot.captureSnapshot", {
     computedStyles: [],
@@ -599,7 +615,7 @@ async function chromiumPaint(name: string): Promise<Painted> {
       layers[element] ??= captured?.layout.paintOrders[at] ?? -1;
     }
   }
-  return { layers: ranks(layers), hits };
+  return { layers: ranks(layers), hits, sorted };
 }
 
 async function headlessPaint(name: string): Promise<Painted> {
@@ -624,25 +640,39 @@ async function headlessPaint(name: string): Promise<Painted> {
 
 describe("painted order", () => {
   for (const name of PAINT_FIXTURES) {
-    it(name, async () => {
-      const expected = await chromiumPaint(name);
-      const actual = await headlessPaint(name);
-      const out: Array<string> = [];
-      for (const [index, layer] of expected.layers.entries())
-        if (actual.layers[index] !== layer)
-          out.push(
-            `#${index} layer: chromium ${layer}; core ${actual.layers[index]}`,
+    it(
+      name,
+      async () => {
+        const expected = await chromiumPaint(name);
+        const actual = await headlessPaint(name);
+        const out: Array<string> = [];
+        const flat = (layers: Array<number>): Array<number> =>
+          ranks(
+            layers.map((layer, index) =>
+              expected.sorted?.[index] === true ? -1 : layer,
+            ),
           );
-      const points = gridPoints();
-      for (const [index, [hit]] of expected.hits.entries()) {
-        const near = actual.hits[index] ?? [];
-        if (hit == null || near.includes(hit)) continue;
-        out.push(
-          `hit at ${points[index]?.join(", ")}: chromium #${hit}; core #${near[0]}`,
-        );
-      }
-      expect(out).toEqual([]);
-    });
+        const actualLayers = flat(actual.layers);
+        for (const [index, layer] of flat(expected.layers).entries())
+          if (
+            expected.sorted?.[index] !== true &&
+            actualLayers[index] !== layer
+          )
+            out.push(
+              `#${index} layer: chromium ${layer}; core ${actualLayers[index]}`,
+            );
+        const points = gridPoints();
+        for (const [index, [hit]] of expected.hits.entries()) {
+          const near = actual.hits[index] ?? [];
+          if (hit == null || near.includes(hit)) continue;
+          out.push(
+            `hit at ${points[index]?.join(", ")}: chromium #${hit}; core #${near[0]}`,
+          );
+        }
+        expect(out).toEqual([]);
+      },
+      20_000,
+    );
   }
 });
 

@@ -536,20 +536,18 @@ These properties are not supported:
 
 ## CSS Transforms
 
-| Property             | Values                                                                        | Not supported             |
-| -------------------- | ----------------------------------------------------------------------------- | ------------------------- |
-| `perspective`        | `none`, `<length>`                                                            |                           |
-| `perspective-origin` | `<position>`                                                                  |                           |
-| `rotate`             | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
-| `scale`              | `none`, `<number>`, `<percentage>`                                            |                           |
-| `transform`          | `none`, `<transform-list>`                                                    |                           |
-| `transform-box`      | `content-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`             |                           |
-| `transform-origin`   | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
-| `translate`          | `none`, `<length-percentage>`, `<length>`                                     |                           |
-
-These properties are not supported:
-
-`backface-visibility`, `transform-style`
+| Property              | Values                                                                        | Not supported             |
+| --------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| `backface-visibility` | `visible`, `hidden`                                                           |                           |
+| `perspective`         | `none`, `<length>`                                                            |                           |
+| `perspective-origin`  | `<position>`                                                                  |                           |
+| `rotate`              | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
+| `scale`               | `none`, `<number>`, `<percentage>`                                            |                           |
+| `transform`           | `none`, `<transform-list>`                                                    |                           |
+| `transform-box`       | `content-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`             |                           |
+| `transform-origin`    | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
+| `transform-style`     | `flat`, `preserve-3d`                                                         |                           |
+| `translate`           | `none`, `<length-percentage>`, `<length>`                                     |                           |
 
 ## CSS Transitions
 

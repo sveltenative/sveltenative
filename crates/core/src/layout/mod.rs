@@ -484,6 +484,7 @@ struct BoxNode {
     hoisted: Vec<usize>,
     detailed: DetailedLayoutInfo,
     claim: u32,
+    holds: bool,
     marker: Option<usize>,
     first: Option<f32>,
     up: usize,
@@ -522,6 +523,7 @@ impl BoxNode {
             hoisted: Vec::new(),
             detailed: DetailedLayoutInfo::None,
             claim: 0,
+            holds: false,
             marker: None,
             first: None,
             up: usize::MAX,
@@ -777,6 +779,14 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.contain != b.contain
         || a.contain_intrinsic != b.contain_intrinsic
         || taffy_style(a) != taffy_style(b)
+        || holds_fixed(a) != holds_fixed(b)
+}
+
+pub fn holds_fixed(style: &ComputedStyle) -> bool {
+    !matches!(
+        style.display,
+        Display::Inline | Display::Contents | Display::None
+    ) && style.paint.holds_fixed()
 }
 
 pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
@@ -1036,6 +1046,7 @@ impl<'a> Layout<'a> {
         node.element = Some(id);
         node.style_of = id;
         node.style = node_style;
+        node.holds = holds_fixed(style);
         node.children = children;
         node.content = content;
         node.inline = inline;
@@ -3055,7 +3066,7 @@ impl TraversePartialTree for Layout<'_> {
 
 impl TraverseTree for Layout<'_> {}
 
-pub struct Container<'a>(&'a Style);
+pub struct Container<'a>(&'a Style, bool);
 
 impl taffy::CoreStyle for Container<'_> {
     type CustomIdent = String;
@@ -3091,7 +3102,7 @@ impl taffy::CoreStyle for Container<'_> {
         self.0.inset()
     }
     fn is_containing_block(&self) -> taffy::ContainingBlockClaims {
-        let contained = self.0.contain.establishes_independent_formatting_context();
+        let contained = self.0.contain.establishes_independent_formatting_context() || self.1;
         taffy::ContainingBlockClaims {
             absolute: contained || self.0.position.is_positioned(),
             fixed: contained,
@@ -3131,7 +3142,8 @@ impl LayoutPartialTree for Layout<'_> {
     type CustomIdent = String;
 
     fn get_core_container_style(&self, node: taffy::NodeId) -> Self::CoreContainerStyle<'_> {
-        Container(&self.state.boxes[usize::from(node)].style)
+        let node = &self.state.boxes[usize::from(node)];
+        Container(&node.style, node.holds)
     }
 
     fn set_unrounded_layout(&mut self, node: taffy::NodeId, layout: &taffy::Layout) {
