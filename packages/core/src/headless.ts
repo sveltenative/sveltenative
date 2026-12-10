@@ -242,7 +242,7 @@ class Headless {
       native: (handle, name, method, props) =>
         natives.call(handle, name, method, props),
       web: (op, id, json, data) => web.call(op, id, json, data),
-      request: (id, method, url, headers, body) => {
+      request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
         this.requests.set(id, controller);
         void transfer(
@@ -251,7 +251,16 @@ class Headless {
           url,
           { method, headers, body },
           controller.signal,
+          hasCredentials ? web.cookies : null,
         ).finally(() => this.requests.delete(id));
+      },
+      cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      setCookie: (url, line) => {
+        web.cookies.setCookieSync(line, url, {
+          http: false,
+          loose: true,
+          ignoreError: true,
+        });
       },
       cancelRequest: (id) => {
         this.requests.get(id)?.abort();

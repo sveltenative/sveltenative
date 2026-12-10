@@ -703,16 +703,17 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineRequest(
-    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?
+    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
   ) {
-    transport.start(request, method: method, url: url, headers: headers, body: body)
+    transport.start(request, method: method, url: url, headers: headers, body: body, credentials: credentials)
   }
 
   nonisolated public func engineRequestSync(
-    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double
+    _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool
   ) -> Array<Any> {
     Transport.requestSync(
-      method, url: url, headers: headers, body: body, timeout: timeout, file: URL(string: url).flatMap(bundled))
+      method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
+      file: URL(string: url).flatMap(bundled))
   }
 
   public func engineCancelRequest(_ request: UInt32) {

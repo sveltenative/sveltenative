@@ -406,7 +406,7 @@ class BlockingFetch {
     owner_ = env->NewGlobalRef(owner);
     jclass type = env->GetObjectClass(owner);
     method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
-    request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BD)[Ljava/lang/Object;");
+    request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
     env->DeleteLocalRef(type);
   }
   BlockingFetch(const BlockingFetch&) = delete;
@@ -471,7 +471,8 @@ class BlockingFetch {
       body = env->NewByteArray(static_cast<jsize>(request.body->size()));
       env->SetByteArrayRegion(body, 0, static_cast<jsize>(request.body->size()), reinterpret_cast<const jbyte*>(request.body->data()));
     }
-    auto reply = static_cast<jobjectArray>(env->CallObjectMethod(owner_, request_, method, url, headers, body, request.timeout));
+    auto reply = static_cast<jobjectArray>(
+        env->CallObjectMethod(owner_, request_, method, url, headers, body, request.timeout, static_cast<jboolean>(request.credentials)));
     for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers), static_cast<jobject>(body)}) {
       if (ref != nullptr) env->DeleteLocalRef(ref);
     }
@@ -1275,7 +1276,8 @@ struct Host {
         e->SetByteArrayRegion(body, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(start));
       }
     }
-    e->CallVoidMethod(owner, request, id, method, url, headers, body);
+    jboolean credentials = count < 6 || !args[5].isBool() || args[5].getBool();
+    e->CallVoidMethod(owner, request, id, method, url, headers, body, credentials);
     for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers),
                         static_cast<jobject>(body), static_cast<jobject>(stringClass)}) {
       if (ref != nullptr) e->DeleteLocalRef(ref);
@@ -1344,7 +1346,7 @@ struct Host {
     jsi::Array languageList(rt, tags.size());
     for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
     bridge.setProperty(rt, "languages", languageList);
-    bridge.setProperty(rt, "request", function("request", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 3) throw jsi::JSError(rt, "request takes an id, a method, and a URL");
       startRequest(rt, args, count);
       return jsi::Value::undefined();
@@ -2018,7 +2020,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
-  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
+  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->web = env->GetMethodID(type, "web", "(Ljava/lang/String;DLjava/lang/String;[B)Ljava/lang/String;");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");

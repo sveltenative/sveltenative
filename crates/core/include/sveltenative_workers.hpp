@@ -44,6 +44,7 @@ struct SyncRequest {
   std::vector<std::pair<std::string, std::string>> headers;
   std::optional<std::vector<uint8_t>> body;
   double timeout = 0;
+  bool credentials = true;
 };
 
 struct SyncReply {
@@ -166,7 +167,7 @@ inline std::optional<std::vector<uint8_t>> blobBytes(const std::string &url) {
 
 inline facebook::jsi::Function requestSync(facebook::jsi::Runtime &rt, SyncTransport transport) {
   namespace jsi = facebook::jsi;
-  return detail::function(rt, "requestSync", 5, [transport = std::move(transport)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+  return detail::function(rt, "requestSync", 6, [transport = std::move(transport)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3) throw jsi::JSError(rt, "requestSync takes a method, a URL, and headers");
     SyncRequest request;
     request.method = args[0].asString(rt).utf8(rt);
@@ -181,6 +182,7 @@ inline facebook::jsi::Function requestSync(facebook::jsi::Runtime &rt, SyncTrans
       request.body = std::vector<uint8_t>(buffer.data(rt), buffer.data(rt) + buffer.size(rt));
     }
     request.timeout = count >= 5 && args[4].isNumber() ? args[4].getNumber() : 0;
+    request.credentials = count < 6 || !args[5].isBool() || args[5].getBool();
     SyncReply reply = transport(request);
     jsi::Array out(rt, 2);
     out.setValueAtIndex(rt, 0, jsi::String::createFromUtf8(rt, reply.json));
