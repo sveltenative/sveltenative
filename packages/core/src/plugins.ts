@@ -17,6 +17,7 @@ import {
 } from "vite";
 import { crawlFrameworkPkgs } from "vitefu";
 import type { IntlOptions } from "./vite-intl.ts";
+import type { WorkerFiles } from "./vite-workers.ts";
 import { rewriteBindings } from "./bind.ts";
 import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
@@ -27,6 +28,12 @@ import {
   TRANSITION_MARKER,
 } from "./special.ts";
 import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
+import {
+  emitWorkers,
+  serveWorkers,
+  workerEntryOf,
+  workerPlugins,
+} from "./vite-workers.ts";
 
 type Environment = "client" | "native";
 export type AppOptions = {
@@ -48,7 +55,7 @@ type Compiled = {
 type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 
 const NATIVE = "native";
-const TARGET = "es2017";
+export const TARGET = "es2017";
 const EXT = path.extname(import.meta.filename);
 const RENDERER = fileURLToPath(new URL(`renderer${EXT}`, import.meta.url));
 const DRIVER = fileURLToPath(new URL(`dev/driver${EXT}`, import.meta.url));
@@ -78,6 +85,10 @@ const NATIVE_CONDITIONS = [
   "development|production",
   "default",
 ];
+
+function swapSheet(sheet: string, remove: string): string {
+  return `if (import.meta.hot) { const previous = import.meta.hot.data.sheet; if (previous != null && previous !== ${sheet}) ${remove}(previous); import.meta.hot.data.sheet = ${sheet}; import.meta.hot.prune(() => ${remove}(${sheet})); }`;
+}
 
 function lowerCss(code: string, filename: string): string {
   const result = transform({
@@ -193,7 +204,7 @@ function inlineStyles(plugin: Plugin): void {
     const style = [
       `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,
       `const __sn_sheet = __sn_add(${JSON.stringify(css)});`,
-      "if (import.meta.hot) import.meta.hot.dispose(() => __sn_remove(__sn_sheet));",
+      swapSheet("__sn_sheet", "__sn_remove"),
     ].join(" ");
     return {
       ...result,
@@ -426,7 +437,8 @@ function nativeModules(): Plugin {
         `import css from ${JSON.stringify(`${file}?inline`)};`,
         `import { addStyle, removeStyle } from ${JSON.stringify(RENDERER)};`,
         "const sheet = addStyle(css);",
-        "if (import.meta.hot) { import.meta.hot.accept(); import.meta.hot.dispose(() => removeStyle(sheet)); }",
+        "if (import.meta.hot) import.meta.hot.accept();",
+        swapSheet("sheet", "removeStyle"),
       ].join("\n");
     },
   };
@@ -521,7 +533,7 @@ async function buildDevClient(): Promise<string> {
   return `${NO_IMPORT}\n${withoutDynamicImports(result.output[0].code)}`;
 }
 
-function cached<T>(load: () => Promise<T>): () => Promise<T> {
+export function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let value: Promise<T> | null = null;
   return async () => {
     value ??= load();
@@ -588,7 +600,12 @@ async function nativeOptimizeDeps(
   };
 }
 
-function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
+function native(
+  entry: string,
+  kit: KitNative | null,
+  api: NativeApi,
+  workers: WorkerFiles,
+): Plugin {
   let logger: Logger | null = null;
   const hub = new Hub(
     () => ({ channel: "start", entry, driver: `/@fs${DRIVER}` }),
@@ -610,6 +627,7 @@ function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
           ssr: { resolve: { conditions: [...conditions, "node"] } },
         };
       }
+      const workerEntry = workerEntryOf(userConfig);
       return {
         server: {
           fs: {
@@ -663,12 +681,13 @@ function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
               emptyOutDir: true,
               minify: true,
               sourcemap: true,
+              ...(workerEntry != null && { emptyOutDir: false }),
               rolldownOptions: {
-                input: entry.replace(/^\//, ""),
+                input: workerEntry ?? entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
                 output: {
                   format: "iife",
-                  entryFileNames: "main.js",
+                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
                   codeSplitting: false,
                 },
               },
@@ -685,8 +704,20 @@ function native(entry: string, kit: KitNative | null, api: NativeApi): Plugin {
           await builder.build(environment);
       },
     },
+    buildStart() {
+      if (this.environment.name !== NATIVE) return;
+      workers.assets.clear();
+      workers.workers.clear();
+    },
+    async generateBundle() {
+      if (this.environment.name === NATIVE) await emitWorkers(this, workers);
+    },
     configureServer(server) {
       logger = server.config.logger;
+      workers.serve = serveWorkers(
+        server,
+        searchForWorkspaceRoot(server.config.root),
+      );
       if (server.httpServer != null) hub.attach(server.httpServer);
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);
@@ -714,6 +745,11 @@ export function nativePlugins({
 }): Array<Plugin> {
   let isServe = false;
   const api: NativeApi = { app };
+  const workers: WorkerFiles = {
+    assets: new Map(),
+    workers: new Set(),
+    serve: (file) => file,
+  };
   const nativeSvelte = svelte({
     ...svelteOptions,
     compilerOptions: {
@@ -738,6 +774,7 @@ export function nativePlugins({
         nativeModules(),
         nativeSource(entry),
         ...nativeSvelte,
+        ...workerPlugins(workers),
         inlineCss(),
         unicodeSets(),
         lowerSyntax(),
@@ -745,6 +782,6 @@ export function nativePlugins({
       NATIVE,
     ),
     ...(kit?.plugins ?? []),
-    native(entry, kit, api),
+    native(entry, kit, api, workers),
   ];
 }

@@ -1,4 +1,3 @@
-import { parse, stringify } from "@ungap/structured-clone/json";
 import type { Host } from "#host";
 import {
   document,
@@ -16,6 +15,7 @@ import {
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
+import { deserialize, serialize } from "#web/clone";
 import { hostDataStore, StorageManager } from "#web/data-store";
 import {
   CustomEvent,
@@ -40,6 +40,7 @@ import {
   UIEvent,
   withEventHandlers,
 } from "#web/events";
+import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { installFonts } from "./fonts.ts";
@@ -179,7 +180,12 @@ class History {
       history?: string;
     } | null;
     if (saved?.history != null) {
-      const { entries, index, document } = parse(saved.history) as Saved;
+      const { entries, index, document } = deserialize(
+        Uint8Array.from(
+          atob(saved.history),
+          (unit) => unit.codePointAt(0) ?? 0,
+        ),
+      ) as Saved;
       this.document = document + 1;
       this.entries = entries.map((entry) => ({
         ...entry,
@@ -207,7 +213,7 @@ class History {
     callHost("session.set", 0, {
       origin: SESSION_HISTORY,
       key: "history",
-      value: stringify(saved),
+      value: btoa(fromCodeUnits(serialize(saved))),
     });
   }
 

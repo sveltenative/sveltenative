@@ -136,7 +136,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   private func makeEngine() -> SNEngine {
     let engine = SNEngine(
-      core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "", delegate: self)
+      core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "",
+      files: files?.path ?? "", delegate: self)
     transport.engine = engine
     return engine
   }

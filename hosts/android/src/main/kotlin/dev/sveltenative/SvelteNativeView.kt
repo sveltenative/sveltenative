@@ -43,6 +43,7 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import okhttp3.Request
 
 class SvelteNativeView @JvmOverloads constructor(
   context: Context,
@@ -180,6 +181,13 @@ class SvelteNativeView @JvmOverloads constructor(
   private fun prepare() {
     val (width, height) = windowSize()
     updateEnv(width, height)
+  }
+
+  internal fun workerScript(url: String): ByteArray? {
+    val bytecode = if (url.substringBefore('?').endsWith(".js")) appFiles.asset("${url.substringBefore('?').removeSuffix(".js")}.hbc") else null
+    if (bytecode != null) return runCatching { context.assets.open(bytecode).use { it.readBytes() } }.getOrNull()
+    val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
+    return runCatching { http.newCall(request).execute().use { if (it.isSuccessful) it.body.bytes() else null } }.getOrNull()
   }
 
   internal fun screenshot(done: (String) -> Unit) {

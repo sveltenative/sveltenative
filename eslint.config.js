@@ -109,6 +109,7 @@ export default antfu(
     files: [
       "**/vite.ts",
       "packages/core/src/plugins.ts",
+      "packages/core/src/vite-workers.ts",
       "packages/core/src/web/indexeddb.ts",
       "apps/*/api.ts",
     ],
@@ -137,8 +138,25 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/globals.ts"],
+    files: ["packages/core/src/web/common.ts"],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
+  },
+  {
+    files: ["packages/core/test/fixtures/workers/**"],
+    languageOptions: {
+      globals: { importScripts: "readonly", helper: "readonly" },
+    },
+    rules: {
+      "no-restricted-globals": "off",
+      "no-unused-vars": "off",
+      "slop/no-chained-type-assertions": "off",
+      "sonarjs/no-unused-collection": "off",
+      "unicorn/catch-error-name": "off",
+      "unicorn/no-global-object-property-assignment": "off",
+      "unicorn/prefer-add-event-listener": "off",
+      "unicorn/prefer-global-this": "off",
+      "unused-imports/no-unused-vars": "off",
+    },
   },
   {
     files: ["packages/create/template/**"],

@@ -1,7 +1,7 @@
 import type { NativeApi } from "@sveltenative/core/internal/dev";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -74,9 +74,10 @@ export function hermesc(): string {
   );
 }
 
-export function compile(bundle: string): void {
-  const source = path.join(bundle, "main.js");
-  const output = path.join(bundle, "main.hbc");
+const WORKERS = "__sveltenative/workers.json";
+
+function compileFile(source: string, flags: Array<string>): void {
+  const output = source.replace(/\.js$/, ".hbc");
   run(
     hermesc(),
     [
@@ -85,16 +86,31 @@ export function compile(bundle: string): void {
       "-Xes6-block-scoping",
       "-emit-binary",
       "-output-source-map",
+      ...flags,
       `-out=${output}`,
       source,
     ],
-    bundle,
+    path.dirname(source),
   );
+  if (!existsSync(`${source}.map`)) return;
   const jsMap = readFileSync(`${source}.map`, "utf8");
   const composed = remapping(readFileSync(`${output}.map`, "utf8"), (file) =>
-    path.basename(file) === "main.js" ? jsMap : null,
+    path.basename(file) === path.basename(source) ? jsMap : null,
   );
   writeFileSync(`${output}.map`, composed.toString());
+}
+
+export function compile(bundle: string): void {
+  compileFile(path.join(bundle, "main.js"), []);
+  const manifest = path.join(bundle, WORKERS);
+  if (!existsSync(manifest)) return;
+  const workers = JSON.parse(readFileSync(manifest, "utf8")) as Array<string>;
+  for (const worker of workers) {
+    const source = path.join(bundle, worker);
+    compileFile(source, ["-emit-async-break-check"]);
+    rmSync(source);
+  }
+  rmSync(manifest);
 }
 
 export function devShell(root: string, platform: NativePlatform): Shell {

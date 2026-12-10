@@ -10,7 +10,6 @@ import { createServer } from "vite";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import type { Op } from "#dev/index";
 import { Controller, HeadlessHost } from "#dev/index";
-import { sveltenative } from "@sveltenative/core/vite";
 
 type Tree = {
   tag: string;
@@ -30,6 +29,11 @@ const source = readFileSync(app, "utf8");
 const main = `${root}/main.ts`;
 const mainSource = readFileSync(main, "utf8");
 const label = `${root}/label.ts`;
+const config = `${root}/vite.config.ts`;
+writeFileSync(
+  config,
+  'import { sveltenative } from "@sveltenative/core/vite";\n\nexport default { plugins: [sveltenative({ entry: "/main.ts" })] };\n',
+);
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
   if (isMatch(tree)) return tree;
@@ -53,10 +57,9 @@ async function until(isReady: () => Promise<boolean>): Promise<void> {
 
 const server = await createServer({
   root,
-  configFile: false,
+  configFile: config,
   mode: "development",
   logLevel: "error",
-  plugins: [sveltenative({ entry: "/main.ts" })],
   server: { port: 0 },
 });
 await server.listen();
@@ -160,7 +163,10 @@ it("hot-swaps an edited component on every device", async () => {
   onTestFinished(() => {
     second.latency = 0;
   });
-  writeFileSync(app, source.replace("<h1>Counter</h1>", "<h1>Tally</h1>"));
+  const edited = source.replace("<h1>Counter</h1>", "<h1>Tally</h1>");
+  writeFileSync(app, edited);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  writeFileSync(app, `${edited}\n`);
   await until(async () => (await text("h1")) === "Tally");
   await until(async () => (await text("h1", "second")) === "Tally");
   expect(await text(".count")).toBe("0");
@@ -240,3 +246,11 @@ it("fails the requests of a device that disconnects", async () => {
   second.close();
   await pending;
 });
+
+it("bundles a module worker from the dev server and reloads when it changes", async () => {
+  expect(await drive("eval", ['askWorker("worker")'])).toBe("Hello, worker");
+  writeFileSync(`${root}/greeting.ts`, 'export const GREETING = "Hi";\n');
+  await until(
+    async () => (await drive("eval", ['askWorker("worker")'])) === "Hi, worker",
+  );
+}, 30_000);
