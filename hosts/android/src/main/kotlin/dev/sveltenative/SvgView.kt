@@ -103,7 +103,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val size = width * height * 4
           if (pixels != null && width > 0 && height > 0 && offset + size <= pixels.size) {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels, offset, size))
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels.copyOfRange(offset, offset + size)))
             commands.add(Picture(bitmap, rect))
           }
           offset += size

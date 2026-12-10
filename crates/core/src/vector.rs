@@ -1,5 +1,4 @@
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -238,6 +237,8 @@ struct Writer<'a> {
     objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
     pending: bool,
     clipping: bool,
+    external: bool,
+    scope: Option<HashMap<String, NodeId>>,
     markup: Markup,
 }
 
@@ -283,14 +284,8 @@ fn path_data(path: &tiny_skia_path::Path) -> String {
 
 impl Writer<'_> {
     fn outlines(&mut self, id: NodeId) -> String {
-        let runs = crate::svg_text::layout(
-            self.tree,
-            self.styles,
-            self.root,
-            id,
-            self.reference,
-            self.measurer,
-        );
+        let runs =
+            crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
         let mut data = String::new();
         for run in runs {
             if let Some(path) = glyph_outline(&run) {
@@ -302,15 +297,90 @@ impl Writer<'_> {
         data
     }
 
+    fn target(&mut self, name: &str) -> Option<NodeId> {
+        let mut key = String::new();
+        escape(&mut key, name);
+        self.target_named(&key)
+    }
+
+    fn finish(mut self) -> Markup {
+        if let Some(open) = self.markup.text.strip_suffix("</svg>") {
+            let open = open.len();
+            self.markup.text.truncate(open);
+        }
+        let mut scanned = 0;
+        let mut written: HashSet<NodeId> = HashSet::default();
+        let mut opened = false;
+        loop {
+            let mut edits = Vec::new();
+            let mut wanted = Vec::new();
+            for (range, attribute) in references(&self.markup.text[scanned..]) {
+                let range = range.start + scanned..range.end + scanned;
+                let name = self.markup.text[range.clone()].to_owned();
+                let Some(target) = self.target_named(&name) else {
+                    edits.push(range);
+                    continue;
+                };
+                let Some(element) = self.tree.element(target) else {
+                    edits.push(range);
+                    continue;
+                };
+                if !element.svg || !links(&attribute, &element.tag) {
+                    edits.push(range);
+                    continue;
+                }
+                if self.markup.ids.get(&unescaped(&name)) != Some(&target) && written.insert(target)
+                {
+                    wanted.push(target);
+                }
+            }
+            for range in edits.into_iter().rev() {
+                self.markup
+                    .text
+                    .replace_range(range, &format!("{GENERATED}missing"));
+            }
+            scanned = self.markup.text.len();
+            if wanted.is_empty() {
+                break;
+            }
+            if !opened {
+                self.markup.text.push_str("<defs>");
+                scanned = self.markup.text.len();
+                opened = true;
+            }
+            let (reference, external) = (self.reference, self.external);
+            self.external = true;
+            for target in wanted {
+                if let Some(owner) = self
+                    .tree
+                    .svg_root(target)
+                    .and_then(|owner| self.tree.element(owner))
+                {
+                    self.reference = viewport(owner, reference);
+                }
+                self.element(target, None);
+                self.reference = reference;
+            }
+            self.external = external;
+        }
+        if opened {
+            self.markup.text.push_str("</defs>");
+        }
+        self.markup.text.push_str("</svg>");
+        self.markup
+    }
+
+    fn target_named(&mut self, escaped: &str) -> Option<NodeId> {
+        let (tree, root) = (self.tree, self.root);
+        self.scope
+            .get_or_insert_with(|| scope_ids(tree, root))
+            .get(escaped)
+            .copied()
+    }
+
     fn runs(&mut self, id: NodeId) {
-        let runs = crate::svg_text::layout(
-            self.tree,
-            self.styles,
-            self.root,
-            id,
-            self.reference,
-            self.measurer,
-        );
+        let runs =
+            crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
         for run in runs {
             let name = format!("{GENERATED}run{}", self.markup.runs.len());
             let out = &mut self.markup.text;
@@ -352,7 +422,7 @@ impl Writer<'_> {
         }
         let is_text = element.tag == "text";
         let is_foreign = element.tag == "foreignObject";
-        if is_foreign {
+        if is_foreign && !self.external {
             self.markup.foreign.insert(id);
         }
         let outlined = is_text && self.clipping;
@@ -362,13 +432,14 @@ impl Writer<'_> {
             "text" => "g",
             tag => tag,
         };
-        let out = &mut self.markup.text;
-        out.push('<');
-        out.push_str(written);
         let name = element
             .id
             .clone()
+            .filter(|name| self.target(name) == Some(id))
             .unwrap_or_else(|| format!("{GENERATED}{id}"));
+        let out = &mut self.markup.text;
+        out.push('<');
+        out.push_str(written);
         attribute(out, "id", &name);
         self.markup.ids.insert(name.clone(), id);
         if let Some([width, height]) = size {
@@ -574,6 +645,75 @@ impl Writer<'_> {
     }
 }
 
+fn scope_order(tree: &Tree, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    let mut root = node;
+    while let Some(parent) = tree.dom_parent(root) {
+        root = parent;
+    }
+    let mut stack = vec![root];
+    std::iter::from_fn(move || {
+        let node = stack.pop()?;
+        let children: Vec<NodeId> = tree.dom_element_children(node).collect();
+        stack.extend(children.into_iter().rev());
+        Some(node)
+    })
+}
+
+fn scope_ids(tree: &Tree, node: NodeId) -> HashMap<String, NodeId> {
+    let mut ids = HashMap::default();
+    for node in scope_order(tree, node) {
+        if let Some(id) = tree.element(node).and_then(|element| element.id.as_deref()) {
+            let mut key = String::new();
+            escape(&mut key, id);
+            ids.entry(key).or_insert(node);
+        }
+    }
+    ids
+}
+
+pub fn first_by_id(tree: &Tree, scope: NodeId, id: &str) -> Option<NodeId> {
+    scope_order(tree, scope)
+        .find(|&node| tree.element(node).and_then(|element| element.id.as_deref()) == Some(id))
+}
+
+fn unescaped(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn references(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out = Vec::new();
+    for (marker, end) in [("url(#", ')'), ("href=\"#", '"')] {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(marker) {
+            let start = from + found + marker.len();
+            let Some(length) = text[start..].find(end) else {
+                break;
+            };
+            from = start + length;
+            let value = text[..start].rfind("=\"").unwrap_or(0);
+            let name = text[..value]
+                .rfind(' ')
+                .map_or("", |space| &text[space + 1..value]);
+            out.push((start..start + length, name.to_owned()));
+        }
+    }
+    out
+}
+
+fn links(attribute: &str, tag: &str) -> bool {
+    match attribute {
+        "clip-path" => tag == "clipPath",
+        "mask" => tag == "mask",
+        "filter" => tag == "filter",
+        "fill" | "stroke" => matches!(tag, "linearGradient" | "radialGradient" | "pattern"),
+        "marker-start" | "marker-mid" | "marker-end" => tag == "marker",
+        _ => true,
+    }
+}
+
 pub fn markup(
     tree: &Tree,
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
@@ -595,13 +735,17 @@ pub fn markup(
         objects: None,
         pending: false,
         clipping: false,
+        external: false,
+        scope: None,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
-    if !writer.pending {
-        return writer.markup;
+    let pending = writer.pending;
+    let first = writer.finish();
+    if !pending {
+        return first;
     }
-    let objects = object_boxes(&writer.markup.text);
+    let objects = object_boxes(&first.text);
     let mut writer = Writer {
         tree,
         styles,
@@ -611,10 +755,12 @@ pub fn markup(
         objects: Some(&objects),
         pending: false,
         clipping: false,
+        external: false,
+        scope: None,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
-    writer.markup
+    writer.finish()
 }
 
 pub struct Clip {
@@ -638,23 +784,22 @@ pub fn clip(
     let (width, height) = (serialize_number(width), serialize_number(height));
     let open =
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
-    let (markup, target) = match source {
-        ClipSource::Shape(element) => (
-            Markup {
-                text: format!("{open}<clipPath id=\"{GENERATED}clip\">{element}</clipPath>"),
-                ..Markup::default()
-            },
-            format!("{GENERATED}clip"),
-        ),
-        ClipSource::Url { owner, id } => {
-            (defs(tree, styles, measurer, *owner, open), (*id).to_owned())
-        }
+    let rect = |target: &str| {
+        format!("<rect width=\"{width}\" height=\"{height}\" clip-path=\"url(#{target})\"/>")
     };
-    let mut markup = markup;
-    let _ = write!(
-        markup.text,
-        "<rect width=\"{width}\" height=\"{height}\" clip-path=\"url(#{target})\"/></svg>"
-    );
+    let markup = match source {
+        ClipSource::Shape(element) => {
+            let target = format!("{GENERATED}clip");
+            Markup {
+                text: format!(
+                    "{open}<clipPath id=\"{target}\">{element}</clipPath>{}</svg>",
+                    rect(&target)
+                ),
+                ..Markup::default()
+            }
+        }
+        ClipSource::Url { owner, id } => defs(tree, styles, measurer, *owner, open, &rect(id)),
+    };
     let list = build(&markup, [0.0, 0.0], scale);
     let levels: Vec<(usize, usize)> = list
         .commands
@@ -668,13 +813,11 @@ pub fn clip(
     if !levels.is_empty() {
         return (text, Some(Clip { list, levels }));
     }
-    let empty = list.commands.is_empty();
-    let found = match source {
-        ClipSource::Shape(_) => true,
-        ClipSource::Url { owner, id } => clip_path_exists(tree, *owner, id),
-    };
     let levels = vec![(list.clips.len(), 0)];
-    (text, (empty && found).then_some(Clip { list, levels }))
+    (
+        text,
+        list.commands.is_empty().then_some(Clip { list, levels }),
+    )
 }
 
 fn defs(
@@ -683,6 +826,7 @@ fn defs(
     measurer: &dyn TextMeasurer,
     owner: NodeId,
     open: String,
+    tail: &str,
 ) -> Markup {
     let reference = tree
         .element(owner)
@@ -698,6 +842,8 @@ fn defs(
         objects: None,
         pending: false,
         clipping: false,
+        external: false,
+        scope: None,
         markup: Markup {
             text: format!("{open}<defs>"),
             ..Markup::default()
@@ -705,7 +851,8 @@ fn defs(
     };
     writer.element(owner, None);
     writer.markup.text.push_str("</defs>");
-    writer.markup
+    writer.markup.text.push_str(tail);
+    writer.finish()
 }
 
 pub fn reference_markup(
@@ -719,12 +866,8 @@ pub fn reference_markup(
     let (width, height) = (serialize_number(width), serialize_number(height));
     let open =
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
-    let mut text = defs(tree, styles, measurer, owner, open).text;
-    let _ = write!(
-        text,
-        "<rect width=\"{width}\" height=\"{height}\" {attribute}=\"url(#{id})\"/></svg>"
-    );
-    text
+    let tail = format!("<rect width=\"{width}\" height=\"{height}\" {attribute}=\"url(#{id})\"/>");
+    defs(tree, styles, measurer, owner, open, &tail).text
 }
 
 pub fn filter_content(markup: &str) -> Option<GroupFilter> {
@@ -770,20 +913,6 @@ pub fn mask_content(
     .ok()?;
     let mask = find(tree.root())?;
     Some((content(mask, placement, width, height)?, kind(mask)))
-}
-
-fn clip_path_exists(tree: &Tree, owner: NodeId, id: &str) -> bool {
-    let mut stack = vec![owner];
-    while let Some(node) = stack.pop() {
-        if tree
-            .element(node)
-            .is_some_and(|element| element.tag == "clipPath" && element.id.as_deref() == Some(id))
-        {
-            return true;
-        }
-        stack.extend(tree.element_children(node));
-    }
-    false
 }
 
 fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {

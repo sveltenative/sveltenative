@@ -110,10 +110,33 @@ function charHits(document: Document): unknown {
   return out;
 }
 
+function extentHits(document: Document): unknown {
+  const out: Array<unknown> = [];
+  for (const element of document.querySelectorAll<SVGTextElement>("text")) {
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let index = 0; index < element.getNumberOfChars(); index += 1) {
+      const extent = element.getExtentOfChar(index);
+      left = Math.min(left, extent.x);
+      top = Math.min(top, extent.y);
+      right = Math.max(right, extent.x + extent.width);
+      bottom = Math.max(bottom, extent.y + extent.height);
+    }
+    const row: Array<number> = [];
+    for (let y = Math.round(top) - 3; y <= bottom + 3; y += 3)
+      for (let x = Math.round(left) - 3; x <= right + 3; x += 3) {
+        const at = element.getCharNumAtPosition(new DOMPoint(x + 0.5, y + 0.5));
+        if (at >= 0) row.push(x, y, at);
+      }
+    out.push(row);
+  }
+  return out;
+}
+
 const FIXTURES: Record<string, Record<string, Probe>> = {
   SvgTextHits: { textContent, charHits },
   SvgTextChars: { textContent, charHits },
   SvgTextOrientation: { textContent, charHits },
+  SvgTextBaseline: { textContent, extentHits },
 };
 
 async function chromium(fixture: string, probe: Probe): Promise<unknown> {

@@ -69,6 +69,8 @@ export const PROPERTIES = [
   "clip-rule",
   "text-anchor",
   "dominant-baseline",
+  "baseline-shift",
+  "alignment-baseline",
   "transform-origin",
   "perspective",
   "perspective-origin",
@@ -358,6 +360,7 @@ export const PAINT_FIXTURES = [
   "SvgPointerEvents",
   "SvgTextHits",
   "SvgTextOrientation",
+  "SvgTextBaseline",
   "SvgForeignClip",
   "SvgForeignMask",
   "SvgForeignFilter",
@@ -391,4 +394,5 @@ export const SEEK_PROPERTIES = [
   "--plain",
   "font-variation-settings",
   "font-stretch",
+  "baseline-shift",
 ];

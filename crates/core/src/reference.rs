@@ -60,11 +60,18 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         .filter(|node| node.mask != 0)
         .filter_map(|node| Some((node.id, core.svg_mask(node.id)?.clone())))
         .collect();
-    let filters: HashMap<u32, Vec<vector::GroupFilter>> = nodes
+    let mut buffers = ffi::PaintBuffers::default();
+    let filters: HashMap<u32, usize> = nodes
         .iter()
+        .filter(|node| node.effects & ffi::SN_EFFECT_FILTERS != 0)
         .filter_map(|node| {
-            let (steps, _) = core.filter_steps(node.id)?;
-            Some((node.id, steps.into_iter().cloned().collect()))
+            let paint = ffi::paint_of(core, &mut buffers, node.id);
+            let steps = unsafe { slice(paint.filters, paint.filter_count) };
+            let count = steps
+                .iter()
+                .filter(|step| step.kind == ffi::SN_FILTER_SVG)
+                .count();
+            (count > 0).then_some((node.id, count))
         })
         .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
@@ -91,6 +98,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         (rect[3] * scale).round().max(1.0) as u32,
     )?;
     let mut painter = Painter {
+        core,
         size,
         drawings,
         clips,
@@ -121,7 +129,7 @@ fn host_parent(node: &SnNode) -> u32 {
 struct Group {
     opacity: Option<f32>,
     clip: Option<Mask>,
-    filter: Option<(Vec<vector::GroupFilter>, Transform)>,
+    filter: Option<(u32, usize, Transform)>,
 }
 
 fn clip(groups: &[Group]) -> Option<&Mask> {
@@ -129,11 +137,12 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 }
 
 struct Painter<'a> {
+    core: &'a Core,
     size: IntSize,
     drawings: HashMap<NodeId, (DisplayList, Vec<vector::Command>, [f32; 2], u64)>,
     clips: HashMap<u32, Vec<Vec<Shape>>>,
     masks: HashMap<u32, vector::MaskImage>,
-    filters: HashMap<u32, Vec<vector::GroupFilter>>,
+    filters: HashMap<u32, usize>,
     children: HashMap<u32, Vec<&'a SnNode>>,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
@@ -165,7 +174,7 @@ impl Painter<'_> {
         }
         let filtered = self.filters.remove(&node.id);
         let isolated = filtered.is_some();
-        if let Some(filter) = filtered
+        if let Some(count) = filtered
             && let Some(layer) = Pixmap::new(self.size.width(), self.size.height())
             && let Some(open) = Mask::new(self.size.width(), self.size.height())
         {
@@ -175,7 +184,7 @@ impl Painter<'_> {
             self.groups.push(Group {
                 opacity: Some(1.0),
                 clip: Some(open),
-                filter: Some((filter, matrix)),
+                filter: Some((node.id, count, matrix)),
             });
         } else if isolated {
             self.push(1.0, None);
@@ -679,7 +688,7 @@ impl Painter<'_> {
             return;
         };
         let mut outer = None;
-        if let Some((steps, matrix)) = filter
+        if let Some((id, count, matrix)) = filter
             && let Some(inverse) = matrix.invert()
         {
             let (width, height) = (layer.width(), layer.height());
@@ -690,8 +699,9 @@ impl Painter<'_> {
             };
             let (start, end) = (corner(0.0, 0.0), corner(width as f32, height as f32));
             let rect = [start.x, start.y, end.x - start.x, end.y - start.y];
-            for step in &steps {
-                step.apply(rect, width, height, layer.data_mut());
+            for index in 0..count {
+                self.core
+                    .svg_filter(id, index, rect, width, height, layer.data_mut());
             }
             outer = clip(&self.groups);
         }
