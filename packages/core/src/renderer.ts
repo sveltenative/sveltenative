@@ -1665,12 +1665,38 @@ export class SNElement extends SNContainer {
     );
   }
 
-  scrollIntoView(): void {
-    const rect = this.getBoundingClientRect();
-    roots().html.scrollTo(
-      roots().html.scrollPosition.x,
-      roots().html.scrollPosition.y + rect.top,
-    );
+  scrollIntoView(
+    options:
+      | boolean
+      | {
+          block?: ScrollAlignment;
+          inline?: ScrollAlignment;
+          behavior?: string;
+        } = true,
+  ): void {
+    const { block = "start", inline = "nearest" } =
+      typeof options === "boolean"
+        ? { block: options ? "start" : "end" }
+        : options;
+    for (const [scroller, port] of scrollports(this)) {
+      const target = this.getBoundingClientRect();
+      const dx = alignment(
+        target.left,
+        target.right,
+        port.left,
+        port.right,
+        inline,
+      );
+      const dy = alignment(
+        target.top,
+        target.bottom,
+        port.top,
+        port.bottom,
+        block,
+      );
+      if (dx !== 0 || dy !== 0)
+        scroller.scrollTo(scroller.scrollLeft + dx, scroller.scrollTop + dy);
+    }
   }
 
   focus(): void {
@@ -2246,6 +2272,89 @@ function roots(): {
 
 function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
+}
+
+type ScrollAlignment = "start" | "center" | "end" | "nearest";
+
+const SCROLLING = new Set(["auto", "scroll"]);
+
+function rectFrom(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): DOMRectLike {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function scrollport(element: SNElement): DOMRectLike {
+  const box = element.getBoundingClientRect();
+  const border = (side: string): number =>
+    Number(computedOf(element, `border-${side}-width`).replace("px", "")) || 0;
+  return rectFrom(
+    box.left + border("left"),
+    box.top + border("top"),
+    box.right - border("right"),
+    box.bottom - border("bottom"),
+  );
+}
+
+export function scrollports(
+  element: SNElement,
+): Array<[SNElement, DOMRectLike]> {
+  bridge.flush();
+  const out: Array<[SNElement, DOMRectLike]> = [];
+  let current = element.parent;
+  while (current !== body && current !== html && current instanceof SNElement) {
+    if (current.attributes.has("data-sveltenative-surface")) return out;
+    if (
+      SCROLLING.has(computedOf(current, "overflow-x")) ||
+      SCROLLING.has(computedOf(current, "overflow-y"))
+    )
+      out.push([current, scrollport(current)]);
+    current = current.parent;
+  }
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
+  out.push([html, rectFrom(0, 0, width, height)]);
+  return out;
+}
+
+function alignment(
+  start: number,
+  end: number,
+  portStart: number,
+  portEnd: number,
+  align: ScrollAlignment,
+): number {
+  const alignStart = start - portStart;
+  const alignEnd = end - portEnd;
+  switch (align) {
+    case "start": {
+      return alignStart;
+    }
+    case "end": {
+      return alignEnd;
+    }
+    case "center": {
+      return (alignStart + alignEnd) / 2;
+    }
+    case "nearest": {
+      if (start < portStart && end > portEnd) return 0;
+      const isLarger = end - start > portEnd - portStart;
+      if (start < portStart) return isLarger ? alignEnd : alignStart;
+      if (end > portEnd) return isLarger ? alignStart : alignEnd;
+      return 0;
+    }
+  }
 }
 
 function contentSize(element: SNElement): [number, number] {

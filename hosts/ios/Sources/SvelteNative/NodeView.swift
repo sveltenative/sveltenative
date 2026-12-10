@@ -251,6 +251,8 @@ final class NodeView: UIView {
     "linearDodgeBlendMode", "linearBurnBlendMode",
   ]
   private(set) static var filtered = 0
+  private static let narrowSpace: CGColorSpace? = CGColorSpaceCreateDeviceRGB()
+  private static let wideSpace = CGColorSpace(name: CGColorSpace.displayP3)
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
   static let backdrops = NSHashTable<NodeView>.weakObjects()
@@ -337,6 +339,7 @@ final class NodeView: UIView {
 
   func prepareForReuse() {
     textLayer?.contents = nil
+    textLayer?.key = nil
     imageLayer?.contents = nil
     imageKey = nil
     accessibilityLabel = nil
@@ -612,14 +615,21 @@ final class NodeView: UIView {
     } else {
       let text = textLayer ?? TextLayer()
       text.contentsScale = scale
-      text.drawsAsynchronously = true
       if text.superlayer !== contentView.layer { contentView.layer.addSublayer(text) }
       textLayer = text
-      text.show(
-        engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
-        font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
-        baseline: node.baseline, in: CGRect(origin: .zero, size: size), overhang: (node.textStyle.size / 2).rounded(.up),
-        rtl: node.rtl)
+      let key = TextKey(
+        text: node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl, color: node.color.rgba,
+        decoration: node.decoration, baseline: node.baseline, size: size, scale: scale, fonts: engine.generation)
+      if text.key != key {
+        text.key = key
+        text.show(
+          engine.line(node.text, style: node.textStyle, wordSpacing: node.wordSpacing, rtl: node.rtl),
+          font: engine.font(for: node.textStyle), color: node.color.cgColor, decoration: node.decoration,
+          baseline: node.baseline, in: CGRect(origin: .zero, size: size),
+          overhang: (node.textStyle.size / 2).rounded(.up),
+          rtl: node.rtl,
+          space: node.color.isNarrow && node.decoration.color.isNarrow ? Self.narrowSpace : Self.wideSpace)
+      }
     }
 
     if node.visible, node.isTextControl, let field, let value {
@@ -936,7 +946,21 @@ struct TextDecoration: Equatable {
   }
 }
 
+struct TextKey: Equatable {
+  var text: String
+  var style: TextStyle
+  var wordSpacing: CGFloat
+  var rtl: Bool
+  var color: Array<Float>
+  var decoration: TextDecoration
+  var baseline: CGFloat
+  var size: CGSize
+  var scale: CGFloat
+  var fonts: Int
+}
+
 final class TextLayer: CALayer {
+  var key: TextKey?
   private var line: CTLine?
   private var font: CTFont?
   private var color: CGColor?
@@ -948,7 +972,7 @@ final class TextLayer: CALayer {
 
   func show(
     _ line: CTLine, font: CTFont, color: CGColor?, decoration: TextDecoration, baseline: CGFloat, in content: CGRect,
-    overhang: CGFloat, rtl: Bool
+    overhang: CGFloat, rtl: Bool, space: CGColorSpace?
   ) {
     self.line = line
     self.rtl = rtl
@@ -958,12 +982,27 @@ final class TextLayer: CALayer {
     self.baseline = baseline
     self.contentWidth = content.width
     self.overhang = overhang
-    frame = content.insetBy(dx: -overhang / 2, dy: -overhang)
-    setNeedsDisplay()
+    let box = content.insetBy(dx: -overhang / 2, dy: -overhang)
+    let scale = contentsScale
+    frame = CGRect(
+      origin: box.origin,
+      size: CGSize(width: (box.width * scale).rounded(.up) / scale, height: (box.height * scale).rounded(.up) / scale))
+    contents = rasterized(in: space)
   }
 
-  override func draw(in context: CGContext) {
+  private func rasterized(in space: CGColorSpace?) -> CGImage? {
+    let scale = contentsScale
+    let width = Int((bounds.width * scale).rounded(.up))
+    let height = Int((bounds.height * scale).rounded(.up))
+    guard width > 0, height > 0, let space,
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return nil }
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: scale, y: -scale)
     drawText(in: context, color: nil)
+    return context.makeImage()
   }
 
   func drawText(in context: CGContext, color override: CGColor?) {
@@ -1061,6 +1100,8 @@ func roundedPath(_ rect: CGRect, radii: Array<CGSize>) -> CGPath {
 
 extension SnColor {
   var rgba: Array<Float> { [r, g, b, a] }
+
+  var isNarrow: Bool { [r, g, b].allSatisfy { (0...1).contains($0) } }
 
   var cgColor: CGColor? {
     guard a > 0, let space = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return nil }
