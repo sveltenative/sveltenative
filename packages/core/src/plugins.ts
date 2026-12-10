@@ -11,6 +11,7 @@ import rewritePattern from "regexpu-core";
 import {
   build,
   DevEnvironment,
+  normalizePath,
   parseSync,
   searchForWorkspaceRoot,
   transformWithOxc,
@@ -58,19 +59,35 @@ type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
 const NATIVE = "native";
 export const TARGET = "es2017";
 const EXT = path.extname(import.meta.filename);
-const RENDERER = fileURLToPath(new URL(`renderer${EXT}`, import.meta.url));
-const DRIVER = fileURLToPath(new URL(`dev/driver${EXT}`, import.meta.url));
-const DEV_CLIENT = fileURLToPath(new URL(`dev/client${EXT}`, import.meta.url));
-const REMOTE = fileURLToPath(new URL(`dev/remote${EXT}`, import.meta.url));
-const GLOBALS = fileURLToPath(new URL(`web/globals${EXT}`, import.meta.url));
-const DOM = fileURLToPath(new URL(`dom/index${EXT}`, import.meta.url));
-const ELEMENT_BASE = fileURLToPath(
-  new URL(`dom/html-element${EXT}`, import.meta.url),
+const RENDERER = normalizePath(
+  fileURLToPath(new URL(`renderer${EXT}`, import.meta.url)),
 );
-const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SVELTE_SHIM = fileURLToPath(new URL(`kit/svelte${EXT}`, import.meta.url));
-const VITE_CLIENT = fileURLToPath(
-  new URL(`kit/vite-client${EXT}`, import.meta.url),
+const DRIVER = normalizePath(
+  fileURLToPath(new URL(`dev/driver${EXT}`, import.meta.url)),
+);
+const DEV_CLIENT = normalizePath(
+  fileURLToPath(new URL(`dev/client${EXT}`, import.meta.url)),
+);
+const REMOTE = normalizePath(
+  fileURLToPath(new URL(`dev/remote${EXT}`, import.meta.url)),
+);
+const GLOBALS = normalizePath(
+  fileURLToPath(new URL(`web/globals${EXT}`, import.meta.url)),
+);
+const DOM = normalizePath(
+  fileURLToPath(new URL(`dom/index${EXT}`, import.meta.url)),
+);
+const ELEMENT_BASE = normalizePath(
+  fileURLToPath(new URL(`dom/html-element${EXT}`, import.meta.url)),
+);
+const PACKAGE_ROOT = normalizePath(
+  fileURLToPath(new URL("..", import.meta.url)),
+);
+const SVELTE_SHIM = normalizePath(
+  fileURLToPath(new URL(`kit/svelte${EXT}`, import.meta.url)),
+);
+const VITE_CLIENT = normalizePath(
+  fileURLToPath(new URL(`kit/vite-client${EXT}`, import.meta.url)),
 );
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
@@ -411,7 +428,7 @@ function nativeSource(entry: string): Plugin {
     name: "sveltenative:native-source",
     enforce: "pre",
     configResolved(config) {
-      entryFile = path.join(config.root, entry);
+      entryFile = normalizePath(path.join(config.root, entry));
       isBuild = config.command === "build";
       hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
     },
@@ -509,11 +526,13 @@ function uiAliases(): Plugin {
     configResolved(config) {
       manifest = path.join(config.root, "package.json");
       try {
-        uiRoot = path.join(
-          path.dirname(
-            createRequire(manifest).resolve("@sveltenative/ui/package.json"),
+        uiRoot = normalizePath(
+          path.join(
+            path.dirname(
+              createRequire(manifest).resolve("@sveltenative/ui/package.json"),
+            ),
+            "src",
           ),
-          "src",
         );
       } catch {
         uiRoot = null;
@@ -664,8 +683,8 @@ function native(
     () => ({
       channel: "start",
       entry,
-      driver: `/@fs${DRIVER}`,
-      globals: `/@fs${GLOBALS}`,
+      driver: path.posix.join("/@fs", DRIVER),
+      globals: path.posix.join("/@fs", GLOBALS),
     }),
     () => {
       if (logger == null) throw new Error("the dev server has not started");
