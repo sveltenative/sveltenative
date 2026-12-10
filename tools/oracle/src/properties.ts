@@ -27,6 +27,8 @@ export const PROPERTIES = [
   "caret-color",
   "direction",
   "unicode-bidi",
+  "-webkit-writing-mode",
+  "-webkit-text-orientation",
   "vertical-align",
   "text-indent",
   "word-spacing",
@@ -345,7 +347,16 @@ export const PAINT_FIXTURES = [
   "CollapsedColumns",
   "ClipProxies",
   "IntersectingPlanes",
+  "SvgForeignOrder",
+  "SvgPointerEvents",
+  "SvgTextHits",
+  "SvgTextOrientation",
+  "SvgForeignClip",
+  "SvgForeignMask",
 ];
+export const SVG_PIXEL_SKIPPED: Record<string, string> = {
+  SvgGeometry: "broken",
+};
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];

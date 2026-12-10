@@ -45,6 +45,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
     val weight: Int,
     val italic: Boolean,
     val letterSpacing: Float,
+    val features: String,
     val fill: Int?,
     val stroke: Int?,
     val width: Float,
@@ -128,7 +129,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
           val width = reader.float()
           val family = reader.string()
           val text = reader.string()
-          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, fill, stroke, width))
+          val features = reader.string()
+          commands.add(Text(text, family, x, y, transform, size, weight, italic, letterSpacing, features, fill, stroke, width))
         }
         else -> commands.add(Pop)
       }
@@ -160,7 +162,8 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   }
 
   private fun drawText(canvas: Canvas, command: Text, typesetter: Typesetter, density: Float) {
-    val paint = typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing)
+    val paint =
+      typesetter.paint(command.family, command.size, command.weight, command.italic, command.letterSpacing, features = command.features)
     val count = canvas.save()
     canvas.concat(command.transform)
     canvas.translate(command.x, 0f)

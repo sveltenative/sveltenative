@@ -312,16 +312,45 @@ impl CanvasPath {
     }
 }
 
+const FLATTEN_STEP: f32 = 0.1;
+const EDGE: f32 = 1e-3;
+
+fn steps(points: &[Point]) -> usize {
+    let length: f32 = points
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum();
+    ((length / FLATTEN_STEP).ceil() as usize).clamp(16, 1024)
+}
+
 pub fn contains(path: &Path, x: f32, y: f32, even_odd: bool) -> bool {
+    let bounds = path.bounds();
+    if x < bounds.left() - EDGE
+        || x > bounds.right() + EDGE
+        || y < bounds.top() - EDGE
+        || y > bounds.bottom() + EDGE
+    {
+        return false;
+    }
     let mut winding = 0_i32;
+    let mut on_edge = false;
     let mut start = Point::zero();
     let mut last = Point::zero();
-    let edge = |a: Point, b: Point, winding: &mut i32| {
+    let mut edge = |a: Point, b: Point, winding: &mut i32| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let length = dx * dx + dy * dy;
+        let t = if length > 0.0 {
+            (((x - a.x) * dx + (y - a.y) * dy) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (nx, ny) = (a.x + t * dx - x, a.y + t * dy - y);
+        on_edge |= length > 0.0 && nx * nx + ny * ny <= EDGE * EDGE;
         if a.y <= y {
-            if b.y > y && (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y) > 0.0 {
+            if b.y > y && dx * (y - a.y) - (x - a.x) * dy > 0.0 {
                 *winding += 1;
             }
-        } else if b.y <= y && (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y) < 0.0 {
+        } else if b.y <= y && dx * (y - a.y) - (x - a.x) * dy < 0.0 {
             *winding -= 1;
         }
     };
@@ -337,21 +366,24 @@ pub fn contains(path: &Path, x: f32, y: f32, even_odd: bool) -> bool {
                 last = point;
             }
             PathSegment::QuadTo(control, point) => {
-                for step in 1..=16 {
-                    let t = step as f32 / 16.0;
+                let count = steps(&[last, control, point]);
+                let origin = last;
+                for step in 1..=count {
+                    let t = step as f32 / count as f32;
                     let u = 1.0 - t;
                     let next = Point::from_xy(
-                        u * u * last.x + 2.0 * u * t * control.x + t * t * point.x,
-                        u * u * last.y + 2.0 * u * t * control.y + t * t * point.y,
+                        u * u * origin.x + 2.0 * u * t * control.x + t * t * point.x,
+                        u * u * origin.y + 2.0 * u * t * control.y + t * t * point.y,
                     );
                     edge(last, next, &mut winding);
                     last = next;
                 }
             }
             PathSegment::CubicTo(c1, c2, point) => {
+                let count = steps(&[last, c1, c2, point]);
                 let origin = last;
-                for step in 1..=16 {
-                    let t = step as f32 / 16.0;
+                for step in 1..=count {
+                    let t = step as f32 / count as f32;
                     let u = 1.0 - t;
                     let next = Point::from_xy(
                         u * u * u * origin.x
@@ -374,9 +406,10 @@ pub fn contains(path: &Path, x: f32, y: f32, even_odd: bool) -> bool {
         }
     }
     edge(last, start, &mut winding);
-    if even_odd {
-        winding % 2 != 0
-    } else {
-        winding != 0
-    }
+    on_edge
+        || if even_odd {
+            winding % 2 != 0
+        } else {
+            winding != 0
+        }
 }

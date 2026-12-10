@@ -83,6 +83,7 @@ pub struct SnMeasured {
     pub x_height: f32,
     pub avg_char_width: f32,
     pub max_char_width: f32,
+    pub vertical: f32,
 }
 
 pub type SnMeasure =
@@ -171,6 +172,8 @@ pub struct SnNode {
     pub chain: u32,
     pub proxies: u8,
     pub pieces: u64,
+    pub clip: u64,
+    pub mask: u64,
 }
 
 #[repr(C)]
@@ -249,6 +252,9 @@ pub struct SnLayer {
     pub stops: *const SnStop,
     pub stop_count: usize,
 }
+
+pub const MENU_LIST: u8 = 5;
+pub const MENU_LIST_BUTTON: u8 = 6;
 
 #[repr(C)]
 pub struct SnPaint {
@@ -332,6 +338,8 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.chain,
         node.proxies,
         node.pieces,
+        node.clip,
+        node.mask,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -502,6 +510,7 @@ impl TextMeasurer for Callback {
             x_height: measured.x_height,
             avg_char_width: measured.avg_char_width,
             max_char_width: measured.max_char_width,
+            vertical: measured.vertical,
         }
     }
 }
@@ -587,6 +596,8 @@ pub struct SnCore {
     svg_clips: Vec<SnSvgPath>,
     svg_stops: Vec<SnStop>,
     svg_image: crate::vector::DisplayList,
+    clip_paths: Vec<SnSvgPath>,
+    clip_levels: Vec<usize>,
     frames: Frames,
     value: String,
     ids: Vec<u32>,
@@ -630,6 +641,83 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
         ptr: pieces.as_ptr(),
         len: pieces.len(),
     }
+}
+
+#[repr(C)]
+pub struct SnClip {
+    pub paths: *const SnSvgPath,
+    pub count: usize,
+    pub levels: *const usize,
+    pub level_count: usize,
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the clip
+/// of a node whose `clip` field isn't 0: `level_count` levels, where level `i` is the union of the
+/// next `levels[i]` paths in `paths` and the node shows only where every level covers it. Each
+/// path's transform maps its coordinates into the node's border box, and its `rule` is the
+/// `clip-rule` that fills it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
+    let SnCore {
+        core,
+        clip_paths,
+        clip_levels,
+        ..
+    } = unsafe { &mut *core };
+    core.update();
+    clip_paths.clear();
+    clip_levels.clear();
+    if let Some((list, levels)) = core.svg_clip(id) {
+        for &level in levels {
+            clip_levels.push(level.1);
+            clip_paths.extend(
+                list.clips[crate::vector::span(level)]
+                    .iter()
+                    .map(|shape| svg_path(list, shape)),
+            );
+        }
+    }
+    SnClip {
+        paths: clip_paths.as_ptr(),
+        count: clip_paths.len(),
+        levels: clip_levels.as_ptr(),
+        level_count: clip_levels.len(),
+    }
+}
+
+#[repr(C)]
+pub struct SnMask {
+    pub alpha: *const u8,
+    pub width: u32,
+    pub height: u32,
+    pub rect: [f32; 4],
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. Describes the mask
+/// of a node whose `mask` field isn't 0: `alpha` holds `width` by `height` coverage bytes, row by
+/// row, stretched over `rect` (x, y, width, height in the node's border box). The node shows only
+/// inside `rect`, with each pixel's alpha multiplied by the coverage there. `width` is 0 when the
+/// node has no mask.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
+    let core = unsafe { &mut (*core).core };
+    core.update();
+    core.svg_mask(id).map_or(
+        SnMask {
+            alpha: std::ptr::null(),
+            width: 0,
+            height: 0,
+            rect: [0.0; 4],
+        },
+        |mask| SnMask {
+            alpha: mask.alpha.as_ptr(),
+            width: mask.width,
+            height: mask.height,
+            rect: mask.rect,
+        },
+    )
 }
 
 #[repr(C)]
@@ -708,6 +796,7 @@ fn node_of(
         core.tree().element(node.node)
     };
     let has = |name: &str| element.is_some_and(|element| element.attr(name).is_some());
+    let menu = is_box && element.is_some_and(crate::tree::Element::is_menu_list);
     let focused = element.is_some_and(|element| element.state.has(State::FOCUS));
     let pressed =
         control.is_some() && element.is_some_and(|element| element.state.has(State::ACTIVE));
@@ -778,13 +867,15 @@ fn node_of(
     } else {
         None
     };
-    SnNode {
+    let mut out = SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
         layer_parent: slot.target.unwrap_or(u32::MAX),
         chain: slot.chain.unwrap_or(u32::MAX),
         proxies: slot.proxies,
         pieces: 0,
+        clip: 0,
+        mask: 0,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -850,7 +941,7 @@ fn node_of(
         },
         text: text.map_or(SnStr::EMPTY, SnStr::of),
         baseline,
-        rtl,
+        rtl: rtl || menu && style.rtl,
         word_spacing,
         color: style.color.into(),
         font: font_of(style),
@@ -860,7 +951,14 @@ fn node_of(
             TextAlign::Justify => 3,
             _ => 0,
         },
-        control: control.map_or(0, Control::code),
+        control: control.map_or(
+            match (menu, style.author_box) {
+                (false, _) => 0,
+                (true, false) => MENU_LIST,
+                (true, true) => MENU_LIST_BUTTON,
+            },
+            Control::code,
+        ),
         checked,
         indeterminate,
         pressed,
@@ -870,7 +968,7 @@ fn node_of(
             && match control {
                 Some(Control::Checkbox | Control::Radio) => true,
                 Some(_) => theme.is_some(),
-                None => false,
+                None => menu,
             },
         accent: style
             .accent_color
@@ -914,7 +1012,7 @@ fn node_of(
         perspective: [transform[2], transform[5], transform[8]],
         paint_order: slot.layer.order,
         stacking: slot.layer.stacking,
-        pointer_events: style.pointer_events,
+        pointer_events: style.pointer_events != 1,
         outline_width: if is_text || style.paint.outline_style == 0 {
             0.0
         } else {
@@ -933,12 +1031,64 @@ fn node_of(
         effects,
         effects_key,
         blend: if is_text { 0 } else { style.paint.blend },
-        svg: if is_text {
-            0
-        } else {
-            core.drawing_key(node.id)
-        },
+        svg: if is_text { 0 } else { core.svg_key(node.id) },
+    };
+    if let Some(member) = core.member(node.id) {
+        svg_member(&mut out, member, slot.hidden, !node.hidden);
     }
+    out
+}
+
+fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: bool) {
+    let transparent = Rgba::TRANSPARENT.into();
+    let opacity = match &member.role {
+        crate::Role::Foreign { opacity } => {
+            out.opacity *= opacity;
+            return;
+        }
+        crate::Role::Run { clips, opacity, .. } => {
+            out.clips = *clips;
+            out.tag = SnStr::EMPTY;
+            *opacity
+        }
+        crate::Role::Group {
+            opacity,
+            clip,
+            mask_key,
+            ..
+        } => {
+            out.clips = false;
+            out.clip = *clip;
+            out.mask = *mask_key;
+            *opacity
+        }
+    };
+    out.opacity = if hidden { 0.0 } else { opacity };
+    out.visible = visible;
+    out.disabled = false;
+    out.background = transparent;
+    out.border_width = [0.0; 4];
+    out.border_color = [transparent; 4];
+    out.border_inner_color = [transparent; 4];
+    out.border_radius = [0.0; 8];
+    out.border_style = [0; 4];
+    out.padding = [0.0; 4];
+    out.control = 0;
+    out.checked = false;
+    out.pressed = false;
+    out.focused = false;
+    out.appearance = false;
+    out.decoration = 0;
+    out.scroll = 0;
+    out.image = SnStr::EMPTY;
+    out.image_rect = [0.0; 4];
+    out.transform = paint::IDENTITY_AFFINE;
+    out.perspective = [0.0, 0.0, 1.0];
+    out.outline_width = 0.0;
+    out.outline_style = 0;
+    out.effects = 0;
+    out.effects_key = 0;
+    out.blend = 0;
 }
 
 pub(crate) fn corner_radii(
@@ -1029,6 +1179,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
         svg_image: crate::vector::DisplayList::default(),
+        clip_paths: Vec::new(),
+        clip_levels: Vec::new(),
         frames: Frames::default(),
         value: String::new(),
         ids: Vec::new(),
@@ -1138,6 +1290,21 @@ fn place_of(slot: &Slot, ordinal: u32) -> u64 {
     )
         .hash(&mut hasher);
     hasher.finish()
+}
+
+pub(crate) fn host_nodes(core: &Core) -> Vec<SnNode> {
+    let tree = core.paint_tree(0..core.rendered().len());
+    let ordinals = tree.ordinals();
+    let mut out = Vec::with_capacity(ordinals.len());
+    for (position, node) in core.rendered().iter().enumerate() {
+        let Some(style) = core.style(node.style_of) else {
+            continue;
+        };
+        let mut converted = node_of(core, node, style, position, tree.slot(core, position));
+        converted.index = ordinals[position];
+        out.push(converted);
+    }
+    out
 }
 
 #[derive(Default)]
@@ -2088,7 +2255,10 @@ pub unsafe extern "C" fn sn_layer_tile(
     out[4..].copy_from_slice(&step);
 }
 
-fn svg_path(list: &crate::vector::DisplayList, shape: &crate::vector::Shape) -> SnSvgPath {
+pub(crate) fn svg_path(
+    list: &crate::vector::DisplayList,
+    shape: &crate::vector::Shape,
+) -> SnSvgPath {
     let verbs = list.verbs(shape);
     let points = list.points(shape);
     SnSvgPath {
@@ -2199,8 +2369,29 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         ..
     } = unsafe { &mut *core };
     core.update();
-    let key = core.drawing_key(id);
-    export_svg(core.drawing(id), key, svg_commands, svg_clips, svg_stops)
+    let key = core.svg_key(id);
+    if let Some((list, commands, origin)) = core.run_drawing(id) {
+        return export_svg(
+            Some(list),
+            &commands,
+            origin,
+            key,
+            svg_commands,
+            svg_clips,
+            svg_stops,
+        );
+    }
+    let list = core.drawing(id);
+    let commands = list.map_or(&[][..], |list| &list.commands);
+    export_svg(
+        list,
+        commands,
+        [0.0, 0.0],
+        key,
+        svg_commands,
+        svg_clips,
+        svg_stops,
+    )
 }
 
 /// # Safety
@@ -2225,17 +2416,27 @@ pub unsafe extern "C" fn sn_core_svg_image(
     let list = core.svg_image(id, [width, height]);
     let key = u64::from(list.is_some());
     *svg_image = list.unwrap_or_default();
-    export_svg(Some(svg_image), key, svg_commands, svg_clips, svg_stops)
+    export_svg(
+        Some(svg_image),
+        &svg_image.commands,
+        [0.0, 0.0],
+        key,
+        svg_commands,
+        svg_clips,
+        svg_stops,
+    )
 }
 
-fn export_svg(
+pub(crate) fn export_svg(
     list: Option<&crate::vector::DisplayList>,
+    commands: &[crate::vector::Command],
+    origin: [f32; 2],
     key: u64,
     svg_commands: &mut Vec<SnSvgCommand>,
     svg_clips: &mut Vec<SnSvgPath>,
     svg_stops: &mut Vec<SnStop>,
 ) -> SnSvg {
-    use crate::vector::{Command, span};
+    use crate::vector::{Command, concat, span};
     svg_commands.clear();
     svg_clips.clear();
     svg_stops.clear();
@@ -2246,60 +2447,75 @@ fn export_svg(
             key: 0,
         };
     };
+    let shift = [1.0, 0.0, 0.0, 1.0, -origin[0], -origin[1]];
+    let moved = |transform: &paint::Affine| concat(&shift, transform);
     svg_stops.extend(list.stops.iter().map(|(color, offset)| SnStop {
         color: (*color).into(),
         offset: *offset,
     }));
-    svg_clips.extend(list.clips.iter().map(|shape| svg_path(list, shape)));
+    svg_clips.extend(list.clips.iter().map(|shape| SnSvgPath {
+        transform: moved(&shape.transform),
+        ..svg_path(list, shape)
+    }));
     let empty_path = SnSvgPath {
         verbs: list.verbs.as_ptr(),
         verb_count: 0,
         points: list.points.as_ptr(),
         point_count: 0,
-        transform: paint::IDENTITY_AFFINE,
+        transform: shift,
         rule: 0,
     };
-    for command in &list.commands {
-        let mut out = SnSvgCommand {
-            kind: SN_SVG_POP,
-            node: u32::MAX,
-            path: empty_path,
-            paint: svg_paint(None, svg_stops),
-            width: 0.0,
-            cap: 0,
-            join: 0,
-            miter: 4.0,
-            dashes: list.dashes.as_ptr(),
-            dash_count: 0,
-            dash_offset: 0.0,
-            opacity: 1.0,
-            clips: svg_clips.as_ptr(),
-            clip_count: 0,
-            rect: [0.0; 4],
-            pixels: std::ptr::null(),
-            pixel_width: 0,
-            pixel_height: 0,
-            text: std::ptr::null(),
-            text_len: 0,
-            align: 0,
-            slice: false,
-            font: SnFont {
-                family: SnStr::of(""),
-                size: 0.0,
-                weight: 400,
-                italic: false,
-                letter_spacing: 0.0,
-                line_height: -1.0,
-                numeric: 0,
-                features: SnStr::of(""),
-            },
-            stroke_color: Rgba::TRANSPARENT.into(),
-        };
+    let blank = SnSvgCommand {
+        kind: SN_SVG_POP,
+        node: u32::MAX,
+        path: empty_path,
+        paint: svg_paint(None, svg_stops),
+        width: 0.0,
+        cap: 0,
+        join: 0,
+        miter: 4.0,
+        dashes: list.dashes.as_ptr(),
+        dash_count: 0,
+        dash_offset: 0.0,
+        opacity: 1.0,
+        clips: svg_clips.as_ptr(),
+        clip_count: 0,
+        rect: [0.0; 4],
+        pixels: std::ptr::null(),
+        pixel_width: 0,
+        pixel_height: 0,
+        text: std::ptr::null(),
+        text_len: 0,
+        align: 0,
+        slice: false,
+        font: SnFont {
+            family: SnStr::of(""),
+            size: 0.0,
+            weight: 400,
+            italic: false,
+            letter_spacing: 0.0,
+            line_height: -1.0,
+            numeric: 0,
+            features: SnStr::of(""),
+        },
+        stroke_color: Rgba::TRANSPARENT.into(),
+    };
+    let push = |opacity: f32, clips: (usize, usize)| SnSvgCommand {
+        kind: SN_SVG_PUSH,
+        opacity,
+        clips: svg_clips[span(clips)].as_ptr(),
+        clip_count: clips.1,
+        ..blank
+    };
+    let mut groups: Vec<usize> = Vec::new();
+    for command in commands {
+        let mut out = blank;
         match command {
             Command::Fill { node, shape, paint } => {
                 out.kind = SN_SVG_FILL;
                 out.node = *node;
                 out.path = svg_path(list, shape);
+                out.path.transform = moved(&shape.transform);
                 out.paint = svg_paint(Some(paint), svg_stops);
             }
             Command::Stroke {
@@ -2312,6 +2528,7 @@ fn export_svg(
                 out.kind = SN_SVG_STROKE;
                 out.node = *node;
                 out.path = svg_path(list, shape);
+                out.path.transform = moved(&shape.transform);
                 out.paint = svg_paint(Some(paint), svg_stops);
                 out.width = stroke.width;
                 out.cap = stroke.cap;
@@ -2321,23 +2538,40 @@ fn export_svg(
                 out.dash_count = dashes.len();
                 out.dash_offset = stroke.offset;
             }
-            Command::Push { opacity, clips } => {
-                out.kind = SN_SVG_PUSH;
-                out.opacity = *opacity;
-                out.clips = svg_clips[span(*clips)].as_ptr();
-                out.clip_count = clips.1;
-            }
+            Command::Push { opacity, clips } => out = push(*opacity, *clips),
             Command::Pop => {}
+            Command::Group { effect, .. } => {
+                for &clips in &effect.clips {
+                    svg_commands.push(push(1.0, clips));
+                }
+                let faded = effect.opacity < 1.0;
+                if faded {
+                    svg_commands.push(push(effect.opacity, (list.clips.len(), 0)));
+                }
+                groups.push(effect.clips.len() + usize::from(faded));
+                continue;
+            }
+            Command::End => {
+                for _ in 0..groups.pop().unwrap_or(0) {
+                    svg_commands.push(blank);
+                }
+                continue;
+            }
             Command::Image { node, rect, bitmap } => {
                 let bitmap = &list.bitmaps[*bitmap];
                 out.kind = SN_SVG_IMAGE;
                 out.node = *node;
-                out.rect = *rect;
+                out.rect = [rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]];
                 out.pixels = bitmap.pixels.as_ptr();
                 out.pixel_width = bitmap.width;
                 out.pixel_height = bitmap.height;
             }
-            Command::Shape { .. } => continue,
+            Command::Shape { .. } | Command::Foreign { .. } => continue,
+            Command::Text { run, .. }
+                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
+            {
+                continue;
+            }
             Command::Text {
                 node,
                 run,
@@ -2347,9 +2581,11 @@ fn export_svg(
                 out.kind = SN_SVG_TEXT;
                 out.node = *node;
                 out.rect = [run.x, run.y, run.width, run.ascent + run.descent];
-                out.path.transform = run
-                    .local
-                    .map_or(*transform, |local| crate::vector::concat(transform, &local));
+                out.path.transform = moved(
+                    &run.paint
+                        .or(run.local)
+                        .map_or(*transform, |local| concat(transform, &local)),
+                );
                 out.text = run.text.as_ptr();
                 out.text_len = run.text.len();
                 out.font.family = SnStr::of(&run.family);
@@ -2357,6 +2593,7 @@ fn export_svg(
                 out.font.weight = run.weight;
                 out.font.italic = run.italic;
                 out.font.letter_spacing = run.letter_spacing;
+                out.font.features = SnStr::of(&run.features);
                 if let Some(fill) = run.fill {
                     out.paint.kind = SN_SVG_PAINT_COLOR;
                     out.paint.color = fill.into();
@@ -2376,7 +2613,7 @@ fn export_svg(
                 out.kind = SN_SVG_PICTURE;
                 out.node = *node;
                 out.rect = *rect;
-                out.path.transform = *transform;
+                out.path.transform = moved(transform);
                 out.text = picture.href.as_ptr();
                 out.text_len = picture.href.len();
                 out.align = picture.align;

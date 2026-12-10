@@ -1,4 +1,5 @@
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use usvg::tiny_skia_path::{self, PathSegment};
@@ -235,10 +236,71 @@ struct Writer<'a> {
     reference: [f32; 2],
     objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
     pending: bool,
+    clipping: bool,
     markup: Markup,
 }
 
+fn glyph_outline(run: &crate::svg_text::Run) -> Option<tiny_skia_path::Path> {
+    use crate::canvas::text::{FontSpec, TextRequest};
+    let glyphs = crate::canvas::text::source().run(&TextRequest {
+        text: &run.text,
+        font: &FontSpec {
+            family: run.family.clone(),
+            size: run.size,
+            weight: run.weight,
+            italic: run.italic,
+            ..FontSpec::default()
+        },
+        letter_spacing: run.letter_spacing,
+        word_spacing: 0.0,
+        kerning: true,
+        rtl: false,
+    });
+    let [a, b, c, d, e, f] = run.local.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    glyphs.path?.transform(
+        tiny_skia_path::Transform::from_row(a, b, c, d, e, f).pre_translate(run.x, run.y),
+    )
+}
+
+fn path_data(path: &tiny_skia_path::Path) -> String {
+    let mut out = String::new();
+    for segment in path.segments() {
+        let (verb, points) = match segment {
+            PathSegment::MoveTo(p) => ('M', vec![p]),
+            PathSegment::LineTo(p) => ('L', vec![p]),
+            PathSegment::QuadTo(p1, p) => ('Q', vec![p1, p]),
+            PathSegment::CubicTo(p1, p2, p) => ('C', vec![p1, p2, p]),
+            PathSegment::Close => ('Z', Vec::new()),
+        };
+        out.push(verb);
+        for point in points {
+            out.push_str(&format!("{} {} ", point.x, point.y));
+        }
+    }
+    out
+}
+
 impl Writer<'_> {
+    fn outlines(&mut self, id: NodeId) -> String {
+        let runs = crate::svg_text::layout(
+            self.tree,
+            self.styles,
+            self.root,
+            id,
+            self.reference,
+            self.measurer,
+        );
+        let mut data = String::new();
+        for run in runs {
+            if let Some(path) = glyph_outline(&run) {
+                data.push_str(&path_data(&path));
+            }
+            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            self.markup.runs.insert(name, run);
+        }
+        data
+    }
+
     fn runs(&mut self, id: NodeId) {
         let runs = crate::svg_text::layout(
             self.tree,
@@ -292,8 +354,10 @@ impl Writer<'_> {
         if is_foreign {
             self.markup.foreign.insert(id);
         }
+        let outlined = is_text && self.clipping;
         let written = match element.tag.as_str() {
             "image" | "foreignObject" => "rect",
+            "text" if outlined => "path",
             "text" => "g",
             tag => tag,
         };
@@ -361,7 +425,7 @@ impl Writer<'_> {
         attribute(
             out,
             "clip-rule",
-            crate::svg::FILL_RULES[usize::from(svg.clip_rule)],
+            crate::svg::FILL_RULES[usize::from(if outlined { 0 } else { svg.clip_rule })],
         );
         let current = style.color;
         if style.display == Display::None {
@@ -376,7 +440,13 @@ impl Writer<'_> {
             attribute(out, "stroke", "none");
         } else {
             paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, current);
-            paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, current);
+            if matches!(svg.stroke, SvgPaint::None) && matches!(style.pointer_events, 4 | 5 | 8 | 9)
+            {
+                attribute(out, "stroke", "#000000");
+                attribute(out, "stroke-opacity", "0");
+            } else {
+                paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, current);
+            }
         }
         for (paint, is_stroke) in [(&svg.fill, false), (&svg.stroke, true)] {
             if let SvgPaint::Color(color) = paint
@@ -409,7 +479,7 @@ impl Writer<'_> {
             attribute(out, "stroke-dasharray", &dashes.join(" "));
             attribute(out, "stroke-dashoffset", &length(svg.dashoffset));
         }
-        if style.opacity < 1.0 {
+        if size.is_none() && style.opacity < 1.0 {
             attribute(out, "opacity", &style.opacity.to_string());
         }
         if element.tag == "stop" {
@@ -457,6 +527,12 @@ impl Writer<'_> {
         if svg.non_scaling_stroke {
             self.markup.non_scaling.insert(id);
         }
+        if outlined {
+            let data = self.outlines(id);
+            attribute(&mut self.markup.text, "d", &data);
+            self.markup.text.push_str("/>");
+            return;
+        }
         self.markup.text.push('>');
         if is_text {
             self.runs(id);
@@ -476,9 +552,12 @@ impl Writer<'_> {
         if size.is_none() && element.tag == "svg" {
             self.reference = viewport(element, outer);
         }
+        let clipping = self.clipping;
+        self.clipping |= element.tag == "clipPath";
         for child in children {
             self.element(child, None);
         }
+        self.clipping = clipping;
         self.reference = outer;
         let out = &mut self.markup.text;
         out.push_str("</");
@@ -507,6 +586,7 @@ pub fn markup(
         reference,
         objects: None,
         pending: false,
+        clipping: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
@@ -522,6 +602,7 @@ pub fn markup(
         reference,
         objects: Some(&objects),
         pending: false,
+        clipping: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
@@ -618,6 +699,39 @@ pub struct Stroke {
     pub offset: f32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HitRule {
+    pub fill: bool,
+    pub stroke: bool,
+    pub bbox: bool,
+    pub even_odd: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effect {
+    pub opacity: f32,
+    pub clips: Vec<(usize, usize)>,
+    pub mask: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskImage {
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    pub alpha: Vec<u8>,
+}
+
+impl MaskImage {
+    pub fn key(&self) -> u64 {
+        let mut hasher = rustc_hash::FxHasher::default();
+        self.rect.map(f32::to_bits).hash(&mut hasher);
+        (self.width, self.height).hash(&mut hasher);
+        self.alpha.hash(&mut hasher);
+        hasher.finish().max(1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Fill {
@@ -636,6 +750,14 @@ pub enum Command {
         clips: (usize, usize),
     },
     Pop,
+    Group {
+        node: NodeId,
+        effect: Effect,
+    },
+    End,
+    Foreign {
+        node: NodeId,
+    },
     Image {
         node: NodeId,
         rect: [f32; 4],
@@ -644,6 +766,8 @@ pub enum Command {
     Shape {
         node: NodeId,
         shape: Shape,
+        painted: bool,
+        stroke: Option<Stroke>,
     },
     Picture {
         node: NodeId,
@@ -677,6 +801,7 @@ pub struct DisplayList {
     pub pictures: Vec<Picture>,
     pub runs: Vec<crate::svg_text::Run>,
     pub foreign: Vec<(NodeId, Affine)>,
+    pub masks: Vec<MaskImage>,
 }
 
 impl DisplayList {
@@ -740,10 +865,18 @@ pub fn concat(a: &Affine, b: &Affine) -> Affine {
 
 impl crate::svg_text::Run {
     pub fn bounds(&self) -> [f32; 4] {
+        self.extent(0.0)
+    }
+
+    pub fn cells(&self) -> [f32; 4] {
+        self.extent((-self.frame.letter_spacing).max(0.0))
+    }
+
+    fn extent(&self, overhang: f32) -> [f32; 4] {
         let rect = [
             self.x,
             self.y - self.ascent,
-            self.width,
+            self.width + overhang,
             self.ascent + self.descent,
         ];
         let Some(local) = self.local else {
@@ -782,6 +915,7 @@ struct Flattener<'a> {
     markup: &'a Markup,
     offset: [f32; 2],
     scale: f32,
+    split: HashSet<*const usvg::Group>,
     list: DisplayList,
 }
 
@@ -884,32 +1018,40 @@ impl Flattener<'_> {
     }
 
     fn path(&mut self, path: &usvg::Path, transform: usvg::Transform) {
-        if !path.is_visible() {
+        let node = self.markup.ids.get(path.id()).copied().unwrap_or(u32::MAX);
+        if self.markup.foreign.contains(&node) {
+            if self.list.foreign.iter().all(|(other, _)| *other != node) {
+                let bounds = path.data().bounds();
+                self.list.foreign.push((
+                    node,
+                    affine(transform.pre_translate(bounds.x(), bounds.y())),
+                ));
+                self.list.commands.push(Command::Foreign { node });
+            }
             return;
         }
-        let node = self.markup.ids.get(path.id()).copied().unwrap_or(u32::MAX);
-        if let Some(run) = self.markup.runs.get(path.id()) {
-            if run.fill.is_some() || run.stroke.is_some() {
-                self.list.runs.push(run.clone());
-                let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
-                    usvg::Transform::from_row(a, b, c, d, e, f)
-                        .invert()
-                        .map(|inverse| transform.pre_concat(inverse))
-                });
-                self.list.commands.push(Command::Text {
-                    node: run.owner,
-                    run: self.list.runs.len() - 1,
-                    transform: affine(ctm.unwrap_or(transform)),
+        if !path.is_visible() {
+            if let Some(run) = self.markup.runs.get(path.id()) {
+                let run = crate::svg_text::Run {
+                    fill: None,
+                    stroke: None,
+                    ..run.clone()
+                };
+                self.text(run, transform);
+            } else if node != u32::MAX {
+                let shape = self.shape(path.data(), affine(transform), 0);
+                let stroke = path.stroke().map(|stroke| self.stroke(stroke));
+                self.list.commands.push(Command::Shape {
+                    node,
+                    shape,
+                    painted: false,
+                    stroke,
                 });
             }
             return;
         }
-        if self.markup.foreign.contains(&node) {
-            let bounds = path.data().bounds();
-            self.list.foreign.push((
-                node,
-                affine(transform.pre_translate(bounds.x(), bounds.y())),
-            ));
+        if let Some(run) = self.markup.runs.get(path.id()) {
+            self.text(run.clone(), transform);
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {
@@ -953,30 +1095,12 @@ impl Flattener<'_> {
                 return;
             };
             let paint = this.wide(node, true, paint);
-            let start = this.list.dashes.len();
-            this.list
-                .dashes
-                .extend(stroke.dasharray().unwrap_or_default());
+            let stroke = this.stroke(stroke);
             this.list.commands.push(Command::Stroke {
                 node,
                 shape,
                 paint,
-                stroke: Stroke {
-                    width: stroke.width().get(),
-                    cap: match stroke.linecap() {
-                        usvg::LineCap::Butt => 0,
-                        usvg::LineCap::Round => 1,
-                        usvg::LineCap::Square => 2,
-                    },
-                    join: match stroke.linejoin() {
-                        usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => 0,
-                        usvg::LineJoin::Round => 1,
-                        usvg::LineJoin::Bevel => 2,
-                    },
-                    miter: stroke.miterlimit().get(),
-                    dashes: (start, this.list.dashes.len() - start),
-                    offset: stroke.dashoffset(),
-                },
+                stroke,
             });
         };
         match path.paint_order() {
@@ -988,6 +1112,52 @@ impl Flattener<'_> {
                 stroke(self);
                 fill(self);
             }
+        }
+        if node != u32::MAX {
+            let stroke = path.stroke().map(|stroke| self.stroke(stroke));
+            self.list.commands.push(Command::Shape {
+                node,
+                shape,
+                painted: true,
+                stroke,
+            });
+        }
+    }
+
+    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform) {
+        let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
+            usvg::Transform::from_row(a, b, c, d, e, f)
+                .invert()
+                .map(|inverse| transform.pre_concat(inverse))
+        });
+        self.list.commands.push(Command::Text {
+            node: run.owner,
+            run: self.list.runs.len(),
+            transform: affine(ctm.unwrap_or(transform)),
+        });
+        self.list.runs.push(run);
+    }
+
+    fn stroke(&mut self, stroke: &usvg::Stroke) -> Stroke {
+        let start = self.list.dashes.len();
+        self.list
+            .dashes
+            .extend(stroke.dasharray().unwrap_or_default());
+        Stroke {
+            width: stroke.width().get(),
+            cap: match stroke.linecap() {
+                usvg::LineCap::Butt => 0,
+                usvg::LineCap::Round => 1,
+                usvg::LineCap::Square => 2,
+            },
+            join: match stroke.linejoin() {
+                usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => 0,
+                usvg::LineJoin::Round => 1,
+                usvg::LineJoin::Bevel => 2,
+            },
+            miter: stroke.miterlimit().get(),
+            dashes: (start, self.list.dashes.len() - start),
+            offset: stroke.dashoffset(),
         }
     }
 
@@ -1075,11 +1245,22 @@ impl Flattener<'_> {
                 }
             }
             usvg::Node::Path(path) => {
-                let Some(&id) = self.markup.ids.get(path.id()) else {
+                let Some(&id) = self
+                    .markup
+                    .ids
+                    .get(path.id())
+                    .filter(|id| !self.markup.foreign.contains(id))
+                else {
                     return;
                 };
                 let shape = self.shape(path.data(), affine(transform), 0);
-                self.list.commands.push(Command::Shape { node: id, shape });
+                let stroke = path.stroke().map(|stroke| self.stroke(stroke));
+                self.list.commands.push(Command::Shape {
+                    node: id,
+                    shape,
+                    painted: true,
+                    stroke,
+                });
             }
             _ => {}
         }
@@ -1087,38 +1268,139 @@ impl Flattener<'_> {
 
     fn group(&mut self, group: &usvg::Group, transform: usvg::Transform) {
         let transform = transform.pre_concat(group.transform());
-        let opacity = group.opacity().get();
-        let mut layers = 0;
+        let mut clips = Vec::new();
         let mut clip = group.clip_path();
         while let Some(path) = clip {
             let start = self.list.clips.len();
             self.clip_shapes(path.root(), transform.pre_concat(path.transform()));
-            self.list.commands.push(Command::Push {
-                opacity: 1.0,
-                clips: (start, self.list.clips.len() - start),
-            });
-            layers += 1;
+            clips.push((start, self.list.clips.len() - start));
             clip = path.clip_path();
         }
-        if opacity < 1.0 {
-            self.list.commands.push(Command::Push {
-                opacity,
-                clips: (self.list.clips.len(), 0),
+        let split = self.split.contains(&std::ptr::from_ref(group));
+        let effect = Effect {
+            opacity: group.opacity().get(),
+            clips,
+            mask: group
+                .mask()
+                .filter(|_| split)
+                .and_then(|mask| self.mask_image(mask, transform)),
+        };
+        let layers = if split {
+            self.list.commands.push(Command::Group {
+                node: self.markup.ids.get(group.id()).copied().unwrap_or(u32::MAX),
+                effect,
             });
-            layers += 1;
-        }
+            0
+        } else {
+            for &clips in &effect.clips {
+                self.list.commands.push(Command::Push {
+                    opacity: 1.0,
+                    clips,
+                });
+            }
+            if effect.opacity < 1.0 {
+                self.list.commands.push(Command::Push {
+                    opacity: effect.opacity,
+                    clips: (self.list.clips.len(), 0),
+                });
+            }
+            effect.clips.len() + usize::from(effect.opacity < 1.0)
+        };
         for child in group.children() {
             match child {
+                usvg::Node::Group(child) if self.split.contains(&std::ptr::from_ref(&**child)) => {
+                    self.group(child, transform);
+                }
                 _ if rasterized(child) => self.raster(child, transform),
                 usvg::Node::Group(child) => self.group(child, transform),
                 usvg::Node::Path(path) => self.path(path, transform),
                 _ => {}
             }
         }
+        if split {
+            self.list.commands.push(Command::End);
+        }
         for _ in 0..layers {
             self.list.commands.push(Command::Pop);
         }
     }
+
+    fn mask_image(&mut self, mask: &usvg::Mask, transform: usvg::Transform) -> Option<usize> {
+        let bounds = mask.rect().transform(transform)?;
+        let scale = self
+            .scale
+            .min(MAX_BITMAP_SIDE / bounds.width())
+            .min(MAX_BITMAP_SIDE / bounds.height());
+        let width = (bounds.width() * scale).ceil().max(1.0);
+        let height = (bounds.height() * scale).ceil().max(1.0);
+        let placement =
+            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
+                .pre_translate(-bounds.x(), -bounds.y())
+                .pre_concat(transform);
+        let alpha = mask_alpha(mask, placement, width as u32, height as u32)?;
+        self.list.masks.push(MaskImage {
+            rect: [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+            width: width as u32,
+            height: height as u32,
+            alpha,
+        });
+        Some(self.list.masks.len() - 1)
+    }
+
+    fn mark(&mut self, group: &usvg::Group) -> bool {
+        let mut found = false;
+        for child in group.children() {
+            match child {
+                usvg::Node::Group(inner) if inner.filters().is_empty() => {
+                    if self.mark(inner) {
+                        self.split.insert(std::ptr::from_ref(inner));
+                        found = true;
+                    }
+                }
+                _ if rasterized(child) => {}
+                usvg::Node::Path(path) => {
+                    found |= self
+                        .markup
+                        .ids
+                        .get(path.id())
+                        .is_some_and(|node| self.markup.foreign.contains(node));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
+fn mask_alpha(
+    mask: &usvg::Mask,
+    placement: usvg::Transform,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    for child in mask.root().children() {
+        if let Some(bounds) = child.abs_layer_bounding_box() {
+            resvg::render_node(
+                child,
+                placement.pre_translate(bounds.x(), bounds.y()),
+                &mut pixmap.as_mut(),
+            );
+        }
+    }
+    let mut region = resvg::tiny_skia::Mask::new(width, height)?;
+    region.fill_path(
+        &resvg::tiny_skia::PathBuilder::from_rect(mask.rect().to_rect()),
+        resvg::tiny_skia::FillRule::Winding,
+        true,
+        placement,
+    );
+    pixmap.apply_mask(&region);
+    let kind = match mask.kind() {
+        usvg::MaskType::Luminance => resvg::tiny_skia::MaskType::Luminance,
+        usvg::MaskType::Alpha => resvg::tiny_skia::MaskType::Alpha,
+    };
+    Some(resvg::tiny_skia::Mask::from_pixmap(pixmap.as_ref(), kind).take())
 }
 
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
@@ -1126,17 +1408,327 @@ pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
         markup,
         offset,
         scale,
+        split: HashSet::default(),
         list: DisplayList::default(),
     };
     let options = usvg::Options::default();
     let resolvers = usvg::Resolvers::default();
     if let Ok(tree) = usvg::Tree::from_str(&markup.text, &options, &resolvers) {
+        if !markup.foreign.is_empty() {
+            flattener.mark(tree.root());
+        }
         flattener.group(
             tree.root(),
             usvg::Transform::from_translate(offset[0], offset[1]),
         );
     }
     flattener.list
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Segment {
+    Run {
+        pieces: Vec<Range<usize>>,
+        opacity: f32,
+    },
+    Group {
+        node: NodeId,
+        effect: Effect,
+        children: Vec<Segment>,
+    },
+    Foreign {
+        node: NodeId,
+        opacity: f32,
+    },
+}
+
+impl Segment {
+    fn fade(&mut self, by: f32) {
+        match self {
+            Self::Run { opacity, .. } | Self::Foreign { opacity, .. } => *opacity *= by,
+            Self::Group { effect, .. } => effect.opacity *= by,
+        }
+    }
+}
+
+fn add(children: &mut Vec<Segment>, segment: Segment) {
+    if let Segment::Run {
+        pieces,
+        opacity: 1.0,
+    } = &segment
+        && let Some(Segment::Run {
+            pieces: before,
+            opacity: 1.0,
+        }) = children.last_mut()
+    {
+        before.extend(pieces.iter().cloned());
+        return;
+    }
+    children.push(segment);
+}
+
+fn flush(children: &mut Vec<Segment>, range: Range<usize>) {
+    if !range.is_empty() {
+        add(
+            children,
+            Segment::Run {
+                pieces: vec![range],
+                opacity: 1.0,
+            },
+        );
+    }
+}
+
+pub fn split(list: &DisplayList) -> Vec<Segment> {
+    let mut stack: Vec<(NodeId, Effect, Vec<Segment>)> = Vec::new();
+    let mut children: Vec<Segment> = Vec::new();
+    let mut start = 0;
+    for (index, command) in list.commands.iter().enumerate() {
+        match command {
+            Command::Group { node, effect } => {
+                flush(&mut children, start..index);
+                stack.push((*node, effect.clone(), std::mem::take(&mut children)));
+            }
+            Command::End => {
+                flush(&mut children, start..index);
+                let Some((node, effect, parent)) = stack.pop() else {
+                    continue;
+                };
+                let inner = std::mem::replace(&mut children, parent);
+                let plain = effect.clips.is_empty() && effect.mask.is_none();
+                if plain && effect.opacity >= 1.0 {
+                    for segment in inner {
+                        add(&mut children, segment);
+                    }
+                } else if plain && inner.len() == 1 {
+                    for mut segment in inner {
+                        segment.fade(effect.opacity);
+                        add(&mut children, segment);
+                    }
+                } else {
+                    children.push(Segment::Group {
+                        node,
+                        effect,
+                        children: inner,
+                    });
+                }
+            }
+            Command::Foreign { node } => {
+                flush(&mut children, start..index);
+                children.push(Segment::Foreign {
+                    node: *node,
+                    opacity: 1.0,
+                });
+            }
+            _ => continue,
+        }
+        start = index + 1;
+    }
+    flush(&mut children, start..list.commands.len());
+    children
+}
+
+fn extent(rect: [f32; 4], transform: &Affine) -> [f32; 4] {
+    let [x, y, width, height] = rect;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (cx, cy) in [
+        (x, y),
+        (x + width, y),
+        (x, y + height),
+        (x + width, y + height),
+    ] {
+        let (px, py) = paint::apply(transform, cx, cy);
+        (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
+    }
+    [x0, y0, x1 - x0, y1 - y0]
+}
+
+fn skia(transform: &Affine) -> tiny_skia_path::Transform {
+    let [a, b, c, d, e, f] = *transform;
+    tiny_skia_path::Transform::from_row(a, b, c, d, e, f)
+}
+
+impl DisplayList {
+    fn outline(&self, shape: &Shape, stroke: &Stroke) -> Option<tiny_skia_path::Path> {
+        let path = self.path(shape)?;
+        let scale = tiny_skia_path::PathStroker::compute_resolution_scale(&skia(&shape.transform));
+        let dashes = &self.dashes[span(stroke.dashes)];
+        let dashed = if dashes.is_empty() {
+            path
+        } else {
+            tiny_skia_path::StrokeDash::new(dashes.to_vec(), stroke.offset)
+                .and_then(|dash| path.dash(&dash, scale))?
+        };
+        dashed.stroke(
+            &tiny_skia_path::Stroke {
+                width: stroke.width,
+                miter_limit: stroke.miter,
+                line_cap: match stroke.cap {
+                    1 => tiny_skia_path::LineCap::Round,
+                    2 => tiny_skia_path::LineCap::Square,
+                    _ => tiny_skia_path::LineCap::Butt,
+                },
+                line_join: match stroke.join {
+                    1 => tiny_skia_path::LineJoin::Round,
+                    2 => tiny_skia_path::LineJoin::Bevel,
+                    _ => tiny_skia_path::LineJoin::Miter,
+                },
+                dash: None,
+            },
+            scale,
+        )
+    }
+
+    fn text_box(&self, run: usize, transform: &Affine) -> ([f32; 4], Affine) {
+        let run = &self.runs[run];
+        (
+            [
+                run.x,
+                run.y - run.ascent,
+                run.width,
+                run.ascent + run.descent,
+            ],
+            run.paint
+                .or(run.local)
+                .map_or(*transform, |local| concat(transform, &local)),
+        )
+    }
+
+    pub fn painted(&self, command: &Command) -> Option<[f32; 4]> {
+        let tight = |path: tiny_skia_path::Path, transform: &Affine| {
+            let rect = path.transform(skia(transform))?.compute_tight_bounds()?;
+            Some([rect.x(), rect.y(), rect.width(), rect.height()])
+        };
+        match command {
+            Command::Fill { shape, .. } => tight(self.path(shape)?, &shape.transform),
+            Command::Stroke { shape, stroke, .. } => {
+                tight(self.outline(shape, stroke)?, &shape.transform)
+            }
+            Command::Image { rect, .. } => Some(*rect),
+            Command::Picture {
+                rect, transform, ..
+            } => Some(extent(*rect, transform)),
+            Command::Text { run, transform, .. } => {
+                let (rect, transform) = self.text_box(*run, transform);
+                let item = &self.runs[*run];
+                let pad = item.size * 0.5 + item.stroke.map_or(0.0, |(_, width)| width);
+                Some(extent(
+                    [
+                        rect[0] - pad,
+                        rect[1] - pad,
+                        rect[2] + 2.0 * pad,
+                        rect[3] + 2.0 * pad,
+                    ],
+                    &transform,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn contains(&self, shape: &Shape, x: f32, y: f32) -> bool {
+        self.path(shape)
+            .and_then(|path| path.transform(skia(&shape.transform)))
+            .is_some_and(|path| crate::canvas::path::contains(&path, x, y, shape.rule == 1))
+    }
+
+    fn touches(&self, command: &Command, x: f32, y: f32, rule: HitRule) -> bool {
+        let inside = |rect: [f32; 4], transform: &Affine| {
+            paint::invert(transform).is_some_and(|inverse| {
+                let (px, py) = paint::apply(&inverse, x, y);
+                px >= rect[0] && py >= rect[1] && px < rect[0] + rect[2] && py < rect[1] + rect[3]
+            })
+        };
+        let any = rule.fill || rule.stroke || rule.bbox;
+        match command {
+            Command::Shape { shape, stroke, .. } => {
+                let area = Shape {
+                    rule: u8::from(rule.even_odd),
+                    ..*shape
+                };
+                (rule.bbox
+                    && self
+                        .bounds(shape)
+                        .is_some_and(|bounds| inside(bounds, &shape.transform)))
+                    || (rule.fill && self.contains(&area, x, y))
+                    || (rule.stroke
+                        && stroke.as_ref().is_some_and(|stroke| {
+                            self.outline(shape, stroke)
+                                .and_then(|outline| outline.transform(skia(&shape.transform)))
+                                .is_some_and(|outline| {
+                                    crate::canvas::path::contains(&outline, x, y, false)
+                                })
+                        }))
+            }
+            Command::Picture {
+                rect, transform, ..
+            } => any && inside(*rect, transform),
+            Command::Text { run, transform, .. } => {
+                let (rect, transform) = self.text_box(*run, transform);
+                any && inside(rect, &transform)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn within(&self, levels: &[(usize, usize)], x: f32, y: f32) -> bool {
+        levels.iter().all(|&level| {
+            level.1 == 0
+                || self.clips[span(level)]
+                    .iter()
+                    .any(|shape| self.contains(shape, x, y))
+        })
+    }
+
+    pub fn clip_key(&self, levels: &[(usize, usize)]) -> u64 {
+        if levels.is_empty() {
+            return 0;
+        }
+        let mut hasher = rustc_hash::FxHasher::default();
+        for &level in levels {
+            level.1.hash(&mut hasher);
+            for shape in &self.clips[span(level)] {
+                self.verbs(shape).hash(&mut hasher);
+                for value in self.points(shape).iter().chain(&shape.transform) {
+                    value.to_bits().hash(&mut hasher);
+                }
+                shape.rule.hash(&mut hasher);
+            }
+        }
+        hasher.finish().max(1)
+    }
+
+    pub fn hit<'a>(
+        &self,
+        commands: impl IntoIterator<Item = &'a Command>,
+        x: f32,
+        y: f32,
+        accept: impl Fn(NodeId) -> Option<HitRule>,
+    ) -> Option<NodeId> {
+        let passes = |clips: (usize, usize)| self.within(&[clips], x, y);
+        let mut open: Vec<bool> = Vec::new();
+        let mut found = None;
+        for command in commands {
+            match command {
+                Command::Push { clips, .. } => open.push(passes(*clips)),
+                Command::Group { effect, .. } => open.push(self.within(&effect.clips, x, y)),
+                Command::Pop | Command::End => {
+                    open.pop();
+                }
+                Command::Shape { node, .. }
+                | Command::Picture { node, .. }
+                | Command::Text { node, .. }
+                    if *node != u32::MAX
+                        && open.iter().all(|&pass| pass)
+                        && accept(*node).is_some_and(|rule| self.touches(command, x, y, rule)) =>
+                {
+                    found = Some(*node);
+                }
+                _ => {}
+            }
+        }
+        found
+    }
 }
 
 #[cfg(test)]
@@ -1254,7 +1846,7 @@ mod tests {
             .count();
         assert_eq!(images, 3);
         assert!(list.commands.iter().any(
-            |command| matches!(command, Command::Shape { node: 9, shape } if list.bounds(shape) == Some([0.0, 0.0, 10.0, 10.0]))
+            |command| matches!(command, Command::Shape { node: 9, shape, painted: true, .. } if list.bounds(shape) == Some([0.0, 0.0, 10.0, 10.0]))
         ));
         assert_eq!(sample(&list, 2.0, 5.0), [255, 0, 0, 255]);
         let half = sample(&list, 7.0, 5.0);
@@ -1344,5 +1936,160 @@ mod tests {
         };
         assert_eq!(color.a, 0.5);
         assert!(color.extended()[0] > 1.0);
+    }
+
+    fn foreign_markup(text: &str, ids: &[(&str, NodeId)], foreign: &[NodeId]) -> Markup {
+        let mut markup = tree_of(text);
+        for &(name, id) in ids {
+            markup.ids.insert(name.to_owned(), id);
+        }
+        markup.foreign.extend(foreign.iter().copied());
+        markup
+    }
+
+    fn nodes(list: &DisplayList, pieces: &[Range<usize>]) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for command in pieces
+            .iter()
+            .flat_map(|piece| &list.commands[piece.clone()])
+        {
+            if let Command::Fill { node, .. } | Command::Stroke { node, .. } = command
+                && out.last() != Some(node)
+            {
+                out.push(*node);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn foreign_objects_split_the_list_into_runs_and_groups() {
+        let markup = foreign_markup(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect id="a" width="10" height="10" fill="#ff0000"/><rect id="f1" x="5" y="5" width="20" height="20" fill="#000000" fill-opacity="0"/><rect id="b" width="10" height="10" fill="#0000ff"/><g id="g1" opacity="0.5"><rect id="c" width="10" height="10" fill="#00ff00"/><g id="g2" opacity="0.5"><rect id="f2" width="20" height="20" fill="#000000" fill-opacity="0"/></g><path id="d" d="M0 0 L10 10" stroke="#000000"/></g><g id="g3" transform="translate(5 5)"><rect id="f3" width="20" height="20" fill="#000000" fill-opacity="0"/><rect id="e" width="10" height="10" fill="#000000"/></g><rect id="h" width="10" height="10" fill="#000000"/></svg>"##,
+            &[
+                ("a", 1),
+                ("f1", 2),
+                ("b", 3),
+                ("g1", 4),
+                ("c", 5),
+                ("g2", 6),
+                ("f2", 7),
+                ("d", 8),
+                ("g3", 9),
+                ("f3", 10),
+                ("e", 11),
+                ("h", 12),
+            ],
+            &[2, 7, 10],
+        );
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        let segments = split(&list);
+        let shape = |segment: &Segment| match segment {
+            Segment::Run { pieces, opacity } => format!("run{:?}@{opacity}", nodes(&list, pieces)),
+            Segment::Foreign { node, opacity } => format!("fo{node}@{opacity}"),
+            Segment::Group { node, effect, .. } => format!("g{node}@{}", effect.opacity),
+        };
+        let top: Vec<String> = segments.iter().map(shape).collect();
+        assert_eq!(
+            top,
+            [
+                "run[1]@1",
+                "fo2@1",
+                "run[3]@1",
+                "g4@0.5",
+                "fo10@1",
+                "run[11, 12]@1"
+            ]
+        );
+        let Segment::Group { children, .. } = &segments[3] else {
+            panic!("expected a group");
+        };
+        let inner: Vec<String> = children.iter().map(shape).collect();
+        assert_eq!(inner, ["run[5]@1", "fo7@0.5", "run[8]@1"]);
+        assert_eq!(
+            list.foreign
+                .iter()
+                .find(|(node, _)| *node == 10)
+                .map(|(_, at)| *at),
+            Some([1.0, 0.0, 0.0, 1.0, 5.0, 5.0])
+        );
+    }
+
+    #[test]
+    fn plain_svg_has_no_group_markers_and_clipped_groups_keep_their_clips() {
+        let plain = build(
+            &tree_of(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g opacity="0.5"><rect width="4" height="4" fill="#000000"/></g></svg>"##,
+            ),
+            [0.0, 0.0],
+            1.0,
+        );
+        assert!(
+            plain
+                .commands
+                .iter()
+                .all(|command| !matches!(command, Command::Group { .. } | Command::End))
+        );
+        let markup = foreign_markup(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><clipPath id="c"><rect width="10" height="10"/></clipPath></defs><g id="g" clip-path="url(#c)"><rect id="a" width="20" height="20" fill="#000000"/><rect id="f" width="20" height="20" fill="#000000" fill-opacity="0"/></g></svg>"##,
+            &[("g", 1), ("a", 2), ("f", 3)],
+            &[3],
+        );
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        let segments = split(&list);
+        let [
+            Segment::Group {
+                node: 1,
+                effect,
+                children,
+            },
+        ] = segments.as_slice()
+        else {
+            panic!("expected one clipped group: {segments:?}");
+        };
+        assert_eq!(effect.clips.len(), 1);
+        assert!(matches!(
+            children.as_slice(),
+            [Segment::Run { .. }, Segment::Foreign { node: 3, .. }]
+        ));
+    }
+
+    #[test]
+    fn hits_follow_fill_stroke_and_clips() {
+        let mut markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><clipPath id="c"><rect width="30" height="40"/></clipPath></defs><rect id="a" width="20" height="20" fill="#000000"/><rect id="b" x="10" y="10" width="20" height="20" fill="none" stroke="#000000" stroke-width="4"/><g clip-path="url(#c)"><circle id="c1" cx="30" cy="30" r="8" fill="#000000"/></g><rect id="h" x="0" y="30" width="5" height="5" fill="#000000" visibility="hidden"/></svg>"##,
+        );
+        for (name, id) in [("a", 1), ("b", 2), ("c1", 3), ("h", 4)] {
+            markup.ids.insert(name.to_owned(), id);
+        }
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        let painted = |node: NodeId| {
+            (node != 4).then_some(HitRule {
+                fill: node != 2,
+                stroke: true,
+                ..HitRule::default()
+            })
+        };
+        let hit = |x: f32, y: f32| list.hit(&list.commands, x, y, painted);
+        assert_eq!(hit(5.0, 5.0), Some(1));
+        assert_eq!(hit(11.0, 15.0), Some(2));
+        assert_eq!(hit(15.0, 15.0), Some(1));
+        assert_eq!(hit(21.0, 21.0), None);
+        assert_eq!(hit(28.0, 30.0), Some(3));
+        assert_eq!(hit(34.0, 30.0), None);
+        assert_eq!(hit(2.0, 32.0), None);
+        assert!(list.commands.iter().any(|command| matches!(
+            command,
+            Command::Shape {
+                node: 4,
+                painted: false,
+                ..
+            }
+        )));
+        assert_eq!(
+            list.hit(&list.commands, 5.0, 5.0, |node| painted(node)
+                .filter(|_| node != 1)),
+            None
+        );
     }
 }

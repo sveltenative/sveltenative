@@ -45,6 +45,8 @@ pub struct Svg {
     pub mask: Option<Rc<str>>,
     pub text_anchor: u8,
     pub baseline: u8,
+    pub writing_mode: u8,
+    pub text_orientation: u8,
 }
 
 impl Default for Svg {
@@ -78,6 +80,8 @@ impl Default for Svg {
             mask: None,
             text_anchor: 0,
             baseline: 0,
+            writing_mode: 0,
+            text_orientation: 0,
         }
     }
 }
@@ -99,6 +103,8 @@ impl Svg {
             clip_rule: parent.clip_rule,
             text_anchor: parent.text_anchor,
             baseline: parent.baseline,
+            writing_mode: parent.writing_mode,
+            text_orientation: parent.text_orientation,
             ..Self::default()
         };
         if reset == **parent {
@@ -120,7 +126,7 @@ pub const TRANSFORM_BOXES: [&str; 5] = [
     "border-box",
 ];
 
-pub const INHERITED: [&str; 14] = [
+pub const INHERITED: [&str; 18] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -135,8 +141,20 @@ pub const INHERITED: [&str; 14] = [
     "clip-rule",
     "text-anchor",
     "dominant-baseline",
+    "writing-mode",
+    "-webkit-writing-mode",
+    "text-orientation",
+    "-webkit-text-orientation",
 ];
 
+pub const WRITING_MODES: [&str; 5] = [
+    "horizontal-tb",
+    "vertical-rl",
+    "vertical-lr",
+    "sideways-rl",
+    "sideways-lr",
+];
+pub const TEXT_ORIENTATIONS: [&str; 3] = ["mixed", "upright", "sideways"];
 pub const TEXT_ANCHORS: [&str; 3] = ["start", "middle", "end"];
 pub const BASELINES: [&str; 9] = [
     "auto",
@@ -152,7 +170,7 @@ pub const BASELINES: [&str; 9] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 29] = [
+pub const PRESENTATION: [&str; 31] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -171,6 +189,7 @@ pub const PRESENTATION: [&str; 29] = [
     "color",
     "display",
     "visibility",
+    "pointer-events",
     "clip-path",
     "clip-rule",
     "mask",
@@ -182,6 +201,7 @@ pub const PRESENTATION: [&str; 29] = [
     "font-style",
     "letter-spacing",
     "word-spacing",
+    "writing-mode",
 ];
 
 pub fn maps(tag: &str, name: &str) -> bool {
@@ -473,6 +493,27 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "dominant-baseline" => keyword(&BASELINES, value)
             .map(|v| svg.baseline = v)
             .is_some(),
+        "writing-mode" => keyword(&WRITING_MODES, value)
+            .or_else(|| {
+                let legacy = ["lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"];
+                keyword(&legacy, value).map(|index| u8::from(index >= 4))
+            })
+            .map(|v| svg.writing_mode = v)
+            .is_some(),
+        "-webkit-writing-mode" => keyword(&WRITING_MODES[..3], value)
+            .map(|v| svg.writing_mode = v)
+            .is_some(),
+        "text-orientation" | "-webkit-text-orientation" => {
+            let webkit = name.starts_with('-');
+            let found = match value.to_ascii_lowercase().as_str() {
+                "mixed" if !webkit => Some(0),
+                "vertical-right" if webkit => Some(0),
+                "upright" => Some(1),
+                "sideways" | "sideways-right" => Some(2),
+                _ => None,
+            };
+            found.map(|v| svg.text_orientation = v).is_some()
+        }
         _ => false,
     }
 }
@@ -507,6 +548,10 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "clip-rule" => svg.clip_rule = from.clip_rule,
         "text-anchor" => svg.text_anchor = from.text_anchor,
         "dominant-baseline" => svg.baseline = from.baseline,
+        "writing-mode" | "-webkit-writing-mode" => svg.writing_mode = from.writing_mode,
+        "text-orientation" | "-webkit-text-orientation" => {
+            svg.text_orientation = from.text_orientation;
+        }
         _ => {}
     }
 }
@@ -579,6 +624,13 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
         "clip-rule" => FILL_RULES[usize::from(svg.clip_rule)].to_owned(),
         "text-anchor" => TEXT_ANCHORS[usize::from(svg.text_anchor)].to_owned(),
         "dominant-baseline" => BASELINES[usize::from(svg.baseline)].to_owned(),
+        "writing-mode" | "-webkit-writing-mode" => {
+            WRITING_MODES[usize::from(svg.writing_mode)].to_owned()
+        }
+        "text-orientation" => TEXT_ORIENTATIONS[usize::from(svg.text_orientation)].to_owned(),
+        "-webkit-text-orientation" => {
+            ["vertical-right", "upright", "sideways"][usize::from(svg.text_orientation)].to_owned()
+        }
         _ => return None,
     })
 }

@@ -12,10 +12,15 @@ pub struct Measured {
     pub x_height: f32,
     pub avg_char_width: f32,
     pub max_char_width: f32,
+    pub vertical: f32,
 }
 
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
+
+    fn menu_list_arrow(&self) -> f32 {
+        15.0
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -119,6 +124,11 @@ impl TextMeasurer for Ahem {
                 average.max(average.round())
             },
             max_char_width: ascent,
+            vertical: 0.0,
         }
+    }
+
+    fn menu_list_arrow(&self) -> f32 {
+        11.0
     }
 }

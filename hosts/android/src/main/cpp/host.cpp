@@ -31,7 +31,7 @@ namespace jsi = facebook::jsi;
 namespace {
 
 constexpr const char* TAG = "SvelteNative";
-constexpr int STRIDE = 96;
+constexpr int STRIDE = 98;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
 constexpr uint32_t TICK_EVENTS = 2;
@@ -375,7 +375,8 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       encodePaint(out, command.paint);
       encodeColor(out, command.stroke_color);
       out.push_back(command.width);
-      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len)}) {
+      for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len),
+                                   utf16(command.font.features.ptr, command.font.features.len)}) {
         out.push_back(static_cast<float>(value.size()));
         for (char16_t unit : value) out.push_back(static_cast<float>(unit));
       }
@@ -1045,7 +1046,9 @@ struct Host {
       out[92] = static_cast<int32_t>(node.chain);
       out[93] = node.proxies;
       out[94] = node.pieces == 0 ? 0 : static_cast<int32_t>(node.pieces ^ (node.pieces >> 32)) | 1;
-      out[95] = node.resizer;
+      out[95] = node.clip == 0 ? 0 : static_cast<int32_t>(node.clip ^ (node.clip >> 32)) | 1;
+      out[96] = node.mask == 0 ? 0 : static_cast<int32_t>(node.mask ^ (node.mask >> 32)) | 1;
+      out[97] = node.resizer;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
       put(i * SLOTS + 4, item.features);
@@ -2300,6 +2303,29 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePieces(JNIE
   SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnClip clip = sn_core_clip(from(handle)->core, static_cast<uint32_t>(id));
+  std::vector<float> values{static_cast<float>(clip.level_count)};
+  size_t at = 0;
+  for (size_t level = 0; level < clip.level_count; ++level) {
+    values.push_back(static_cast<float>(clip.levels[level]));
+    for (size_t i = 0; i < clip.levels[level] && at < clip.count; ++i) encodePath(values, clip.paths[at++]);
+  }
+  jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+  env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+  return out;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
+  SnMask mask = sn_core_mask(from(handle)->core, static_cast<uint32_t>(id));
+  size_t pixels = static_cast<size_t>(mask.width) * mask.height;
+  float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(sizeof(header) + pixels));
+  env->SetByteArrayRegion(out, 0, sizeof(header), reinterpret_cast<const jbyte*>(header));
+  if (pixels > 0) env->SetByteArrayRegion(out, sizeof(header), static_cast<jsize>(pixels), reinterpret_cast<const jbyte*>(mask.alpha));
   return out;
 }
 

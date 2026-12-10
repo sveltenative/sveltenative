@@ -17,6 +17,29 @@ typedef struct {
 } SnFloats;
 
 typedef struct {
+  const uint8_t *verbs;
+  size_t verb_count;
+  const float *points;
+  size_t point_count;
+  float transform[6];
+  uint8_t rule;
+} SnSvgPath;
+
+typedef struct {
+  const SnSvgPath *paths;
+  size_t count;
+  const size_t *levels;
+  size_t level_count;
+} SnClip;
+
+typedef struct {
+  const uint8_t *alpha;
+  uint32_t width;
+  uint32_t height;
+  float rect[4];
+} SnMask;
+
+typedef struct {
   float width;
   float ascent;
   float descent;
@@ -24,6 +47,7 @@ typedef struct {
   float x_height;
   float avg_char_width;
   float max_char_width;
+  float vertical;
 } SnMeasured;
 
 typedef struct {
@@ -136,6 +160,8 @@ typedef struct {
   uint32_t chain;
   uint8_t proxies;
   uint64_t pieces;
+  uint64_t clip;
+  uint64_t mask;
 } SnNode;
 
 typedef struct {
@@ -275,15 +301,6 @@ typedef struct {
 } SnPaint;
 
 typedef struct {
-  const uint8_t *verbs;
-  size_t verb_count;
-  const float *points;
-  size_t point_count;
-  float transform[6];
-  uint8_t rule;
-} SnSvgPath;
-
-typedef struct {
   uint8_t kind;
   SnColor color;
   float start[2];
@@ -382,6 +399,10 @@ extern "C" {
 #endif // __cplusplus
 
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
+
+SnClip sn_core_clip(SnCore *core, uint32_t id);
+
+SnMask sn_core_mask(SnCore *core, uint32_t id);
 
 SnCore *sn_core_new(void *context, SnMeasure measure);
 

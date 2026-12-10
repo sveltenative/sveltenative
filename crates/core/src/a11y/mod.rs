@@ -293,7 +293,7 @@ fn relevant(element: &Element) -> u8 {
 
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
-    if !is_form_control(tag) || tag == "fieldset" {
+    if !is_form_control(tag) || matches!(tag, "fieldset" | "optgroup") {
         return false;
     }
     if element.attr("disabled").is_some() || ctx.fieldset_disabled && tag != "option" {
@@ -349,14 +349,12 @@ const SVG_HIDDEN: [&str; 15] = [
 
 fn svg_text(tree: &Tree, id: NodeId) -> String {
     let mut ancestor = tree.node(id).parent;
-    while let Some(parent) = ancestor {
+    let root = loop {
+        let Some(parent) = ancestor else {
+            return String::new();
+        };
         match tree.element(parent) {
-            Some(element) if element.svg && element.tag == "text" => {
-                let Kind::Text(text) = &tree.node(id).kind else {
-                    return String::new();
-                };
-                return text.split_whitespace().collect::<Vec<&str>>().join(" ");
-            }
+            Some(element) if element.svg && element.tag == "text" => break parent,
             Some(element)
                 if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
             {
@@ -364,8 +362,50 @@ fn svg_text(tree: &Tree, id: NodeId) -> String {
             }
             _ => return String::new(),
         }
+    };
+    let mut pieces: Vec<(NodeId, String)> = Vec::new();
+    let mut space = true;
+    collapse_svg_text(tree, root, &mut space, &mut pieces);
+    if let Some((_, last)) = pieces.iter_mut().rev().find(|(_, text)| !text.is_empty())
+        && last.ends_with(' ')
+    {
+        last.pop();
     }
-    String::new()
+    pieces
+        .into_iter()
+        .find(|(node, _)| *node == id)
+        .map(|(_, text)| text)
+        .unwrap_or_default()
+}
+
+fn collapse_svg_text(
+    tree: &Tree,
+    id: NodeId,
+    space: &mut bool,
+    pieces: &mut Vec<(NodeId, String)>,
+) {
+    for child in tree.children(id) {
+        match &tree.node(child).kind {
+            Kind::Text(text) => {
+                let mut out = String::new();
+                for ch in text.chars() {
+                    let ch = if ch.is_whitespace() { ' ' } else { ch };
+                    if ch == ' ' && *space {
+                        continue;
+                    }
+                    *space = ch == ' ';
+                    out.push(ch);
+                }
+                pieces.push((child, out));
+            }
+            Kind::Element(element)
+                if element.svg && matches!(element.tag.as_str(), "tspan" | "textPath" | "a") =>
+            {
+                collapse_svg_text(tree, child, space, pieces);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn svg_hidden(element: &Element) -> bool {
@@ -1506,8 +1546,19 @@ impl Accessibility {
         let disabled = natively_disabled(tree, id, element, ctx);
         let visible = option_like || shown(style);
         let option = element.tag == "option" && ctx.in_select.is_some();
-        let focusable =
-            !blocked && (option || !disabled) && visible && self.focusable(names, id, element, ctx);
+        let enabled = if option {
+            element.attr("disabled").is_none()
+                && tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| tree.element(parent))
+                    .is_none_or(|parent| {
+                        parent.tag != "optgroup" || parent.attr("disabled").is_none()
+                    })
+        } else {
+            !disabled
+        };
+        let focusable = !blocked && enabled && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
@@ -1872,7 +1923,7 @@ impl Accessibility {
         if role::is_text_field(role) {
             node.set_value(name::text_value(tree, id, element));
         } else if role == Role::ComboBox && tag == "select" {
-            let selected = name::selected_options(tree, id);
+            let selected = tree.selected_options(id);
             node.set_value(
                 selected
                     .first()
@@ -1950,17 +2001,8 @@ impl Accessibility {
             node.set_toggled(state);
         }
         if tag == "option" && ctx.in_select.is_some() {
-            let select = tree.node(id).parent.and_then(|parent| {
-                if tree.element(parent).is_some_and(|e| e.tag == "optgroup") {
-                    tree.node(parent).parent
-                } else {
-                    Some(parent)
-                }
-            });
             if !disabled {
-                let selected =
-                    select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
-                node.set_selected(selected);
+                node.set_selected(tree.is_selected(id));
             }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
@@ -1978,7 +2020,7 @@ impl Accessibility {
                 _ => {}
             }
         } else if role == Role::ComboBox && tag == "select" {
-            node.set_expanded(false);
+            node.set_expanded(element.state.has(crate::tree::State::EXPANDED));
         } else if role == Role::DisclosureTriangle && tag == "summary" {
             let open = tree
                 .node(id)
@@ -1999,8 +2041,7 @@ impl Accessibility {
         {
             node.set_read_only();
         }
-        if (text_like || role == Role::SpinButton || tag == "select")
-            && element.attr("required").is_some()
+        if (text_like || role == Role::SpinButton) && element.attr("required").is_some()
             || is_true(element, "aria-required")
         {
             node.set_required();
