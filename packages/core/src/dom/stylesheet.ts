@@ -14,7 +14,7 @@ import {
   watchSheetOwners,
 } from "#renderer";
 import { dispatch, DOMException, Event, trust } from "#web/events";
-import { illegal } from "#web/idl";
+import { idl, illegal, unsupportedIndex } from "#web/idl";
 import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
 
 type Scope = {
@@ -55,7 +55,6 @@ const COMBINATORS = new Set([">", "+", "~", ","]);
 
 const EXPOSED = new Set([
   "CSSRule",
-  "CSSRuleList",
   "CSSGroupingRule",
   "CSSConditionRule",
   "CSSStyleRule",
@@ -246,6 +245,16 @@ class StyleSheetList {
         if (isIndex(key)) return Number(key) < orderedSheets(scope).length;
         return Reflect.has(target, key);
       },
+      set(target, key, value: unknown, receiver) {
+        if (isIndex(key)) throw unsupportedIndex("StyleSheetList", key);
+        return Reflect.set(target, key, value, receiver);
+      },
+      deleteProperty(target, key) {
+        if (!isIndex(key)) return Reflect.deleteProperty(target, key);
+        if (Number(key) < orderedSheets(scope).length)
+          throw unsupportedIndex("StyleSheetList", key, true);
+        return true;
+      },
       ownKeys(target) {
         return [
           ...orderedSheets(scope).map((_, index) => String(index)),
@@ -282,30 +291,76 @@ class StyleSheetList {
 
 const hiddenFields = new WeakMap<object, Record<string, unknown>>();
 
+const ruleArrays = new WeakMap<object, Array<unknown>>();
+
+function rulesOf(list: object): Array<unknown> {
+  const rules = ruleArrays.get(list);
+  if (rules == null) throw illegal();
+  return rules;
+}
+
+class CSSRuleList {
+  constructor() {
+    throw new TypeError(
+      "Failed to construct 'CSSRuleList': Illegal constructor",
+    );
+  }
+
+  get length(): number {
+    return rulesOf(this).length;
+  }
+
+  item(...args: [index?: unknown]): unknown {
+    if (args.length === 0) {
+      rulesOf(this);
+      throw new TypeError(
+        "Failed to execute 'item' on 'CSSRuleList': 1 argument required, but only 0 present.",
+      );
+    }
+    return rulesOf(this)[Number(args[0]) >>> 0] ?? null;
+  }
+}
+
+idl(CSSRuleList);
+Object.defineProperty(CSSRuleList.prototype, Symbol.iterator, {
+  value: Array.prototype.values,
+  writable: true,
+  configurable: true,
+});
+
+const LIBRARY_ARRAY_METHODS = new Set([
+  "every",
+  "indexOf",
+  "pop",
+  "push",
+  "reduce",
+  "slice",
+  "some",
+  "splice",
+]);
+
 function ruleList(rules: Array<unknown>): object {
-  const target: object = Object.create(
-    Object.getPrototypeOf(rules) as object | null,
-  ) as object;
-  return new Proxy(target, {
+  const target = Object.create(CSSRuleList.prototype) as object;
+  const list = new Proxy(target, {
     get(object, key, receiver) {
-      if (key === "length") return rules.length;
       if (isIndex(key)) return rules[Number(key)];
+      if (typeof key === "string" && LIBRARY_ARRAY_METHODS.has(key))
+        return (...args: Array<unknown>): unknown =>
+          Reflect.apply(Reflect.get(Array.prototype, key), rules, args);
       return Reflect.get(object, key, receiver) as unknown;
     },
     set(object, key, value: unknown, receiver) {
-      if (key === "length") rules.length = Number(value);
-      else if (isIndex(key)) rules[Number(key)] = value;
-      else return Reflect.set(object, key, value, receiver);
-      return true;
+      if (isIndex(key)) throw unsupportedIndex("CSSRuleList", key);
+      return Reflect.set(object, key, value, receiver);
     },
     has(object, key) {
-      if (key === "length") return true;
       if (isIndex(key)) return Number(key) < rules.length;
       return Reflect.has(object, key);
     },
     deleteProperty(object, key) {
       if (!isIndex(key)) return Reflect.deleteProperty(object, key);
-      Reflect.deleteProperty(rules, key);
+      if (Number(key) < rules.length)
+        throw unsupportedIndex("CSSRuleList", key, true);
       return true;
     },
     ownKeys(object) {
@@ -322,11 +377,12 @@ function ruleList(rules: Array<unknown>): object {
       };
     },
     defineProperty(object, key, descriptor) {
-      if (!isIndex(key)) return Reflect.defineProperty(object, key, descriptor);
-      rules[Number(key)] = descriptor.value;
-      return true;
+      if (isIndex(key)) return false;
+      return Reflect.defineProperty(object, key, descriptor);
     },
   });
+  ruleArrays.set(list, rules);
+  return list;
 }
 
 function setHidden(object: object, name: string, value: unknown): void {
@@ -734,6 +790,10 @@ function setUp(): Record<string, unknown> {
   for (const [name, value] of Object.entries(cssom)) {
     if (typeof value !== "function" || !EXPOSED.has(name)) continue;
     Object.defineProperty(value, "name", { value: name });
+    Object.defineProperty(value.prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: name,
+    });
     watchPrototype(value.prototype as object);
     globals[name] = value;
   }
@@ -750,6 +810,7 @@ function setUp(): Record<string, unknown> {
   cssom.setCSSStyleDeclaration(RuleStyle);
   for (const [name, type] of [
     ["CSSStyleSheet", CSSStyleSheet],
+    ["CSSRuleList", CSSRuleList],
     ["StyleSheetList", StyleSheetList],
     ["CSSStyleDeclaration", CSSStyleDeclaration],
   ] as const) {

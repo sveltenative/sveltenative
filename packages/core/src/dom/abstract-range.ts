@@ -22,8 +22,8 @@ export function boundsOf(range: object): Bounds {
 }
 
 export class AbstractRange {
-  constructor(token?: symbol) {
-    if (token !== RANGE_TOKEN)
+  constructor(...args: [token?: symbol]) {
+    if (args[0] !== RANGE_TOKEN)
       throw new TypeError(
         `Failed to construct '${new.target.name}': Illegal constructor`,
       );

@@ -3,12 +3,13 @@ import { define, native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
-import { createStorage, sessionBackend } from "./storage.ts";
+import { createStorage, sessionBackend, Storage } from "./storage.ts";
 import { URL } from "./url/url.ts";
 
 const page = new URL(native?.url ?? native?.baseURL ?? "about:blank");
 const origin = page.origin;
 
+define("Storage", Storage);
 define("localStorage", createStorage(native?.storage ?? null));
 define("sessionStorage", createStorage(sessionBackend(origin)));
 

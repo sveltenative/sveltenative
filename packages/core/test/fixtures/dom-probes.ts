@@ -5,6 +5,217 @@ import { svgProbes } from "./svg-probes.ts";
 
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
+  pointHits() {
+    const box = document.createElement("div");
+    box.style.cssText =
+      "position: absolute; left: 0; top: 300px; width: 390px; height: 500px";
+    box.innerHTML = `
+      <style>
+        .hit { position: absolute; width: 100px; height: 100px; }
+        #a { left: 0; top: 0; }
+        #a1 { position: absolute; left: 20px; top: 20px; width: 60px; height: 60px; z-index: 2; }
+        #a2 { position: absolute; left: 40px; top: 40px; width: 60px; height: 60px; z-index: 1; pointer-events: none; }
+        #a3 { position: relative; width: 90px; height: 90px; }
+        #b { left: 200px; top: 0; overflow: hidden; width: 50px; height: 50px; }
+        #b1 { width: 200px; height: 200px; }
+        #c { left: 0; top: 200px; z-index: 0; }
+        #c1 { position: absolute; z-index: -1; left: 10px; top: 10px; width: 30px; height: 30px; }
+        #d { left: 200px; top: 200px; visibility: hidden; }
+        #d1 { visibility: visible; width: 40px; height: 40px; }
+        #e { left: 0; top: 350px; }
+      </style>
+      <div class="hit" id="a"><div id="a1"></div><div id="a2"></div><div id="a3"></div></div>
+      <div class="hit" id="b"><div id="b1"></div></div>
+      <div class="hit" id="c"><div id="c1"></div></div>
+      <div class="hit" id="d"><div id="d1"></div></div>
+      <svg class="hit" id="e" width="100" height="100"><g id="e1"><rect id="e2" width="50" height="50"/></g><circle id="e3" cx="75" cy="75" r="10"/></svg>
+      <div class="hit" id="f" style="left: 200px; top: 350px"><div id="f1" inert style="width: 100px; height: 100px"></div></div>
+      <div class="hit" id="host" style="left: 300px; top: 0"></div>`;
+    document.body.append(box);
+    const host = box.querySelector("#host")!;
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = '<div id="s1" style="width: 30px; height: 30px"></div>';
+    const name = (element: Element): string =>
+      element.id === "" ? element.localName : `#${element.id}`;
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    const call = (method: string, args: Array<unknown>): unknown =>
+      Reflect.apply(
+        Reflect.get(document, method) as (...rest: Array<unknown>) => unknown,
+        document,
+        args,
+      );
+    const points = [
+      [30, 330],
+      [50, 350],
+      [85, 385],
+      [5, 305],
+      [95, 305],
+      [210, 310],
+      [210, 360],
+      [5, 505],
+      [15, 515],
+      [210, 510],
+      [260, 560],
+      [5, 655],
+      [55, 655],
+      [75, 725],
+      [210, 660],
+      [310, 310],
+      [-0.4, 0.4],
+      [389.6, 400],
+    ];
+    const out = {
+      document: points.map(([x = 0, y = 0]) => [
+        document
+          .elementsFromPoint(x, y)
+          .map((element) => name(element))
+          .join(" "),
+        document.elementFromPoint(x, y)?.localName ?? null,
+      ]),
+      shadow: [
+        shadow
+          .elementsFromPoint(310, 310)
+          .map((element) => name(element))
+          .join(" "),
+        shadow.elementFromPoint(310, 310)?.id,
+      ],
+      errors: [
+        [NaN, 0],
+        [0, Infinity],
+        ["a", 0],
+        [{}, 1],
+        [undefined, 1],
+      ].map((args) => [
+        attempt(() => call("elementsFromPoint", args)),
+        attempt(() => call("elementFromPoint", args)),
+      ]),
+      missing: attempt(() => call("elementFromPoint", [1])),
+    };
+    box.remove();
+    return out;
+  },
+  readOnlyCollections() {
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<form><input name="foo"><input id="bar"></form><select><option>a</option></select><a id="named"></a>';
+    document.body.append(box);
+    const form = box.querySelector("form")!;
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule(".a {}");
+    const targets: Record<string, object> = {
+      form,
+      elements: form.elements,
+      children: box.children,
+      childNodes: box.childNodes,
+      all: Reflect.get(document, "all"),
+      styleSheets: document.styleSheets,
+      cssRules: sheet.cssRules,
+      select: box.querySelector("select")!,
+    };
+    const attempt = (run: () => unknown): string => {
+      try {
+        return String(run());
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    };
+    const write = Reflect.construct(Function, [
+      "record",
+      "key",
+      '"use strict"; record[key] = 1; return typeof record[key];',
+    ]) as (record: object, key: string) => unknown;
+    const remove = Reflect.construct(Function, [
+      "record",
+      "key",
+      '"use strict"; return delete record[key];',
+    ]) as (record: object, key: string) => unknown;
+    const out = Object.entries(targets).map(([label, target]) => [
+      label,
+      ...["0", "99", "named", "foo"].flatMap((key) => [
+        attempt(() => write(target, key)),
+        attempt(() => remove(target, key)),
+      ]),
+    ]);
+    box.remove();
+    return out;
+  },
+  flattenedInterfaces() {
+    const chain = (value: unknown): Array<string> => {
+      const names: Array<string> = [];
+      for (
+        let prototype: unknown = Object.getPrototypeOf(value);
+        prototype != null;
+        prototype = Object.getPrototypeOf(prototype)
+      )
+        names.push(
+          String(
+            (prototype as { constructor?: { name?: string } }).constructor
+              ?.name,
+          ),
+        );
+      return names;
+    };
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule(".a {}");
+    sheet.insertRule(".b {}");
+    const rules = sheet.cssRules;
+    const item = Reflect.get(CSSRuleList.prototype, "item") as (
+      ...args: Array<unknown>
+    ) => unknown;
+    const canvas = document.createElement("canvas");
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    return {
+      lengths: [AbstractRange, Range, StaticRange, Path2D].map(
+        (type) => type.length,
+      ),
+      path: [
+        chain(new Path2D()),
+        Object.getPrototypeOf(Path2D) === Function.prototype,
+        Object.getOwnPropertyNames(Path2D.prototype).toSorted(),
+      ],
+      context: [
+        chain(canvas.getContext("2d")),
+        chain(new OffscreenCanvas(1, 1).getContext("2d")),
+        Object.getPrototypeOf(CanvasRenderingContext2D) === Function.prototype,
+        Object.hasOwn(CanvasRenderingContext2D.prototype, "moveTo"),
+        Object.hasOwn(OffscreenCanvasRenderingContext2D.prototype, "fillRect"),
+      ],
+      rules: [
+        chain(rules),
+        Array.isArray(rules),
+        Object.prototype.toString.call(rules),
+        String(rules[0]),
+        Reflect.ownKeys(rules).map(String),
+        Object.getOwnPropertyNames(CSSRuleList.prototype).toSorted(),
+        Object.getOwnPropertySymbols(CSSRuleList.prototype).map(String),
+        Reflect.get(CSSRuleList.prototype, Symbol.iterator) ===
+          Array.prototype.values,
+        [...rules].length,
+        [1, -1, 4_294_967_297, "1", NaN, 5].map(
+          (index) =>
+            (rules.item(index as number) as CSSStyleRule | null)
+              ?.selectorText ?? null,
+        ),
+        typeof Reflect.get(rules, "forEach"),
+        JSON.stringify(Object.keys(rules)),
+        attempt(() => Reflect.apply(item, rules, [])),
+        attempt(() => Reflect.construct(CSSRuleList, [])),
+        attempt(() => Reflect.apply(item, {}, [0])),
+      ],
+    };
+  },
   shadowedTreeNames() {
     const box = document.createElement("div");
     box.innerHTML =
