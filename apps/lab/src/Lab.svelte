@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from "#lib/components/ui/button.svelte";
+  import NotesCard from "#lib/NotesCard.svelte";
   import * as AlertDialog from "#ui/alert-dialog";
   import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
@@ -428,4 +429,6 @@
       City: {city || "none"}, country: {country || "none"}
     </p>
   </section>
+
+  <NotesCard />
 </main>
