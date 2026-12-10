@@ -1,10 +1,12 @@
-import type { SNElement } from "#renderer";
 import {
   document,
   elementById,
   flush,
   nativeHost,
   setAnimator,
+  slots,
+  SNDocument,
+  SNElement,
 } from "#renderer";
 import {
   dispatch,
@@ -516,7 +518,7 @@ class ScrollTimeline extends AnimationTimeline {
   wire(): TimelineWire {
     return {
       type: "scroll",
-      source: this.scroller?.nodeId ?? null,
+      source: slots(this.scroller)?.nodeId ?? null,
       axis: this.scrollAxis,
     };
   }
@@ -541,12 +543,12 @@ class ViewTimeline extends ScrollTimeline {
     if (
       typeof subject !== "object" ||
       subject == null ||
-      typeof Reflect.get(subject, "nodeId") !== "number"
+      !(subject instanceof SNElement)
     )
       throw new TypeError(
         `${prefix}Failed to read the 'subject' property from 'ViewTimelineOptions': Failed to convert value to 'Element'.`,
       );
-    this.element = subject as SNElement;
+    this.element = subject;
     this.inset = insetOf(option(options, "inset"));
   }
 
@@ -570,7 +572,7 @@ class ViewTimeline extends ScrollTimeline {
   override wire(): TimelineWire {
     return {
       type: "view",
-      subject: this.element.nodeId,
+      subject: slots(this.element).nodeId,
       axis: this.axis,
       inset: this.inset,
     };
@@ -651,7 +653,7 @@ class KeyframeEffect extends AnimationEffect {
     composite: CompositeOperation;
   } {
     return {
-      target: this.element?.nodeId ?? null,
+      target: slots(this.element)?.nodeId ?? null,
       frames: this.frames,
       timing: this.timing,
       composite: this.localComposite,
@@ -1015,7 +1017,7 @@ class SNAnimation extends EventTarget {
         if (!["offset", "computedOffset", "easing", "composite"].includes(key))
           names.add(kebab(key));
     for (const name of names) {
-      const value = host.computed(target.nodeId, name);
+      const value = host.computed(slots(target).nodeId, name);
       if (value != null) target.style.setProperty(name, value);
     }
   }
@@ -1197,7 +1199,7 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
   if (nativeHost()?.animations == null) return [];
   const states = call({
     op: "list",
-    target: scope?.nodeId ?? null,
+    target: slots(scope)?.nodeId ?? null,
     subtree: isSubtree,
   }) as Array<State>;
   return states.map((state) => adopt(state));
@@ -1205,9 +1207,10 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
 
 export function installAnimations(): Record<string, unknown> {
   setAnimator({ animate, list });
-  Object.defineProperty(document, "timeline", {
-    value: documentTimeline,
+  Object.defineProperty(SNDocument.prototype, "timeline", {
     configurable: true,
+    enumerable: true,
+    get: () => documentTimeline,
   });
   const host = nativeHost();
   if (host != null) host.animationEvents = pumpEvents;

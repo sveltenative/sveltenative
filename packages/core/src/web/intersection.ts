@@ -1,5 +1,5 @@
 import type { SNDocument } from "#renderer";
-import { html, nativeHost, onLayout, SNElement } from "#renderer";
+import { html, nativeHost, onLayout, slots, SNElement } from "#renderer";
 import { DOMException } from "./events.ts";
 import { DOMRectReadOnly } from "./geometry.ts";
 
@@ -46,7 +46,7 @@ function isClipping(element: SNElement): boolean {
   const cached = state.scrollers.get(element);
   if (cached != null) return cached;
   const computed = nativeHost()?.computed;
-  const overflow = `${computed?.(element.nodeId, "overflow-x") ?? ""} ${computed?.(element.nodeId, "overflow-y") ?? ""}`;
+  const overflow = `${computed?.(slots(element).nodeId, "overflow-x") ?? ""} ${computed?.(slots(element).nodeId, "overflow-y") ?? ""}`;
   const doesClip = /hidden|scroll|auto|clip/.test(overflow);
   state.scrollers.set(element, doesClip);
   return doesClip;
@@ -137,11 +137,11 @@ export class IntersectionObserver {
     const box = target.getBoundingClientRect();
     let visible: Box | null = target.isConnected ? box : null;
     for (
-      let ancestor = target.parent;
+      let ancestor = slots(target).parent;
       visible != null &&
       ancestor instanceof SNElement &&
       ancestor !== this.root;
-      ancestor = ancestor.parent
+      ancestor = slots(ancestor).parent
     ) {
       if (ancestor !== html && isClipping(ancestor))
         visible = intersect(visible, ancestor.getBoundingClientRect());

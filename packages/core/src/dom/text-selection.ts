@@ -12,6 +12,7 @@ import {
   nodesOf,
   onLayout,
   selection,
+  slots,
   SNElement,
   SNText,
   suppressClick,
@@ -130,7 +131,7 @@ function userSelect(element: SNElement | null): string {
 
 function isControl(element: SNElement | null): boolean {
   for (let current = element; current != null; current = current.parentElement)
-    if (isTextControl(current) || current.tag === "select") return true;
+    if (isTextControl(current) || slots(current).tag === "select") return true;
   return false;
 }
 
@@ -185,7 +186,8 @@ function collectRun(
       const isSkipped = userSelect(child.parentElement) === "none";
       pieces.push(isSkipped ? [null, "\n"] : [child, child.data]);
     } else if (child instanceof SNElement) {
-      if (isBlock(child) || child.tag === "br") pieces.push([null, "\n"]);
+      if (isBlock(child) || slots(child).tag === "br")
+        pieces.push([null, "\n"]);
       else collectRun(child, pieces);
     }
   }
@@ -251,7 +253,7 @@ function wordAround(node: SNText, offset: number): Range | null {
 function isLink(element: SNElement | null): boolean {
   for (let current = element; current != null; current = current.parentElement)
     if (
-      (current.tag === "a" || current.tag === "area") &&
+      (slots(current).tag === "a" || slots(current).tag === "area") &&
       current.hasAttribute("href")
     )
       return true;
@@ -388,7 +390,7 @@ function highlightParts(
       ? range.endOffset
       : text.data.length;
     if (end > start)
-      parts.push({ part: [text.nodeId, start, end], element: parent });
+      parts.push({ part: [slots(text).nodeId, start, end], element: parent });
   }
   return parts;
 }

@@ -21,7 +21,6 @@ export type TreeNode = {
   appendChild: (node: TreeNode) => TreeNode;
   dispatchEvent: (event: Event) => boolean;
   getBoundingClientRect?: () => DOMRect;
-  nodeId?: number;
 };
 type TreeDocument = TreeNode & {
   createTextNode: (data: string) => TreeNode;
@@ -42,7 +41,12 @@ export function onRangeGeometry(
 export const selectionHooks: {
   text: (range: Range) => string;
   changed: () => void;
-} = { text: (range) => range.toString(), changed: () => {} };
+  nodeId: (node: object) => number | null;
+} = {
+  text: (range) => range.toString(),
+  changed: () => {},
+  nodeId: () => null,
+};
 
 const context: { document: TreeDocument | null } = { document: null };
 const liveRanges = new Set<WeakRef<Range>>();
@@ -334,7 +338,7 @@ export class Range {
     const selected = this.selectedElements(nodes);
     const parts: Array<Array<number>> = [];
     for (const node of nodes) {
-      const id = node.nodeId;
+      const id = selectionHooks.nodeId(node);
       if (id == null) continue;
       const parent = node.parentNode;
       if (
@@ -735,7 +739,6 @@ export function rangesChanged(child: object, length: number): void {
 type EventSink = { dispatchEvent: (event: Event) => boolean };
 export type TextControl = EventSink & {
   value: string;
-  nodeId: number;
   parentNode: object | null;
 };
 

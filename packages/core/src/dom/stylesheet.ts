@@ -5,15 +5,16 @@ import {
   beforeFlush,
   document,
   interfaces,
-  onShadowRoot,
   removeStyle,
   scheduleFlush,
   sheetScope,
+  slots,
   SNDocument,
+  SNShadowRoot,
   watchSheetOwners,
 } from "#renderer";
 import { dispatch, DOMException, Event } from "#web/events";
-import { CSSStyleDeclaration, withProperties } from "./style.ts";
+import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
 
 type Scope = {
   readonly id: number | undefined;
@@ -154,20 +155,26 @@ function edited(item: unknown): void {
 }
 
 class RuleStyle extends CSSStyleDeclaration {
-  private text = "";
-
   constructor() {
-    super(null);
-    return withProperties(this);
+    let text = "";
+    const owner: { style: RuleStyle | null } = { style: null };
+    super({
+      read: () => text,
+      write: (next: string) => {
+        text = next;
+        edited(owner.style);
+      },
+    });
+    owner.style = withProperties(this);
+    return owner.style;
   }
 
-  protected override readText(): string {
-    return this.text;
+  override get parentRule(): object | null {
+    return super.parentRule;
   }
 
-  protected override writeText(text: string): void {
-    this.text = text;
-    edited(this);
+  override set parentRule(rule: object | null) {
+    setParentRule(this, rule);
   }
 }
 
@@ -591,7 +598,7 @@ function ancestry(node: SNNode): Array<SNNode> {
   for (
     let current: SNNode | null = node;
     current != null;
-    current = current.parent
+    current = slots(current).parent
   )
     out.push(current);
   return out.toReversed();
@@ -607,7 +614,11 @@ function treeOrder(left: SNNode, right: SNNode): number {
   if (leftBranch == null) return -1;
   const rightBranch = rightPath[depth];
   if (rightBranch == null) return 1;
-  for (let sibling = leftBranch.next; sibling != null; sibling = sibling.next)
+  for (
+    let sibling = slots(leftBranch).next;
+    sibling != null;
+    sibling = slots(sibling).next
+  )
     if (sibling === rightBranch) return -1;
   return 1;
 }
@@ -686,7 +697,7 @@ function linkURL(element: SNElement): string | null {
 
 function sourceKey(element: SNElement): string | null {
   if (!element.isConnected) return null;
-  if (element.tag === "link") return linkURL(element);
+  if (slots(element).tag === "link") return linkURL(element);
   return isStyleType(element) ? (element.textContent ?? "") : null;
 }
 
@@ -792,7 +803,7 @@ function ownerChanged(element: SNElement): void {
     const owner: Owner = { scope, key, sheet: null };
     owners.set(element, owner);
     scope.owners.add(element);
-    if (element.tag === "style")
+    if (slots(element).tag === "style")
       owner.sheet = ownedSheet(element, scope, key, null);
     else void load(element, owner);
   } else if (current.sheet != null) describe(current.sheet, element);
@@ -813,11 +824,18 @@ function adoptable(value: unknown, interfaceName: string): CSSStyleSheet {
   return value;
 }
 
-export function installAdoptedStyleSheets(
-  target: object,
-  scopeId: number | undefined,
-): void {
+type Adoption = {
+  observed: Array<CSSStyleSheet>;
+  assign: (value: Iterable<unknown>) => void;
+};
+
+const adoptions = new WeakMap<Scope, Adoption>();
+const sheetLists = new WeakMap<Scope, StyleSheetList>();
+
+function adoption(scopeId: number | undefined): Adoption {
   const scope = scopeOf(scopeId);
+  const found = adoptions.get(scope);
+  if (found != null) return found;
   const interfaceName = scopeId == null ? "Document" : "ShadowRoot";
   const list: Array<CSSStyleSheet> = [];
   const update = (): void => {
@@ -856,38 +874,57 @@ export function installAdoptedStyleSheets(
       return isDeleted;
     },
   });
-  Object.defineProperty(target, "adoptedStyleSheets", {
-    configurable: true,
-    enumerable: true,
-    get: () => observed,
-    set: assign,
-  });
+  const created = { observed, assign };
+  adoptions.set(scope, created);
+  return created;
 }
 
-export function installStyleSheetList(
+function sheetList(scopeId: number | undefined): StyleSheetList {
+  const scope = scopeOf(scopeId);
+  const found = sheetLists.get(scope);
+  if (found != null) return found;
+  const list = new StyleSheetList(scope);
+  sheetLists.set(scope, list);
+  return list;
+}
+
+function defineSheets(
   target: object,
-  scopeId: number | undefined,
+  scopeOfOwner: ((owner: object) => number) | null,
 ): void {
-  const list = new StyleSheetList(scopeOf(scopeId));
-  Object.defineProperty(target, "styleSheets", {
-    configurable: true,
-    enumerable: true,
-    get: () => list,
+  const scopeId = (owner: object): number | undefined => scopeOfOwner?.(owner);
+  Object.defineProperties(target, {
+    adoptedStyleSheets: {
+      configurable: true,
+      enumerable: true,
+      get(this: object) {
+        return adoption(scopeId(this)).observed;
+      },
+      set(this: object, value: Iterable<unknown>) {
+        adoption(scopeId(this)).assign(value);
+      },
+    },
+    styleSheets: {
+      configurable: true,
+      enumerable: true,
+      get(this: object) {
+        return sheetList(scopeId(this));
+      },
+    },
   });
 }
 
 watchSheetOwners(ownerChanged);
 beforeFlush(syncScopes);
-onShadowRoot((root) => {
-  installAdoptedStyleSheets(root, root.nodeId);
-  installStyleSheetList(root, root.nodeId);
-});
+defineSheets(
+  SNShadowRoot.prototype,
+  (root) => slots(root as SNShadowRoot).nodeId,
+);
 
 export function installStyleSheets(): Record<string, unknown> {
   if (!installed.isDone) {
     installed.isDone = true;
-    installAdoptedStyleSheets(SNDocument.prototype, undefined);
-    installStyleSheetList(SNDocument.prototype, undefined);
+    defineSheets(SNDocument.prototype, null);
     interfaces.define({
       media: {
         configurable: true,

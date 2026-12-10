@@ -12,6 +12,7 @@ import {
   isConnectedNode,
   setDialogHooks,
   setTopLayer,
+  slots,
   SNElement,
 } from "#renderer";
 import { dispatch, DOMException, Event, ToggleEvent } from "#web/events";
@@ -40,7 +41,7 @@ function trusted(event: Event): Event {
 }
 
 function popoverOf(element: SNElement): PopoverState | null {
-  const value = element.attributes.get("popover");
+  const value = slots(element).attributes.get("popover");
   if (value == null) return null;
   const lower = value.toLowerCase();
   if (lower === "") return "auto";
@@ -78,15 +79,15 @@ function queueToggle(
   oldState: ToggleState,
   newState: ToggleState,
 ): void {
-  const pending = toggles.get(element.nodeId);
+  const pending = toggles.get(slots(element).nodeId);
   if (pending != null) {
     pending.newState = newState;
     return;
   }
-  toggles.set(element.nodeId, { oldState, newState });
+  toggles.set(slots(element).nodeId, { oldState, newState });
   setTimeout(() => {
-    const state = toggles.get(element.nodeId);
-    toggles.delete(element.nodeId);
+    const state = toggles.get(slots(element).nodeId);
+    toggles.delete(slots(element).nodeId);
     if (state == null) return;
     dispatch(element, trusted(new ToggleEvent("toggle", state)));
   }, 0);
@@ -128,7 +129,7 @@ function invalidState(
 }
 
 function isDialog(element: SNElement): boolean {
-  return element.tag === "dialog";
+  return slots(element).tag === "dialog";
 }
 
 function blocker(): SNElement | null {
@@ -142,8 +143,8 @@ function isBlocked(element: SNElement): boolean {
 }
 
 function show(dialog: SNElement): void {
-  if (dialog.attributes.has("open") && !modals.has(dialog)) return;
-  if (dialog.attributes.has("open"))
+  if (slots(dialog).attributes.has("open") && !modals.has(dialog)) return;
+  if (slots(dialog).attributes.has("open"))
     throw invalidState(
       "show",
       "HTMLDialogElement",
@@ -151,7 +152,7 @@ function show(dialog: SNElement): void {
     );
   if (
     !didAllowToggle(dialog, "closed", "open") ||
-    dialog.attributes.has("open")
+    slots(dialog).attributes.has("open")
   )
     return;
   queueToggle(dialog, "closed", "open");
@@ -163,8 +164,8 @@ function show(dialog: SNElement): void {
 }
 
 function showModal(dialog: SNElement): void {
-  if (dialog.attributes.has("open") && modals.has(dialog)) return;
-  if (dialog.attributes.has("open"))
+  if (slots(dialog).attributes.has("open") && modals.has(dialog)) return;
+  if (slots(dialog).attributes.has("open"))
     throw invalidState(
       "showModal",
       "HTMLDialogElement",
@@ -184,7 +185,7 @@ function showModal(dialog: SNElement): void {
     );
   if (
     !didAllowToggle(dialog, "closed", "open") ||
-    dialog.attributes.has("open") ||
+    slots(dialog).attributes.has("open") ||
     !isConnectedNode(dialog) ||
     popovers.has(dialog)
   )
@@ -201,9 +202,9 @@ function showModal(dialog: SNElement): void {
 }
 
 function close(dialog: SNElement, result: string | null): void {
-  if (!dialog.attributes.has("open")) return;
+  if (!slots(dialog).attributes.has("open")) return;
   didAllowToggle(dialog, "open", "closed");
-  if (!dialog.attributes.has("open")) return;
+  if (!slots(dialog).attributes.has("open")) return;
   queueToggle(dialog, "open", "closed");
   dialog.removeAttribute("open");
   const wasModal = modals.delete(dialog);
@@ -218,7 +219,7 @@ function close(dialog: SNElement, result: string | null): void {
 }
 
 function requestClose(dialog: SNElement, result: string | null): void {
-  if (!dialog.attributes.has("open")) return;
+  if (!slots(dialog).attributes.has("open")) return;
   const cancel = trusted(new Event("cancel", { cancelable: true }));
   dispatch(dialog, cancel);
   if (cancel.defaultPrevented) return;
@@ -226,7 +227,7 @@ function requestClose(dialog: SNElement, result: string | null): void {
 }
 
 function closedBy(dialog: SNElement): string {
-  const value = dialog.attributes.get("closedby")?.toLowerCase();
+  const value = slots(dialog).attributes.get("closedby")?.toLowerCase();
   if (value != null && CLOSED_BY.has(value)) return value;
   return modals.has(dialog) ? "closerequest" : "none";
 }
@@ -315,7 +316,7 @@ function showPopover(
   if (state !== "manual") addWatcher(element);
   previous.set(element, activeElement());
   publish();
-  const target = element.attributes.has("autofocus")
+  const target = slots(element).attributes.has("autofocus")
     ? element
     : autofocusDelegate(element);
   if (target != null) focusTo(target);
@@ -369,21 +370,23 @@ function hidePopoverChecked(element: SNElement): void {
 }
 
 function targetOf(button: SNElement): SNElement | null {
-  const id = button.attributes.get("popovertarget");
+  const id = slots(button).attributes.get("popovertarget");
   if (id == null || id === "") return null;
   const found = elementInScope(button, id);
   return found != null && popoverOf(found) != null ? found : null;
 }
 
 function targetAction(button: SNElement): string {
-  const value = button.attributes.get("popovertargetaction")?.toLowerCase();
+  const value = slots(button)
+    .attributes.get("popovertargetaction")
+    ?.toLowerCase();
   return value != null && TARGET_ACTIONS.has(value) ? value : "toggle";
 }
 
 function isPopoverInvoker(element: SNElement): boolean {
-  if (element.tag === "button") return true;
+  if (slots(element).tag === "button") return true;
   return (
-    element.tag === "input" &&
+    slots(element).tag === "input" &&
     ["button", "submit", "reset", "image"].includes(element.type)
   );
 }
@@ -392,7 +395,7 @@ function didInvoke(button: SNElement): boolean {
   if (!isPopoverInvoker(button) || button.disabled) return false;
   if (
     button.form != null &&
-    button.tag === "button" &&
+    slots(button).tag === "button" &&
     button.type === "submit"
   )
     return false;
@@ -442,7 +445,8 @@ function clickedDialog(target: SNElement, point: Point): SNElement | null {
     current != null;
     current = composedParentElement(current)
   )
-    if (isDialog(current) && current.attributes.has("open")) return current;
+    if (isDialog(current) && slots(current).attributes.has("open"))
+      return current;
   return null;
 }
 
@@ -473,7 +477,7 @@ function lightDismissDialogs(dialog: SNElement | null): void {
     top != null &&
     top !== dialog &&
     isDialog(top) &&
-    top.attributes.has("open") &&
+    slots(top).attributes.has("open") &&
     closedBy(top) === "any"
   )
     requestClose(top, null);
@@ -516,7 +520,7 @@ const hooks: DialogHooks = {
     while (dialog != null && !isDialog(dialog))
       dialog = composedParentElement(dialog);
     if (dialog == null) return;
-    close(dialog, submitter?.attributes.get("value") ?? null);
+    close(dialog, slots(submitter)?.attributes.get("value") ?? null);
   },
   removed: pruneDisconnected,
   retarget: (target) => {

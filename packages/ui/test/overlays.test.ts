@@ -3,7 +3,7 @@ import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import { render, walk } from "@sveltenative/core/headless";
 import {
   internals,
-  own,
+  nodeIdOf,
   pointer,
   stats,
 } from "@sveltenative/core/internal/headless";
@@ -65,7 +65,7 @@ it("presents a dialog as a surface, moves focus in, and makes the page inert", a
   const [surface] = target.surfaces();
   const content = byClass(target, "dialog");
   expect(surface?.name).toBe("dialog");
-  expect(surface?.props.surface).toBe(own(content).nodeId);
+  expect(surface?.props.surface).toBe(nodeIdOf(content));
   expect(content.dataset.sveltenativeSurface).toBe("fill");
   expect(content.dataset.state).toBe("open");
   expect(content.getAttribute("role")).toBe("dialog");
@@ -132,11 +132,11 @@ it("maps drawer snap points to detents and follows the selected detent", () => {
   expect(sheet?.props.selected).toBe(0);
   expect(sheet?.props.grabber).toBe(true);
   expect(sheet?.props.overlay).toBe(
-    own(byClass(target, "drawer-overlay")).nodeId,
+    nodeIdOf(byClass(target, "drawer-overlay")),
   );
   expect(sheet?.props.fade).toBe(1);
   internals(target).core.setSurface(
-    own(byClass(target, "drawer")).nodeId,
+    nodeIdOf(byClass(target, "drawer")),
     390,
     [0, 0, 34, 0],
   );
@@ -177,7 +177,7 @@ it("builds a native menu from the content and runs the selected item", () => {
     children: Array<Record<string, unknown>>;
   }>;
   expect(account?.children[0]?.icon).toBe(
-    own(byClass(target, "profile-icon")).nodeId,
+    nodeIdOf(byClass(target, "profile-icon")),
   );
   const others = rest?.children ?? [];
   for (const entry of others)
@@ -247,7 +247,7 @@ it("anchors a popover to its trigger and closes from inside", () => {
   target.tap(trigger);
   const [popover] = target.surfaces();
   expect(popover?.props).toMatchObject({
-    anchor: own(trigger).nodeId,
+    anchor: nodeIdOf(trigger),
     side: "top",
     arrow: true,
   });

@@ -164,8 +164,18 @@ function executing(method: string): string {
   return `Failed to execute '${method}' on 'CSSStyleDeclaration': `;
 }
 
+type Source = { read: () => string; write: (text: string) => void };
+
+type StyleState = {
+  source: Source | null;
+  computed: ((name: string) => string | null) | null;
+  parentRule: object | null;
+};
+
+const states = new WeakMap<object, StyleState>();
+
 export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
-  return new Proxy(style, {
+  const proxy = new Proxy(style, {
     get(object, key, receiver) {
       if (
         typeof key !== "string" ||
@@ -195,53 +205,79 @@ export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
       return true;
     },
   });
+  states.set(proxy, stateOf(style));
+  return proxy;
+}
+
+function stateOf(style: CSSStyleDeclaration): StyleState {
+  const state = states.get(style);
+  if (state == null) throw new TypeError("Illegal invocation");
+  return state;
+}
+
+function declarationsOf(style: CSSStyleDeclaration): Array<Declaration> {
+  return parseDeclarations(stateOf(style).source?.read() ?? "");
+}
+
+function write(
+  style: CSSStyleDeclaration,
+  declarations: Array<Declaration>,
+): void {
+  stateOf(style).source?.write(serialize(declarations));
+}
+
+export function setParentRule(
+  style: CSSStyleDeclaration,
+  rule: object | null,
+): void {
+  stateOf(style).parentRule = rule;
+}
+
+function attributeSource(owner: Owner | null): Source | null {
+  return owner == null
+    ? null
+    : {
+        read: () => owner.getAttribute("style") ?? "",
+        write: (text) => {
+          owner.setAttribute("style", text);
+        },
+      };
 }
 
 export class CSSStyleDeclaration {
-  private readonly owner: Owner | null;
-  private readonly computed: ((name: string) => string | null) | null;
-  parentRule: object | null = null;
-
   constructor(
-    owner: Owner | null,
+    owner: Owner | Source | null,
     computed: ((name: string) => string | null) | null = null,
   ) {
-    this.owner = owner;
-    this.computed = computed;
+    states.set(this, {
+      source: owner != null && "read" in owner ? owner : attributeSource(owner),
+      computed,
+      parentRule: null,
+    });
   }
 
-  private declarations(): Array<Declaration> {
-    return parseDeclarations(this.readText());
-  }
-
-  private write(declarations: Array<Declaration>): void {
-    this.writeText(serialize(declarations));
-  }
-
-  protected readText(): string {
-    return this.owner?.getAttribute("style") ?? "";
-  }
-
-  protected writeText(text: string): void {
-    this.owner?.setAttribute("style", text);
+  get parentRule(): object | null {
+    return stateOf(this).parentRule;
   }
 
   get cssText(): string {
-    return this.computed == null ? serialize(this.declarations()) : "";
+    return stateOf(this).computed == null
+      ? serialize(declarationsOf(this))
+      : "";
   }
 
   set cssText(text: string) {
-    if (this.computed != null)
+    if (stateOf(this).computed != null)
       throw readOnly(
         "Failed to set the 'cssText' property on 'CSSStyleDeclaration': ",
         null,
       );
-    this.write(parseDeclarations(text));
+    write(this, parseDeclarations(text));
   }
 
   get length(): number {
-    return this.computed == null
-      ? this.declarations().length
+    return stateOf(this).computed == null
+      ? declarationsOf(this).length
       : COMPUTED_PROPERTIES.length;
   }
 
@@ -250,7 +286,7 @@ export class CSSStyleDeclaration {
   }
 
   set cssFloat(value: string) {
-    if (this.computed != null)
+    if (stateOf(this).computed != null)
       throw readOnly(
         "Failed to set the 'cssFloat' property on 'CSSStyleDeclaration': ",
         "float",
@@ -259,8 +295,8 @@ export class CSSStyleDeclaration {
   }
 
   item(index: number): string {
-    if (this.computed != null) return COMPUTED_PROPERTIES[index] ?? "";
-    return this.declarations()[index]?.name ?? "";
+    if (stateOf(this).computed != null) return COMPUTED_PROPERTIES[index] ?? "";
+    return declarationsOf(this)[index]?.name ?? "";
   }
 
   *[Symbol.iterator](): Iterator<string> {
@@ -270,20 +306,22 @@ export class CSSStyleDeclaration {
 
   getPropertyValue(name: string): string {
     const key = normalizeName(name);
-    if (this.computed != null) return this.computed(key) ?? "";
-    return this.declarations().find((item) => item.name === key)?.value ?? "";
+    const { computed } = stateOf(this);
+    if (computed != null) return computed(key) ?? "";
+    return declarationsOf(this).find((item) => item.name === key)?.value ?? "";
   }
 
   getPropertyPriority(name: string): string {
     const key = normalizeName(name);
-    return this.declarations().find((item) => item.name === key)
+    return declarationsOf(this).find((item) => item.name === key)
       ?.isImportant === true
       ? "important"
       : "";
   }
 
   setProperty(name: string, value: string | null, priority = ""): void {
-    if (this.computed != null) throw readOnly(executing("setProperty"), name);
+    if (stateOf(this).computed != null)
+      throw readOnly(executing("setProperty"), name);
     const key = normalizeName(name);
     const text = value == null ? "" : value.trim();
     if (text === "") {
@@ -291,7 +329,7 @@ export class CSSStyleDeclaration {
       return;
     }
     if (priority !== "" && priority.toLowerCase() !== "important") return;
-    const declarations = this.declarations();
+    const declarations = declarationsOf(this);
     const existing = declarations.find((item) => item.name === key);
     if (existing == null)
       declarations.push({
@@ -303,18 +341,18 @@ export class CSSStyleDeclaration {
       existing.value = text;
       existing.isImportant = priority !== "";
     }
-    this.write(declarations);
+    write(this, declarations);
   }
 
   removeProperty(name: string): string {
-    if (this.computed != null)
+    if (stateOf(this).computed != null)
       throw readOnly(executing("removeProperty"), name);
     const key = normalizeName(name);
-    const declarations = this.declarations();
+    const declarations = declarationsOf(this);
     const index = declarations.findIndex((item) => item.name === key);
     if (index === -1) return "";
     const [removed] = declarations.splice(index, 1);
-    this.write(declarations);
+    write(this, declarations);
     return removed?.value ?? "";
   }
 

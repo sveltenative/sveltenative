@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { internals, own } from "#headless-internals";
+import { internals, nodeIdOf } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 
@@ -83,14 +83,14 @@ it("shows the validation bubble next to the first invalid field and hides it whe
   const email = field(app, "email");
   app.tap(byClass(app, "save"));
   expect(internals(app).web.bubble).toEqual({
-    id: own(name).nodeId,
+    id: nodeIdOf(name),
     message: "Please fill out this field.",
   });
   app.type(name, "milk");
   expect(internals(app).web.bubble).toBeNull();
   expect(email.reportValidity()).toBe(false);
   expect(internals(app).web.bubble).toEqual({
-    id: own(email).nodeId,
+    id: nodeIdOf(email),
     message: "Please fill out this field.",
   });
   app.blur();

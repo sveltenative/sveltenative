@@ -7,6 +7,7 @@ import {
   interfaces,
   nativeHost,
   onFlush,
+  slots,
   SNElement,
   watchAttributes,
   watchElements,
@@ -78,7 +79,7 @@ class CanvasElement {
     this.sent = key;
     this.view = new CustomView(
       CANVAS_VIEW,
-      element.nodeId,
+      slots(element).nodeId,
       { canvas: id, live: this.isTransferred, ...look },
       () => null,
     );
@@ -97,7 +98,7 @@ const installed = { isDone: false };
 function computed(element: SNElement, property: string): string {
   if (!element.isConnected) return "";
   flush();
-  return nativeHost()?.computed?.(element.nodeId, property) ?? "";
+  return nativeHost()?.computed?.(slots(element).nodeId, property) ?? "";
 }
 
 function fraction(token: string | undefined): number {
@@ -183,15 +184,15 @@ function decodeElement(element: SNElement): Decoded {
       if (image == null) entry.state = "broken";
       else Object.assign(entry, image, { state: "done" });
       if (element.isConnected) return;
-      if (image == null) hostFailed(element.nodeId);
-      else hostLoaded(element.nodeId, image.width, image.height);
+      if (image == null) hostFailed(slots(element).nodeId);
+      else hostLoaded(slots(element).nodeId, image.width, image.height);
     });
   return entry;
 }
 
 function loadDetached(element: SNElement): void {
   if (element.isConnected) return;
-  element.isImageComplete = false;
+  slots(element).isImageComplete = false;
   decodeElement(element);
 }
 
@@ -226,10 +227,10 @@ export function installCanvas(): void {
   installed.isDone = true;
   addImageSource((value) => {
     if (!(value instanceof SNElement)) return;
-    if (value.tag === "canvas") {
+    if (slots(value).tag === "canvas") {
       return canvasOf(value).surface.source();
     }
-    if (value.tag !== "img") return;
+    if (slots(value).tag !== "img") return;
     const entry = decodeElement(value);
     if (entry.state === "broken")
       throw new DOMException(

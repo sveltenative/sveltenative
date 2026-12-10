@@ -1,5 +1,5 @@
 import type { SNParent } from "#renderer";
-import { document, html, nodesOf, SNElement } from "#renderer";
+import { html, nodesOf, slots, SNDocument, SNElement } from "#renderer";
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const TOKEN = Symbol("HTMLCollection");
@@ -153,7 +153,9 @@ export function liveCollection(
 }
 
 function isHTML(element: SNElement, ...tags: Array<string>): boolean {
-  return element.namespaceURI === HTML_NAMESPACE && tags.includes(element.tag);
+  return (
+    element.namespaceURI === HTML_NAMESPACE && tags.includes(slots(element).tag)
+  );
 }
 
 const ALL_NAMED = [
@@ -347,8 +349,9 @@ export function installCollections(): {
     all: allCollection(),
   };
   for (const [name, collection] of Object.entries(collections))
-    Object.defineProperty(document, name, {
+    Object.defineProperty(SNDocument.prototype, name, {
       configurable: true,
+      enumerable: true,
       get: () => collection,
     });
   return { HTMLCollection, HTMLAllCollection };

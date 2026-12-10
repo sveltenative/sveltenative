@@ -5,7 +5,7 @@ import type { HeadlessWeb } from "./headless-web.ts";
 import type { HeadlessWorkers } from "./headless-workers.ts";
 import type { CoreStats, HostEnv } from "./host.ts";
 import { decode } from "./a11y.ts";
-import { activate, nativeHost, SNElement } from "./renderer.ts";
+import { activate, nativeHost, slots, SNElement } from "./renderer.ts";
 
 export type SvgCommand = {
   kind:
@@ -109,6 +109,10 @@ export function isElement(value: unknown): value is Element {
   return value instanceof SNElement;
 }
 
+export function nodeIdOf(element: Element | SNElement): number {
+  return slots(own(element)).nodeId;
+}
+
 export function own(element: Element | SNElement): SNElement {
   if (element instanceof SNElement) return element;
   throw new TypeError("the element doesn't belong to this app");
@@ -135,7 +139,7 @@ export function pseudo(
   tag: string,
 ): number | null {
   app.settle();
-  return internals(app).core.pseudo(own(element).nodeId, tag) ?? null;
+  return internals(app).core.pseudo(slots(own(element)).nodeId, tag) ?? null;
 }
 
 export function pointer(
@@ -158,7 +162,7 @@ export function scrollState(
   y: number;
 } {
   app.settle();
-  const state = internals(app).core.scroll(own(element).nodeId) ?? [];
+  const state = internals(app).core.scroll(slots(own(element)).nodeId) ?? [];
   return {
     axes: state[0] ?? 0,
     contentWidth: state[1] ?? 0,

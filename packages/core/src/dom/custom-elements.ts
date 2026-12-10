@@ -16,6 +16,7 @@ import {
   setDefaultAria,
   setDefined,
   shadowIncluding,
+  slots,
   SNElement,
 } from "#renderer";
 import { DOMException } from "#web/events";
@@ -126,9 +127,14 @@ export function customCall(
 }
 
 function lookup(element: SNElement): Definition | undefined {
-  const definition = byName.get(element.customName ?? element.tag);
-  if (definition?.localName !== element.tag) return;
-  if (element.customName == null && definition.name !== definition.localName)
+  const definition = byName.get(
+    slots(element).customName ?? slots(element).tag,
+  );
+  if (definition?.localName !== slots(element).tag) return;
+  if (
+    slots(element).customName == null &&
+    definition.name !== definition.localName
+  )
     return;
   return definition;
 }
@@ -139,7 +145,7 @@ function upgrade(element: SNElement, definition: Definition): void {
   definitions.set(element, definition);
   states.set(element, "failed");
   reacting(() => {
-    for (const [name, value] of element.attributes.entries())
+    for (const [name, value] of slots(element).attributes.entries())
       if (definition.observed.has(name))
         call(element, definition, "attributeChangedCallback", [
           name,
@@ -151,7 +157,7 @@ function upgrade(element: SNElement, definition: Definition): void {
       call(element, definition, "connectedCallback", []);
     definition.stack.push(element);
     try {
-      if (definition.disabled.has("shadow") && element.shadow != null)
+      if (definition.disabled.has("shadow") && slots(element).shadow != null)
         throw new DOMException(
           "Failed to execute 'define' on 'CustomElementRegistry': the element has a shadow root, but the definition disables shadow.",
           "NotSupportedError",
@@ -206,7 +212,7 @@ setCustomHooks({
   created(element, isSynchronous) {
     const definition = lookup(element);
     if (definition == null) {
-      if (isCustomName(element.tag) || element.customName != null)
+      if (isCustomName(slots(element).tag) || slots(element).customName != null)
         markUndefined(element);
       return;
     }
@@ -246,7 +252,7 @@ setCustomHooks({
   attributeChanged(element, name, previous, value) {
     if (name === "disabled" || name === "form") {
       syncAssociation(element);
-      if (element.tag === "fieldset")
+      if (slots(element).tag === "fieldset")
         for (const inner of shadowIncluding(element)) syncAssociation(inner);
     }
     const definition = definitionOf(element);
@@ -263,7 +269,7 @@ setCustomHooks({
 function constructNew(definition: Definition, prototype: object): SNElement {
   const element = createBareElement(definition.localName);
   if (definition.name !== definition.localName)
-    element.customName = definition.name;
+    slots(element).customName = definition.name;
   Object.setPrototypeOf(element, prototype);
   definitions.set(element, definition);
   states.set(element, "custom");
@@ -619,7 +625,7 @@ export class ElementInternals {
   }
 
   private associated(method: string): SNElement {
-    if (this.element.association == null)
+    if (slots(this.element).association == null)
       throw new DOMException(
         `Failed to execute '${method}' on 'ElementInternals': The target element is not a form-associated custom element.`,
         "NotSupportedError",
@@ -628,7 +634,7 @@ export class ElementInternals {
   }
 
   get shadowRoot(): unknown {
-    return this.element.shadow;
+    return slots(this.element).shadow;
   }
 
   get form(): SNElement | null {
@@ -656,7 +662,8 @@ export class ElementInternals {
 
   setFormValue(value: unknown): void {
     const element = this.associated("setFormValue");
-    if (element.association != null) element.association.value = value;
+    const { association } = slots(element);
+    if (association != null) association.value = value;
   }
 
   setValidity(
@@ -675,8 +682,9 @@ export class ElementInternals {
         "Failed to execute 'setValidity' on 'ElementInternals': The Element argument should be a shadow-including descendant of the target element.",
         "NotFoundError",
       );
-    if (element.association != null)
-      element.association.validity = {
+    const { association } = slots(element);
+    if (association != null)
+      association.validity = {
         flags: set,
         message: set.size > 0 ? String(message) : "",
       };
@@ -738,7 +746,7 @@ interfaces.define({
     configurable: true,
     writable: true,
     value(this: SNElement): ElementInternals {
-      if (this.customName != null)
+      if (slots(this).customName != null)
         throw attachError(
           "Unable to attach ElementInternals to a customized built-in element.",
         );

@@ -6,14 +6,17 @@ import {
   interfaces,
   nativeHost,
   onFlush,
+  slots,
+  tokenList,
   watchElements,
 } from "#renderer";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
 import { dispatch, DOMException, Event, MessageEvent } from "#web/events";
 import { IntersectionObserver } from "#web/intersection";
+import type { DOMTokenList } from "./token-list.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode, FRAME_VIEW } from "./frame-wire.ts";
-import { DOMTokenList, SANDBOX_FLAGS } from "./token-list.ts";
+import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
 const FORWARDED = [
@@ -245,7 +248,7 @@ class Frame {
     ];
     this.view = new NativeView(
       FRAME_VIEW,
-      { node: this.element.nodeId, props: { page } },
+      { node: slots(this.element).nodeId, props: { page } },
       (type, detail) => {
         if (type === SETTLE) return this.calls.settle(detail);
         this.receive(type, detail);
@@ -281,7 +284,7 @@ class Frame {
         break;
       }
       case "focus": {
-        hostFocused(this.element.nodeId);
+        hostFocused(slots(this.element).nodeId);
         break;
       }
       case "message": {
@@ -360,7 +363,7 @@ function frameOf(element: SNElement): Frame {
 }
 
 export function loadedFrame(element: SNElement): Frame | null {
-  return element.tag === "iframe" ? (frames.get(element) ?? null) : null;
+  return slots(element).tag === "iframe" ? (frames.get(element) ?? null) : null;
 }
 
 function syncFrames(): void {
@@ -401,7 +404,7 @@ export function installFrames(): void {
       configurable: true,
       get(this: SNElement) {
         const found =
-          tokens.get(this) ?? new DOMTokenList(this, "sandbox", SANDBOX_FLAGS);
+          tokens.get(this) ?? tokenList(this, "sandbox", SANDBOX_FLAGS);
         tokens.set(this, found);
         return found;
       },

@@ -20,7 +20,9 @@ import {
   nodesOf,
   onFlush,
   scrollports,
+  slots,
   SNElement,
+  SNText,
 } from "#renderer";
 import { callHost } from "#web/channel";
 import type { Op } from "./protocol.ts";
@@ -102,7 +104,7 @@ function textOf(element: SNElement): string {
   let out = "";
   for (const child of nodesOf(element)) {
     if (child instanceof SNElement) out += textOf(child);
-    else if (child.kind === "text") out += child.data;
+    else if (slots(child).kind === "text") out += child.data;
   }
   return out.replaceAll(/\s+/g, " ").trim();
 }
@@ -110,7 +112,7 @@ function textOf(element: SNElement): string {
 function ownText(element: SNElement): string {
   let out = "";
   for (const child of nodesOf(element)) {
-    if (child.kind === "text") out += child.data;
+    if (child instanceof SNText) out += child.data;
   }
   return out.replaceAll(/\s+/g, " ").trim();
 }
@@ -131,21 +133,22 @@ function find(selector: string): SNElement {
 }
 
 function rectOf(element: SNElement): Rect {
-  const rect = rects().get(element.nodeId);
-  if (rect == null) throw new Error(`<${element.tag}> is not rendered`);
+  const rect = rects().get(slots(element).nodeId);
+  if (rect == null) throw new Error(`<${slots(element).tag}> is not rendered`);
   return rect;
 }
 
 function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
-  const node: TreeNode = { tag: element.tag };
-  const id = element.attributes.get("id");
-  const className = element.attributes.get("class");
-  const isControl = element.tag === "input" || element.tag === "textarea";
+  const node: TreeNode = { tag: slots(element).tag };
+  const id = slots(element).attributes.get("id");
+  const className = slots(element).attributes.get("class");
+  const isControl =
+    slots(element).tag === "input" || slots(element).tag === "textarea";
   const label = isControl
     ? labelOf(element)
-    : (element.attributes.get("aria-label") ?? null);
+    : (slots(element).attributes.get("aria-label") ?? null);
   const text = ownText(element);
-  const rect = layout.get(element.nodeId);
+  const rect = layout.get(slots(element).nodeId);
   if (id != null) node.id = id;
   if (className != null) node.class = className;
   if (label != null) node.label = label;
@@ -164,26 +167,27 @@ function tree(element: SNElement, layout: Map<number, Rect>): TreeNode {
 }
 
 function labelOf(element: SNElement): string | null {
-  const own = element.attributes.get("aria-label");
+  const own = slots(element).attributes.get("aria-label");
   if (own != null) return own;
-  const id = element.attributes.get("id");
+  const id = slots(element).attributes.get("id");
   for (const label of elements(html)) {
-    if (label.tag !== "label") continue;
-    const target = label.attributes.get("for");
+    if (slots(label).tag !== "label") continue;
+    const target = slots(label).attributes.get("for");
     const isLabel =
       (id != null && target === id) ||
       (target == null && [...elements(label)].includes(element));
     const text = isLabel ? textOf(label) : "";
     if (text !== "") return text;
   }
-  return element.attributes.get("placeholder") ?? null;
+  return slots(element).attributes.get("placeholder") ?? null;
 }
 
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (current.attributes.has("data-sveltenative-surface")) return current;
-    current = current.parent;
+    if (slots(current).attributes.has("data-sveltenative-surface"))
+      return current;
+    current = slots(current).parent;
   }
   return null;
 }
@@ -191,9 +195,9 @@ function surfaceOf(element: SNElement): SNElement | null {
 type Point = { x: number; y: number; surface?: number };
 
 function describe(element: SNElement): string {
-  const id = element.attributes.get("id");
-  const className = element.attributes.get("class");
-  return `<${element.tag}${id == null ? "" : `#${id}`}${className == null || className === "" ? "" : `.${className.trim().replaceAll(/\s+/g, ".")}`}>`;
+  const id = slots(element).attributes.get("id");
+  const className = slots(element).attributes.get("class");
+  return `<${slots(element).tag}${id == null ? "" : `#${id}`}${className == null || className === "" ? "" : `.${className.trim().replaceAll(/\s+/g, ".")}`}>`;
 }
 
 function center(element: SNElement): { x: number; y: number } {
@@ -220,13 +224,13 @@ function actionable(element: SNElement): Point {
   const target = center(element);
   if (!isInside(element, target))
     throw new Error(`${describe(element)} cannot be scrolled into view`);
-  if (surface != null) return { ...target, surface: surface.nodeId };
+  if (surface != null) return { ...target, surface: slots(surface).nodeId };
   const hit = host().hitTest?.(target.x, target.y);
   if (hit === undefined) return target;
   const cover = hit == null ? undefined : elementById(hit);
   let current: SNParent | null = cover ?? null;
   while (current !== element && current instanceof SNElement)
-    current = current.parent;
+    current = slots(current).parent;
   if (current !== element) {
     throw new Error(
       `${describe(element)} is covered by ${cover == null ? "nothing that takes touches" : describe(cover)} at ${Math.round(target.x)},${Math.round(target.y)}`,
@@ -249,7 +253,7 @@ function surfaces(): unknown {
       handle: view.handle,
       name: view.name,
       ...(surface != null && {
-        surface: surface.nodeId,
+        surface: slots(surface).nodeId,
         text: textOf(surface).slice(0, 120),
       }),
       ...(typeof view.props.anchor === "number" && {
@@ -295,19 +299,20 @@ async function drag(args: Array<string>): Promise<unknown> {
 async function longpress(args: Array<string>): Promise<unknown> {
   const element = find(args.join(" "));
   const menu = nativeViews().find(
-    (view) => view.name === "menu" && view.props.anchor === element.nodeId,
+    (view) =>
+      view.name === "menu" && view.props.anchor === slots(element).nodeId,
   );
   if (menu != null) {
     userAction(menu, "user-open", {});
     return { menu: menu.handle };
   }
   const native = host();
-  native.dispatch?.(element.nodeId, "pointerdown");
+  native.dispatch?.(slots(element).nodeId, "pointerdown");
   settle();
   await new Promise((resolve) => setTimeout(resolve, 700));
-  native.dispatch?.(element.nodeId, "pointerup");
+  native.dispatch?.(slots(element).nodeId, "pointerup");
   settle();
-  return { pressed: element.nodeId };
+  return { pressed: slots(element).nodeId };
 }
 
 function serializable(value: unknown): unknown {
@@ -381,7 +386,7 @@ async function frames(args: Array<string>): Promise<unknown> {
   const element =
     selector === "html" || selector === "body" ? html : find(selector);
   return new Promise((resolve) => {
-    sweep(element.nodeId, Number(dy), Number(milliseconds), resolve);
+    sweep(slots(element).nodeId, Number(dy), Number(milliseconds), resolve);
   });
 }
 
@@ -406,7 +411,7 @@ function press(args: Array<string>): unknown {
   }
   settle();
   const focused = activeElement();
-  return { key: name, focused: focused === body ? null : focused.tag };
+  return { key: name, focused: focused === body ? null : slots(focused).tag };
 }
 
 function type(args: Array<string>): unknown {
@@ -415,16 +420,16 @@ function type(args: Array<string>): unknown {
   const element = find(selector);
   actionable(element);
   const text = words.join(" ").replaceAll(String.raw`\n`, "\n");
-  if (element.tag === "iframe") {
+  if (slots(element).tag === "iframe") {
     if (native.type == null)
       throw new Error("this host cannot type into a frame");
-    native.type(element.nodeId, text);
+    native.type(slots(element).nodeId, text);
     return null;
   }
   if (!isTextControl(element))
-    throw new Error(`<${element.tag}> does not take text`);
+    throw new Error(`<${slots(element).tag}> does not take text`);
   if (native.type == null) emulateTyping(element, text, settle);
-  else native.type(element.nodeId, text);
+  else native.type(slots(element).nodeId, text);
   settle();
   return { value: element.value };
 }
@@ -497,11 +502,11 @@ function scroll(args: Array<string>): unknown {
   const [selector = "html", dx = "0", dy = "0"] = args;
   const element =
     selector === "html" || selector === "body" ? html : find(selector);
-  const { x, y } = element.scrollPosition;
+  const { x, y } = slots(element).scrollPosition;
   if (native.scrollBy == null) element.scrollTo(x + Number(dx), y + Number(dy));
-  else native.scrollBy(element.nodeId, Number(dx), Number(dy));
+  else native.scrollBy(slots(element).nodeId, Number(dx), Number(dy));
   settle();
-  return element.scrollPosition;
+  return slots(element).scrollPosition;
 }
 
 type Router = { goto: (url: string) => Promise<boolean> };
@@ -565,7 +570,10 @@ function contentOrigin(element: SNElement): { x: number; y: number } {
   const rect = rectOf(element);
   const side = (property: string): number =>
     Number(
-      (host().computed?.(element.nodeId, property) ?? "0").replace(/px$/, ""),
+      (host().computed?.(slots(element).nodeId, property) ?? "0").replace(
+        /px$/,
+        "",
+      ),
     ) || 0;
   return {
     x: rect.x + side("border-left-width") + side("padding-left"),
@@ -630,7 +638,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       return Object.fromEntries(
         (properties.length > 0 ? properties : STYLES).map((property) => [
           property,
-          computed(element.nodeId, property),
+          computed(slots(element).nodeId, property),
         ]),
       );
     }

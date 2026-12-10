@@ -1,5 +1,5 @@
 import type { SNElement } from "#renderer";
-import { document, onFlush, watchElements } from "#renderer";
+import { onFlush, SNDocument, watchElements } from "#renderer";
 import { dispatch, Event, report } from "#web/events";
 
 const CLASSIC = new Set([
@@ -65,8 +65,12 @@ function syncScripts(): void {
 export function installScripts(): void {
   if (state.isInstalled) return;
   state.isInstalled = true;
-  Object.defineProperties(document, {
-    currentScript: { configurable: true, get: () => state.current },
+  Object.defineProperties(SNDocument.prototype, {
+    currentScript: {
+      configurable: true,
+      enumerable: true,
+      get: () => state.current,
+    },
   });
   onFlush(syncScripts);
 }

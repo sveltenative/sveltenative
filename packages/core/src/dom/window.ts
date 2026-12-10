@@ -12,6 +12,7 @@ import {
   onLayout,
   scrollToFragment,
   selection,
+  slots,
   SNCharacterData,
   SNComment,
   SNDocument,
@@ -21,7 +22,6 @@ import {
   SNText,
   SVGAnimatedString,
 } from "#renderer";
-import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
 import {
   deserialize,
@@ -75,6 +75,7 @@ import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { ClipboardEvent, DataTransfer } from "./text-selection.ts";
 import { installTraversal } from "./traversal.ts";
+import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Entry = {
@@ -576,13 +577,13 @@ export function getComputedStyle(
     const slot = HIGHLIGHTED.indexOf(name);
     if (isSelection && slot !== -1) {
       const result = nativeHost()?.text?.(
-        JSON.stringify({ op: "highlight", node: element.nodeId }),
+        JSON.stringify({ op: "highlight", node: slots(element).nodeId }),
       );
       const colors =
         result == null ? null : (JSON.parse(result) as Array<string> | null);
       return colors?.[slot] ?? null;
     }
-    return nativeHost()?.computed?.(element.nodeId, name) ?? null;
+    return nativeHost()?.computed?.(slots(element).nodeId, name) ?? null;
   });
 }
 
@@ -602,7 +603,7 @@ function interfaceGlobals(): Record<string, unknown> {
 }
 
 function scrollPosition(axis: "x" | "y"): number {
-  return html.scrollPosition[axis];
+  return slots(html).scrollPosition[axis];
 }
 
 class VisualViewport extends EventTarget {
@@ -853,7 +854,7 @@ export function installWindow(): void {
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   host.visibility = (isHidden) => {
-    document.visibilityState = isHidden ? "hidden" : "visible";
+    slots(document).visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });
     event.isTrusted = true;
     dispatch(document, event);

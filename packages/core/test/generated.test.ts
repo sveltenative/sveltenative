@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { AXNode } from "#a11y";
 import { walk } from "#a11y";
-import { internals, own, pseudo } from "#headless-internals";
+import { internals, nodeIdOf, pseudo } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import Generated from "./fixtures/Generated.svelte";
 
@@ -64,7 +64,7 @@ it("lays out generated boxes and hit tests them to the originating element", asy
   expect(height).toBe(40);
   expect(app.rect(wide).height).toBe(56);
   expect(internals(app).core.hitTest(x + width / 2, y + height / 2)).toBe(
-    own(wide).nodeId,
+    nodeIdOf(wide),
   );
   await app.destroy();
 });

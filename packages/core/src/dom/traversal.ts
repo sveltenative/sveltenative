@@ -1,5 +1,5 @@
 import { SNDocument } from "#renderer";
-import { Attr, AttributeMap } from "./attributes.ts";
+import { Attr, NamedNodeMap } from "./attributes.ts";
 
 type TraversalNode = {
   readonly nodeType: number;
@@ -354,11 +354,5 @@ export function installTraversal(): Record<string, unknown> {
       },
     },
   });
-  return {
-    Attr,
-    NamedNodeMap: AttributeMap,
-    NodeFilter,
-    NodeIterator,
-    TreeWalker,
-  };
+  return { Attr, NamedNodeMap, NodeFilter, NodeIterator, TreeWalker };
 }

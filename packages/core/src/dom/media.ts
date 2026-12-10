@@ -5,6 +5,8 @@ import {
   nativeHost,
   onFlush,
   setNaturalSize,
+  slots,
+  SNDocument,
   SNElement,
   watchAttributes,
   watchElements,
@@ -147,7 +149,7 @@ function resolved(url: string): string {
 }
 
 function isMedia(element: SNElement): boolean {
-  return element.tag === "video" || element.tag === "audio";
+  return slots(element).tag === "video" || slots(element).tag === "audio";
 }
 
 function rangesOf(value: unknown): Array<Range> {
@@ -288,11 +290,11 @@ class Media {
     const { element } = this;
     const poster = element.getAttribute("poster");
     return {
-      kind: element.tag,
+      kind: slots(element).tag,
       src: this.currentSrc,
       controls: element.hasAttribute("controls"),
       poster:
-        poster != null && poster !== "" && element.tag === "video"
+        poster != null && poster !== "" && slots(element).tag === "video"
           ? resolved(poster)
           : "",
       showPoster: this.showPoster,
@@ -301,7 +303,7 @@ class Media {
       volume: this.volume,
       rate: this.playbackRate,
       preload: element.getAttribute("preload") ?? "auto",
-      ...(element.tag === "video" &&
+      ...(slots(element).tag === "video" &&
         element.isConnected &&
         presentation(element)),
     };
@@ -381,10 +383,10 @@ class Media {
     this.queueEvent("durationchange");
     const width = numberOf(detail, "width");
     const height = numberOf(detail, "height");
-    if (this.element.tag === "video" && width > 0 && height > 0) {
+    if (slots(this.element).tag === "video" && width > 0 && height > 0) {
       this.videoWidth = width;
       this.videoHeight = height;
-      setNaturalSize(this.element.nodeId, width, height);
+      setNaturalSize(slots(this.element).nodeId, width, height);
       this.queueEvent("resize");
     }
     this.readyState = METADATA;
@@ -530,7 +532,7 @@ class Media {
       const { element } = this;
       const hasSrc = element.hasAttribute("src");
       const sources = element.children.filter(
-        (child) => child.tag === "source",
+        (child) => slots(child).tag === "source",
       );
       if (!hasSrc && sources.length === 0) {
         this.networkState = EMPTY;
@@ -613,11 +615,11 @@ class Media {
   }
 
   get currentSrc(): string {
-    return this.element.sourceURL;
+    return slots(this.element).sourceURL;
   }
 
   set currentSrc(src: string) {
-    this.element.sourceURL = src;
+    slots(this.element).sourceURL = src;
   }
 
   get currentTime(): number {
@@ -641,12 +643,12 @@ class Media {
     if (key === this.sent) return;
     this.sent = key;
     if (this.view == null) {
-      if (this.currentSrc === "" && this.element.tag === "audio") return;
+      if (this.currentSrc === "" && slots(this.element).tag === "audio") return;
       if (nativeHost()?.native == null) return;
       const media = new WeakRef(this);
       this.view = new CustomView(
         MEDIA_VIEW,
-        this.element.nodeId,
+        slots(this.element).nodeId,
         props,
         (type, detail) => media.deref()?.receive(type, detail),
       );
@@ -825,7 +827,7 @@ class Media {
   }
 
   async requestFullscreen(): Promise<void> {
-    if (this.view == null || this.element.tag !== "video")
+    if (this.view == null || slots(this.element).tag !== "video")
       throw new TypeError("Fullscreen request denied");
     this.view.invoke("fullscreen", [true]);
   }
@@ -1007,7 +1009,7 @@ function defineProperties(): void {
     configurable: true,
     writable: true,
     async value(this: SNElement): Promise<void> {
-      if (this.tag !== "video")
+      if (slots(this).tag !== "video")
         throw new TypeError("Fullscreen request denied");
       return mediaOf(this).requestFullscreen();
     },
@@ -1015,7 +1017,7 @@ function defineProperties(): void {
 }
 
 function defineDocument(): void {
-  Object.defineProperties(document, {
+  Object.defineProperties(SNDocument.prototype, {
     fullscreenElement: { configurable: true, get: () => fullscreen.element },
     fullscreenEnabled: { configurable: true, get: () => true },
     exitFullscreen: {
@@ -1045,14 +1047,14 @@ export function installMedia(): void {
   defineProperties();
   defineDocument();
   addImageSource((value) => {
-    if (!(value instanceof SNElement) || value.tag !== "video") return;
+    if (!(value instanceof SNElement) || slots(value).tag !== "video") return;
     const frame = mediaOf(value).frame();
     return frame == null ? null : { kind: "image", ...frame };
   });
   watchAttributes("video", attributeChanged);
   watchAttributes("audio", attributeChanged);
   watchAttributes("source", (element, name) => {
-    const { parent } = element;
+    const { parent } = slots(element);
     if (name !== "src" || !(parent instanceof SNElement) || !isMedia(parent))
       return;
     const media = mediaOf(parent);
@@ -1063,7 +1065,7 @@ export function installMedia(): void {
 }
 
 function hasSources(element: SNElement): boolean {
-  return element.children.some((child) => child.tag === "source");
+  return element.children.some((child) => slots(child).tag === "source");
 }
 
 function attributeChanged(element: SNElement, name: string): void {

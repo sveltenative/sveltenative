@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
+import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
 import type { TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
@@ -48,13 +49,14 @@ import {
   DOMTokenList,
   HYPERLINK_RELATIONS,
   LINK_RELATIONS,
+  syncIndices,
 } from "./dom/token-list.ts";
+import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
 import {
   rangeState,
   sanitizeValue,
   validate,
-  ValidityState,
   valueAsNumber,
 } from "./validity.ts";
 import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
@@ -155,15 +157,15 @@ export class ElementSet {
   }
 
   add(element: SNElement): void {
-    this.refs.set(element.nodeId, new WeakRef(element));
+    this.refs.set(slots(element).nodeId, new WeakRef(element));
   }
 
   delete(element: SNElement): void {
-    this.refs.delete(element.nodeId);
+    this.refs.delete(slots(element).nodeId);
   }
 
   has(element: SNElement): boolean {
-    return this.get(element.nodeId) === element;
+    return this.get(slots(element).nodeId) === element;
   }
 
   get(id: number): SNElement | undefined {
@@ -259,13 +261,7 @@ export function watchSheetOwners(changed: (owner: SNElement) => void): void {
 
 export function sheetScope(node: SNNode): number | undefined {
   const root = rootOf(node);
-  return root instanceof SNShadowRoot ? root.nodeId : undefined;
-}
-
-const shadowCreated = { listener: (_root: SNShadowRoot): void => {} };
-
-export function onShadowRoot(listener: (root: SNShadowRoot) => void): void {
-  shadowCreated.listener = listener;
+  return root instanceof SNShadowRoot ? slots(root).nodeId : undefined;
 }
 
 class Bridge {
@@ -404,12 +400,16 @@ export function connect(backend: Host): void {
   attachChannel(backend);
   for (const child of nodesOf(roots().head)) detach(child);
   bridge.connect(backend);
-  bridge.emit(OP.createElement, roots().head.nodeId, bridge.string("head"));
+  bridge.emit(
+    OP.createElement,
+    slots(roots().head).nodeId,
+    bridge.string("head"),
+  );
   bridge.emit(
     OP.insert,
-    roots().html.nodeId,
-    roots().head.nodeId,
-    roots().body.nodeId,
+    slots(roots().html).nodeId,
+    slots(roots().head).nodeId,
+    slots(roots().body).nodeId,
   );
 }
 
@@ -463,31 +463,31 @@ export function removeStyle(id: number): void {
 }
 
 function listenerState(element: SNElement): number {
-  const [bubbling, capturing] = element.contextMenuListeners;
+  const [bubbling, capturing] = slots(element).contextMenuListeners;
   return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
 }
 
 function emitState(element: SNElement): void {
   bridge.emit(
     OP.setState,
-    element.nodeId,
-    element.focusState |
-      element.validityState |
+    slots(element).nodeId,
+    slots(element).focusState |
+      slots(element).validityState |
       listenerState(element) |
-      element.definedState |
-      element.layerState,
+      slots(element).definedState |
+      slots(element).layerState,
   );
 }
 
 export function setDefined(element: SNElement, isDefined: boolean): void {
   const state = isDefined ? 0 : UNDEFINED_STATE;
-  if (element.definedState === state) return;
-  element.definedState = state;
+  if (slots(element).definedState === state) return;
+  slots(element).definedState = state;
   emitState(element);
 }
 
 export function associate(element: SNElement): void {
-  element.association ??= {
+  slots(element).association ??= {
     value: null,
     validity: { flags: new Set(), message: "" },
   };
@@ -508,7 +508,7 @@ export function setDefaultAria(
   );
   bridge.emit(
     OP.setDefaultAria,
-    element.nodeId,
+    slots(element).nodeId,
     bridge.string(lines.join("\n")),
   );
 }
@@ -519,13 +519,13 @@ export function setCustomStates(
 ): void {
   bridge.emit(
     OP.setCustomStates,
-    element.nodeId,
+    slots(element).nodeId,
     bridge.string([...states].join(" ")),
   );
 }
 
 function setFocusState(element: SNElement, flags: number): void {
-  element.focusState = flags;
+  slots(element).focusState = flags;
   emitState(element);
 }
 
@@ -538,9 +538,9 @@ const DOCUMENT_FRAGMENT_NODE = 11;
 type NodeLike = SNChild | string;
 
 export function* nodesOf(node: SNNode): Generator<SNChild> {
-  let child = node.first;
+  let child = slots(node).first;
   while (child != null) {
-    const { next } = child;
+    const { next } = slots(child);
     yield child;
     child = next;
   }
@@ -569,7 +569,8 @@ function convertNodes(items: Array<NodeLike>): Array<SNChild | SNFragment> {
   const nodes = items.map((item) => toNode(item));
   if (nodes.length < 2) return nodes;
   for (const node of nodes)
-    if (!(node instanceof SNFragment) && node.parent != null) removeNode(node);
+    if (!(node instanceof SNFragment) && slots(node).parent != null)
+      removeNode(node);
   return nodes;
 }
 
@@ -624,8 +625,7 @@ function asParent(node: unknown, method: string): SNParent {
   );
 }
 
-export abstract class SNNode extends EventTarget {
-  readonly nodeId: number;
+class NodeSlots {
   parent: SNParent | null = null;
   next: SNChild | null = null;
   prev: SNChild | null = null;
@@ -633,16 +633,130 @@ export abstract class SNNode extends EventTarget {
   manualSlot: SNElement | null = null;
   first: SNChild | null = null;
   last: SNChild | null = null;
-  abstract readonly kind: "element" | "text" | "comment" | "fragment";
+  readonly nodeId: number;
+  readonly kind: "element" | "text" | "comment" | "fragment";
 
-  constructor(nodeId: number) {
-    super();
+  constructor(
+    nodeId: number,
+    kind: "element" | "text" | "comment" | "fragment",
+  ) {
     this.nodeId = nodeId;
-    lifetimes.register(this, nodeId);
+    this.kind = kind;
+  }
+}
+
+class ElementSlots extends NodeSlots {
+  styleDeclaration: CSSStyleDeclaration | null = null;
+  tokenList: DOMTokenList | null = null;
+  relations: DOMTokenList | null = null;
+  datasetProxy: Record<string, string | undefined> | null = null;
+  validityObject: ValidityState | null = null;
+  readonly contextMenuListeners = [
+    new Set<object>(),
+    new Set<object>(),
+  ] as const;
+  templateFragment: SNFragment | null = null;
+  fileList: FileList | null = null;
+  readonly tag: string;
+  readonly namespaceURI: string | null;
+  readonly attributes: AttributeMap;
+  scrollPosition = { x: 0, y: 0 };
+  imageWidth = 0;
+  imageHeight = 0;
+  isImageComplete = true;
+  sourceURL = "";
+  focusState = 0;
+  definedState = 0;
+  layerState = 0;
+  customName: string | null = null;
+  association: FormAssociation | null = null;
+  validityState = 0;
+  customValidity = "";
+  isValueDirty = false;
+  isUserEdited = false;
+  hasUserValidity = false;
+  valueDefault: string | null = null;
+  shadow: SNShadowRoot | null = null;
+  slotNodes: Array<SNChild> = [];
+  manualNodes: Array<SNChild> = [];
+
+  constructor(
+    owner: SNElement,
+    nodeId: number,
+    tag: string,
+    namespace: string | null,
+  ) {
+    super(nodeId, "element");
+    this.tag = tag;
+    this.namespaceURI = namespace;
+    this.attributes = new AttributeMap(owner);
+  }
+}
+
+class CharacterSlots extends NodeSlots {
+  characters: string;
+
+  constructor(nodeId: number, kind: "text" | "comment", data: string) {
+    super(nodeId, kind);
+    this.characters = data;
+  }
+}
+
+class ShadowSlots extends NodeSlots {
+  readonly host: SNElement;
+  readonly mode: "open" | "closed";
+  readonly delegatesFocus: boolean;
+  readonly slotAssignment: "named" | "manual";
+  readonly clonable: boolean;
+  readonly serializable: boolean;
+  slots = new Set<SNElement>();
+
+  constructor(nodeId: number, host: SNElement, init: ShadowRootInit) {
+    super(nodeId, "fragment");
+    this.host = host;
+    this.mode = init.mode;
+    this.delegatesFocus = init.delegatesFocus === true;
+    this.slotAssignment = init.slotAssignment === "manual" ? "manual" : "named";
+    this.clonable = init.clonable === true;
+    this.serializable = init.serializable === true;
+  }
+}
+
+class DocumentSlots {
+  titleText = "";
+  visibilityState: "visible" | "hidden" = "visible";
+}
+
+const states = new WeakMap<object, NodeSlots | DocumentSlots>();
+
+type SlotsOf<T> = T extends null | undefined
+  ? undefined
+  : T extends SNElement
+    ? ElementSlots
+    : T extends SNShadowRoot
+      ? ShadowSlots
+      : T extends SNCharacterData
+        ? CharacterSlots
+        : T extends SNDocument
+          ? DocumentSlots
+          : NodeSlots;
+
+export function slots<T extends SNNode | SNDocument | null | undefined>(
+  node: T,
+): SlotsOf<T> {
+  return states.get(node as object) as SlotsOf<T>;
+}
+
+export abstract class SNNode extends EventTarget {
+  constructor(create: (node: SNNode) => NodeSlots) {
+    super();
+    const state = create(this);
+    states.set(this, state);
+    lifetimes.register(this, state.nodeId);
   }
 
   get nodeType(): number {
-    switch (this.kind) {
+    switch (slots(this).kind) {
       case "element": {
         return ELEMENT_NODE;
       }
@@ -660,7 +774,7 @@ export abstract class SNNode extends EventTarget {
 
   get nodeName(): string {
     if (this instanceof SNElement) return this.tagName;
-    switch (this.kind) {
+    switch (slots(this).kind) {
       case "text": {
         return "#text";
       }
@@ -674,19 +788,22 @@ export abstract class SNNode extends EventTarget {
   }
 
   get parentNode(): SNParent | SNDocument | null {
-    return this === (roots().html as SNNode) ? roots().document : this.parent;
+    return this === (roots().html as SNNode)
+      ? roots().document
+      : slots(this).parent;
   }
 
   get parentElement(): SNElement | null {
-    return this.parent instanceof SNElement ? this.parent : null;
+    const { parent } = slots(this);
+    return parent instanceof SNElement ? parent : null;
   }
 
   get nextSibling(): SNChild | null {
-    return this.next;
+    return slots(this).next;
   }
 
   get previousSibling(): SNChild | null {
-    return this.prev;
+    return slots(this).prev;
   }
 
   get ownerDocument(): SNDocument {
@@ -699,7 +816,7 @@ export abstract class SNNode extends EventTarget {
 
   get assignedSlot(): SNElement | null {
     settleSlots();
-    const slot = this.assignedTo;
+    const slot = slots(this).assignedTo;
     if (slot == null) return null;
     const root = rootOf(slot);
     return root instanceof SNShadowRoot && root.mode === "open" ? slot : null;
@@ -732,11 +849,11 @@ export abstract class SNNode extends EventTarget {
   }
 
   get firstChild(): SNChild | null {
-    return this.first;
+    return slots(this).first;
   }
 
   get lastChild(): SNChild | null {
-    return this.last;
+    return slots(this).last;
   }
 
   get childNodes(): Array<SNChild> {
@@ -758,7 +875,7 @@ export abstract class SNNode extends EventTarget {
     let current: SNNode | null = other;
     while (current != null) {
       if (current === this) return true;
-      current = current.parent;
+      current = slots(current).parent;
     }
     return false;
   }
@@ -793,7 +910,7 @@ export abstract class SNNode extends EventTarget {
     reference: SNChild | null,
   ): T {
     const parent = asParent(this, "insertBefore");
-    if (reference != null && reference.parent !== parent)
+    if (reference != null && slots(reference).parent !== parent)
       throw new DOMException(
         "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
         "NotFoundError",
@@ -808,7 +925,7 @@ export abstract class SNNode extends EventTarget {
         "Failed to execute 'removeChild' on 'Node': This node type does not support this method.",
         "NotFoundError",
       );
-    if (!Object.is(node.parent, this))
+    if (!Object.is(slots(node).parent, this))
       throw new DOMException(
         "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
         "NotFoundError",
@@ -820,7 +937,7 @@ export abstract class SNNode extends EventTarget {
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
     const parent = asParent(this, "replaceChild");
     assertInsertable(parent, [node], executing("replaceChild", "Node"));
-    if (!Object.is(old.parent, this))
+    if (!Object.is(slots(old).parent, this))
       throw new DOMException(
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
         "NotFoundError",
@@ -830,25 +947,25 @@ export abstract class SNNode extends EventTarget {
   }
 
   remove(): void {
-    if (this.parent != null) removeNode(asChild(this));
+    if (slots(this).parent != null) removeNode(asChild(this));
   }
 
   before(...nodes: Array<NodeLike>): void {
-    const { parent } = this;
+    const { parent } = slots(this);
     if (parent == null) return;
     const context = executing("before", interfaceOf(this));
     insertChecked(parent, convertNodes(nodes), asChild(this), context);
   }
 
   after(...nodes: Array<NodeLike>): void {
-    const { parent, next } = this;
+    const { parent, next } = slots(this);
     if (parent == null) return;
     const context = executing("after", interfaceOf(this));
     insertChecked(parent, convertNodes(nodes), next, context);
   }
 
   replaceWith(...nodes: Array<NodeLike>): void {
-    const { parent } = this;
+    const { parent } = slots(this);
     if (parent == null) return;
     const items = convertNodes(nodes);
     assertInsertable(
@@ -866,16 +983,16 @@ export abstract class SNNode extends EventTarget {
   }
 
   get nextElementSibling(): SNElement | null {
-    let current = this.next;
+    let current = slots(this).next;
     while (current != null && !(current instanceof SNElement))
-      current = current.next;
+      current = slots(current).next;
     return current;
   }
 
   get previousElementSibling(): SNElement | null {
-    let current = this.prev;
+    let current = slots(this).prev;
     while (current != null && !(current instanceof SNElement))
-      current = current.prev;
+      current = slots(current).prev;
     return current;
   }
 
@@ -901,7 +1018,7 @@ export abstract class SNNode extends EventTarget {
     insertChecked(
       asParent(this, "prepend"),
       convertNodes(nodes),
-      this.first,
+      slots(this).first,
       context,
     );
   }
@@ -939,7 +1056,7 @@ export abstract class SNNode extends EventTarget {
   override [EVENT_PARENT](_event: Event): EventTarget | null {
     if (shadows.count > 0) {
       settleSlots();
-      if (this.assignedTo != null) return this.assignedTo;
+      if (slots(this).assignedTo != null) return slots(this).assignedTo;
     }
     return this.parentNode;
   }
@@ -948,7 +1065,7 @@ export abstract class SNNode extends EventTarget {
 function elementsByTag(root: SNParent, name: string): Array<SNElement> {
   const tag = name.toLowerCase();
   return [...descendants(root)].filter(
-    (element) => tag === "*" || element.tag.toLowerCase() === tag,
+    (element) => tag === "*" || slots(element).tag.toLowerCase() === tag,
   );
 }
 
@@ -983,7 +1100,7 @@ function dataset(element: SNElement): Record<string, string | undefined> {
       has: (_, key) =>
         typeof key === "string" && element.hasAttribute(dataKey(key)),
       ownKeys: () =>
-        [...element.attributes.keys()]
+        [...slots(element).attributes.keys()]
           .filter((name) => name.startsWith("data-"))
           .map((name) =>
             name
@@ -1014,7 +1131,7 @@ function reflect(
     Object.defineProperty(target, property, {
       configurable: true,
       get(this: SNElement) {
-        const value = this.attributes.get(attribute);
+        const value = slots(this).attributes.get(attribute);
         if (kind === "boolean") return value != null;
         if (kind === "url") return value == null ? "" : resolveURL(value);
         if (kind === "length") {
@@ -1065,7 +1182,7 @@ export class SVGAnimatedString {
   }
 
   get baseVal(): string {
-    const attributes = this.#element.attributes;
+    const { attributes } = slots(this.#element);
     if (this.#name !== "href") return attributes.get(this.#name) ?? "";
     return attributes.get("href") ?? attributes.get("xlink:href") ?? "";
   }
@@ -1094,9 +1211,9 @@ function animated(element: SNElement, name: string): SVGAnimatedString {
 
 function urlPart(element: SNElement): URL | null {
   const href =
-    element.attributes.get("href") ??
+    slots(element).attributes.get("href") ??
     (element.namespaceURI === SVG_NAMESPACE
-      ? element.attributes.get("xlink:href")
+      ? slots(element).attributes.get("xlink:href")
       : undefined);
   if (href == null) return null;
   try {
@@ -1192,12 +1309,12 @@ function selectionOf(
 }
 
 function setFiles(element: SNElement, list: FileList | null): void {
-  const label = fileLabel(element.fileList);
-  element.fileList = list;
+  const label = fileLabel(slots(element).fileList);
+  slots(element).fileList = list;
   markValidity();
   const next = fileLabel(list);
   if (next !== label)
-    bridge.emit(OP.setLabel, element.nodeId, bridge.string(next));
+    bridge.emit(OP.setLabel, slots(element).nodeId, bridge.string(next));
 }
 
 function adjacentPlace(
@@ -1207,20 +1324,18 @@ function adjacentPlace(
 ): { parent: SNParent; anchor: SNChild | null } | null {
   switch (position.toLowerCase()) {
     case "beforebegin": {
-      return element.parent == null
-        ? null
-        : { parent: element.parent, anchor: element };
+      const { parent } = slots(element);
+      return parent == null ? null : { parent, anchor: element };
     }
     case "afterbegin": {
-      return { parent: element, anchor: element.first };
+      return { parent: element, anchor: slots(element).first };
     }
     case "beforeend": {
       return { parent: element, anchor: null };
     }
     case "afterend": {
-      return element.parent == null
-        ? null
-        : { parent: element.parent, anchor: element.next };
+      const { parent, next } = slots(element);
+      return parent == null ? null : { parent, anchor: next };
     }
     default: {
       throw new DOMException(
@@ -1232,69 +1347,43 @@ function adjacentPlace(
 }
 
 export function templateContent(element: SNElement): SNFragment | undefined {
-  if (element.tag !== "template") return undefined;
-  element.templateFragment ??= createFragment();
-  return element.templateFragment;
+  const state = slots(element);
+  if (state.tag !== "template") return undefined;
+  state.templateFragment ??= createFragment();
+  return state.templateFragment;
 }
 
 export function isTextControl(element: SNElement): boolean {
   return (
-    element.tag === "textarea" ||
-    (element.tag === "input" && !NOT_TEXT.has(element.type))
+    slots(element).tag === "textarea" ||
+    (slots(element).tag === "input" && !NOT_TEXT.has(element.type))
   );
 }
 
 export function isSelectable(element: SNElement): boolean {
   return (
-    element.tag === "textarea" ||
-    (element.tag === "input" && SELECTABLE.has(element.type))
+    slots(element).tag === "textarea" ||
+    (slots(element).tag === "input" && SELECTABLE.has(element.type))
   );
 }
 
 export class SNElement extends SNNode {
-  private styleDeclaration: CSSStyleDeclaration | null = null;
-  private tokenList: DOMTokenList | null = null;
-  private relations: DOMTokenList | null = null;
-  private datasetProxy: Record<string, string | undefined> | null = null;
-  private validityObject: ValidityState | null = null;
-  readonly contextMenuListeners = [
-    new Set<object>(),
-    new Set<object>(),
-  ] as const;
-  templateFragment: SNFragment | null = null;
-  fileList: FileList | null = null;
-  readonly kind = "element";
-  readonly tag: string;
-  readonly namespaceURI: string | null;
-  readonly attributes = new AttributeMap(this);
-  scrollPosition = { x: 0, y: 0 };
-  imageWidth = 0;
-  imageHeight = 0;
-  isImageComplete = true;
-  sourceURL = "";
-  focusState = 0;
-  definedState = 0;
-  layerState = 0;
-  customName: string | null = null;
-  association: FormAssociation | null = null;
-  validityState = 0;
-  customValidity = "";
-  isValueDirty = false;
-  isUserEdited = false;
-  hasUserValidity = false;
-  valueDefault: string | null = null;
-  shadow: SNShadowRoot | null = null;
-  slotNodes: Array<SNChild> = [];
-  manualNodes: Array<SNChild> = [];
-
   constructor(
     nodeId: number,
     tag: string,
     namespace: string | null = HTML_NAMESPACE,
   ) {
-    super(nodeId);
-    this.tag = tag;
-    this.namespaceURI = namespace;
+    super(
+      (node) => new ElementSlots(node as SNElement, nodeId, tag, namespace),
+    );
+  }
+
+  get attributes(): NamedNodeMap {
+    return slots(this).attributes.facadeMap;
+  }
+
+  get namespaceURI(): string | null {
+    return slots(this).namespaceURI;
   }
 
   override [LISTENER_CHANGED](
@@ -1304,7 +1393,7 @@ export class SNElement extends SNNode {
     isAdded: boolean,
   ): void {
     if (type !== "contextmenu") return;
-    const listeners = this.contextMenuListeners[isCapture ? 1 : 0];
+    const listeners = slots(this).contextMenuListeners[isCapture ? 1 : 0];
     const before = listenerState(this);
     if (isAdded) listeners.add(callback);
     else listeners.delete(callback);
@@ -1313,16 +1402,16 @@ export class SNElement extends SNNode {
 
   get tagName(): string {
     return this.namespaceURI === HTML_NAMESPACE
-      ? this.tag.toUpperCase()
-      : this.tag;
+      ? slots(this).tag.toUpperCase()
+      : slots(this).tag;
   }
 
   get localName(): string {
-    return this.tag;
+    return slots(this).tag;
   }
 
   get id(): string {
-    return this.attributes.get("id") ?? "";
+    return slots(this).attributes.get("id") ?? "";
   }
 
   set id(value: string) {
@@ -1331,7 +1420,7 @@ export class SNElement extends SNNode {
 
   get className(): string | SVGAnimatedString {
     if (this.namespaceURI === SVG_NAMESPACE) return animated(this, "class");
-    return this.attributes.get("class") ?? "";
+    return slots(this).attributes.get("class") ?? "";
   }
 
   set className(value: string) {
@@ -1340,12 +1429,14 @@ export class SNElement extends SNNode {
   }
 
   get classList(): DOMTokenList {
-    this.tokenList ??= new DOMTokenList(this, "class");
-    return this.tokenList;
+    const state = slots(this);
+    state.tokenList ??= tokenList(this, "class");
+    return state.tokenList;
   }
 
   get relList(): DOMTokenList | undefined {
-    if (this.relations != null) return this.relations;
+    const state = slots(this);
+    if (state.relations != null) return state.relations;
     const supported =
       this.localName === "link"
         ? LINK_RELATIONS
@@ -1353,13 +1444,14 @@ export class SNElement extends SNNode {
           ? HYPERLINK_RELATIONS
           : null;
     if (supported == null) return undefined;
-    this.relations = new DOMTokenList(this, "rel", supported);
-    return this.relations;
+    state.relations = tokenList(this, "rel", supported);
+    return state.relations;
   }
 
   get style(): CSSStyleDeclaration {
-    this.styleDeclaration ??= inlineStyle(this);
-    return this.styleDeclaration;
+    const state = slots(this);
+    state.styleDeclaration ??= inlineStyle(this);
+    return state.styleDeclaration;
   }
 
   set style(value: string) {
@@ -1367,8 +1459,9 @@ export class SNElement extends SNNode {
   }
 
   get dataset(): Record<string, string | undefined> {
-    this.datasetProxy ??= dataset(this);
-    return this.datasetProxy;
+    const state = slots(this);
+    state.datasetProxy ??= dataset(this);
+    return state.datasetProxy;
   }
 
   get innerText(): string {
@@ -1402,7 +1495,7 @@ export class SNElement extends SNNode {
   }
 
   get shadowRoot(): SNShadowRoot | null {
-    return this.shadow?.mode === "open" ? this.shadow : null;
+    return slots(this).shadow?.mode === "open" ? slots(this).shadow : null;
   }
 
   attachShadow(init: ShadowRootInit): SNShadowRoot {
@@ -1414,7 +1507,7 @@ export class SNElement extends SNNode {
     return options?.flatten === true
       ? flattened(this)
       : rootOf(this) instanceof SNShadowRoot
-        ? [...this.slotNodes]
+        ? [...slots(this).slotNodes]
         : [];
   }
 
@@ -1425,23 +1518,23 @@ export class SNElement extends SNNode {
   }
 
   assign(...nodes: Array<SNChild>): void {
-    for (const node of this.manualNodes) node.manualSlot = null;
+    for (const node of slots(this).manualNodes) slots(node).manualSlot = null;
     const unique = [...new Set(nodes)];
     for (const node of unique) {
-      const previous = node.manualSlot;
+      const previous = slots(node).manualSlot;
       if (previous != null && previous !== this)
-        previous.manualNodes = previous.manualNodes.filter(
+        slots(previous).manualNodes = slots(previous).manualNodes.filter(
           (other) => other !== node,
         );
-      node.manualSlot = this;
+      slots(node).manualSlot = this;
     }
-    this.manualNodes = unique;
+    slots(this).manualNodes = unique;
     const root = rootOf(this);
     if (root instanceof SNShadowRoot) markSlots(root);
     for (const node of unique) {
-      const host = node.parent;
-      if (host instanceof SNElement && host.shadow != null)
-        markSlots(host.shadow);
+      const host = slots(node).parent;
+      const shadow = host instanceof SNElement ? slots(host).shadow : null;
+      if (shadow != null) markSlots(shadow);
     }
   }
 
@@ -1455,7 +1548,7 @@ export class SNElement extends SNNode {
         "Failed to set the 'outerHTML' property on 'Element': This element's parent is a Document, which may not be modified.",
         "NoModificationAllowedError",
       );
-    const { parent } = this;
+    const { parent } = slots(this);
     if (parent == null) return;
     replaceNode(
       parent,
@@ -1496,7 +1589,7 @@ export class SNElement extends SNNode {
   }
 
   getAttribute(name: string): string | null {
-    return this.attributes.get(attributeName(this, name)) ?? null;
+    return slots(this).attributes.get(attributeName(this, name)) ?? null;
   }
 
   setAttribute(name: string, value: unknown): void {
@@ -1508,15 +1601,15 @@ export class SNElement extends SNNode {
   }
 
   hasAttribute(name: string): boolean {
-    return this.attributes.has(attributeName(this, name));
+    return slots(this).attributes.has(attributeName(this, name));
   }
 
   hasAttributes(): boolean {
-    return this.attributes.size > 0;
+    return slots(this).attributes.size > 0;
   }
 
   getAttributeNames(): Array<string> {
-    return [...this.attributes.keys()];
+    return [...slots(this).attributes.keys()];
   }
 
   toggleAttribute(name: string, isForced?: boolean): boolean {
@@ -1543,19 +1636,19 @@ export class SNElement extends SNNode {
   }
 
   get naturalWidth(): number {
-    return this.imageWidth;
+    return slots(this).imageWidth;
   }
 
   get naturalHeight(): number {
-    return this.imageHeight;
+    return slots(this).imageHeight;
   }
 
   get complete(): boolean {
-    return this.isImageComplete;
+    return slots(this).isImageComplete;
   }
 
   get currentSrc(): string {
-    return this.sourceURL;
+    return slots(this).sourceURL;
   }
 
   set src(next: string) {
@@ -1564,10 +1657,12 @@ export class SNElement extends SNNode {
 
   get href(): string | SVGAnimatedString | undefined {
     if (this.namespaceURI === SVG_NAMESPACE)
-      return URI_REFERENCES.has(this.tag) ? animated(this, "href") : undefined;
-    if (this.namespaceURI !== HTML_NAMESPACE || !HREF_TAGS.has(this.tag))
+      return URI_REFERENCES.has(slots(this).tag)
+        ? animated(this, "href")
+        : undefined;
+    if (this.namespaceURI !== HTML_NAMESPACE || !HREF_TAGS.has(slots(this).tag))
       return undefined;
-    return urlPart(this)?.href ?? this.attributes.get("href") ?? "";
+    return urlPart(this)?.href ?? slots(this).attributes.get("href") ?? "";
   }
 
   set href(value: string) {
@@ -1608,7 +1703,7 @@ export class SNElement extends SNNode {
   }
 
   get action(): string {
-    const action = this.attributes.get("action");
+    const action = slots(this).attributes.get("action");
     return action == null || action === ""
       ? roots().document.URL
       : resolveURL(action);
@@ -1619,7 +1714,7 @@ export class SNElement extends SNNode {
   }
 
   get method(): string {
-    return formMethod(this.attributes.get("method") ?? "get");
+    return formMethod(slots(this).attributes.get("method") ?? "get");
   }
 
   set method(value: string) {
@@ -1627,11 +1722,11 @@ export class SNElement extends SNNode {
   }
 
   get enctype(): string {
-    return formEnctype(this.attributes.get("enctype") ?? "");
+    return formEnctype(slots(this).attributes.get("enctype") ?? "");
   }
 
   get formAction(): string {
-    const action = this.attributes.get("formaction");
+    const action = slots(this).attributes.get("formaction");
     return action == null || action === ""
       ? roots().document.URL
       : resolveURL(action);
@@ -1642,12 +1737,12 @@ export class SNElement extends SNNode {
   }
 
   get formMethod(): string {
-    const method = this.attributes.get("formmethod");
+    const method = slots(this).attributes.get("formmethod");
     return method == null ? "" : formMethod(method);
   }
 
   get formEnctype(): string {
-    const type = this.attributes.get("formenctype");
+    const type = slots(this).attributes.get("formenctype");
     return type == null ? "" : formEnctype(type);
   }
 
@@ -1656,7 +1751,7 @@ export class SNElement extends SNNode {
   }
 
   get length(): number {
-    return this.tag === "select"
+    return slots(this).tag === "select"
       ? this.options.length
       : formControls(this).length;
   }
@@ -1679,26 +1774,27 @@ export class SNElement extends SNNode {
   }
 
   checkValidity(): boolean {
-    return this.tag === "form"
+    return slots(this).tag === "form"
       ? invalidControls(this).length === 0
       : checkControl(this) === "valid";
   }
 
   reportValidity(): boolean {
-    if (this.tag === "form") return isValidAfterReport(this);
+    if (slots(this).tag === "form") return isValidAfterReport(this);
     const result = checkControl(this);
     if (result === "unhandled") reveal(this);
     return result === "valid";
   }
 
   setCustomValidity(message: unknown): void {
-    this.customValidity = String(message);
+    slots(this).customValidity = String(message);
     markValidity();
   }
 
   get validity(): ValidityState {
-    this.validityObject ??= new ValidityState(() => validityOf(this));
-    return this.validityObject;
+    const state = slots(this);
+    state.validityObject ??= new ValidityState(() => validityOf(this));
+    return state.validityObject;
   }
 
   get validationMessage(): string {
@@ -1710,7 +1806,7 @@ export class SNElement extends SNNode {
   }
 
   get htmlFor(): string {
-    return this.attributes.get("for") ?? "";
+    return slots(this).attributes.get("for") ?? "";
   }
 
   set htmlFor(value: string) {
@@ -1718,18 +1814,19 @@ export class SNElement extends SNNode {
   }
 
   get control(): SNElement | null {
-    return this.tag === "label" ? labeledControl(this) : null;
+    return slots(this).tag === "label" ? labeledControl(this) : null;
   }
 
   get labels(): Array<SNElement> {
     return [...descendants(roots().html)].filter(
-      (element) => element.tag === "label" && labeledControl(element) === this,
+      (element) =>
+        slots(element).tag === "label" && labeledControl(element) === this,
     );
   }
 
   get type(): string {
-    const type = this.attributes.get("type") ?? "";
-    switch (this.tag) {
+    const type = slots(this).attributes.get("type") ?? "";
+    switch (slots(this).tag) {
       case "input": {
         const lower = type.toLowerCase();
         return INPUT_TYPES.has(lower) ? lower : "text";
@@ -1739,14 +1836,14 @@ export class SNElement extends SNNode {
         return lower === "reset" || lower === "button" ? lower : "submit";
       }
       case "select": {
-        return this.attributes.has("multiple")
+        return slots(this).attributes.has("multiple")
           ? "select-multiple"
           : "select-one";
       }
       case "fieldset":
       case "output":
       case "textarea": {
-        return this.tag;
+        return slots(this).tag;
       }
       default: {
         return type;
@@ -1759,35 +1856,35 @@ export class SNElement extends SNNode {
   }
 
   get value(): string {
-    if (this.tag === "output") return textOf(this);
-    if (this.tag === "select") {
+    if (slots(this).tag === "output") return textOf(this);
+    if (slots(this).tag === "select") {
       const selected = this.selectedOptions[0];
       return selected?.value ?? "";
     }
-    if (this.tag === "option" && !this.attributes.has("value"))
+    if (slots(this).tag === "option" && !slots(this).attributes.has("value"))
       return textOf(this).trim();
-    const value = this.attributes.get("value");
-    if (this.tag !== "input") return value ?? "";
+    const value = slots(this).attributes.get("value");
+    if (slots(this).tag !== "input") return value ?? "";
     if (this.type === "file") {
-      const first = this.fileList?.[0];
+      const first = slots(this).fileList?.[0];
       return first == null ? "" : `C:\\fakepath\\${first.name}`;
     }
     if (value == null && (this.type === "checkbox" || this.type === "radio"))
       return "on";
-    return sanitizeValue(this.type, value ?? "", this.attributes);
+    return sanitizeValue(this.type, value ?? "", slots(this).attributes);
   }
 
   set value(next: string) {
-    if (this.tag === "output") {
+    if (slots(this).tag === "output") {
       this.textContent = next;
       return;
     }
-    if (this.tag === "select") {
+    if (slots(this).tag === "select") {
       for (const option of this.options)
         option.selected = option.value === next;
       return;
     }
-    if (this.tag === "input" && this.type === "file") {
+    if (slots(this).tag === "input" && this.type === "file") {
       if (next !== "")
         throw new DOMException(
           "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.",
@@ -1797,13 +1894,13 @@ export class SNElement extends SNNode {
       return;
     }
     const previous = this.value;
-    this.isValueDirty = true;
-    this.isUserEdited = false;
+    slots(this).isValueDirty = true;
+    slots(this).isUserEdited = false;
     writeAttribute(
       this,
       "value",
       next,
-      this.tag !== "input" && this.tag !== "textarea",
+      slots(this).tag !== "input" && slots(this).tag !== "textarea",
     );
     if (isSelectable(this) && this.value !== previous) moveCaretToEnd(this);
   }
@@ -1813,12 +1910,14 @@ export class SNElement extends SNNode {
   }
 
   get valueAsNumber(): number {
-    return this.tag === "input" ? valueAsNumber(this.type, this.value) : NaN;
+    return slots(this).tag === "input"
+      ? valueAsNumber(this.type, this.value)
+      : NaN;
   }
 
   get valueAsDate(): Date | null {
     if (
-      this.tag !== "input" ||
+      slots(this).tag !== "input" ||
       !["date", "month", "week", "time"].includes(this.type)
     )
       return null;
@@ -1835,13 +1934,16 @@ export class SNElement extends SNNode {
   }
 
   get options(): Array<SNElement> {
-    return [...descendants(this)].filter((element) => element.tag === "option");
+    return [...descendants(this)].filter(
+      (element) => slots(element).tag === "option",
+    );
   }
 
   get selectedOptions(): Array<SNElement> {
     const { options } = this;
     const selected = options.filter((option) => option.selected);
-    if (selected.length > 0 || this.attributes.has("multiple")) return selected;
+    if (selected.length > 0 || slots(this).attributes.has("multiple"))
+      return selected;
     const fallback = options.find((option) => !option.disabled);
     return fallback == null ? [] : [fallback];
   }
@@ -1857,7 +1959,7 @@ export class SNElement extends SNNode {
   }
 
   get selected(): boolean {
-    return this.attributes.has("selected");
+    return slots(this).attributes.has("selected");
   }
 
   set selected(next: boolean) {
@@ -1865,7 +1967,7 @@ export class SNElement extends SNNode {
   }
 
   get checked(): boolean {
-    return this.attributes.has("checked");
+    return slots(this).attributes.has("checked");
   }
 
   set checked(next: boolean) {
@@ -1889,14 +1991,14 @@ export class SNElement extends SNNode {
   }
 
   get files(): FileList | null {
-    if (this.tag !== "input" || this.type !== "file") return null;
-    this.fileList ??= new FileList();
-    return this.fileList;
+    if (slots(this).tag !== "input" || this.type !== "file") return null;
+    slots(this).fileList ??= new FileList();
+    return slots(this).fileList;
   }
 
   set files(list: FileList | null) {
     if (
-      this.tag !== "input" ||
+      slots(this).tag !== "input" ||
       this.type !== "file" ||
       !(list instanceof FileList)
     )
@@ -1957,7 +2059,7 @@ export class SNElement extends SNNode {
     const end = to == null ? current.end : to >>> 0;
     if (start > end)
       throw new DOMException(
-        `Failed to execute 'setRangeText' on '${this.tag === "textarea" ? "HTMLTextAreaElement" : "HTMLInputElement"}': The provided start value (${start}) is larger than the provided end value (${end}).`,
+        `Failed to execute 'setRangeText' on '${slots(this).tag === "textarea" ? "HTMLTextAreaElement" : "HTMLInputElement"}': The provided start value (${start}) is larger than the provided end value (${end}).`,
         "IndexSizeError",
       );
     const value = this.value;
@@ -2004,7 +2106,7 @@ export class SNElement extends SNNode {
   }
 
   get tabIndex(): number {
-    const raw = this.attributes.get("tabindex")?.trim() ?? "";
+    const raw = slots(this).attributes.get("tabindex")?.trim() ?? "";
     const value = raw === "" ? NaN : Number(raw);
     if (Number.isSafeInteger(value)) return value;
     return isFocusable(this) ? 0 : -1;
@@ -2021,7 +2123,7 @@ export class SNElement extends SNNode {
   getBoundingClientRect(): DOMRect {
     bridge.flush();
     const [x = 0, y = 0, width = 0, height = 0] =
-      nativeHost()?.rect?.(this.nodeId) ?? [];
+      nativeHost()?.rect?.(slots(this).nodeId) ?? [];
     return new DOMRect(x, y, width, height);
   }
 
@@ -2046,7 +2148,7 @@ export class SNElement extends SNNode {
 
   get offsetTop(): number {
     return Math.round(
-      this.getBoundingClientRect().top + roots().html.scrollPosition.y,
+      this.getBoundingClientRect().top + slots(roots().html).scrollPosition.y,
     );
   }
 
@@ -2073,27 +2175,27 @@ export class SNElement extends SNNode {
   }
 
   get scrollTop(): number {
-    return scrollerOf(this).scrollPosition.y;
+    return slots(scrollerOf(this)).scrollPosition.y;
   }
 
   set scrollTop(y: number) {
     const scroller = scrollerOf(this);
     scrollWith(
       scroller,
-      { x: scroller.scrollPosition.x, y },
+      { x: slots(scroller).scrollPosition.x, y },
       { kind: "end", x: false, y: true },
     );
   }
 
   get scrollLeft(): number {
-    return scrollerOf(this).scrollPosition.x;
+    return slots(scrollerOf(this)).scrollPosition.x;
   }
 
   set scrollLeft(x: number) {
     const scroller = scrollerOf(this);
     scrollWith(
       scroller,
-      { x, y: scroller.scrollPosition.y },
+      { x, y: slots(scroller).scrollPosition.y },
       { kind: "end", x: true, y: false },
     );
   }
@@ -2110,8 +2212,8 @@ export class SNElement extends SNNode {
     scrollWith(
       scroller,
       {
-        x: x.left ?? scroller.scrollPosition.x,
-        y: x.top ?? scroller.scrollPosition.y,
+        x: x.left ?? slots(scroller).scrollPosition.x,
+        y: x.top ?? slots(scroller).scrollPosition.y,
       },
       { kind: "end", x: x.left != null, y: x.top != null },
     );
@@ -2129,7 +2231,7 @@ export class SNElement extends SNNode {
     const scroller = scrollerOf(this);
     const dx = delta.left ?? 0;
     const dy = delta.top ?? 0;
-    const { x: left, y: top } = scroller.scrollPosition;
+    const { x: left, y: top } = slots(scroller).scrollPosition;
     scrollWith(
       scroller,
       { x: left + dx, y: top + dy },
@@ -2187,7 +2289,7 @@ export class SNElement extends SNNode {
   }
 
   focus({ preventScroll = false }: { preventScroll?: boolean } = {}): void {
-    const isDelegating = this.shadow?.delegatesFocus === true;
+    const isDelegating = slots(this).shadow?.delegatesFocus === true;
     if (
       isDelegating &&
       focus.element != null &&
@@ -2287,7 +2389,7 @@ function escapeText(text: string): string {
 }
 
 function shadowHTML(element: SNElement, options?: HTMLOptions): string {
-  const root = element.shadow;
+  const root = slots(element).shadow;
   if (
     root == null ||
     options == null ||
@@ -2306,29 +2408,35 @@ function shadowHTML(element: SNElement, options?: HTMLOptions): string {
 }
 
 function openTag(element: SNElement): string {
-  const attributes = [...element.attributes.entries()]
+  const attributes = [...slots(element).attributes.entries()]
     .map(
       ([name, value]) =>
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
     )
     .join("");
   const is =
-    element.customName != null && !element.attributes.has("is")
-      ? ` is="${element.customName}"`
+    slots(element).customName != null && !slots(element).attributes.has("is")
+      ? ` is="${slots(element).customName}"`
       : "";
-  return `<${element.tag}${is}${attributes}>`;
+  return `<${slots(element).tag}${is}${attributes}>`;
 }
 
 function serialize(node: SNChild, options?: HTMLOptions): string {
   if (node instanceof SNText) return escapeText(node.data);
   if (node instanceof SNComment) return `<!--${node.data}-->`;
   const open = openTag(node);
-  if (VOID_TAGS.has(node.tag)) return open;
-  return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${node.tag}>`;
+  if (VOID_TAGS.has(slots(node).tag)) return open;
+  return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${slots(node).tag}>`;
 }
 
 export class SNFragment extends SNNode {
-  readonly kind = "fragment";
+  constructor(
+    nodeId: number,
+    create: (node: SNNode) => NodeSlots = () =>
+      new NodeSlots(nodeId, "fragment"),
+  ) {
+    super(create);
+  }
 
   getElementById(id: string): SNElement | null {
     return elementWithId(this, id);
@@ -2337,7 +2445,7 @@ export class SNFragment extends SNNode {
 
 function elementWithId(root: SNParent, id: string): SNElement | null {
   for (const element of descendants(root))
-    if (element.attributes.get("id") === id) return element;
+    if (slots(element).attributes.get("id") === id) return element;
   return null;
 }
 
@@ -2350,23 +2458,32 @@ type ShadowRootInit = {
 };
 
 export class SNShadowRoot extends SNFragment {
-  readonly host: SNElement;
-  readonly mode: "open" | "closed";
-  readonly delegatesFocus: boolean;
-  readonly slotAssignment: "named" | "manual";
-  readonly clonable: boolean;
-  readonly serializable: boolean;
-  slots = new Set<SNElement>();
-  onslotchange: ((event: Event) => void) | null = null;
-
   constructor(nodeId: number, host: SNElement, init: ShadowRootInit) {
-    super(nodeId);
-    this.host = host;
-    this.mode = init.mode;
-    this.delegatesFocus = init.delegatesFocus === true;
-    this.slotAssignment = init.slotAssignment === "manual" ? "manual" : "named";
-    this.clonable = init.clonable === true;
-    this.serializable = init.serializable === true;
+    super(nodeId, () => new ShadowSlots(nodeId, host, init));
+  }
+
+  get host(): SNElement {
+    return slots(this).host;
+  }
+
+  get mode(): "open" | "closed" {
+    return slots(this).mode;
+  }
+
+  get delegatesFocus(): boolean {
+    return slots(this).delegatesFocus;
+  }
+
+  get slotAssignment(): "named" | "manual" {
+    return slots(this).slotAssignment;
+  }
+
+  get clonable(): boolean {
+    return slots(this).clonable;
+  }
+
+  get serializable(): boolean {
+    return slots(this).serializable;
   }
 
   get innerHTML(): string {
@@ -2451,7 +2568,7 @@ export function isCustomName(name: string): boolean {
 function canHost(element: SNElement): boolean {
   return (
     element.namespaceURI === HTML_NAMESPACE &&
-    (SHADOW_HOSTS.has(element.tag) || isCustomName(element.tag))
+    (SHADOW_HOSTS.has(slots(element).tag) || isCustomName(slots(element).tag))
   );
 }
 
@@ -2463,28 +2580,32 @@ function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
       "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow",
       "NotSupportedError",
     );
-  if (host.shadow != null)
+  if (slots(host).shadow != null)
     throw new DOMException(
       "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
       "NotSupportedError",
     );
   const root = new SNShadowRoot(bridge.id(), host, init);
-  host.shadow = root;
+  slots(host).shadow = root;
   shadows.count += 1;
-  bridge.emit(OP.attachShadow, host.nodeId, root.nodeId);
-  shadowCreated.listener(root);
+  bridge.emit(OP.attachShadow, slots(host).nodeId, slots(root).nodeId);
   markSlots(root);
   return root;
 }
 
 function rootOf(node: SNNode): SNNode | SNDocument {
-  let current = node;
-  while (current.parent != null) current = current.parent;
+  let current: SNNode = node;
+  for (
+    let parent = slots(current).parent;
+    parent != null;
+    parent = slots(parent).parent
+  )
+    current = parent;
   return current === roots().html ? roots().document : current;
 }
 
 function composedParent(node: SNNode): SNNode | null {
-  return node instanceof SNShadowRoot ? node.host : node.parent;
+  return node instanceof SNShadowRoot ? node.host : slots(node).parent;
 }
 
 export function isConnectedNode(node: SNNode): boolean {
@@ -2542,13 +2663,13 @@ setShadows({
 
 function flatParent(node: SNNode): SNNode | null {
   if (shadows.count > 0) settleSlots();
-  return node.assignedTo ?? composedParent(node);
+  return slots(node).assignedTo ?? composedParent(node);
 }
 
 function isSlot(node: SNNode): node is SNElement {
   return (
     node instanceof SNElement &&
-    node.tag === "slot" &&
+    slots(node).tag === "slot" &&
     node.namespaceURI === HTML_NAMESPACE
   );
 }
@@ -2556,8 +2677,8 @@ function isSlot(node: SNNode): node is SNElement {
 function flattened(slot: SNElement): Array<SNChild> {
   if (!(rootOf(slot) instanceof SNShadowRoot)) return [];
   const assigned =
-    slot.slotNodes.length > 0
-      ? slot.slotNodes
+    slots(slot).slotNodes.length > 0
+      ? slots(slot).slotNodes
       : [...nodesOf(slot)].filter(
           (node) => node instanceof SNElement || node instanceof SNText,
         );
@@ -2599,36 +2720,39 @@ function scheduleSlots(): void {
 
 function slotTreeChanged(parent: SNParent): void {
   if (shadows.count === 0) return;
-  if (parent instanceof SNElement && parent.shadow != null)
-    markSlots(parent.shadow);
+  const shadow = parent instanceof SNElement ? slots(parent).shadow : null;
+  if (shadow != null) markSlots(shadow);
   const root = rootOf(parent);
   if (root instanceof SNShadowRoot) markSlots(root);
 }
 
 function slotName(node: SNChild): string | null {
   if (node instanceof SNText) return "";
-  if (node instanceof SNElement) return node.attributes.get("slot") ?? "";
+  if (node instanceof SNElement)
+    return slots(node).attributes.get("slot") ?? "";
   return null;
 }
 
 function slotAssignments(
   root: SNShadowRoot,
-  slots: Array<SNElement>,
+  found: Array<SNElement>,
 ): Map<SNElement, Array<SNChild>> {
   const slottables = [...nodesOf(root.host)].filter(
     (node) => slotName(node) != null,
   );
   const next = new Map<SNElement, Array<SNChild>>();
   const taken = new Set<string>();
-  for (const slot of slots) {
+  for (const slot of found) {
     if (root.slotAssignment === "manual") {
       next.set(
         slot,
-        slot.manualNodes.filter((node) => node.parent === root.host),
+        slots(slot).manualNodes.filter(
+          (node) => slots(node).parent === root.host,
+        ),
       );
       continue;
     }
-    const name = slot.attributes.get("name") ?? "";
+    const name = slots(slot).attributes.get("name") ?? "";
     next.set(
       slot,
       taken.has(name)
@@ -2637,28 +2761,28 @@ function slotAssignments(
     );
     taken.add(name);
   }
-  for (const slot of root.slots) if (!next.has(slot)) next.set(slot, []);
+  for (const slot of slots(root).slots) if (!next.has(slot)) next.set(slot, []);
   return next;
 }
 
 function assignSlots(root: SNShadowRoot): void {
-  const slots = [...descendants(root)].filter((element) => isSlot(element));
-  const next = slotAssignments(root, slots);
-  root.slots = new Set(slots);
+  const found = [...descendants(root)].filter((element) => isSlot(element));
+  const next = slotAssignments(root, found);
+  slots(root).slots = new Set(found);
   for (const [slot, nodes] of next) {
-    const before = slot.slotNodes;
+    const before = slots(slot).slotNodes;
     if (
       before.length === nodes.length &&
       before.every((node, index) => node === nodes[index])
     )
       continue;
     for (const node of before)
-      if (node.assignedTo === slot) node.assignedTo = null;
-    for (const node of nodes) node.assignedTo = slot;
-    slot.slotNodes = nodes;
-    bridge.emit(OP.assignSlot, slot.nodeId, NONE);
+      if (slots(node).assignedTo === slot) slots(node).assignedTo = null;
+    for (const node of nodes) slots(node).assignedTo = slot;
+    slots(slot).slotNodes = nodes;
+    bridge.emit(OP.assignSlot, slots(slot).nodeId, NONE);
     for (const node of nodes)
-      bridge.emit(OP.assignSlot, slot.nodeId, node.nodeId);
+      bridge.emit(OP.assignSlot, slots(slot).nodeId, slots(node).nodeId);
     slotting.signals.add(slot);
     scheduleSlots();
   }
@@ -2673,18 +2797,18 @@ function settleSlots(): void {
 }
 
 function focusDelegate(host: SNElement): SNElement | null {
-  const root = host.shadow;
+  const root = slots(host).shadow;
   if (root?.delegatesFocus !== true) return null;
   let first: SNElement | null = null;
   for (const element of descendants(root)) {
     const target =
-      element.shadow?.delegatesFocus === true
+      slots(element).shadow?.delegatesFocus === true
         ? focusDelegate(element)
         : isFocusable(element)
           ? element
           : null;
     if (target == null) continue;
-    if (element.attributes.has("autofocus")) return target;
+    if (slots(element).attributes.has("autofocus")) return target;
     first ??= target;
   }
   return first;
@@ -2705,8 +2829,8 @@ function hostsOf(element: SNElement | null): Array<SNElement> {
 }
 
 export function* shadowIncluding(root: SNParent): Generator<SNElement> {
-  if (root instanceof SNElement && root.shadow != null)
-    yield* shadowIncluding(root.shadow);
+  const shadow = root instanceof SNElement ? slots(root).shadow : null;
+  if (shadow != null) yield* shadowIncluding(shadow);
   for (const child of nodesOf(root)) {
     if (!(child instanceof SNElement)) continue;
     yield child;
@@ -2717,50 +2841,52 @@ export function* shadowIncluding(root: SNParent): Generator<SNElement> {
 flushStarting.add(settleSlots);
 
 export abstract class SNCharacterData extends SNNode {
-  protected characters: string;
-  abstract override readonly kind: "text" | "comment";
-
-  constructor(nodeId: number, data: string) {
-    super(nodeId);
-    this.characters = data;
+  constructor(nodeId: number, kind: "text" | "comment", data: string) {
+    super(() => new CharacterSlots(nodeId, kind, data));
   }
 
   get data(): string {
-    return this.characters;
+    return slots(this).characters;
   }
 
   set data(text: unknown) {
     const next = String(text);
-    queueCharacterData(this, this.characters);
-    if (this.kind === "comment") {
-      this.characters = next;
+    queueCharacterData(this, slots(this).characters);
+    if (slots(this).kind === "comment") {
+      slots(this).characters = next;
       rangesChanged(this, next.length);
       return;
     }
-    if (next === this.characters) return;
-    this.characters = next;
+    const state = slots(this);
+    if (next === state.characters) return;
+    state.characters = next;
     rangesChanged(this, next.length);
-    bridge.emit(OP.setText, this.nodeId, bridge.string(next));
-    if (this.parent instanceof SNElement && this.parent.tag === "option")
+    bridge.emit(OP.setText, state.nodeId, bridge.string(next));
+    const { parent } = state;
+    if (parent instanceof SNElement && slots(parent).tag === "option")
       markValidity();
-    sheetTextChanged(this.parent);
+    sheetTextChanged(parent);
   }
 
   get length(): number {
-    return this.characters.length;
+    return slots(this).characters.length;
   }
 }
 
 export class SNText extends SNCharacterData {
-  readonly kind = "text";
+  constructor(nodeId: number, data: string) {
+    super(nodeId, "text", data);
+  }
 
   get wholeText(): string {
-    return this.characters;
+    return slots(this).characters;
   }
 }
 
 export class SNComment extends SNCharacterData {
-  readonly kind = "comment";
+  constructor(nodeId: number, data: string) {
+    super(nodeId, "comment", data);
+  }
 }
 
 for (const [type, name] of [
@@ -2908,6 +3034,10 @@ Object.defineProperties(
   SNElement.prototype,
   handlerDescriptors(ELEMENT_EVENTS),
 );
+Object.defineProperties(
+  SNShadowRoot.prototype,
+  handlerDescriptors("slotchange"),
+);
 for (const name of ["HTMLElement", "SVGElement", "MathMLElement"])
   Object.defineProperties(
     interfaces.named(name).prototype,
@@ -2929,12 +3059,12 @@ function newElement(
 export const html = bridge.register(newElement(0, "html"));
 export const body = bridge.register(newElement(BODY_ID, "body"));
 export const head = bridge.register(newElement(bridge.id(), "head"));
-html.first = head;
-html.last = body;
-head.parent = html;
-head.next = body;
-body.parent = html;
-body.prev = head;
+slots(html).first = head;
+slots(html).last = body;
+slots(head).parent = html;
+slots(head).next = body;
+slots(body).parent = html;
+slots(body).prev = head;
 
 export const selection = new Selection(() => {
   const element = focus.element;
@@ -2950,12 +3080,13 @@ function snNode(node: object): SNNode {
 }
 
 function nodeAt(id: number, parentId: number | null): SNNode | null {
-  const element = id === html.nodeId ? html : bridge.element(id);
+  const element = id === slots(html).nodeId ? html : bridge.element(id);
   if (element != null) return element;
   const parent =
-    parentId === html.nodeId ? html : bridge.element(parentId ?? -1);
+    parentId === slots(html).nodeId ? html : bridge.element(parentId ?? -1);
   if (parent == null) return null;
-  for (const child of nodesOf(parent)) if (child.nodeId === id) return child;
+  for (const child of nodesOf(parent))
+    if (slots(child).nodeId === id) return child;
   return null;
 }
 
@@ -2980,7 +3111,7 @@ export function caretPoint(x: number, y: number): [TreeNode, number] | null {
   if (placement === 0 || !(node instanceof SNElement))
     return [treeNode(node), offset];
   if (placement === 2) return [treeNode(node), [...nodesOf(node)].length];
-  const parent = node.parent;
+  const parent = slots(node).parent;
   return parent == null
     ? null
     : [treeNode(parent), [...nodesOf(parent)].indexOf(node)];
@@ -3033,7 +3164,7 @@ export function highlightStyle(
 } | null {
   const found = textQuery<[string, string, boolean, boolean]>({
     op: "highlight",
-    node: element.nodeId,
+    node: slots(element).nodeId,
   });
   if (found == null) return null;
   const [color, background, isSet, isDark] = found;
@@ -3050,7 +3181,11 @@ onRangeGeometry(
 );
 
 onControlSelection((control, { start, end, direction }) => {
-  callHost("selection.set", control.nodeId, { start, end, direction });
+  callHost("selection.set", slots(control as SNElement).nodeId, {
+    start,
+    end,
+    direction,
+  });
 });
 
 function fileLabel(list: FileList | null): string {
@@ -3065,10 +3200,10 @@ function pickFiles(input: SNElement): void {
     );
     return;
   }
-  callHost("file.pick", input.nodeId, {
-    accept: input.attributes.get("accept") ?? "",
-    multiple: input.attributes.has("multiple"),
-    capture: input.attributes.get("capture") ?? null,
+  callHost("file.pick", slots(input).nodeId, {
+    accept: slots(input).attributes.get("accept") ?? "",
+    multiple: slots(input).attributes.has("multiple"),
+    capture: slots(input).attributes.get("capture") ?? null,
   });
 }
 
@@ -3117,9 +3252,23 @@ onHostEvent("selection", (id, detail) => {
 });
 
 export class SNDocument extends EventTarget {
-  private titleText = "";
   declare readonly fonts: FontFaceSet;
-  visibilityState: "visible" | "hidden" = "visible";
+
+  constructor() {
+    super();
+    states.set(this, new DocumentSlots());
+    Object.defineProperty(this, "location", {
+      enumerable: true,
+      get: (): unknown => Reflect.get(globalThis, "location"),
+      set: (value: unknown) => {
+        Reflect.set(globalThis, "location", value);
+      },
+    });
+  }
+
+  get visibilityState(): "visible" | "hidden" {
+    return slots(this).visibilityState;
+  }
 
   get readyState(): string {
     return "complete";
@@ -3238,10 +3387,6 @@ export class SNDocument extends EventTarget {
     return true;
   }
 
-  get location(): unknown {
-    return Reflect.get(globalThis, "location");
-  }
-
   get URL(): string {
     const location: unknown = Reflect.get(globalThis, "location");
     return location == null ? baseURL() : String(location);
@@ -3254,7 +3399,7 @@ export class SNDocument extends EventTarget {
   get baseURI(): string {
     for (const node of nodesOf(head)) {
       const base =
-        node instanceof SNElement && node.tag === "base"
+        node instanceof SNElement && slots(node).tag === "base"
           ? node.getAttribute("href")
           : null;
       if (base != null) return new URL(base, this.URL).href;
@@ -3267,7 +3412,7 @@ export class SNDocument extends EventTarget {
   }
 
   get hidden(): boolean {
-    return this.visibilityState === "hidden";
+    return slots(this).visibilityState === "hidden";
   }
 
   get activeElement(): SNElement {
@@ -3277,15 +3422,15 @@ export class SNDocument extends EventTarget {
 
   get title(): string {
     const element = titleElement();
-    return (element == null ? this.titleText : textOf(element))
+    return (element == null ? slots(this).titleText : textOf(element))
       .replaceAll(/\s+/g, " ")
       .trim();
   }
 
   set title(value: string) {
-    this.titleText = value;
+    slots(this).titleText = value;
     const element = titleElement();
-    if (element != null) element.textContent = this.titleText;
+    if (element != null) element.textContent = slots(this).titleText;
     scheduleFlush();
   }
 
@@ -3298,7 +3443,7 @@ export class SNDocument extends EventTarget {
   }
 
   hasFocus(): boolean {
-    return this.visibilityState === "visible";
+    return slots(this).visibilityState === "visible";
   }
 
   contains(node: SNNode | null): boolean {
@@ -3340,7 +3485,7 @@ export class SNDocument extends EventTarget {
   }
 
   adoptNode<T extends SNNode>(node: T): T {
-    if (node.parent != null) removeNode(asChild(node));
+    if (slots(node).parent != null) removeNode(asChild(node));
     return node;
   }
 
@@ -3373,7 +3518,7 @@ export class SNDocument extends EventTarget {
 
   getElementsByName(name: string): Array<SNElement> {
     return [...descendants(html)].filter(
-      (element) => element.attributes.get("name") === name,
+      (element) => slots(element).attributes.get("name") === name,
     );
   }
 
@@ -3452,7 +3597,7 @@ function createElement(
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
   const element = createBareElement(name, namespace);
-  element.customName = customName;
+  slots(element).customName = customName;
   custom.hooks?.created(element, isSynchronous);
   return element;
 }
@@ -3464,11 +3609,11 @@ export function createBareElement(
   const element = bridge.register(newElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
   if (namespace === HTML_NAMESPACE)
-    bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
+    bridge.emit(OP.createElement, slots(element).nodeId, bridge.string(name));
   else
     bridge.emit(
       OP.createElementNS,
-      element.nodeId,
+      slots(element).nodeId,
       bridge.string(name),
       bridge.string(namespace ?? ""),
     );
@@ -3481,13 +3626,13 @@ export function createBareElement(
 
 function createText(data: string): SNText {
   const text = new SNText(bridge.id(), data);
-  bridge.emit(OP.createText, text.nodeId, bridge.string(data));
+  bridge.emit(OP.createText, slots(text).nodeId, bridge.string(data));
   return text;
 }
 
 function createComment(data: string): SNComment {
   const comment = new SNComment(bridge.id(), data);
-  bridge.emit(OP.createComment, comment.nodeId);
+  bridge.emit(OP.createComment, slots(comment).nodeId);
   return comment;
 }
 
@@ -3500,7 +3645,11 @@ export function parseHTML(
   const namespace =
     context?.namespaceURI === SVG_NAMESPACE ? parse5.NS.SVG : parse5.NS.HTML;
   const parsed = parseFragment(
-    defaultTreeAdapter.createElement(context?.tag ?? fallback, namespace, []),
+    defaultTreeAdapter.createElement(
+      slots(context)?.tag ?? fallback,
+      namespace,
+      [],
+    ),
     markup,
     {},
   );
@@ -3516,7 +3665,7 @@ function declaredShadow(
   node: DefaultTreeAdapterMap["childNode"],
 ): ShadowRootInit | null {
   if (
-    host.shadow != null ||
+    slots(host).shadow != null ||
     !canHost(host) ||
     !defaultTreeAdapter.isElementNode(node) ||
     node.tagName !== "template"
@@ -3582,7 +3731,7 @@ function buildInto(
 
 function createFragment(): SNFragment {
   const fragment = new SNFragment(bridge.id());
-  bridge.emit(OP.createFragment, fragment.nodeId);
+  bridge.emit(OP.createFragment, slots(fragment).nodeId);
   return fragment;
 }
 
@@ -3595,16 +3744,17 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
   if (node instanceof SNComment) return createComment(node.data);
   if (node instanceof SNElement) {
     const copy = createElement(
-      node.tag,
+      slots(node).tag,
       false,
-      node.customName,
+      slots(node).customName,
       node.namespaceURI,
     );
-    for (const [name, value] of node.attributes.entries())
+    for (const [name, value] of slots(node).attributes.entries())
       writeAttribute(copy, name, value);
-    if (node.shadow?.clonable === true) {
-      const root = attachShadow(copy, node.shadow);
-      copyChildren(node.shadow, root);
+    const { shadow } = slots(node);
+    if (shadow?.clonable === true) {
+      const root = attachShadow(copy, shadow);
+      copyChildren(shadow, root);
     }
     if (!isDeep) return copy;
     copyChildren(node, copy);
@@ -3806,10 +3956,10 @@ function scrollWith(
   target: { x: number; y: number },
   request: SnapRequest,
 ): void {
-  const from = request.kind === "end" ? target : scroller.scrollPosition;
+  const from = request.kind === "end" ? target : slots(scroller).scrollPosition;
   const landing = askCore({
     op: "snap",
-    id: scroller.nodeId,
+    id: slots(scroller).nodeId,
     left: from.x,
     top: from.y,
     ...request,
@@ -3830,11 +3980,11 @@ function scrollWith(
     ),
   };
   const isMoving =
-    position.x !== scroller.scrollPosition.x ||
-    position.y !== scroller.scrollPosition.y;
+    position.x !== slots(scroller).scrollPosition.x ||
+    position.y !== slots(scroller).scrollPosition.y;
   if (!isMoving) return;
-  scroller.scrollPosition = position;
-  nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
+  slots(scroller).scrollPosition = position;
+  nativeHost()?.scrollTo?.(slots(scroller).nodeId, position.x, position.y);
   const at = frames.index + 1 + frames.lag;
   if (landing != null) snapChanging(scroller, landing, at);
   queueScroll(scroller, "scroll", at);
@@ -3843,12 +3993,12 @@ function scrollWith(
 }
 
 function didSnapTo(scroller: SNElement, landing: Landing): boolean {
-  const { x, y } = scroller.scrollPosition;
+  const { x, y } = slots(scroller).scrollPosition;
   const left = landing.x == null ? x : Math.round(landing.x);
   const top = landing.y == null ? y : Math.round(landing.y);
   if (left === x && top === y) return false;
-  scroller.scrollPosition = { x: left, y: top };
-  nativeHost()?.scrollTo?.(scroller.nodeId, left, top);
+  slots(scroller).scrollPosition = { x: left, y: top };
+  nativeHost()?.scrollTo?.(slots(scroller).nodeId, left, top);
   return true;
 }
 
@@ -3897,7 +4047,7 @@ export function scrollToFragment(
   target: SNElement | null,
   isTop: boolean,
 ): void {
-  askCore({ op: "snapTarget", target: target?.nodeId ?? null });
+  askCore({ op: "snapTarget", target: slots(target)?.nodeId ?? null });
   frames.lag = frames.isInside ? 0 : 1;
   if (target != null) target.scrollIntoView();
   else if (isTop) html.scrollTo(0, 0);
@@ -3941,15 +4091,15 @@ export function scrollports(
 ): Array<[SNElement, DOMRectLike]> {
   bridge.flush();
   const out: Array<[SNElement, DOMRectLike]> = [];
-  let current = element.parent;
+  let current = slots(element).parent;
   while (current !== body && current !== html && current instanceof SNElement) {
-    if (current.attributes.has("data-sveltenative-surface")) return out;
+    if (slots(current).attributes.has("data-sveltenative-surface")) return out;
     if (
       SCROLLING.has(computedOf(current, "overflow-x")) ||
       SCROLLING.has(computedOf(current, "overflow-y"))
     )
       out.push([current, scrollport(current)]);
-    current = current.parent;
+    current = slots(current).parent;
   }
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   out.push([html, rectFrom(0, 0, width, height)]);
@@ -4017,7 +4167,7 @@ function scrollToFocus(element: SNElement): void {
 function contentSize(element: SNElement): [number, number, number, number] {
   bridge.flush();
   const [width = 0, height = 0, originX = 0, originY = 0] =
-    nativeHost()?.scrollSize?.(element.nodeId) ?? [];
+    nativeHost()?.scrollSize?.(slots(element).nodeId) ?? [];
   return [width, height, originX, originY];
 }
 
@@ -4032,7 +4182,7 @@ function borderOf(
 }
 
 export function computedOf(element: SNElement, property: string): string {
-  return nativeHost()?.computed?.(element.nodeId, property) ?? "";
+  return nativeHost()?.computed?.(slots(element).nodeId, property) ?? "";
 }
 
 const BLOCK_DISPLAYS = new Set([
@@ -4133,7 +4283,7 @@ function collectTextNode(
 }
 
 function rangeSlice(node: SNText, range: Range): string | null {
-  const parent = node.parent;
+  const parent = slots(node).parent;
   if (
     parent instanceof SNElement &&
     computedOf(parent, "user-select") === "none"
@@ -4170,11 +4320,12 @@ function collectText(
   if (!(node instanceof SNElement) || isOutOfContext(node)) return;
   const display = computedOf(node, "display");
   if (display === "none") return;
-  if (node.tag === "br") {
+  if (slots(node).tag === "br") {
     if (computedOf(node, "visibility") === "visible") out.endLine("\n");
     return;
   }
-  const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
+  const breaks =
+    slots(node).tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
   out.lineBreaks(breaks);
   for (const child of nodesOf(node)) collectText(child, out, node, range);
   if (display === "table-cell" && node.nextElementSibling != null)
@@ -4183,13 +4334,13 @@ function collectText(
 }
 
 function isOutOfContext(element: SNElement): boolean {
-  const { parent } = element;
+  const { parent } = slots(element);
   const isSvgParent =
     parent instanceof SNElement &&
     parent.namespaceURI === SVG_NAMESPACE &&
-    parent.tag !== "foreignObject";
+    slots(parent).tag !== "foreignObject";
   return element.namespaceURI === SVG_NAMESPACE
-    ? element.tag !== "svg" && !isSvgParent
+    ? slots(element).tag !== "svg" && !isSvgParent
     : isSvgParent;
 }
 
@@ -4207,7 +4358,7 @@ function isRendered(element: SNElement): boolean {
 
 function rangeText(range: Range): string {
   const root = snNode(range.commonAncestorContainer);
-  const parent = root instanceof SNElement ? root : root.parent;
+  const parent = root instanceof SNElement ? root : slots(root).parent;
   if (!(parent instanceof SNElement) || !isRendered(parent))
     return range.toString();
   const out = new TextBuilder();
@@ -4224,6 +4375,8 @@ function rangeText(range: Range): string {
 }
 
 selectionHooks.text = (range) => rangeText(range);
+selectionHooks.nodeId = (node) =>
+  node instanceof SNNode ? slots(node).nodeId : null;
 
 function renderedText(element: SNElement): string {
   if (!isRendered(element)) return textOf(element);
@@ -4242,7 +4395,7 @@ function* descendants(root: SNParent): Generator<SNElement> {
 
 function byId(id: string): SNElement | null {
   for (const element of descendants(html)) {
-    if (element.attributes.get("id") === id) return element;
+    if (slots(element).attributes.get("id") === id) return element;
   }
   return null;
 }
@@ -4254,7 +4407,7 @@ function closest(
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
     if (isMatch(current)) return current;
-    current = current.parent;
+    current = slots(current).parent;
   }
   return null;
 }
@@ -4263,7 +4416,7 @@ function isInside(ancestor: SNParent, node: SNChild | null): boolean {
   let current: SNParent | SNChild | null = node;
   while (current != null) {
     if (current === ancestor) return true;
-    current = current.parent;
+    current = slots(current).parent;
   }
   return false;
 }
@@ -4274,7 +4427,7 @@ function writeAttribute(
   text: string | null,
   isRecorded = true,
 ): void {
-  const previous = element.attributes.get(name) ?? null;
+  const previous = slots(element).attributes.get(name) ?? null;
   writeRawAttribute(element, name, text, isRecorded);
   const { hooks } = custom;
   if (hooks != null && (text != null || previous != null))
@@ -4283,7 +4436,7 @@ function writeAttribute(
         element,
         name,
         previous,
-        element.attributes.get(name) ?? null,
+        slots(element).attributes.get(name) ?? null,
       );
     });
 }
@@ -4294,12 +4447,12 @@ function writeRawAttribute(
   text: string | null,
   isRecorded: boolean,
 ): void {
-  if (isRecorded && (text != null || element.attributes.has(name)))
-    queueAttribute(element, name, element.attributes.get(name) ?? null);
+  if (isRecorded && (text != null || slots(element).attributes.has(name)))
+    queueAttribute(element, name, slots(element).attributes.get(name) ?? null);
   if (text == null) {
-    if (!element.attributes.has(name)) return;
-    element.attributes.delete(name);
-    bridge.emit(OP.removeAttribute, element.nodeId, bridge.string(name));
+    if (!slots(element).attributes.has(name)) return;
+    slots(element).attributes.delete(name);
+    bridge.emit(OP.removeAttribute, slots(element).nodeId, bridge.string(name));
     if (
       name === "tabindex" &&
       focus.element === element &&
@@ -4313,16 +4466,16 @@ function writeRawAttribute(
     attributeChanged(element, name, null);
     return;
   }
-  if (element.attributes.get(name) === text) return;
-  element.attributes.set(name, text);
+  if (slots(element).attributes.get(name) === text) return;
+  slots(element).attributes.set(name, text);
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
-  if (name === "src" && element.tag === "img")
-    element.isImageComplete = text === "";
+  if (name === "src" && slots(element).tag === "img")
+    slots(element).isImageComplete = text === "";
   if (name === "style") bridge.syncBase();
   bridge.emit(
     OP.setAttribute,
-    element.nodeId,
+    slots(element).nodeId,
     bridge.string(name),
     bridge.string(text),
   );
@@ -4360,7 +4513,7 @@ function isCustomProperty(
 ): boolean {
   if (
     name === "style" ||
-    (element.customName == null && !element.tag.includes("-"))
+    (slots(element).customName == null && !slots(element).tag.includes("-"))
   )
     return false;
   return custom.hooks?.isDefined(element) === true
@@ -4370,43 +4523,62 @@ function isCustomProperty(
 
 function slotAttributeChanged(element: SNElement, name: string): void {
   if (shadows.count === 0) return;
-  if (name === "slot" && element.parent instanceof SNElement)
-    slotTreeChanged(element.parent);
+  const { parent } = slots(element);
+  if (name === "slot" && parent instanceof SNElement) slotTreeChanged(parent);
   if (name !== "name" || !isSlot(element)) return;
   const root = rootOf(element);
   if (root instanceof SNShadowRoot) markSlots(root);
 }
 
+export function tokenList(
+  element: SNElement,
+  attribute: string,
+  supported: ReadonlySet<string> | null = null,
+): DOMTokenList {
+  const list = new DOMTokenList(element, attribute, supported);
+  slots(element).attributes.watch(attribute, () => {
+    syncIndices(list);
+  });
+  return list;
+}
+
 function isPropertyBacked(element: SNElement, name: string): boolean {
-  if (name === "value")
-    return element.tag === "input" || element.tag === "textarea";
-  if (name === "checked") return element.tag === "input";
-  return name === "selected" && element.tag === "option";
+  const { tag } = slots(element);
+  if (name === "value") return tag === "input" || tag === "textarea";
+  if (name === "checked") return tag === "input";
+  return name === "selected" && tag === "option";
+}
+
+function isEmptied(emptied: Set<SNParent>, parent: SNParent | null): boolean {
+  return parent != null && emptied.has(parent);
 }
 
 function detach(node: SNChild): void {
-  const { parent } = node;
+  const state = slots(node);
+  const { parent, prev, next } = state;
   if (parent == null) return;
   slotTreeChanged(parent);
-  if (node.prev == null) parent.first = node.next;
-  else node.prev.next = node.next;
-  if (node.next == null) parent.last = node.prev;
-  else node.next.prev = node.prev;
-  node.parent = null;
-  node.next = null;
-  node.prev = null;
+  if (prev == null) slots(parent).first = next;
+  else slots(prev).next = next;
+  if (next == null) slots(parent).last = prev;
+  else slots(next).prev = prev;
+  state.parent = null;
+  state.next = null;
+  state.prev = null;
 }
 
 function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   detach(node);
-  const prev = anchor == null ? parent.last : anchor.prev;
-  node.parent = parent;
-  node.prev = prev;
-  node.next = anchor;
-  if (prev == null) parent.first = node;
-  else prev.next = node;
-  if (anchor == null) parent.last = node;
-  else anchor.prev = node;
+  const container = slots(parent);
+  const state = slots(node);
+  const prev = anchor == null ? container.last : slots(anchor).prev;
+  state.parent = parent;
+  state.prev = prev;
+  state.next = anchor;
+  if (prev == null) container.first = node;
+  else slots(prev).next = node;
+  if (anchor == null) container.last = node;
+  else slots(anchor).prev = node;
   slotTreeChanged(parent);
 }
 
@@ -4427,19 +4599,24 @@ function placeNode(
       "The new child element contains the parent.",
       "HierarchyRequestError",
     );
-  const previous = node.parent;
+  const previous = slots(node).parent;
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   if (hooks != null && previous != null && isConnectedNode(node))
     customWalk(node, hooks.disconnected);
   if (previous != null) {
     if (isMoveRecorded)
-      queueChildList(previous, [], [node], node.prev, node.next);
+      queueChildList(previous, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, previous);
     rangesRemoving(node, previous);
   }
   attach(parent, node, anchor);
   rangesInserted(node, parent);
-  bridge.emit(OP.insert, parent.nodeId, node.nodeId, anchor?.nodeId ?? NONE);
+  bridge.emit(
+    OP.insert,
+    slots(parent).nodeId,
+    slots(node).nodeId,
+    slots(anchor)?.nodeId ?? NONE,
+  );
   markValidity();
   sheetTextChanged(previous);
   styleChanged(node);
@@ -4474,14 +4651,9 @@ function insertNodesNow(
     nodes.push(...children);
   }
   for (const node of nodes)
-    placeNode(
-      parent,
-      node,
-      anchor,
-      node.parent == null || !emptied.has(node.parent),
-    );
+    placeNode(parent, node, anchor, !isEmptied(emptied, slots(node).parent));
   if (isRecorded)
-    queueChildList(parent, nodes, [], nodes[0]?.prev ?? null, anchor);
+    queueChildList(parent, nodes, [], slots(nodes[0])?.prev ?? null, anchor);
   return nodes;
 }
 
@@ -4511,9 +4683,10 @@ function replaceNode(
   old: SNChild,
 ): void {
   reacting(() => {
-    const { prev } = old;
-    let anchor = old.next;
-    while (anchor != null && items.includes(anchor)) anchor = anchor.next;
+    const { prev } = slots(old);
+    let anchor = slots(old).next;
+    while (anchor != null && items.includes(anchor))
+      anchor = slots(anchor).next;
     removeNode(old, false);
     const added = insertNodes(parent, items, anchor, false);
     queueChildList(parent, added, [old], prev, anchor);
@@ -4531,18 +4704,19 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
     const lost = focus.element;
     focus.element = null;
     hostFocus(lost, 0);
-    if (isTextControl(lost)) nativeHost()?.blur?.(lost.nodeId);
+    if (isTextControl(lost)) nativeHost()?.blur?.(slots(lost).nodeId);
   }
-  const { parent } = node;
+  const { parent } = slots(node);
   if (parent != null) {
-    if (isRecorded) queueChildList(parent, [], [node], node.prev, node.next);
+    if (isRecorded)
+      queueChildList(parent, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, parent);
     rangesRemoving(node, parent);
   }
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   const wasConnected = hooks != null && isConnectedNode(node);
   detach(node);
-  bridge.emit(OP.remove, node.nodeId);
+  bridge.emit(OP.remove, slots(node).nodeId);
   markValidity();
   sheetTextChanged(parent);
   styleChanged(node);
@@ -4554,18 +4728,19 @@ const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
 
 function isSheetOwner(node: SNNode): node is SNElement {
   return (
-    node instanceof SNElement && (node.tag === "style" || node.tag === "link")
+    node instanceof SNElement &&
+    (slots(node).tag === "style" || slots(node).tag === "link")
   );
 }
 
 function sheetTextChanged(parent: SNParent | null): void {
-  if (parent instanceof SNElement && parent.tag === "style")
+  if (parent instanceof SNElement && slots(parent).tag === "style")
     sheetOwners.changed(parent);
 }
 
 function styleChanged(node: SNNode): void {
-  if (node instanceof SNElement && node.tag !== "style") {
-    if (node.tag === "link") sheetOwners.changed(node);
+  if (node instanceof SNElement && slots(node).tag !== "style") {
+    if (slots(node).tag === "link") sheetOwners.changed(node);
     const elements =
       shadows.count === 0 ? descendants(node) : shadowIncluding(node);
     for (const element of elements)
@@ -4575,19 +4750,19 @@ function styleChanged(node: SNNode): void {
   let current: SNNode | null = node;
   while (
     current != null &&
-    !(current instanceof SNElement && current.tag === "style")
+    !(current instanceof SNElement && slots(current).tag === "style")
   )
-    current = current.parent;
+    current = slots(current).parent;
   if (current instanceof SNElement) sheetOwners.changed(current);
 }
 
 export function formOwner(element: SNElement): SNElement | null {
-  const owner = element.attributes.get("form");
+  const owner = slots(element).attributes.get("form");
   if (owner != null) {
     const found = byId(owner);
-    return found?.tag === "form" ? found : null;
+    return slots(found)?.tag === "form" ? found : null;
   }
-  return closest(element, (ancestor) => ancestor.tag === "form");
+  return closest(element, (ancestor) => slots(ancestor).tag === "form");
 }
 
 function associatedEntries(
@@ -4596,7 +4771,7 @@ function associatedEntries(
 ): Array<[string, string | File]> {
   if (value instanceof FormData)
     return [...value.entries()].map(([name, entry]) => [name, entry]);
-  const name = control.attributes.get("name") ?? "";
+  const name = slots(control).attributes.get("name") ?? "";
   if (name === "" || (typeof value !== "string" && !(value instanceof File)))
     return [];
   return [[name, value]];
@@ -4609,7 +4784,7 @@ function formControls(form: SNElement): Array<SNElement> {
   return [...descendants(scope)].filter(
     (element) =>
       formOwner(element) === form &&
-      (element.association != null ||
+      (slots(element).association != null ||
         [
           "button",
           "fieldset",
@@ -4618,8 +4793,8 @@ function formControls(form: SNElement): Array<SNElement> {
           "output",
           "select",
           "textarea",
-        ].includes(element.tag)) &&
-      !(element.tag === "input" && element.type === "image"),
+        ].includes(slots(element).tag)) &&
+      !(slots(element).tag === "input" && element.type === "image"),
   );
 }
 
@@ -4629,21 +4804,21 @@ function controlEntries(
   submitter: SNElement | null,
 ): Array<[string, string | File]> {
   if (
-    control.tag === "button" ||
+    slots(control).tag === "button" ||
     ["submit", "image", "reset", "button"].includes(control.type)
   )
     return control === submitter && !["reset", "button"].includes(control.type)
       ? [[name, control.value]]
       : [];
-  if (control.tag === "select")
+  if (slots(control).tag === "select")
     return control.selectedOptions.map((option) => [name, option.value]);
-  if (control.tag === "textarea")
+  if (slots(control).tag === "textarea")
     return [[name, control.value.replaceAll(/\r\n?/g, "\n")]];
   switch (control.type) {
     case "checkbox":
     case "radio": {
       return control.checked
-        ? [[name, control.attributes.get("value") ?? "on"]]
+        ? [[name, slots(control).attributes.get("value") ?? "on"]]
         : [];
     }
     case "file": {
@@ -4664,17 +4839,18 @@ function formEntries(
 ): Array<[string, string | File]> {
   const entries: Array<[string, string | File]> = [];
   for (const control of formControls(form)) {
-    if (control.association != null) {
+    const { association } = slots(control);
+    if (association != null) {
       if (!isDisabledControl(control))
-        entries.push(...associatedEntries(control, control.association.value));
+        entries.push(...associatedEntries(control, association.value));
       continue;
     }
-    const name = control.attributes.get("name");
+    const name = slots(control).attributes.get("name");
     if (
       name == null ||
       name === "" ||
       control.disabled ||
-      closest(control, (element) => element.tag === "datalist") != null
+      closest(control, (element) => slots(element).tag === "datalist") != null
     )
       continue;
     entries.push(...controlEntries(control, name, submitter));
@@ -4698,8 +4874,8 @@ function formTarget(
   form: SNElement,
   submitter: SNElement | null,
 ): { action: string; method: string } {
-  const action = submitter?.attributes.get("formaction");
-  const method = submitter?.attributes.get("formmethod")?.toLowerCase();
+  const action = slots(submitter)?.attributes.get("formaction");
+  const method = slots(submitter)?.attributes.get("formmethod")?.toLowerCase();
   return {
     action: action == null ? form.action : resolveURL(action),
     method:
@@ -4743,9 +4919,8 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
     return;
   }
   if (method !== "post") return;
-  const enctype = submitter?.attributes.has("formenctype")
-    ? formEnctype(submitter.attributes.get("formenctype") ?? "")
-    : form.enctype;
+  const override = slots(submitter)?.attributes.get("formenctype");
+  const enctype = override == null ? form.enctype : formEnctype(override);
   const body = (
     enctype === "multipart/form-data"
       ? new FormData(form, submitter ?? undefined)
@@ -4782,7 +4957,7 @@ function downloadName(requested: string, response: Response, url: URL): string {
 }
 
 function download(anchor: SNElement, url: URL): void {
-  const requested = anchor.attributes.get("download") ?? "";
+  const requested = slots(anchor).attributes.get("download") ?? "";
   void fetch(url.href)
     .then(async (response) => {
       if (!response.ok) return;
@@ -4812,7 +4987,7 @@ function followLink(anchor: SNElement): void {
   } catch {
     return;
   }
-  const target = anchor.attributes.get("target") ?? "";
+  const target = slots(anchor).attributes.get("target") ?? "";
   const here = new URL(document.URL);
   if (
     anchor.hasAttribute("download") &&
@@ -4870,11 +5045,11 @@ function queryAll(
   const host = nativeHost();
   if (host?.query == null) throw new Error("querying needs a connected host");
   bridge.flush();
-  const ids = host.query(scope.nodeId, selector);
+  const ids = host.query(slots(scope).nodeId, selector);
   if (ids == null) throw invalidSelector(method, owner, selector);
   const found: Array<SNElement> = [];
   for (const id of ids) {
-    const element = id === html.nodeId ? html : bridge.element(id);
+    const element = id === slots(html).nodeId ? html : bridge.element(id);
     if (element != null) found.push(element);
   }
   return found;
@@ -4889,7 +5064,7 @@ function doesMatch(
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
   bridge.flush();
-  const isMatch = host.matches(element.nodeId, selector);
+  const isMatch = host.matches(slots(element).nodeId, selector);
   if (isMatch == null) throw invalidSelector(method, owner, selector);
   return isMatch;
 }
@@ -4990,32 +5165,37 @@ function attributeChanged(
 ): void {
   if (isSheetOwner(element) && SHEET_ATTRIBUTES.has(name))
     sheetOwners.changed(element);
-  if (name === "value" && !element.isValueDirty) element.valueDefault = text;
-  attributeWatchers.get(element.tag)?.(element, name);
+  if (name === "value" && !slots(element).isValueDirty)
+    slots(element).valueDefault = text;
+  attributeWatchers.get(slots(element).tag)?.(element, name);
   if (
-    VALIDATED_TAGS.has(element.tag) ||
-    element.tag === "option" ||
-    element.tag === "optgroup"
+    VALIDATED_TAGS.has(slots(element).tag) ||
+    slots(element).tag === "option" ||
+    slots(element).tag === "optgroup"
   )
     markValidity();
 }
 
 function hasDisabledFlag(element: SNElement): boolean {
-  return FORM_CONTROLS.has(element.tag) && element.attributes.has("disabled");
+  return (
+    FORM_CONTROLS.has(slots(element).tag) &&
+    slots(element).attributes.has("disabled")
+  );
 }
 
 export function isDisabledControl(element: SNElement): boolean {
-  if (element.attributes.has("disabled")) return true;
+  if (slots(element).attributes.has("disabled")) return true;
   let child: SNElement = element;
   for (
-    let parent = element.parent;
+    let parent = slots(element).parent;
     parent instanceof SNElement;
-    parent = parent.parent
+    parent = slots(parent).parent
   ) {
     if (
-      parent.tag === "fieldset" &&
-      parent.attributes.has("disabled") &&
-      parent.children.find((candidate) => candidate.tag === "legend") !== child
+      slots(parent).tag === "fieldset" &&
+      slots(parent).attributes.has("disabled") &&
+      parent.children.find((candidate) => slots(candidate).tag === "legend") !==
+        child
     )
       return true;
     child = parent;
@@ -5024,17 +5204,17 @@ export function isDisabledControl(element: SNElement): boolean {
 }
 
 function willValidate(element: SNElement): boolean {
-  switch (element.tag) {
+  switch (slots(element).tag) {
     case "input": {
       if (
         UNVALIDATED_INPUTS.has(element.type) ||
-        element.attributes.has("readonly")
+        slots(element).attributes.has("readonly")
       )
         return false;
       break;
     }
     case "textarea": {
-      if (element.attributes.has("readonly")) return false;
+      if (slots(element).attributes.has("readonly")) return false;
       break;
     }
     case "select": {
@@ -5045,44 +5225,51 @@ function willValidate(element: SNElement): boolean {
       break;
     }
     default: {
-      if (element.association == null || element.attributes.has("readonly"))
+      if (
+        slots(element).association == null ||
+        slots(element).attributes.has("readonly")
+      )
         return false;
     }
   }
   return (
     !isDisabledControl(element) &&
-    closest(element, (ancestor) => ancestor.tag === "datalist") == null
+    closest(element, (ancestor) => slots(ancestor).tag === "datalist") == null
   );
 }
 
 function isPlaceholderSelected(select: SNElement): boolean {
   const [selected] = select.selectedOptions;
   if (selected == null) return true;
-  const size = Number(select.attributes.get("size") ?? 1);
+  const size = Number(slots(select).attributes.get("size") ?? 1);
   if (size > 1 || select.hasAttribute("multiple")) return false;
   const [first] = select.options;
-  return selected === first && first.parent === select && first.value === "";
+  return (
+    selected === first && slots(first).parent === select && first.value === ""
+  );
 }
 
 function isMissing(element: SNElement): boolean {
-  const isRequired = element.attributes.has("required");
+  const isRequired = slots(element).attributes.has("required");
   if (
-    (element.tag === "textarea" ||
-      (element.tag === "input" && TEXT_ENTRY.has(element.type))) &&
-    (isDisabledControl(element) || element.attributes.has("readonly"))
+    (slots(element).tag === "textarea" ||
+      (slots(element).tag === "input" && TEXT_ENTRY.has(element.type))) &&
+    (isDisabledControl(element) || slots(element).attributes.has("readonly"))
   )
     return false;
-  if (element.tag === "select")
+  if (slots(element).tag === "select")
     return isRequired && isPlaceholderSelected(element);
-  if (element.tag === "textarea") return isRequired && element.value === "";
-  if (element.tag !== "input" || NEVER_MISSING.has(element.type)) return false;
+  if (slots(element).tag === "textarea")
+    return isRequired && element.value === "";
+  if (slots(element).tag !== "input" || NEVER_MISSING.has(element.type))
+    return false;
   switch (element.type) {
     case "radio": {
-      const name = element.attributes.get("name");
+      const name = slots(element).attributes.get("name");
       if (name == null || name === "") return false;
       const group = radioGroup(element);
       return (
-        group.some((radio) => radio.attributes.has("required")) &&
+        group.some((radio) => slots(radio).attributes.has("required")) &&
         group.every((radio) => !radio.checked)
       );
     }
@@ -5099,32 +5286,33 @@ function isMissing(element: SNElement): boolean {
 }
 
 function validityOf(element: SNElement): Validity {
-  if (element.association != null) return element.association.validity;
-  if (!["input", "select", "textarea", "button"].includes(element.tag))
+  const { association } = slots(element);
+  if (association != null) return association.validity;
+  if (!["input", "select", "textarea", "button"].includes(slots(element).tag))
     return { flags: new Set(), message: "" };
   return validate({
     type: element.type,
-    tag: element.tag,
+    tag: slots(element).tag,
     value: element.value,
-    rawValue: element.attributes.get("value") ?? "",
-    defaultValue: element.valueDefault,
-    attributes: element.attributes,
+    rawValue: slots(element).attributes.get("value") ?? "",
+    defaultValue: slots(element).valueDefault,
+    attributes: slots(element).attributes,
     isMissing: isMissing(element),
-    isUserEdited: element.isUserEdited,
-    customMessage: element.customValidity,
+    isUserEdited: slots(element).isUserEdited,
+    customMessage: slots(element).customValidity,
   });
 }
 
 function controlState(element: SNElement): number {
   if (!willValidate(element)) return 0;
   let state = validityOf(element).flags.size === 0 ? VALID : INVALID;
-  if (element.hasUserValidity) state |= USER_VALIDITY;
-  if (element.tag !== "input") return state;
+  if (slots(element).hasUserValidity) state |= USER_VALIDITY;
+  if (slots(element).tag !== "input") return state;
   const range = rangeState(
     element.type,
     element.value,
-    element.attributes,
-    element.valueDefault,
+    slots(element).attributes,
+    slots(element).valueDefault,
   );
   if (range === "in") state |= IN_RANGE;
   else if (range === "out") state |= OUT_OF_RANGE;
@@ -5132,8 +5320,8 @@ function controlState(element: SNElement): number {
 }
 
 function updateValidityState(element: SNElement, state: number): void {
-  if (element.validityState === state) return;
-  element.validityState = state;
+  if (slots(element).validityState === state) return;
+  slots(element).validityState = state;
   emitState(element);
 }
 
@@ -5143,7 +5331,7 @@ function syncValidity(): void {
   const invalid: Array<SNElement> = [];
   const owners: Array<SNElement> = [];
   for (const element of validated) {
-    if (element.tag === "form" || element.tag === "fieldset") {
+    if (slots(element).tag === "form" || slots(element).tag === "fieldset") {
       owners.push(element);
       continue;
     }
@@ -5153,7 +5341,7 @@ function syncValidity(): void {
   }
   for (const owner of owners) {
     const isInvalid = invalid.some((control) =>
-      owner.tag === "form"
+      slots(owner).tag === "form"
         ? formOwner(control) === owner
         : isInside(owner, control),
     );
@@ -5194,9 +5382,9 @@ function reveal(element: SNElement): void {
   const height = nativeHost()?.viewport?.()[1] ?? 0;
   if (rect.top < 0 || rect.bottom > height) element.scrollIntoView();
   hideBubble();
-  bubble.id = element.nodeId;
+  bubble.id = slots(element).nodeId;
   const anchor = element.getBoundingClientRect();
-  callHost("bubble.show", element.nodeId, {
+  callHost("bubble.show", slots(element).nodeId, {
     message: element.validationMessage,
     x: anchor.x,
     y: anchor.y,
@@ -5229,12 +5417,13 @@ function isFocusable(element: SNElement): boolean {
   if (
     hasDisabledFlag(element) ||
     !isConnectedNode(element) ||
-    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null ||
+    closest(element, (ancestor) => slots(ancestor).attributes.has("inert")) !=
+      null ||
     dialogs.hooks?.isBlocked(element) === true
   )
     return false;
-  if (element.attributes.has("tabindex")) return true;
-  switch (element.tag) {
+  if (slots(element).attributes.has("tabindex")) return true;
+  switch (slots(element).tag) {
     case "input": {
       return element.type !== "hidden";
     }
@@ -5244,7 +5433,7 @@ function isFocusable(element: SNElement): boolean {
       return true;
     }
     case "a": {
-      return element.attributes.has("href");
+      return slots(element).attributes.has("href");
     }
     case "summary": {
       return detailsOf(element) != null;
@@ -5256,10 +5445,11 @@ function isFocusable(element: SNElement): boolean {
 }
 
 function detailsOf(summary: SNElement): SNElement | null {
-  const details = summary.parent;
-  if (!(details instanceof SNElement) || details.tag !== "details") return null;
+  const details = slots(summary).parent;
+  if (!(details instanceof SNElement) || slots(details).tag !== "details")
+    return null;
   const first = details.children.find(
-    (child) => child instanceof SNElement && child.tag === "summary",
+    (child) => child instanceof SNElement && slots(child).tag === "summary",
   );
   return first === summary ? details : null;
 }
@@ -5361,7 +5551,7 @@ function fire(target: SNElement, type: string, init: FireInit = {}): Event {
 }
 
 function fireChange(element: SNElement): void {
-  element.hasUserValidity = true;
+  slots(element).hasUserValidity = true;
   markValidity();
   fire(element, "change", { bubbles: true });
 }
@@ -5373,14 +5563,14 @@ function commitChange(element: SNElement): void {
 }
 
 export function focusTo(element: SNElement): void {
-  focusElement(element, false, false, element.tag === "dialog");
+  focusElement(element, false, false, slots(element).tag === "dialog");
 }
 
 export function autofocusDelegate(root: SNElement): SNElement | null {
   for (const element of descendants(root)) {
-    if (!element.attributes.has("autofocus")) continue;
+    if (!slots(element).attributes.has("autofocus")) continue;
     const target =
-      element.shadow?.delegatesFocus === true
+      slots(element).shadow?.delegatesFocus === true
         ? focusDelegate(element)
         : isFocusable(element)
           ? element
@@ -5395,7 +5585,7 @@ export function dialogFocusTarget(dialog: SNElement): SNElement | null {
   if (delegate != null) return delegate;
   for (const element of descendants(dialog)) {
     const target =
-      element.shadow?.delegatesFocus === true
+      slots(element).shadow?.delegatesFocus === true
         ? focusDelegate(element)
         : isFocusable(element)
           ? element
@@ -5415,14 +5605,14 @@ export function setTopLayer(
     const state =
       (entry?.isModal === true ? MODAL_STATE : 0) |
       (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
-    if (element.layerState === state) continue;
-    element.layerState = state;
+    if (slots(element).layerState === state) continue;
+    slots(element).layerState = state;
     emitState(element);
   }
   dialogs.layer = next;
   bridge.emit(
     OP.setTopLayer,
-    bridge.string(next.map((element) => element.nodeId).join(" ")),
+    bridge.string(next.map((element) => slots(element).nodeId).join(" ")),
   );
 }
 
@@ -5447,10 +5637,10 @@ export function elementInScope(
   const root = rootOf(element);
   const scope = root instanceof SNDocument ? html : root;
   if (!(scope instanceof SNElement || scope instanceof SNFragment)) return null;
-  if (scope instanceof SNElement && scope.attributes.get("id") === id)
+  if (scope instanceof SNElement && slots(scope).attributes.get("id") === id)
     return scope;
   for (const candidate of descendants(scope))
-    if (candidate.attributes.get("id") === id) return candidate;
+    if (slots(candidate).attributes.get("id") === id) return candidate;
   return null;
 }
 
@@ -5465,7 +5655,7 @@ function focusElement(
   const previous = focus.element;
   const host = nativeHost();
   if (previous != null) {
-    if (bubble.id === previous.nodeId) hideBubble();
+    if (bubble.id === slots(previous).nodeId) hideBubble();
     commitChange(previous);
     focus.element = null;
     setFocusState(previous, 0);
@@ -5475,7 +5665,7 @@ function focusElement(
       isTextControl(previous) &&
       (next == null || !isTextControl(next))
     )
-      host?.blur?.(previous.nodeId);
+      host?.blur?.(slots(previous).nodeId);
     fire(previous, "blur", { relatedTarget: next });
     fire(previous, "focusout", { bubbles: true, relatedTarget: next });
   }
@@ -5488,17 +5678,19 @@ function focusElement(
     FOCUS | (!focus.isPointer || isTextControl(next) ? FOCUS_VISIBLE : 0),
   );
   hostFocus(next, FOCUS);
-  if (!isFromHost && isTextControl(next)) host?.focus?.(next.nodeId);
+  if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
 }
 
 function isLabelable(element: SNElement): boolean {
-  return LABELABLE.has(element.tag) || element.association != null;
+  return (
+    LABELABLE.has(slots(element).tag) || slots(element).association != null
+  );
 }
 
 function labeledControl(label: SNElement): SNElement | null {
-  const target = label.attributes.get("for");
+  const target = slots(label).attributes.get("for");
   if (target != null) {
     const found = byId(target);
     return found != null && isLabelable(found) ? found : null;
@@ -5506,7 +5698,7 @@ function labeledControl(label: SNElement): SNElement | null {
   for (const element of descendants(label)) {
     if (
       isLabelable(element) &&
-      !(element.tag === "input" && element.type === "hidden")
+      !(slots(element).tag === "input" && element.type === "hidden")
     )
       return element;
   }
@@ -5514,7 +5706,7 @@ function labeledControl(label: SNElement): SNElement | null {
 }
 
 function hasActivation(element: SNElement): boolean {
-  switch (element.tag) {
+  switch (slots(element).tag) {
     case "input": {
       return ["checkbox", "radio", "submit", "reset", "image", "file"].includes(
         element.type,
@@ -5525,7 +5717,7 @@ function hasActivation(element: SNElement): boolean {
       return true;
     }
     case "a": {
-      return element.attributes.has("href");
+      return slots(element).attributes.has("href");
     }
     case "summary": {
       return detailsOf(element) != null;
@@ -5537,15 +5729,15 @@ function hasActivation(element: SNElement): boolean {
 }
 
 function radioGroup(radio: SNElement): Array<SNElement> {
-  const name = radio.attributes.get("name");
+  const name = slots(radio).attributes.get("name");
   if (name == null || name === "") return [radio];
   const form = radio.form;
   const root: SNParent = form ?? html;
   return [...descendants(root)].filter(
     (element) =>
-      element.tag === "input" &&
+      slots(element).tag === "input" &&
       element.type === "radio" &&
-      element.attributes.get("name") === name &&
+      slots(element).attributes.get("name") === name &&
       element.form === form,
   );
 }
@@ -5553,8 +5745,8 @@ function radioGroup(radio: SNElement): Array<SNElement> {
 function submitButtons(form: SNElement): Array<SNElement> {
   return [...descendants(html)].filter(
     (element) =>
-      ((element.tag === "button" && element.type === "submit") ||
-        (element.tag === "input" &&
+      ((slots(element).tag === "button" && element.type === "submit") ||
+        (slots(element).tag === "input" &&
           (element.type === "submit" || element.type === "image"))) &&
       formOwner(element) === form,
   );
@@ -5562,10 +5754,11 @@ function submitButtons(form: SNElement): Array<SNElement> {
 
 function submit(form: SNElement, submitter: SNElement | null): void {
   if (
-    !form.attributes.has("novalidate") &&
-    submitter?.attributes.has("formnovalidate") !== true
+    !slots(form).attributes.has("novalidate") &&
+    slots(submitter)?.attributes.has("formnovalidate") !== true
   ) {
-    for (const control of formControls(form)) control.hasUserValidity = true;
+    for (const control of formControls(form))
+      slots(control).hasUserValidity = true;
     markValidity();
     if (!isValidAfterReport(form)) return;
   }
@@ -5582,20 +5775,22 @@ function reset(form: SNElement): void {
     return;
   for (const element of descendants(html)) {
     if (formOwner(element) !== form) continue;
-    if (element.association != null) {
+    if (slots(element).association != null) {
       custom.hooks?.formReset(element);
       continue;
     }
     if (isTextControl(element))
       element.value =
-        element.tag === "input" ? (element.valueDefault ?? "") : "";
+        slots(element).tag === "input"
+          ? (slots(element).valueDefault ?? "")
+          : "";
     if (
-      element.tag === "input" &&
+      slots(element).tag === "input" &&
       (element.type === "checkbox" || element.type === "radio")
     )
       element.checked = false;
-    element.isValueDirty = false;
-    element.hasUserValidity = false;
+    slots(element).isValueDirty = false;
+    slots(element).hasUserValidity = false;
   }
   markValidity();
 }
@@ -5603,7 +5798,7 @@ function reset(form: SNElement): void {
 type Toggle = { isChanged: boolean; restore: () => void };
 
 function toggle(activator: SNElement | null): Toggle | null {
-  if (activator?.tag !== "input") return null;
+  if (activator == null || slots(activator).tag !== "input") return null;
   if (activator.type === "checkbox") {
     const wasChecked = activator.checked;
     activator.checked = !wasChecked;
@@ -5627,25 +5822,25 @@ function toggle(activator: SNElement | null): Toggle | null {
 }
 
 function activateAfterClick(activator: SNElement, target: SNElement): void {
-  if (activator.tag === "a") {
+  if (slots(activator).tag === "a") {
     followLink(activator);
     return;
   }
-  if (activator.tag === "summary") {
+  if (slots(activator).tag === "summary") {
     const details = detailsOf(activator);
     if (details == null) return;
     details.toggleAttribute("open");
     fire(details, "toggle");
     return;
   }
-  if (activator.tag === "label") {
+  if (slots(activator).tag === "label") {
     const control = labeledControl(activator);
     if (control == null || isInside(control, target)) return;
     if (isTextControl(control)) focusElement(control, false);
     else click(control);
     return;
   }
-  if (activator.tag === "input" && activator.type === "file") {
+  if (slots(activator).tag === "input" && activator.type === "file") {
     pickFiles(activator);
     return;
   }
@@ -5823,7 +6018,7 @@ function clickFocusTarget(target: SNElement): SNElement | null {
   let current: SNNode | null = target;
   while (current != null) {
     if (current instanceof SNElement) {
-      if (current.shadow?.delegatesFocus === true)
+      if (slots(current).shadow?.delegatesFocus === true)
         return focus.element != null &&
           isShadowIncluding(current, focus.element)
           ? focus.element
@@ -5838,7 +6033,7 @@ function clickFocusTarget(target: SNElement): SNElement | null {
 function moveFocus(target: SNElement): void {
   focus.isPointer = true;
   const focusable = clickFocusTarget(target);
-  const label = closest(target, (element) => element.tag === "label");
+  const label = closest(target, (element) => slots(element).tag === "label");
   const isOwnLabel =
     focusable == null &&
     label != null &&
@@ -5859,7 +6054,7 @@ function implicitSubmit(input: SNElement): void {
   const fields = [...descendants(html)].filter(
     (element) =>
       element.form === form &&
-      element.tag === "input" &&
+      slots(element).tag === "input" &&
       isTextControl(element),
   );
   if (fields.length <= 1) submit(form, null);
@@ -5880,12 +6075,12 @@ export function hostInput(id: number, value: string): void {
     ? { ...controlSelection(element) }
     : null;
   const previous = element.value.length;
-  element.isValueDirty = true;
+  slots(element).isValueDirty = true;
   writeAttribute(
     element,
     "value",
     value,
-    element.tag !== "input" && element.tag !== "textarea",
+    slots(element).tag !== "input" && slots(element).tag !== "textarea",
   );
   if (selected != null) {
     const caret = selected.end + element.value.length - previous;
@@ -5894,7 +6089,7 @@ export function hostInput(id: number, value: string): void {
       isPushed: false,
     });
   }
-  element.isUserEdited = true;
+  slots(element).isUserEdited = true;
   markValidity();
   if (element === focus.element) focus.isEdited = true;
   fire(element, "input", {
@@ -5922,7 +6117,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
     const press = fire(element, "keypress", { ...init, charCode: 13 });
     isDefault = !press.defaultPrevented;
   }
-  if (isDefault && key === "Enter" && element.tag === "input") {
+  if (isDefault && key === "Enter" && slots(element).tag === "input") {
     isDefault = false;
     if (isTextControl(element)) {
       commitChange(element);
@@ -5938,18 +6133,18 @@ export function emulateTyping(
   text: string,
   settle: () => void,
 ): void {
-  if (focus.element !== element) hostFocused(element.nodeId);
+  if (focus.element !== element) hostFocused(slots(element).nodeId);
   const [first = "", ...rest] = text.split("\n");
   const append = (suffix: string): void => {
-    hostInput(element.nodeId, element.value + suffix);
+    hostInput(slots(element).nodeId, element.value + suffix);
     moveCaretToEnd(element);
   };
   if (first !== "") append(first);
   for (const segment of rest) {
     settle();
-    const isDefault = shouldInsertKey(element.nodeId, "Enter");
+    const isDefault = shouldInsertKey(slots(element).nodeId, "Enter");
     settle();
-    if (isDefault && element.tag === "textarea") append("\n");
+    if (isDefault && slots(element).tag === "textarea") append("\n");
     if (segment !== "") append(segment);
   }
   settle();
@@ -5960,7 +6155,7 @@ export function clear(): void {
   resetActivation();
   for (const child of nodesOf(body)) {
     detach(child);
-    bridge.emit(OP.remove, child.nodeId);
+    bridge.emit(OP.remove, slots(child).nodeId);
     styleChanged(child);
   }
   bridge.flush();
@@ -6000,7 +6195,7 @@ function accessibilityClick(target: SNElement): void {
 
 function setControlValue(element: SNElement, value: string): void {
   element.value = value;
-  element.isUserEdited = true;
+  slots(element).isUserEdited = true;
   fire(element, "input", { bubbles: true });
   fireChange(element);
 }
@@ -6010,7 +6205,7 @@ function attributeNumber(
   name: string,
   fallback: number,
 ): number {
-  const raw = element.attributes.get(name) ?? "";
+  const raw = slots(element).attributes.get(name) ?? "";
   if (raw.trim() === "") return fallback;
   const value = Number(raw);
   return Number.isFinite(value) ? value : fallback;
@@ -6018,8 +6213,8 @@ function attributeNumber(
 
 function didStepAria(element: SNElement, direction: number): boolean {
   const isVertical =
-    element.attributes.get("aria-orientation") === "vertical" ||
-    element.attributes.get("role") === "spinbutton";
+    slots(element).attributes.get("aria-orientation") === "vertical" ||
+    slots(element).attributes.get("role") === "spinbutton";
   const [down, up] = isVertical
     ? ["ArrowDown", "ArrowUp"]
     : ["ArrowLeft", "ArrowRight"];
@@ -6031,9 +6226,12 @@ function didStepAria(element: SNElement, direction: number): boolean {
 
 function didStepRange(element: SNElement, direction: number): boolean {
   if (element.disabled) return false;
-  if (element.tag !== "input" || !["range", "number"].includes(element.type))
+  if (
+    slots(element).tag !== "input" ||
+    !["range", "number"].includes(element.type)
+  )
     return didStepAria(element, direction);
-  if (element.attributes.has("readonly")) return false;
+  if (slots(element).attributes.has("readonly")) return false;
   const isRange = element.type === "range";
   const min = attributeNumber(element, "min", isRange ? 0 : -Infinity);
   const max = Math.max(
@@ -6058,7 +6256,7 @@ function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
     scroller === html
       ? (nativeHost()?.viewport?.() ?? [0, 0])
       : [scroller.clientWidth, scroller.clientHeight];
-  const { x, y } = scroller.scrollPosition;
+  const { x, y } = slots(scroller).scrollPosition;
   scrollWith(
     scroller,
     { x: x + dx * width, y: y + dy * height },
@@ -6081,9 +6279,9 @@ function didClick(element: SNElement): boolean {
 
 function didToggle(element: SNElement, isExpand: boolean): boolean {
   const isOpen =
-    element.tag === "summary"
-      ? (detailsOf(element)?.attributes.has("open") ?? false)
-      : element.attributes.get("aria-expanded") === "true";
+    slots(element).tag === "summary"
+      ? (slots(detailsOf(element))?.attributes.has("open") ?? false)
+      : slots(element).attributes.get("aria-expanded") === "true";
   if (isOpen === isExpand || hasDisabledFlag(element)) return false;
   accessibilityClick(element);
   return true;
@@ -6092,7 +6290,7 @@ function didToggle(element: SNElement, isExpand: boolean): boolean {
 function didSetValue(element: SNElement, value: string): boolean {
   if (
     element.disabled ||
-    element.attributes.has("readonly") ||
+    slots(element).attributes.has("readonly") ||
     !(isTextControl(element) || element.type === "range")
   )
     return false;
@@ -6134,7 +6332,9 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     },
     customAction: (element, value) => {
       const target = bridge.element(Number(value));
-      const ids = (element.attributes.get("aria-actions") ?? "").split(/\s+/);
+      const ids = (slots(element).attributes.get("aria-actions") ?? "").split(
+        /\s+/,
+      );
       if (target == null || hasDisabledFlag(target) || !ids.includes(target.id))
         return false;
       accessibilityClick(target);
@@ -6162,7 +6362,7 @@ const keyboard: { spaced: SNElement | null } = { spaced: null };
 
 function keyRole(element: SNElement): string | null {
   if (hasDisabledFlag(element)) return null;
-  switch (element.tag) {
+  switch (slots(element).tag) {
     case "button": {
       return "button";
     }
@@ -6171,7 +6371,7 @@ function keyRole(element: SNElement): string | null {
     }
     case "a":
     case "area": {
-      return element.attributes.has("href") ? "link" : null;
+      return slots(element).attributes.has("href") ? "link" : null;
     }
     case "input": {
       if (BUTTON_INPUTS.has(element.type)) return "button";
@@ -6264,7 +6464,10 @@ export function didHostKey(
   const codes = HARDWARE_KEYS[key];
   if (codes == null) return false;
   const target = focus.element ?? body;
-  if (key !== "Tab" && (isTextControl(target) || target.tag === "select"))
+  if (
+    key !== "Tab" &&
+    (isTextControl(target) || slots(target).tag === "select")
+  )
     return false;
   const init = {
     bubbles: true,
@@ -6292,7 +6495,7 @@ export function didPerformAction(
   action: string,
   value = "",
 ): boolean {
-  const element = id === html.nodeId ? html : bridge.element(id);
+  const element = id === slots(html).nodeId ? html : bridge.element(id);
   const handler = ACTIONS[action];
   return element != null && (handler?.(element, value) ?? false);
 }
@@ -6306,17 +6509,17 @@ function resolveURL(url: string): string {
 }
 
 function sourceOf(element: SNElement): string {
-  const src = element.attributes.get("src") ?? "";
+  const src = slots(element).attributes.get("src") ?? "";
   return src === "" ? "" : resolveURL(src);
 }
 
 export function hostLoaded(id: number, width: number, height: number): void {
   const element = bridge.element(id);
   if (element == null) return;
-  element.imageWidth = width;
-  element.imageHeight = height;
-  element.isImageComplete = true;
-  element.sourceURL = sourceOf(element);
+  slots(element).imageWidth = width;
+  slots(element).imageHeight = height;
+  slots(element).isImageComplete = true;
+  slots(element).sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, Math.round(width), Math.round(height));
   fire(element, "load");
 }
@@ -6324,10 +6527,10 @@ export function hostLoaded(id: number, width: number, height: number): void {
 export function hostFailed(id: number): void {
   const element = bridge.element(id);
   if (element == null) return;
-  element.imageWidth = 0;
-  element.imageHeight = 0;
-  element.isImageComplete = true;
-  element.sourceURL = sourceOf(element);
+  slots(element).imageWidth = 0;
+  slots(element).imageHeight = 0;
+  slots(element).isImageComplete = true;
+  slots(element).sourceURL = sourceOf(element);
   bridge.emit(OP.setNaturalSize, id, 0, 0);
   fire(element, "error");
 }
@@ -6335,7 +6538,7 @@ export function hostFailed(id: number): void {
 export function hostScrolled(id: number, x: number, y: number): void {
   const element = id === 0 ? html : bridge.element(id);
   if (element == null) return;
-  const from = element.scrollPosition;
+  const from = slots(element).scrollPosition;
   const pixel =
     0.75 /
     Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
@@ -6343,11 +6546,11 @@ export function hostScrolled(id: number, x: number, y: number): void {
     beginFrame();
     const start = gestures.get(element) ?? from;
     gestures.set(element, start);
-    element.scrollPosition = { x, y };
+    slots(element).scrollPosition = { x, y };
     queueScroll(element, "scroll", frames.index);
     const pending = askCore({
       op: "pending",
-      id: element.nodeId,
+      id: slots(element).nodeId,
       left: x,
       top: y,
       x: x !== start.x,
@@ -6365,7 +6568,7 @@ export function hostScrollEnded(id: number): void {
   beginFrame();
   const snapped = askCore({
     op: "snapped",
-    id: element.nodeId,
+    id: slots(element).nodeId,
   }) as Targets | null;
   if (snapped != null) snapChange(element, snapped, frames.index);
   queueScroll(element, "scrollend", frames.index);
@@ -6384,7 +6587,7 @@ export default createRenderer<{
   createText,
   createComment,
   getNodeType(node) {
-    return node.kind;
+    return slots(node).kind;
   },
   getText(node) {
     return node.data;
@@ -6393,7 +6596,7 @@ export default createRenderer<{
     node.data = text;
   },
   getAttribute(element, name) {
-    return element.attributes.get(name) ?? null;
+    return slots(element).attributes.get(name) ?? null;
   },
   setAttribute(element, name, value: unknown) {
     if (isCustomProperty(element, name, value)) {
@@ -6411,19 +6614,19 @@ export default createRenderer<{
     writeAttribute(element, name, null);
   },
   hasAttribute(element, name) {
-    return element.attributes.has(name);
+    return slots(element).attributes.has(name);
   },
   getFirstChild(node) {
-    return node.first;
+    return slots(node).first;
   },
   getLastChild(node) {
-    return node.last;
+    return slots(node).last;
   },
   getNextSibling(node) {
-    return node.next;
+    return slots(node).next;
   },
   getParent(node) {
-    return node.parent;
+    return slots(node).parent;
   },
   insert(parent, node, anchor) {
     insertNode(parent, node, anchor);

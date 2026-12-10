@@ -18,36 +18,58 @@ function detach(attribute: Attr, value: string): Attr {
   return attribute;
 }
 
-export class Attr {
-  readonly name: string;
-  readonly namespaceURI = null;
-  readonly prefix = null;
-  readonly specified = true;
-  readonly nodeType = 2;
+const names = new WeakMap<Attr, string>();
 
+function nameOf(attribute: Attr): string {
+  const name = names.get(attribute);
+  if (name == null) throw new TypeError("Illegal invocation");
+  return name;
+}
+
+export class Attr {
   constructor(name: string, binding: Binding) {
-    this.name = name;
+    names.set(this, name);
     bindings.set(this, binding);
   }
 
+  get name(): string {
+    return nameOf(this);
+  }
+
   get localName(): string {
-    return this.name;
+    return nameOf(this);
   }
 
   get nodeName(): string {
-    return this.name;
+    return nameOf(this);
+  }
+
+  get namespaceURI(): null {
+    return null;
+  }
+
+  get prefix(): null {
+    return null;
+  }
+
+  get specified(): boolean {
+    return true;
+  }
+
+  get nodeType(): number {
+    return 2;
   }
 
   get value(): string {
     const binding = bindingOf(this);
     return "map" in binding
-      ? (binding.map.get(this.name) ?? "")
+      ? (binding.map.get(nameOf(this)) ?? "")
       : binding.value;
   }
 
   set value(next: string) {
     const binding = bindingOf(this);
-    if ("owner" in binding) binding.owner.setAttribute(this.name, next);
+    if ("owner" in binding) binding.owner.setAttribute(nameOf(this), next);
     else bindings.set(this, { value: next });
   }
 
@@ -65,29 +87,20 @@ export class Attr {
   }
 }
 
-export class AttributeMap implements Iterable<Attr> {
-  private readonly names = new Map<string, string>();
-  private readonly nodes = new Map<string, Attr>();
-  private readonly owner: Owner;
-  [index: number]: Attr | undefined;
+const stores = new WeakMap<NamedNodeMap, AttributeMap>();
+
+export class AttributeMap {
+  readonly names = new Map<string, string>();
+  readonly nodes = new Map<string, Attr>();
+  readonly owner: Owner;
+  facade: NamedNodeMap | null = null;
+  watchers: Map<string, () => void> | null = null;
 
   constructor(owner: Owner) {
     this.owner = owner;
   }
 
-  private reindex(previous: number): void {
-    const names = [...this.names.keys()];
-    for (const [index, name] of names.entries())
-      Object.defineProperty(this, index, {
-        configurable: true,
-        enumerable: true,
-        get: () => this.node(name),
-      });
-    for (let index = names.length; index < previous; index++)
-      Reflect.deleteProperty(this, index);
-  }
-
-  private node(name: string): Attr {
+  node(name: string): Attr {
     const found = this.nodes.get(name);
     if (found != null) return found;
     const created = new Attr(name, { owner: this.owner, map: this });
@@ -96,10 +109,6 @@ export class AttributeMap implements Iterable<Attr> {
   }
 
   get size(): number {
-    return this.names.size;
-  }
-
-  get length(): number {
     return this.names.size;
   }
 
@@ -114,29 +123,38 @@ export class AttributeMap implements Iterable<Attr> {
   set(name: string, value: string): this {
     const isNew = !this.names.has(name);
     this.names.set(name, value);
-    if (isNew) this.reindex(this.names.size - 1);
+    if (isNew && this.facade != null) index(this.facade, this);
+    this.watchers?.get(name)?.();
     return this;
   }
 
   delete(name: string): boolean {
-    const previous = this.names.size;
     const value = this.names.get(name);
     if (value == null) return false;
+    const before = this.facade == null ? null : [...this.names.keys()];
     this.names.delete(name);
     const node = this.nodes.get(name);
     if (node != null) detach(node, value);
     this.nodes.delete(name);
-    this.reindex(previous);
+    if (this.facade != null) index(this.facade, this, before);
+    this.watchers?.get(name)?.();
     return true;
   }
 
   clear(): void {
-    const previous = this.names.size;
+    const before = this.facade == null ? null : [...this.names.keys()];
     for (const [name, node] of this.nodes)
       detach(node, this.names.get(name) ?? "");
     this.names.clear();
     this.nodes.clear();
-    this.reindex(previous);
+    if (this.facade != null) index(this.facade, this, before);
+    const watchers = this.watchers?.values() ?? [];
+    for (const watcher of watchers) watcher();
+  }
+
+  watch(name: string, watcher: () => void): void {
+    this.watchers ??= new Map();
+    this.watchers.set(name, watcher);
   }
 
   keys(): MapIterator<string> {
@@ -151,29 +169,104 @@ export class AttributeMap implements Iterable<Attr> {
     return this.names.entries();
   }
 
+  get facadeMap(): NamedNodeMap {
+    if (this.facade == null) {
+      const facade: NamedNodeMap = Reflect.construct(
+        Object,
+        [],
+        NamedNodeMap,
+      ) as NamedNodeMap;
+      stores.set(facade, this);
+      this.facade = facade;
+      index(facade, this);
+    }
+    return this.facade;
+  }
+}
+
+function storeOf(map: NamedNodeMap): AttributeMap {
+  const store = stores.get(map);
+  if (store == null) throw new TypeError("Illegal constructor");
+  return store;
+}
+
+function isNamedVisible(name: string): boolean {
+  return !/^\d+$/.test(name) && !Reflect.has(NamedNodeMap.prototype, name);
+}
+
+function index(
+  facade: NamedNodeMap,
+  store: AttributeMap,
+  before: Array<string> | null = null,
+): void {
+  const removed = before ?? [];
+  for (const name of removed)
+    if (!store.names.has(name) && isNamedVisible(name))
+      Reflect.deleteProperty(facade, name);
+  const current = [...store.names.keys()];
+  for (const [position, name] of current.entries()) {
+    Object.defineProperty(facade, position, {
+      configurable: true,
+      enumerable: true,
+      get: () => store.node(name),
+    });
+    if (isNamedVisible(name))
+      Object.defineProperty(facade, name, {
+        configurable: true,
+        enumerable: false,
+        get: () => store.node(name),
+      });
+  }
+  for (
+    let position = current.length;
+    position < (before?.length ?? 0);
+    position++
+  )
+    Reflect.deleteProperty(facade, position);
+}
+
+export class NamedNodeMap {
+  [index: number]: Attr;
+
+  constructor() {
+    throw new TypeError("Illegal constructor");
+  }
+
+  get length(): number {
+    return storeOf(this).names.size;
+  }
+
   item(index: number): Attr | null {
-    const name = [...this.names.keys()][index];
-    return name == null ? null : this.node(name);
+    const store = storeOf(this);
+    const name = [...store.names.keys()][index];
+    return name == null ? null : store.node(name);
   }
 
   getNamedItem(name: string): Attr | null {
+    const store = storeOf(this);
     const key = name.toLowerCase();
-    return this.names.has(key) ? this.node(key) : null;
+    return store.names.has(key) ? store.node(key) : null;
   }
 
   getNamedItemNS(_namespace: string | null, name: string): Attr | null {
-    return this.names.has(name) ? this.node(name) : null;
+    const store = storeOf(this);
+    return store.names.has(name) ? store.node(name) : null;
   }
 
   setNamedItem(attribute: Attr): Attr | null {
+    const store = storeOf(this);
     const previous = this.getNamedItem(attribute.name);
     if (previous === attribute) return attribute;
     const value = previous?.value ?? "";
-    this.nodes.delete(attribute.name);
-    this.owner.setAttribute(attribute.name, attribute.value);
-    this.nodes.set(attribute.name, attribute);
-    bindings.set(attribute, { owner: this.owner, map: this });
+    store.nodes.delete(attribute.name);
+    store.owner.setAttribute(attribute.name, attribute.value);
+    store.nodes.set(attribute.name, attribute);
+    bindings.set(attribute, { owner: store.owner, map: store });
     return previous == null ? null : detach(previous, value);
+  }
+
+  setNamedItemNS(attribute: Attr): Attr | null {
+    return this.setNamedItem(attribute);
   }
 
   removeNamedItem(name: string): Attr {
@@ -183,11 +276,23 @@ export class AttributeMap implements Iterable<Attr> {
         `Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name '${name}' was found.`,
         "NotFoundError",
       );
-    this.owner.removeAttribute(found.name);
+    storeOf(this).owner.removeAttribute(found.name);
+    return found;
+  }
+
+  removeNamedItemNS(_namespace: string | null, name: string): Attr {
+    const found = this.getNamedItemNS(_namespace, name);
+    if (found == null)
+      throw new DOMException(
+        `Failed to execute 'removeNamedItemNS' on 'NamedNodeMap': No item with name '${name}' was found.`,
+        "NotFoundError",
+      );
+    storeOf(this).owner.removeAttribute(found.name);
     return found;
   }
 
   *[Symbol.iterator](): Generator<Attr> {
-    for (const name of this.names.keys()) yield this.node(name);
+    const store = storeOf(this);
+    for (const name of store.names.keys()) yield store.node(name);
   }
 }

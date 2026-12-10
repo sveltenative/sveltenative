@@ -1,4 +1,4 @@
-import { document, flush, nativeHost } from "#renderer";
+import { flush, nativeHost, SNDocument } from "#renderer";
 import {
   DOMException,
   Event,
@@ -416,9 +416,10 @@ export class FontFaceSet extends EventTarget {
 const fonts = new FontFaceSet();
 
 export function installFonts(): Record<string, unknown> {
-  Object.defineProperty(document, "fonts", {
-    value: fonts,
+  Object.defineProperty(SNDocument.prototype, "fonts", {
     configurable: true,
+    enumerable: true,
+    get: () => fonts,
   });
   const host = nativeHost();
   if (host != null)

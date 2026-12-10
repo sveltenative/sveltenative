@@ -11,10 +11,7 @@ export type Dismissal = {
   escapeKeydownBehavior?: Behavior | undefined;
 };
 
-export function nodeId(element: Element | null): number | null {
-  const id: unknown = element == null ? null : Reflect.get(element, "nodeId");
-  return typeof id === "number" ? id : null;
-}
+export { nodeIdOf as nodeId } from "@sveltenative/core/internal/native";
 
 function isCloseAllowed(behavior: Behavior | undefined): boolean {
   return (
