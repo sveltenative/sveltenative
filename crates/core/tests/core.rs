@@ -2635,3 +2635,51 @@ fn svg_references_follow_the_first_id_in_the_document() {
     core.apply(&[op::REMOVE, earlier], &[]).expect("removed");
     assert_eq!(color(&mut core), (0, 255));
 }
+
+#[test]
+fn hit_probes_ignore_float_error_at_device_pixel_edges() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0 } .box { height: 600px } .top { height: calc(1492px / 3) } .edge { height: 16px }",
+    );
+    let container = b.element(BODY, "div", &[("class", "box")]);
+    b.element(container, "div", &[("class", "top")]);
+    let edge = b.element(container, "div", &[("class", "edge")]);
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 3.0,
+        ..Env::default()
+    });
+    for y in [(1540.0_f32 / 3.0).next_up(), 513.3334, 513.334] {
+        assert_eq!(core.hit_test(10.0, y), Some(container), "{y}");
+    }
+    assert_eq!(core.hit_test(10.0, 513.0), Some(edge));
+}
+
+#[test]
+fn em_sized_line_heights_and_picker_icons_truncate_in_device_units() {
+    let mut b = Builder::new();
+    b.sheet("body { margin: 0 } p { margin: 0; width: 300px; font-size: 16px; line-height: 1.5 }");
+    let raised = b.element(BODY, "p", &[]);
+    b.text(raised, "ab ");
+    let sup = b.element(raised, "sup", &[]);
+    b.text(sup, "1");
+    let lowered = b.element(BODY, "p", &[]);
+    b.text(lowered, "ab ");
+    let sub = b.element(lowered, "sub", &[]);
+    b.text(sub, "1");
+    let date = b.element(BODY, "input", &[("type", "date"), ("value", "2026-12-10")]);
+    let mut core = b.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.0,
+        ..Env::default()
+    });
+    let height = |core: &mut Core, id| core.frame(id).map(|frame| frame.height);
+    assert_eq!(height(&mut core, raised), Some(26.828_125));
+    assert_eq!(height(&mut core, lowered), Some(3417.0 / 128.0));
+    assert_eq!(height(&mut core, date), Some(21.328_125));
+}

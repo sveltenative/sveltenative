@@ -1001,8 +1001,9 @@ fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
     match style.line_height {
         LineHeight::Number(number) => {
             let scale = crate::device::scale();
-            let font = f64::from(style.font_size * scale);
-            ((f64::from(number) * font * 64.0).floor() / 64.0 / f64::from(scale)) as f32
+            let font = (style.font_size * scale * 64.0).round() / 64.0;
+            let percent = (f64::from(number) * 100.0) as f32;
+            (font * percent / 100.0 * 64.0).trunc() / 64.0 / scale
         }
         _ => floor64(style.used_line_height(normal)),
     }
