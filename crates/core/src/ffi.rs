@@ -637,6 +637,7 @@ fn node_of(
             rtl,
             word_spacing,
             opacity,
+            ..
         } => (Some(&**text), *baseline, *rtl, *word_spacing, *opacity),
         _ => (None, 0.0, false, 0.0, 1.0),
     };
@@ -1471,6 +1472,17 @@ pub unsafe extern "C" fn sn_core_animations(core: *mut SnCore, request: SnStr) -
     let core = unsafe { &mut *core };
     let request = unsafe { request.to_string() };
     core.value = core.core.animation_request(&request);
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live and `request` valid. The result stays valid until the next call on
+/// `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_text(core: *mut SnCore, request: SnStr) -> SnStr {
+    let core = unsafe { &mut *core };
+    let request = unsafe { request.to_string() };
+    core.value = core.core.text_request(&request);
     SnStr::of(&core.value)
 }
 

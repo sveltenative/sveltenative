@@ -373,6 +373,8 @@ bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
 
+SnStr sn_core_text(SnCore *core, SnStr request);
+
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);

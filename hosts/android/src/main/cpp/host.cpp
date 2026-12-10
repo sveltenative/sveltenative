@@ -1359,6 +1359,12 @@ struct Host {
       wake();
       return jsi::Value(rt, out);
     }));
+    bridge.setProperty(rt, "text", function("text", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 1) return jsi::Value::null();
+      std::string text = args[0].asString(rt).utf8(rt);
+      SnStr value = sn_core_text(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+      return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
+    }));
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));

@@ -17,6 +17,7 @@ pub mod paint;
 pub mod ports;
 mod pseudo;
 pub mod select;
+mod selection;
 pub mod snap;
 pub mod stack;
 pub mod style;
@@ -1160,6 +1161,20 @@ impl Core {
                             );
                             animated.placeholder =
                                 Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));
+                        }
+                        if styler.has_highlights()
+                            && let Some([color, background]) =
+                                styler.highlight(&lookup, id, &animated, &initial, &env)
+                        {
+                            let [inherited_color, inherited_background] = animated
+                                .highlight
+                                .as_deref()
+                                .copied()
+                                .unwrap_or([None, None]);
+                            animated.highlight = Some(std::rc::Rc::new([
+                                color.or(inherited_color),
+                                background.or(inherited_background),
+                            ]));
                         }
                         animated
                     }

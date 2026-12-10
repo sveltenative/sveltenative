@@ -247,6 +247,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn text(&mut self, request: String) -> String {
+        self.inner.text_request(&request)
+    }
+
+    #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
         self.inner.css_value(id, &property)
     }

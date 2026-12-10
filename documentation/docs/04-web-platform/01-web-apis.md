@@ -42,7 +42,6 @@ Some of it is thinner than a browser's:
 
 - `querySelectorAll`, `children`, and `childNodes` return plain arrays rather than live collections
 - `ResizeObserver` reports the border box size in every field, including `contentRect`
-- a selection over text that isn't editable exists only in JavaScript: `getSelection()` and `Range` work over the tree, but the screen shows no highlight, and the user can't select that text with a touch
 - `attachShadow`, `document.importNode`, and `document.createEvent` throw a `NotSupportedError` (construct events with `new CustomEvent(...)` instead)
 
 ## Selection

@@ -1,5 +1,6 @@
 import { DOMException, Event } from "#web/events";
 
+const ELEMENT = 1;
 const TEXT = 3;
 const COMMENT = 8;
 const DOCUMENT = 9;
@@ -18,6 +19,7 @@ export type TreeNode = {
   appendChild: (node: TreeNode) => TreeNode;
   dispatchEvent: (event: Event) => boolean;
   getBoundingClientRect?: () => RectLike;
+  nodeId?: number;
 };
 type TreeDocument = TreeNode & {
   createTextNode: (data: string) => TreeNode;
@@ -34,6 +36,34 @@ type RectLike = {
   bottom: number;
 };
 type Point = [TreeNode, number];
+
+function toRect(x: number, y: number, width: number, height: number): RectLike {
+  return {
+    x,
+    y,
+    width,
+    height,
+    top: y,
+    left: x,
+    right: x + width,
+    bottom: y + height,
+  };
+}
+
+const geometry: {
+  rects: (parts: Array<Array<number>>) => Array<Array<number>>;
+} = { rects: () => [] };
+
+export function onRangeGeometry(
+  rects: (parts: Array<Array<number>>) => Array<Array<number>>,
+): void {
+  geometry.rects = rects;
+}
+
+export const selectionHooks: {
+  text: (range: Range) => string;
+  changed: () => void;
+} = { text: (range) => range.toString(), changed: () => {} };
 
 const context: { document: TreeDocument | null } = { document: null };
 const liveRanges = new Set<WeakRef<Range>>();
@@ -305,6 +335,49 @@ export class Range {
     return fragment;
   }
 
+  private selectedElements(nodes: Array<TreeNode>): Set<TreeNode> {
+    const selected = new Set<TreeNode>();
+    for (const node of nodes) {
+      if (node.nodeType !== ELEMENT) continue;
+      const parent = node.parentNode;
+      if (
+        (parent != null && selected.has(parent)) ||
+        (!isInclusiveAncestor(node, this.startContainer) &&
+          !isInclusiveAncestor(node, this.endContainer))
+      )
+        selected.add(node);
+    }
+    return selected;
+  }
+
+  private geometryParts(): Array<Array<number>> {
+    const nodes = [...following(this.firstNode(), this.pastLastNode())];
+    const selected = this.selectedElements(nodes);
+    const parts: Array<Array<number>> = [];
+    for (const node of nodes) {
+      const id = node.nodeId;
+      if (id == null) continue;
+      const parent = node.parentNode;
+      if (
+        node.nodeType === ELEMENT &&
+        selected.has(node) &&
+        (parent == null || !selected.has(parent))
+      )
+        parts.push([id]);
+      else if (node.nodeType === TEXT)
+        parts.push([
+          id,
+          node === this.startContainer ? this.startOffset : 0,
+          node === this.endContainer ? this.endOffset : nodeLength(node),
+        ]);
+    }
+    return parts;
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "Range";
+  }
+
   get collapsed(): boolean {
     return (
       this.startContainer === this.endContainer &&
@@ -566,54 +639,33 @@ export class Range {
   }
 
   getBoundingClientRect(): RectLike {
-    const rects = this.getClientRects();
-    if (rects.length === 0)
-      return {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-      };
-    const left = Math.min(...rects.map((rect) => rect.left));
-    const top = Math.min(...rects.map((rect) => rect.top));
-    const right = Math.max(...rects.map((rect) => rect.right));
-    const bottom = Math.max(...rects.map((rect) => rect.bottom));
-    return {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-      top,
-      left,
-      right,
-      bottom,
-    };
+    const [first, ...rest] = this.getClientRects();
+    if (first == null) return toRect(0, 0, 0, 0);
+    let { left, top, right, bottom } = first;
+    for (const rect of rest) {
+      left = Math.min(left, rect.left);
+      top = Math.min(top, rect.top);
+      right = Math.max(right, rect.right);
+      bottom = Math.max(bottom, rect.bottom);
+    }
+    return toRect(left, top, right - left, bottom - top);
   }
 
   getClientRects(): Array<RectLike> {
+    const parts = this.geometryParts();
+    if (parts.length === 0) return [];
     const out: Array<RectLike> = [];
-    for (const node of following(this.firstNode(), this.pastLastNode())) {
-      if (
-        !this.contains(node) &&
-        node !== this.startContainer &&
-        node !== this.endContainer
-      )
-        continue;
-      const rect =
-        node.nodeType === TEXT
-          ? node.parentNode?.getBoundingClientRect?.()
-          : node.getBoundingClientRect?.();
-      if (rect != null) out.push(rect);
-    }
+    for (const values of geometry.rects(parts))
+      for (let index = 0; index + 3 < values.length; index += 4)
+        out.push(
+          toRect(
+            values[index] ?? 0,
+            values[index + 1] ?? 0,
+            values[index + 2] ?? 0,
+            values[index + 3] ?? 0,
+          ),
+        );
     return out;
-  }
-
-  get [Symbol.toStringTag](): string {
-    return "Range";
   }
 
   contains(node: TreeNode): boolean {
@@ -649,6 +701,26 @@ export class Range {
       this.startOffset = length;
     if (this.endContainer === node && this.endOffset > length)
       this.endOffset = length;
+  }
+}
+
+export class CaretPosition {
+  readonly offsetNode: TreeNode;
+  readonly offset: number;
+
+  constructor(offsetNode: TreeNode, offset: number) {
+    this.offsetNode = offsetNode;
+    this.offset = offset;
+  }
+
+  getClientRect(): RectLike {
+    const range = new Range();
+    range.setStart(this.offsetNode, this.offset);
+    return range.getBoundingClientRect();
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "CaretPosition";
   }
 }
 
@@ -848,6 +920,7 @@ export class Selection {
     this.range = range;
     this.isBackward = isBackward;
     if (context.document != null) queueSelectionChange(context.document);
+    selectionHooks.changed();
   }
 
   get rangeCount(): number {
@@ -988,7 +1061,7 @@ export class Selection {
   toString(): string {
     const control = this.focused();
     if (control != null) return selectedText(control);
-    return this.range?.toString() ?? "";
+    return this.range == null ? "" : selectionHooks.text(this.range);
   }
 
   get [Symbol.toStringTag](): string {

@@ -216,6 +216,7 @@ export class HeadlessHost {
         this.wake(core, host);
         return result;
       },
+      text: (request) => core.text(request),
       fonts: () => core.fonts(),
       stats: () => {
         core.frame();

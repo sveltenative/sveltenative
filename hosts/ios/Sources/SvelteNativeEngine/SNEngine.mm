@@ -518,6 +518,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "animations", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return animations(engine, rt, args[0]);
   });
+  method(host, "text", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    SnStr value = sn_core_text(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+    return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));
+  });
   method(host, "fonts", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     SnStr value = sn_core_fonts(engine->_core);
     return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));

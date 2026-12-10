@@ -55,6 +55,7 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { ClipboardEvent, DataTransfer } from "./text-selection.ts";
 import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -529,11 +530,24 @@ onLayout(() => {
   });
 });
 
+const HIGHLIGHTED = ["color", "background-color"];
+
 export function getComputedStyle(
   element: SNElement,
+  pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
+  const isSelection = pseudo?.toLowerCase() === "::selection";
   return computedStyle((name) => {
     flush();
+    const slot = HIGHLIGHTED.indexOf(name);
+    if (isSelection && slot !== -1) {
+      const result = nativeHost()?.text?.(
+        JSON.stringify({ op: "highlight", node: element.nodeId }),
+      );
+      const colors =
+        result == null ? null : (JSON.parse(result) as Array<string> | null);
+      return colors?.[slot] ?? null;
+    }
     return nativeHost()?.computed?.(element.nodeId, name) ?? null;
   });
 }
@@ -858,6 +872,8 @@ export function installWindow(): void {
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    ClipboardEvent,
+    DataTransfer,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
