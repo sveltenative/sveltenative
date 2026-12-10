@@ -102,6 +102,8 @@ function compileFile(source: string, flags: Array<string>): void {
 
 export function compile(bundle: string): void {
   compileFile(path.join(bundle, "main.js"), []);
+  const intl = path.join(bundle, "intl.js");
+  if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
   if (!existsSync(manifest)) return;
   const workers = JSON.parse(readFileSync(manifest, "utf8")) as Array<string>;

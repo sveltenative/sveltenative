@@ -133,6 +133,7 @@ pub struct Markup {
     pub viewports: HashMap<NodeId, [f32; 2]>,
     pub images: HashMap<NodeId, Picture>,
     pub runs: HashMap<String, crate::svg_text::Run>,
+    pub carriers: HashMap<String, NodeId>,
     pub foreign: HashSet<NodeId>,
 }
 
@@ -383,6 +384,48 @@ impl Writer<'_> {
     fn runs(&mut self, id: NodeId) {
         let runs =
             crate::svg_text::layout(self.tree, self.styles, id, self.reference, self.measurer);
+        let mut bounds: Option<[f32; 4]> = None;
+        let mut owners: Vec<NodeId> = Vec::new();
+        for run in &runs {
+            let [x, y, width, height] = run.cells();
+            bounds = Some(bounds.map_or([x, y, width, height], |rect| {
+                let left = rect[0].min(x);
+                let top = rect[1].min(y);
+                [
+                    left,
+                    top,
+                    (rect[0] + rect[2]).max(x + width) - left,
+                    (rect[1] + rect[3]).max(y + height) - top,
+                ]
+            }));
+            if !owners.contains(&run.owner) {
+                owners.push(run.owner);
+            }
+        }
+        let [x, y, width, height] = bounds.unwrap_or_default();
+        for owner in owners {
+            let Some(style) = self.styles.get(owner).and_then(Option::as_ref) else {
+                continue;
+            };
+            let svg = &style.svg;
+            let served = |paint: &SvgPaint| matches!(paint, SvgPaint::Url(..));
+            if !served(&svg.fill) && !served(&svg.stroke) {
+                continue;
+            }
+            let name = format!("{GENERATED}paint{owner}");
+            let out = &mut self.markup.text;
+            out.push_str("<rect");
+            attribute(out, "id", &name);
+            for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
+                attribute(out, key, &value.to_string());
+            }
+            attribute(out, "visibility", "hidden");
+            paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, style.color);
+            paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, style.color);
+            attribute(out, "stroke-width", &length(svg.stroke_width));
+            out.push_str("/>");
+            self.markup.carriers.insert(name, owner);
+        }
         for run in runs {
             let name = format!("{RUN_PREFIX}{}", self.markup.runs.len());
             let out = &mut self.markup.text;
@@ -999,6 +1042,52 @@ pub enum Paint {
         spread: u8,
         stops: (usize, usize),
     },
+    Pattern {
+        tile: usize,
+        transform: Affine,
+    },
+}
+
+impl Paint {
+    fn transformed(self, by: &Affine) -> Self {
+        match self {
+            Self::Color(_) => self,
+            Self::Linear {
+                start,
+                end,
+                transform,
+                spread,
+                stops,
+            } => Self::Linear {
+                start,
+                end,
+                transform: concat(by, &transform),
+                spread,
+                stops,
+            },
+            Self::Radial {
+                focal,
+                center,
+                radius,
+                focal_radius,
+                transform,
+                spread,
+                stops,
+            } => Self::Radial {
+                focal,
+                center,
+                radius,
+                focal_radius,
+                transform: concat(by, &transform),
+                spread,
+                stops,
+            },
+            Self::Pattern { tile, transform } => Self::Pattern {
+                tile,
+                transform: concat(by, &transform),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1252,6 +1341,8 @@ pub enum Command {
         node: NodeId,
         run: usize,
         transform: Affine,
+        fill: Option<Paint>,
+        stroke: Option<(Paint, f32)>,
     },
 }
 
@@ -1385,8 +1476,11 @@ fn affine(transform: usvg::Transform) -> Affine {
     ]
 }
 
+type Carried = (Option<Paint>, Option<(Paint, f32)>);
+
 struct Flattener<'a> {
     markup: &'a Markup,
+    carried: HashMap<NodeId, Carried>,
     offset: [f32; 2],
     scale: f32,
     split: HashSet<*const usvg::Group>,
@@ -1396,13 +1490,9 @@ struct Flattener<'a> {
 const MAX_BITMAP_SIDE: f32 = 4096.0;
 
 fn rasterized(node: &usvg::Node) -> bool {
-    let pattern = |paint: Option<&usvg::Paint>| matches!(paint, Some(usvg::Paint::Pattern(_)));
     match node {
         usvg::Node::Group(group) => group.mask().is_some() || !group.filters().is_empty(),
-        usvg::Node::Path(path) => {
-            pattern(path.fill().map(usvg::Fill::paint))
-                || pattern(path.stroke().map(usvg::Stroke::paint))
-        }
+        usvg::Node::Path(_) => false,
         usvg::Node::Image(_) | usvg::Node::Text(_) => true,
     }
 }
@@ -1436,6 +1526,7 @@ impl Flattener<'_> {
         paint: &usvg::Paint,
         opacity: f32,
         transform: usvg::Transform,
+        device: usvg::Transform,
     ) -> Option<Paint> {
         let stops = |list: &mut DisplayList, base: &usvg::BaseGradient| {
             let start = list.stops.len();
@@ -1477,8 +1568,57 @@ impl Flattener<'_> {
                 spread: spread(gradient),
                 stops: stops(&mut self.list, gradient),
             },
-            usvg::Paint::Pattern(_) => return None,
+            usvg::Paint::Pattern(pattern) => {
+                let (tile, placement) = self.tile(pattern, opacity, device)?;
+                Paint::Pattern {
+                    tile,
+                    transform: affine(transform.pre_concat(placement)),
+                }
+            }
         })
+    }
+
+    fn tile(
+        &mut self,
+        pattern: &usvg::Pattern,
+        opacity: f32,
+        device: usvg::Transform,
+    ) -> Option<(usize, usvg::Transform)> {
+        let (sx, sy) = usvg::Transform::from_scale(self.scale, self.scale)
+            .pre_concat(device)
+            .pre_concat(pattern.transform())
+            .get_scale();
+        let rect = pattern.rect();
+        let side = |length: f32, scale: f32| (length * scale).round().clamp(1.0, MAX_BITMAP_SIDE);
+        let (width, height) = (side(rect.width(), sx), side(rect.height(), sy));
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)?;
+        let (sx, sy) = (width / rect.width(), height / rect.height());
+        let placement = usvg::Transform::from_scale(sx, sy);
+        for child in pattern.root().children() {
+            if let Some(bounds) = child.abs_layer_bounding_box() {
+                resvg::render_node(
+                    child,
+                    placement.pre_translate(bounds.x(), bounds.y()),
+                    &mut pixmap.as_mut(),
+                );
+            }
+        }
+        let mut pixels = pixmap.take();
+        if opacity < 1.0 {
+            for channel in &mut pixels {
+                *channel = (f32::from(*channel) * opacity).round() as u8;
+            }
+        }
+        self.list.bitmaps.push(Bitmap {
+            width: width as u32,
+            height: height as u32,
+            pixels,
+        });
+        let placement = pattern
+            .transform()
+            .pre_translate(rect.x(), rect.y())
+            .pre_scale(1.0 / sx, 1.0 / sy);
+        Some((self.list.bitmaps.len() - 1, placement))
     }
 
     fn wide(&self, node: NodeId, is_stroke: bool, paint: Paint) -> Paint {
@@ -1504,14 +1644,21 @@ impl Flattener<'_> {
             }
             return;
         }
+        if let Some(&owner) = self.markup.carriers.get(path.id()) {
+            let user = usvg::Transform::identity();
+            let fill = path
+                .fill()
+                .and_then(|fill| self.paint(fill.paint(), fill.opacity().get(), user, transform));
+            let stroke = path.stroke().and_then(|stroke| {
+                let paint = self.paint(stroke.paint(), stroke.opacity().get(), user, transform)?;
+                Some((paint, stroke.width().get()))
+            });
+            self.carried.insert(owner, (fill, stroke));
+            return;
+        }
         if !path.is_visible() {
             if let Some(run) = self.markup.runs.get(path.id()) {
-                let run = crate::svg_text::Run {
-                    fill: None,
-                    stroke: None,
-                    ..run.clone()
-                };
-                self.text(run, transform);
+                self.text(run.clone(), transform, false);
             } else if node != u32::MAX {
                 let shape = self.shape(path.data(), affine(transform), 0);
                 let stroke = path.stroke().map(|stroke| self.stroke(stroke));
@@ -1525,7 +1672,7 @@ impl Flattener<'_> {
             return;
         }
         if let Some(run) = self.markup.runs.get(path.id()) {
-            self.text(run.clone(), transform);
+            self.text(run.clone(), transform, true);
             return;
         }
         if let Some(picture) = self.markup.images.get(&node) {
@@ -1555,7 +1702,12 @@ impl Flattener<'_> {
         let shape = self.shape(&data, affine(shape_transform), rule);
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
-            if let Some(paint) = this.paint(fill.paint(), fill.opacity().get(), paint_transform) {
+            if let Some(paint) = this.paint(
+                fill.paint(),
+                fill.opacity().get(),
+                paint_transform,
+                transform,
+            ) {
                 let paint = this.wide(node, false, paint);
                 this.list
                     .commands
@@ -1564,8 +1716,12 @@ impl Flattener<'_> {
         };
         let stroke = |this: &mut Self| {
             let Some(stroke) = path.stroke() else { return };
-            let Some(paint) = this.paint(stroke.paint(), stroke.opacity().get(), paint_transform)
-            else {
+            let Some(paint) = this.paint(
+                stroke.paint(),
+                stroke.opacity().get(),
+                paint_transform,
+                transform,
+            ) else {
                 return;
             };
             let paint = this.wide(node, true, paint);
@@ -1598,16 +1754,33 @@ impl Flattener<'_> {
         }
     }
 
-    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform) {
+    fn text(&mut self, run: crate::svg_text::Run, transform: usvg::Transform, painted: bool) {
         let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
             usvg::Transform::from_row(a, b, c, d, e, f)
                 .invert()
                 .map(|inverse| transform.pre_concat(inverse))
         });
+        let (fill, stroke) = if painted {
+            self.carried.get(&run.owner).cloned().unwrap_or((
+                run.fill.map(Paint::Color),
+                run.stroke
+                    .map(|(color, width)| (Paint::Color(color), width)),
+            ))
+        } else {
+            (None, None)
+        };
+        let drawn = run
+            .paint
+            .or(run.local)
+            .and_then(|[a, b, c, d, e, f]| usvg::Transform::from_row(a, b, c, d, e, f).invert())
+            .map_or(paint::IDENTITY_AFFINE, affine);
+        let into = |paint: Paint| paint.transformed(&drawn);
         self.list.commands.push(Command::Text {
             node: run.owner,
             run: self.list.runs.len(),
             transform: affine(ctm.unwrap_or(transform)),
+            fill: fill.map(into),
+            stroke: stroke.map(|(paint, width)| (into(paint), width)),
         });
         self.list.runs.push(run);
     }
@@ -1902,6 +2075,7 @@ fn content(
 pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
     let mut flattener = Flattener {
         markup,
+        carried: HashMap::default(),
         offset,
         scale,
         split: HashSet::default(),
@@ -2105,10 +2279,15 @@ impl DisplayList {
             Command::Picture {
                 rect, transform, ..
             } => Some(extent(*rect, transform)),
-            Command::Text { run, transform, .. } => {
+            Command::Text {
+                run,
+                transform,
+                stroke,
+                ..
+            } => {
                 let (rect, transform) = self.text_box(*run, transform);
-                let item = &self.runs[*run];
-                let pad = item.size * 0.5 + item.stroke.map_or(0.0, |(_, width)| width);
+                let pad =
+                    self.runs[*run].size * 0.5 + stroke.as_ref().map_or(0.0, |(_, width)| *width);
                 Some(extent(
                     [
                         rect[0] - pad,
@@ -2362,7 +2541,7 @@ mod tests {
     }
 
     #[test]
-    fn masks_filters_and_patterns_draw_as_bitmaps() {
+    fn masks_and_filters_draw_as_bitmaps_and_patterns_as_tiles() {
         let mut markup = tree_of(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><defs><mask id="m"><rect width="5" height="10" fill="#ffffff"/><rect x="5" width="5" height="10" fill="#808080"/></mask><filter id="f"><feFlood flood-color="#0000ff"/></filter><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#00ff00"/></pattern></defs><g mask="url(#m)"><rect id="masked" width="10" height="10" fill="#ff0000"/></g><g filter="url(#f)"><rect x="20" width="5" height="5" fill="#ff0000"/></g><rect x="30" width="8" height="8" fill="url(#p)"/></svg>"##,
         );
@@ -2373,7 +2552,7 @@ mod tests {
             .iter()
             .filter(|command| matches!(command, Command::Image { .. }))
             .count();
-        assert_eq!(images, 3);
+        assert_eq!(images, 2);
         assert!(list.commands.iter().any(
             |command| matches!(command, Command::Shape { node: 9, shape, painted: true, .. } if list.bounds(shape) == Some([0.0, 0.0, 10.0, 10.0]))
         ));
@@ -2385,11 +2564,23 @@ mod tests {
             .commands
             .retain(|command| !matches!(command, Command::Image { bitmap: 0, .. }));
         assert_eq!(sample(&filtered, 21.0, 1.0), [0, 0, 255, 255]);
-        filtered
-            .commands
-            .retain(|command| !matches!(command, Command::Image { bitmap: 1, .. }));
-        assert_eq!(sample(&filtered, 32.5, 1.0), [0, 255, 0, 255]);
-        assert_eq!(sample(&filtered, 31.0, 1.0)[3], 0);
+        let Some(Paint::Pattern { tile, transform }) =
+            list.commands.iter().find_map(|command| match command {
+                Command::Fill { paint, .. } => Some(paint.clone()),
+                _ => None,
+            })
+        else {
+            panic!("expected a pattern fill");
+        };
+        let tile = &list.bitmaps[tile];
+        assert_eq!((tile.width, tile.height), (8, 8));
+        assert_eq!(transform, [0.5, 0.0, 0.0, 0.5, 0.0, 0.0]);
+        let pixel = |x: usize, y: usize| {
+            let at = (y * 8 + x) * 4;
+            [0, 1, 2, 3].map(|channel| tile.pixels[at + channel])
+        };
+        assert_eq!(pixel(1, 1), [0, 255, 0, 255]);
+        assert_eq!(pixel(5, 1)[3], 0);
     }
 
     #[test]

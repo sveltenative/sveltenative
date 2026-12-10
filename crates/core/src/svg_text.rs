@@ -712,7 +712,8 @@ pub fn layout(
                 if !separate
                     && last.owner == char.owner
                     && last.turn == turn
-                    && last.first.on_path.is_none() =>
+                    && last.first.on_path.is_none()
+                    && last.first.rotate.is_none_or(|rotate| rotate == 0.0) =>
             {
                 last.text.push(char.ch);
             }

@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build, createBuilder, parseSync, Visitor } from "vite";
+import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { cached, TARGET } from "./plugins.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
@@ -35,8 +35,8 @@ export const MANIFEST_FILE = "__sveltenative/workers.json";
 export const WORKER_PATH = "/__sveltenative/worker";
 
 const EXT = path.extname(import.meta.filename);
-const RUNTIME = fileURLToPath(
-  new URL(`web/worker-runtime${EXT}`, import.meta.url),
+const RUNTIME = normalizePath(
+  fileURLToPath(new URL(`web/worker-runtime${EXT}`, import.meta.url)),
 );
 const WORKER_QUERY = /[?&]worker(?:&|$)/;
 const URL_QUERY = /[?&]url(?:&|$)/;
@@ -279,7 +279,9 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
         for (const script of scripts) {
           const target = script.spec.startsWith("/")
             ? script.spec
-            : fileURLToPath(new URL(script.spec, pathToFileURL(file)));
+            : normalizePath(
+                fileURLToPath(new URL(script.spec, pathToFileURL(file))),
+              );
           const resolved = await this.resolve(target, id);
           if (resolved == null) continue;
           const url = await workerURL(
@@ -366,7 +368,12 @@ export function serveWorkers(
       request.url ?? "/",
       "http://localhost",
     ).searchParams.get("entry");
-    if (entry == null || path.relative(root, entry).startsWith("..")) {
+    const relative = path.relative(root, entry ?? "");
+    if (
+      entry == null ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative)
+    ) {
       response.statusCode = 404;
       response.end();
       return;

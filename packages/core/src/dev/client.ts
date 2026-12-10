@@ -51,7 +51,7 @@ async function boot(
       createImportMeta: (path) => ({
         filename: path,
         dirname: path.slice(0, path.lastIndexOf("/")),
-        url: `file://${encodeURI(path)}`,
+        url: `file://${path.startsWith("/") ? "" : "/"}${encodeURI(path)}`,
         env: {
           MODE: "development",
           DEV: true,

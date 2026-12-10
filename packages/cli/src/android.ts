@@ -1,5 +1,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { DEV_APP, escapeXml, host, run, stage, write } from "./hosts.ts";
@@ -9,21 +11,31 @@ const ABIS =
 
 function gradle(android: Host, project: string, tasks: Array<string>): void {
   run(
-    path.join(android.directory, "gradlew"),
+    path.join(
+      android.directory,
+      process.platform === "win32" ? "gradlew.bat" : "gradlew",
+    ),
     ["-p", project, ...tasks, "--no-daemon", "--quiet"],
     project,
+  );
+}
+
+function kotlinPath(file: string): string {
+  return JSON.stringify(file.replaceAll("\\", "/")).replaceAll(
+    "$",
+    String.raw`\$`,
   );
 }
 
 function settings(shell: Shell, android: Host): string {
   const local =
     android.checkout == null
-      ? `\n    maven { url = uri(${JSON.stringify(path.join(android.directory, "maven"))}) }`
+      ? `\n    maven { url = uri(${JSON.stringify(pathToFileURL(path.join(android.directory, "maven")).href)}) }`
       : "";
   const included =
     android.checkout == null
       ? ""
-      : `includeBuild(${JSON.stringify(android.directory)})\n`;
+      : `includeBuild(${kotlinPath(android.directory)})\n`;
   return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
 }
 
@@ -58,10 +70,10 @@ function appBuild(shell: Shell, android: Host): string {
     "src/generated/kotlin",
     ...linked.android.sources,
   ]
-    .map((directory) => `\n    kotlin.srcDir(${JSON.stringify(directory)})`)
+    .map((directory) => `\n    kotlin.srcDir(${kotlinPath(directory)})`)
     .join("");
   const devSources = isDev
-    ? `\n    manifest.srcFile(${JSON.stringify(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${JSON.stringify(path.join(devapp, "res"))})`
+    ? `\n    manifest.srcFile(${kotlinPath(path.join(devapp, "AndroidManifest.xml"))})\n    res.srcDir(${kotlinPath(path.join(devapp, "res"))})`
     : "";
   const sources = `\n  sourceSets.getByName("main") {${devSources}${kotlin}\n  }\n  sourceSets.getByName("${isDev ? "debug" : "release"}") {\n    manifest.srcFile("src/generated/AndroidManifest.xml")\n  }\n`;
   const compose = linked.android.compose
@@ -112,7 +124,7 @@ function generate(shell: Shell, android: Host, project: string): void {
     path.join(android.directory, "gradle.properties"),
     "utf8",
   )
-    .split("\n")
+    .split(/\r?\n/)
     .filter((line) => !line.startsWith("hermesVersion="))
     .join("\n");
   const files: Record<string, string> = {

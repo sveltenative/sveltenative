@@ -29,9 +29,9 @@ android {
       cmake {
         arguments += listOf(
           "-DANDROID_STL=c++_shared",
-          "-DSN_NATIVE_DIR=$nativeDir",
+          "-DSN_NATIVE_DIR=${nativeDir.invariantSeparatorsPath}",
           "-DSN_HERMES_VERSION=$hermesVersion",
-          "-DSN_CORE_INCLUDE=${repoRoot.resolve("crates/core/include")}",
+          "-DSN_CORE_INCLUDE=${repoRoot.resolve("crates/core/include").invariantSeparatorsPath}",
         )
       }
     }

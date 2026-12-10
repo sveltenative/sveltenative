@@ -1,5 +1,5 @@
+import { spawn } from "cross-spawn";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
 import process from "node:process";
 
 type Step = {

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { build } from "vite";
+import { build, normalizePath } from "vite";
 
 export type IntlOptions = false | { locales?: Array<string> };
 
@@ -20,7 +20,9 @@ type Spec = {
 export const INTL_MODULE = "virtual:sveltenative/intl";
 const RESOLVED = `\0${INTL_MODULE}`;
 const EXT = path.extname(import.meta.filename);
-const RUNTIME = fileURLToPath(new URL(`intl${EXT}`, import.meta.url));
+const RUNTIME = normalizePath(
+  fileURLToPath(new URL(`intl${EXT}`, import.meta.url)),
+);
 const SPECS: Array<Spec> = [
   {
     name: "Locale",
@@ -201,32 +203,65 @@ function dayPeriodTable(directory: string): string {
   return `{ entries: [${entries.join(",")}], locales: ${JSON.stringify(locales)} }`;
 }
 
-export async function intlSource(requested: Array<string>): Promise<string> {
+type Sources = { specs: string; imports: Array<string>; payload: string };
+
+const cache = new Map<string, Promise<Sources>>();
+
+async function sources(
+  requested: Array<string>,
+  isHosted: boolean,
+): Promise<Sources> {
+  const key = JSON.stringify([requested, isHosted]);
+  let found = cache.get(key);
+  if (found == null) {
+    found = collect(requested, isHosted);
+    cache.set(key, found);
+  }
+  return found;
+}
+
+function zoneNames(directory: string): Array<string> {
+  const zones: Array<string> = [];
+  runInNewContext(readFileSync(path.join(directory, "add-all-tz.js"), "utf8"), {
+    Intl: {
+      DateTimeFormat: {
+        __addTZData: (data: { zones: Array<string> }) => {
+          zones.push(...data.zones);
+        },
+      },
+    },
+  });
+  return zones.map((zone) => zone.split("|", 1)[0] ?? zone);
+}
+
+async function collect(
+  requested: Array<string>,
+  isHosted: boolean,
+): Promise<Sources> {
   const locales = requested.includes("en") ? requested : [...requested, "en"];
   const require = createRequire(import.meta.url);
-  const lines = [
-    `import { installIntl } from ${JSON.stringify(RUNTIME)};`,
-    `const locales = ${JSON.stringify(locales)};`,
-    "const device = globalThis.__sveltenative?.languages ?? [];",
-    "const needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };",
-  ];
-  const entries = await Promise.all(
+  const imports: Array<string> = [];
+  const specs: Array<string> = [];
+  const checks: Array<string> = [];
+  const runs = await Promise.all(
     SPECS.map(async (spec, index) => {
       const polyfill = require.resolve(
         `@formatjs/${spec.pkg}/polyfill-force.js`,
       );
       const directory = path.dirname(polyfill);
-      lines.push(
-        `import { shouldPolyfill as check${index} } from ${JSON.stringify(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`))};`,
-      );
-      const scripts = [await standalone(polyfill)];
-      const dataLocales = spec.name === "DateTimeFormat" ? ["en"] : locales;
+      const scripts = [
+        isHosted
+          ? `require(${JSON.stringify(normalizePath(polyfill))});`
+          : await standalone(polyfill),
+      ];
+      const isDates = spec.name === "DateTimeFormat";
+      const dataLocales = isDates ? (isHosted ? [] : ["en"]) : locales;
       if (spec.hasData)
         for (const locale of dataLocales) {
           const file = dataFile(directory, locale);
           if (file != null) scripts.push(readFileSync(file, "utf8"));
         }
-      if (spec.name === "DateTimeFormat")
+      if (isDates && !isHosted)
         scripts.push(
           readFileSync(path.join(directory, "add-all-tz.js"), "utf8"),
         );
@@ -234,11 +269,22 @@ export async function intlSource(requested: Array<string>): Promise<string> {
         const dot = trigger.lastIndexOf(".");
         return `[${trigger.slice(0, dot)}, ${JSON.stringify(trigger.slice(dot + 1))}]`;
       });
-      const condition =
+      const stubbed =
         spec.scope === "function"
           ? `typeof Intl.${spec.name} !== "function"`
-          : `needs(check${index})`;
-      return `{ name: ${JSON.stringify(spec.name)}, isNeeded: ${condition}, after: ${JSON.stringify(spec.after)}, triggers: [${triggers.join(", ")}], run: [${scripts.map((script) => `() => {\n${script}\n}`).join(",\n")}] }`;
+          : "true";
+      specs.push(
+        `{ name: ${JSON.stringify(spec.name)}, isStubbed: ${stubbed}, after: ${JSON.stringify(spec.after)}, triggers: [${triggers.join(", ")}] }`,
+      );
+      if (spec.scope === "function")
+        checks.push(`${JSON.stringify(spec.name)}: () => true`);
+      else {
+        imports.push(
+          `import { shouldPolyfill as check${index} } from ${JSON.stringify(normalizePath(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`)))};`,
+        );
+        checks.push(`${JSON.stringify(spec.name)}: () => needs(check${index})`);
+      }
+      return `${JSON.stringify(spec.name)}: [${scripts.map((script) => `() => {\n${script}\n}`).join(",\n")}]`;
     }),
   );
   const directoryOf = (pkg: string): string =>
@@ -253,20 +299,94 @@ export async function intlSource(requested: Array<string>): Promise<string> {
       (locale) =>
         !locales.includes(locale) && languages.has(locale.split("-", 1)[0]),
     );
-  lines.push(
-    `const tables = { regional: ${JSON.stringify(regional)}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) };`,
-    `installIntl([\n${entries.join(",\n")}\n], tables);`,
-  );
-  return lines.join("\n");
+  const needs = `const locales = ${JSON.stringify(locales)};\nconst needs = (check) => { const isNeeded = (value) => value !== undefined && value !== false; const device = globalThis.__sveltenative?.languages ?? []; return isNeeded(check()) || [...locales, ...device].some((locale) => { try { return isNeeded(check(locale)); } catch { return true; } }); };`;
+  return {
+    specs: `[\n${specs.join(",\n")}\n]`,
+    imports,
+    payload: `${needs}\nconst payload = { checks: { ${checks.join(", ")} }, runs: {\n${runs.join(",\n")}\n}, tables: { regional: ${JSON.stringify(regional)}, zones: ${JSON.stringify(zoneNames(directoryOf("intl-datetimeformat")))}, plurals: () => (${pluralTable(directoryOf("intl-pluralrules"))}), dayPeriods: () => (${dayPeriodTable(directoryOf("intl-datetimeformat"))}) } };`,
+  };
 }
 
-export function intlPolyfills(options: IntlOptions = {}): Plugin {
-  let source: Promise<string> | null = null;
+const RUNTIME_IMPORT = `import { installIntl } from ${JSON.stringify(RUNTIME)};`;
+
+export async function intlSource(requested: Array<string>): Promise<string> {
+  const { specs, imports, payload } = await sources(requested, false);
+  return [
+    RUNTIME_IMPORT,
+    ...imports,
+    payload,
+    `installIntl(${specs}, () => payload);`,
+  ].join("\n");
+}
+
+export const INTL_SCRIPT = "intl.js";
+const LAZY = "\0sveltenative:intl-lazy";
+
+async function lazyScript(
+  requested: Array<string>,
+  target: string,
+): Promise<string> {
+  const { imports, payload } = await sources(requested, true);
+  const source = [
+    ...imports,
+    payload,
+    `globalThis.__sveltenativeIntl = payload;`,
+  ].join("\n");
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "sveltenative:intl-lazy",
+        resolveId: (id) => (id === LAZY ? id : null),
+        load: (id) => (id === LAZY ? source : null),
+      },
+    ],
+    build: {
+      write: false,
+      target,
+      minify: true,
+      rolldownOptions: {
+        input: LAZY,
+        output: { format: "iife", codeSplitting: false },
+      },
+    },
+  });
+  const results = Array.isArray(output) ? output : [output];
+  for (const result of results)
+    if ("output" in result)
+      for (const chunk of result.output)
+        if (chunk.type === "chunk") return chunk.code;
+  throw new Error("the Intl polyfills did not build");
+}
+
+async function stubSource(requested: Array<string>): Promise<string> {
+  const { specs } = await sources(requested, true);
+  return [
+    RUNTIME_IMPORT,
+    `installIntl(${specs}, () => { globalThis.__sveltenative?.load?.(new URL(${JSON.stringify(`/${INTL_SCRIPT}`)}, location.href).href); return globalThis.__sveltenativeIntl; });`,
+  ].join("\n");
+}
+
+export function intlPolyfills(
+  options: IntlOptions = {},
+  target = "es2017",
+): Plugin {
+  let isBuild = false;
+  let isLoaded = false;
   let root = "";
+  const locales = (): Array<string> => {
+    if (options === false) return [];
+    return options.locales ?? appLocales(root);
+  };
   return {
     name: "sveltenative:intl",
     configResolved(config) {
       root = config.root;
+      isBuild = config.command === "build";
+    },
+    buildStart() {
+      isLoaded = false;
     },
     resolveId(id) {
       return id === INTL_MODULE ? RESOLVED : null;
@@ -274,8 +394,16 @@ export function intlPolyfills(options: IntlOptions = {}): Plugin {
     async load(id) {
       if (id !== RESOLVED) return null;
       if (options === false) return "";
-      source ??= intlSource(options.locales ?? appLocales(root));
-      return source;
+      isLoaded = true;
+      return isBuild ? stubSource(locales()) : intlSource(locales());
+    },
+    async generateBundle() {
+      if (!isBuild || !isLoaded) return;
+      this.emitFile({
+        type: "asset",
+        fileName: INTL_SCRIPT,
+        source: await lazyScript(locales(), target),
+      });
     },
   };
 }

@@ -11,6 +11,7 @@ type Lookup<T> = { entries: Array<T>; locales: Record<string, number> };
 
 export type Tables = {
   regional: Array<string>;
+  zones: Array<string>;
   plurals: () => Lookup<unknown>;
   dayPeriods: () => Lookup<Array<DayPeriodRule>>;
 };

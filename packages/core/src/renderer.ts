@@ -953,6 +953,8 @@ export function kindOf(node: object): NodeKind | "document" {
 const documentParents = new WeakMap<object, SNDocument>();
 const owners = new WeakMap<object, SNDocument>();
 const foreign = { isPresent: false };
+const creating: { owner: SNDocument | null } = { owner: null };
+const inertDocuments = new WeakMap<SNDocument, SNDocument>();
 
 export function isDocumentChild(node: SNNode): boolean {
   return documentParents.has(node);
@@ -976,7 +978,7 @@ export function adoptNode(node: SNNode, owner: SNDocument): void {
     for (const child of nodesOf(current)) visit(child);
     const content =
       current instanceof SNElement ? templateContent(current) : null;
-    if (content != null) visit(content);
+    if (content != null) adoptNode(content, templateDocumentOf(owner));
     const shadow = current instanceof SNElement ? slots(current).shadow : null;
     if (shadow != null) visit(shadow);
   };
@@ -1056,10 +1058,7 @@ export abstract class SNNode extends EventTarget {
   get isConnected(): boolean {
     const kind = kindOf(this);
     if (kind === "document") return true;
-    return (
-      kind !== "attribute" &&
-      (isConnectedNode(this) || rootOf(this) instanceof SNDocument)
-    );
+    return kind !== "attribute" && isConnectedAnywhere(this);
   }
 
   get assignedSlot(): SNElement | null {
@@ -1730,7 +1729,11 @@ function adjacentPlace(
 export function templateContent(element: SNElement): SNFragment | undefined {
   const state = slots(element);
   if (state.tag !== "template") return undefined;
-  state.templateFragment ??= createFragment();
+  if (state.templateFragment == null) {
+    const fragment = createFragment();
+    setOwner(fragment, templateDocumentOf(ownerOf(element)));
+    state.templateFragment = fragment;
+  }
   return state.templateFragment;
 }
 
@@ -2647,6 +2650,7 @@ export class SNElement extends SNNode {
 
   getBoundingClientRect(): DOMRect {
     bridge.flush();
+    layoutRead();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(slots(this).nodeId) ?? [];
     return new DOMRect(x, y, width, height);
@@ -3295,6 +3299,19 @@ export function isConnectedNode(node: SNNode): boolean {
     current = composedParent(current);
   }
   return false;
+}
+
+export function isConnectedAnywhere(node: SNNode): boolean {
+  if (isConnectedNode(node) || rootOf(node) instanceof SNDocument) return true;
+  if (!foreign.isPresent) return false;
+  let top: SNNode = node;
+  for (
+    let parent = composedParent(top);
+    parent != null;
+    parent = composedParent(top)
+  )
+    top = parent;
+  return rootOf(top) instanceof SNDocument;
 }
 
 export function isShadowIncluding(
@@ -4270,18 +4287,18 @@ export class SNDocument extends EventTarget {
       typeof options === "object" ? (options.is ?? null) : null;
     const { contentType } = slots(this);
     const isHTML = contentType === "text/html";
-    const element = reacting(() =>
-      createElement(
-        isHTML ? name.toLowerCase() : name,
-        true,
-        customName,
-        isHTML || contentType === "application/xhtml+xml"
-          ? HTML_NAMESPACE
-          : null,
+    return createdIn(this, () =>
+      reacting(() =>
+        createElement(
+          isHTML ? name.toLowerCase() : name,
+          true,
+          customName,
+          isHTML || contentType === "application/xhtml+xml"
+            ? HTML_NAMESPACE
+            : null,
+        ),
       ),
     );
-    setOwner(element, this);
-    return element;
   }
 
   createElementNS(namespace: string | null, name: string): SNElement {
@@ -4295,11 +4312,10 @@ export class SNDocument extends EventTarget {
       executing("createElementNS", "Document"),
       "element",
     );
-    const element = reacting(() =>
-      createElement(localName, true, null, resolved),
+    const element = createdIn(this, () =>
+      reacting(() => createElement(localName, true, null, resolved)),
     );
     slots(element).prefix = prefix;
-    setOwner(element, this);
     return element;
   }
 
@@ -4335,7 +4351,7 @@ export class SNDocument extends EventTarget {
   }
 
   importNode<T extends SNNode>(node: T, isDeep = false): SNChild | SNFragment {
-    const clone = cloneOf(node, isDeep);
+    const clone = cloneOf(node, isDeep, this);
     adoptNode(clone, this);
     return clone;
   }
@@ -4456,6 +4472,20 @@ export function watchElements(tag: string): ElementSet {
   return found;
 }
 
+export function createdIn<T>(owner: SNDocument | null, run: () => T): T {
+  const previous = creating.owner;
+  creating.owner = owner;
+  try {
+    return run();
+  } finally {
+    creating.owner = previous;
+  }
+}
+
+export function isMainDocumentNode(node: object): boolean {
+  return ownerOf(node) === roots().document;
+}
+
 export function createElement(
   name: string,
   isSynchronous = true,
@@ -4463,6 +4493,7 @@ export function createElement(
   namespace: string | null = HTML_NAMESPACE,
 ): SNElement {
   const element = createBareElement(name, namespace);
+  if (creating.owner != null) setOwner(element, creating.owner);
   slots(element).customName = customName;
   custom.hooks?.created(element, isSynchronous);
   return element;
@@ -4528,11 +4559,20 @@ export function parseHTML(
     markup,
     {},
   );
-  return reacting(() => {
-    const fragment = createFragment();
-    buildInto(fragment, parsed.childNodes, isDeclarative);
-    return fragment;
-  });
+  const owner =
+    context == null
+      ? null
+      : slots(context).tag === "template"
+        ? templateDocumentOf(ownerOf(context))
+        : ownerOf(context);
+  return createdIn(owner, () =>
+    reacting(() => {
+      const fragment = createFragment();
+      if (owner != null) setOwner(fragment, owner);
+      buildInto(fragment, parsed.childNodes, isDeclarative);
+      return fragment;
+    }),
+  );
 }
 
 function declaredShadow(
@@ -4601,9 +4641,22 @@ function fromParsed(
         child.content.childNodes,
         true,
       );
-    else buildInto(templateContent(element) ?? element, [child], isDeclarative);
+    else buildChild(element, child, isDeclarative);
   }
   return element;
+}
+
+function buildChild(
+  element: SNElement,
+  child: DefaultTreeAdapterMap["childNode"],
+  isDeclarative: boolean,
+): void {
+  const content = templateContent(element);
+  if (content == null) buildInto(element, [child], isDeclarative);
+  else
+    createdIn(ownerOf(content), () => {
+      buildInto(content, [child], isDeclarative);
+    });
 }
 
 export function buildInto(
@@ -4623,9 +4676,13 @@ export function createFragment(): SNFragment {
   return fragment;
 }
 
-export function cloneOf(node: SNNode, isDeep: boolean): SNChild | SNFragment {
-  const clone = reacting(() => cloneNow(node, isDeep));
-  if (foreign.isPresent) adoptNode(clone, ownerOf(node));
+export function cloneOf(
+  node: SNNode,
+  isDeep: boolean,
+  owner = ownerOf(node),
+): SNChild | SNFragment {
+  const clone = createdIn(owner, () => reacting(() => cloneNow(node, isDeep)));
+  if (foreign.isPresent) adoptNode(clone, owner);
   return clone;
 }
 
@@ -4664,7 +4721,11 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     if (!isDeep) return copy;
     copyChildren(node, copy);
     const content = templateContent(node);
-    if (content != null) copyChildren(content, templateContent(copy) ?? copy);
+    const target = templateContent(copy);
+    if (content != null && target != null)
+      createdIn(ownerOf(target), () => {
+        copyChildren(content, target);
+      });
     return copy;
   }
   const copy = createFragment();
@@ -4673,7 +4734,12 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
 }
 
 function copyChildren(from: SNNode, to: SNElement | SNFragment): void {
-  for (const child of nodesOf(from)) insertNode(to, cloneOf(child, true), null);
+  for (const child of nodesOf(from))
+    insertNode(
+      to,
+      cloneOf(child, true, creating.owner ?? ownerOf(child)),
+      null,
+    );
 }
 
 withEventHandlers(SNNode);
@@ -4686,6 +4752,21 @@ Object.defineProperty(SNDocument.prototype, Symbol.toStringTag, {
   value: "Document",
 });
 export const HTMLDocument = defineInterface("HTMLDocument", SNDocument);
+
+export function templateDocumentOf(owner: SNDocument): SNDocument {
+  const found = inertDocuments.get(owner);
+  if (found != null) return found;
+  const created = Reflect.construct<[], SNDocument>(
+    SNDocument,
+    [],
+    HTMLDocument,
+  );
+  slots(created).contentType = "text/html";
+  slots(created).visibilityState = "hidden";
+  inertDocuments.set(owner, created);
+  inertDocuments.set(created, created);
+  return created;
+}
 Object.defineProperties(
   SNDocument.prototype,
   handlerDescriptors(
@@ -4993,7 +5074,50 @@ function requestFrame(): void {
   });
 }
 
+const fixup = { isPending: false, isPosted: false };
+
+function canKeepFocus(element: SNElement): boolean {
+  if (!isFocusable(element) || !isRendered(element)) return false;
+  for (
+    let current: SNElement = element, parent = current.parentElement;
+    parent != null;
+    current = parent, parent = parent.parentElement
+  )
+    if (
+      slots(parent).tag === "details" &&
+      !slots(parent).attributes.has("open") &&
+      detailsOf(current) !== parent
+    )
+      return false;
+  return (
+    computedOf(element, "display") !== "contents" &&
+    computedOf(element, "visibility") === "visible"
+  );
+}
+
+function fixFocus(): void {
+  fixup.isPending = false;
+  const element = focus.element;
+  if (element != null && !canKeepFocus(element)) focusElement(null, false);
+}
+
+function scheduleFocusFixup(): void {
+  if (focus.element == null || fixup.isPending) return;
+  fixup.isPending = true;
+  requestFrame();
+}
+
+function layoutRead(): void {
+  if (!fixup.isPending || fixup.isPosted) return;
+  fixup.isPosted = true;
+  setTimeout(() => {
+    fixup.isPosted = false;
+    if (fixup.isPending) fixFocus();
+  }, 0);
+}
+
 export function beginFrame(): void {
+  if (fixup.isPending) fixFocus();
   if (!frames.isInside) {
     frames.isInside = true;
     frames.index += 1;
@@ -5670,10 +5794,8 @@ function writeRawAttribute(
       name === "tabindex" &&
       focus.element === element &&
       !isFocusable(element)
-    ) {
-      focus.element = null;
-      setFocusState(element, 0);
-    }
+    )
+      focusElement(null, false);
     if (name === "style") styleChanged(element);
     slotAttributeChanged(element, name);
     attributeChanged(element, name, null);
@@ -5687,6 +5809,11 @@ function writeRawAttribute(
     slots(element).isImageComplete = text === "";
   if (name === "style") bridge.syncBase();
   bridgeAttribute(element, name, text);
+  hiddenSet(element, name);
+}
+
+function hiddenSet(element: SNElement, name: string): void {
+  if (name === "hidden" && element === focus.element) fixFocus();
 }
 
 function bridgeAttribute(
@@ -6109,7 +6236,7 @@ function placeNode(
     hooks != null &&
     previous != null &&
     !moving.isActive &&
-    isConnectedNode(node)
+    isConnectedAnywhere(node)
   )
     customWalk(node, hooks.disconnected);
   if (previous != null) {
@@ -6132,7 +6259,7 @@ function placeNode(
   markValidity();
   sheetTextChanged(previous);
   styleChanged(node);
-  if (hooks != null && isConnectedNode(node))
+  if (hooks != null && isConnectedAnywhere(node))
     customWalk(node, moving.isActive ? hooks.moved : hooks.connected);
 }
 
@@ -6227,7 +6354,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
     rangesRemoving(node, parent);
   }
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
-  const wasConnected = hooks != null && isConnectedNode(node);
+  const wasConnected = hooks != null && isConnectedAnywhere(node);
   detach(node);
   if (parent != null) optionsRemoved(parent, node);
   bridge.emit(OP.remove, slots(node).nodeId);
@@ -6253,6 +6380,7 @@ function sheetTextChanged(parent: SNParent | null): void {
 }
 
 function styleChanged(node: SNNode): void {
+  scheduleFocusFixup();
   if (node instanceof SNElement && slots(node).tag !== "style") {
     if (slots(node).tag === "link") sheetOwners.changed(node);
     const elements =
@@ -6817,6 +6945,7 @@ function attributeChanged(
   name: string,
   text: string | null,
 ): void {
+  scheduleFocusFixup();
   if (isSheetOwner(element) && SHEET_ATTRIBUTES.has(name))
     sheetOwners.changed(element);
   if (
@@ -7434,6 +7563,8 @@ const EVENT_KINDS = new Map<string, string>([
   ["blur", "focus"],
   ["focusin", "focus"],
   ["focusout", "focus"],
+  ["DOMFocusIn", "focus"],
+  ["DOMFocusOut", "focus"],
   ["keydown", "key"],
   ["keyup", "key"],
   ["keypress", "key"],
@@ -7467,7 +7598,7 @@ function createEvent(type: string, fired: FireInit): Event {
   };
   switch (kind) {
     case "focus": {
-      return new FocusEvent(type, init);
+      return new FocusEvent(type, { view: globalThis, ...init });
     }
     case "key": {
       return new KeyboardEvent(type, {
@@ -7611,7 +7742,7 @@ function focusElement(
   isKeyboard = false,
   isForced = false,
 ): void {
-  if (next != null && !isForced && !isFocusable(next)) return;
+  if (next != null && !isForced && !canKeepFocus(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
   const host = nativeHost();
@@ -7629,6 +7760,7 @@ function focusElement(
       host?.blur?.(slots(previous).nodeId);
     fire(previous, "blur", { relatedTarget: next });
     fire(previous, "focusout", { bubbles: true, relatedTarget: next });
+    fire(previous, "DOMFocusOut", { bubbles: true, relatedTarget: next });
   }
   if (next == null || focus.element != null) return;
   focus.element = next;
@@ -7642,6 +7774,7 @@ function focusElement(
   if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
+  fire(next, "DOMFocusIn", { bubbles: true, relatedTarget: previous });
   suggest(next);
 }
 

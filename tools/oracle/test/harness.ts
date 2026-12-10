@@ -10,6 +10,7 @@ import { sveltenative } from "@sveltenative/core/vite";
 import { Buffer } from "node:buffer";
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { describe, expect, it, vi } from "vitest";
@@ -105,11 +106,13 @@ export async function startOracle({
 }: { emulatedScale?: number; scale?: number } = {}): Promise<Oracle> {
   const font = Buffer.from(ahem());
   const server = await createServer({
-    root: new URL("..", import.meta.url).pathname,
-    cacheDir: new URL(
-      `../node_modules/.vite/${path.basename(testFile(), ".test.ts")}`,
-      import.meta.url,
-    ).pathname,
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    cacheDir: fileURLToPath(
+      new URL(
+        `../node_modules/.vite/${path.basename(testFile(), ".test.ts")}`,
+        import.meta.url,
+      ),
+    ),
     configFile: false,
     logLevel: "error",
     mode: "development",
@@ -140,7 +143,7 @@ export async function startOracle({
     server: {
       port: 0,
       hmr: false,
-      fs: { allow: [new URL("../../..", import.meta.url).pathname] },
+      fs: { allow: [fileURLToPath(new URL("../../..", import.meta.url))] },
     },
   });
   await server.listen();

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { normalizePath } from "vite";
 import type { AppOptions } from "#plugins";
 import type { IntlOptions } from "#vite-intl";
 import { nativePlugins, scoped } from "#plugins";
@@ -49,10 +50,16 @@ const VOID = new Set([
 const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
 const RESOLVED_ENTRY = `\0${ENTRY}`;
 const EXT = path.extname(import.meta.filename);
-const DOM = fileURLToPath(new URL(`../dom/index${EXT}`, import.meta.url));
-const GLOBALS = fileURLToPath(new URL(`../web/globals${EXT}`, import.meta.url));
-const START = fileURLToPath(new URL(`start${EXT}`, import.meta.url));
-const CLIENT = path.join("src", "runtime", "client", "client.js");
+const DOM = normalizePath(
+  fileURLToPath(new URL(`../dom/index${EXT}`, import.meta.url)),
+);
+const GLOBALS = normalizePath(
+  fileURLToPath(new URL(`../web/globals${EXT}`, import.meta.url)),
+);
+const START = normalizePath(
+  fileURLToPath(new URL(`start${EXT}`, import.meta.url)),
+);
+const CLIENT = "src/runtime/client/client.js";
 const VERSION_RELOAD = "if (await updated.check()) {";
 const GUARDS = new Set([
   "vite-plugin-sveltekit-guard",
@@ -100,7 +107,8 @@ function lazy(modules: Record<string, string>): string {
 }
 
 function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
-  const client = path.join(kitRoot, CLIENT);
+  const kit = normalizePath(kitRoot);
+  const client = path.posix.join(kit, CLIENT);
   let generated = "";
   let prerendered = "";
   let appTemplate = "";
@@ -113,7 +121,7 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
         resolved.root,
         config.outDir ?? ".svelte-kit",
       );
-      generated = path.join(outDir, "generated");
+      generated = normalizePath(path.join(outDir, "generated"));
       prerendered = path.join(outDir, "output", "prerendered", "dependencies");
       appTemplate = path.resolve(
         resolved.root,
@@ -159,8 +167,8 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
       if (id !== RESOLVED_ENTRY) return null;
       this.addWatchFile(appTemplate);
       const app = isBuild
-        ? path.join(generated, "build", "client-optimized", "app.js")
-        : path.join(generated, "dev", "client", "app.js");
+        ? path.posix.join(generated, "build", "client-optimized", "app.js")
+        : path.posix.join(generated, "dev", "client", "app.js");
       const payload = {
         base: config.paths?.base ?? "",
         assets: config.paths?.assets ?? "",
@@ -174,9 +182,9 @@ function entryPlugin(kitRoot: string, config: KitOptions): Plugin {
           : 'import "/@vite/client";',
         `import ${JSON.stringify(INTL_MODULE)};`,
         `import ${JSON.stringify(DOM)};`,
-        `import { init, start } from ${JSON.stringify(path.join(kitRoot, "src/runtime/client/entry.js"))};`,
+        `import { init, start } from ${JSON.stringify(path.posix.join(kit, "src/runtime/client/entry.js"))};`,
         `import { startKit } from ${JSON.stringify(START)};`,
-        `void startKit({ init, start, ${lazy({ app, client, state: path.join(kitRoot, "src/runtime/app/state/client.svelte.js"), forms: path.join(kitRoot, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
+        `void startKit({ init, start, ${lazy({ app, client, state: path.posix.join(kit, "src/runtime/app/state/client.svelte.js"), forms: path.posix.join(kit, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
       ].join("\n");
     },
   };

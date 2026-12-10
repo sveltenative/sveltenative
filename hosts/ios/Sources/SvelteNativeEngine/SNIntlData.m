@@ -3,6 +3,20 @@
 
 static NSTimeZone *utc(void) { return [NSTimeZone timeZoneForSecondsFromGMT:0]; }
 
+static NSString *zoneOffsets(id identifier) {
+  NSTimeZone *zone = [identifier isKindOfClass:NSString.class] ? [NSTimeZone timeZoneWithName:identifier] : nil;
+  if (zone == nil) return @"";
+  NSDate *date = [NSDate dateWithTimeIntervalSince1970:-5364662400];
+  NSDate *last = [NSDate dateWithTimeIntervalSince1970:7258118400];
+  NSMutableString *out = [NSMutableString stringWithFormat:@"[[null,%ld,%d]", (long)[zone secondsFromGMTForDate:date],
+                                                           [zone isDaylightSavingTimeForDate:date] ? 1 : 0];
+  while ((date = [zone nextDaylightSavingTimeTransitionAfterDate:date]) != nil && [date compare:last] == NSOrderedAscending)
+    [out appendFormat:@",[%.0f,%ld,%d]", date.timeIntervalSince1970, (long)[zone secondsFromGMTForDate:date],
+                      [zone isDaylightSavingTimeForDate:date] ? 1 : 0];
+  [out appendString:@"]"];
+  return out;
+}
+
 static NSDate *dateAt(NSNumber *milliseconds) {
   return [NSDate dateWithTimeIntervalSince1970:milliseconds.doubleValue / 1000.0];
 }
@@ -425,6 +439,7 @@ static NSURL *cacheFile(NSString *kind, NSString *tag, NSString *request) {
                                                            error:nil];
   if (![parsed isKindOfClass:NSDictionary.class]) parsed = @{};
   NSString *calendarName = [parsed[@"calendar"] isKindOfClass:NSString.class] ? parsed[@"calendar"] : @"gregorian";
+  if ([kind isEqualToString:@"zoneOffsets"]) return zoneOffsets(parsed[@"zone"]);
   if ([kind isEqualToString:@"calendarDate"]) {
     static NSMutableDictionary<NSString *, NSCalendar *> *calendars;
     if (calendars == nil) calendars = [NSMutableDictionary dictionary];

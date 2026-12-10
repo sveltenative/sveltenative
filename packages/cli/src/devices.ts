@@ -66,7 +66,7 @@ async function simulators(run: Run): Promise<Array<NativeDevice>> {
 async function emulators(run: Run): Promise<Array<NativeDevice>> {
   const list = await attempt(run, "adb", ["devices"]);
   const serials = list
-    .split("\n")
+    .split(/\r?\n/)
     .slice(1)
     .map((line) => line.split("\t"))
     .filter(([, state]) => state?.trim() === "device")

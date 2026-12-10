@@ -178,7 +178,13 @@ async function verifyDevice(
       problems.push(`${device.name} ${check.name}: ${problem}`);
     try {
       const png = await screenshot(controller, device.name);
-      writeFileSync(path.join(out, `${device.name}-${check.name}.png`), png);
+      writeFileSync(
+        path.join(
+          out,
+          `${device.name.replaceAll(/[^\w.-]/g, "_")}-${check.name}.png`,
+        ),
+        png,
+      );
     } catch {}
   }
   await controller.drive(
