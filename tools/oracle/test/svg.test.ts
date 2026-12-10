@@ -11,7 +11,7 @@ import { SVG_PIXEL_SKIPPED } from "#properties";
 import { startOracle, VIEWPORT } from "./harness.ts";
 
 const SCALE = 3;
-const HTML_PIXELS = new Set(["ClipPathHtml"]);
+const HTML_PIXELS = new Set(["ClipPathHtml", "MaskHtml"]);
 const oracle = await startOracle("svg", SCALE);
 const { page } = oracle;
 

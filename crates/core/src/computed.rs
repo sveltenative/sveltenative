@@ -488,6 +488,7 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "scroll-timeline"
                 | "view-timeline"
                 | "background"
+                | "mask"
                 | "grid"
                 | "grid-template"
                 | "grid-area"
@@ -906,6 +907,49 @@ pub fn shorthand(
                     } else {
                         layer
                     }
+                },
+            ))
+        }
+        "mask" => {
+            let values = read(&[
+                "mask-image",
+                "mask-position",
+                "mask-size",
+                "mask-repeat",
+                "mask-origin",
+                "mask-clip",
+                "mask-composite",
+                "mask-mode",
+            ])?;
+            Some(joined(
+                &layers(values),
+                |[image, position, size, repeat, origin, clip, composite, mode]| {
+                    let mut parts = vec![image];
+                    if position != "0% 0%" || size != "auto" {
+                        parts.push(position);
+                    }
+                    if size != "auto" {
+                        parts.extend(["/".to_owned(), size]);
+                    }
+                    if repeat != "repeat" {
+                        parts.push(repeat);
+                    }
+                    if origin == clip {
+                        if origin != "border-box" {
+                            parts.push(origin);
+                        }
+                    } else if origin == "border-box" && clip == "no-clip" {
+                        parts.push(clip);
+                    } else {
+                        parts.extend([origin, clip]);
+                    }
+                    if composite != "add" {
+                        parts.push(composite);
+                    }
+                    if mode != "match-source" {
+                        parts.push(mode);
+                    }
+                    parts.join(" ")
                 },
             ))
         }

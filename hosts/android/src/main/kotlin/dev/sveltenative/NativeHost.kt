@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.content.Intent
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.os.LocaleList
 import android.os.Looper
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
+import java.nio.ByteBuffer
 
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
@@ -233,6 +235,18 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
 
+  fun wantImages(urls: String) {
+    for (url in urls.split('\n')) {
+      view.images.background(url) { bitmap ->
+        if (handle == 0L) return@background
+        val pixels = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val buffer = ByteBuffer.allocate(pixels.width * pixels.height * 4)
+        pixels.copyPixelsToBuffer(buffer)
+        nativeSetImage(handle, url, pixels.width, pixels.height, buffer.array())
+      }
+    }
+  }
+
   fun openURL(url: String) {
     runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -297,6 +311,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
+  private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray

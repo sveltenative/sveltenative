@@ -15,6 +15,7 @@ mod initial;
 mod invalidation;
 pub mod layout;
 mod markup;
+pub mod mask;
 pub mod motion;
 pub mod paint;
 pub mod parts;
@@ -35,6 +36,8 @@ pub mod timeline;
 pub mod tree;
 pub mod values;
 pub mod vector;
+
+use std::rc::Rc;
 
 use layout::{Frame, Layout, LayoutState, RenderNode, SurfaceSpec};
 use style::{ComputedStyle, Display, Env, Reach, Styler};
@@ -144,6 +147,14 @@ struct HtmlClip {
     clip: vector::Clip,
     key: u64,
 }
+
+struct HtmlMask {
+    signature: String,
+    image: vector::MaskImage,
+    key: u64,
+}
+
+type Decoded = Option<Rc<mask::Picture>>;
 
 struct Drawing {
     key: u64,
@@ -393,6 +404,10 @@ pub struct Core {
     title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     html_clips: rustc_hash::FxHashMap<NodeId, HtmlClip>,
+    html_masks: rustc_hash::FxHashMap<NodeId, HtmlMask>,
+    images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
+    wanted_images: Vec<Rc<str>>,
+    images_changed: bool,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
     split: bool,
@@ -448,6 +463,10 @@ impl Core {
             title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
             html_clips: rustc_hash::FxHashMap::default(),
+            html_masks: rustc_hash::FxHashMap::default(),
+            images: rustc_hash::FxHashMap::default(),
+            wanted_images: Vec::new(),
+            images_changed: false,
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
             split: false,
@@ -1821,6 +1840,7 @@ impl Core {
         self.sync_pins();
         self.sync_drawings();
         self.sync_clips();
+        self.sync_masks();
         if !self.split || std::mem::take(&mut self.restructure) {
             self.resplit();
         }
@@ -2405,7 +2425,7 @@ impl Core {
             let source = match (&svg.clip_path, &svg.clip_shape) {
                 (Some(url), _) => {
                     let id = url.strip_prefix('#').unwrap_or(url);
-                    let Some(owner) = self.svg_owner(id) else {
+                    let Some(owner) = self.svg_owner("clipPath", id) else {
                         continue;
                     };
                     vector::ClipSource::Url { owner, id }
@@ -2463,12 +2483,157 @@ impl Core {
         }
     }
 
-    fn svg_owner(&self, id: &str) -> Option<NodeId> {
+    pub(crate) fn html_mask_key(&self, id: NodeId) -> u64 {
+        self.html_masks.get(&id).map_or(0, |mask| mask.key)
+    }
+
+    pub fn take_wanted_images(&mut self) -> Vec<Rc<str>> {
+        std::mem::take(&mut self.wanted_images)
+    }
+
+    pub fn set_image(&mut self, url: &str, image: Option<tiny_skia::Pixmap>) {
+        let Some(slot) = self.images.get_mut(url) else {
+            return;
+        };
+        *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
+        self.images_changed = true;
+        self.dirty = true;
+    }
+
+    fn image(&mut self, url: &Rc<str>) -> Decoded {
+        if let Some(found) = self.images.get(url) {
+            return found.clone();
+        }
+        let decoded = if url
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        {
+            canvas::image::data_url(url)
+                .and_then(|data| mask::Picture::decode(&data))
+                .map(Rc::new)
+        } else {
+            self.wanted_images.push(url.clone());
+            None
+        };
+        self.images.insert(url.clone(), decoded.clone());
+        decoded
+    }
+
+    fn sync_masks(&mut self) {
+        let images = std::mem::take(&mut self.images_changed);
+        if !self.changes.layout && self.changes.styles.is_empty() && !images {
+            return;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        for index in 0..self.main_len {
+            let node = &self.render[index];
+            if node.id != node.style_of || node.paint != layout::Paint::Box {
+                continue;
+            }
+            let Some(style) = self.style(node.id) else {
+                continue;
+            };
+            let Some(mask) = style.svg.mask.clone().filter(|mask| mask.is_active()) else {
+                continue;
+            };
+            if self
+                .tree
+                .element(node.id)
+                .is_some_and(|element| element.svg && element.tag != "svg")
+            {
+                continue;
+            }
+            let id = node.id;
+            let current = style.color;
+            let size = [node.frame.width, node.frame.height];
+            let areas = [0, 1, 2].map(|reference| self.reference_box(node, style, reference));
+            let bounds = [0.0, 0.0, size[0], size[1]];
+            let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
+            let mut decoded = Vec::new();
+            for image in &mask.images {
+                decoded.push(match image {
+                    paint::Image::Url(url) if url.starts_with('#') => {
+                        let markup = self.svg_owner("mask", &url[1..]).map(|owner| {
+                            vector::mask_markup(
+                                &self.tree,
+                                &self.styles,
+                                self.measurer.as_ref(),
+                                owner,
+                                &url[1..],
+                                size,
+                            )
+                        });
+                        signature.push_str(markup.as_deref().unwrap_or_default());
+                        Err(markup)
+                    }
+                    paint::Image::Url(url) => {
+                        let image = self.image(url);
+                        signature.push(if image.is_some() { '1' } else { '0' });
+                        Ok(image)
+                    }
+                    _ => Ok(None),
+                });
+            }
+            seen.insert(id);
+            if self
+                .html_masks
+                .get(&id)
+                .is_some_and(|mask| mask.signature == signature)
+            {
+                continue;
+            }
+            let (width, height, placement) = mask::pixels(bounds, self.env.scale);
+            let sources = decoded
+                .iter()
+                .map(|source| match source {
+                    Ok(Some(image)) => mask::Source::Image(image),
+                    Err(Some(markup)) => vector::mask_content(markup, width, height, placement)
+                        .map_or(mask::Source::None, |(content, kind)| {
+                            mask::Source::Content(content, kind)
+                        }),
+                    _ => mask::Source::None,
+                })
+                .collect();
+            match mask::render(&mask, &areas, bounds, self.env.scale, sources, current) {
+                Some(image) => {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&signature, &mut hasher);
+                    let key = std::hash::Hasher::finish(&hasher).max(1);
+                    self.html_masks.insert(
+                        id,
+                        HtmlMask {
+                            signature,
+                            image,
+                            key,
+                        },
+                    );
+                }
+                None => {
+                    self.html_masks.remove(&id);
+                }
+            }
+            self.changes.styles.push(id);
+        }
+        let stale: Vec<NodeId> = self
+            .html_masks
+            .keys()
+            .copied()
+            .filter(|id| !seen.contains(id))
+            .collect();
+        for id in stale {
+            self.html_masks.remove(&id);
+            if self.tree.get(id).is_some() {
+                self.changes.styles.push(id);
+            }
+        }
+    }
+
+    fn svg_owner(&self, tag: &str, id: &str) -> Option<NodeId> {
         let mut stack = vec![tree::HTML];
         while let Some(node) = stack.pop() {
             if let Some(element) = self.tree.element(node)
                 && element.svg
-                && element.tag == "clipPath"
+                && element.tag == tag
                 && element.id.as_deref() == Some(id)
             {
                 return self.tree.svg_root(node);
@@ -2519,6 +2684,9 @@ impl Core {
     }
 
     pub fn svg_mask(&self, id: NodeId) -> Option<&vector::MaskImage> {
+        if let Some(html) = self.html_masks.get(&id) {
+            return Some(&html.image);
+        }
         let member = self.members.get(&id)?;
         let Role::Group {
             mask: Some(mask), ..
@@ -4044,13 +4212,17 @@ impl Core {
         let style = self.style(node.style_of);
         let (lx, ly) =
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
+        let (width, height) = (node.frame.width, node.frame.height);
         if node.id == node.style_of
-            && let Some(html) = self.html_clips.get(&node.id)
-            && !html.clip.list.within(&html.clip.levels, lx, ly)
+            && (self
+                .html_clips
+                .get(&node.id)
+                .is_some_and(|html| !html.clip.list.within(&html.clip.levels, lx, ly))
+                || self.html_masks.contains_key(&node.id)
+                    && !(lx >= 0.0 && ly >= 0.0 && lx < width && ly < height))
         {
             return None;
         }
-        let (width, height) = (node.frame.width, node.frame.height);
         let inside = lx >= 0.0
             && ly >= 0.0
             && lx < width

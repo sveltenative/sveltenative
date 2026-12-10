@@ -2068,6 +2068,66 @@ fn css_clip_paths_clip_html_hits() {
 }
 
 #[test]
+fn css_masks_cover_html_elements() {
+    let mut b = Builder::new();
+    let faded = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 40px; height: 40px; mask: linear-gradient(black, transparent) 0 0 / 100% 50% no-repeat",
+        )],
+    );
+    let pair = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 40px; height: 40px; mask-image: linear-gradient(black, black), linear-gradient(to right, transparent 25%, black 25%); mask-size: 50% 100%, auto; mask-repeat: no-repeat; mask-composite: exclude",
+        )],
+    );
+    let dotted = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 40px; height: 40px; mask-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect width='10' height='10'/%3E%3C/svg%3E\")",
+        )],
+    );
+    let mut core = b.core();
+    core.update();
+    assert_eq!(
+        core.css_value(faded, "mask-size").as_deref(),
+        Some("100% 50%")
+    );
+    assert_eq!(
+        core.css_value(faded, "mask-repeat").as_deref(),
+        Some("no-repeat")
+    );
+    assert_eq!(
+        core.css_value(pair, "mask-composite").as_deref(),
+        Some("exclude, exclude")
+    );
+    let alpha = |core: &sveltenative_core::Core, id, x: f32, y: f32| {
+        let mask = core.svg_mask(id).expect("mask");
+        let column = ((x - mask.rect[0]) / mask.rect[2] * mask.width as f32) as usize;
+        let row = ((y - mask.rect[1]) / mask.rect[3] * mask.height as f32) as usize;
+        mask.alpha[row * mask.width as usize + column]
+    };
+    assert!(alpha(&core, faded, 20.0, 0.0) > 240);
+    assert!(alpha(&core, faded, 20.0, 18.0) < 30);
+    assert_eq!(alpha(&core, faded, 20.0, 30.0), 0);
+    assert_eq!(alpha(&core, pair, 5.0, 20.0), 255);
+    assert_eq!(alpha(&core, pair, 15.0, 20.0), 0);
+    assert_eq!(alpha(&core, pair, 30.0, 20.0), 255);
+    assert_eq!(alpha(&core, dotted, 5.0, 5.0), 255);
+    assert_eq!(alpha(&core, dotted, 15.0, 5.0), 0);
+    assert_eq!(alpha(&core, dotted, 25.0, 25.0), 255);
+    let origin = core.absolute_frame(faded).expect("faded");
+    assert_eq!(core.hit_test(origin.x + 20.0, origin.y + 30.0), Some(faded));
+}
+
+#[test]
 fn masked_groups_carry_their_mask_coverage() {
     use sveltenative_core::{Member, Role};
     let mut b = Builder::new();

@@ -9,7 +9,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - the HTML inside a `<foreignObject>` ignores the `opacity`, `clip-path`, and `mask` of its SVG ancestors, and isn't drawn inside a masked or filtered group or a `<pattern>`
 - `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
 - `<text>` takes only solid colors for `fill` and `stroke`
-- `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
 
 ## Animations
 

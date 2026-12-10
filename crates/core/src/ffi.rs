@@ -864,7 +864,7 @@ fn node_of(
         proxies: slot.proxies,
         pieces: 0,
         clip: core.html_clip_key(node.id),
-        mask: 0,
+        mask: core.html_mask_key(node.id),
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -1861,6 +1861,40 @@ pub unsafe extern "C" fn sn_core_set_font_status(core: *mut SnCore, index: u32, 
 }
 
 /// # Safety
+/// `core` must be live. The result stays valid until the next call on `core`. It lists, one per
+/// line and as written, the image URLs that CSS masks wait on and that the host has not been asked
+/// for yet; the host answers each with `sn_core_set_image`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_wanted_images(core: *mut SnCore) -> SnStr {
+    let core = unsafe { &mut *core };
+    core.value = core.core.take_wanted_images().join("\n");
+    SnStr::of(&core.value)
+}
+
+/// # Safety
+/// `core` must be live, `url` valid, and `pixels` must point to `width * height` premultiplied
+/// RGBA pixels, or be null when the image failed to load.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_set_image(
+    core: *mut SnCore,
+    url: SnStr,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+) {
+    let core = unsafe { &mut *core };
+    let url = unsafe { url.to_string() };
+    let image = (!pixels.is_null())
+        .then(|| {
+            let len = width as usize * height as usize * 4;
+            let data = unsafe { std::slice::from_raw_parts(pixels, len) }.to_vec();
+            tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+        })
+        .flatten();
+    core.core.set_image(&url, image);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_invalidate_fonts(core: *mut SnCore) {
@@ -2073,51 +2107,16 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
                 layer.url = SnStr::of(url);
             }
             paint::Image::Gradient(gradient) => {
-                let geometry = paint::geometry(gradient, tile[2], tile[3]);
-                layer.kind = match gradient.shape {
-                    paint::Shape::Linear(_) => 2,
-                    paint::Shape::Radial { .. } => 3,
-                    paint::Shape::Conic { .. } => 4,
-                };
-                let resolved = paint::resolve_stops(gradient, geometry.length, current);
-                let mut radius = geometry.radius;
-                let extent = if layer.kind == 3 {
-                    let [cx, cy] = geometry.center;
-                    let [rx, ry] = radius;
-                    if rx > 0.0 && ry > 0.0 {
-                        [
-                            (0.0, 0.0),
-                            (tile[2], 0.0),
-                            (0.0, tile[3]),
-                            (tile[2], tile[3]),
-                        ]
-                        .into_iter()
-                        .map(|(x, y)| ((x - cx) / rx).hypot((y - cy) / ry))
-                        .fold(0.0, f32::max)
-                        .max(1e-3)
-                    } else {
-                        1.0
-                    }
-                } else {
-                    1.0
-                };
-                let spread = if layer.kind == 3 && (radius[0] <= 0.0 || radius[1] <= 0.0) {
-                    let last = resolved
-                        .last()
-                        .map_or(Rgba::TRANSPARENT, |(color, _)| *color);
-                    radius = [1.0, 1.0];
-                    vec![(last, 0.0), (last, 1.0)]
-                } else {
-                    paint::spread_stops(gradient, resolved, extent)
-                };
-                layer.start = geometry.start;
-                layer.end = geometry.end;
-                layer.center = geometry.center;
-                layer.radius = radius.map(|r| r * extent);
-                layer.angle = geometry.angle;
-                stops.extend(spread.into_iter().map(|(color, offset)| SnStop {
+                let placed = paint::place_gradient(gradient, [tile[2], tile[3]], current);
+                layer.kind = placed.kind;
+                layer.start = placed.start;
+                layer.end = placed.end;
+                layer.center = placed.center;
+                layer.radius = placed.radius;
+                layer.angle = placed.angle;
+                stops.extend(placed.stops.into_iter().map(|(color, offset)| SnStop {
                     color: color.into(),
-                    offset: offset / extent,
+                    offset,
                 }));
             }
         }

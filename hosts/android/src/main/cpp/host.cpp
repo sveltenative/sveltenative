@@ -554,6 +554,7 @@ struct Host {
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID wantImages;
   jmethodID share;
   jmethodID wordBreaks;
   jmethodID focus;
@@ -796,6 +797,13 @@ struct Host {
       node.lazy = value.len == 4 && std::equal(value.ptr, value.ptr + 4, "lazy",
                                                [](uint8_t a, char b) { return std::tolower(a) == b; });
       if (!node.lazy) ask(node);
+    }
+    SnStr wanted = sn_core_wanted_images(core);
+    if (wanted.len > 0) {
+      JNIEnv* e = env();
+      jstring text = javaString(e, wanted.ptr, wanted.len);
+      e->CallVoidMethod(owner, wantImages, text);
+      e->DeleteLocalRef(text);
     }
   }
 
@@ -2026,6 +2034,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->share = env->GetMethodID(type, "share", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
@@ -2384,6 +2393,23 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JN
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
                                                                          jint status) {
   sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
+}
+
+JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,
+                                                                      jint width, jint height, jbyteArray pixels) {
+  Host* host = from(handle);
+  const char* chars = env->GetStringUTFChars(url, nullptr);
+  std::string source(chars);
+  env->ReleaseStringUTFChars(url, chars);
+  std::vector<uint8_t> bytes;
+  if (pixels != nullptr) {
+    bytes.resize(static_cast<size_t>(env->GetArrayLength(pixels)));
+    env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  }
+  bool valid = pixels != nullptr && bytes.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+  sn_core_set_image(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()},
+                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), valid ? bytes.data() : nullptr);
+  host->sync(true);
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {

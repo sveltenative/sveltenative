@@ -301,7 +301,7 @@ impl Core {
             || paint.isolate
             || style.svg.clip_path.is_some()
             || style.svg.clip_shape.is_some()
-            || style.svg.mask.is_some()
+            || style.svg.mask.as_ref().is_some_and(|mask| mask.is_active())
             || paint.perspective.is_some()
             || preserves
             || container::used_contain(style, false)

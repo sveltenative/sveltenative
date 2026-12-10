@@ -716,7 +716,7 @@ fn perimeter([_, _, width, height]: [f32; 4], radii: [f32; 8]) -> f32 {
     length
 }
 
-fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {
+pub(crate) fn rounded([x, y, width, height]: [f32; 4], radii: [f32; 8]) -> Option<Path> {
     if radii.iter().all(|&radius| radius <= 0.0) {
         return Rect::from_xywh(x, y, width, height).map(PathBuilder::from_rect);
     }
