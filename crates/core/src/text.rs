@@ -48,7 +48,7 @@ impl Fonts {
             italic: style.italic,
             letter_spacing: style.letter_spacing.to_bits(),
             numeric: style.numeric,
-            features: style.font_features.clone(),
+            features: style.font_settings.clone(),
         };
         if let Some(&id) = self.ids.get(&key) {
             return id;

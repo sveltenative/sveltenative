@@ -1,5 +1,32 @@
 use super::easing::Easing;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Composite {
+    #[default]
+    Replace,
+    Add,
+    Accumulate,
+}
+
+impl Composite {
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "replace" => Self::Replace,
+            "add" => Self::Add,
+            "accumulate" => Self::Accumulate,
+            _ => return None,
+        })
+    }
+
+    pub fn css(self) -> &'static str {
+        match self {
+            Self::Replace => "replace",
+            Self::Add => "add",
+            Self::Accumulate => "accumulate",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fill {
     None,

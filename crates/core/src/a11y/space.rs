@@ -12,7 +12,7 @@ fn preserves_breaks(core: &Core, parent: NodeId) -> bool {
     core.style(parent).is_some_and(|style| {
         matches!(
             style.white_space,
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::PreLine
         )
     })
 }
@@ -299,7 +299,7 @@ pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
 
 fn collapse(text: &str, mode: WhiteSpace) -> String {
     match mode {
-        WhiteSpace::Pre | WhiteSpace::PreWrap => text.to_owned(),
+        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => text.to_owned(),
         WhiteSpace::PreLine => {
             let mut out = String::new();
             for (index, line) in text.split('\n').enumerate() {

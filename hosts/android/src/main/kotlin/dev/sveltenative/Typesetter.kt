@@ -21,6 +21,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private class Segment(val start: Int, val end: Int, val paint: TextPaint)
 
   private val paints = HashMap<Font, TextPaint>()
+  private val keys = java.util.IdentityHashMap<TextPaint, Font>()
   private val variants = HashMap<Pair<TextPaint, Typeface>, TextPaint>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
@@ -30,6 +31,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   fun reset() {
     paints.clear()
+    keys.clear()
     variants.clear()
   }
 
@@ -42,12 +44,19 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     numeric: Int = 0,
     features: String = "",
   ): TextPaint =
-    paints.getOrPut(Font(family, size, weight, italic, letterSpacing, numeric, features)) {
-      TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = primary(family, weight, italic)
-        textSize = size * this@Typesetter.density
-        this.letterSpacing = if (size > 0) letterSpacing / size else 0f
-        fontFeatureSettings = settings(numeric, features)
+    Font(family, size, weight, italic, letterSpacing, numeric, features).let { font ->
+      paints.getOrPut(font) {
+        TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+          typeface = primary(family, weight, italic, font)
+          textSize = size * this@Typesetter.density
+          this.letterSpacing = if (size > 0) letterSpacing / size else 0f
+          fontFeatureSettings = settings(numeric, features)
+          val axes = axes(font)
+          if (axes.isNotEmpty() && names(family).none { fonts.faces.containsKey(it) }) {
+            fontVariationSettings = axes.joinToString { "'${it.first}' ${it.second}" }
+          }
+          keys[this] = font
+        }
       }
     }
 
@@ -114,26 +123,45 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private fun names(family: String): List<String> =
     families.getOrPut(family) { family.split(',').map { it.trim().trim('"', '\'').lowercase() }.filter { it.isNotEmpty() } }
 
-  private fun matching(name: String, weight: Int, italic: Boolean): List<WebFace>? {
-    val candidates = fonts.faces[name] ?: return null
-    val usable = candidates.filter { it.state != WebFace.State.Failed }
-    val best = usable.minWithOrNull(compareBy<WebFace>({ it.rank(weight, italic).first }, { it.rank(weight, italic).second })) ?: return emptyList()
-    return usable.filter { it.weight == best.weight && it.style == best.style }.asReversed()
+  private fun axes(font: Font?): List<Pair<String, Float>> {
+    val axes = ArrayList<Pair<String, Float>>()
+    for (setting in font?.features?.split(',') ?: return axes) {
+      val parts = setting.split(':').takeIf { it.size == 2 && it[0].length == 4 } ?: continue
+      axes += parts[0] to (parts[1].toFloatOrNull() ?: continue)
+    }
+    return axes
   }
 
-  private fun web(name: String, weight: Int, italic: Boolean, point: Int): Typeface? {
-    for (face in matching(name, weight, italic) ?: return null) {
+  private fun webAxes(font: Font?): List<Pair<String, Float>> {
+    font ?: return emptyList()
+    val axes = axes(font)
+    return if (axes.any { it.first == "opsz" } || "opsz:none" in font.features.split(',')) axes else axes + ("opsz" to font.size)
+  }
+
+  private fun matching(name: String, weight: Int, italic: Boolean, font: Font?): List<WebFace>? {
+    val candidates = fonts.faces[name] ?: return null
+    val usable = candidates.filter { it.state != WebFace.State.Failed }
+    val width = axes(font).firstOrNull { it.first == "wdth" }?.second ?: 100f
+    val best =
+      usable.minWithOrNull(
+        compareBy<WebFace>({ it.rank(weight, italic, width).first }, { it.rank(weight, italic, width).second }, { it.rank(weight, italic, width).third }),
+      ) ?: return emptyList()
+    return usable.filter { it.weight == best.weight && it.stretch == best.stretch && it.style == best.style }.asReversed()
+  }
+
+  private fun web(name: String, weight: Int, italic: Boolean, point: Int, font: Font?): Typeface? {
+    for (face in matching(name, weight, italic, font) ?: return null) {
       if (!face.covers(point)) continue
-      val typeface = face.typeface(weight)
+      val typeface = face.typeface(weight, webAxes(font))
       if (typeface == null) fonts.load(face) else return typeface
     }
     return null
   }
 
-  private fun primary(family: String, weight: Int, italic: Boolean): Typeface {
+  private fun primary(family: String, weight: Int, italic: Boolean, font: Font): Typeface {
     for (name in names(family)) {
       if (fonts.faces.containsKey(name)) {
-        web(name, weight, italic, 0x20)?.let { return it }
+        web(name, weight, italic, 0x20, font)?.let { return it }
         continue
       }
       resolve(name)?.let { return Typeface.create(it, weight.coerceIn(1, 1000), italic) }
@@ -151,7 +179,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val next = index + Character.charCount(point)
       var chosen: Typeface? = null
       for (name in names) {
-        chosen = if (fonts.faces.containsKey(name)) web(name, weight, italic, point) else resolve(name)?.let { Typeface.create(it, weight.coerceIn(1, 1000), italic) }
+        chosen = if (fonts.faces.containsKey(name)) web(name, weight, italic, point, keys[paint]) else resolve(name)?.let { Typeface.create(it, weight.coerceIn(1, 1000), italic) }
         if (chosen != null) break
       }
       val variant = if (chosen == null || chosen === paint.typeface) paint else variants.getOrPut(paint to chosen) { TextPaint(paint).apply { typeface = chosen } }
