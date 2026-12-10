@@ -2,9 +2,9 @@ import "#window";
 import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -57,7 +57,8 @@ const RANGES = new Set(["slider", "progressbar", "meter", "scrollbar"]);
 const UNVALUED = new Set(["spinbutton", ...RANGES]);
 const MAX_TABS = 200;
 
-const oracle = await startOracle("a11y");
+const oracle = await startOracle();
+const { group, test } = sharded();
 const cdp: CDPSession = await oracle.page.context().newCDPSession(oracle.page);
 
 afterAll(async () => {
@@ -287,9 +288,9 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   return { tree, order };
 }
 
-describe("chromium accessibility oracle", () => {
+group("chromium accessibility oracle", () => {
   for (const name of fixtures.keys()) {
-    it(name, async () => {
+    test(name, async () => {
       const expected = await chromiumSnapshot(name);
       const actual = await coreSnapshot(name);
       expect(actual.tree.join("\n")).toBe(expected.tree.join("\n"));

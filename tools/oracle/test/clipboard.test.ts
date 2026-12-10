@@ -6,7 +6,7 @@ import { startOracle } from "./harness.ts";
 
 installWindow();
 
-const oracle = await startOracle("clipboard");
+const oracle = await startOracle();
 const { page } = oracle;
 await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 

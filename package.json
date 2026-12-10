@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prepare": "simple-git-hooks",
-    "fast": "node scripts/heavy.ts sh -c \"pnpm run check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm run header --verify && pnpm run test\"",
+    "fast": "node scripts/heavy.ts node scripts/fast.ts",
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore && pnpm --filter kit run check",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
