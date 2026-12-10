@@ -70,9 +70,14 @@ final class TextEngine {
   }
 
   private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {
+    let width = advanceOfX(font) ?? fallback
+    return max(width, width.rounded())
+  }
+
+  private func advanceOfX(_ font: CTFont) -> CGFloat? {
     var character = UniChar(0x78)
     var glyph = CGGlyph(0)
-    guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1), glyph != 0 else { return fallback }
+    guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1), glyph != 0 else { return nil }
     return CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
   }
 

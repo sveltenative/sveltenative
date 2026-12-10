@@ -1885,7 +1885,6 @@ impl<'a> Layout<'a> {
                     && average <= zero * 1.7
                     && !INVALID_AVERAGE_WIDTH.contains(&family)
                 {
-                    let average = average.max(average.round());
                     let extra = if is_area {
                         0.0
                     } else {

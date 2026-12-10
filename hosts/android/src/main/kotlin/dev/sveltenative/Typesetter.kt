@@ -87,8 +87,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[2] = descent
     out[3] = ascent + descent + (metrics.leading / density).roundToInt()
     out[4] = -bounds.top / density
-    out[5] = 0f
-    out[6] = 0f
+    val widths = widths(family, weight, italic, keys[paint])
+    out[5] = (widths?.get(0) ?: 0f).let { (it * size * density).roundToInt() / density }
+    out[6] = (widths?.get(1) ?: 0f).let { (it * size * density).roundToInt() / density }
   }
 
   fun draw(
@@ -170,6 +171,27 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     return Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic)
   }
+
+  private fun widths(family: String, weight: Int, italic: Boolean, font: Font?): FloatArray? {
+    for (name in names(family)) {
+      if (fonts.faces.containsKey(name)) {
+        val face = matching(name, weight, italic, font)?.firstOrNull { it.covers(0x20) } ?: continue
+        val file = (face.state as? WebFace.State.Loaded)?.file ?: return null
+        return FontTables.read(file)
+      }
+      if (resolve(name) == null) continue
+      return FontTables.system(system(name), weight, italic)
+    }
+    return FontTables.system("serif", weight, italic)
+  }
+
+  private fun system(name: String): String =
+    when (name) {
+      "system-ui", "ui-sans-serif", "-apple-system", "blinkmacsystemfont" -> "sans-serif"
+      "ui-serif" -> "serif"
+      "ui-monospace" -> "monospace"
+      else -> name
+    }
 
   private fun segments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
     val names = names(family)
