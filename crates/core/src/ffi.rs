@@ -424,7 +424,7 @@ fn font_of(style: &ComputedStyle) -> SnFont {
             _ => style.used_line_height(0.0),
         },
         numeric: style.numeric,
-        features: SnStr::of(&style.font_features),
+        features: SnStr::of(&style.font_settings),
     }
 }
 

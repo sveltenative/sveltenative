@@ -317,7 +317,51 @@ function bubble(path: Array<EventTarget>, event: Event): void {
   }
 }
 
+const ACTIVATION_LIFESPAN = 5000;
+const ACTIVATION = Symbol.for("sveltenative.activation");
+
+function activation(): { last: number; hasBeenActive: boolean } {
+  const existing: unknown = Reflect.get(globalThis, ACTIVATION);
+  if (existing != null)
+    return existing as { last: number; hasBeenActive: boolean };
+  const created = { last: -Infinity, hasBeenActive: false };
+  Reflect.set(globalThis, ACTIVATION, created);
+  return created;
+}
+
+function isActivating(event: Event): boolean {
+  if (!event.isTrusted) return false;
+  if (event instanceof KeyboardEvent)
+    return event.type === "keydown" && event.key !== "Escape";
+  if (event instanceof PointerEvent)
+    return event.pointerType === "mouse"
+      ? event.type === "pointerdown"
+      : event.type === "pointerup";
+  return event.type === "mousedown" || event.type === "touchend";
+}
+
+export class UserActivation {
+  get hasBeenActive(): boolean {
+    return activation().hasBeenActive;
+  }
+
+  get isActive(): boolean {
+    return performance.now() - activation().last <= ACTIVATION_LIFESPAN;
+  }
+}
+
+export const userActivation = new UserActivation();
+
+export function resetActivation(): void {
+  Reflect.deleteProperty(globalThis, ACTIVATION);
+}
+
 export function dispatch(target: EventTarget, event: Event): void {
+  if (isActivating(event)) {
+    const state = activation();
+    state.hasBeenActive = true;
+    state.last = performance.now();
+  }
   const path = eventPath(target, event);
   event.target = target.eventOwner();
   event.path = path.map((item) => item.eventOwner());

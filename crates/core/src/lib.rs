@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod font;
 pub mod generated;
 pub mod grid;
+mod initial;
 pub mod layout;
 pub mod motion;
 pub mod paint;
@@ -18,6 +19,7 @@ pub mod style;
 pub mod svg;
 pub mod svg_text;
 pub mod text;
+pub mod timeline;
 pub mod tree;
 pub mod values;
 pub mod vector;
@@ -45,6 +47,7 @@ pub mod op {
     pub const SET_NATURAL_SIZE: u32 = 14;
     pub const SET_BASE_URL: u32 = 15;
     pub const SET_TITLE: u32 = 16;
+    pub const SET_LABEL: u32 = 17;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -122,7 +125,11 @@ pub struct Core {
     surface_nodes: Vec<(NodeId, Vec<RenderNode>)>,
     surfaces: rustc_hash::FxHashMap<NodeId, Surface>,
     font_status: rustc_hash::FxHashMap<String, u8>,
+    font_times: rustc_hash::FxHashMap<String, (f64, Option<f64>)>,
+    font_gates: rustc_hash::FxHashMap<String, font::Gate>,
+    font_due: Option<f64>,
     dirty: bool,
+    timelines_moved: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
@@ -159,7 +166,11 @@ impl Core {
             surface_nodes: Vec::new(),
             surfaces: rustc_hash::FxHashMap::default(),
             font_status: rustc_hash::FxHashMap::default(),
+            font_times: rustc_hash::FxHashMap::default(),
+            font_gates: rustc_hash::FxHashMap::default(),
+            font_due: None,
             dirty: true,
+            timelines_moved: false,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
@@ -202,12 +213,28 @@ impl Core {
 
     pub fn tick(&mut self, now: f64) -> u32 {
         self.update();
+        let mut moved = std::mem::take(&mut self.timelines_moved);
+        self.animation.observe(now);
+        if self
+            .font_due
+            .is_some_and(|deadline| self.animation.time() >= deadline)
+            && self.update_font_gates()
+        {
+            moved = true;
+        }
         if !self.animation.has_any() {
-            self.animation.observe(now);
-            return 0;
+            if moved {
+                self.update();
+            }
+            let active = if self.font_due.is_some() {
+                ffi::SN_TICK_ACTIVE
+            } else {
+                0
+            };
+            return active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
-        let changed = !outcome.changed.is_empty();
+        let changed = moved || !outcome.changed.is_empty();
         for id in outcome.changed {
             self.animation_changed(id);
         }
@@ -225,7 +252,10 @@ impl Core {
     }
 
     pub fn animating(&self) -> bool {
-        self.animation.animating() || self.animation.has_events()
+        self.font_due.is_some()
+            || self.animation.animating()
+            || self.animation.has_events()
+            || (self.dirty && self.animation.has_timelines())
     }
 
     pub fn animation_request(&mut self, request: &str) -> String {
@@ -268,8 +298,12 @@ impl Core {
 
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
-        let pseudo = tree::Pseudo::of_tag(tag)?;
-        self.tree.get(id)?;
+        let input = self.tree.element(id)?.labeled_input();
+        let pseudo = match (input, tag) {
+            (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
+            (Some(_), _) => return None,
+            _ => tree::Pseudo::of_tag(tag)?,
+        };
         self.tree.pseudo(id, pseudo)
     }
 
@@ -496,6 +530,7 @@ impl Core {
                 | op::SET_TEXT
                 | op::REMOVE_ATTR
                 | op::SET_STATE
+                | op::SET_LABEL
                 | op::ADD_SHEET => 2,
                 op::INSERT | op::SET_ATTR | op::SET_NATURAL_SIZE => 3,
                 _ => return Err(OpError::Unknown(code, at)),
@@ -650,6 +685,15 @@ impl Core {
                             (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
                     }
                     self.changes.attributes.push(args[0]);
+                    self.layout.invalidate(&self.tree, args[0]);
+                }
+                op::SET_LABEL => {
+                    let label = text(args[1])?;
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        element.label = (!label.is_empty()).then(|| label.clone());
+                    }
+                    self.invalidate(args[0], RESTYLE_SELF);
+                    self.a11y.mark(&self.tree, args[0], false);
                     self.layout.invalidate(&self.tree, args[0]);
                 }
                 op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
@@ -863,7 +907,7 @@ impl Core {
                     self.animation.resample(id, parent_style)
                 };
                 let is_resample = resampled.is_some();
-                let mut style = match resampled {
+                let style = match resampled {
                     Some(style) => style,
                     None => {
                         let lookup = container::Lookup {
@@ -895,16 +939,38 @@ impl Core {
                             cqh: viewport[1],
                         };
                         let styler = &self.styler;
+                        let previous = self.styles[id]
+                            .as_ref()
+                            .filter(|previous| previous.display != style::Display::None);
+                        let starting = (previous.is_none()
+                            && base.display != style::Display::None
+                            && !parent_hidden)
+                            .then(|| {
+                                styler.compute_starting(&lookup, id, parent_style, &initial, &env)
+                            })
+                            .flatten();
                         let keyframes = |name: &str| styler.keyframes(name).cloned();
+                        let recompute = |overrides: &rustc_hash::FxHashMap<String, String>| {
+                            styler.compute_animated(
+                                &lookup,
+                                id,
+                                parent_style,
+                                &initial,
+                                &env,
+                                overrides,
+                            )
+                        };
+                        self.animation.register(styler.registered());
                         let mut animated = self.animation.style(
                             id,
                             base,
                             important,
-                            self.styles[id].as_ref(),
+                            starting.as_ref().or(previous),
                             parent_style,
                             units,
                             parent_hidden,
                             &keyframes,
+                            &recompute,
                         );
                         if self
                             .tree
@@ -925,9 +991,7 @@ impl Core {
                         animated
                     }
                 };
-                if let Some(rtl) = auto_direction(&self.tree, id) {
-                    style.rtl = rtl;
-                }
+                let style = self.gate_fonts(style);
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;
@@ -1007,6 +1071,7 @@ impl Core {
         if !self.dirty {
             return;
         }
+        self.sync_timelines();
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
@@ -1088,7 +1153,8 @@ impl Core {
                 }
                 self.merge(laid, &specs);
             }
-            if !self.sync_containers() {
+            let containers = self.sync_containers();
+            if !self.sync_timelines() && !containers {
                 break;
             }
         }
@@ -1364,13 +1430,26 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
+        self.computed_value(id, name).or_else(|| {
+            let color = self.style(id)?.color;
+            initial::value(name).map(|value| {
+                if value == "currentcolor" {
+                    color.to_css()
+                } else {
+                    value.to_owned()
+                }
+            })
+        })
+    }
+
+    fn computed_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         if let Some(physical) = style::logical(name) {
             let physical = if self.style(id)?.rtl {
                 computed::flip(&physical)
             } else {
                 physical
             };
-            return self.css_value(id, &physical);
+            return self.computed_value(id, &physical);
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();
@@ -1388,6 +1467,7 @@ impl Core {
             style.min_width
         })
         .is_none()
+            && style.content_size(name).is_none()
         {
             let item = !matches!(
                 style.position,
@@ -1548,13 +1628,54 @@ impl Core {
         if name == "perspective-origin"
             && !matches!(
                 self.tag(id),
-                Some("stop" | "style" | "title" | "desc" | "metadata" | "script")
+                Some("stop" | "title" | "desc" | "metadata" | "style" | "script")
             )
             && self.tree.svg_root(id).is_some_and(|root| root != id)
         {
-            return Some(paint::perspective_origin_css(&style.paint, [0.0, 0.0]));
+            let size = self.svg_layout_size(id).unwrap_or_default();
+            return Some(paint::perspective_origin_css(&style.paint, size));
         }
         style.css_value(name)
+    }
+
+    fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {
+        if self.tag(id) != Some("text") {
+            return None;
+        }
+        let root = self.tree.svg_root(id)?;
+        let drawing = self.drawings.get(&root)?;
+        let built;
+        let list = match &drawing.list {
+            Some(list) => list,
+            None => {
+                built = vector::build(&drawing.markup, drawing.offset, self.env.scale);
+                &built
+            }
+        };
+        let mut found: Option<Frame> = None;
+        for command in &list.commands {
+            let vector::Command::Text { node, run, .. } = command else {
+                continue;
+            };
+            let mut current = Some(*node);
+            while let Some(ancestor) =
+                current.filter(|&ancestor| ancestor != id && ancestor != root)
+            {
+                current = self.tree.node(ancestor).parent;
+            }
+            if current != Some(id) {
+                continue;
+            }
+            let [x, y, width, height] = list.runs[*run].bounds();
+            let frame = Frame {
+                x,
+                y,
+                width,
+                height,
+            };
+            found = Some(found.map_or(frame, |found| found.union(frame)));
+        }
+        found.map(|frame| [frame.x + frame.width, frame.y + frame.height])
     }
 
     fn layout_origin(&self, id: NodeId) -> Option<[f32; 2]> {
@@ -1721,6 +1842,9 @@ impl Core {
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
         self.a11y.scrolled(id);
+        if self.animation.has_timelines() && self.scroll_offset(id) != (x, y) {
+            self.dirty = true;
+        }
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
         } else {
@@ -1730,6 +1854,161 @@ impl Core {
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
         self.scroll.get(&id).copied().unwrap_or((0.0, 0.0))
+    }
+
+    fn sync_timelines(&mut self) -> bool {
+        if !self.animation.has_timelines() || self.render.is_empty() {
+            return false;
+        }
+        let mut moved = false;
+        for (i, target, source, start, end) in self.animation.timelines() {
+            let time = self.timeline_time(target, &source, start, end);
+            if self.animation.set_scroll_time(i, time) {
+                moved = true;
+                self.animation_changed(target);
+            }
+        }
+        self.timelines_moved |= moved;
+        moved
+    }
+
+    fn scroll_container(&self, id: NodeId) -> NodeId {
+        let viewport = self.viewport_overflow();
+        let mut current = self.tree.node(id).parent;
+        while let Some(node) = current {
+            if node == HTML {
+                break;
+            }
+            let scrolls =
+                |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
+            if let Some(style) = self.style(node)
+                && (scrolls(style.overflow_x) || scrolls(style.overflow_y))
+                && !(node == tree::BODY && (style.overflow_x, style.overflow_y) == viewport)
+            {
+                return node;
+            }
+            current = self.tree.node(node).parent;
+        }
+        HTML
+    }
+
+    fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
+        let axis = usize::from(vertical);
+        let node = self.fragments(scroller).first()?;
+        let size = if scroller == HTML {
+            if vertical {
+                self.env.height
+            } else {
+                self.env.width
+            }
+        } else {
+            let style = self.style(scroller)?;
+            let frame = if vertical {
+                node.frame.height
+            } else {
+                node.frame.width
+            };
+            let (a, b) = if vertical { (0, 2) } else { (3, 1) };
+            frame - style.border(a) - style.border(b)
+        };
+        let (x, y) = self.scroll_offset(scroller);
+        Some(timeline::Port {
+            offset: if vertical { y } else { x },
+            max: (node.content[axis] - size).max(0.0),
+            size,
+        })
+    }
+
+    fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {
+        let first = self.fragments(id).first()?;
+        let mut index = *self.render_index.get(&first.id)?;
+        let mut start = 0.0;
+        loop {
+            let node = &self.render[index];
+            if node.node == scroller {
+                break;
+            }
+            start += if vertical { node.frame.y } else { node.frame.x };
+            index = self.parent_index(index)?;
+        }
+        if scroller != HTML {
+            let style = self.style(scroller)?;
+            start -= style.border(if vertical { 0 } else { 3 });
+        }
+        Some(timeline::Subject {
+            start,
+            size: if vertical {
+                first.frame.height
+            } else {
+                first.frame.width
+            },
+        })
+    }
+
+    fn timeline_time(
+        &self,
+        target: NodeId,
+        source: &timeline::Source,
+        start: timeline::Edge,
+        end: timeline::Edge,
+    ) -> Option<f64> {
+        let view = |subject_id: NodeId, axis: timeline::Axis, inset| {
+            let scroller = self.scroll_container(subject_id);
+            let port = self.port(scroller, axis.vertical())?;
+            let subject = self.subject(subject_id, scroller, axis.vertical())?;
+            timeline::progress(&port, Some((&subject, inset)), start, end)
+        };
+        let scroll = |scroller: NodeId, axis: timeline::Axis| {
+            let port = self.port(scroller, axis.vertical())?;
+            timeline::progress(&port, None, start, end)
+        };
+        match source {
+            timeline::Source::Auto | timeline::Source::None => None,
+            timeline::Source::Scroll(which, axis) => scroll(
+                match which {
+                    timeline::Scroller::Nearest => self.scroll_container(target),
+                    timeline::Scroller::Root => HTML,
+                    timeline::Scroller::Own => target,
+                },
+                *axis,
+            ),
+            timeline::Source::View(axis, inset) => view(target, *axis, *inset),
+            timeline::Source::Named(name) => {
+                let mut current = Some(target);
+                while let Some(node) = current {
+                    if let Some(style) = self.style(node) {
+                        let columns = &style.motion.0;
+                        let column =
+                            |name: &str| &columns[motion::index(name).expect("timeline longhand")];
+                        let pick = |list: &[String], at: usize| {
+                            list.get(at % list.len().max(1))
+                                .cloned()
+                                .unwrap_or_default()
+                        };
+                        if let Some(at) = column("scroll-timeline-name")
+                            .iter()
+                            .position(|n| n == name)
+                        {
+                            return scroll(
+                                node,
+                                timeline::parse_axis(&pick(column("scroll-timeline-axis"), at)),
+                            );
+                        }
+                        if let Some(at) =
+                            column("view-timeline-name").iter().position(|n| n == name)
+                        {
+                            return view(
+                                node,
+                                timeline::parse_axis(&pick(column("view-timeline-axis"), at)),
+                                timeline::parse_inset(&pick(column("view-timeline-inset"), at)),
+                            );
+                        }
+                    }
+                    current = self.tree.node(node).parent;
+                }
+                None
+            }
+        }
     }
 
     fn child_shift(&self, parent: NodeId) -> (f32, f32) {
@@ -1792,9 +2071,105 @@ impl Core {
     }
 
     pub fn set_font_status(&mut self, index: usize, status: u8) {
-        if let Some(face) = self.styler.font_faces().nth(index) {
-            self.font_status.insert(face.key(), status.min(3));
+        let Some(key) = self.styler.font_faces().nth(index).map(font::FontFace::key) else {
+            return;
+        };
+        let now = self.animation.time();
+        match status {
+            1 => {
+                self.font_times.insert(key.clone(), (now, None));
+            }
+            2 => {
+                let entry = self.font_times.entry(key.clone()).or_insert((now, None));
+                entry.1.get_or_insert(now);
+            }
+            _ => {}
         }
+        self.font_status.insert(key, status.min(3));
+        self.update_font_gates();
+    }
+
+    fn face_gate(&self, face: &font::FontFace, now: f64) -> (font::Gate, Option<f64>) {
+        let key = face.key();
+        let (block, swap) = font::periods(face.display);
+        let (start, loaded) = self.font_times.get(&key).copied().unwrap_or((now, None));
+        match self.font_status.get(&key).copied().unwrap_or(0) {
+            0 => (font::Gate::Swap, None),
+            1 if now - start < block => (font::Gate::Blocked, Some(start + block)),
+            1 if now - start < block + swap => (
+                font::Gate::Swap,
+                (block + swap).is_finite().then_some(start + block + swap),
+            ),
+            2 if loaded.is_none_or(|at| at - start <= block + swap) => (font::Gate::Usable, None),
+            _ => (font::Gate::Dropped, None),
+        }
+    }
+
+    fn update_font_gates(&mut self) -> bool {
+        let now = self.animation.time();
+        let mut gates: rustc_hash::FxHashMap<String, font::Gate> = rustc_hash::FxHashMap::default();
+        let mut due: Option<f64> = None;
+        for face in self.styler.font_faces() {
+            let (gate, deadline) = self.face_gate(face, now);
+            if let Some(deadline) = deadline {
+                due = Some(due.map_or(deadline, |due| due.min(deadline)));
+            }
+            let slot = gates.entry(font::unquoted(&face.family)).or_insert(gate);
+            *slot = match (*slot, gate) {
+                (font::Gate::Usable, _) | (_, font::Gate::Usable) => font::Gate::Usable,
+                (font::Gate::Blocked, _) | (_, font::Gate::Blocked) => font::Gate::Blocked,
+                (font::Gate::Swap, _) | (_, font::Gate::Swap) => font::Gate::Swap,
+                _ => font::Gate::Dropped,
+            };
+        }
+        self.font_due = due;
+        if gates == self.font_gates {
+            return false;
+        }
+        self.font_gates = gates;
+        self.invalidate(HTML, RESTYLE_SUBTREE);
+        self.layout.reset(false);
+        self.dirty = true;
+        true
+    }
+
+    fn gate_fonts(&self, mut style: ComputedStyle) -> ComputedStyle {
+        if self.font_gates.is_empty() {
+            return style;
+        }
+        let declared = style
+            .declared_family
+            .clone()
+            .unwrap_or_else(|| style.font_family.clone());
+        let mut kept: Vec<&str> = Vec::new();
+        let mut blocked = false;
+        let mut settled = false;
+        for family in values::split_top_level(&declared, ',') {
+            let gate = self.font_gates.get(&font::unquoted(family)).copied();
+            if !settled {
+                match gate {
+                    Some(font::Gate::Dropped) => continue,
+                    Some(font::Gate::Blocked) => {
+                        blocked = true;
+                        settled = true;
+                    }
+                    _ => settled = true,
+                }
+            } else if gate == Some(font::Gate::Dropped) {
+                continue;
+            }
+            kept.push(family.trim());
+        }
+        let used: std::rc::Rc<str> = std::rc::Rc::from(kept.join(", "));
+        style.font_blocked = blocked;
+        if *used == *declared {
+            style.declared_family = None;
+            style.font_family = declared;
+        } else {
+            style.declared_family = Some(declared);
+            style.font_family = used;
+        }
+        style
     }
 
     pub fn fonts_report(&self) -> String {

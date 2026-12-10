@@ -1,0 +1,19 @@
+<svg width="60" height="30" viewBox="0 0 60 30">
+  <style>
+    .dot {
+      fill: rgb(220, 38, 38);
+      stroke: rgb(0, 0, 255);
+    }
+
+    rect {
+      fill-opacity: 0.5;
+    }
+
+    .outside {
+      color: rgb(1, 2, 3);
+    }
+  </style>
+  <circle class="dot" cx="10" cy="10" r="5" />
+  <rect x="20" width="10" height="10" />
+</svg>
+<p class="outside">Styled from inside the svg</p>

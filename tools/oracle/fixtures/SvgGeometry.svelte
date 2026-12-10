@@ -18,6 +18,7 @@
   <use href="#half" x="3" y="4" />
   <svg x="5" y="6" width="10" height="10" />
   <line x1="0" y1="0" x2="10" y2="10" stroke="black" />
+  <image class="picture" href="/photo.png" width="20" height="10" />
 </svg>
 
 <style>
@@ -57,5 +58,10 @@
 
   .even {
     clip-rule: evenodd;
+  }
+
+  .picture {
+    x: 150px;
+    y: 70px;
   }
 </style>

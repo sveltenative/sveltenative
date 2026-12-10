@@ -12,17 +12,17 @@ The core skips any at-rule it doesn't apply, along with everything inside it, so
 
 The core applies these at-rules:
 
-`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@keyframes`, `@-webkit-keyframes`
+`@media`, `@container`, `@supports`, `@layer`, `@property`, `@font-face`, `@starting-style`, `@namespace`, `@keyframes`, `@-webkit-keyframes`
 
 The core skips these at-rules and every rule inside them:
 
-`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@namespace`, `@page`, `@position-try`, `@scope`, `@starting-style`, `@view-transition`
+`@charset`, `@counter-style`, `@document`, `@font-feature-values`, `@font-palette-values`, `@import`, `@page`, `@position-try`, `@scope`, `@view-transition`
 
 ## Media queries
 
 Media queries support these media types and features:
 
-`all`, `screen`, `hover`, `any-hover`, `color`, `pointer`, `any-pointer`, `min-width`, `max-width`, `min-height`, `max-height`, `width`, `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`
+`all`, `screen`, `hover`, `any-hover`, `color`, `pointer`, `any-pointer`, `min-resolution`, `max-resolution`, `resolution`, `-webkit-min-device-pixel-ratio`, `-webkit-max-device-pixel-ratio`, `-webkit-device-pixel-ratio`, `min-width`, `max-width`, `min-height`, `max-height`, `width`, `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`
 
 ## Container queries
 

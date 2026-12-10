@@ -1,9 +1,10 @@
 use cssparser::{Delimiter, ParseError, Parser, Token};
 
 use crate::css::{Declaration, parse_declarations};
+use crate::timeline;
 use crate::values::{self, serialize_number};
 
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 22] = [
     "transition-property",
     "transition-duration",
     "transition-timing-function",
@@ -17,21 +18,31 @@ pub const NAMES: [&str; 13] = [
     "animation-direction",
     "animation-fill-mode",
     "animation-play-state",
+    "animation-composition",
+    "animation-timeline",
+    "animation-range-start",
+    "animation-range-end",
+    "scroll-timeline-name",
+    "scroll-timeline-axis",
+    "view-timeline-name",
+    "view-timeline-axis",
+    "view-timeline-inset",
 ];
 
-const INITIAL: [&str; 13] = [
+const INITIAL: [&str; 22] = [
     "all", "0s", "ease", "0s", "normal", "none", "0s", "ease", "0s", "1", "normal", "none",
-    "running",
+    "running", "replace", "auto", "normal", "normal", "none", "block", "none", "block", "auto",
 ];
 
 const DIRECTIONS: [&str; 4] = ["normal", "reverse", "alternate", "alternate-reverse"];
 const FILL_MODES: [&str; 4] = ["none", "forwards", "backwards", "both"];
 const PLAY_STATES: [&str; 2] = ["running", "paused"];
 const BEHAVIORS: [&str; 2] = ["normal", "allow-discrete"];
+const COMPOSITIONS: [&str; 3] = ["replace", "add", "accumulate"];
 const EASINGS: [&str; 5] = ["ease", "linear", "ease-in", "ease-out", "ease-in-out"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Motion(pub [Vec<String>; 13]);
+pub struct Motion(pub [Vec<String>; 22]);
 
 impl Default for Motion {
     fn default() -> Self {
@@ -221,6 +232,13 @@ fn normalize(kind: usize, item: &str) -> Option<String> {
         10 => keyword(&DIRECTIONS),
         11 => keyword(&FILL_MODES),
         12 => keyword(&PLAY_STATES),
+        13 => keyword(&COMPOSITIONS),
+        14 => timeline::parse_source(item).map(|source| timeline::source_css(&source)),
+        15 => timeline::parse_edge(item).map(|edge| timeline::edge_css(edge, false)),
+        16 => timeline::parse_edge(item).map(|edge| timeline::edge_css(edge, true)),
+        17 | 19 => timeline::normalize_name(item),
+        18 | 20 => timeline::normalize_axis(item),
+        21 => timeline::normalize_inset(item),
         _ => None,
     }
 }
@@ -261,10 +279,16 @@ pub fn css_value(motion: &Motion, name: &str) -> Option<String> {
 }
 
 fn shorthand_item(first: usize, item: &str) -> Option<Vec<String>> {
-    let count = if first == 0 { 5 } else { 8 };
+    let count = if first == 0 { 5 } else { 9 };
     let mut slots: Vec<Option<String>> = vec![None; count];
     for word in values::split_top_level(item, ' ') {
-        let (slot, value) = if let Some(seconds) = time(word) {
+        let is_timeline = first != 0
+            && (word.starts_with("scroll(")
+                || word.starts_with("view(")
+                || (word.starts_with("--") && slots[0].is_some()));
+        let (slot, value) = if is_timeline {
+            (8, normalize(14, word)?)
+        } else if let Some(seconds) = time(word) {
             (if slots[1].is_none() { 1 } else { 3 }, time_css(seconds))
         } else if let Some(curve) = easing(word) {
             (2, curve)
@@ -291,18 +315,138 @@ fn shorthand_item(first: usize, item: &str) -> Option<Vec<String>> {
         slots
             .into_iter()
             .enumerate()
-            .map(|(slot, value)| value.unwrap_or_else(|| INITIAL[first + slot].to_owned()))
+            .map(|(slot, value)| {
+                value.unwrap_or_else(|| {
+                    if first + slot == 13 {
+                        INITIAL[14].to_owned()
+                    } else {
+                        INITIAL[first + slot].to_owned()
+                    }
+                })
+            })
             .collect(),
     )
 }
 
+fn pairs(
+    names: [&str; 2],
+    value: &str,
+    keyword: bool,
+    split: impl Fn(&str) -> Option<(String, String)>,
+) -> Vec<(String, String)> {
+    if keyword {
+        return names
+            .iter()
+            .map(|name| ((*name).to_owned(), value.to_owned()))
+            .collect();
+    }
+    let mut columns = [Vec::new(), Vec::new()];
+    for item in items(value) {
+        let Some((a, b)) = split(item) else {
+            return Vec::new();
+        };
+        columns[0].push(a);
+        columns[1].push(b);
+    }
+    names
+        .iter()
+        .zip(columns)
+        .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
+        .collect()
+}
+
+fn named_axis(item: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = item.split_whitespace().collect();
+    match parts.as_slice() {
+        [name] => Some((timeline::normalize_name(name)?, "block".to_owned())),
+        [name, axis] => Some((
+            timeline::normalize_name(name)?,
+            timeline::normalize_axis(axis)?,
+        )),
+        _ => None,
+    }
+}
+
 pub fn expand(name: &str, value: &str, keyword: bool) -> Option<Vec<(String, String)>> {
+    match name {
+        "animation-range" => {
+            return Some(pairs(
+                ["animation-range-start", "animation-range-end"],
+                value,
+                keyword,
+                timeline::expand_range,
+            ));
+        }
+        "scroll-timeline" => {
+            return Some(pairs(
+                ["scroll-timeline-name", "scroll-timeline-axis"],
+                value,
+                keyword,
+                named_axis,
+            ));
+        }
+        "view-timeline" => {
+            if keyword {
+                return Some(
+                    [
+                        "view-timeline-name",
+                        "view-timeline-axis",
+                        "view-timeline-inset",
+                    ]
+                    .iter()
+                    .map(|name| ((*name).to_owned(), value.to_owned()))
+                    .collect(),
+                );
+            }
+            let mut columns = [Vec::new(), Vec::new(), Vec::new()];
+            for item in items(value) {
+                let parts: Vec<&str> = item.split_whitespace().collect();
+                let Some((head, rest)) = parts.split_first() else {
+                    return Some(Vec::new());
+                };
+                let (axis, inset) = match rest.split_first() {
+                    Some((axis, inset)) if timeline::normalize_axis(axis).is_some() => {
+                        (timeline::normalize_axis(axis), inset.join(" "))
+                    }
+                    _ => (Some("block".to_owned()), rest.join(" ")),
+                };
+                let inset = if inset.is_empty() {
+                    Some("auto".to_owned())
+                } else {
+                    timeline::normalize_inset(&inset)
+                };
+                let (Some(name), Some(axis), Some(inset)) =
+                    (timeline::normalize_name(head), axis, inset)
+                else {
+                    return Some(Vec::new());
+                };
+                columns[0].push(name);
+                columns[1].push(axis);
+                columns[2].push(inset);
+            }
+            return Some(
+                [
+                    "view-timeline-name",
+                    "view-timeline-axis",
+                    "view-timeline-inset",
+                ]
+                .iter()
+                .zip(columns)
+                .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
+                .collect(),
+            );
+        }
+        _ => {}
+    }
     let (first, count) = match name {
         "transition" => (0, 5),
-        "animation" => (5, 8),
+        "animation" => (5, 9),
         _ => return None,
     };
-    let names = &NAMES[first..first + count];
+    let mut names: Vec<&str> = NAMES[first..first + count].to_vec();
+    if first == 5 {
+        names[8] = "animation-timeline";
+    }
     if keyword {
         return Some(
             names
@@ -320,13 +464,20 @@ pub fn expand(name: &str, value: &str, keyword: bool) -> Option<Vec<(String, Str
             column.push(slot);
         }
     }
-    Some(
-        names
-            .iter()
-            .zip(columns)
-            .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
-            .collect(),
-    )
+    let mut out: Vec<(String, String)> = names
+        .iter()
+        .zip(columns)
+        .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
+        .collect();
+    if first == 5 {
+        for (name, initial) in [
+            ("animation-range-start", "normal"),
+            ("animation-range-end", "normal"),
+        ] {
+            out.push((name.to_owned(), initial.to_owned()));
+        }
+    }
+    Some(out)
 }
 
 fn offset(selector: &str) -> Option<f32> {

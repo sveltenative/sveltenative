@@ -140,6 +140,8 @@ protocol TextControl: UIView, UITextInput {
   var nodeID: UInt32 { get }
   var owner: TextControlOwner? { get set }
   var value: String { get set }
+  var requestedSelection: NSRange? { get set }
+  var isSilent: Bool { get set }
   var isUsable: Bool { get }
   func configure(_ config: FieldConfig)
   func insert(_ text: String)
@@ -149,16 +151,35 @@ protocol TextControl: UIView, UITextInput {
 extension TextControl {
   func show(_ next: String) {
     guard markedTextRange == nil, value != next else { return }
-    guard isFirstResponder, let selection = selectedTextRange else {
-      value = next
-      return
-    }
-    let fromEnd = offset(from: selection.end, to: endOfDocument)
+    isSilent = true
+    defer { isSilent = false }
+    let fromEnd = selectedTextRange.map { offset(from: $0.end, to: endOfDocument) }
     value = next
-    let target = max(0, (next as NSString).length - fromEnd)
-    if let position = position(from: beginningOfDocument, offset: target) {
-      selectedTextRange = textRange(from: position, to: position)
+    if let requestedSelection {
+      select(requestedSelection)
+    } else if isFirstResponder, let fromEnd {
+      let target = max(0, (next as NSString).length - fromEnd)
+      select(NSRange(location: target, length: 0))
     }
+  }
+
+  func select(_ range: NSRange) {
+    let length = (value as NSString).length
+    let start = min(range.location, length)
+    let end = min(range.location + range.length, length)
+    guard let from = position(from: beginningOfDocument, offset: start),
+      let to = position(from: beginningOfDocument, offset: end)
+    else { return }
+    let wasSilent = isSilent
+    isSilent = true
+    selectedTextRange = textRange(from: from, to: to)
+    isSilent = wasSilent
+  }
+
+  func selectionDidChange() {
+    guard !isSilent else { return }
+    requestedSelection = nil
+    owner?.textControlDidChangeSelection(self)
   }
 
   fileprivate func accepts(_ range: NSRange, _ replacement: String, config: FieldConfig?) -> Bool {
@@ -172,6 +193,8 @@ extension TextControl {
 final class TextField: UITextField, UITextFieldDelegate, TextControl {
   let nodeID: UInt32
   weak var owner: TextControlOwner?
+  var requestedSelection: NSRange?
+  var isSilent = false
   private var config: FieldConfig?
 
   init(nodeID: UInt32) {
@@ -248,7 +271,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   func textFieldDidChangeSelection(_ textField: UITextField) {
-    owner?.textControlDidChangeSelection(self)
+    selectionDidChange()
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) {
@@ -263,6 +286,8 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
 final class TextArea: UITextView, UITextViewDelegate, TextControl {
   let nodeID: UInt32
   weak var owner: TextControlOwner?
+  var requestedSelection: NSRange?
+  var isSilent = false
   private var config: FieldConfig?
   private let placeholderLabel = UILabel()
 
@@ -355,7 +380,7 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {
-    owner?.textControlDidChangeSelection(self)
+    selectionDidChange()
   }
 
   func textViewDidBeginEditing(_ textView: UITextView) {

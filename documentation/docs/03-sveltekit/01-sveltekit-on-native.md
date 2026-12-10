@@ -93,4 +93,4 @@ Every one of these runs on the device and is covered by tests:
 
 ## Limits
 
-A _full-page_ navigation (a link with `data-sveltekit-reload` or an assignment to `location.href`) restarts the app at the new URL. In development, the app reloads from the dev server. A release app reruns its bundled bytecode, which hasn't been tested on a device yet.
+A _full-page_ navigation (a link with `data-sveltekit-reload` or an assignment to `location.href`) restarts the app at the new URL. In development, the app reloads from the dev server, while a release app reruns its bundled bytecode. That path hasn't been tested on Android yet.

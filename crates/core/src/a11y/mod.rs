@@ -1802,6 +1802,8 @@ impl Accessibility {
                     .map(|&option| name::option_text(tree, option))
                     .unwrap_or_default(),
             );
+        } else if input.as_deref() == Some("file") {
+            node.set_value(element.file_status());
         } else if matches!(
             input.as_deref(),
             Some("color" | "date" | "datetime-local" | "month" | "week" | "time")

@@ -38,6 +38,8 @@ import {
   TouchEvent,
   TouchList,
   UIEvent,
+  userActivation,
+  UserActivation,
   withEventHandlers,
 } from "#web/events";
 import { fromCodeUnits } from "#web/keys";
@@ -741,6 +743,7 @@ export function installWindow(): void {
     platform: host?.platform ?? "",
     vendor: "",
     webdriver: false,
+    userActivation,
     ...installSharing(host, () => location.href),
     ...installStorageManager(),
   });
@@ -836,6 +839,7 @@ export function installWindow(): void {
     PageTransitionEvent,
     ErrorEvent,
     EventTarget,
+    UserActivation,
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),

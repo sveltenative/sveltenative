@@ -323,6 +323,8 @@ std::string encodeFaces(const SnFontFace& face) {
     if (i > 0) out += '\x02';
     out += copy(source.url) + '\x03' + copy(source.format) + '\x03' + (source.local ? "1" : "0");
   }
+  number(face.stretch[0]);
+  number(face.stretch[1]);
   return out;
 }
 
@@ -1097,6 +1099,7 @@ struct Host {
     }
     sn_core_set_scroll(core, id, x, y);
     sync(false);
+    wake();
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {
@@ -1919,8 +1922,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
   host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
-  host->runtime = facebook::hermes::makeHermesRuntime(
-      ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+  host->runtime = sveltenative::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);
 }

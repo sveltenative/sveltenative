@@ -53,7 +53,9 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
 
   private var hintStyle: Pair<Typeface, Float>? = null
   private var isConstructed = true
-  var isSelecting = false
+  private var isSelecting = false
+  private var requestedStart = -1
+  private var requestedEnd = -1
 
   var multiline = false
     private set
@@ -186,7 +188,24 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
     } finally {
       applying = false
     }
+    isSelecting = true
     setSelection(caret.coerceIn(0, value.length))
+    isSelecting = false
+    applySelection()
+  }
+
+  fun select(start: Int, end: Int) {
+    requestedStart = start
+    requestedEnd = end
+    applySelection()
+  }
+
+  private fun applySelection() {
+    if (requestedStart < 0) return
+    val length = text?.length ?: 0
+    isSelecting = true
+    setSelection(requestedStart.coerceIn(0, length), requestedEnd.coerceIn(0, length))
+    isSelecting = false
   }
 
   private fun composing(): Boolean = text?.let { BaseInputConnection.getComposingSpanStart(it) } != -1
@@ -230,7 +249,9 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Sv
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
     super.onSelectionChanged(selStart, selEnd)
-    if (isConstructed && !isSelecting && !applying) root.web.selectionChanged(nodeId, selStart, selEnd)
+    if (!isConstructed || isSelecting || applying) return
+    requestedStart = -1
+    root.web.selectionChanged(nodeId, selStart, selEnd)
   }
 
   override fun onBeginBatchEdit() {

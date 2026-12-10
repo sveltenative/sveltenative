@@ -11,6 +11,7 @@ final class WebFace: @unchecked Sendable {
   let family: String
   let sources: Array<(url: String, format: String, local: Bool)>
   let weight: ClosedRange<CGFloat>
+  let stretch: ClosedRange<CGFloat>
   let style: UInt8
   let ranges: Array<ClosedRange<UInt32>>
   var index = 0
@@ -22,13 +23,14 @@ final class WebFace: @unchecked Sendable {
       (String($0.url), String($0.format).lowercased(), $0.local)
     }
     weight = CGFloat(face.weight.0)...CGFloat(max(face.weight.0, face.weight.1))
+    stretch = CGFloat(face.stretch.0)...CGFloat(max(face.stretch.0, face.stretch.1))
     style = face.style
     let bounds = UnsafeBufferPointer(start: face.ranges, count: face.range_count * 2)
     ranges = stride(from: 0, to: bounds.count, by: 2).map { bounds[$0]...max(bounds[$0], bounds[$0 + 1]) }
   }
 
   var identity: String {
-    "\(family)|\(sources.map(\.url))|\(weight)|\(style)|\(ranges)"
+    "\(family)|\(sources.map(\.url))|\(weight)|\(stretch)|\(style)|\(ranges)"
   }
 
   var descriptor: CTFontDescriptor? {
@@ -54,10 +56,20 @@ final class WebFace: @unchecked Sendable {
     ranges.contains { $0.contains(scalar) }
   }
 
-  func rank(weight desired: CGFloat, italic: Bool) -> (Int, CGFloat) {
+  func rank(weight desired: CGFloat, italic: Bool, stretch wanted: CGFloat) -> (CGFloat, Int, CGFloat) {
+    let narrower = wanted - stretch.upperBound
+    let wider = stretch.lowerBound - wanted
+    let stretchRank: CGFloat =
+      if stretch.contains(wanted) {
+        0
+      } else if wanted <= 100 {
+        narrower > 0 ? narrower : 1000 + wider
+      } else {
+        wider > 0 ? wider : 1000 + narrower
+      }
     let styleRank: Int =
       if italic { [2, 0, 1][Int(min(style, 2))] } else { [0, 2, 1][Int(min(style, 2))] }
-    if weight.contains(desired) { return (styleRank, 0) }
+    if weight.contains(desired) { return (stretchRank, styleRank, 0) }
     let below = desired - weight.upperBound
     let above = weight.lowerBound - desired
     let distance: CGFloat =
@@ -72,7 +84,7 @@ final class WebFace: @unchecked Sendable {
       } else {
         1000 + above
       }
-    return (styleRank, distance)
+    return (stretchRank, styleRank, distance)
   }
 }
 

@@ -85,6 +85,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private let store: DataStore
   private let engine: () -> SNEngine?
   private let control: (UInt32) -> (any TextControl)?
+  private let bottomInset: () -> CGFloat
   private var uploads: Dictionary<UInt32, Upload> = [:]
   private var sockets: Dictionary<Double, URLSessionWebSocketTask> = [:]
   private var socketIDs: Dictionary<Int, Double> = [:]
@@ -92,19 +93,20 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   private var bubble: UIView?
   private var bubbleGeneration = 0
   private var picking: Double?
+  private weak var picker: UIViewController?
   private var scale: Float = 0
-  private var isSelecting = false
   private var generation = 0
 
   init(
     host: UIView, transport: Transport, store: DataStore, engine: @escaping () -> SNEngine?,
-    control: @escaping (UInt32) -> (any TextControl)?
+    control: @escaping (UInt32) -> (any TextControl)?, bottomInset: @escaping () -> CGFloat
   ) {
     self.host = host
     self.transport = transport
     self.store = store
     self.engine = engine
     self.control = control
+    self.bottomInset = bottomInset
   }
 
   func handle(_ op: String, id: Double, json: String, data: Data?) -> String {
@@ -121,6 +123,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "file.pick": pick(id, detail)
+    case "file.complete": return complete(detail, data ?? Data()) ? "true" : "false"
     case "upload.start": startUpload(UInt32(id), detail)
     case "upload.chunk": if let data { uploads[UInt32(id)]?.write(data) }
     case "upload.end": uploads.removeValue(forKey: UInt32(id))?.finish()
@@ -140,7 +143,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   }
 
   func selectionChanged(_ control: any TextControl) {
-    guard !isSelecting, let range = control.selectedTextRange else { return }
+    guard let range = control.selectedTextRange else { return }
     let start = control.offset(from: control.beginningOfDocument, to: range.start)
     let end = control.offset(from: control.beginningOfDocument, to: range.end)
     emit("selection", Double(control.nodeID), ["start": start, "end": end, "direction": "none"])
@@ -155,6 +158,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     uploads.removeAll()
     hideBubble()
     picking = nil
+    picker?.dismiss(animated: false)
   }
 
   private func emit(_ op: String, _ id: Double, _ detail: Dictionary<String, Any> = [:], data: Data? = nil) {
@@ -205,14 +209,13 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
   }
 
   private func select(_ id: UInt32, _ detail: Dictionary<String, Any>) {
-    guard let control = control(id),
-      let from = control.position(from: control.beginningOfDocument, offset: detail["start"] as? Int ?? 0),
-      let to = control.position(from: control.beginningOfDocument, offset: detail["end"] as? Int ?? 0)
-    else { return }
-    isSelecting = true
-    control.selectedTextRange = control.textRange(from: from, to: to)
-    isSelecting = false
+    guard let control = control(id) else { return }
+    let start = detail["start"] as? Int ?? 0
+    let range = NSRange(location: start, length: max(0, (detail["end"] as? Int ?? start) - start))
+    control.requestedSelection = range
+    control.select(range)
   }
+
 
   private func showBubble(_ detail: Dictionary<String, Any>) {
     hideBubble()
@@ -226,7 +229,7 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     let width = min(size.width, limit)
     let x = min(max(16, anchor.minX), host.bounds.width - 16 - width)
     let below = anchor.maxY + 6
-    let y = below + size.height > host.bounds.height - host.safeAreaInsets.bottom ? anchor.minY - 6 - size.height : below
+    let y = below + size.height > host.bounds.height - bottomInset() ? anchor.minY - 6 - size.height : below
     view.frame = CGRect(x: x, y: y, width: width, height: size.height)
     host.addSubview(view)
     bubble = view
@@ -269,13 +272,43 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
         hasImages && hasVideos ? .any(of: [.images, .videos]) : hasVideos ? .videos : .images
       let picker = PHPickerViewController(configuration: configuration)
       picker.delegate = self
+      self.picker = picker
       presenter.present(picker, animated: true)
       return
     }
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes(accept), asCopy: true)
     picker.allowsMultipleSelection = isMultiple
     picker.delegate = self
+    self.picker = picker
     presenter.present(picker, animated: true)
+  }
+
+  private func complete(_ detail: Dictionary<String, Any>, _ data: Data) -> Bool {
+    guard picking != nil, let picker else { return false }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var offset = data.startIndex
+    var urls: Array<URL> = []
+    for file in detail["files"] as? Array<Dictionary<String, Any>> ?? [] {
+      let end = offset + (file["size"] as? Int ?? 0)
+      let url = directory.appendingPathComponent(file["name"] as? String ?? "file")
+      try? data[offset..<end].write(to: url)
+      urls.append(url)
+      offset = end
+    }
+    if let document = picker as? UIDocumentPickerViewController {
+      document.dismiss(animated: false)
+      documentPicker(document, didPickDocumentsAt: urls)
+      return true
+    }
+    picker.dismiss(animated: false)
+    deliver(
+      urls.compactMap { url in
+        let provider = NSItemProvider(contentsOf: url)
+        provider?.suggestedName = url.deletingPathExtension().lastPathComponent
+        return provider
+      })
+    return true
   }
 
   private func contentTypes(_ accept: Array<String>) -> Array<UTType> {
@@ -312,7 +345,10 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: Array<PHPickerResult>) {
     picker.dismiss(animated: true)
-    let providers = results.map(\.itemProvider)
+    deliver(results.map(\.itemProvider))
+  }
+
+  private func deliver(_ providers: Array<NSItemProvider>) {
     Task { @MainActor [weak self] in
       var files: Array<PickedFile> = []
       for provider in providers {
@@ -376,7 +412,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     let session =
       socketSession ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
     socketSession = session
-    let task = session.webSocketTask(with: url, protocols: detail["protocols"] as? Array<String> ?? [])
+    let protocols = detail["protocols"] as? Array<String> ?? []
+    let task = protocols.isEmpty ? session.webSocketTask(with: url) : session.webSocketTask(with: url, protocols: protocols)
     sockets[id] = task
     socketIDs[task.taskIdentifier] = id
     task.resume()

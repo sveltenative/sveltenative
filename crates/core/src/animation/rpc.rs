@@ -1,7 +1,7 @@
 use serde_json::{Map, Value as Json, json};
 
 use super::easing::Easing;
-use super::timing::{Direction, Fill, Timing};
+use super::timing::{Composite, Direction, Fill, Timing};
 use super::{Animation, Engine, Event, Frame, Kind, PlayState};
 use crate::tree::{HTML, NodeId, Tree};
 
@@ -164,6 +164,7 @@ impl Engine {
             "playbackRate": number(a.rate),
             "replaceState": if a.removed { "removed" } else if a.persisted { "persisted" } else { "active" },
             "timing": timing_json(&a.timing),
+            "composite": a.composite.css(),
             "computed": {
                 "activeDuration": number(a.timing.active_duration()),
                 "endTime": number(a.end()),
@@ -287,9 +288,17 @@ impl Engine {
                     Ok(frames) => frames,
                     Err(error) => return json!({"error": error}),
                 };
+                let composite = match request.get("composite").and_then(Json::as_str) {
+                    None => Composite::Replace,
+                    Some(text) => match Composite::parse(text) {
+                        Some(composite) => composite,
+                        None => return json!({"error": "TypeError"}),
+                    },
+                };
                 let play = request.get("play").and_then(Json::as_bool).unwrap_or(true);
                 let id = self.animate(target, timing, frames, play);
                 let i = self.index(id).expect("created");
+                self.set_composite(i, composite);
                 self.state(&self.animations[i])
             }
             "list" => self.list(
@@ -348,6 +357,11 @@ impl Engine {
                     "timing" => parse_timing(value, self.animations[i].timing.clone())
                         .map(|timing| self.set_timing(i, timing)),
                     "frames" => parse_frames(value).map(|frames| self.set_frames(i, frames)),
+                    "composite" => value
+                        .as_str()
+                        .and_then(Composite::parse)
+                        .ok_or("TypeError")
+                        .map(|composite| self.set_composite(i, composite)),
                     "keyframes" => return self.frames_json(&self.animations[i]),
                     "detach" => {
                         self.detach_effect(i);

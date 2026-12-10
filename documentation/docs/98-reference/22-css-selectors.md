@@ -22,7 +22,7 @@ These are not supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes parse, but never match:
 
@@ -30,17 +30,17 @@ These pseudo-classes parse, but never match:
 
 These pseudo-classes are not supported:
 
-`:active-view-transition`, `:active-view-transition-type()`, `:blank`, `:buffering`, `:current`, `:dir()`, `:first`, `:future`, `:has-slotted`, `:host-context()`, `:lang()`, `:left`, `:muted`, `:past`, `:right`, `:seeking`, `:stalled`, `:state()`, `:target-current`, `:volume-locked`, `:xr-overlay`
+`:active-view-transition`, `:active-view-transition-type()`, `:blank`, `:buffering`, `:current`, `:first`, `:future`, `:has-slotted`, `:host-context()`, `:lang()`, `:left`, `:muted`, `:past`, `:right`, `:seeking`, `:stalled`, `:state()`, `:target-current`, `:volume-locked`, `:xr-overlay`
 
 ## Pseudo-elements
 
 These pseudo-elements are supported:
 
-`::after`, `::before`, `::marker`, `::part()`, `::placeholder`, `::slotted()`
+`::after`, `::before`, `::file-selector-button`, `::marker`, `::part()`, `::placeholder`, `::slotted()`
 
 These pseudo-elements parse, but never render:
 
-`::backdrop`, `::cue`, `::details-content`, `::file-selector-button`, `::first-letter`, `::first-line`, `::grammar-error`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::spelling-error`, `::target-text`, `::view-transition`
+`::backdrop`, `::cue`, `::details-content`, `::first-letter`, `::first-line`, `::grammar-error`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::spelling-error`, `::target-text`, `::view-transition`
 
 These pseudo-elements are not supported:
 

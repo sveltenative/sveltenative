@@ -1,4 +1,27 @@
 export const probes: Record<string, () => unknown> = {
+  styleElements() {
+    const target = document.createElement("p");
+    target.className = "sheet-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML =
+      "<style>.sheet-probe { color: rgb(1, 2, 3) }</style><ol><li>a</li><li>b</li></ol>";
+    const out = [color()];
+    document.body.append(wrapper);
+    out.push(color());
+    const style = wrapper.querySelector("style");
+    style?.append(".sheet-probe { color: rgb(4, 5, 6) }");
+    out.push(color());
+    style?.lastChild?.remove();
+    out.push(color());
+    for (const item of wrapper.querySelectorAll("li")) item.remove();
+    out.push(color());
+    wrapper.remove();
+    out.push(color());
+    target.remove();
+    return out;
+  },
   innerText() {
     const host = document.createElement("div");
     host.innerHTML =
@@ -1463,6 +1486,16 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  userActivation() {
+    const activation = navigator.userActivation;
+    return [
+      typeof UserActivation,
+      activation instanceof UserActivation,
+      Object.getOwnPropertyNames(UserActivation.prototype).toSorted(),
+      typeof activation.hasBeenActive,
+      typeof activation.isActive,
+    ];
+  },
   fileInputs() {
     const attempt = (run: () => unknown): unknown => {
       try {
@@ -1504,6 +1537,11 @@ export const probes: Record<string, () => unknown> = {
       [input.validity.valueMissing, input.validationMessage],
       entries,
       [input.selectionStart, input.type],
+      (() => {
+        input.accept = "image/*,.pdf";
+        input.multiple = true;
+        return [input.getAttribute("accept"), input.hasAttribute("multiple")];
+      })(),
     ];
     form.remove();
     return result;

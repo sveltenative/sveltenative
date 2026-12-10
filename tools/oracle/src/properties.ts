@@ -157,6 +157,9 @@ export const PROPERTIES = [
   "word-break",
   "font-variant-numeric",
   "font-feature-settings",
+  "font-variation-settings",
+  "font-stretch",
+  "font-optical-sizing",
   "-webkit-line-clamp",
   "-webkit-box-orient",
   "object-fit",
@@ -192,6 +195,12 @@ export const PROPERTIES = [
   "margin-block",
   "padding-inline",
   "inset-block",
+  "float",
+  "text-shadow",
+  "text-decoration-thickness",
+  "mask-image",
+  "backdrop-filter",
+  "order",
   ...["top", "right", "bottom", "left"].flatMap((side) => [
     side,
     `margin-${side}`,
@@ -202,15 +211,7 @@ export const PROPERTIES = [
   ]),
 ];
 
-const SVG_TEXT = ["white-space", "text-wrap-mode"];
-
-export const SKIPPED: Record<string, ReadonlyArray<string>> = {
-  img: ["overflow-x", "overflow-y", "overflow", "aspect-ratio"],
-  input: RADII,
-  text: [...SVG_TEXT, "display", "perspective-origin"],
-  tspan: SVG_TEXT,
-  textPath: SVG_TEXT,
-};
+export const SKIPPED: Record<string, ReadonlyArray<string>> = {};
 
 export const SHAPES = [
   "path",
@@ -279,6 +280,25 @@ function isSameColor(want: string, got: string): boolean {
   });
 }
 
+export function isNearStyle(
+  want: string | undefined,
+  got: string | undefined,
+  tolerance: number,
+): boolean {
+  if (
+    want == null ||
+    got == null ||
+    want.replaceAll(NUMBER, "0") !== got.replaceAll(NUMBER, "0")
+  )
+    return want === got;
+  const actual = numbersOf(got);
+  return numbersOf(want).every(
+    (value, index) => Math.abs(value - (actual[index] ?? NaN)) <= tolerance,
+  );
+}
+
+export const TEXT_DERIVED = ["perspective-origin"];
+
 export function isSameStyle(
   want: string | undefined,
   got: string | undefined,
@@ -297,7 +317,9 @@ export function isSameStyle(
   );
 }
 
-export const SEEK_FIXTURES = ["Seek"];
+export const SEEK_FIXTURES = ["Seek", "Interpolation", "FontAxes"];
+export const SCROLL_FIXTURES = ["Timelines"];
+export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
 export const PAINT_FIXTURES = ["Stacking", "Perspective"];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
@@ -313,4 +335,14 @@ export const SEEK_PROPERTIES = [
   "width",
   "box-shadow",
   "filter",
+  "background-image",
+  "background-position",
+  "background-size",
+  "z-index",
+  "--size",
+  "--tint",
+  "--count",
+  "--plain",
+  "font-variation-settings",
+  "font-stretch",
 ];

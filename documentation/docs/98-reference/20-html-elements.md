@@ -14,7 +14,7 @@ Elements whose default `display` is `block`:
 
 Elements whose default `display` is `inline-block`:
 
-`<button>`, `<input>`, `<select>`, `<textarea>`
+`<button>`, `<input>`, `<meter>`, `<progress>`, `<select>`, `<textarea>`
 
 Elements whose default `display` is `list-item`:
 

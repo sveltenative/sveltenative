@@ -150,4 +150,4 @@ Release builds are new, with a few parts missing:
 - there's no way yet to add your own settings to the generated projects (an `Info.plist` key, a permission, or an entitlement, for example)
 - the `.ipa` export with `--team` hasn't been tested
 - because R8 may strip a class that the Android host needs (the crash only shows up at runtime), try the release `.apk` on an emulator or device before you ship it
-- a full-page navigation in a SvelteKit release app hasn't been tested on a device
+- a full-page navigation in a SvelteKit release app hasn't been tested on Android

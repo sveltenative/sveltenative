@@ -11,6 +11,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The core lays out `<text>` itself. It collapses white space, applies the `x`, `y`, `dx`, `dy`, and `rotate` lists per character, and splits runs where a character has its own position. It measures each run with the host's text measurer, shifts each chunk for `text-anchor` and `dominant-baseline`, and places `<textPath>` characters along the path that the `href` names. Each run becomes a text command that iOS draws with Core Text and Android with its typesetter, so SVG text uses the same fonts as HTML text. We ruled out usvg's text layout, because it reads font files itself and would draw with other fonts than the page. Prior art checked: react-native-svg (its own text layout over each platform's fonts), usvg's text module, and Chromium's `SVGTextLayoutAlgorithm`.
 - The core sends colors from wide-gamut spaces (`display-p3`, `rec2020`, `oklch()`, and the rest) to the hosts as extended sRGB, with channels outside 0 to 1. iOS draws them in its extended sRGB color space, which reaches Display P3. Android clamps them to sRGB. Prior art checked: Chromium (colors kept in their own space until compositing), UIKit's `UIColor(displayP3Red:)`, and Android's `Color.pack`, which our view drawing can't pass to most paint calls.
 
+### 2026-12-09: right-to-left layout
+
+- The cascade works out each element's direction before it expands declarations: it starts from the parent's direction (or from the first strong character for `dir="auto"` and `<bdi>`), then applies the winning `direction` declaration. An author's `direction` overrides `dir="auto"`, as in Chromium. Inline-relative properties (`*-inline-*`, `border-start-*-radius`, and `border-end-*-radius`) then map to the physical side for that direction. The result takes part in the cascade with the physical properties, in declaration order. Inline layout takes the paragraph direction from the computed `direction` instead of treating `dir="auto"` as `unicode-bidi: plaintext`.
+- `:dir()` matches the element's directionality from the `dir` attribute, as the HTML spec defines it, not from the CSS `direction`.
+- Flex and grid rows, `text-align: start` and `end`, and absolute `inset-inline-*` already followed `direction` through Taffy and the inline layout. The `Direction` oracle fixture now covers them with the logical properties.
+- Text shaping handles bidi on both hosts. The core runs the Unicode bidi algorithm, splits each line into runs at level boundaries, and passes every run to the host with its direction. iOS shapes a right-to-left run with CoreText inside RLO and PDF. Android draws it with `Canvas.drawTextRun` and `isRtl`, so Arabic keeps its joined forms in both.
+- Only `horizontal-tb` is supported, since the core doesn't parse `writing-mode`.
+- Prior art checked: Chromium's `CSSDirectionAwareResolver` and its logical property groups, WebKit's direction-aware property mapping, and React Native's `start` and `end` style props, which flip with `I18nManager.isRTL` for the whole app rather than per element.
+
 ### 2026-12-09: host filters, backdrops, and blending
 
 The iOS host draws an element with `filter` by rendering its layer tree into a bitmap and filtering that bitmap on the CPU with vImage, in the order the CSS lists the filters. Because the bitmap is static, scrolling only composites it. The host renders it again when the element or a descendant changes. Opacity and a lone `drop-shadow()` stay on Core Animation. For `backdrop-filter`, the host captures what lies beneath the element after every update and scroll (with the element and everything painted after it hidden), and filters that capture the same way. `mix-blend-mode` maps to the layer's compositing filter. On Android, the host uses `RenderEffect` from Android 12; below that, it renders the element into a bitmap and applies the same filters in software. Its backdrop capture runs before each draw and invalidates the element only when the capture changed.
@@ -22,7 +31,7 @@ Prior art checked: React Native's iOS `filter` supports only `brightness()` and 
 - Each dedicated worker runs on its own thread (8 MB stack) with its own Hermes runtime on iOS and Android, and on a Node `worker_threads` thread in a `vm` context on both headless hosts. Because the worker runtime is a separate script (`/__sveltenative/worker-runtime.js`) that sets up the worker scope and then loads the user's script, classic scripts and `importScripts` work as they do on the web.
 - Messages travel through one process-wide port router in the Rust core (`crates/core/src/ports.rs`), behind `sn_ports_*` on the C ABI and `ports*` in the Node binding. Because iOS, Android, and the headless hosts share the same router, the headless tests exercise the code that ships. The router owns port queues, transfers ports between runtimes, groups `BroadcastChannel` members, and wakes a runtime only when one of its started ports has a message. Detaching a runtime closes its ports and detaches its child workers.
 - The host side of a runtime is one header-only C++ file, `crates/core/include/sveltenative_workers.hpp`, which both hosts share. Each host supplies its own fetch, logger, random source, and thread hooks. The main thread wakes through `dispatch_async` on iOS and through an `eventfd` on the main `ALooper` on Android.
-- `postMessage` uses the same structured clone as `structuredClone` and IndexedDB (`web/clone.ts`, described in the IndexedDB entry), with transfer lists, transferred `MessagePort`s, and Chromium's `DataCloneError` messages. A message crosses runtimes as its kind plus the serialized bytes, so transferred buffers are copied; the source is detached only where the engine has `ArrayBuffer.prototype.transfer`.
+- `postMessage` uses the same structured clone as `structuredClone` and IndexedDB (`web/clone.ts`, described in the IndexedDB entry), with transfer lists, transferred `MessagePort`s, and Chromium's `DataCloneError` messages. A message crosses runtimes as its kind plus the serialized bytes, so transferred buffers get copied. Because Hermes has no `ArrayBuffer.prototype.transfer`, every Hermes runtime turns on `EnableHermesInternalTestMethods`, and the clone detaches the source with `HermesInternal.detachArrayBuffer`. That flag also exposes a few other test methods on `HermesInternal` (such as `drainJobs` and `getWeakSize`), which is acceptable because the app's own code is the only code that runs. Node detaches with `transfer()`.
 - A worker has no networking of its own: `fetch`, `WebSocket`, and the rest proxy through the parent runtime's host channel. Proxying through that channel keeps the hosts' network code single-threaded, at the cost that a busy main thread delays a worker's responses.
 - `terminate()` calls `asyncTriggerTimeout()` to interrupt a running worker. Release builds compile worker bundles with `-emit-async-break-check`, since the main bundle doesn't need the checks. Reloads, full-page navigations, and view teardown terminate every worker.
 - The Vite plugin handles both worker syntaxes in the native environment itself, because Vite's worker plugins share one bundle cache between environments and use the client's target. Each worker is a nested native build of its own entry. In dev, the server bundles it on request at `/__sveltenative/worker` and reloads the app when its sources change. A release build emits the bundles as assets with a `__sveltenative/workers.json` manifest that the CLI compiles to `.hbc`, and the hosts prefer an `.hbc` sibling of a requested `.js`.
@@ -316,9 +325,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A `MessagePort` that JavaScript drops without calling `close()` keeps its queue in the port router until its runtime ends, because the hosts don't watch for garbage collection.
 - `new Worker()` doesn't check that the script is same-origin, and `navigator.hardwareConcurrency` is missing in every runtime.
 - In a worker, IndexedDB errors that only the engine can detect arrive as request `error` events instead of synchronous throws (such as an in-line key path that yields an invalid key or a `continue()` key behind the cursor).
+- On iOS, the flush takes about 50 ms in a release build on the simulator when the lab's Worker card replaces its 100 result rows while they are on screen. Most of that time is the host's synchronous Core Animation commit, which creates a new backing store for each new text layer. While typing, the worker keeps the search itself off the main thread, but each re-render still drops frames.
+- The `tap` and `type` driver ops don't scroll their target into view. `tap` on an element below the fold taps a point off screen, and `type` into an input that isn't realized leaves its value empty. Neither reports an error.
 - Widgets that load a remote script and draw into an iframe, such as Cloudflare Turnstile, render an empty box on native, because native has no web view to run them in.
 - A text input with an `auto` width is wider on native than in Chromium, because the core sizes it from the width of "0" while Chromium uses the font's average character width.
-- `getComputedStyle` serializes some values differently from Chromium: a `none` channel in `oklch()` comes back as `0`, a gradient stop at `0%` comes back as `0px`, and an unsupported property such as `mask-image` returns an empty string instead of its initial value.
 - When a text input has a percentage height that doesn't resolve, native makes it 2px taller than Chromium. Chromium sizes it from the font's normal line height (22px for a 16px serif with `line-height: 24px`), while native uses the line height.
 - On a page of 1,700 nodes in the proof app, setting a class or an attribute on one paragraph restyles about 215 elements and takes 13 to 16 ms on iOS, because each restyled element costs 60 to 75 µs.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
@@ -328,7 +338,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because block backgrounds and inline content paint per box, a later block's background covers an earlier block's overflowing text, which Chromium paints on top.
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
-- Every `font-display` value behaves as `swap`.
+- An RTL horizontal scroller keeps its origin on the left: the core clips negative overflow and the hosts start at offset 0, so `scrollLeft` never goes negative. A fix shifts the scroller's content by its negative overflow, starts the host scroll view at that offset, and maps `scrollLeft` to offset minus overflow.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - No host draws an image's `alt` text when the image fails to load.
 - Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
@@ -342,23 +352,13 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In dev on Hermes, SvelteKit's `history_api_conflict` warning fires for Kit's own history calls, because Hermes stack frames defeat Kit's caller check.
 - Editing `@sveltenative/core` source while a device is connected can leave Kit's root and a route on different renderer instances (`renderer_cannot_cross`) until the dev server restarts.
 - Inline SVG does not draw `<foreignObject>`.
-- The user-agent `title { display: none }` rule also matches SVG `<title>` elements.
-- The core ignores `@starting-style`, so an element's first style never starts a transition.
-- Custom properties always animate discretely, even when `@property` registers a syntax.
-- Keyframe `composite: add`, `accumulate`, and `animation-composition` behave as `replace`.
-- Gradient stops in `background-image` animate discretely.
-- Background position and size lists of different lengths animate discretely.
-- `animation-timeline` with scroll and view timelines is not supported.
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`.
+- The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
-- The user-agent stylesheet lacks three of Chromium's rules: `overflow: clip` on `img`, `appearance: auto` on `button`, and `border-radius: 50%` on radio inputs.
-- The `width` and `height` attributes of an image do not produce Chromium's `aspect-ratio: auto <width> / <height>`.
-- The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.
 - A relatively positioned inline element ignores a percentage `top` or `bottom`.
-- `getComputedStyle` reports the sizes of `min-content`, `max-content`, and `fit-content` as `auto` or `none`, `break-spaces` as `pre-wrap`, and `oblique` as `italic`. It also drops the `unsafe` alignment keyword. Both happen because the core collapses some values when it parses them.
-- `getComputedStyle` returns an empty string for `cursor`, `float`, `text-shadow`, or `text-decoration-thickness`, because the core does not store them. The core also does not serialize the `grid` or `list-style` shorthands.
 - An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
 - The core ignores images in `content` and `@counter-style` rules.
 - An absolutely positioned box inside a relatively positioned inline box uses the wrong containing block.
@@ -366,6 +366,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Hosts paint a table's background and border over its captions too, while Chromium paints them only around the grid.
 - Hosts draw collapsed table borders as two half-width borders in the winning edge's color, so double, dotted, and dashed collapsed borders look different from Chromium.
 - Hosts paint borders on table rows and row groups in the separated border model, where Chromium paints none.
+- `min-width` and `min-height` ignore `min-content`, `max-content`, and `fit-content` in layout, and `max-width: max-content` or `fit-content` on an `auto` width lays out as `width: fit-content`, because Taffy's min and max sizes take only lengths.
+- An inline `<textarea>` aligns its first line's baseline with the line, while Chromium aligns its bottom edge.
+- A `<legend>` lays out as an ordinary block inside its `<fieldset>`, while Chromium shrinks it to fit and places it over the top border.
+- A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
 - Tables ignore `visibility: collapse` on rows and columns, `empty-cells` and `position: relative` on cells and rows, and percentage heights inside cells.
 - An absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
@@ -373,6 +377,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
-- A full-page navigation in a release app is untested on a device.
+- A full-page navigation in a release app is untested on Android.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.
