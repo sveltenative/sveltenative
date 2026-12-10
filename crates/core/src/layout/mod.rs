@@ -204,6 +204,15 @@ pub(crate) fn calc_handle(len: Len) -> CalcHandle {
     CalcHandle::from_bits(pct | px)
 }
 
+fn union(a: Rect<f32>, b: Rect<f32>) -> Rect<f32> {
+    Rect {
+        left: a.left.min(b.left),
+        right: a.right.max(b.right),
+        top: a.top.min(b.top),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
 pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
     let bits = handle.to_bits();
     let pct = f32::from_bits((bits >> 32) as u32);
@@ -2032,6 +2041,7 @@ impl<'a> Layout<'a> {
                 output.baselines.last = None;
             }
             taffy::compute_oof_layout(tree, node, &mut output);
+            tree.extend_overflow(b, inputs, &mut output);
             let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
             if !claimed.is_empty() {
                 let claimed: Vec<taffy::NodeId> =
@@ -2061,6 +2071,173 @@ impl<'a> Layout<'a> {
             };
         }
         output
+    }
+
+    fn extend_overflow(&self, b: usize, inputs: LayoutInput, output: &mut LayoutOutput) {
+        let node = &self.state.boxes[b];
+        let Some(style) = node.element.and_then(|id| self.style(id)) else {
+            return;
+        };
+        let basis = inputs.parent_size.width.unwrap_or(0.0);
+        let border: [f32; 4] = std::array::from_fn(|side| style.border(side));
+        let padding: [f32; 4] = std::array::from_fn(|side| style.padding[side].resolve(basis));
+        let overflow = node.style.overflow;
+        let is_scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+        let reversed = output.scrollable_overflow_rect.is_reversed();
+        let mut rect = output.scrollable_overflow_rect.rect();
+        if is_scroll
+            && node.content == Content::Flow
+            && matches!(
+                node.style.display,
+                TaffyDisplay::Block | TaffyDisplay::FlowRoot
+            )
+        {
+            for &child in &node.children {
+                let layout = self.state.boxes[child].layout;
+                if matches!(
+                    self.state.boxes[child].style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) {
+                    continue;
+                }
+                let x = layout.location.x - border[3];
+                let y = layout.location.y - border[0];
+                if x + layout.size.width <= 0.0 || y + layout.size.height <= 0.0 {
+                    continue;
+                }
+                if !reversed.x {
+                    rect.right = rect
+                        .right
+                        .max(x + layout.size.width + (padding[1] + layout.margin.right).max(0.0));
+                }
+                if !reversed.y {
+                    rect.bottom = rect.bottom.max(
+                        y + layout.size.height + (padding[2] + self.end_margin(child)).max(0.0),
+                    );
+                }
+            }
+        }
+        if !is_scroll && style.display != Display::Inline && style.paint.has_transform() {
+            let [width, height] = [output.size.width, output.size.height];
+            let mut region = Rect {
+                left: 0.0,
+                right: width,
+                top: 0.0,
+                bottom: height,
+            };
+            if overflow.x == taffy::Overflow::Visible {
+                region.left = region.left.min(rect.left + border[3]);
+                region.right = region.right.max(rect.right + border[3]);
+            }
+            if overflow.y == taffy::Overflow::Visible {
+                region.top = region.top.min(rect.top + border[0]);
+                region.bottom = region.bottom.max(rect.bottom + border[0]);
+            }
+            let matrix = crate::paint::full_matrix(&style.paint, [width, height]);
+            let mut mapped = Rect {
+                left: f32::INFINITY,
+                right: f32::NEG_INFINITY,
+                top: f32::INFINITY,
+                bottom: f32::NEG_INFINITY,
+            };
+            for (x, y) in [
+                (region.left, region.top),
+                (region.right, region.top),
+                (region.left, region.bottom),
+                (region.right, region.bottom),
+            ] {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let w = matrix[3] * x + matrix[7] * y + matrix[15];
+                if w <= 0.0 {
+                    return;
+                }
+                let px = ((matrix[0] * x + matrix[4] * y + matrix[12]) / w) as f32;
+                let py = ((matrix[1] * x + matrix[5] * y + matrix[13]) / w) as f32;
+                mapped.left = mapped.left.min(px - border[3]);
+                mapped.right = mapped.right.max(px - border[3]);
+                mapped.top = mapped.top.min(py - border[0]);
+                mapped.bottom = mapped.bottom.max(py - border[0]);
+            }
+            rect = union(rect, mapped);
+        }
+        output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(rect, reversed);
+    }
+
+    fn end_margin(&self, b: usize) -> f32 {
+        let node = &self.state.boxes[b];
+        let own = node.layout.margin.bottom;
+        let collapses = node.content == Content::Flow
+            && node.style.display == TaffyDisplay::Block
+            && node.style.overflow.x == taffy::Overflow::Visible
+            && node.style.overflow.y == taffy::Overflow::Visible
+            && node.layout.padding.bottom == 0.0
+            && node.layout.border.bottom == 0.0;
+        if !collapses {
+            return own;
+        }
+        let last = node.children.iter().rev().copied().find(|&child| {
+            !matches!(
+                self.state.boxes[child].style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            )
+        });
+        match last {
+            Some(last)
+                if {
+                    let layout = self.state.boxes[last].layout;
+                    (layout.location.y + layout.size.height - node.layout.size.height).abs() < 0.01
+                } =>
+            {
+                own.max(self.end_margin(last))
+            }
+            _ => own,
+        }
+    }
+
+    fn include_root_hoisted(&mut self, root: usize) {
+        let layout = self.state.boxes[root].layout;
+        let reversed = layout.scrollable_overflow_rect.is_reversed();
+        let mut rect = layout.scrollable_overflow_rect.rect();
+        for &child in &self.state.boxes[root].hoisted {
+            let node = &self.state.boxes[child];
+            if node.style.position != TaffyPosition::Absolute {
+                continue;
+            }
+            let used = node.layout;
+            let own = used.scrollable_overflow_rect.rect();
+            let visible = |axis: taffy::Overflow| {
+                axis == taffy::Overflow::Visible
+                    && !node.style.contain.contains_scrollable_overflow()
+            };
+            let mut extent = Rect {
+                left: 0.0,
+                right: used.size.width,
+                top: 0.0,
+                bottom: used.size.height,
+            };
+            if visible(node.style.overflow.x) {
+                extent.left = extent.left.min(own.left + used.border.left);
+                extent.right = extent.right.max(own.right + used.border.left);
+            }
+            if visible(node.style.overflow.y) {
+                extent.top = extent.top.min(own.top + used.border.top);
+                extent.bottom = extent.bottom.max(own.bottom + used.border.top);
+            }
+            if extent.right <= extent.left || extent.bottom <= extent.top {
+                continue;
+            }
+            rect = union(
+                rect,
+                Rect {
+                    left: used.location.x + extent.left,
+                    right: used.location.x + extent.right,
+                    top: used.location.y + extent.top,
+                    bottom: used.location.y + extent.bottom,
+                },
+            );
+        }
+        self.state.boxes[root].layout.scrollable_overflow_rect =
+            taffy::ScrollableOverflow::new(rect, reversed);
     }
 
     pub fn run(
@@ -2142,6 +2319,7 @@ impl<'a> Layout<'a> {
                     height: AvailableSpace::Definite(height),
                 },
             );
+            self.include_root_hoisted(root);
             self.adopt(root);
             let restructured = std::mem::take(&mut self.state.restructured);
             let patched = match previous {
@@ -2391,6 +2569,21 @@ impl<'a> Layout<'a> {
                 if node.stale() || node.epoch != epoch {
                     queue(self.state, child, &mut work);
                 }
+            }
+        }
+        if top == HTML
+            && let Some(html) = self.state.box_of(HTML)
+            && let Some(&at) = index.get(&HTML)
+        {
+            let used = self.state.boxes[html].layout.size;
+            let content = [
+                viewport_content[0].max(used.width),
+                viewport_content[1].max(used.height),
+            ];
+            if render.get(at).is_some_and(|node| {
+                node.content != content || node.origin[0] != viewport_content[2]
+            }) {
+                queue(self.state, html, &mut work);
             }
         }
         let mut next = 0;

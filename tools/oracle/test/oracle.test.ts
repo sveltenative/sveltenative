@@ -47,6 +47,7 @@ const RTL_SCROLL_FIXTURES = new Map([
 ]);
 
 const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
+const SIZE_SCROLL_FIXTURES = new Set(["ScrollSize"]);
 
 const oracle = await startOracle("oracle");
 const { page } = oracle;
@@ -545,7 +546,8 @@ describe("chromium oracle", () => {
       SEEK_FIXTURES.includes(name) ||
       SCROLL_FIXTURES.includes(name) ||
       RTL_SCROLL_FIXTURES.has(name) ||
-      POSITIONED_SCROLL_FIXTURES.has(name)
+      POSITIONED_SCROLL_FIXTURES.has(name) ||
+      SIZE_SCROLL_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {
@@ -858,6 +860,26 @@ const POSITIONED_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
 describe("fixed and sticky scrolling", () => {
   for (const fixture of POSITIONED_SCROLL_FIXTURES) {
     for (const [name, steps] of POSITIONED_SCROLL_CASES) {
+      it(`${fixture} ${name}`, async () => {
+        expect(
+          scrolledDifferences(
+            await chromiumScrolled(fixture, "ltr", steps),
+            await headlessScrolled(fixture, "ltr", steps),
+          ),
+        ).toEqual([]);
+      });
+    }
+  }
+});
+
+const SIZE_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
+  ["at rest", []],
+  ["scrolled to the end", [{ top: 10_000 }, { left: 10_000 }]],
+];
+
+describe("scrollable overflow", () => {
+  for (const fixture of SIZE_SCROLL_FIXTURES) {
+    for (const [name, steps] of SIZE_SCROLL_CASES) {
       it(`${fixture} ${name}`, async () => {
         expect(
           scrolledDifferences(

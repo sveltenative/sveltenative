@@ -1363,7 +1363,9 @@ impl Core {
                                 || previous.paint.perspective_origin
                                     != style.paint.perspective_origin
                         });
-                        if layout::affects_layout(previous, &style) {
+                        if layout::affects_layout(previous, &style)
+                            || (placement.is_some() && !is_resample)
+                        {
                             self.layout.invalidate(&self.tree, id);
                         }
                         if layout::changes_box(previous, &style) {
@@ -2474,7 +2476,7 @@ impl Core {
         let (x, y) = self.scroll_offset(scroller);
         Some(timeline::Port {
             offset: if vertical { y } else { x }.abs(),
-            max: (node.content[axis] - size).max(0.0),
+            max: Self::max_scroll(node.content[axis], size),
             size,
         })
     }
@@ -2496,9 +2498,13 @@ impl Core {
         [
             0.0 - x,
             0.0 - y,
-            (node.content[0] - width).max(0.0) - x,
-            (node.content[1] - height).max(0.0) - y,
+            Self::max_scroll(node.content[0], width) - x,
+            Self::max_scroll(node.content[1], height) - y,
         ]
+    }
+
+    fn max_scroll(content: f32, size: f32) -> f32 {
+        (content.round() - size.round()).max(0.0)
     }
 
     fn snap_container(&mut self, id: NodeId) -> Option<(snap::Container, [f32; 2], [f32; 2])> {
