@@ -383,6 +383,10 @@ pub struct ComputedStyle {
     pub box_orient_vertical: bool,
     pub numeric: u8,
     pub font_features: Rc<str>,
+    pub font_variations: Rc<str>,
+    pub font_stretch: f32,
+    pub optical_sizing: bool,
+    pub font_settings: Rc<str>,
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
@@ -514,6 +518,10 @@ impl ComputedStyle {
             box_orient_vertical: false,
             numeric: 0,
             font_features: Rc::from(""),
+            font_variations: Rc::from(""),
+            font_stretch: 100.0,
+            optical_sizing: true,
+            font_settings: Rc::from(""),
             appearance: false,
             accent_color: None,
             caret_color: None,
@@ -575,6 +583,10 @@ impl ComputedStyle {
             word_break: parent.word_break,
             numeric: parent.numeric,
             font_features: parent.font_features.clone(),
+            font_variations: parent.font_variations.clone(),
+            font_stretch: parent.font_stretch,
+            optical_sizing: parent.optical_sizing,
+            font_settings: parent.font_settings.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
             decoration: parent.used_decoration(),
@@ -647,6 +659,9 @@ const INHERITED: &[&str] = &[
     "word-break",
     "font-variant-numeric",
     "font-feature-settings",
+    "font-variation-settings",
+    "font-stretch",
+    "font-optical-sizing",
     "accent-color",
     "caret-color",
     "color-scheme",
@@ -1087,6 +1102,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     "font-style",
                     "font-family",
                     "line-height",
+                    "font-stretch",
+                    "font-variation-settings",
+                    "font-optical-sizing",
                 ]
                 .map(|k| (k.to_owned(), value.to_owned()))
                 .to_vec();
@@ -1095,6 +1113,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("font-style".to_owned(), "normal".to_owned()),
                 ("font-weight".to_owned(), "normal".to_owned()),
                 ("line-height".to_owned(), "normal".to_owned()),
+                ("font-stretch".to_owned(), "normal".to_owned()),
+                ("font-variation-settings".to_owned(), "normal".to_owned()),
+                ("font-optical-sizing".to_owned(), "auto".to_owned()),
             ];
             let mut index = 0;
             while index < parts.len() {
@@ -1103,6 +1124,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     "italic" | "oblique" => out[0].1 = part.to_owned(),
                     "bold" | "bolder" | "lighter" => out[1].1 = part.to_owned(),
                     _ if part.parse::<u16>().is_ok() => out[1].1 = part.to_owned(),
+                    _ if crate::font::STRETCHES.iter().any(|(name, _)| *name == part) => {
+                        out[3].1 = part.to_owned();
+                    }
                     "normal" | "small-caps" => {}
                     _ => break,
                 }
@@ -1344,6 +1368,40 @@ fn overflow(value: &str) -> Option<Overflow> {
 }
 
 impl ComputedStyle {
+    fn settle_font(&mut self) {
+        let mut axes: Vec<(&str, String)> = Vec::new();
+        if self.font_stretch != 100.0 {
+            axes.push(("wdth", values::serialize_number(self.font_stretch)));
+        }
+        if !self.optical_sizing {
+            axes.push(("opsz", "none".to_owned()));
+        }
+        for axis in self
+            .font_variations
+            .split(',')
+            .filter(|axis| !axis.is_empty())
+        {
+            if let Some((tag, value)) = axis.split_once('=') {
+                axes.retain(|(other, _)| *other != tag);
+                axes.push((tag, value.to_owned()));
+            }
+        }
+        let mut settings: Vec<String> = self
+            .font_features
+            .split(',')
+            .filter(|feature| !feature.is_empty())
+            .map(str::to_owned)
+            .collect();
+        settings.extend(
+            axes.into_iter()
+                .map(|(tag, value)| format!("{tag}:{value}")),
+        );
+        let settings = settings.join(",");
+        if *self.font_settings != *settings {
+            self.font_settings = Rc::from(settings);
+        }
+    }
+
     pub(crate) fn copy(&mut self, name: &str, from: &Self) {
         if grid::is_longhand(name) {
             grid::copy(Rc::make_mut(&mut self.grid), name, &from.grid);
@@ -1475,7 +1533,22 @@ impl ComputedStyle {
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
             "font-variant-numeric" => self.numeric = from.numeric,
-            "font-feature-settings" => self.font_features = from.font_features.clone(),
+            "font-feature-settings" => {
+                self.font_features = from.font_features.clone();
+                self.settle_font();
+            }
+            "font-variation-settings" => {
+                self.font_variations = from.font_variations.clone();
+                self.settle_font();
+            }
+            "font-stretch" => {
+                self.font_stretch = from.font_stretch;
+                self.settle_font();
+            }
+            "font-optical-sizing" => {
+                self.optical_sizing = from.optical_sizing;
+                self.settle_font();
+            }
             "appearance" => self.appearance = from.appearance,
             "accent-color" => self.accent_color = from.accent_color,
             "caret-color" => self.caret_color = from.caret_color,
@@ -2148,6 +2221,50 @@ impl ComputedStyle {
                     features.push(format!("{tag}={setting}"));
                 }
                 self.font_features = Rc::from(features.join(","));
+                self.settle_font();
+                true
+            }
+            "font-variation-settings" => {
+                let mut axes = Vec::new();
+                if value != "normal" {
+                    for axis in values::split_top_level(value, ',') {
+                        let axis = axis.trim();
+                        let Some(quote) = axis.chars().next().filter(|&ch| ch == '"' || ch == '\'')
+                        else {
+                            return false;
+                        };
+                        let Some((tag, rest)) = axis[1..].split_once(quote) else {
+                            return false;
+                        };
+                        let number = values::number(rest.trim(), units);
+                        let (true, Some(number)) = (
+                            tag.len() == 4 && tag.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+                            number,
+                        ) else {
+                            return false;
+                        };
+                        axes.push(format!("{tag}={}", values::serialize_number(number)));
+                    }
+                }
+                self.font_variations = Rc::from(axes.join(","));
+                self.settle_font();
+                true
+            }
+            "font-stretch" => {
+                let Some(stretch) = crate::font::stretch(value).filter(|s| *s >= 0.0) else {
+                    return false;
+                };
+                self.font_stretch = stretch;
+                self.settle_font();
+                true
+            }
+            "font-optical-sizing" => {
+                self.optical_sizing = match value {
+                    "auto" => true,
+                    "none" => false,
+                    _ => return false,
+                };
+                self.settle_font();
                 true
             }
             "color-scheme" => {

@@ -166,12 +166,18 @@ function support(name: string, property: MdnProperty): Support | null {
   return { accepted, refused };
 }
 
-export function supportedProperties(): Map<string, Support> {
+export function supportedProperties(
+  isObsoleteIncluded = false,
+): Map<string, Support> {
   const supported = new Map<string, Support>();
   const names = Object.keys(properties).toSorted((a, b) => a.localeCompare(b));
   for (const name of names) {
     const property = properties[name];
-    if (property == null || property.status === "obsolete") continue;
+    if (
+      property == null ||
+      (!isObsoleteIncluded && property.status === "obsolete")
+    )
+      continue;
     const found = support(name, property);
     if (found != null) supported.set(name, found);
   }

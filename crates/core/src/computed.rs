@@ -151,6 +151,11 @@ pub fn value(style: &ComputedStyle, name: &str) -> Option<String> {
             })
         }
         "font-feature-settings" => Some(font_features(&style.font_features)),
+        "font-variation-settings" => Some(font_variations(&style.font_variations)),
+        "font-stretch" => Some(format!("{}%", serialize_number(style.font_stretch))),
+        "font-optical-sizing" => {
+            Some(if style.optical_sizing { "auto" } else { "none" }.to_owned())
+        }
         _ => None,
     }
 }
@@ -325,6 +330,24 @@ fn font_family(value: &str) -> String {
     } else {
         families.join(", ")
     }
+}
+
+fn font_variations(stored: &str) -> String {
+    let mut axes: Vec<(&str, &str)> = Vec::new();
+    for axis in stored.split(',').filter(|axis| !axis.is_empty()) {
+        if let Some((tag, value)) = axis.split_once('=') {
+            axes.retain(|(other, _)| *other != tag);
+            axes.push((tag, value));
+        }
+    }
+    if axes.is_empty() {
+        return "normal".to_owned();
+    }
+    axes.sort_by_key(|(tag, _)| *tag);
+    axes.iter()
+        .map(|(tag, value)| format!("\"{tag}\" {value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn font_features(stored: &str) -> String {
@@ -651,16 +674,33 @@ pub fn shorthand(
                 "line-height",
                 "font-family",
                 "font-feature-settings",
+                "font-variation-settings",
+                "font-optical-sizing",
+                "font-stretch",
             ])?;
-            if values[1] != "normal" || values[6] != "normal" {
+            if values[1] != "normal"
+                || values[6] != "normal"
+                || values[7] != "normal"
+                || values[8] != "auto"
+            {
                 return Some(String::new());
             }
+            let stretch = crate::font::stretch(&values[9]);
+            let Some(&(stretch, _)) = crate::font::STRETCHES
+                .iter()
+                .find(|(_, percent)| Some(*percent) == stretch)
+            else {
+                return Some(String::new());
+            };
             let mut parts = Vec::new();
             if values[0] != "normal" {
                 parts.push(values[0].clone());
             }
             if values[2] != "400" {
                 parts.push(values[2].clone());
+            }
+            if stretch != "normal" {
+                parts.push(stretch.to_owned());
             }
             parts.push(values[3].clone());
             if values[4] != "normal" {

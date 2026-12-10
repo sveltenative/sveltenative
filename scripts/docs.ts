@@ -84,9 +84,11 @@ function propertyRows(): Map<
   const noEffect = new Set(
     rustStrings("crates/core/src/style.rs", "const NO_EFFECT", "];"),
   );
-  const supported = supportedProperties();
+  const supported = supportedProperties(true);
   const names = Object.keys(properties)
-    .filter((name) => properties[name]?.status !== "obsolete")
+    .filter(
+      (name) => properties[name]?.status !== "obsolete" || supported.has(name),
+    )
     .toSorted(byName);
   const row = (name: string, property: MdnProperty, found: Support): string => {
     let values = code(found.accepted);
@@ -247,7 +249,11 @@ function cssAtRules(): string {
     "crates/core/src/css.rs",
     "impl<'i> AtRuleParser<'i> for SheetParser",
     "fn rule_without_block",
-  ).filter((name) => /^[a-z-]+$/.test(name));
+  ).filter(
+    (name) =>
+      /^[a-z-]+$/.test(name) &&
+      (Object.hasOwn(atRules, `@${name}`) || isVendor(`@${name}`)),
+  );
   const known = new Set(applied.map((name) => `@${name}`));
   const skipped = Object.keys(atRules).filter(
     (name) => !known.has(name) && !isVendor(name),
@@ -298,10 +304,9 @@ function cssAtRules(): string {
 }
 
 function htmlElements(): string {
-  const css = readFileSync(
-    path.join(root, "crates/core/src/ua.css"),
-    "utf8",
-  ).replaceAll(/\/\*[\s\S]*?\*\//g, "");
+  const css = readFileSync(path.join(root, "crates/core/src/ua.css"), "utf8")
+    .replaceAll(/\/\*[\s\S]*?\*\//g, "")
+    .replaceAll(/@namespace[^;]*;/g, "");
   const displays = new Map<string, string>();
   for (const block of css.split("}")) {
     const [selectorText = "", body = ""] = block.split("{", 2);

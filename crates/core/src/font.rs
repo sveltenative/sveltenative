@@ -194,19 +194,23 @@ fn weight(word: &str) -> Option<f32> {
     }
 }
 
-fn stretch(word: &str) -> Option<f32> {
-    Some(match word {
-        "ultra-condensed" => 50.0,
-        "extra-condensed" => 62.5,
-        "condensed" => 75.0,
-        "semi-condensed" => 87.5,
-        "normal" => 100.0,
-        "semi-expanded" => 112.5,
-        "expanded" => 125.0,
-        "extra-expanded" => 150.0,
-        "ultra-expanded" => 200.0,
-        _ => word.strip_suffix('%')?.parse::<f32>().ok()?,
-    })
+pub(crate) const STRETCHES: [(&str, f32); 9] = [
+    ("ultra-condensed", 50.0),
+    ("extra-condensed", 62.5),
+    ("condensed", 75.0),
+    ("semi-condensed", 87.5),
+    ("normal", 100.0),
+    ("semi-expanded", 112.5),
+    ("expanded", 125.0),
+    ("extra-expanded", 150.0),
+    ("ultra-expanded", 200.0),
+];
+
+pub(crate) fn stretch(word: &str) -> Option<f32> {
+    match STRETCHES.iter().find(|(name, _)| *name == word) {
+        Some((_, percent)) => Some(*percent),
+        None => word.strip_suffix('%')?.parse::<f32>().ok(),
+    }
 }
 
 fn range(value: &str, parse: fn(&str) -> Option<f32>) -> Option<[f32; 2]> {

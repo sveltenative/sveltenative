@@ -134,6 +134,9 @@ export const PROPERTIES = [
   "word-break",
   "font-variant-numeric",
   "font-feature-settings",
+  "font-variation-settings",
+  "font-stretch",
+  "font-optical-sizing",
   "-webkit-line-clamp",
   "-webkit-box-orient",
   "object-fit",
@@ -271,7 +274,7 @@ export function isSameStyle(
   );
 }
 
-export const SEEK_FIXTURES = ["Seek", "Interpolation"];
+export const SEEK_FIXTURES = ["Seek", "Interpolation", "FontAxes"];
 export const SCROLL_FIXTURES = ["Timelines"];
 export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
 export const PAINT_FIXTURES = ["Stacking", "Perspective"];
@@ -297,4 +300,6 @@ export const SEEK_PROPERTIES = [
   "--tint",
   "--count",
   "--plain",
+  "font-variation-settings",
+  "font-stretch",
 ];

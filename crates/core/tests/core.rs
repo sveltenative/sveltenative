@@ -924,3 +924,22 @@ fn font_display_gates_web_fonts_by_period() {
     core.set_font_status(2, 2);
     assert_eq!(used(&mut core, wait), ("Wait, serif".to_owned(), false));
 }
+
+#[test]
+fn font_axes_reach_the_host_settings() {
+    let mut b = Builder::new();
+    b.sheet(
+        "p { font-stretch: condensed; font-optical-sizing: none; font-feature-settings: 'liga' 0;
+             font-variation-settings: 'wdth' 80, 'GRAD' 50; }
+         span { font-variation-settings: normal; font-optical-sizing: auto; }",
+    );
+    let p = b.element(BODY, "p", &[]);
+    let span = b.element(p, "span", &[]);
+    let mut core = b.core();
+    core.tick(0.0);
+    let settings = |core: &mut sveltenative_core::Core, id: u32| {
+        core.computed(id).expect("styled").font_settings.to_string()
+    };
+    assert_eq!(settings(&mut core, p), "liga=0,opsz:none,wdth:80,GRAD:50");
+    assert_eq!(settings(&mut core, span), "liga=0,wdth:75");
+}

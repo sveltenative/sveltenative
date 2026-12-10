@@ -306,6 +306,8 @@ std::string encodeFaces(const SnFontFace& face) {
     if (i > 0) out += '\x02';
     out += copy(source.url) + '\x03' + copy(source.format) + '\x03' + (source.local ? "1" : "0");
   }
+  number(face.stretch[0]);
+  number(face.stretch[1]);
   return out;
 }
 

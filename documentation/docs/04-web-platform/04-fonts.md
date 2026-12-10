@@ -71,9 +71,19 @@ On Android, a face's coverage comes from its `cmap` table only when that table i
 
 ## Variable fonts
 
-For a variable font, declare its weight range in `font-weight` (`100 900` in the first example). The hosts set the font's `wght` axis from each element's `font-weight`, clamped to that range, so a single file covers every weight.
+For a variable font, declare its ranges in `font-weight` and `font-stretch` (`100 900` for the weight in the first example). The hosts set the font's `wght` axis from each element's `font-weight` and its `wdth` axis from `font-stretch`. They clamp each value to the face's range, so one file covers every weight and width. When a family has several faces, `font-stretch` picks between them the way Chromium does, before style and weight.
 
-`font-weight` is the only axis you can drive. Since `font-variation-settings` isn't supported, other axes (like `opsz` or a custom one) stay at their defaults. `font-feature-settings` and `font-variant-numeric` do work.
+`font-variation-settings` sets any other axis, and it wins over `font-weight` and `font-stretch` for the axes it names:
+
+```css
+h1 {
+  font-variation-settings:
+    "GRAD" 150,
+    "opsz" 48;
+}
+```
+
+With `font-optical-sizing: auto`, the `opsz` axis follows the font size, while `none` leaves it at the font's default. Because the settings and the stretch inherit and animate like any other property, a transition on `font-variation-settings` between two lists with the same axes moves each axis smoothly.
 
 ## System fonts
 
