@@ -53,7 +53,8 @@ final class Natives {
   private func load() {
     guard loaded == nil else { return }
     var all: Array<Loaded> = []
-    for type in Self.registered {
+    let types: Array<any Module.Type> = [Frames.self] + Self.registered
+    for type in types {
       let instance = type.init()
       let definition = instance.definition()
       instance.name = definition.name
