@@ -9,7 +9,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
 - 3D transforms are flattened to 2D, with `perspective()` dropped as well
 - a horizontal scroller with `direction: rtl` keeps its scroll origin on the left, so `scrollLeft` starts at 0 and never goes negative. Content that overflows to the left can't be scrolled into view
-- a relatively positioned inline element ignores a percentage `top` or `bottom`, and an absolutely positioned box inside a relatively positioned inline box uses the wrong containing block
 - a `<textarea>` with no width takes its width from `cols` times the average character width, while Chromium makes it 271px
 - tables ignore `visibility: collapse`, `empty-cells`, `position: relative` on cells and rows, and percentage heights inside cells
 - an absolutely positioned child of a table, row group, or row lands in an anonymous cell instead of leaving the flow

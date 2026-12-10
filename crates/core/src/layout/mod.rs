@@ -456,6 +456,7 @@ struct BoxNode {
     adopted: Vec<usize>,
     slot: usize,
     queued: u32,
+    claimed: Vec<usize>,
 }
 
 impl BoxNode {
@@ -492,6 +493,7 @@ impl BoxNode {
             adopted: Vec::new(),
             slot: usize::MAX,
             queued: 0,
+            claimed: Vec::new(),
         }
     }
 }
@@ -1545,7 +1547,7 @@ impl<'a> Layout<'a> {
         out.push(b);
     }
 
-    fn relative_offset(&self, node: NodeId, basis: f32) -> (f32, f32) {
+    fn relative_offset(&self, node: NodeId, basis: f32, height: Option<f32>) -> (f32, f32) {
         let Some(style) = self
             .style(node)
             .filter(|style| style.position == Position::Relative)
@@ -1557,11 +1559,7 @@ impl<'a> Layout<'a> {
             (None, Some(right)) => -right.resolve(basis),
             (None, None) => 0.0,
         };
-        let y = match (style.inset[0], style.inset[2]) {
-            (Some(top), _) => top.px,
-            (None, Some(bottom)) => -bottom.px,
-            (None, None) => 0.0,
-        };
+        let y = inline::vertical_offset([style.inset[0], style.inset[2]], height);
         (snap(x), snap(y))
     }
 
@@ -1895,6 +1893,12 @@ impl<'a> Layout<'a> {
                 output.baselines.last = None;
             }
             taffy::compute_oof_layout(tree, node, &mut output);
+            let claimed = std::mem::take(&mut tree.state.boxes[b].claimed);
+            if !claimed.is_empty() {
+                let claimed: Vec<taffy::NodeId> =
+                    claimed.into_iter().map(taffy::NodeId::from).collect();
+                tree.add_hoisted_children(node, &claimed);
+            }
             tree.state.boxes[b].first = output.baselines.first;
             if let Some(marker) = tree.state.boxes[b].marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);

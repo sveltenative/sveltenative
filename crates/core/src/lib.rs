@@ -1831,6 +1831,27 @@ impl Core {
         })
     }
 
+    fn is_height_definite(&self, id: NodeId) -> bool {
+        use style::Position;
+        let Some(style) = self.style(id) else {
+            return true;
+        };
+        match style.height {
+            Some(len) if len.pct == 0.0 => true,
+            Some(_) if matches!(style.position, Position::Absolute | Position::Fixed) => true,
+            Some(_) => self
+                .tree
+                .node(id)
+                .parent
+                .is_none_or(|parent| self.is_height_definite(parent)),
+            None => {
+                matches!(style.position, Position::Absolute | Position::Fixed)
+                    && style.inset[0].is_some()
+                    && style.inset[2].is_some()
+            }
+        }
+    }
+
     fn used_inset(&self, id: NodeId, style: &ComputedStyle, side: usize) -> Option<f32> {
         use style::{Display, Position};
         if matches!(style.display, Display::None | Display::Contents)
@@ -1844,9 +1865,14 @@ impl Core {
         let viewport = [0.0, 0.0, self.env.width, self.env.height];
         match style.position {
             Position::Relative => {
-                let parent = self.tree.node(id).parent?;
+                let parent = self.ancestors(id).find(|&ancestor| {
+                    self.style(ancestor).is_some_and(|style| {
+                        !matches!(style.display, Display::Inline | Display::Contents)
+                    })
+                })?;
                 let parent_node = self.render_node(parent)?;
                 let parent_style = self.style(parent)?;
+                let definite = !vertical || self.is_height_definite(parent);
                 let [start, end] = if vertical { [0, 2] } else { [3, 1] };
                 let size = if vertical {
                     parent_node.frame.height
@@ -1858,11 +1884,18 @@ impl Core {
                     - parent_node.padding[end]
                     - parent_style.border(start)
                     - parent_style.border(end);
-                Some(match (style.inset[side], style.inset[(side + 2) % 4]) {
-                    (Some(len), _) => len.resolve(basis),
-                    (None, Some(opposite)) => -opposite.resolve(basis),
-                    (None, None) => 0.0,
-                })
+                let usable =
+                    |len: Option<values::Len>| len.filter(|len| definite || len.pct == 0.0);
+                Some(
+                    match (
+                        usable(style.inset[side]),
+                        usable(style.inset[(side + 2) % 4]),
+                    ) {
+                        (Some(len), _) => len.resolve(basis),
+                        (None, Some(opposite)) => -opposite.resolve(basis),
+                        (None, None) => 0.0,
+                    },
+                )
             }
             Position::Sticky => {
                 let len = style.inset[side].filter(|len| len.pct != 0.0)?;
