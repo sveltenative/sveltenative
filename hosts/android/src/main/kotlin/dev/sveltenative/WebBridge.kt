@@ -53,6 +53,7 @@ internal class WebBridge(
   private var bubbleGeneration = 0
   private var scale = 0f
   private var pickCount = 0
+  private var generation = 0
 
   fun handle(op: String, id: Double, json: String, data: ByteArray?): String {
     val detail = if (json.isEmpty()) JSONObject() else JSONObject(json)
@@ -61,6 +62,9 @@ internal class WebBridge(
       "session.load" -> return JSONObject(sessions[detail.optString("origin")] ?: emptyMap<String, String>()).toString()
       "session.set" -> storeSession(detail)
       "session.clear" -> sessions.remove(detail.optString("origin"))
+      "store.read" -> readStore(id, data ?: ByteArray(0))
+      "store.write" -> writeStore(id, data ?: ByteArray(0))
+      "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
@@ -86,11 +90,30 @@ internal class WebBridge(
     emit("selection", id.toDouble(), JSONObject().put("start", start).put("end", end).put("direction", "none"))
 
   fun reset() {
+    generation++
     for (socket in sockets.values) socket.cancel()
     sockets.clear()
     for (upload in uploads.values) writer.execute { runCatching { upload.sink.close() } }
     uploads.clear()
     hideBubble()
+  }
+
+  private fun readStore(id: Double, range: ByteArray) {
+    val current = generation
+    view.data.read(range) { bytes, failure ->
+      main.post { if (current == generation) storeDone(id, failure, bytes) }
+    }
+  }
+
+  private fun writeStore(id: Double, ops: ByteArray) {
+    val current = generation
+    view.data.write(ops) { failure -> main.post { if (current == generation) storeDone(id, failure, null) } }
+  }
+
+  private fun storeDone(id: Double, failure: DataStore.Failure?, bytes: ByteArray?) {
+    val detail = JSONObject()
+    if (failure != null) detail.put("error", failure.message ?: "").put("quota", failure.isQuota)
+    emit("store.done", id, detail, bytes)
   }
 
   private fun emit(op: String, id: Double, detail: JSONObject = JSONObject(), data: ByteArray? = null) {

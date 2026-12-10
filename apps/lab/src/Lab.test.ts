@@ -1,6 +1,10 @@
 import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { installWindow, render } from "@sveltenative/core/headless";
-import { afterEach, expect, it } from "vitest";
+import {
+  HeadlessData,
+  installWindow,
+  render,
+} from "@sveltenative/core/headless";
+import { afterEach, expect, it, vi } from "vitest";
 
 installWindow();
 const { default: Lab } = await import("./Lab.svelte");
@@ -12,8 +16,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
-function open(): App {
-  const app = render(Lab);
+function open(data?: HeadlessData): App {
+  const app = render(Lab, data == null ? {} : { data });
   apps.push(app);
   return app;
 }
@@ -125,4 +129,42 @@ it("keeps the page usable behind the non-modal mini player sheet", () => {
   expect(app.surfaces().map((surface) => surface.name)).toEqual(
     expect.arrayContaining(["sheet", "dialog"]),
   );
+});
+
+it("keeps notes in IndexedDB across launches", async () => {
+  const data = new HeadlessData();
+  const first = open(data);
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).toContain("No notes yet.");
+  });
+  first.type(byClass(first, "note-input"), "Buy film\n");
+  first.type(byClass(first, "note-input"), "Call Ada\n");
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).toContain("Call Ada");
+  });
+  first.click(
+    first.find(
+      (element) => element.attributes.get("aria-label") === "Delete Buy film",
+    ),
+  );
+  await vi.waitFor(() => {
+    first.settle();
+    expect(first.text()).not.toContain("Buy film");
+  });
+  await first.destroy();
+  apps.length = 0;
+
+  const second = open(data);
+  await vi.waitFor(() => {
+    second.settle();
+    expect(
+      [...second.elements()]
+        .filter((element) =>
+          (element.attributes.get("class") ?? "").split(" ").includes("note"),
+        )
+        .map((element) => text(second, element)),
+    ).toEqual(["Call Ada"]);
+  });
 });

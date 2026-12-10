@@ -16,6 +16,7 @@ import {
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
+import { hostDataStore, StorageManager } from "#web/data-store";
 import {
   CustomEvent,
   dispatch,
@@ -689,6 +690,17 @@ function windowScroll(
   html.scrollTo(x, y);
 }
 
+function installStorageManager(): { storage?: StorageManager } {
+  const store = hostDataStore(location.origin);
+  if (store == null) return {};
+  Object.defineProperty(globalThis, "StorageManager", {
+    value: StorageManager,
+    writable: true,
+    configurable: true,
+  });
+  return { storage: new StorageManager(store) };
+}
+
 export function installWindow(): void {
   const host = nativeHost();
   history.load(initialURL());
@@ -724,6 +736,7 @@ export function installWindow(): void {
     vendor: "",
     webdriver: false,
     ...installSharing(host, () => location.href),
+    ...installStorageManager(),
   });
   define("screen", {
     get width() {

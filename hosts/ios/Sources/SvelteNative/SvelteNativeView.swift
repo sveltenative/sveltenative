@@ -23,6 +23,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let fonts: FontLoader
   private var fontGeneration = UInt32(0)
   private let stores: [Storage]
+  private let data: DataStore
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
@@ -32,7 +33,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private lazy var overlays = Overlays(owner: self)
   private(set) lazy var natives = Natives(owner: self)
   private lazy var web = WebBridge(
-    host: self, transport: transport, engine: { [unowned self] in engine },
+    host: self, transport: transport, store: data, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
     bottomInset: { [unowned self] in max(keyboardInset, safeAreaInsets.bottom) })
   private(set) lazy var accessibility = Accessibility(
@@ -62,6 +63,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
     stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
+    data = DataStore.of(origin: "\(origin) data")
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
