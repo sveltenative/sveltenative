@@ -133,7 +133,7 @@ typedef struct {
   uint32_t layer_parent;
   uint32_t chain;
   uint8_t proxies;
-  uint64_t cuts;
+  uint64_t pieces;
 } SnNode;
 
 typedef struct {
@@ -364,7 +364,7 @@ typedef float ColorMatrix[20];
 extern "C" {
 #endif // __cplusplus
 
-SnFloats sn_core_cuts(SnCore *core, uint32_t id);
+SnFloats sn_core_pieces(SnCore *core, uint32_t id);
 
 SnCore *sn_core_new(void *context, SnMeasure measure);
 

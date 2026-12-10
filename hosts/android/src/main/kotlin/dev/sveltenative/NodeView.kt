@@ -38,8 +38,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var proxies = 0
     private set
-  private var cutsKey = 0
-  var cuts: Path? = null
+  private var piecesKey = 0
+  var pieceContext = 0
+    private set
+  var pieces: List<Piece>? = null
     private set
   var index = 0
     private set
@@ -206,9 +208,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     layerParent = frame[at + 91]
     chainId = frame[at + 92]
     proxies = frame[at + 93]
-    if (frame[at + 94] != cutsKey) {
-      cutsKey = frame[at + 94]
-      cuts = if (cutsKey == 0) null else cutPath(root.cuts(nodeId))
+    if (frame[at + 94] != piecesKey) {
+      piecesKey = frame[at + 94]
+      pieces = if (piecesKey == 0) null else readPieces(root.pieces(nodeId))
     }
     relativeX = Float.fromBits(frame[at + 2])
     relativeY = Float.fromBits(frame[at + 3])
@@ -299,21 +301,30 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     invalidate()
   }
 
-  private fun cutPath(values: FloatArray): Path {
+  private fun readPieces(values: FloatArray): List<Piece> {
+    pieceContext = values[0].toRawBits()
     val d = root.density
-    val path = Path()
-    var at = 0
+    val list = ArrayList<Piece>()
+    var at = 1
     while (at < values.size) {
-      val count = values[at].toInt()
-      for (point in 0 until count) {
-        val x = values[at + 1 + point * 2] * d
-        val y = values[at + 2 + point * 2] * d
-        if (point == 0) path.moveTo(x, y) else path.lineTo(x, y)
-      }
-      path.close()
-      at += 1 + count * 2
+      val count = values[at + 1].toInt()
+      val path =
+        if (count == 0) {
+          null
+        } else {
+          Path().apply {
+            for (point in 0 until count) {
+              val x = values[at + 2 + point * 2] * d
+              val y = values[at + 3 + point * 2] * d
+              if (point == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+          }
+        }
+      list.add(Piece(values[at], path))
+      at += 2 + count * 2
     }
-    return path
+    return list
   }
 
   fun placedTransform(): Matrix? {
