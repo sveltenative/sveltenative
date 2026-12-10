@@ -798,6 +798,9 @@ impl<'a> Layout<'a> {
         };
         let element = self.tree.element(id);
         let mut node_style = taffy_style(style);
+        if let Some(input) = element.and_then(crate::tree::Element::labeled_input) {
+            self.size_labeled(id, input, style, &mut node_style);
+        }
         if id == HTML && node_style.display == TaffyDisplay::Block {
             node_style.display = TaffyDisplay::FlowRoot;
         }
@@ -1498,6 +1501,60 @@ impl<'a> Layout<'a> {
         output.scrollable_overflow_rect = taffy::ScrollableOverflow::ZERO;
         self.state.boxes[b].style = style;
         output
+    }
+
+    fn size_labeled(
+        &mut self,
+        id: NodeId,
+        input: crate::tree::LabeledInput,
+        style: &ComputedStyle,
+        node: &mut taffy::Style,
+    ) {
+        let inset = |style: &ComputedStyle, a: usize, b: usize| {
+            style.padding[a].px + style.padding[b].px + style.border(a) + style.border(b)
+        };
+        let is_border_box = style.box_sizing == taffy::BoxSizing::BorderBox;
+        let font = self.state.fonts.id(style, self.measurer);
+        if input != crate::tree::LabeledInput::File {
+            if style.min_height.is_none() {
+                let line = style.used_line_height(self.state.fonts.metrics(font).line_height);
+                let edges = if is_border_box {
+                    inset(style, 0, 2)
+                } else {
+                    0.0
+                };
+                node.min_size.height = LengthPercentageAuto::length(line + edges);
+            }
+            return;
+        }
+        let Some(element) = self.tree.element(id).filter(|_| style.width.is_none()) else {
+            return;
+        };
+        let zero = self.state.fonts.width(font, "0", style, self.measurer);
+        let mut content = self
+            .state
+            .fonts
+            .width(font, crate::tree::NO_FILE, style, self.measurer);
+        if let Some(button) = self.tree.pseudo(id, crate::tree::Pseudo::Before)
+            && let Some(button_style) = self.style(button)
+        {
+            let button_font = self.state.fonts.id(button_style, self.measurer);
+            let end = if button_style.rtl { 3 } else { 1 };
+            content += self.state.fonts.width(
+                button_font,
+                element.file_button(),
+                button_style,
+                self.measurer,
+            ) + inset(button_style, 1, 3)
+                + button_style.margin[end].map_or(0.0, |margin| margin.px);
+        }
+        let width = ((34.0 * zero).max(content) - 1e-3).ceil();
+        let edges = if is_border_box {
+            inset(style, 1, 3)
+        } else {
+            0.0
+        };
+        node.size.width = Dimension::length(width + edges);
     }
 
     fn intrinsic_control(&mut self, sizing: Sizing, style: &ComputedStyle) -> Size<f32> {

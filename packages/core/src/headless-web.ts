@@ -157,6 +157,24 @@ export class HeadlessWeb {
         };
         return undefined;
       }
+      case "file.complete": {
+        if (this.pick == null) return false;
+        const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
+        const files: Array<HeadlessFile> = [];
+        let offset = 0;
+        for (const file of detail.files as Array<{
+          name: string;
+          size: number;
+        }>) {
+          files.push({
+            name: file.name,
+            data: bytes.slice(offset, offset + file.size),
+          });
+          offset += file.size;
+        }
+        this.choose(files);
+        return true;
+      }
       default: {
         return this.network(op, id, detail, data);
       }

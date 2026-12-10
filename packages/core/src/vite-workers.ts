@@ -1,0 +1,362 @@
+import type { ServerResponse } from "node:http";
+import type {
+  Plugin,
+  ResolvedConfig,
+  Rolldown,
+  UserConfig,
+  ViteDevServer,
+} from "vite";
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build, createBuilder, parseSync, Visitor } from "vite";
+import { cached, TARGET } from "./plugins.ts";
+import { RUNTIME_PATH } from "./web/messaging.ts";
+
+type Bundle = {
+  code: string;
+  map: string | null;
+  assets: Array<{ fileName: string; source: string | Uint8Array }>;
+  workers: Array<string>;
+  files: Array<string>;
+};
+type Emitter = {
+  emitFile: (file: {
+    type: "asset";
+    fileName: string;
+    source: string | Uint8Array;
+  }) => string;
+};
+
+export const WORKER_ENTRY = "sveltenative:worker-entry";
+export const RUNTIME_FILE = RUNTIME_PATH.slice(1);
+export const MANIFEST_FILE = "__sveltenative/workers.json";
+export const WORKER_PATH = "/__sveltenative/worker";
+
+const EXT = path.extname(import.meta.filename);
+const RUNTIME = fileURLToPath(
+  new URL(`web/worker-runtime${EXT}`, import.meta.url),
+);
+const WORKER_QUERY = /[?&]worker(?:&|$)/;
+const URL_QUERY = /[?&]url(?:&|$)/;
+
+async function buildRuntime(
+  isRelease: boolean,
+): Promise<{ code: string; map: string | null }> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      write: false,
+      target: TARGET,
+      minify: isRelease,
+      sourcemap: isRelease,
+      rolldownOptions: {
+        input: RUNTIME,
+        output: { format: "iife", codeSplitting: false },
+      },
+    },
+  });
+  const result = Array.isArray(output) ? output[0] : output;
+  const chunk = result != null && "output" in result ? result.output[0] : null;
+  if (chunk == null) throw new Error("the worker runtime did not build");
+  return { code: chunk.code, map: chunk.map?.toString() ?? null };
+}
+
+export const workerRuntime = cached(async () => {
+  const runtime = await buildRuntime(false);
+  return runtime.code;
+});
+const releaseRuntime = cached(async () => buildRuntime(true));
+
+export function workerEntryOf(config: UserConfig): string | null {
+  const plugins: Array<unknown> = [];
+  const pending: Array<unknown> = [...(config.plugins ?? [])];
+  while (pending.length > 0) {
+    const item = pending.shift();
+    if (Array.isArray(item)) pending.unshift(...(item as Array<unknown>));
+    else plugins.push(item);
+  }
+  for (const plugin of plugins) {
+    const item = plugin as { name?: unknown; api?: { entry?: unknown } } | null;
+    if (item?.name === WORKER_ENTRY && typeof item.api?.entry === "string")
+      return item.api.entry;
+  }
+  return null;
+}
+
+function isChunk(
+  item: Rolldown.OutputChunk | Rolldown.OutputAsset,
+): item is Rolldown.OutputChunk {
+  return item.type === "chunk";
+}
+
+export async function bundleWorker(
+  config: ResolvedConfig,
+  entry: string,
+  mode: string,
+): Promise<Bundle> {
+  if (config.configFile == null)
+    throw new Error(
+      `${entry} is a Web Worker, and bundling workers needs a Vite config file`,
+    );
+  const builder = await createBuilder({
+    root: config.root,
+    configFile: config.configFile,
+    mode,
+    logLevel: "warn",
+    plugins: [{ name: WORKER_ENTRY, api: { entry } }],
+    build: { write: false },
+  });
+  const environment = builder.environments.native;
+  if (environment == null)
+    throw new Error("the worker build has no native environment");
+  const output = await builder.build(environment);
+  const results = Array.isArray(output) ? output : [output];
+  const items = results.flatMap((result) =>
+    "output" in result ? result.output : [],
+  );
+  const chunk = items.find(
+    (item): item is Rolldown.OutputChunk => isChunk(item) && item.isEntry,
+  );
+  if (chunk == null) throw new Error(`${entry} did not build`);
+  const assets = items
+    .filter((item) => item !== chunk && !item.fileName.endsWith(".map"))
+    .map((item) => ({
+      fileName: item.fileName,
+      source: isChunk(item) ? item.code : item.source,
+    }));
+  const workers: Array<string> = [];
+  const manifest = items.find((item) => item.fileName === MANIFEST_FILE);
+  if (manifest != null && !isChunk(manifest))
+    workers.push(
+      ...(JSON.parse(String(manifest.source)) as Array<string>).filter(
+        (file) => file !== RUNTIME_FILE,
+      ),
+    );
+  return {
+    code: chunk.code,
+    map: chunk.map?.toString() ?? null,
+    assets: assets.filter(
+      (item) =>
+        item.fileName !== MANIFEST_FILE && item.fileName !== RUNTIME_FILE,
+    ),
+    workers,
+    files: chunk.moduleIds.filter((id) => path.isAbsolute(id)),
+  };
+}
+
+function hashOf(code: string): string {
+  return createHash("sha256").update(code).digest("hex").slice(0, 8);
+}
+
+function nameOf(file: string): string {
+  return path.basename(file, path.extname(file)).replaceAll(/[^\w-]/g, "_");
+}
+
+export type WorkerFiles = {
+  assets: Map<string, string | Uint8Array>;
+  workers: Set<string>;
+  serve: (file: string) => string;
+};
+
+async function workerURL(
+  config: ResolvedConfig,
+  context: WorkerFiles,
+  file: string,
+): Promise<string> {
+  if (config.command === "serve" && config.mode !== "test")
+    return context.serve(file);
+  const isTest = config.mode === "test";
+  const bundle = await bundleWorker(
+    config,
+    file,
+    isTest ? "development" : config.mode,
+  );
+  const fileName = `${config.build.assetsDir}/${nameOf(file)}-${hashOf(bundle.code)}.js`;
+  if (isTest) {
+    const out = path.join(config.cacheDir, "sveltenative-workers", fileName);
+    mkdirSync(path.dirname(out), { recursive: true });
+    writeFileSync(out, bundle.code);
+    return pathToFileURL(out).href;
+  }
+  const code =
+    bundle.map == null
+      ? bundle.code
+      : `${bundle.code}\n//# sourceMappingURL=${path.basename(fileName)}.map`;
+  context.assets.set(fileName, code);
+  if (bundle.map != null) context.assets.set(`${fileName}.map`, bundle.map);
+  for (const asset of bundle.assets)
+    context.assets.set(asset.fileName, asset.source);
+  context.workers.add(fileName);
+  for (const nested of bundle.workers) context.workers.add(nested);
+  return `${config.base}${fileName}`;
+}
+
+type Call = Parameters<
+  NonNullable<ConstructorParameters<typeof Visitor>[0]["NewExpression"]>
+>[0];
+
+function scriptOf(
+  node: Call,
+): { start: number; end: number; spec: string } | null {
+  const [first] = node.arguments;
+  if (
+    node.callee.type !== "Identifier" ||
+    node.callee.name !== "Worker" ||
+    first?.type !== "NewExpression" ||
+    first.callee.type !== "Identifier" ||
+    first.callee.name !== "URL"
+  )
+    return null;
+  const [spec, base] = first.arguments;
+  if (
+    spec?.type !== "Literal" ||
+    typeof spec.value !== "string" ||
+    base?.type !== "MemberExpression" ||
+    base.object.type !== "MetaProperty" ||
+    base.property.type !== "Identifier" ||
+    base.property.name !== "url"
+  )
+    return null;
+  return { start: first.start, end: first.end, spec: spec.value };
+}
+
+export function workerPlugins(context: WorkerFiles): Array<Plugin> {
+  return [
+    {
+      name: "sveltenative:worker-import",
+      enforce: "pre",
+      async load(id) {
+        const [file = id, query = ""] = id.split("?", 2);
+        if (!WORKER_QUERY.test(`?${query}`)) return null;
+        const config = this.environment.config;
+        const url = JSON.stringify(await workerURL(config, context, file));
+        if (URL_QUERY.test(`?${query}`))
+          return { code: `export default ${url};`, map: null };
+        const type = config.command === "build" ? "classic" : "module";
+        return {
+          code: `export default function WorkerWrapper(options) {\n  return new Worker(${url}, { type: ${JSON.stringify(type)}, name: options?.name });\n}`,
+          map: null,
+        };
+      },
+    },
+    {
+      name: "sveltenative:worker-url",
+      async transform(code, id) {
+        if (!code.includes("Worker") || !code.includes("import.meta"))
+          return null;
+        const file = id.split("?", 1)[0] ?? id;
+        const found: Array<{ start: number; end: number; spec: string }> = [];
+        new Visitor({
+          NewExpression(node) {
+            const script = scriptOf(node);
+            if (script != null) found.push(script);
+          },
+        }).visit(parseSync(file, code).program);
+        if (found.length === 0) return null;
+        let out = code;
+        const scripts = found.toSorted((a, b) => b.start - a.start);
+        for (const script of scripts) {
+          const target = script.spec.startsWith("/")
+            ? script.spec
+            : fileURLToPath(new URL(script.spec, pathToFileURL(file)));
+          const resolved = await this.resolve(target, id);
+          if (resolved == null) continue;
+          const url = await workerURL(
+            this.environment.config,
+            context,
+            resolved.id.split("?", 1)[0] ?? resolved.id,
+          );
+          out = `${out.slice(0, script.start)}${JSON.stringify(url)}${out.slice(script.end)}`;
+        }
+        return { code: out, map: null };
+      },
+    },
+  ];
+}
+
+export async function emitWorkers(
+  emitter: Emitter,
+  context: WorkerFiles,
+): Promise<void> {
+  if (context.workers.size === 0) return;
+  const runtime = await releaseRuntime();
+  const assets = new Map(context.assets);
+  assets.set(
+    RUNTIME_FILE,
+    runtime.map == null
+      ? runtime.code
+      : `${runtime.code}\n//# sourceMappingURL=${path.basename(RUNTIME_FILE)}.map`,
+  );
+  if (runtime.map != null) assets.set(`${RUNTIME_FILE}.map`, runtime.map);
+  assets.set(MANIFEST_FILE, JSON.stringify([RUNTIME_FILE, ...context.workers]));
+  for (const [fileName, source] of assets)
+    emitter.emitFile({ type: "asset", fileName, source });
+}
+
+export function serveWorkers(
+  server: ViteDevServer,
+  root: string,
+): (file: string) => string {
+  const bundles = new Map<string, Promise<Bundle>>();
+  const watched = new Map<string, Set<string>>();
+  server.watcher.on("change", (file) => {
+    const entries = watched.get(path.resolve(file));
+    if (entries == null) return;
+    for (const entry of entries) bundles.delete(entry);
+    server.environments.native?.hot.send({ type: "full-reload" });
+  });
+  const send = async (
+    response: ServerResponse,
+    next: (error: unknown) => void,
+    code: () => Promise<string>,
+  ): Promise<void> => {
+    try {
+      const body = await code();
+      response.setHeader("content-type", "text/javascript");
+      response.end(body);
+    } catch (error) {
+      next(error);
+    }
+  };
+  const bundleOf = async (entry: string): Promise<Bundle> => {
+    const known = bundles.get(entry);
+    if (known != null) return known;
+    const bundle = bundleWorker(server.config, entry, "development");
+    bundles.set(entry, bundle);
+    try {
+      const result = await bundle;
+      for (const file of result.files) {
+        const set = watched.get(file) ?? new Set<string>();
+        set.add(entry);
+        watched.set(file, set);
+        server.watcher.add(file);
+      }
+      return result;
+    } catch (error) {
+      bundles.delete(entry);
+      throw error;
+    }
+  };
+  server.middlewares.use(RUNTIME_PATH, (_, response, next) => {
+    void send(response, next, workerRuntime);
+  });
+  server.middlewares.use(WORKER_PATH, (request, response, next) => {
+    const entry = new URL(
+      request.url ?? "/",
+      "http://localhost",
+    ).searchParams.get("entry");
+    if (entry == null || path.relative(root, entry).startsWith("..")) {
+      response.statusCode = 404;
+      response.end();
+      return;
+    }
+    void send(response, next, async () => {
+      const bundle = await bundleOf(entry);
+      return bundle.code;
+    });
+  });
+  return (file) => `${WORKER_PATH}?entry=${encodeURIComponent(file)}`;
+}

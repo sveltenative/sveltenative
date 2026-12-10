@@ -267,6 +267,16 @@ typedef struct {
   size_t len;
 } SnBytes;
 
+typedef void (*SnWake)(void *context);
+
+typedef struct {
+  uint32_t port;
+  SnStr json;
+  SnBytes data;
+  const uint32_t *ports;
+  size_t count;
+} SnDelivery;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -350,6 +360,29 @@ SnBytes sn_core_a11y_changes(SnCore *core);
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
+
+uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
+
+void sn_ports_detach(uint32_t runtime);
+
+void sn_ports_channel(uint32_t runtime, uint32_t *out);
+
+uint32_t sn_ports_join(uint32_t runtime, SnStr name);
+
+bool sn_ports_post(uint32_t runtime,
+                   uint32_t port,
+                   SnStr json,
+                   SnBytes data,
+                   const uint32_t *ports,
+                   size_t count);
+
+void sn_ports_start(uint32_t runtime, uint32_t port);
+
+void sn_ports_close(uint32_t runtime, uint32_t port);
+
+bool sn_ports_transfer(uint32_t from, uint32_t port, uint32_t to);
+
+bool sn_ports_next(uint32_t runtime, SnDelivery *out);
 
 #ifdef __cplusplus
 }  // extern "C"

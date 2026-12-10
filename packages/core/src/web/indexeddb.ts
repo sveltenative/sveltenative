@@ -48,6 +48,7 @@ type RawDatabase = {
 };
 type RawTransaction = {
   _state: string;
+  _started: boolean;
   _requests: Array<{ request: { readyState: string } }>;
   _scope: Set<string>;
   mode: string;
@@ -55,7 +56,24 @@ type RawTransaction = {
   _abort: (name: string | null) => void;
   _start: () => void;
 };
-type RawConnection = { _rawDatabase: RawDatabase };
+type RawConnection = { _rawDatabase: RawDatabase; version: number };
+export type IndexSchema = {
+  name: string;
+  keyPath: string | Array<string>;
+  unique: boolean;
+  multiEntry: boolean;
+};
+export type ObjectStoreSchema = {
+  name: string;
+  keyPath: string | Array<string> | null;
+  autoIncrement: boolean;
+  indexes: Array<IndexSchema>;
+};
+export type DatabaseSchema = {
+  name: string;
+  version: number;
+  stores: Array<ObjectStoreSchema>;
+};
 type RawFactory = {
   _databases: Map<string, RawDatabase>;
   _connectionQueues: Map<string, Promise<void>>;
@@ -370,6 +388,48 @@ class Persistence {
 const owners = new WeakMap<RawDatabase, Persistence>();
 const factories = new WeakMap<object, Persistence>();
 const committing = new WeakSet<object>();
+const held = new WeakSet<object>();
+const parked = new WeakSet<object>();
+
+export function schemaOf(connection: object): DatabaseSchema {
+  const { _rawDatabase: database, version } = connection as RawConnection;
+  return {
+    name: database.name,
+    version,
+    stores: Array.from(database.rawObjectStores.values(), (store) => ({
+      name: store.name,
+      keyPath: store.keyPath,
+      autoIncrement: store.autoIncrement,
+      indexes: Array.from(store.rawIndexes.values(), (index) => ({
+        name: index.name,
+        keyPath: index.keyPath,
+        unique: index.unique,
+        multiEntry: index.multiEntry,
+      })),
+    })),
+  };
+}
+
+export function hold(transaction: object): void {
+  held.add(transaction);
+}
+
+export function activate(transaction: object): void {
+  const raw = transaction as RawTransaction;
+  if (raw._state === "inactive") raw._state = "active";
+}
+
+export function wake(transaction: object): void {
+  if (!parked.delete(transaction)) return;
+  setTimeout(() => {
+    (transaction as RawTransaction)._start();
+  }, 0);
+}
+
+export function release(transaction: object): void {
+  held.delete(transaction);
+  wake(transaction);
+}
 
 function method(prototype: object, name: string): unknown {
   return Reflect.get(prototype, name);
@@ -445,6 +505,15 @@ function ensure(factory: RawFactory, name: string, isShell: boolean): void {
 
 Object.assign(IDBTransaction.prototype, {
   _start(this: RawTransaction): void {
+    if (
+      held.has(this) &&
+      this._state !== "finished" &&
+      this._requests.every(({ request }) => request.readyState === "done")
+    ) {
+      this._started = true;
+      parked.add(this);
+      return;
+    }
     const persistence = owners.get(this.db._rawDatabase);
     if (
       persistence == null ||

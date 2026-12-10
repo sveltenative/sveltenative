@@ -761,7 +761,9 @@ export function selectControl(
 
 export function moveCaretToEnd(control: TextControl): void {
   const length = control.value.length;
-  controls.set(control, { start: length, end: length, direction: "none" });
+  const state = { start: length, end: length, direction: "none" };
+  controls.set(control, state);
+  syncs.push(control, state);
 }
 
 export function selectedText(control: TextControl): string {

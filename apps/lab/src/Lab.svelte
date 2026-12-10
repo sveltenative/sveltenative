@@ -11,6 +11,7 @@
   import * as Popover from "#ui/popover";
   import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
+  import Workers from "./Workers.svelte";
 
   let name = $state("Ada Lovelace");
   let draft = $state("Ada Lovelace");
@@ -465,6 +466,8 @@
       City: {city || "none"}, country: {country || "none"}
     </p>
   </section>
+
+  <Workers />
 
   <NotesCard />
 </main>

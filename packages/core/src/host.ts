@@ -135,6 +135,28 @@ export type Host = Backend & {
   fontsChanged?: () => void;
   send?: (text: string) => void;
   receive?: (text: string) => void;
+  portChannel?: () => Array<number>;
+  portPost?: (
+    port: number,
+    json: string,
+    data: ArrayBuffer | null,
+    ports: Array<number>,
+  ) => boolean;
+  portStart?: (port: number) => void;
+  portClose?: (port: number) => void;
+  portJoin?: (name: string) => number;
+  portMessage?: (
+    port: number,
+    json: string,
+    data: ArrayBuffer | null,
+    ports: Array<number>,
+  ) => void;
+  workerStart?: (port: number, options: string) => number;
+  workerTerminate?: (id: number) => void;
+  worker?: string;
+  load?: (url: string) => boolean;
+  close?: () => void;
+  uncaught?: (error: unknown) => void;
 };
 
 export function host(): Host {

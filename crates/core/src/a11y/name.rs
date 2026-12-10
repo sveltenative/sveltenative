@@ -455,6 +455,15 @@ impl<'a> Names<'a> {
                     None => String::new(),
                 });
             }
+            Some("file") => {
+                let labels = self.label_text(walk, id, mode);
+                if !labels.is_empty() {
+                    *source = NameSource::Related;
+                    return Some(labels);
+                }
+                *source = NameSource::Value;
+                return Some(element.file_button().to_owned());
+            }
             Some("image") => {
                 *source = NameSource::Attribute;
                 return element

@@ -7,11 +7,30 @@ type Handler = (
   data: ArrayBuffer | null,
 ) => unknown;
 
-const handlers = new Map<string, Handler>();
-const channel: { host: Host | null; settle: () => void } = {
-  host: null,
-  settle: () => {},
+type ChannelHost = Pick<Host, "web" | "webEvent">;
+
+type Channel = {
+  handlers: Map<string, Handler>;
+  host: ChannelHost | null;
+  settle: () => void;
 };
+
+const KEY = Symbol.for("sveltenative.channel");
+
+function sharedChannel(): Channel {
+  const existing: unknown = Reflect.get(globalThis, KEY);
+  if (existing != null) return existing as Channel;
+  const created: Channel = {
+    handlers: new Map(),
+    host: null,
+    settle: () => {},
+  };
+  Reflect.set(globalThis, KEY, created);
+  return created;
+}
+
+const channel = sharedChannel();
+const { handlers } = channel;
 
 function receive(
   op: string,
@@ -30,7 +49,7 @@ function receive(
   return result == null ? "" : JSON.stringify(result);
 }
 
-export function attachChannel(host: Host): void {
+export function attachChannel(host: ChannelHost): void {
   channel.host = host;
   host.webEvent = receive;
 }

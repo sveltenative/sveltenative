@@ -65,6 +65,7 @@ NS_SWIFT_UI_ACTOR
                         name:(NSString *)name
                      baseURL:(NSString *)baseURL
                          url:(NSString *)url
+                       files:(NSString *)files
                     delegate:(id<SNEngineDelegate>)delegate NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 

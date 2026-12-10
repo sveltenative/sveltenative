@@ -27,10 +27,9 @@ Because a frame at 60 Hz lasts about 16 ms, keep each piece of work comfortably 
 
 ## Heavy work
 
-Web Workers aren't available on iOS and Android yet, so `Worker` is undefined on a device. They work as usual in the web build. Until they reach devices, you have two options for work that won't fit in a frame:
+If work won't fit in a frame, start a [Web Worker](workers). On iOS and Android, each worker runs on its own thread with its own Hermes runtime, so the main thread keeps handling touches and drawing frames while the worker runs.
 
-- do it on a server and `fetch` the result
-- split it into chunks, and yield to the main thread between them so that touches and frames get their turn
+If work needs the DOM or your components, it can't move to a worker. Split it into chunks instead, and yield to the main thread between them so that touches and frames get their turn:
 
 ```ts
 /// file: src/lib/search.ts

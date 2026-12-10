@@ -1,0 +1,466 @@
+#pragma once
+
+#include <hermes/hermes.h>
+#include <jsi/jsi.h>
+#include <pthread.h>
+
+#if __has_include(<SvelteNativeCore/sveltenative.h>)
+#include <SvelteNativeCore/sveltenative.h>
+#else
+#include <sveltenative.h>
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace sveltenative {
+
+enum class LogLevel { Log, Info, Debug, Warn, Error };
+
+struct WorkerPlatform {
+  std::string name;
+  std::function<std::optional<std::vector<uint8_t>>(const std::string &url)> fetch;
+  std::function<void(LogLevel level, const std::string &message)> log;
+  std::function<bool(uint8_t *bytes, size_t length)> random;
+  std::function<void()> enterThread;
+  std::function<void()> leaveThread;
+};
+
+namespace detail {
+
+namespace jsi = facebook::jsi;
+
+class Bytes final : public jsi::Buffer {
+ public:
+  explicit Bytes(std::vector<uint8_t> bytes) : bytes_(std::move(bytes)) {}
+  size_t size() const override { return bytes_.size(); }
+  const uint8_t *data() const override { return bytes_.data(); }
+
+ private:
+  std::vector<uint8_t> bytes_;
+};
+
+inline jsi::Function function(jsi::Runtime &rt, const char *name, unsigned params, jsi::HostFunctionType body) {
+  return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
+}
+
+inline jsi::Value arrayBuffer(jsi::Runtime &rt, const uint8_t *bytes, size_t length) {
+  jsi::Object object =
+      rt.global().getPropertyAsFunction(rt, "ArrayBuffer").callAsConstructor(rt, static_cast<double>(length)).asObject(rt);
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  if (length > 0) std::copy(bytes, bytes + length, buffer.data(rt));
+  return jsi::Value(rt, buffer);
+}
+
+template <typename... Args>
+jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
+  jsi::Value host = rt.global().getProperty(rt, "__sveltenative");
+  if (!host.isObject()) return jsi::Value::undefined();
+  jsi::Value found = host.getObject(rt).getProperty(rt, name);
+  if (!found.isObject() || !found.getObject(rt).isFunction(rt)) return jsi::Value::undefined();
+  return found.getObject(rt).getFunction(rt).call(rt, std::forward<Args>(args)...);
+}
+
+inline uint32_t id(const jsi::Value &value) {
+  return value.isNumber() ? static_cast<uint32_t>(value.getNumber()) : 0;
+}
+
+}
+
+class Worker;
+
+class Workers {
+ public:
+  Workers(std::shared_ptr<const WorkerPlatform> platform, uint32_t runtime)
+      : platform_(std::move(platform)), runtime_(runtime) {}
+  Workers(const Workers &) = delete;
+  Workers &operator=(const Workers &) = delete;
+  ~Workers() { terminateAll(); }
+
+  uint32_t runtime() const { return runtime_; }
+
+  void install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host);
+  bool deliver(facebook::jsi::Runtime &rt);
+  void terminateAll();
+
+ private:
+  std::shared_ptr<const WorkerPlatform> platform_;
+  uint32_t runtime_;
+  std::unordered_map<uint32_t, std::shared_ptr<Worker>> workers_;
+  uint32_t next_ = 0;
+};
+
+class Worker {
+ public:
+  static std::shared_ptr<Worker> start(std::shared_ptr<const WorkerPlatform> platform, uint32_t parent, uint32_t port,
+                                       std::string options) {
+    std::shared_ptr<Worker> worker(new Worker(std::move(platform), std::move(options)));
+    worker->runtime_ = sn_ports_attach(&Worker::wake, worker.get(), parent);
+    sn_ports_transfer(parent, port, worker->runtime_);
+    auto *keep = new std::shared_ptr<Worker>(worker);
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 8 << 20);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    if (pthread_create(&thread, &attributes, &Worker::main, keep) != 0) {
+      delete keep;
+      sn_ports_detach(worker->runtime_);
+    }
+    pthread_attr_destroy(&attributes);
+    return worker;
+  }
+
+  void terminate() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopping_ = true;
+      if (active_ != nullptr) active_->asyncTriggerTimeout();
+    }
+    wakeup_.notify_all();
+    sn_ports_detach(runtime_);
+  }
+
+ private:
+  using Clock = std::chrono::steady_clock;
+
+  struct Timer {
+    std::shared_ptr<facebook::jsi::Function> callback;
+    double interval;
+    bool repeats;
+    Clock::time_point due;
+  };
+
+  Worker(std::shared_ptr<const WorkerPlatform> platform, std::string options)
+      : platform_(std::move(platform)), options_(std::move(options)) {}
+
+  static void wake(void *context) {
+    auto *worker = static_cast<Worker *>(context);
+    {
+      std::lock_guard<std::mutex> lock(worker->mutex_);
+      worker->woken_ = true;
+    }
+    worker->wakeup_.notify_all();
+  }
+
+  static void *main(void *argument) {
+    std::unique_ptr<std::shared_ptr<Worker>> keep(static_cast<std::shared_ptr<Worker> *>(argument));
+    (*keep)->run();
+    return nullptr;
+  }
+
+  bool isStopping() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stopping_;
+  }
+
+  void log(LogLevel level, const std::string &message) const {
+    if (platform_->log) platform_->log(level, message);
+  }
+
+  void run() {
+    if (platform_->enterThread) platform_->enterThread();
+    {
+      auto runtime = facebook::hermes::makeHermesRuntime(
+          ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!stopping_) active_ = runtime.get();
+      }
+      {
+        Workers children(platform_, runtime_);
+        if (active_ != nullptr) loop(*runtime, children);
+        children.terminateAll();
+        timers_.clear();
+      }
+      std::lock_guard<std::mutex> lock(mutex_);
+      active_ = nullptr;
+    }
+    if (closed_) sn_ports_detach(runtime_);
+    if (platform_->leaveThread) platform_->leaveThread();
+  }
+
+  template <typename Body>
+  void call(facebook::jsi::Runtime &rt, Body &&body) {
+    try {
+      body();
+    } catch (const facebook::jsi::JSError &error) {
+      uncaught(rt, error.value());
+    } catch (const facebook::jsi::JSIException &error) {
+      if (!isStopping()) log(LogLevel::Error, error.what());
+    }
+    while (!isStopping()) {
+      try {
+        if (rt.drainMicrotasks()) return;
+      } catch (const facebook::jsi::JSError &error) {
+        uncaught(rt, error.value());
+      } catch (const facebook::jsi::JSIException &error) {
+        if (!isStopping()) log(LogLevel::Error, error.what());
+        return;
+      }
+    }
+  }
+
+  void uncaught(facebook::jsi::Runtime &rt, const facebook::jsi::Value &error) {
+    if (isStopping()) return;
+    try {
+      detail::callHost(rt, "uncaught", facebook::jsi::Value(rt, error));
+    } catch (const facebook::jsi::JSIException &nested) {
+      log(LogLevel::Error, nested.what());
+    }
+  }
+
+  bool load(facebook::jsi::Runtime &rt, const std::string &url) {
+    auto bytes = platform_->fetch ? platform_->fetch(url) : std::nullopt;
+    if (!bytes) return false;
+    rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
+    return true;
+  }
+
+  void install(facebook::jsi::Runtime &rt, Workers &children) {
+    namespace jsi = facebook::jsi;
+    jsi::Object global = rt.global();
+    jsi::Object host(rt);
+    host.setProperty(rt, "platform", jsi::String::createFromUtf8(rt, platform_->name));
+    host.setProperty(rt, "worker", jsi::String::createFromUtf8(rt, options_));
+    children.install(rt, host);
+    host.setProperty(rt, "load", detail::function(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1) return jsi::Value(false);
+      return jsi::Value(load(rt, args[0].asString(rt).utf8(rt)));
+    }));
+    host.setProperty(rt, "close", detail::function(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+        closed_ = true;
+      }
+      wakeup_.notify_all();
+      return jsi::Value::undefined();
+    }));
+    host.setProperty(rt, "randomBytes", detail::function(rt, "randomBytes", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      double requested = count >= 1 && args[0].isNumber() ? args[0].getNumber() : 0;
+      if (!(requested >= 0 && requested <= 65536)) throw jsi::JSError(rt, "randomBytes takes a length from 0 to 65536");
+      std::vector<uint8_t> bytes(static_cast<size_t>(requested));
+      if (!bytes.empty() && !(platform_->random && platform_->random(bytes.data(), bytes.size())))
+        throw jsi::JSError(rt, "randomBytes failed");
+      return detail::arrayBuffer(rt, bytes.data(), bytes.size());
+    }));
+    global.setProperty(rt, "__sveltenative", host);
+
+    auto timer = [this](bool repeats) {
+      return [this, repeats](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+        if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt)) return jsi::Value::undefined();
+        double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
+        uint32_t timerId = ++nextTimer_;
+        timers_.emplace(timerId, Timer{std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt)), delay,
+                                       repeats, Clock::now() + std::chrono::microseconds(static_cast<int64_t>(delay * 1000))});
+        return jsi::Value(static_cast<double>(timerId));
+      };
+    };
+    auto clear = [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count >= 1) timers_.erase(detail::id(args[0]));
+      return jsi::Value::undefined();
+    };
+    global.setProperty(rt, "setTimeout", detail::function(rt, "setTimeout", 2, timer(false)));
+    global.setProperty(rt, "setInterval", detail::function(rt, "setInterval", 2, timer(true)));
+    global.setProperty(rt, "clearTimeout", detail::function(rt, "clearTimeout", 1, clear));
+    global.setProperty(rt, "clearInterval", detail::function(rt, "clearInterval", 1, clear));
+
+    if (!global.hasProperty(rt, "queueMicrotask")) {
+      global.setProperty(rt, "queueMicrotask", detail::function(rt, "queueMicrotask", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+        if (count >= 1) rt.queueMicrotask(args[0].asObject(rt).asFunction(rt));
+        return jsi::Value::undefined();
+      }));
+    }
+
+    jsi::Object performance(rt);
+    Clock::time_point origin = Clock::now();
+    performance.setProperty(rt, "now", detail::function(rt, "now", 0, [origin](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+      return jsi::Value(std::chrono::duration<double, std::milli>(Clock::now() - origin).count());
+    }));
+    global.setProperty(rt, "performance", performance);
+
+    jsi::Object console(rt);
+    const std::pair<const char *, LogLevel> levels[] = {
+        {"log", LogLevel::Log}, {"info", LogLevel::Info}, {"debug", LogLevel::Debug},
+        {"warn", LogLevel::Warn}, {"error", LogLevel::Error},
+    };
+    for (const auto &[name, level] : levels) {
+      LogLevel chosen = level;
+      console.setProperty(rt, name, detail::function(rt, name, 0, [this, chosen](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+        std::string message;
+        for (size_t index = 0; index < count; ++index) {
+          if (index > 0) message += ' ';
+          message += args[index].toString(rt).utf8(rt);
+        }
+        log(chosen, message);
+        return jsi::Value::undefined();
+      }));
+    }
+    global.setProperty(rt, "console", console);
+  }
+
+  std::optional<Clock::time_point> nextDue() const {
+    std::optional<Clock::time_point> due;
+    for (const auto &[timerId, timer] : timers_)
+      if (!due || timer.due < *due) due = timer.due;
+    return due;
+  }
+
+  void fireTimers(facebook::jsi::Runtime &rt) {
+    Clock::time_point now = Clock::now();
+    std::vector<std::pair<Clock::time_point, uint32_t>> ready;
+    for (const auto &[timerId, timer] : timers_)
+      if (timer.due <= now) ready.emplace_back(timer.due, timerId);
+    std::sort(ready.begin(), ready.end());
+    for (const auto &[due, timerId] : ready) {
+      if (isStopping()) return;
+      auto found = timers_.find(timerId);
+      if (found == timers_.end()) continue;
+      std::shared_ptr<facebook::jsi::Function> callback = found->second.callback;
+      if (found->second.repeats)
+        found->second.due = Clock::now() + std::chrono::microseconds(
+                                               static_cast<int64_t>(std::max(found->second.interval, 4.0) * 1000));
+      else
+        timers_.erase(found);
+      call(rt, [&] { callback->call(rt); });
+    }
+  }
+
+  void loop(facebook::jsi::Runtime &rt, Workers &children) {
+    std::string runtimeURL;
+    call(rt, [&] {
+      install(rt, children);
+      facebook::jsi::Value parsed = rt.global()
+                                        .getPropertyAsObject(rt, "JSON")
+                                        .getPropertyAsFunction(rt, "parse")
+                                        .call(rt, facebook::jsi::String::createFromUtf8(rt, options_));
+      runtimeURL = parsed.asObject(rt).getProperty(rt, "runtime").asString(rt).utf8(rt);
+      if (!load(rt, runtimeURL)) log(LogLevel::Error, "the worker runtime did not load from " + runtimeURL);
+    });
+    while (true) {
+      bool woken = false;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        auto ready = [this] { return stopping_ || woken_; };
+        if (auto due = nextDue()) wakeup_.wait_until(lock, *due, ready);
+        else wakeup_.wait(lock, ready);
+        if (stopping_) return;
+        woken = woken_;
+        woken_ = false;
+      }
+      while (woken && !isStopping()) {
+        bool more = true;
+        call(rt, [&] { more = children.deliver(rt); });
+        if (!more) break;
+      }
+      fireTimers(rt);
+    }
+  }
+
+  std::shared_ptr<const WorkerPlatform> platform_;
+  std::string options_;
+  uint32_t runtime_ = 0;
+  std::mutex mutex_;
+  std::condition_variable wakeup_;
+  bool woken_ = false;
+  bool stopping_ = false;
+  bool closed_ = false;
+  facebook::hermes::HermesRuntime *active_ = nullptr;
+  std::map<uint32_t, Timer> timers_;
+  uint32_t nextTimer_ = 0;
+};
+
+inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
+  namespace jsi = facebook::jsi;
+  host.setProperty(rt, "portChannel", detail::function(rt, "portChannel", 0, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+    uint32_t ports[2] = {0, 0};
+    sn_ports_channel(runtime_, ports);
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, static_cast<double>(ports[0]));
+    out.setValueAtIndex(rt, 1, static_cast<double>(ports[1]));
+    return out;
+  }));
+  host.setProperty(rt, "portPost", detail::function(rt, "portPost", 4, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 2) return jsi::Value(false);
+    std::string json = args[1].asString(rt).utf8(rt);
+    SnBytes data{nullptr, 0};
+    if (count >= 3 && args[2].isObject()) {
+      jsi::Object object = args[2].getObject(rt);
+      if (object.isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+        data = {buffer.data(rt), buffer.size(rt)};
+      }
+    }
+    std::vector<uint32_t> transferred;
+    if (count >= 4 && args[3].isObject()) {
+      jsi::Array items = args[3].getObject(rt).asArray(rt);
+      size_t length = items.size(rt);
+      transferred.reserve(length);
+      for (size_t index = 0; index < length; ++index) transferred.push_back(detail::id(items.getValueAtIndex(rt, index)));
+    }
+    return jsi::Value(sn_ports_post(runtime_, detail::id(args[0]),
+                                    {reinterpret_cast<const uint8_t *>(json.data()), json.size()}, data,
+                                    transferred.data(), transferred.size()));
+  }));
+  host.setProperty(rt, "portStart", detail::function(rt, "portStart", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count >= 1) sn_ports_start(runtime_, detail::id(args[0]));
+    return jsi::Value::undefined();
+  }));
+  host.setProperty(rt, "portClose", detail::function(rt, "portClose", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count >= 1) sn_ports_close(runtime_, detail::id(args[0]));
+    return jsi::Value::undefined();
+  }));
+  host.setProperty(rt, "portJoin", detail::function(rt, "portJoin", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 1) return jsi::Value(0);
+    std::string name = args[0].asString(rt).utf8(rt);
+    return jsi::Value(static_cast<double>(
+        sn_ports_join(runtime_, {reinterpret_cast<const uint8_t *>(name.data()), name.size()})));
+  }));
+  host.setProperty(rt, "workerStart", detail::function(rt, "workerStart", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 2) return jsi::Value(0);
+    uint32_t workerId = ++next_;
+    workers_[workerId] = Worker::start(platform_, runtime_, detail::id(args[0]), args[1].asString(rt).utf8(rt));
+    return jsi::Value(static_cast<double>(workerId));
+  }));
+  host.setProperty(rt, "workerTerminate", detail::function(rt, "workerTerminate", 1, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 1) return jsi::Value::undefined();
+    auto found = workers_.find(detail::id(args[0]));
+    if (found == workers_.end()) return jsi::Value::undefined();
+    found->second->terminate();
+    workers_.erase(found);
+    return jsi::Value::undefined();
+  }));
+}
+
+inline bool Workers::deliver(facebook::jsi::Runtime &rt) {
+  namespace jsi = facebook::jsi;
+  SnDelivery delivery{};
+  if (!sn_ports_next(runtime_, &delivery)) return false;
+  jsi::Value data = delivery.data.len == 0 ? jsi::Value::null() : detail::arrayBuffer(rt, delivery.data.ptr, delivery.data.len);
+  jsi::Array ports(rt, delivery.count);
+  for (size_t index = 0; index < delivery.count; ++index)
+    ports.setValueAtIndex(rt, index, static_cast<double>(delivery.ports[index]));
+  detail::callHost(rt, "portMessage", static_cast<double>(delivery.port),
+                   jsi::String::createFromUtf8(rt, delivery.json.ptr, delivery.json.len), std::move(data),
+                   std::move(ports));
+  return true;
+}
+
+inline void Workers::terminateAll() {
+  for (auto &[workerId, worker] : workers_) worker->terminate();
+  workers_.clear();
+}
+
+}
