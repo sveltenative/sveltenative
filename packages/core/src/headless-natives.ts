@@ -48,6 +48,7 @@ type Screen = { width: number; height: number; safeArea?: Array<number> };
 const KINDS = new Set(["sheet", "dialog", "alert", "popover", "menu"]);
 const MARGIN = 16;
 const SETTLE = "#settle";
+const SIZE = "#size";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -76,6 +77,7 @@ export class HeadlessNatives {
   private readonly screen: () => Screen;
   private host: Host | null = null;
   private readonly stubs = new Map<string, ModuleStub>();
+  private readonly viewStubs = new Map<string, ModuleStub>();
   private readonly modules = new Map<number, string>();
   private readonly observed = new Map<string, Set<string>>();
   readonly views = new Map<number, HeadlessNative>();
@@ -86,10 +88,13 @@ export class HeadlessNatives {
     core: SurfaceCore,
     screen: () => Screen,
     modules: Record<string, ModuleStub> = {},
+    views: Record<string, ModuleStub> = {},
   ) {
     this.core = core;
     this.screen = screen;
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
+    for (const [name, stub] of Object.entries(views))
+      this.viewStubs.set(name, stub);
   }
 
   private moduleCall(
@@ -114,14 +119,7 @@ export class HeadlessNatives {
         return "";
       }
       default: {
-        const fn = String(props.fn);
-        const args = Array.isArray(props.args)
-          ? (props.args as Array<unknown>)
-          : [];
-        this.log.push({ name, method: fn, args });
-        return JSON.stringify(
-          this.invoke(handle, name, fn, args, Number(props.id)),
-        );
+        return this.invoke(handle, name, this.stubs.get(name), props);
       }
     }
   }
@@ -129,11 +127,25 @@ export class HeadlessNatives {
   private invoke(
     handle: number,
     name: string,
-    fn: string,
+    stub: ModuleStub | undefined,
+    props: Props,
+  ): string {
+    const fn = String(props.fn);
+    const args = Array.isArray(props.args)
+      ? (props.args as Array<unknown>)
+      : [];
+    this.log.push({ name, method: fn, args });
+    return JSON.stringify(
+      this.reply(handle, stub?.[fn], args, Number(props.id)),
+    );
+  }
+
+  private reply(
+    handle: number,
+    body: ModuleStub[string] | undefined,
     args: Array<unknown>,
     id: number,
   ): Reply {
-    const body = this.stubs.get(name)?.[fn];
     if (body == null) return { value: null };
     try {
       const value = (body as (...each: Array<unknown>) => unknown)(...args);
@@ -162,7 +174,7 @@ export class HeadlessNatives {
     name: string,
     method: string,
     props: Props,
-  ): void {
+  ): string {
     switch (method) {
       case "create": {
         const created: HeadlessView = {
@@ -186,8 +198,12 @@ export class HeadlessNatives {
         this.log.push({ name, method, args: [] });
         break;
       }
+      case "call": {
+        return this.invoke(handle, name, this.viewStubs.get(name), props);
+      }
       default:
     }
+    return "";
   }
 
   private create(handle: number, name: string, props: Props): void {
@@ -296,6 +312,10 @@ export class HeadlessNatives {
     throw new Error(`no native view named ${name} is mounted`);
   }
 
+  resize(view: HeadlessView, width: number, height: number): void {
+    this.send(view.handle, SIZE, { width, height });
+  }
+
   isObserved(name: string, event: string): boolean {
     return this.observed.get(name)?.has(event) === true;
   }
@@ -318,10 +338,8 @@ export class HeadlessNatives {
     const props = (json === "" ? {} : JSON.parse(json)) as Props;
     if (method === "module" || this.modules.has(handle))
       return this.moduleCall(handle, name, method, props);
-    if (this.custom.has(handle) || (method === "create" && !KINDS.has(name))) {
-      this.customCall(handle, name, method, props);
-      return "";
-    }
+    if (this.custom.has(handle) || (method === "create" && !KINDS.has(name)))
+      return this.customCall(handle, name, method, props);
     if (method === "create") {
       this.create(handle, name, props);
       return "";

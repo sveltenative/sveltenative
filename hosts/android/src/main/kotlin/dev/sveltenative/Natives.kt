@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import android.view.View
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +17,7 @@ import org.json.JSONObject
 
 private const val TAG = "SvelteNative"
 private const val SETTLE = "#settle"
+private const val SIZE = "#size"
 
 internal class Natives(private val owner: SvelteNativeView) {
   private class Loaded(val instance: Module, val definition: ModuleDefinition) {
@@ -74,6 +76,7 @@ internal class Natives(private val owner: SvelteNativeView) {
         "true"
       }
       "call" -> {
+        hosted[handle]?.let { return invoke(it, handle, JSONObject(json)) }
         val entry = bound[handle] ?: return error("$name is not connected")
         invoke(entry, handle, JSONObject(json))
       }
@@ -82,13 +85,11 @@ internal class Natives(private val owner: SvelteNativeView) {
         observe(entry, JSONObject(json).optString("event"), method == "observe")
         ""
       }
-      "create" -> {
-        create(handle, name, JSONObject(json))
-        ""
-      }
+      "create" -> create(handle, name, JSONObject(json))
       "update" -> {
-        hosted[handle]?.let { apply(JSONObject(json), it) }
-        ""
+        val entry = hosted[handle] ?: return ""
+        apply(JSONObject(json), entry)
+        measure(entry.view)
       }
       "destroy" -> {
         destroy(handle)
@@ -101,25 +102,46 @@ internal class Natives(private val owner: SvelteNativeView) {
   private fun error(message: String) = JSONObject().put("error", message).toString()
 
   private fun invoke(entry: Loaded, handle: Int, request: JSONObject): String {
-    val name = entry.definition.name
     val fn = request.optString("fn")
-    val function = entry.definition.functions[fn] ?: return error("$name has no function $fn")
+    val label = "${entry.definition.name}.$fn"
+    val function = entry.definition.functions[fn] ?: return error("${entry.definition.name} has no function $fn")
     val arguments = request.optJSONArray("args") ?: JSONArray()
-    function.sync?.let { sync ->
-      return try {
-        "{\"value\":${sync(arguments)}}"
-      } catch (failure: Exception) {
-        error("$name.$fn: ${failure.message}")
-      }
+    function.sync?.let { return run(label) { it(arguments) } }
+    val async = function.async ?: return error("$label could not start")
+    return track(handle, request, label, Dispatchers.Default) { async(arguments) }
+  }
+
+  private fun invoke(entry: Hosted, handle: Int, request: JSONObject): String {
+    val fn = request.optString("fn")
+    val label = "${entry.definition.name}.$fn"
+    val function = entry.definition.functions[fn] ?: return error("${entry.definition.name} has no function $fn")
+    val arguments = request.optJSONArray("args") ?: JSONArray()
+    function.sync?.let { return run(label) { it(entry.view, arguments) } }
+    val async = function.async ?: return error("$label could not start")
+    return track(handle, request, label, Dispatchers.Main) { async(entry.view, arguments) }
+  }
+
+  private fun run(label: String, body: () -> String): String =
+    try {
+      "{\"value\":${body()}}"
+    } catch (failure: Exception) {
+      error("$label: ${failure.message}")
     }
-    val async = function.async ?: return error("$name.$fn could not start")
+
+  private fun track(
+    handle: Int,
+    request: JSONObject,
+    label: String,
+    dispatcher: CoroutineDispatcher,
+    work: suspend () -> String,
+  ): String {
     val id = request.opt("id")
-    scope.launch {
+    scope.launch(dispatcher) {
       val detail = JSONObject().put("id", id)
       try {
-        detail.put("value", JSONArray("[${async(arguments)}]").opt(0))
+        detail.put("value", JSONArray("[${work()}]").opt(0))
       } catch (failure: Exception) {
-        detail.put("error", "$name.$fn: ${failure.message}")
+        detail.put("error", "$label: ${failure.message}")
       }
       withContext(Dispatchers.Main) { send(handle, SETTLE, detail.toString()) }
     }
@@ -134,11 +156,11 @@ internal class Natives(private val owner: SvelteNativeView) {
     if (count == 1 && next == 0) entry.definition.stops[event]?.invoke()
   }
 
-  private fun create(handle: Int, name: String, request: JSONObject) {
+  private fun create(handle: Int, name: String, request: JSONObject): String {
     val definition = definitions[name]
     if (definition == null || !request.has("node")) {
       Log.e(TAG, "no native view is named $name")
-      return
+      return ""
     }
     val node = request.getInt("node")
     val view = definition.create(ViewContext(this, handle, definition.events, name))
@@ -147,6 +169,36 @@ internal class Natives(private val owner: SvelteNativeView) {
     nodes[node] = handle
     apply(request.optJSONObject("props") ?: JSONObject(), entry)
     owner.embed(node)
+    if (view.isAttachedToWindow) return measure(view)
+    view.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(attached: View) {
+          attached.removeOnAttachStateChangeListener(this)
+          attached.post { resize(handle) }
+        }
+
+        override fun onViewDetachedFromWindow(detached: View) = Unit
+      },
+    )
+    return ""
+  }
+
+  private fun measure(view: View): String {
+    if (!view.isAttachedToWindow) return ""
+    val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    view.measure(unspecified, unspecified)
+    view.requestLayout()
+    val density = view.resources.displayMetrics.density
+    return JSONObject()
+      .put("width", view.measuredWidth / density.toDouble())
+      .put("height", view.measuredHeight / density.toDouble())
+      .toString()
+  }
+
+  fun resize(handle: Int) {
+    val entry = hosted[handle] ?: return
+    val size = measure(entry.view)
+    if (size.isNotEmpty()) send(handle, SIZE, size)
   }
 
   private fun apply(props: JSONObject, entry: Hosted) {

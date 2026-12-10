@@ -152,6 +152,8 @@ pub struct Paint {
     pub scale: Option<[f32; 3]>,
     pub rotate: Option<([f32; 3], f32)>,
     pub origin: ([Len; 2], f32),
+    pub perspective: Option<f32>,
+    pub perspective_origin: [Len; 2],
     pub outline_width: f32,
     pub outline_style: u8,
     pub outline_color: ColorValue,
@@ -178,6 +180,8 @@ impl Default for Paint {
             scale: None,
             rotate: None,
             origin: ([center, center], 0.0),
+            perspective: None,
+            perspective_origin: [center, center],
             outline_width: 3.0,
             outline_style: 0,
             outline_color: ColorValue::Current,
@@ -196,6 +200,16 @@ impl Paint {
             || self.translate.is_some()
             || self.scale.is_some()
             || self.rotate.is_some()
+    }
+
+    pub fn places_like(&self, other: &Self) -> bool {
+        self.transform == other.transform
+            && self.translate == other.translate
+            && self.scale == other.scale
+            && self.rotate == other.rotate
+            && self.origin == other.origin
+            && self.perspective == other.perspective
+            && self.perspective_origin == other.perspective_origin
     }
 
     pub fn has_background_image(&self) -> bool {
@@ -762,6 +776,8 @@ pub fn is_longhand(name: &str) -> bool {
             | "scale"
             | "rotate"
             | "transform-origin"
+            | "perspective"
+            | "perspective-origin"
             | "outline-width"
             | "outline-style"
             | "outline-color"
@@ -872,6 +888,15 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "transform-origin" => transform_origin(value, units)
             .map(|origin| paint.origin = origin)
             .is_some(),
+        "perspective" => match value {
+            "none" => Some(None),
+            _ => px(value, units).filter(|d| *d >= 0.0).map(Some),
+        }
+        .map(|perspective| paint.perspective = perspective)
+        .is_some(),
+        "perspective-origin" => position(value, units)
+            .map(|origin| paint.perspective_origin = origin)
+            .is_some(),
         "outline-width" => match value {
             "thin" => Some(1.0),
             "medium" => Some(3.0),
@@ -952,6 +977,8 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "scale" => paint.scale = from.scale,
         "rotate" => paint.rotate = from.rotate,
         "transform-origin" => paint.origin = from.origin,
+        "perspective" => paint.perspective = from.perspective,
+        "perspective-origin" => paint.perspective_origin = from.perspective_origin,
         "outline-width" => paint.outline_width = from.outline_width,
         "outline-style" => paint.outline_style = from.outline_style,
         "outline-color" => paint.outline_color = from.outline_color,
@@ -1297,6 +1324,29 @@ pub fn origin_css(paint: &Paint, size: [f32; 2]) -> String {
     parts.join(" ")
 }
 
+pub fn perspective_origin_css(paint: &Paint, size: [f32; 2]) -> String {
+    let [x, y] = paint.perspective_origin;
+    let px = |value: f32| {
+        format!(
+            "{}px",
+            values::serialize_number((value * 64.0).trunc() / 64.0)
+        )
+    };
+    format!("{} {}", px(x.resolve(size[0])), px(y.resolve(size[1])))
+}
+
+pub fn perspective_matrix(paint: &Paint, size: [f32; 2]) -> Option<Matrix> {
+    let distance = paint.perspective?;
+    let [x, y] = paint.perspective_origin;
+    let (x, y) = (f64::from(x.resolve(size[0])), f64::from(y.resolve(size[1])));
+    let mut out = IDENTITY;
+    out[11] = -1.0 / f64::from(distance.max(1.0));
+    Some(multiply(
+        &multiply(&translation(x, y, 0.0), &out),
+        &translation(-x, -y, 0.0),
+    ))
+}
+
 pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
     let is_zero = |len: Len| len.px == 0.0 && len.pct == 0.0;
     Some(match name {
@@ -1372,6 +1422,15 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
             })
             .collect::<Vec<String>>()
             .join(" "),
+        "perspective" => match paint.perspective {
+            None => "none".to_owned(),
+            Some(distance) => format!("{}px", values::serialize_number(distance)),
+        },
+        "perspective-origin" => format!(
+            "{} {}",
+            Len::css(paint.perspective_origin[0]),
+            Len::css(paint.perspective_origin[1])
+        ),
         "will-change" => paint.will_change.to_string(),
         "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
         "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
@@ -1406,6 +1465,104 @@ pub fn invert(m: &Affine) -> Option<Affine> {
     }
     let [a, b, c, d, _, _] = m.map(|v| v / det);
     Some([d, -b, -c, a, c * m[5] - d * m[4], b * m[4] - a * m[5]])
+}
+
+pub type Projective = [f32; 9];
+
+pub const IDENTITY_PROJECTIVE: Projective = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+pub fn flatten(m: &Matrix) -> Projective {
+    [0, 1, 3, 4, 5, 7, 12, 13, 15].map(|i| m[i] as f32)
+}
+
+pub fn shift(x: f32, y: f32) -> Projective {
+    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, 1.0]
+}
+
+pub fn is_affine(m: &Projective) -> bool {
+    m[2] == 0.0 && m[5] == 0.0 && m[8] == 1.0
+}
+
+pub fn affine_part(m: &Projective) -> Affine {
+    [m[0], m[1], m[3], m[4], m[6], m[7]]
+}
+
+pub fn project(m: &Projective, n: &Projective) -> Projective {
+    let mut out = [0.0; 9];
+    for column in 0..3 {
+        for row in 0..3 {
+            out[column * 3 + row] = (0..3).map(|k| m[k * 3 + row] * n[column * 3 + k]).sum();
+        }
+    }
+    out
+}
+
+pub fn map(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
+    let w = m[2] * x + m[5] * y + m[8];
+    if w <= 1e-6 {
+        return None;
+    }
+    Some((
+        (m[0] * x + m[3] * y + m[6]) / w,
+        (m[1] * x + m[4] * y + m[7]) / w,
+    ))
+}
+
+pub fn unproject(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
+    let [a, b, c, d, e, f, g, h, i] = m.map(f64::from);
+    let cofactors = [
+        e * i - f * h,
+        c * h - b * i,
+        b * f - c * e,
+        f * g - d * i,
+        a * i - c * g,
+        c * d - a * f,
+        d * h - e * g,
+        b * g - a * h,
+        a * e - b * d,
+    ];
+    let det = a * cofactors[0] + d * cofactors[1] + g * cofactors[2];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let (x, y) = (f64::from(x), f64::from(y));
+    let [u, v, w] = [0, 1, 2]
+        .map(|row| (cofactors[row] * x + cofactors[3 + row] * y + cofactors[6 + row]) / det);
+    if w.abs() < 1e-12 {
+        return None;
+    }
+    let (lx, ly) = ((u / w) as f32, (v / w) as f32);
+    (m[2] * lx + m[5] * ly + m[8] > 1e-6).then_some((lx, ly))
+}
+
+pub fn extent(m: &Projective, width: f32, height: f32) -> [f32; 4] {
+    if is_affine(m) {
+        return bounds(&affine_part(m), width, height);
+    }
+    let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)];
+    let mut out = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for (x, y) in corners {
+        let Some((px, py)) = map(m, x, y) else {
+            return [
+                f32::MIN / 4.0,
+                f32::MIN / 4.0,
+                f32::MAX / 2.0,
+                f32::MAX / 2.0,
+            ];
+        };
+        out = [
+            out[0].min(px),
+            out[1].min(py),
+            out[2].max(px),
+            out[3].max(py),
+        ];
+    }
+    [out[0], out[1], out[2] - out[0], out[3] - out[1]]
 }
 
 pub fn bounds(m: &Affine, width: f32, height: f32) -> [f32; 4] {

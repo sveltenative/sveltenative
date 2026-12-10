@@ -13,7 +13,8 @@ import WebSlider from "./WebSlider.svelte";
 
 export const slider = nativeView<
   { value: number; min: number; max: number },
-  { change: { value: number } }
+  { change: { value: number } },
+  { reset: () => void }
 >("Slider", { web: WebSlider });
 
 export const Device = nativeModule<
@@ -25,7 +26,7 @@ export const Device = nativeModule<
 >("Device");
 ```
 
-Type arguments come in pairs: the props or functions first, then the events with their details. Because nothing checks these types against your Swift or Kotlin, keep them in step by hand. At runtime the host has the final word: a view, module, or function it doesn't know fails with an error that names it.
+Type arguments start with the props or functions, followed by the events with their details. A view takes a third argument for its methods. Because nothing checks these types against your Swift or Kotlin, keep them in step by hand. At runtime, the host rejects any view, module, or function it doesn't know, with an error that names it.
 
 ## Native views
 
@@ -50,15 +51,9 @@ A native view goes on an ordinary element, through an [attachment](https://svelt
     },
   }))}
 ></div>
-
-<style>
-  .volume {
-    height: 44px;
-  }
-</style>
 ```
 
-The element is a normal box (CSS sizes it and the core lays it out), and the native view fills its content box, the way an `<iframe>` fills its own. Because a native view can't size itself, give the element a height (and a width, if the layout doesn't provide one).
+The element is a normal box that the core lays out, and the native view fills its content box, the way an `<iframe>` fills its own. The native view also sizes the element: its natural size (`intrinsicContentSize` on iOS, or its measured size on Android) becomes the element's content size, as the web component's size would on the web. If the element has children, they size it instead. CSS can override the size with a `width` or a `height`.
 
 Props come from a function, so that the attachment runs once and the view isn't recreated on every change. When `volume` changes, only the props that changed go to the native side. Each event arrives at the matching `on` prop with its detail, and whatever that function returns goes back to the native code synchronously.
 
@@ -94,6 +89,27 @@ A generic component can't forward `bind:value`, which is why we recommend a smal
 ```
 
 ...and then `<Slider bind:value={volume} />` works as you'd expect.
+
+### Calling a view's methods
+
+To call a view's methods, create a ref with `ref()` and pass it to the attachment as its second argument:
+
+```svelte
+<!--- file: Volume.svelte --->
+<script lang="ts">
+  import { slider } from "./native.ts";
+
+  const volume = slider.ref();
+</script>
+
+<div
+  class="volume"
+  {@attach slider(() => ({ value: 40, min: 0, max: 100 }), volume)}
+></div>
+<button onclick={() => volume.reset()}>Reset</button>
+```
+
+As with modules, a method defined with `Function` returns its value, and one defined with `AsyncFunction` returns a Promise. Calling a method while the view isn't mounted throws an error.
 
 ## Native modules
 
@@ -166,12 +182,13 @@ final class DeviceModule: Module {
     View("Slider", SliderView.init) {
       Events("change")
       Prop("value") { (view: SliderView, value: Double) in view.model.value = value }
+      Function("reset") { (view: SliderView) in view.reset() }
     }
   }
 }
 ```
 
-The view factory receives a `ViewContext`, whose `emit` sends an event to that view's element. For SwiftUI content, wrap it in `HostingView`, which is a `UIView`:
+The view factory receives a `ViewContext`, whose `emit` sends an event to that view's element. A view's `Function` and `AsyncFunction` take the view as their first argument. The host reads the view's size after it applies props. When the size changes for another reason, call `invalidateSize()` on the context. For SwiftUI content, wrap it in `HostingView`, which is a `UIView` that reports the content's ideal size:
 
 ```swift
 /// file: ios/SliderView.swift
@@ -179,15 +196,20 @@ import SvelteNative
 import SwiftUI
 
 final class SliderView: UIView {
-  let model = SliderModel()
+  let model: SliderModel
+  private let hosting: HostingView<SliderContent>
 
   init(context: ViewContext) {
+    let model = SliderModel()
+    self.model = model
+    hosting = HostingView(SliderContent(model: model))
     super.init(frame: .zero)
     model.onChange = { value in context.emit("change", ["value": value]) }
-    let hosting = HostingView(SliderContent(model: model))
-    hosting.frame = bounds
-    hosting.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(hosting)
+  }
+
+  override var intrinsicContentSize: CGSize {
+    hosting.intrinsicContentSize
   }
 
   // ...
@@ -219,6 +241,7 @@ class DeviceModule : Module() {
       View("Slider", ::SliderView) {
         Events("change")
         Prop("value") { view: SliderView, value: Double -> view.value = value.toFloat() }
+        Function("reset") { view: SliderView -> view.reset() }
       }
     }
 
@@ -277,7 +300,7 @@ Because the generic dev app can't contain your native code, an app with native c
 
 ## On the web
 
-Because there's no native code on the web, `nativeView` requires a `web` component. The attachment mounts it into the element and gives it the same props, `on` props included:
+Because there's no native code on the web, `nativeView` requires a `web` component. The attachment mounts it into the element and gives it the same props, including the `on` props. Its exports are the view's methods:
 
 ```svelte
 <!--- file: WebSlider.svelte --->
@@ -293,6 +316,10 @@ Because there's no native code on the web, `nativeView` requires a `web` compone
     max: number;
     onchange?: (detail: { value: number }) => unknown;
   } = $props();
+
+  export function reset() {
+    onchange?.({ value: min });
+  }
 </script>
 
 <input
@@ -357,14 +384,8 @@ it("binds the slider and reads the battery", async () => {
 });
 ```
 
-`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. `app.natives.isObserved("Device", "tick")` tells you whether anything listens; a function without a stub returns `undefined`.
+`app.natives.emit` sends an event to a view, or to every user of a module when you pass its name, and returns what the app's handler returned. Without a stub, a function returns `undefined`. Use `app.natives.isObserved("Device", "tick")` to see whether anything listens. Stubs for a view's methods go in the `views` option, the same way module stubs go in `modules`. Because headless views have no size, `app.natives.resize(slider, 200, 31)` gives a view the natural size that a device would report.
 
 ## Accessibility
 
-The core exposes the element as an embedded object, and because the screen reader reaches the native view itself, a SwiftUI or Compose control brings its own label and actions. Give it a label on the native side (with `accessibilityLabel` or `contentDescription`), since an `aria-label` on the element only names the element.
-
-## Limits
-
-- anything you'd call on a view goes through props or a module, because a view has no imperative methods yet
-- a view can't size itself, which is why CSS must give its element a size
-- on Android, children of the element aren't reachable with TalkBack
+The core exposes the element as an embedded object. Because the screen reader reaches the native view itself, a SwiftUI or Compose control brings its own label and actions. Give it a label on the native side (with `accessibilityLabel` or `contentDescription`), since an `aria-label` on the element only names the element. The element's children follow the native view in the screen reader's order.

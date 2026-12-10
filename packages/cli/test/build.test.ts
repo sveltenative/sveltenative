@@ -13,7 +13,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { bundleApp, compile, hermesc } from "@sveltenative/cli/build";
+import {
+  bundleApp,
+  compile,
+  hermesc,
+  idSegment,
+} from "@sveltenative/cli/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const counter = fileURLToPath(
@@ -108,4 +113,11 @@ it("compiles a fresh binding for each loop iteration", () => {
   } finally {
     rmSync(bundle, { recursive: true, force: true });
   }
+});
+
+it("keeps a default app ID segment valid as a Java package name", () => {
+  expect(idSegment("Counter")).toBe("counter");
+  expect(idSegment("Native")).toBe("nativeapp");
+  expect(idSegment("class")).toBe("classapp");
+  expect(idSegment("2048")).toBe("app2048");
 });

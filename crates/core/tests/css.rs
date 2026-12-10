@@ -967,6 +967,114 @@ fn has_matches_relative_selectors_and_follows_changes() {
 }
 
 #[test]
+fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .card { height: 50px; }
+         .badge { position: absolute; top: 30px; left: 0; width: 40px; height: 40px; z-index: 1; }
+         .next { position: relative; height: 50px; }
+         .faded { opacity: 0.9; height: 50px; }
+         .plain { height: 50px; background: red; }
+         .under { position: absolute; z-index: -1; top: 230px; width: 40px; height: 40px; }",
+    );
+    let card = b.element(BODY, "div", &[("class", "card")]);
+    let badge = b.element(card, "div", &[("class", "badge")]);
+    let next = b.element(BODY, "div", &[("class", "next")]);
+    let faded = b.element(BODY, "div", &[("class", "faded")]);
+    let trapped = b.element(
+        faded,
+        "div",
+        &[("class", "badge"), ("style", "top: 130px; z-index: 9")],
+    );
+    let later = b.element(BODY, "div", &[("class", "next"), ("style", "z-index: 1")]);
+    let plain = b.element(BODY, "div", &[("class", "plain")]);
+    let under = b.element(plain, "div", &[("class", "under")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(10.0, 60.0), Some(badge));
+    assert_eq!(core.hit_test(60.0, 60.0), Some(next));
+    assert_eq!(core.hit_test(10.0, 160.0), Some(later));
+    assert_eq!(core.hit_test(10.0, 240.0), Some(plain));
+    assert_eq!(core.hit_test(10.0, 260.0), Some(under));
+    let layers = core.paint_layers();
+    let layer = |id: u32| {
+        layers
+            .iter()
+            .find(|(node, _)| *node == id)
+            .expect("layer")
+            .1
+    };
+    assert_eq!(
+        [card, plain, under, next, faded, trapped, badge, later].map(layer),
+        [1, 1, 2, 3, 4, 5, 6, 7]
+    );
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let sent = |frames: &sveltenative_core::ffi::Frames, id: u32| {
+        *frames
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("sent node")
+    };
+    let hoisted = sent(&frames, badge);
+    assert_eq!(hoisted.parent, 0);
+    assert_eq!((hoisted.x, hoisted.y), (0.0, 30.0));
+    assert_eq!(sent(&frames, trapped).parent, faded);
+    assert_eq!(sent(&frames, under).parent, 0);
+    assert!(sent(&frames, under).paint_order < 0);
+    let siblings = |parent: u32| {
+        let mut list: Vec<_> = frames
+            .nodes
+            .iter()
+            .filter(|node| node.parent == parent)
+            .map(|node| (node.paint_order, node.index, node.id))
+            .collect();
+        list.sort_unstable();
+        list.into_iter().map(|(_, _, id)| id).collect::<Vec<u32>>()
+    };
+    assert_eq!(siblings(0), vec![under, BODY, next, faded, badge, later]);
+    set_attr(&mut core, card, "style", "isolation: isolate");
+    frames.collect(&mut core);
+    assert_eq!(sent(&frames, badge).parent, card);
+    assert_eq!(core.hit_test(10.0, 60.0), Some(next));
+}
+
+#[test]
+fn perspective_projects_rects_and_hit_testing() {
+    let mut b = Builder::new();
+    b.sheet(
+        "body { margin: 0; }
+         .scene { width: 200px; height: 100px; margin-top: 50px; perspective: 400px; perspective-origin: 0 50%; }
+         .card { width: 200px; height: 100px; transform: rotateY(-30deg); transform-origin: 0 0; }",
+    );
+    let scene = b.element(BODY, "div", &[("class", "scene")]);
+    let card = b.element(scene, "div", &[("class", "card")]);
+    let mut core = b.core();
+    let rect = core.absolute_frame(card).expect("card rect");
+    let angle = 30f32.to_radians();
+    let (x, z) = (200.0 * angle.cos(), 200.0 * angle.sin());
+    let w = 1.0 - z / 400.0;
+    assert!(close(rect.x, 0.0));
+    assert!(close(rect.width, x / w));
+    assert!(close(rect.y, 100.0 - 50.0 / w) && close(rect.height, 100.0 / w));
+    assert_eq!(core.hit_test(rect.width - 2.0, 100.0), Some(card));
+    assert_eq!(core.hit_test(rect.width - 5.0, 165.0), Some(card));
+    assert_eq!(core.hit_test(10.0, 155.0), Some(0));
+    assert_eq!(value(&mut core, scene, "perspective"), "400px");
+    assert_eq!(value(&mut core, scene, "perspective-origin"), "0px 50px");
+    let mut frames = sveltenative_core::ffi::Frames::default();
+    frames.collect(&mut core);
+    let node = frames
+        .nodes
+        .iter()
+        .find(|node| node.id == card)
+        .expect("card node");
+    assert!(node.perspective[0] < 0.0);
+    assert!(node.stacking);
+}
+
+#[test]
 fn predefined_color_spaces_convert_to_srgb() {
     use sveltenative_core::values::{ColorValue, Rgba, color};
     let bytes = |css: &str| match color(css, Rgba::BLACK, false) {

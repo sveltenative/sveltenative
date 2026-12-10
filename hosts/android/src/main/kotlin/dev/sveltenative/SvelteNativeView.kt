@@ -20,6 +20,7 @@ import android.util.Base64
 import android.util.Log
 import android.view.Choreographer
 import android.view.KeyEvent
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewConfiguration
@@ -252,6 +253,27 @@ class SvelteNativeView @JvmOverloads constructor(
       val event = MotionEvent.obtain(time, time, action, x * density, y * density, 0)
       target.dispatchTouchEvent(event)
       event.recycle()
+    }
+  }
+
+  internal fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) {
+    val target = if (surface == NodeView.NONE) this else overlays.pane(surface) ?: return
+    val steps = maxOf(2, (duration / 16).toInt())
+    val down = SystemClock.uptimeMillis()
+    fun send(action: Int, step: Int) {
+      val progress = step.toFloat() / steps
+      val time = SystemClock.uptimeMillis()
+      val px = (x + (toX - x) * progress) * density
+      val py = (y + (toY - y) * progress) * density
+      val event = MotionEvent.obtain(down, time, action, px, py, 0)
+      event.source = InputDevice.SOURCE_TOUCHSCREEN
+      target.dispatchTouchEvent(event)
+      event.recycle()
+    }
+    send(MotionEvent.ACTION_DOWN, 0)
+    for (step in 1..steps) {
+      val action = if (step < steps) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_UP
+      postDelayed({ send(action, step) }, (duration * step / steps).toLong())
     }
   }
 

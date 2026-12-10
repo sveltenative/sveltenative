@@ -47,6 +47,10 @@ public final class ViewContext {
     self.viewName = viewName
   }
 
+  public func invalidateSize() {
+    natives?.resize(handle)
+  }
+
   @discardableResult
   public func emit(_ event: String, _ detail: some Encodable) -> Any? {
     send(event, encodeJSON(detail))
@@ -239,6 +243,7 @@ public struct ViewDefinition: ModuleItem {
   let name: String
   let create: @MainActor (ViewContext) -> UIView
   var props: Dictionary<String, @MainActor (UIView, Any) throws -> Void> = [:]
+  var functions: Dictionary<String, ViewFunctionItem> = [:]
   var events: Set<String> = []
   var destroys: Array<@MainActor (UIView) -> Void> = []
 
@@ -271,6 +276,69 @@ public func Prop<V: UIView, T: Decodable>(_ name: String, _ set: @escaping @Main
     guard let view = view as? V else { return }
     set(view, try decodeValue(value, as: T.self))
   }
+}
+
+public struct ViewFunctionItem: ViewItem {
+  let name: String
+  let sync: (@MainActor (UIView, Array<Any>) throws -> String)?
+  let async: (@MainActor (UIView, Array<Any>) async throws -> String)?
+
+  public func apply(to definition: inout ViewDefinition) {
+    definition.functions[name] = self
+  }
+}
+
+private func cast<V: UIView>(_ view: UIView) throws -> V {
+  guard let view = view as? V else { throw NativeError("the view is not a \(describe(V.self))") }
+  return view
+}
+
+public func Function<V: UIView, each A: Decodable, R: Encodable>(
+  _ name: String, _ body: @escaping @MainActor (V, repeat each A) throws -> R
+) -> ViewFunctionItem {
+  ViewFunctionItem(
+    name: name,
+    sync: { view, values in
+      let arguments = Arguments(values)
+      return try encodeThrowing(body(cast(view), repeat arguments.next((each A).self)))
+    }, async: nil)
+}
+
+@_disfavoredOverload
+public func Function<V: UIView, each A: Decodable>(
+  _ name: String, _ body: @escaping @MainActor (V, repeat each A) throws -> Void
+) -> ViewFunctionItem {
+  ViewFunctionItem(
+    name: name,
+    sync: { view, values in
+      let arguments = Arguments(values)
+      try body(cast(view), repeat arguments.next((each A).self))
+      return "null"
+    }, async: nil)
+}
+
+public func AsyncFunction<V: UIView, each A: Decodable, R: Encodable>(
+  _ name: String, _ body: @escaping @MainActor (V, repeat each A) async throws -> R
+) -> ViewFunctionItem {
+  ViewFunctionItem(
+    name: name, sync: nil,
+    async: { view, values in
+      let arguments = Arguments(values)
+      return try await encodeThrowing(body(cast(view), repeat arguments.next((each A).self)))
+    })
+}
+
+@_disfavoredOverload
+public func AsyncFunction<V: UIView, each A: Decodable>(
+  _ name: String, _ body: @escaping @MainActor (V, repeat each A) async throws -> Void
+) -> ViewFunctionItem {
+  ViewFunctionItem(
+    name: name, sync: nil,
+    async: { view, values in
+      let arguments = Arguments(values)
+      try await body(cast(view), repeat arguments.next((each A).self))
+      return "null"
+    })
 }
 
 public struct ViewDestroyItem: ViewItem {

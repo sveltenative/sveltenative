@@ -55,6 +55,7 @@ export type Options = {
   storage?: Map<string, string>;
   images?: (src: string) => ImageSize;
   modules?: Record<string, ModuleStub>;
+  views?: Record<string, ModuleStub>;
 };
 
 export type SvgCommand = {
@@ -82,6 +83,7 @@ type NativeCore = {
   fragments: (id: number) => Array<number>;
   hitTest: (x: number, y: number) => number | null;
   hitTestSurface: (surface: number, x: number, y: number) => number | null;
+  paintLayers: () => Array<number>;
   setSurface: (
     id: number,
     width?: number | null,
@@ -169,12 +171,17 @@ export class Headless {
 
   constructor(
     component: Component,
-    { viewport, storage, images, modules }: Options = {},
+    { viewport, storage, images, modules, views }: Options = {},
   ) {
     this.viewport = viewport ?? PHONE;
     this.images = images ?? dataImage;
     this.core.setViewport(this.viewport);
-    this.natives = new HeadlessNatives(this.core, () => this.viewport, modules);
+    this.natives = new HeadlessNatives(
+      this.core,
+      () => this.viewport,
+      modules,
+      views,
+    );
     Object.assign(globalThis, { IntersectionObserver });
     for (const [name, backend] of [
       ["localStorage", memoryStorage(storage ?? new Map<string, string>())],
