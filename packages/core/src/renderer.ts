@@ -20,6 +20,7 @@ import {
   sanitizeValue,
   validate,
   ValidityState,
+  valueAsNumber,
 } from "./validity.ts";
 import {
   dispatch,
@@ -1192,6 +1193,28 @@ export class SNElement extends SNContainer {
 
   get defaultValue(): string {
     return this.value;
+  }
+
+  get valueAsNumber(): number {
+    return this.tag === "input" ? valueAsNumber(this.type, this.value) : NaN;
+  }
+
+  get valueAsDate(): Date | null {
+    if (
+      this.tag !== "input" ||
+      !["date", "month", "week", "time"].includes(this.type)
+    )
+      return null;
+    const time = this.valueAsNumber;
+    if (Number.isNaN(time)) return null;
+    if (this.type !== "month") return new Date(time);
+    const date = new Date(0);
+    date.setUTCFullYear(
+      1970 + Math.floor(time / 12),
+      ((time % 12) + 12) % 12,
+      1,
+    );
+    return date;
   }
 
   get options(): Array<SNElement> {

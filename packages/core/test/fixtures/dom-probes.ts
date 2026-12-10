@@ -1023,6 +1023,94 @@ export const probes: Record<string, () => unknown> = {
     return out;
   },
 
+  dateValidation() {
+    const cases: Array<[string, string, Record<string, string>]> = [
+      ["date", "2020-01-05", { min: "2020-01-10" }],
+      ["date", "2020-01-15", { max: "2020-01-10" }],
+      ["date", "2020-01-04", { min: "2020-01-01", step: "2" }],
+      ["date", "2020-01-04", { step: "7" }],
+      ["date", "2020-01-04", { min: "2020-01-05", max: "2020-01-01" }],
+      ["date", "2020-02-30", {}],
+      ["date", "20-01-01", {}],
+      ["date", "275760-09-13", {}],
+      ["date", "2020-01-04", { step: "any", min: "x" }],
+      ["month", "2020-03", { min: "2020-05" }],
+      ["month", "2020-07", { max: "2020-05" }],
+      ["month", "2020-04", { min: "2020-01", step: "2" }],
+      ["month", "2020-13", {}],
+      ["week", "2020-W05", { min: "2020-W10" }],
+      ["week", "2020-W15", { max: "2020-W10" }],
+      ["week", "2020-W04", { step: "2" }],
+      ["week", "2020-W53", {}],
+      ["week", "2021-W53", {}],
+      ["time", "09:00", { min: "10:00" }],
+      ["time", "11:00", { max: "10:00" }],
+      ["time", "10:00:30", {}],
+      ["time", "10:00:30", { step: "any" }],
+      ["time", "10:20", { step: "900" }],
+      ["time", "10:00:00.5", { step: "0.25" }],
+      ["time", "10:00:00.000", {}],
+      ["time", "23:00", { min: "22:00", max: "02:00" }],
+      ["time", "12:00", { min: "22:00", max: "02:00" }],
+      ["time", "25:00", {}],
+      ["datetime-local", "2020-01-01T09:00", { min: "2020-01-01T10:00" }],
+      ["datetime-local", "2020-01-01T11:00", { max: "2020-01-01T10:00" }],
+      ["datetime-local", "2020-01-01T10:00:30", {}],
+      ["datetime-local", "2020-01-01 10:00", {}],
+      ["datetime-local", "2020-01-01T10:00:00.000", {}],
+      ["datetime-local", "2020-01-01T10:00:05", { step: "10" }],
+      ["month", "2020-04", { min: "2020-05", max: "2020-01" }],
+      ["week", "2020-W04", { min: "2020-W05", max: "2020-W01" }],
+      [
+        "datetime-local",
+        "2020-01-04T00:00",
+        { min: "2020-01-05T00:00", max: "2020-01-01T00:00" },
+      ],
+      ["time", "09:00", { min: "10:00:00" }],
+      ["time", "09:00", { min: "10:00:00.250" }],
+      ["time", "10:00:00.1", { step: "0.25" }],
+      ["time", "10:00:00.25", { step: "0.5", min: "09:59:59.75" }],
+      ["date", "", { min: "2020-01-01", required: "" }],
+      ["date", "2020-01-04", { step: "0" }],
+      ["date", "2020-01-04", { step: "-1", min: "2020-01-01T00:00" }],
+      ["date", "2020-01-04", { step: "1.5" }],
+      ["month", "2020-04", { step: "1.5" }],
+      ["time", "1:00", {}],
+      ["time", "01:00:60", {}],
+      ["week", "2020-w05", {}],
+      ["datetime-local", "2020-01-01T10:00:00", {}],
+      ["datetime-local", "2020-01-01T10:00:00.120", {}],
+    ];
+    const host = document.createElement("form");
+    document.body.append(host);
+    const out = cases.map(([type, value, attributes]) => {
+      const input = document.createElement("input");
+      input.type = type;
+      for (const [name, text] of Object.entries(attributes))
+        input.setAttribute(name, text);
+      input.value = value;
+      host.append(input);
+      const { validity } = input;
+      const result = [
+        type,
+        value,
+        input.value,
+        validity.rangeUnderflow,
+        validity.rangeOverflow,
+        validity.stepMismatch,
+        validity.valid,
+        input.validationMessage,
+        input.matches(":in-range"),
+        input.matches(":out-of-range"),
+        input.valueAsNumber,
+      ];
+      input.remove();
+      return result;
+    });
+    host.remove();
+    return out;
+  },
+
   relativeURLs() {
     history.replaceState(null, "", "/lists/one?page=2");
     const form = document.createElement("form");

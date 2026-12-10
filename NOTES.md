@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: date and time validation
+
+- `date`, `month`, `week`, `time`, and `datetime-local` inputs parse and sanitize their values as the HTML standard says (an invalid string becomes empty, and `datetime-local` normalizes to its shortest form with a `T`), and validate `min`, `max`, and `step` with each type's step scale, default step, and default step base. Steps of `date`, `month`, and `week` round to whole units, as in Chromium. A `time` range whose `min` is after its `max` wraps past midnight. `valueAsNumber` and `valueAsDate` follow the standard.
+- Messages copy Chromium's English: "Value must be 01/10/2020 or later.", "Minimum date (…) must come before Maximum date (…).", and the step message with the nearest values, formatted as Chromium formats them for `en-US` (with seconds when the step isn't whole minutes). Chromium also gives a valid `time` in a wrapped range a message, which the facade copies. The `dateValidation` DOM probe compares 51 cases with Chromium.
+- Prior art checked: the HTML standard's date and time states, Chromium's `BaseTemporalInputType` and `StepRange`, and React Native and NativeScript (no constraint validation).
+
 ### 2026-12-09: MutationObserver
 
 - `MutationObserver` follows the DOM standard over the renderer's JS mirror: `childList`, `attributes` with `attributeFilter` and `attributeOldValue`, `characterData` with `characterDataOldValue`, `subtree` with transient observers on removed nodes, `takeRecords()`, and `disconnect()`. Records go out in one microtask, observers in creation order as in Chromium. Tree operations queue one record each as the standard says (`append` with several nodes, `replaceChildren`, `textContent`, `innerHTML`, `replaceWith`, and `replaceChild`), and a node moved from another parent queues its removal first. Setting `value`, `checked`, or `selected` through the property, or through Svelte, queues nothing, as in a browser, even though the facade keeps them in attributes. Option errors and their order match Chromium, which checks `attributeOldValue`, `attributeFilter`, and `characterDataOldValue` before the "at least one" rule. A counter skips all of this while no observer is registered. The `mutationObserver` DOM probe compares the records with Chromium.
@@ -226,7 +232,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A native SvelteKit build never checks its version against the server, so an installed app keeps calling a server that may have moved on (version skew).
 - In a native SvelteKit app, a route that isn't prerendered waits on the network for its first frame, because the route's server data arrives over `__data.json` before anything renders.
 - Neither host shows a validation message bubble for `reportValidity()` or a blocked submit; the facade only focuses the first invalid field.
-- Constraint validation ignores `min`, `max`, and `step` on date and time inputs.
 - On native, `FormData` leaves out file inputs.
 - On native, `sessionStorage` lives in the JS context, so a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps there.
 - Like `createElement`, `cloneNode` creates core nodes that stay in the core when nobody inserts them.
