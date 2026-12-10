@@ -213,6 +213,9 @@ importers:
       acorn:
         specifier: 8.19.0
         version: 8.19.0
+      cross-spawn:
+        specifier: 8.0.0
+        version: 8.0.0
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.7.0)
@@ -397,6 +400,10 @@ importers:
 
   crates/node/npm/linux-x64-musl: {}
 
+  crates/node/npm/win32-arm64-msvc: {}
+
+  crates/node/npm/win32-x64-msvc: {}
+
   hosts/android: {}
 
   hosts/ios: {}
@@ -418,6 +425,9 @@ importers:
       create-sveltenative:
         specifier: workspace:*
         version: link:../create
+      cross-spawn:
+        specifier: 8.0.0
+        version: 8.0.0
       hermes-compiler:
         specifier: 260318099.0.9
         version: 260318099.0.9
@@ -574,6 +584,12 @@ importers:
       '@sveltenative/core-linux-x64-musl':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-musl
+      '@sveltenative/core-win32-arm64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-arm64-msvc
+      '@sveltenative/core-win32-x64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-x64-msvc
     publishDirectory: dist
 
   packages/create:
@@ -1987,6 +2003,10 @@ packages:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
+  cross-spawn@8.0.0:
+    resolution: {integrity: sha512-2/KkEzBTPqb9q9+cS43hbAmkAeD9WDSNAwXbwJz4bRbntJnMpFamzCCDfhzgGIp8HnZ8dkSmhPpcHGWTGlqd3g==}
+    engines: {node: '>=22.13.0'}
+
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
     engines: {node: '>= 12'}
@@ -3015,6 +3035,10 @@ packages:
   path-key@3.1.1:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
+
+  path-key@4.0.0:
+    resolution: {integrity: sha512-haREypq7xkM7ErfgIyA0z+Bj4AGKlMSdlQE2jvJo6huWD1EdkKYV+G/T4nq0YEF2vgTT8kqMFKo1uHn950r4SQ==}
+    engines: {node: '>=12'}
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
@@ -4747,6 +4771,11 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
+  cross-spawn@8.0.0:
+    dependencies:
+      path-key: 4.0.0
+      shebang-command: 2.0.0
+
   data-uri-to-buffer@4.0.1: {}
 
   debug@4.4.3:
@@ -6022,6 +6051,8 @@ snapshots:
   path-exists@4.0.0: {}
 
   path-key@3.1.1: {}
+
+  path-key@4.0.0: {}
 
   pathe@2.0.3: {}
 

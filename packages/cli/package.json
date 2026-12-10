@@ -30,6 +30,7 @@
     "@sveltenative/core": "workspace:*",
     "@sveltenative/ios": "workspace:*",
     "create-sveltenative": "workspace:*",
+    "cross-spawn": "8.0.0",
     "hermes-compiler": "260318099.0.9",
     "playwright-core": "^1.65.2"
   },

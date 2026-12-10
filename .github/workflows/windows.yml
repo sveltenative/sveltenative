@@ -1,0 +1,84 @@
+name: windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ matrix.binding }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            binding: win32-x64-msvc
+          - runner: windows-11-arm
+            binding: win32-arm64-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global corepack@0.37.0
+          corepack enable pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-37 ndk;29.0.14206865 cmake;4.1.2
+      - run: pnpm install --frozen-lockfile
+      - name: Build the binding
+        run: node scripts/build-node.ts --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.binding }}
+          path: crates/node/npm/${{ matrix.binding }}/sveltenative.node
+          if-no-files-found: error
+      - name: Install Chromium
+        run: pnpm exec playwright-core install chromium
+      - name: Sync the Kit app
+        run: pnpm --filter kit exec svelte-kit sync
+      - name: Headless suites
+        run: pnpm exec vitest run --exclude "tools/**"
+      - name: Oracle
+        if: ${{ !cancelled() }}
+        run: pnpm exec vitest run tools/oracle
+      - name: Web build of the counter
+        if: ${{ !cancelled() }}
+        run: pnpm --filter counter build
+      - name: Dev server smoke test
+        if: ${{ !cancelled() }}
+        working-directory: apps/counter
+        run: |
+          retry() {
+            for attempt in $(seq 60); do
+              "$@" && return 0
+              sleep 2
+            done
+            return 1
+          }
+          pnpm exec sveltenative dev headless web > dev.log 2>&1 &
+          retry pnpm exec sveltenative drive tap ".actions button:last-child" --on headless
+          headless=$(pnpm exec sveltenative drive tree .count --on headless)
+          web=$(retry pnpm exec sveltenative drive tree .count --on web)
+          kill %1
+          cat dev.log
+          echo "$headless"
+          echo "$web"
+          [[ "$headless" == *'"1"' && "$web" == *'"0"' ]]
+      - name: Android host
+        if: ${{ !cancelled() }}
+        run: pnpm compile-hosts android

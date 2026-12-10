@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { build } from "vite";
+import { build, normalizePath } from "vite";
 
 export type IntlOptions = false | { locales?: Array<string> };
 
@@ -20,7 +20,9 @@ type Spec = {
 export const INTL_MODULE = "virtual:sveltenative/intl";
 const RESOLVED = `\0${INTL_MODULE}`;
 const EXT = path.extname(import.meta.filename);
-const RUNTIME = fileURLToPath(new URL(`intl${EXT}`, import.meta.url));
+const RUNTIME = normalizePath(
+  fileURLToPath(new URL(`intl${EXT}`, import.meta.url)),
+);
 const SPECS: Array<Spec> = [
   {
     name: "Locale",
@@ -249,7 +251,7 @@ async function collect(
       const directory = path.dirname(polyfill);
       const scripts = [
         isHosted
-          ? `require(${JSON.stringify(polyfill)});`
+          ? `require(${JSON.stringify(normalizePath(polyfill))});`
           : await standalone(polyfill),
       ];
       const isDates = spec.name === "DateTimeFormat";
@@ -278,7 +280,7 @@ async function collect(
         checks.push(`${JSON.stringify(spec.name)}: () => true`);
       else {
         imports.push(
-          `import { shouldPolyfill as check${index} } from ${JSON.stringify(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`))};`,
+          `import { shouldPolyfill as check${index} } from ${JSON.stringify(normalizePath(require.resolve(`@formatjs/${spec.pkg}/should-polyfill.js`)))};`,
         );
         checks.push(`${JSON.stringify(spec.name)}: () => needs(check${index})`);
       }
