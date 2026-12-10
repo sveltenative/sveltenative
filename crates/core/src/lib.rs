@@ -5164,7 +5164,7 @@ impl Core {
         let root = self.tree.svg_root(id)?;
         let origin = self.layout_frame(root)?;
         let list = self.drawn(root)?;
-        let mut found: Option<Frame> = None;
+        let mut boxes: Vec<([f32; 4], paint::Affine)> = Vec::new();
         for command in &list.commands {
             let (node, bounds, transform) = match command {
                 vector::Command::Fill { node, shape, .. }
@@ -5195,16 +5195,38 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let Some([x, y, width, height]) = bounds else {
+            let Some(rect) = bounds else {
                 continue;
             };
+            match boxes.last_mut() {
+                Some((last, shared))
+                    if matches!(command, vector::Command::Text { .. })
+                        && shared
+                            .iter()
+                            .zip(transform)
+                            .all(|(a, b)| (a - b).abs() <= 1e-3) =>
+                {
+                    let left = last[0].min(rect[0]);
+                    let top = last[1].min(rect[1]);
+                    *last = [
+                        left,
+                        top,
+                        (last[0] + last[2]).max(rect[0] + rect[2]) - left,
+                        (last[1] + last[3]).max(rect[1] + rect[3]) - top,
+                    ];
+                }
+                _ => boxes.push((rect, *transform)),
+            }
+        }
+        let mut found: Option<Frame> = None;
+        for ([x, y, width, height], transform) in boxes {
             let corners = [
                 (x, y),
                 (x + width, y),
                 (x, y + height),
                 (x + width, y + height),
             ]
-            .map(|(x, y)| paint::apply(transform, x, y));
+            .map(|(x, y)| paint::apply(&transform, x, y));
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for (x, y) in corners {
                 x0 = x0.min(x);
