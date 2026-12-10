@@ -197,11 +197,15 @@ function isEqual(
   );
 }
 
-function* textDescendants(node: SNNode): Generator<SNText> {
+function textDescendants(
+  node: SNNode,
+  found: Array<SNText> = [],
+): Array<SNText> {
   for (const child of nodesOf(node)) {
-    if (child instanceof SNText) yield child;
-    else if (child instanceof SNElement) yield* textDescendants(child);
+    if (child instanceof SNText) found.push(child);
+    else if (child instanceof SNElement) textDescendants(child, found);
   }
+  return found;
 }
 
 function indexIn(node: SNNode): number {
