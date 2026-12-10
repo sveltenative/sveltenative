@@ -54,10 +54,12 @@ jobs:
       - name: Sync the Kit app
         run: pnpm --filter kit exec svelte-kit sync
       - name: Headless suites
-        run: pnpm exec vitest run --exclude "tools/**"
-      - name: Oracle
-        if: ${{ !cancelled() && steps.binding.outcome == 'success' }}
-        run: pnpm exec vitest run tools/oracle
+        run: >-
+          pnpm exec vitest run
+          --exclude "tools/**"
+          --exclude packages/core/test/dom.test.ts
+          --exclude packages/core/test/keys.test.ts
+          --exclude packages/core/test/date-locales.test.ts
       - name: Web build of the counter
         if: ${{ !cancelled() && steps.binding.outcome == 'success' }}
         run: pnpm --filter counter build

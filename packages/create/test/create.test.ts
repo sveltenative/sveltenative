@@ -23,7 +23,12 @@ it("creates the files that the project structure page lists", () => {
   const app = scaffold("my-app", { kit: false, tailwind: false, ui: false });
   const files = readdirSync(app, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(app, path.join(entry.parentPath, entry.name)))
+    .map((entry) =>
+      path
+        .relative(app, path.join(entry.parentPath, entry.name))
+        .split(path.sep)
+        .join("/"),
+    )
     .toSorted((a, b) => a.localeCompare(b));
   expect(files).toEqual([
     ".gitignore",
