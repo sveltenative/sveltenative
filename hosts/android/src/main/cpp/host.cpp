@@ -1031,14 +1031,29 @@ struct Host {
     }
   }
 
+  void uncaught(const jsi::JSError& error) {
+    try {
+      auto reporter = runtime->global().getProperty(*runtime, "reportError");
+      if (reporter.isObject() && reporter.getObject(*runtime).isFunction(*runtime)) {
+        reporter.getObject(*runtime).getFunction(*runtime).call(*runtime, error.value());
+        return;
+      }
+    } catch (const jsi::JSIException&) {
+    }
+    __android_log_print(ANDROID_LOG_ERROR, TAG, "%s\n%s", error.getMessage().c_str(), error.getStack().c_str());
+  }
+
   template <typename Body>
-  static void attempt(Body&& body) {
+  bool attempt(Body&& body) {
     try {
       body();
+      return true;
     } catch (const jsi::JSError& error) {
-      __android_log_print(ANDROID_LOG_ERROR, TAG, "%s\n%s", error.getMessage().c_str(), error.getStack().c_str());
+      uncaught(error);
+      return true;
     } catch (const jsi::JSIException& error) {
       __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", error.what());
+      return false;
     }
   }
 
@@ -1050,10 +1065,9 @@ struct Host {
       --depth;
       return;
     }
-    attempt([this] {
-      while (!runtime->drainMicrotasks()) {
-      }
-    });
+    bool isDrained = false;
+    while (!isDrained && attempt([&] { isDrained = runtime->drainMicrotasks(); })) {
+    }
     --depth;
   }
 

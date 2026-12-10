@@ -32,7 +32,7 @@ type Shell =
   | { type: "ready" | "load" | "focus"; key: string }
   | { type: "message"; key: string; data: string; origin: string };
 
-const frames = new Map<SNElement, Frame>();
+const frames = new WeakMap<SNElement, Frame>();
 const elements = watchElements("iframe");
 const installed = { isDone: false };
 
@@ -310,11 +310,7 @@ class Frame {
 
   sync(): void {
     const { element } = this;
-    if (
-      element.isDestroyed ||
-      !element.isConnected ||
-      nativeHost()?.native == null
-    ) {
+    if (!element.isConnected || nativeHost()?.native == null) {
       this.destroy();
       return;
     }
@@ -367,11 +363,6 @@ export function loadedFrame(element: SNElement): Frame | null {
 
 function syncFrames(): void {
   for (const element of elements) frameOf(element).sync();
-  for (const [element, frame] of frames) {
-    if (elements.has(element)) continue;
-    frame.destroy();
-    frames.delete(element);
-  }
 }
 
 function reflectString(name: string, attribute: string): void {

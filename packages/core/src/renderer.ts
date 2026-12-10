@@ -126,10 +126,43 @@ const VALIDATED_TAGS = new Set([
   "fieldset",
   "form",
 ]);
-const validated = new Set<SNElement>();
+export class ElementSet {
+  private readonly refs = new Map<number, WeakRef<SNElement>>();
+
+  get size(): number {
+    return this.refs.size;
+  }
+
+  add(element: SNElement): void {
+    this.refs.set(element.nodeId, new WeakRef(element));
+  }
+
+  delete(element: SNElement): void {
+    this.refs.delete(element.nodeId);
+  }
+
+  has(element: SNElement): boolean {
+    return this.get(element.nodeId) === element;
+  }
+
+  get(id: number): SNElement | undefined {
+    const element = this.refs.get(id)?.deref();
+    if (element == null) this.refs.delete(id);
+    return element;
+  }
+
+  *[Symbol.iterator](): Generator<SNElement> {
+    for (const id of this.refs.keys()) {
+      const element = this.get(id);
+      if (element != null) yield element;
+    }
+  }
+}
+
+const validated = new ElementSet();
 const validation = { isStale: false };
 
-const watched = new Map<string, Set<SNElement>>();
+const watched = new Map<string, ElementSet>();
 
 const flushStarting = new Set<() => void>();
 const shadows = { count: 0 };
@@ -224,26 +257,12 @@ class Bridge {
   private title: string | null = null;
   private nextId = 2;
   private nextSheet = 1;
-  private readonly detached = new Set<SNChild>();
   private readonly sheets = new Map<
     number,
     { css: string; scope: number | undefined }
   >();
-  private readonly elements = new Map<number, SNElement>();
+  private readonly elements = new ElementSet();
   readonly flushListeners = new Set<(flushed: Flushed) => void>();
-
-  private forget(node: SNChild): void {
-    node.isDestroyed = true;
-    if (!(node instanceof SNElement)) {
-      return;
-    }
-
-    this.elements.delete(node.nodeId);
-    watched.get(node.tag)?.delete(node);
-    for (const child of node.nodes()) this.forget(child);
-    if (node.shadow != null)
-      for (const child of node.shadow.nodes()) this.forget(child);
-  }
 
   private emitSheet(id: number, css: string, scope: number | undefined): void {
     if (scope == null) this.emit(OP.addSheet, id, this.string(css));
@@ -277,8 +296,6 @@ class Bridge {
     this.base = null;
     this.isBaseSynced = false;
     this.title = null;
-    for (const node of this.detached) this.forget(node);
-    this.detached.clear();
     this.syncBase();
     for (const [id, { css, scope }] of this.sheets)
       this.emitSheet(id, css, scope);
@@ -295,7 +312,7 @@ class Bridge {
   }
 
   register(element: SNElement): SNElement {
-    this.elements.set(element.nodeId, element);
+    this.elements.add(element);
     return element;
   }
 
@@ -303,12 +320,8 @@ class Bridge {
     return this.elements.get(id);
   }
 
-  removed(node: SNChild): void {
-    this.detached.add(node);
-  }
-
-  inserted(node: SNChild): void {
-    this.detached.delete(node);
+  collected(id: number): void {
+    this.emit(OP.destroy, id);
   }
 
   addSheet(css: string, scope: number | undefined): number {
@@ -329,15 +342,6 @@ class Bridge {
     for (const listener of flushStarting) listener();
     this.isScheduled = false;
     this.isBaseSynced = false;
-    for (const node of this.detached) {
-      if (node.parent != null) {
-        continue;
-      }
-
-      this.forget(node);
-      this.words.push(OP.destroy, node.nodeId);
-    }
-    this.detached.clear();
     const { title } = roots().document;
     if (title !== this.title) {
       this.title = title;
@@ -366,6 +370,9 @@ export function onLayout(listener: () => void): () => void {
 }
 
 const bridge = new Bridge();
+const lifetimes = new FinalizationRegistry<number>((id) => {
+  bridge.collected(id);
+});
 
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
@@ -617,12 +624,12 @@ export abstract class SNNode extends EventTarget {
   prev: SNChild | null = null;
   assignedTo: SNElement | null = null;
   manualSlot: SNElement | null = null;
-  isDestroyed = false;
   abstract readonly kind: "element" | "text" | "comment" | "fragment";
 
   constructor(nodeId: number) {
     super();
     this.nodeId = nodeId;
+    lifetimes.register(this, nodeId);
   }
 
   get nodeType(): number {
@@ -2951,8 +2958,8 @@ export function watchAttributes(
   attributeWatchers.set(tag, listener);
 }
 
-export function watchElements(tag: string): Set<SNElement> {
-  const found = watched.get(tag) ?? new Set<SNElement>();
+export function watchElements(tag: string): ElementSet {
+  const found = watched.get(tag) ?? new ElementSet();
   watched.set(tag, found);
   return found;
 }
@@ -3518,12 +3525,7 @@ function detach(node: SNChild): void {
 }
 
 function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
-  if (node.isDestroyed)
-    throw new Error(
-      `node ${node.nodeId} was destroyed and cannot be inserted again`,
-    );
   detach(node);
-  bridge.inserted(node);
   const prev = anchor == null ? parent.last : anchor.prev;
   node.parent = parent;
   node.prev = prev;
@@ -3652,10 +3654,6 @@ export function removeNode(node: SNChild, isRecorded = true): void {
 }
 
 function removeNodeNow(node: SNChild, isRecorded: boolean): void {
-  if (node.isDestroyed) {
-    detach(node);
-    return;
-  }
   if (focus.element != null && isShadowIncluding(node, focus.element)) {
     const lost = focus.element;
     focus.element = null;
@@ -3671,7 +3669,6 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   const wasConnected = hooks != null && isConnectedNode(node);
   detach(node);
-  bridge.removed(node);
   bridge.emit(OP.remove, node.nodeId);
   markValidity();
   sheetTextChanged(parent);
@@ -3963,12 +3960,9 @@ function doesMatch(
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
   bridge.flush();
-  const isMatch = host.matches(
-    element.isDestroyed ? html.nodeId : element.nodeId,
-    selector,
-  );
+  const isMatch = host.matches(element.nodeId, selector);
   if (isMatch == null) throw invalidSelector(method, owner, selector);
-  return isMatch && !element.isDestroyed;
+  return isMatch;
 }
 
 function documentQuery(selector: string, method: string): Array<SNElement> {
@@ -4216,10 +4210,6 @@ function syncValidity(): void {
   const invalid: Array<SNElement> = [];
   const owners: Array<SNElement> = [];
   for (const element of validated) {
-    if (element.isDestroyed) {
-      validated.delete(element);
-      continue;
-    }
     if (element.tag === "form" || element.tag === "fieldset") {
       owners.push(element);
       continue;
@@ -4485,7 +4475,7 @@ export function setTopLayer(
     const state =
       (entry?.isModal === true ? MODAL_STATE : 0) |
       (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
-    if (element.layerState === state || element.isDestroyed) continue;
+    if (element.layerState === state) continue;
     element.layerState = state;
     emitState(element);
   }
@@ -5003,7 +4993,6 @@ export function clear(): void {
   resetActivation();
   for (const child of body.nodes()) {
     detach(child);
-    bridge.removed(child);
     bridge.emit(OP.remove, child.nodeId);
     styleChanged(child);
   }

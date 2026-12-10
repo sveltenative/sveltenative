@@ -2421,4 +2421,49 @@ export const probes: Record<string, () => unknown> = {
     dialog.remove();
     return out;
   },
+  async detachedNodes() {
+    const settle = async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const out: Array<unknown> = [];
+    const host = document.createElement("div");
+    host.className = "detached-host";
+    document.body.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = '<input id="a_response" class="field"><p><b>bold</b></p>';
+    const paragraph = document.createElement("section");
+    paragraph.innerHTML = "<span>one</span><span>two</span>";
+    document.body.append(paragraph);
+    host.remove();
+    paragraph.remove();
+    await settle();
+    const input = root.querySelector("input");
+    out.push(
+      host.isConnected,
+      host.matches(".detached-host"),
+      input?.matches("input.field"),
+      root.querySelector("b")?.closest("p")?.localName,
+      root.querySelectorAll("input#a_response, input#a_g_response").length,
+      root.querySelectorAll("#a_response, #b").length,
+      root.querySelectorAll("input, p").length,
+      paragraph.querySelectorAll("span:last-child").length,
+      paragraph.getHTML(),
+      paragraph.textContent,
+    );
+    document.body.append(host);
+    out.push(
+      host.isConnected,
+      getComputedStyle(root.querySelector("b") as Element).fontWeight,
+    );
+    host.remove();
+    await settle();
+    document.body.append(paragraph);
+    out.push(paragraph.isConnected, paragraph.children.length);
+    paragraph.remove();
+    const fragment = document.createDocumentFragment();
+    fragment.append(document.createElement("p"));
+    await settle();
+    out.push(fragment.querySelectorAll("p, div").length);
+    return out;
+  },
 };
