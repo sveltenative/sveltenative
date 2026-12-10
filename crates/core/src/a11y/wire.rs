@@ -95,7 +95,7 @@ pub fn platform_kind(node: &Node) -> Option<u8> {
         Role::Tab => KIND_TAB,
         Role::ListBoxOption | Role::MenuListOption | Role::TreeItem => KIND_OPTION,
         Role::MenuItem => KIND_MENU_ITEM,
-        Role::EmbeddedObject | Role::Iframe => KIND_EMBEDDED,
+        Role::EmbeddedObject | Role::Iframe | Role::IframePresentational => KIND_EMBEDDED,
         _ => return None,
     };
     Some(kind)

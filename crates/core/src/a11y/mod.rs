@@ -1446,6 +1446,9 @@ impl Accessibility {
         };
         let mut role = match role::explicit(element) {
             Some(role::Explicit::Role(role)) => Some(role),
+            Some(role::Explicit::Presentational) if tag == "iframe" => {
+                Some(Role::IframePresentational)
+            }
             Some(role::Explicit::Presentational) if conflict => implicit,
             Some(role::Explicit::Presentational) => None,
             None => implicit,
