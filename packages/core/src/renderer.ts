@@ -1255,6 +1255,10 @@ export class SNElement extends SNContainer {
     return this.attributes.get("for") ?? "";
   }
 
+  set htmlFor(value: string) {
+    writeAttribute(this, "for", value);
+  }
+
   get control(): SNElement | null {
     return this.tag === "label" ? labeledControl(this) : null;
   }

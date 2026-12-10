@@ -111,3 +111,22 @@ it("opens the picker from script only with transient user activation", async () 
   trigger.remove();
   await app.destroy();
 });
+
+it("opens the picker from a label whose htmlFor a script set", async () => {
+  const app = render(Counter);
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "file";
+  input.id = "documents";
+  label.htmlFor = "documents";
+  label.append("Pick documents");
+  document.body.append(label, input);
+  expect(label.getAttribute("for")).toBe("documents");
+  expect(label.control).toBe(input);
+  app.click(label);
+  expect(app.web.pick?.id).toBe(input.nodeId);
+  app.web.cancelPick();
+  label.remove();
+  input.remove();
+  await app.destroy();
+});
