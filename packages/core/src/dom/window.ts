@@ -52,6 +52,7 @@ import { installScripts } from "./script.ts";
 import { Range, Selection } from "./selection.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
+import { installTraversal } from "./traversal.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Entry = {
@@ -847,6 +848,7 @@ export function installWindow(): void {
     ...installAnimations(),
     ...installFonts(),
     ...installStyleSheets(),
+    ...installTraversal(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
