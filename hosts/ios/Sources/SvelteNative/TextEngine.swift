@@ -33,6 +33,7 @@ final class TextEngine {
   private var webFonts: Dictionary<WebKey, CTFont> = [:]
   private var faces: Dictionary<String, Array<WebFace>> = [:]
   private(set) var all: Array<WebFace> = []
+  private(set) var generation = 0
 
   func show(_ list: Array<WebFace>) {
     var previous: Dictionary<String, WebFace> = [:]
@@ -49,6 +50,7 @@ final class TextEngine {
   func reset() {
     fonts = [:]
     webFonts = [:]
+    generation += 1
   }
 
   func measure(_ text: SnStr, _ font: SnFont) -> SnMeasured {

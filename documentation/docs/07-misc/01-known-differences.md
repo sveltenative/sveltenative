@@ -6,7 +6,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Layout
 
-- a percentage `border-radius` resolves against the shorter side of the box for both axes, so `border-radius: 50%` on a box that isn't square draws a pill rather than an ellipse
 - `z-index` only reorders siblings inside the same parent, which means it can't lift an element above content outside a parent that isn't a stacking context (give that parent a `z-index` of its own)
 - `container-type: size` and `inline-size` don't apply size containment, which means a container's size can still depend on its content (give the container a definite size)
 - 3D transforms are flattened to 2D, with `perspective()` dropped as well
@@ -18,19 +17,13 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 - the hosts paint a table's background and border behind its caption too, and draw borders on rows and row groups in the separated border model, where Chromium draws none
 - collapsed table borders draw as two half-width borders in the winning edge's color, which means double, dotted, and dashed collapsed borders look different from Chromium
 
-## Drawing
-
-- a gradient's interpolation hint becomes a single midpoint stop (add the stops yourself)
-- the `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB
-- on Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines
-- on Android, a child with a negative `z-index` draws above the parent's background when the parent scrolls, and above the backgrounds of the parent's ancestors when the parent clips
-
 ## Inline SVG
 
-- masks, filters, patterns, `marker-mid`, `<text>`, `<image>`, `<foreignObject>`, and `<style>` inside an `<svg>` are ignored
-- the geometry properties (like `r`, `cx`, and `d`), `clip-path`, `clip-rule`, and `mask` only work as attributes, not in CSS
-- SVG children ignore `transform-box` and any percentage in `transform-origin`
-- an `<svg>` flex item with only a CSS height and a `viewBox` gets the width that matches its ratio, while Chromium gives it 0
+- the HTML inside a `<foreignObject>` draws above every other shape in its `<svg>`, regardless of document order
+- the HTML inside a `<foreignObject>` ignores the `opacity`, `clip-path`, and `mask` of its SVG ancestors, and isn't drawn inside a masked or filtered group or a `<pattern>`
+- `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
+- `<text>` takes only solid colors for `fill` and `stroke`, and ignores `textLength`, `lengthAdjust`, and vertical writing modes
+- `clip-path` and `mask` apply only to SVG children; HTML elements ignore them
 
 ## Text and fonts
 

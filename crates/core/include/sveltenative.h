@@ -254,6 +254,16 @@ typedef struct {
   float opacity;
   const SnSvgPath *clips;
   size_t clip_count;
+  float rect[4];
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
+  const uint8_t *text;
+  size_t text_len;
+  uint8_t align;
+  bool slice;
+  SnFont font;
+  SnColor stroke_color;
 } SnSvgCommand;
 
 typedef struct {
@@ -348,6 +358,8 @@ SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);
+
+uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
 
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
 

@@ -12,6 +12,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
@@ -23,6 +24,7 @@ import android.graphics.SweepGradient
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -418,6 +420,18 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
   restore()
 }
 
+internal external fun borderDash(dotted: Boolean, thickness: Float, length: Float, closed: Boolean, out: FloatArray): Int
+
+private fun skiaStartPhase(t: Float, b: Float, outer: FloatArray, border: FloatArray, intervals: FloatArray): Float {
+  val radii = insetRadii(outer, FloatArray(4) { border[it] / 2f })
+  val (rx, ry) = radii[0] to radii[1]
+  val arc = if (rx > 0f && ry > 0f) (PI / 4 * (3 * (rx + ry) - sqrt((3 * rx + ry) * (rx + 3 * ry)))).toFloat() else 0f
+  val height = (b - border[2] / 2f) - (t + border[0] / 2f)
+  val distance = max(0f, height - ry - radii[7]) + arc
+  val period = intervals[0] + intervals[1]
+  return if (period > 0f) (period - distance % period) % period else 0f
+}
+
 internal class Edges(val widths: FloatArray, val colors: IntArray, val inner: IntArray, val styles: IntArray)
 
 internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: FloatArray, edges: Edges, fill: Paint) {
@@ -465,17 +479,41 @@ internal fun Canvas.drawBorders(l: Float, t: Float, r: Float, b: Float, outer: F
       1, 2 -> {
         val width = border[side]
         val isDotted = edges.styles[side] == 2
+        val isCurved = (0 until 4).any { outer[it * 2] > 0f && outer[it * 2 + 1] > 0f }
+        val middle = inset(FloatArray(4) { border[it] / 2f })
+        val intervals = FloatArray(2)
+        val line =
+          if (isCurved) {
+            middle
+          } else {
+            val horizontal = side % 2 == 0
+            val at = arrayOf(t + top / 2f, r - right / 2f, b - bottom / 2f, l + left / 2f)[side]
+            if (horizontal) Path().apply { moveTo(l, at); lineTo(r, at) } else Path().apply { moveTo(at, t); lineTo(at, b) }
+          }
+        val length = PathMeasure(line, false).length
+        val kind = borderDash(isDotted, width, length, isCurved, intervals)
+        val stroke = if (kind != 2 && isCurved) maxOf(width, border[(side + 1) % 4], border[(side + 3) % 4]) * 2.2f else width
+        val drawn =
+          if (kind == 2 && !isCurved) {
+            val horizontal = side % 2 == 0
+            val at = arrayOf(t + top / 2f, r - right / 2f, b - bottom / 2f, l + left / 2f)[side]
+            val half = width / 2f
+            if (horizontal) Path().apply { moveTo(l + half, at); lineTo(r - half, at) }
+            else Path().apply { moveTo(at, t + half); lineTo(at, b - half) }
+          } else {
+            line
+          }
         val pen =
           Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = width
+            strokeWidth = stroke
             color = edges.colors[side]
-            strokeCap = if (isDotted) Paint.Cap.ROUND else Paint.Cap.BUTT
-            pathEffect = DashPathEffect(if (isDotted) floatArrayOf(0f, width * 2) else floatArrayOf(width * 3, width * 3), 0f)
+            strokeCap = if (kind == 2) Paint.Cap.ROUND else Paint.Cap.BUTT
+            if (kind != 0) pathEffect = DashPathEffect(intervals, if (isCurved) skiaStartPhase(t, b, outer, border, intervals) else 0f)
           }
         save()
         clipPath(trapezoid)
-        drawPath(inset(FloatArray(4) { border[it] / 2f }), pen)
+        drawPath(drawn, pen)
         restore()
       }
       3 -> {

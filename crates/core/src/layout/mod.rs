@@ -919,6 +919,9 @@ impl<'a> Layout<'a> {
             if ratio.is_some() && style.width.is_none() && style.height.is_none() {
                 node_style.size.width = Dimension::percent(1.0);
             }
+            let mut objects = Vec::new();
+            self.foreign_objects(id, &mut objects);
+            children.extend(objects.into_iter().filter_map(|object| self.visit(object)));
             Content::Vector(ratio)
         } else {
             inline = self.contents(id, style, &mut children);
@@ -949,6 +952,98 @@ impl<'a> Layout<'a> {
         node.cache.clear();
         node.hoisted.clear();
         Some(b)
+    }
+
+    fn foreign_objects(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        for child in self.tree.element_children(id) {
+            let Some(element) = self.tree.element(child).filter(|element| element.svg) else {
+                continue;
+            };
+            if self
+                .style(child)
+                .is_none_or(|style| style.display == Display::None)
+            {
+                continue;
+            }
+            match element.tag.as_str() {
+                "foreignObject" => out.push(child),
+                "g" | "a" | "svg" | "switch" => self.foreign_objects(child, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn lay_out_foreign(&mut self, b: usize, size: Size<f32>) {
+        let Some(element) = self.state.boxes[b].element else {
+            return;
+        };
+        let Some(style) = self.style(element) else {
+            return;
+        };
+        let reference = self
+            .tree
+            .element(element)
+            .and_then(|element| element.attr("viewBox"))
+            .and_then(crate::svg::view_box)
+            .map_or_else(
+                || {
+                    let horizontal = style.border(1)
+                        + style.border(3)
+                        + style.padding[1].resolve(size.width)
+                        + style.padding[3].resolve(size.width);
+                    let vertical = style.border(0)
+                        + style.border(2)
+                        + style.padding[0].resolve(size.width)
+                        + style.padding[2].resolve(size.width);
+                    [size.width - horizontal, size.height - vertical].map(|side| side.max(0.0))
+                },
+                |[_, _, width, height]| [width, height],
+            );
+        for index in 0..self.state.boxes[b].children.len() {
+            let child = self.state.boxes[b].children[index];
+            let Some(object) = self.state.boxes[child]
+                .element
+                .and_then(|id| self.style(id))
+            else {
+                continue;
+            };
+            let side =
+                |len: Option<Len>, basis: f32| len.map_or(0.0, |len| len.resolve(basis).max(0.0));
+            let known = Size {
+                width: side(object.width, reference[0]),
+                height: side(object.height, reference[1]),
+            };
+            let output = self.compute(
+                child,
+                LayoutInput {
+                    run_mode: RunMode::PerformLayout,
+                    sizing_mode: taffy::SizingMode::InherentSize,
+                    axis: taffy::RequestedAxis::Both,
+                    known_dimensions: Size {
+                        width: Some(known.width),
+                        height: Some(known.height),
+                    },
+                    known_dimensions_are_definite: Size {
+                        width: true,
+                        height: true,
+                    },
+                    parent_size: Size {
+                        width: Some(reference[0]),
+                        height: Some(reference[1]),
+                    },
+                    available_space: Size {
+                        width: AvailableSpace::Definite(known.width),
+                        height: AvailableSpace::Definite(known.height),
+                    },
+                    vertical_margins_are_collapsible: taffy::Line::FALSE,
+                },
+                None,
+            );
+            let node = &mut self.state.boxes[child];
+            node.layout.location = Point::ZERO;
+            node.layout.size = known;
+            node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+        }
     }
 
     fn outside_marker(&self, id: NodeId) -> Option<NodeId> {
@@ -1548,6 +1643,12 @@ impl<'a> Layout<'a> {
             });
         output.scrollable_overflow_rect = taffy::ScrollableOverflow::ZERO;
         self.state.boxes[b].style = style;
+        if matches!(content, Content::Vector(_))
+            && inputs.run_mode == RunMode::PerformLayout
+            && !self.state.boxes[b].children.is_empty()
+        {
+            self.lay_out_foreign(b, output.size);
+        }
         output
     }
 

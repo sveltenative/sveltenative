@@ -363,9 +363,15 @@ These properties are not supported:
 
 ## CSS Masking
 
+| Property    | Values               | Not supported                                                                                                                                                                                                                                                                                                                           |
+| ----------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clip-path` | `<url>`, `none`      | `<basic-shape>`, `content-box`, `padding-box`, `border-box`, `margin-box`, `fill-box`, `stroke-box`, `view-box`                                                                                                                                                                                                                         |
+| `clip-rule` | `nonzero`, `evenodd` |                                                                                                                                                                                                                                                                                                                                         |
+| `mask`      | `none`, `<url>`      | `<image>`, `<position>`, `<length-percentage>`, `auto`, `cover`, `contain`, `repeat-x`, `repeat-y`, `repeat`, `space`, `round`, `no-repeat`, `content-box`, `padding-box`, `border-box`, `margin-box`, `fill-box`, `stroke-box`, `view-box`, `no-clip`, `add`, `subtract`, `intersect`, `exclude`, `alpha`, `luminance`, `match-source` |
+
 These properties are not supported:
 
-`clip-path`, `clip-rule`, `mask`, `mask-border`, `mask-border-mode`, `mask-border-outset`, `mask-border-repeat`, `mask-border-slice`, `mask-border-source`, `mask-border-width`, `mask-clip`, `mask-composite`, `mask-image`, `mask-mode`, `mask-origin`, `mask-position`, `mask-repeat`, `mask-size`, `mask-type`
+`mask-border`, `mask-border-mode`, `mask-border-outset`, `mask-border-repeat`, `mask-border-slice`, `mask-border-source`, `mask-border-width`, `mask-clip`, `mask-composite`, `mask-image`, `mask-mode`, `mask-origin`, `mask-position`, `mask-repeat`, `mask-size`, `mask-type`
 
 ## CSS Mobile Text Size Adjustment
 
@@ -531,12 +537,13 @@ These properties are not supported:
 | `rotate`             | `none`, `<angle>`                                                             | `x`, `y`, `z`, `<number>` |
 | `scale`              | `none`, `<number>`, `<percentage>`                                            |                           |
 | `transform`          | `none`, `<transform-list>`                                                    |                           |
+| `transform-box`      | `content-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`             |                           |
 | `transform-origin`   | `<length-percentage>`, `left`, `center`, `right`, `top`, `bottom`, `<length>` |                           |
 | `translate`          | `none`, `<length-percentage>`, `<length>`                                     |                           |
 
 These properties are not supported:
 
-`backface-visibility`, `transform-box`, `transform-style`
+`backface-visibility`, `transform-style`
 
 ## CSS Transitions
 
@@ -625,28 +632,38 @@ These properties are not supported:
 
 ## Scalable Vector Graphics
 
-| Property            | Values                                    | Not supported                                        |
-| ------------------- | ----------------------------------------- | ---------------------------------------------------- |
-| `fill`              | `none`, `<color>`, `<url>`                | `context-fill`, `context-stroke`                     |
-| `fill-opacity`      | `<number>`, `<percentage>`                |                                                      |
-| `fill-rule`         | `nonzero`, `evenodd`                      |                                                      |
-| `stop-color`        | `<color>`                                 |                                                      |
-| `stop-opacity`      | `<number>`, `<percentage>`                |                                                      |
-| `stroke`            | `none`, `<color>`, `<url>`                | `context-fill`, `context-stroke`                     |
-| `stroke-dasharray`  | `none`, `<length-percentage>`, `<number>` |                                                      |
-| `stroke-dashoffset` | `<length-percentage>`, `<number>`         |                                                      |
-| `stroke-linecap`    | `butt`, `round`, `square`                 |                                                      |
-| `stroke-linejoin`   | `miter`, `round`, `bevel`                 | `miter-clip`, `arcs`                                 |
-| `stroke-miterlimit` | `<number>`                                |                                                      |
-| `stroke-opacity`    | `<number>`, `<percentage>`                |                                                      |
-| `stroke-width`      | `<length-percentage>`, `<number>`         |                                                      |
-| `text-rendering`    | Accepted, with no effect                  |                                                      |
-| `vector-effect`     | `none`, `non-scaling-stroke`              | `non-scaling-size`, `non-rotation`, `fixed-position` |
-| `visibility`        | `visible`, `hidden`, `collapse`           |                                                      |
+| Property            | Values                                                                              | Not supported                                        |
+| ------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `cx`                | `<length>`, `<percentage>`                                                          |                                                      |
+| `cy`                | `<length>`, `<percentage>`                                                          |                                                      |
+| `d`                 | `none`                                                                              | `<string>`                                           |
+| `dominant-baseline` | `auto`, `alphabetic`, `ideographic`, `middle`, `central`, `mathematical`, `hanging` | `text-bottom`, `text-top`                            |
+| `fill`              | `none`, `<color>`, `<url>`                                                          | `context-fill`, `context-stroke`                     |
+| `fill-opacity`      | `<number>`, `<percentage>`                                                          |                                                      |
+| `fill-rule`         | `nonzero`, `evenodd`                                                                |                                                      |
+| `r`                 | `<length>`, `<percentage>`                                                          |                                                      |
+| `rx`                | `<length-percentage>`, `auto`                                                       |                                                      |
+| `ry`                | `<length-percentage>`, `auto`                                                       |                                                      |
+| `stop-color`        | `<color>`                                                                           |                                                      |
+| `stop-opacity`      | `<number>`, `<percentage>`                                                          |                                                      |
+| `stroke`            | `none`, `<color>`, `<url>`                                                          | `context-fill`, `context-stroke`                     |
+| `stroke-dasharray`  | `none`, `<length-percentage>`, `<number>`                                           |                                                      |
+| `stroke-dashoffset` | `<length-percentage>`, `<number>`                                                   |                                                      |
+| `stroke-linecap`    | `butt`, `round`, `square`                                                           |                                                      |
+| `stroke-linejoin`   | `miter`, `round`, `bevel`                                                           | `miter-clip`, `arcs`                                 |
+| `stroke-miterlimit` | `<number>`                                                                          |                                                      |
+| `stroke-opacity`    | `<number>`, `<percentage>`                                                          |                                                      |
+| `stroke-width`      | `<length-percentage>`, `<number>`                                                   |                                                      |
+| `text-anchor`       | `start`, `middle`, `end`                                                            |                                                      |
+| `text-rendering`    | Accepted, with no effect                                                            |                                                      |
+| `vector-effect`     | `none`, `non-scaling-stroke`                                                        | `non-scaling-size`, `non-rotation`, `fixed-position` |
+| `visibility`        | `visible`, `hidden`, `collapse`                                                     |                                                      |
+| `x`                 | `<length>`, `<percentage>`                                                          |                                                      |
+| `y`                 | `<length>`, `<percentage>`                                                          |                                                      |
 
 These properties are not supported:
 
-`color-interpolation`, `cx`, `cy`, `d`, `dominant-baseline`, `marker`, `marker-end`, `marker-mid`, `marker-start`, `paint-order`, `path-length`, `r`, `rx`, `ry`, `shape-rendering`, `stroke-color`, `text-anchor`, `x`, `y`
+`color-interpolation`, `marker`, `marker-end`, `marker-mid`, `marker-start`, `paint-order`, `path-length`, `shape-rendering`, `stroke-color`
 
 ## Scroll-driven Animations
 

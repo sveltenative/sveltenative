@@ -41,6 +41,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun svg(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeSvg(handle, id)
 
+  fun svgPixels(id: Int): ByteArray = if (handle == 0L) ByteArray(0) else nativeSvgPixels(handle, id)
+
   fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
 
   fun svgImage(id: Int, width: Float, height: Float): FloatArray =
@@ -267,6 +269,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
+
+  private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray

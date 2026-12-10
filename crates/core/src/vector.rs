@@ -6,6 +6,7 @@ use usvg::tiny_skia_path::{self, PathSegment};
 use crate::paint::{self, Affine};
 use crate::style::{ComputedStyle, Display};
 use crate::svg::{Fallback, SvgPaint};
+use crate::text::TextMeasurer;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::values::{Len, Rgba};
 
@@ -15,7 +16,7 @@ pub const QUAD: u8 = 2;
 pub const CUBIC: u8 = 3;
 pub const CLOSE: u8 = 4;
 
-const PASSTHROUGH: [&str; 44] = [
+const PASSTHROUGH: &[&str] = &[
     "d",
     "x",
     "y",
@@ -41,10 +42,7 @@ const PASSTHROUGH: [&str; 44] = [
     "fr",
     "href",
     "xlink:href",
-    "clip-path",
-    "clip-rule",
     "clipPathUnits",
-    "mask",
     "maskUnits",
     "maskContentUnits",
     "patternUnits",
@@ -59,19 +57,66 @@ const PASSTHROUGH: [&str; 44] = [
     "markerUnits",
     "orient",
     "marker-start",
+    "marker-mid",
     "marker-end",
+    "mask-type",
+    "filter",
+    "filterUnits",
+    "primitiveUnits",
+    "in",
+    "in2",
+    "result",
+    "stdDeviation",
+    "dx",
+    "dy",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+    "color-interpolation-filters",
+    "operator",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "values",
+    "type",
+    "mode",
+    "radius",
+    "baseFrequency",
+    "numOctaves",
+    "seed",
+    "stitchTiles",
+    "scale",
+    "xChannelSelector",
+    "yChannelSelector",
+    "edgeMode",
+    "tableValues",
+    "slope",
+    "intercept",
+    "amplitude",
+    "exponent",
+    "kernelMatrix",
+    "order",
+    "divisor",
+    "bias",
+    "targetX",
+    "targetY",
+    "preserveAlpha",
+    "surfaceScale",
+    "diffuseConstant",
+    "specularConstant",
+    "specularExponent",
+    "kernelUnitLength",
+    "azimuth",
+    "elevation",
+    "pointsAtX",
+    "pointsAtY",
+    "pointsAtZ",
+    "limitingConeAngle",
+    "z",
 ];
 
-const SKIPPED: [&str; 8] = [
-    "style",
-    "title",
-    "desc",
-    "metadata",
-    "script",
-    "text",
-    "foreignObject",
-    "image",
-];
+const SKIPPED: [&str; 5] = ["style", "title", "desc", "metadata", "script"];
 
 const GENERATED: &str = "__sn";
 
@@ -80,6 +125,47 @@ pub struct Markup {
     pub text: String,
     pub ids: HashMap<String, NodeId>,
     pub non_scaling: HashSet<NodeId>,
+    pub wide: HashMap<(NodeId, bool), Rgba>,
+    pub boxes: HashMap<NodeId, [f32; 4]>,
+    pub viewports: HashMap<NodeId, [f32; 2]>,
+    pub images: HashMap<NodeId, Picture>,
+    pub runs: HashMap<String, crate::svg_text::Run>,
+    pub foreign: HashSet<NodeId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub href: String,
+    pub align: u8,
+    pub slice: bool,
+}
+
+fn picture(element: &crate::tree::Element) -> Picture {
+    let aspect = element
+        .attr("preserveAspectRatio")
+        .and_then(|value| value.parse::<svgtypes::AspectRatio>().ok())
+        .unwrap_or_default();
+    Picture {
+        href: element
+            .attr("href")
+            .or_else(|| element.attr("xlink:href"))
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        align: match aspect.align {
+            svgtypes::Align::None => 0,
+            svgtypes::Align::XMinYMin => 1,
+            svgtypes::Align::XMidYMin => 2,
+            svgtypes::Align::XMaxYMin => 3,
+            svgtypes::Align::XMinYMid => 4,
+            svgtypes::Align::XMidYMid => 5,
+            svgtypes::Align::XMaxYMid => 6,
+            svgtypes::Align::XMinYMax => 7,
+            svgtypes::Align::XMidYMax => 8,
+            svgtypes::Align::XMaxYMax => 9,
+        },
+        slice: aspect.slice,
+    }
 }
 
 fn escape(out: &mut String, value: &str) {
@@ -144,11 +230,49 @@ fn paint_attributes(out: &mut String, name: &str, paint: &SvgPaint, opacity: f32
 struct Writer<'a> {
     tree: &'a Tree,
     styles: &'a crate::tree::NodeVec<Option<ComputedStyle>>,
+    measurer: &'a dyn TextMeasurer,
+    root: NodeId,
     reference: [f32; 2],
+    objects: Option<&'a HashMap<String, [[f32; 4]; 2]>>,
+    pending: bool,
     markup: Markup,
 }
 
 impl Writer<'_> {
+    fn runs(&mut self, id: NodeId) {
+        let runs = crate::svg_text::layout(
+            self.tree,
+            self.styles,
+            self.root,
+            id,
+            self.reference,
+            self.measurer,
+        );
+        for run in runs {
+            let name = format!("{GENERATED}run{}", self.markup.runs.len());
+            let out = &mut self.markup.text;
+            out.push_str("<rect");
+            attribute(out, "id", &name);
+            attribute(out, "x", &run.x.to_string());
+            attribute(out, "y", &(run.y - run.ascent).to_string());
+            attribute(out, "width", &run.width.max(0.001).to_string());
+            attribute(
+                out,
+                "height",
+                &(run.ascent + run.descent).max(0.001).to_string(),
+            );
+            attribute(out, "fill", "#000000");
+            attribute(out, "fill-opacity", "0");
+            attribute(out, "stroke", "none");
+            if let Some(local) = run.local {
+                let values: Vec<String> = local.iter().map(f32::to_string).collect();
+                attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            }
+            out.push_str("/>");
+            self.markup.runs.insert(name, run);
+        }
+    }
+
     fn element(&mut self, id: NodeId, size: Option<[f32; 2]>) {
         let Some(element) = self.tree.element(id) else {
             return;
@@ -159,15 +283,29 @@ impl Writer<'_> {
         if SKIPPED.contains(&element.tag.as_str()) {
             return;
         }
+        let is_image = element.tag == "image";
+        if is_image {
+            self.markup.images.insert(id, picture(element));
+        }
+        let is_text = element.tag == "text";
+        let is_foreign = element.tag == "foreignObject";
+        if is_foreign {
+            self.markup.foreign.insert(id);
+        }
+        let written = match element.tag.as_str() {
+            "image" | "foreignObject" => "rect",
+            "text" => "g",
+            tag => tag,
+        };
         let out = &mut self.markup.text;
         out.push('<');
-        out.push_str(&element.tag);
+        out.push_str(written);
         let name = element
             .id
             .clone()
             .unwrap_or_else(|| format!("{GENERATED}{id}"));
         attribute(out, "id", &name);
-        self.markup.ids.insert(name, id);
+        self.markup.ids.insert(name.clone(), id);
         if let Some([width, height]) = size {
             attribute(out, "xmlns", "http://www.w3.org/2000/svg");
             attribute(out, "width", &width.to_string());
@@ -175,12 +313,56 @@ impl Writer<'_> {
         }
         for (key, value) in &element.attrs {
             let is_root_size = size.is_some() && matches!(key.as_str(), "width" | "height");
-            if is_root_size || !PASSTHROUGH.contains(&key.as_str()) {
+            if is_root_size
+                || !PASSTHROUGH.contains(&key.as_str())
+                || crate::svg::maps(&element.tag, key)
+                || (key == "filter" && size.is_none() && !style.paint.filters.is_empty())
+            {
                 continue;
             }
             attribute(out, key.strip_prefix("xlink:").unwrap_or(key), value);
         }
         let svg = &style.svg;
+        let tag = element.tag.as_str();
+        for (key, value) in [
+            ("cx", Some(svg.cx)),
+            ("cy", Some(svg.cy)),
+            ("r", Some(svg.r)),
+            ("rx", svg.rx),
+            ("ry", svg.ry),
+            ("x", Some(svg.x)),
+            ("y", Some(svg.y)),
+            ("width", style.width),
+            ("height", style.height),
+        ] {
+            if let Some(len) = value
+                && crate::svg::maps(tag, key)
+                && (size.is_none() || !matches!(key, "x" | "y"))
+            {
+                attribute(out, key, &length(len));
+            }
+        }
+        if tag == "path"
+            && let Some(data) = &svg.d
+        {
+            attribute(out, "d", data);
+        }
+        if size.is_none()
+            && !style.paint.filters.is_empty()
+            && let Some(filters) = style.css_value("filter")
+        {
+            attribute(out, "filter", &filters);
+        }
+        for (key, url) in [("clip-path", &svg.clip_path), ("mask", &svg.mask)] {
+            if let Some(url) = url {
+                attribute(out, key, &format!("url({url})"));
+            }
+        }
+        attribute(
+            out,
+            "clip-rule",
+            crate::svg::FILL_RULES[usize::from(svg.clip_rule)],
+        );
         let current = style.color;
         if style.display == Display::None {
             attribute(out, "display", "none");
@@ -188,8 +370,23 @@ impl Writer<'_> {
         if !style.visible {
             attribute(out, "visibility", "hidden");
         }
-        paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, current);
-        paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, current);
+        if is_image || is_foreign {
+            attribute(out, "fill", "#000000");
+            attribute(out, "fill-opacity", "0");
+            attribute(out, "stroke", "none");
+        } else {
+            paint_attributes(out, "fill", &svg.fill, svg.fill_opacity, current);
+            paint_attributes(out, "stroke", &svg.stroke, svg.stroke_opacity, current);
+        }
+        for (paint, is_stroke) in [(&svg.fill, false), (&svg.stroke, true)] {
+            if let SvgPaint::Color(color) = paint
+                && color.resolve(current).modern.is_some()
+            {
+                self.markup
+                    .wide
+                    .insert((id, is_stroke), color.resolve(current));
+            }
+        }
         attribute(
             out,
             "fill-rule",
@@ -224,26 +421,68 @@ impl Writer<'_> {
                 &(svg.stop_opacity * color.a).to_string(),
             );
         }
+        let [width, height] = self.reference;
+        let reference = match style.svg.transform_box {
+            0 => Some([0.0, 0.0, width, height]),
+            kind => self
+                .objects
+                .and_then(|objects| objects.get(&name))
+                .map(|boxes| boxes[usize::from(kind % 2 == 0)]),
+        };
+        if size.is_none() {
+            self.markup.viewports.insert(id, self.reference);
+        }
+        if size.is_none()
+            && let Some(reference) = reference
+        {
+            self.markup.boxes.insert(id, reference);
+        }
         if size.is_none() && style.paint.has_transform() {
-            let matrix = paint::affine(&paint::full_matrix(&style.paint, self.reference));
-            let values: Vec<String> = matrix.iter().map(f32::to_string).collect();
-            attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            if let Some([x, y, width, height]) = reference {
+                let (x, y) = (f64::from(x), f64::from(y));
+                let matrix = paint::multiply(
+                    &paint::multiply(
+                        &paint::translation(x, y, 0.0),
+                        &paint::full_matrix(&style.paint, [width, height]),
+                    ),
+                    &paint::translation(-x, -y, 0.0),
+                );
+                let values: Vec<String> =
+                    paint::affine(&matrix).iter().map(f32::to_string).collect();
+                attribute(out, "transform", &format!("matrix({})", values.join(" ")));
+            } else {
+                self.pending = true;
+            }
         }
         if svg.non_scaling_stroke {
             self.markup.non_scaling.insert(id);
         }
         self.markup.text.push('>');
+        if is_text {
+            self.runs(id);
+            self.markup.text.push_str("</g>");
+            return;
+        }
+        if is_foreign {
+            self.markup.text.push_str("</rect>");
+            return;
+        }
         let children: Vec<NodeId> = self
             .tree
             .children(id)
             .filter(|&child| matches!(self.tree.node(child).kind, Kind::Element(_)))
             .collect();
+        let outer = self.reference;
+        if size.is_none() && element.tag == "svg" {
+            self.reference = viewport(element, outer);
+        }
         for child in children {
             self.element(child, None);
         }
+        self.reference = outer;
         let out = &mut self.markup.text;
         out.push_str("</");
-        out.push_str(&element.tag);
+        out.push_str(written);
         out.push('>');
     }
 }
@@ -253,6 +492,7 @@ pub fn markup(
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
     root: NodeId,
     size: [f32; 2],
+    measurer: &dyn TextMeasurer,
 ) -> Markup {
     let reference = tree
         .element(root)
@@ -262,11 +502,81 @@ pub fn markup(
     let mut writer = Writer {
         tree,
         styles,
+        measurer,
+        root,
         reference,
+        objects: None,
+        pending: false,
+        markup: Markup::default(),
+    };
+    writer.element(root, Some(size));
+    if !writer.pending {
+        return writer.markup;
+    }
+    let objects = object_boxes(&writer.markup.text);
+    let mut writer = Writer {
+        tree,
+        styles,
+        measurer,
+        root,
+        reference,
+        objects: Some(&objects),
+        pending: false,
         markup: Markup::default(),
     };
     writer.element(root, Some(size));
     writer.markup
+}
+
+fn viewport(element: &crate::tree::Element, outer: [f32; 2]) -> [f32; 2] {
+    if let Some([_, _, width, height]) = element.attr("viewBox").and_then(crate::svg::view_box) {
+        return [width, height];
+    }
+    let side = |name: &str, outer: f32| {
+        element
+            .attr(name)
+            .and_then(|value| {
+                let value = value.trim();
+                match value.strip_suffix('%') {
+                    Some(pct) => pct
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .map(|pct| pct / 100.0 * outer),
+                    None => value.trim_end_matches("px").parse::<f32>().ok(),
+                }
+            })
+            .unwrap_or(outer)
+    };
+    [side("width", outer[0]), side("height", outer[1])]
+}
+
+fn object_boxes(text: &str) -> HashMap<String, [[f32; 4]; 2]> {
+    fn rect(rect: Option<usvg::Rect>) -> [f32; 4] {
+        rect.map_or([0.0; 4], |rect| {
+            [rect.x(), rect.y(), rect.width(), rect.height()]
+        })
+    }
+    fn walk(group: &usvg::Group, out: &mut HashMap<String, [[f32; 4]; 2]>) {
+        for node in group.children() {
+            if !node.id().is_empty() {
+                out.insert(
+                    node.id().to_owned(),
+                    [rect(node.bounding_box()), rect(node.stroke_bounding_box())],
+                );
+            }
+            if let usvg::Node::Group(child) = node {
+                walk(child, out);
+            }
+        }
+    }
+    let mut out = HashMap::default();
+    if let Ok(tree) =
+        usvg::Tree::from_str(text, &usvg::Options::default(), &usvg::Resolvers::default())
+    {
+        walk(tree.root(), &mut out);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -326,6 +636,33 @@ pub enum Command {
         clips: (usize, usize),
     },
     Pop,
+    Image {
+        node: NodeId,
+        rect: [f32; 4],
+        bitmap: usize,
+    },
+    Shape {
+        node: NodeId,
+        shape: Shape,
+    },
+    Picture {
+        node: NodeId,
+        rect: [f32; 4],
+        transform: Affine,
+        picture: usize,
+    },
+    Text {
+        node: NodeId,
+        run: usize,
+        transform: Affine,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -336,6 +673,10 @@ pub struct DisplayList {
     pub dashes: Vec<f32>,
     pub stops: Vec<(Rgba, f32)>,
     pub clips: Vec<Shape>,
+    pub bitmaps: Vec<Bitmap>,
+    pub pictures: Vec<Picture>,
+    pub runs: Vec<crate::svg_text::Run>,
+    pub foreign: Vec<(NodeId, Affine)>,
 }
 
 impl DisplayList {
@@ -386,6 +727,42 @@ impl DisplayList {
     }
 }
 
+pub fn concat(a: &Affine, b: &Affine) -> Affine {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+impl crate::svg_text::Run {
+    pub fn bounds(&self) -> [f32; 4] {
+        let rect = [
+            self.x,
+            self.y - self.ascent,
+            self.width,
+            self.ascent + self.descent,
+        ];
+        let Some(local) = self.local else {
+            return rect;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (x, y) in [
+            (rect[0], rect[1]),
+            (rect[0] + rect[2], rect[1]),
+            (rect[0], rect[1] + rect[3]),
+            (rect[0] + rect[2], rect[1] + rect[3]),
+        ] {
+            let (x, y) = paint::apply(&local, x, y);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        [x0, y0, x1 - x0, y1 - y0]
+    }
+}
+
 pub fn span((start, count): (usize, usize)) -> Range<usize> {
     start..start + count
 }
@@ -403,7 +780,23 @@ fn affine(transform: usvg::Transform) -> Affine {
 
 struct Flattener<'a> {
     markup: &'a Markup,
+    offset: [f32; 2],
+    scale: f32,
     list: DisplayList,
+}
+
+const MAX_BITMAP_SIDE: f32 = 4096.0;
+
+fn rasterized(node: &usvg::Node) -> bool {
+    let pattern = |paint: Option<&usvg::Paint>| matches!(paint, Some(usvg::Paint::Pattern(_)));
+    match node {
+        usvg::Node::Group(group) => group.mask().is_some() || !group.filters().is_empty(),
+        usvg::Node::Path(path) => {
+            pattern(path.fill().map(usvg::Fill::paint))
+                || pattern(path.stroke().map(usvg::Stroke::paint))
+        }
+        usvg::Node::Image(_) | usvg::Node::Text(_) => true,
+    }
 }
 
 impl Flattener<'_> {
@@ -480,11 +873,56 @@ impl Flattener<'_> {
         })
     }
 
+    fn wide(&self, node: NodeId, is_stroke: bool, paint: Paint) -> Paint {
+        match (paint, self.markup.wide.get(&(node, is_stroke))) {
+            (Paint::Color(color), Some(wide)) => Paint::Color(Rgba {
+                a: color.a,
+                ..*wide
+            }),
+            (paint, _) => paint,
+        }
+    }
+
     fn path(&mut self, path: &usvg::Path, transform: usvg::Transform) {
         if !path.is_visible() {
             return;
         }
         let node = self.markup.ids.get(path.id()).copied().unwrap_or(u32::MAX);
+        if let Some(run) = self.markup.runs.get(path.id()) {
+            if run.fill.is_some() || run.stroke.is_some() {
+                self.list.runs.push(run.clone());
+                let ctm = run.local.map_or(Some(transform), |[a, b, c, d, e, f]| {
+                    usvg::Transform::from_row(a, b, c, d, e, f)
+                        .invert()
+                        .map(|inverse| transform.pre_concat(inverse))
+                });
+                self.list.commands.push(Command::Text {
+                    node: run.owner,
+                    run: self.list.runs.len() - 1,
+                    transform: affine(ctm.unwrap_or(transform)),
+                });
+            }
+            return;
+        }
+        if self.markup.foreign.contains(&node) {
+            let bounds = path.data().bounds();
+            self.list.foreign.push((
+                node,
+                affine(transform.pre_translate(bounds.x(), bounds.y())),
+            ));
+            return;
+        }
+        if let Some(picture) = self.markup.images.get(&node) {
+            let bounds = path.data().bounds();
+            self.list.pictures.push(picture.clone());
+            self.list.commands.push(Command::Picture {
+                node,
+                rect: [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+                transform: affine(transform),
+                picture: self.list.pictures.len() - 1,
+            });
+            return;
+        }
         let non_scaling = self.markup.non_scaling.contains(&node);
         let (data, shape_transform, paint_transform) = if non_scaling {
             let Some(data) = path.data().clone().transform(transform) else {
@@ -502,6 +940,7 @@ impl Flattener<'_> {
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
             if let Some(paint) = this.paint(fill.paint(), fill.opacity().get(), paint_transform) {
+                let paint = this.wide(node, false, paint);
                 this.list
                     .commands
                     .push(Command::Fill { node, shape, paint });
@@ -513,6 +952,7 @@ impl Flattener<'_> {
             else {
                 return;
             };
+            let paint = this.wide(node, true, paint);
             let start = this.list.dashes.len();
             this.list
                 .dashes
@@ -569,6 +1009,82 @@ impl Flattener<'_> {
         }
     }
 
+    fn raster(&mut self, node: &usvg::Node, transform: usvg::Transform) {
+        self.outlines(node, transform);
+        let Some(bounds) = node.abs_layer_bounding_box() else {
+            return;
+        };
+        let scale = self
+            .scale
+            .min(MAX_BITMAP_SIDE / bounds.width())
+            .min(MAX_BITMAP_SIDE / bounds.height());
+        let width = (bounds.width() * scale).ceil().max(1.0);
+        let height = (bounds.height() * scale).ceil().max(1.0);
+        let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(width as u32, height as u32) else {
+            return;
+        };
+        let parent =
+            usvg::Transform::from_translate(-self.offset[0], -self.offset[1]).pre_concat(transform);
+        let placement =
+            usvg::Transform::from_scale(width / bounds.width(), height / bounds.height())
+                .pre_translate(-bounds.x(), -bounds.y())
+                .pre_concat(parent)
+                .pre_translate(bounds.x(), bounds.y());
+        if resvg::render_node(node, placement, &mut pixmap.as_mut()).is_none() {
+            return;
+        }
+        let node_id = self.first_id(node);
+        self.list.bitmaps.push(Bitmap {
+            width: pixmap.width(),
+            height: pixmap.height(),
+            pixels: pixmap.take(),
+        });
+        self.list.commands.push(Command::Image {
+            node: node_id,
+            rect: [
+                bounds.x() + self.offset[0],
+                bounds.y() + self.offset[1],
+                bounds.width(),
+                bounds.height(),
+            ],
+            bitmap: self.list.bitmaps.len() - 1,
+        });
+    }
+
+    fn first_id(&self, node: &usvg::Node) -> NodeId {
+        if let Some(&id) = self.markup.ids.get(node.id()) {
+            return id;
+        }
+        if let usvg::Node::Group(group) = node {
+            for child in group.children() {
+                let id = self.first_id(child);
+                if id != u32::MAX {
+                    return id;
+                }
+            }
+        }
+        u32::MAX
+    }
+
+    fn outlines(&mut self, node: &usvg::Node, transform: usvg::Transform) {
+        match node {
+            usvg::Node::Group(group) => {
+                let transform = transform.pre_concat(group.transform());
+                for child in group.children() {
+                    self.outlines(child, transform);
+                }
+            }
+            usvg::Node::Path(path) => {
+                let Some(&id) = self.markup.ids.get(path.id()) else {
+                    return;
+                };
+                let shape = self.shape(path.data(), affine(transform), 0);
+                self.list.commands.push(Command::Shape { node: id, shape });
+            }
+            _ => {}
+        }
+    }
+
     fn group(&mut self, group: &usvg::Group, transform: usvg::Transform) {
         let transform = transform.pre_concat(group.transform());
         let opacity = group.opacity().get();
@@ -593,6 +1109,7 @@ impl Flattener<'_> {
         }
         for child in group.children() {
             match child {
+                _ if rasterized(child) => self.raster(child, transform),
                 usvg::Node::Group(child) => self.group(child, transform),
                 usvg::Node::Path(path) => self.path(path, transform),
                 _ => {}
@@ -604,9 +1121,11 @@ impl Flattener<'_> {
     }
 }
 
-pub fn build(markup: &Markup, offset: [f32; 2]) -> DisplayList {
+pub fn build(markup: &Markup, offset: [f32; 2], scale: f32) -> DisplayList {
     let mut flattener = Flattener {
         markup,
+        offset,
+        scale,
         list: DisplayList::default(),
     };
     let options = usvg::Options::default();
@@ -636,7 +1155,7 @@ mod tests {
         let markup = tree_of(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path id="check" d="M20 6 9 17l-5-5" fill="none" stroke="#ff0000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
         );
-        let list = build(&markup, [1.0, 2.0]);
+        let list = build(&markup, [1.0, 2.0], 1.0);
         assert_eq!(list.commands.len(), 1);
         let Command::Stroke {
             shape,
@@ -660,7 +1179,7 @@ mod tests {
         let markup = tree_of(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><g opacity="0.5" transform="matrix(1 0 0 1 2 3)"><circle cx="12" cy="12" r="10" fill="#000000"/><rect width="4" height="4" fill="#000000"/></g></svg>"##,
         );
-        let list = build(&markup, [0.0, 0.0]);
+        let list = build(&markup, [0.0, 0.0], 1.0);
         assert!(matches!(
             list.commands[0],
             Command::Push { opacity: 0.5, .. }
@@ -680,7 +1199,7 @@ mod tests {
         let markup = tree_of(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff" stop-opacity="0.5"/></linearGradient><clipPath id="c"><rect width="5" height="5"/></clipPath></defs><g clip-path="url(#c)"><rect width="10" height="10" fill="url(#g)" stroke="#000000" stroke-dasharray="1 2 3"/></g></svg>"##,
         );
-        let list = build(&markup, [0.0, 0.0]);
+        let list = build(&markup, [0.0, 0.0], 1.0);
         let Command::Push { clips, .. } = list.commands[0] else {
             panic!("expected a clip");
         };
@@ -704,5 +1223,126 @@ mod tests {
             &list.dashes[span(stroke.dashes)],
             &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
         );
+    }
+
+    fn sample(list: &DisplayList, x: f32, y: f32) -> [u8; 4] {
+        let Some(&Command::Image { rect, bitmap, .. }) = list
+            .commands
+            .iter()
+            .find(|command| matches!(command, Command::Image { .. }))
+        else {
+            panic!("expected an image");
+        };
+        let bitmap = &list.bitmaps[bitmap];
+        let column = ((x - rect[0]) * bitmap.width as f32 / rect[2]) as usize;
+        let row = ((y - rect[1]) * bitmap.height as f32 / rect[3]) as usize;
+        let at = (row * bitmap.width as usize + column) * 4;
+        [0, 1, 2, 3].map(|channel| bitmap.pixels[at + channel])
+    }
+
+    #[test]
+    fn masks_filters_and_patterns_draw_as_bitmaps() {
+        let mut markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><defs><mask id="m"><rect width="5" height="10" fill="#ffffff"/><rect x="5" width="5" height="10" fill="#808080"/></mask><filter id="f"><feFlood flood-color="#0000ff"/></filter><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="4" fill="#00ff00"/></pattern></defs><g mask="url(#m)"><rect id="masked" width="10" height="10" fill="#ff0000"/></g><g filter="url(#f)"><rect x="20" width="5" height="5" fill="#ff0000"/></g><rect x="30" width="8" height="8" fill="url(#p)"/></svg>"##,
+        );
+        markup.ids.insert("masked".to_owned(), 9);
+        let list = build(&markup, [0.0, 0.0], 2.0);
+        let images = list
+            .commands
+            .iter()
+            .filter(|command| matches!(command, Command::Image { .. }))
+            .count();
+        assert_eq!(images, 3);
+        assert!(list.commands.iter().any(
+            |command| matches!(command, Command::Shape { node: 9, shape } if list.bounds(shape) == Some([0.0, 0.0, 10.0, 10.0]))
+        ));
+        assert_eq!(sample(&list, 2.0, 5.0), [255, 0, 0, 255]);
+        let half = sample(&list, 7.0, 5.0);
+        assert!((100..=156).contains(&half[3]), "{half:?}");
+        let mut filtered = list.clone();
+        filtered
+            .commands
+            .retain(|command| !matches!(command, Command::Image { bitmap: 0, .. }));
+        assert_eq!(sample(&filtered, 21.0, 1.0), [0, 0, 255, 255]);
+        filtered
+            .commands
+            .retain(|command| !matches!(command, Command::Image { bitmap: 1, .. }));
+        assert_eq!(sample(&filtered, 32.5, 1.0), [0, 255, 0, 255]);
+        assert_eq!(sample(&filtered, 31.0, 1.0)[3], 0);
+    }
+
+    #[test]
+    fn images_become_pictures_for_the_host() {
+        let mut markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><g opacity="0.5"><rect id="i" x="2" y="3" width="10" height="5" fill="#000000" fill-opacity="0" stroke="none" transform="matrix(2 0 0 2 1 1)"/></g></svg>"##,
+        );
+        markup.ids.insert("i".to_owned(), 4);
+        markup.images.insert(
+            4,
+            Picture {
+                href: "cat.png".to_owned(),
+                align: 5,
+                slice: true,
+            },
+        );
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        assert!(matches!(
+            list.commands[0],
+            Command::Push { opacity: 0.5, .. }
+        ));
+        assert_eq!(
+            list.commands[1],
+            Command::Picture {
+                node: 4,
+                rect: [2.0, 3.0, 10.0, 5.0],
+                transform: [2.0, 0.0, 0.0, 2.0, 1.0, 1.0],
+                picture: 0,
+            }
+        );
+        assert_eq!(list.pictures[0].href, "cat.png");
+    }
+
+    #[test]
+    fn mid_markers_draw_at_every_inner_vertex() {
+        let markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><defs><marker id="m" markerWidth="2" markerHeight="2" refX="1" refY="1" markerUnits="userSpaceOnUse"><rect width="2" height="2" fill="#ff0000"/></marker></defs><polyline points="0 5 10 5 20 5 30 5" fill="none" stroke="#000000" marker-mid="url(#m)"/></svg>"##,
+        );
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        let marks: Vec<[f32; 4]> = list
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Fill { shape, .. } => list.bounds(shape).map(|[x, y, w, h]| {
+                    let [a, b, c, d, e, f] = shape.transform;
+                    [a * x + c * y + e, b * x + d * y + f, w, h]
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, [[9.0, 4.0, 2.0, 2.0], [19.0, 4.0, 2.0, 2.0]]);
+    }
+
+    #[test]
+    fn wide_gamut_fills_keep_their_color() {
+        let mut markup = tree_of(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect id="r" width="4" height="4" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        );
+        let Some(crate::values::ColorValue::Rgba(wide)) =
+            crate::values::color("color(display-p3 1 0 0)", Rgba::BLACK, false)
+        else {
+            panic!("expected a color");
+        };
+        markup.ids.insert("r".to_owned(), 7);
+        markup.wide.insert((7, false), wide);
+        let list = build(&markup, [0.0, 0.0], 1.0);
+        let Command::Fill {
+            paint: Paint::Color(color),
+            ..
+        } = &list.commands[0]
+        else {
+            panic!("expected a fill");
+        };
+        assert_eq!(color.a, 0.5);
+        assert!(color.extended()[0] > 1.0);
     }
 }
