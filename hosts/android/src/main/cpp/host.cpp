@@ -2227,4 +2227,12 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   env->DeleteGlobalRef(host->measured);
   delete host;
 }
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_PaintKt_borderDash(JNIEnv* env, jclass, jboolean dotted, jfloat thickness,
+                                                                jfloat length, jboolean closed, jfloatArray out) {
+  float intervals[2] = {0, 0};
+  uint8_t kind = sn_border_dash(dotted, thickness, length, closed, intervals);
+  env->SetFloatArrayRegion(out, 0, 2, intervals);
+  return kind;
+}
 }

@@ -323,7 +323,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
 - Every `font-display` value behaves as `swap`.
 - On Android, an element with `mix-blend-mode` clips its own overflowing shadows and outlines, because it blends through a hardware layer.
-- Dashed and dotted borders start their dashes at a different point along each side than Chromium does, so the dashes sit a little off from Chromium's.
 - On Android, a negative `z-index` child of a parent that scrolls draws above the parent's background, and one inside a parent that clips draws above the backgrounds of the parent's ancestors.
 - On Android, a web font's glyph coverage comes from its `cmap` only for format 4 and 12 tables; for other fonts, every character in the `unicode-range` counts as covered.
 - No host draws an image's `alt` text when the image fails to load.

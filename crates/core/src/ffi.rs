@@ -1844,6 +1844,26 @@ fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPai
 }
 
 /// # Safety
+/// `out` must point to two writable floats. Computes Chromium's dash intervals for a dashed or
+/// dotted border side of `thickness` along a path of `length`. Returns 0 when the side draws
+/// solid, 1 for butt-capped dashes, and 2 for round-capped dots; `out` gets the on and off
+/// lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_border_dash(
+    dotted: bool,
+    thickness: f32,
+    length: f32,
+    closed: bool,
+    out: *mut f32,
+) -> u8 {
+    let Some(dash) = paint::border_dash(dotted, thickness, length, closed) else {
+        return 0;
+    };
+    unsafe { std::ptr::copy_nonoverlapping(dash.intervals.as_ptr(), out, 2) };
+    if dash.round { 2 } else { 1 }
+}
+
+/// # Safety
 /// `core` must be live. The result stays valid until the next call on `core`. Commands are in
 /// paint order; every path transform maps path coordinates into the node's border box. `key`
 /// matches the node's `svg` field, and is 0 when the node draws no SVG.

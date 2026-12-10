@@ -349,6 +349,8 @@ SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);
 
+uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
+
 SnSvg sn_core_svg(SnCore *core, uint32_t id);
 
 SnSvg sn_core_svg_image(SnCore *core, uint32_t id, float width, float height);
