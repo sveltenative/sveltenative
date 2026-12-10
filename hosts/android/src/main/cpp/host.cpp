@@ -24,6 +24,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace jsi = facebook::jsi;
@@ -240,7 +241,11 @@ void encodeColor(std::vector<float>& out, SnColor color) {
 void encodePaint(std::vector<float>& out, const SnSvgPaint& paint) {
   out.push_back(paint.kind);
   if (paint.kind == 1) encodeColor(out, paint.color);
-  if (paint.kind < 2) return;
+  if (paint.kind == 4) {
+    out.insert(out.end(), paint.transform, paint.transform + 6);
+    out.insert(out.end(), {static_cast<float>(paint.pixel_width), static_cast<float>(paint.pixel_height)});
+  }
+  if (paint.kind < 2 || paint.kind == 4) return;
   out.insert(out.end(), {paint.start[0], paint.start[1], paint.end[0], paint.end[1], paint.radius, paint.start_radius});
   out.insert(out.end(), paint.transform, paint.transform + 6);
   out.push_back(paint.spread);
@@ -374,7 +379,7 @@ std::vector<float> encodeSvg(const SnSvg& svg) {
       out.insert(out.end(), {command.font.size, static_cast<float>(command.font.weight), command.font.italic ? 1.0f : 0.0f,
                              command.font.letter_spacing});
       encodePaint(out, command.paint);
-      encodeColor(out, command.stroke_color);
+      encodePaint(out, command.stroke_paint);
       out.push_back(command.width);
       for (std::u16string value : {utf16(command.font.family.ptr, command.font.family.len), utf16(command.text, command.text_len),
                                    utf16(command.font.features.ptr, command.font.features.len)}) {
@@ -2313,19 +2318,22 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv*
 JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
                                                                               jint id) {
   SnSvg svg = sn_core_svg(from(handle)->core, static_cast<uint32_t>(id));
-  size_t total = 0;
+  std::vector<std::pair<const uint8_t*, size_t>> parts;
   for (size_t i = 0; i < svg.count; ++i) {
     const SnSvgCommand& command = svg.commands[i];
-    if (command.kind == 4) total += static_cast<size_t>(command.pixel_width) * command.pixel_height * 4;
+    if (command.kind == 4) parts.emplace_back(command.pixels, static_cast<size_t>(command.pixel_width) * command.pixel_height * 4);
+    std::vector<const SnSvgPaint*> paints;
+    if (command.kind <= 1 || command.kind == 6) paints.push_back(&command.paint);
+    if (command.kind == 6) paints.push_back(&command.stroke_paint);
+    for (const SnSvgPaint* paint : paints)
+      if (paint->kind == 4) parts.emplace_back(paint->pixels, static_cast<size_t>(paint->pixel_width) * paint->pixel_height * 4);
   }
+  size_t total = 0;
+  for (const auto& [pixels, size] : parts) total += size;
   jbyteArray out = env->NewByteArray(static_cast<jsize>(total));
   size_t at = 0;
-  for (size_t i = 0; i < svg.count; ++i) {
-    const SnSvgCommand& command = svg.commands[i];
-    if (command.kind != 4) continue;
-    size_t size = static_cast<size_t>(command.pixel_width) * command.pixel_height * 4;
-    env->SetByteArrayRegion(out, static_cast<jsize>(at), static_cast<jsize>(size),
-                            reinterpret_cast<const jbyte*>(command.pixels));
+  for (const auto& [pixels, size] : parts) {
+    env->SetByteArrayRegion(out, static_cast<jsize>(at), static_cast<jsize>(size), reinterpret_cast<const jbyte*>(pixels));
     at += size;
   }
   return out;

@@ -4,11 +4,6 @@ title: Known differences
 
 Within the supported subset of HTML and CSS, Chromium's behavior is the spec, and anything a native app does differently is a bug. These are the differences you can run into today, grouped by area, with a workaround where there is one. The [CSS properties](css-properties) and [HTML elements](html-elements) references list what's outside the subset, and the [compiler warnings](compiler-warnings) flag most of it at build time.
 
-## Inline SVG
-
-- `<image>` or `<text>` isn't drawn when it sits inside a masked group, a filtered group, or a `<pattern>`
-- `<text>` takes only solid colors for `fill` and `stroke`
-
 ## Animations
 
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)

@@ -1,7 +1,6 @@
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -17,13 +16,11 @@ const TRIPLES: Record<string, string> = {
   x86_64: "x86_64-linux-android",
 };
 const root = path.resolve(import.meta.dirname, "..");
-const ndk =
-  process.env.ANDROID_NDK_ROOT ??
-  path.join(os.homedir(), "Library/Android/sdk/ndk/29.0.14206865");
-const host = { darwin: "darwin-x86_64", linux: "linux-x86_64" }[
-  process.platform as "darwin" | "linux"
-];
-const bin = path.join(ndk, "toolchains/llvm/prebuilt", host, "bin");
+const ndk = process.env.ANDROID_NDK_ROOT;
+if (ndk == null) throw new Error("ANDROID_NDK_ROOT is not set");
+const isWindows = process.platform === "win32";
+const host = isWindows ? "windows" : process.platform;
+const bin = path.join(ndk, "toolchains/llvm/prebuilt", `${host}-x86_64`, "bin");
 const api = 28;
 
 const triples = abis.map((abi) => {
@@ -34,7 +31,7 @@ const triples = abis.map((abi) => {
 const installed = new Set(
   execFileSync("rustup", ["target", "list", "--installed"], {
     encoding: "utf8",
-  }).split("\n"),
+  }).split(/\r?\n/),
 );
 const missing = triples.filter((triple) => !installed.has(triple));
 if (missing.length > 0)
@@ -43,7 +40,10 @@ if (missing.length > 0)
 for (const [index, abi] of abis.entries()) {
   const triple = triples[index] ?? "";
   const variable = triple.toUpperCase().replaceAll("-", "_");
-  const clang = path.join(bin, `${triple}${api}-clang`);
+  const clang = path.join(
+    bin,
+    `${triple}${api}-clang${isWindows ? ".cmd" : ""}`,
+  );
   execFileSync(
     "cargo",
     ["build", "-p", "sveltenative-core", "--release", "--target", triple],
@@ -54,7 +54,10 @@ for (const [index, abi] of abis.entries()) {
         ...process.env,
         [`CARGO_TARGET_${variable}_LINKER`]: clang,
         [`CC_${triple.replaceAll("-", "_")}`]: clang,
-        [`AR_${triple.replaceAll("-", "_")}`]: path.join(bin, "llvm-ar"),
+        [`AR_${triple.replaceAll("-", "_")}`]: path.join(
+          bin,
+          `llvm-ar${isWindows ? ".exe" : ""}`,
+        ),
       },
     },
   );

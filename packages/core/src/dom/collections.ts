@@ -2,6 +2,7 @@ import type { SNParent } from "#renderer";
 import {
   document,
   html,
+  interfaces,
   nodesOf,
   slots,
   SNDocument,
@@ -31,25 +32,22 @@ function* tree(root: SNParent): Generator<SNElement> {
   }
 }
 
-function Option(
-  text?: unknown,
-  value?: unknown,
-  defaultSelected?: unknown,
-  selected?: unknown,
-): SNElement {
+function Option(...args: Array<unknown>): SNElement {
+  const target: unknown = new.target;
+  if (target == null)
+    throw new TypeError(
+      "Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
+    );
+  const [text, value, defaultSelected, selected] = args;
   const option = document.createElement("option");
   if (text !== undefined && String(text) !== "")
     option.textContent = String(text);
   if (value !== undefined) option.setAttribute("value", String(value));
-  if (defaultSelected === true) option.setAttribute("selected", "");
-  option.selected = selected === true;
+  const isDefault = Boolean(defaultSelected);
+  if (isDefault) option.setAttribute("selected", "");
+  option.selected = Boolean(selected);
   return option;
 }
-
-Object.defineProperty(Option, Symbol.hasInstance, {
-  value: (value: unknown) =>
-    value instanceof SNElement && slots(value).tag === "option",
-});
 
 function liveCollection(
   root: SNParent,
@@ -235,6 +233,10 @@ function allCollection(): HTMLAllCollection {
 }
 
 export function installCollections(): Record<string, unknown> {
+  Object.defineProperty(Option, "prototype", {
+    value: interfaces.named("HTMLOptionElement").prototype,
+    writable: false,
+  });
   const embeds = liveCollection(html, (element) => isHTML(element, "embed"));
   const collections = {
     images: liveCollection(html, (element) => isHTML(element, "img")),

@@ -513,7 +513,11 @@ impl ComputedStyle {
             aspect_ratio: None,
             aspect_auto: false,
             object_fit: ObjectFit::Fill,
-            object_position: [Len { px: 0.0, pct: 50.0 }; 2],
+            object_position: [Len {
+                px: 0.0,
+                pct: 50.0,
+                expr: 0,
+            }; 2],
             placeholder: None,
             highlight: None,
             z_index: None,
@@ -2324,6 +2328,7 @@ impl ComputedStyle {
                         VerticalAlign::Length(Len {
                             px: l.px,
                             pct: l.pct,
+                            expr: 0,
                         })
                     })
                 })
@@ -2915,9 +2920,46 @@ pub fn supports_declaration(name: &str, value: &str) -> bool {
         )
     };
     !longhands.is_empty()
-        && longhands
-            .iter()
-            .all(|(longhand, v)| is_keyword(v) || scratch.set(longhand, v, &initial, &units))
+        && longhands.iter().all(|(longhand, v)| {
+            is_keyword(v) || (in_range(longhand, v) && scratch.set(longhand, v, &initial, &units))
+        })
+}
+
+fn is_non_negative(name: &str) -> bool {
+    name.starts_with("padding")
+        || name.ends_with("-radius")
+        || (name.ends_with("width") && !name.starts_with("border-image"))
+        || name.ends_with("height")
+        || name.ends_with("-size") && name != "font-size-adjust"
+        || matches!(
+            name,
+            "line-height"
+                | "flex-grow"
+                | "flex-shrink"
+                | "flex-basis"
+                | "row-gap"
+                | "column-gap"
+                | "perspective"
+                | "column-count"
+                | "r"
+                | "rx"
+                | "ry"
+                | "tab-size"
+        )
+}
+
+fn in_range(name: &str, value: &str) -> bool {
+    if name == "font-weight"
+        && let Ok(weight) = value.trim().parse::<f32>()
+    {
+        return (1.0..=1000.0).contains(&weight);
+    }
+    !is_non_negative(name)
+        || values::split_top_level(value, ' ').iter().all(|part| {
+            let mut chars = part.trim().chars();
+            !(chars.next() == Some('-')
+                && chars.next().is_some_and(|c| c.is_ascii_digit() || c == '.'))
+        })
 }
 
 pub(crate) fn substitute(
@@ -3622,6 +3664,11 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
     let mut hints = css::parse_style_attribute(&css);
     for (name, value) in &element.attrs {
         let value = value.trim();
+        let name = match (element.tag.as_str(), name.as_str()) {
+            ("linearGradient" | "radialGradient", "gradientTransform")
+            | ("pattern", "patternTransform") => "transform",
+            _ => name.as_str(),
+        };
         let value = if name == "transform" {
             svg::transform_attribute(value)
         } else if !svg::maps(&element.tag, name) {
@@ -3629,7 +3676,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         } else if name == "d" {
             Some(format!("path(\"{value}\")"))
         } else if matches!(
-            name.as_str(),
+            name,
             "width" | "height" | "font-size" | "letter-spacing" | "word-spacing"
         ) && value.parse::<f32>().is_ok()
         {
@@ -3643,7 +3690,7 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         hints.extend(
             css::parse_style_attribute(&format!("{name}: {value}"))
                 .into_iter()
-                .filter(|declaration| declaration.name == *name),
+                .filter(|declaration| declaration.name == name),
         );
     }
     hints
@@ -3764,6 +3811,26 @@ impl Styler {
         }
         if self.entries.len() != before {
             self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
+            self.rank_entries();
+        }
+    }
+
+    fn rank_entries(&mut self) {
+        self.layers = Layers::default();
+        self.registered.clear();
+        for entry in &mut self.entries {
+            for layer in &entry.sheet.layers {
+                self.layers.register(layer);
+            }
+            for (name, registration) in &entry.sheet.properties {
+                self.registered.insert(name.clone(), registration.clone());
+            }
+            entry.ranks = entry
+                .sheet
+                .rules
+                .iter()
+                .map(|rule| self.layers.rank(rule.layer.as_ref()))
+                .collect();
         }
     }
 

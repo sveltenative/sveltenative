@@ -1,4 +1,3 @@
-import { URL } from "whatwg-url-minimum";
 import { transferList } from "./clone.ts";
 import { define } from "./common.ts";
 import {
@@ -21,6 +20,7 @@ import {
   setRuntimeURL,
   STORAGE,
 } from "./messaging.ts";
+import { URL } from "./url/url.ts";
 import { native, settings } from "./worker-host.ts";
 import {
   receiveStorage,

@@ -1144,6 +1144,68 @@ fn svg_filters_from_attributes_and_css_draw_as_bitmaps() {
 }
 
 #[test]
+fn svg_text_and_images_inside_filters_draw_into_the_bitmap() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "40"), ("height", "20")]);
+    let defs = b.element(svg, "defs", &[]);
+    let filter = b.element(defs, "filter", &[("id", "shift")]);
+    b.element(filter, "feOffset", &[("dx", "0")]);
+    let group = b.element(svg, "g", &[("filter", "url(#shift)")]);
+    b.element(
+        group,
+        "image",
+        &[
+            ("width", "10"),
+            ("height", "10"),
+            ("href", "https://example.test/red.png"),
+        ],
+    );
+    let text = b.element(
+        group,
+        "text",
+        &[
+            ("x", "20"),
+            ("y", "16"),
+            ("font-size", "16"),
+            ("fill", "#0000ff"),
+        ],
+    );
+    b.text(text, "X");
+    let mut core = b.core();
+    core.update();
+    assert_eq!(
+        core.take_wanted_images()
+            .iter()
+            .map(|url| url.to_string())
+            .collect::<Vec<_>>(),
+        ["https://example.test/red.png"]
+    );
+    let pixel = |core: &mut sveltenative_core::Core, x: f32, y: f32| {
+        let list = core.drawing(svg).expect("drawing").clone();
+        list.commands
+            .iter()
+            .find_map(|command| match command {
+                sveltenative_core::vector::Command::Image { rect, bitmap, .. } => {
+                    let bitmap = &list.bitmaps[*bitmap];
+                    let column = ((x - rect[0]) * bitmap.width as f32 / rect[2]) as usize;
+                    let row = ((y - rect[1]) * bitmap.height as f32 / rect[3]) as usize;
+                    let at = (row * bitmap.width as usize + column) * 4;
+                    Some([0, 1, 2, 3].map(|channel| bitmap.pixels[at + channel]))
+                }
+                _ => None,
+            })
+            .expect("a bitmap")
+    };
+    assert_eq!(pixel(&mut core, 5.0, 5.0)[3], 0);
+    assert_eq!(pixel(&mut core, 25.0, 10.0), [0, 0, 255, 255]);
+    let mut red = tiny_skia::Pixmap::new(2, 2).expect("pixmap");
+    red.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+    core.set_image("https://example.test/red.png", Some(red));
+    core.update();
+    assert_eq!(pixel(&mut core, 5.0, 5.0), [255, 0, 0, 255]);
+}
+
+#[test]
 fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
@@ -1174,6 +1236,7 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
                 node,
                 run,
                 transform,
+                ..
             } => {
                 let run = &list.runs[*run];
                 Some((*node, run.text.clone(), run.bounds(), *transform))

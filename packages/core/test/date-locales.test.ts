@@ -113,6 +113,7 @@ async function launch(
     args.push("-AppleLanguages", `(${language})`);
   const child = spawn(chromium.executablePath(), args, {
     stdio: ["ignore", "ignore", "pipe"],
+    env: { ...process.env, LANGUAGE: language.replace("-", "_") },
   });
   const endpoint = await new Promise<string>((resolve, reject) => {
     let output = "";

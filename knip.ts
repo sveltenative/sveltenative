@@ -77,6 +77,6 @@ export default {
       ],
     },
   },
-  ignoreBinaries: ["cbindgen", "rustfmt", "rustup", "sips"],
+  ignoreBinaries: ["cbindgen", "rustc", "rustfmt", "rustup", "sips"],
   compilers: { svelte: scripts },
 } satisfies KnipConfig;

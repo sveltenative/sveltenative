@@ -1,4 +1,4 @@
-import { SNDocument } from "#renderer";
+import { nodeTree, SNDocument } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { Attr, NamedNodeMap } from "./attributes.ts";
@@ -51,20 +51,24 @@ const NodeFilter = Object.defineProperty(
 for (const [name, value] of Object.entries(FILTER_CONSTANTS))
   Object.defineProperty(NodeFilter, name, { enumerable: true, value });
 
+function parentOf(node: TraversalNode): TraversalNode | null {
+  return nodeTree.parent(node);
+}
+
 function firstOf(node: TraversalNode): TraversalNode | null {
-  return node.firstChild ?? null;
+  return nodeTree.first(node);
 }
 
 function lastOf(node: TraversalNode): TraversalNode | null {
-  return node.lastChild ?? null;
+  return nodeTree.last(node);
 }
 
 function nextOf(node: TraversalNode): TraversalNode | null {
-  return node.nextSibling ?? null;
+  return nodeTree.next(node);
 }
 
 function previousOf(node: TraversalNode): TraversalNode | null {
-  return node.previousSibling ?? null;
+  return nodeTree.previous(node);
 }
 
 function following(
@@ -76,7 +80,7 @@ function following(
   for (
     let current: TraversalNode | null = node;
     current != null && current !== root;
-    current = current.parentNode
+    current = parentOf(current)
   ) {
     const sibling = nextOf(current);
     if (sibling != null) return sibling;
@@ -90,7 +94,7 @@ function preceding(
 ): TraversalNode | null {
   if (node === root) return null;
   let sibling = previousOf(node);
-  if (sibling == null) return node.parentNode;
+  if (sibling == null) return parentOf(node);
   for (let child = lastOf(sibling); child != null; child = lastOf(sibling))
     sibling = child;
   return sibling;
@@ -116,7 +120,7 @@ function test(slot: Slot, node: TraversalNode): number {
       `Failed to execute '${slot.method}' on '${slot.owner}': Filter function can't be recursive`,
       "InvalidStateError",
     );
-  if ((slot.whatToShow & (1 << (node.nodeType - 1))) === 0) return SKIP;
+  if ((slot.whatToShow & (1 << (nodeTree.type(node) - 1))) === 0) return SKIP;
   const { filter } = slot;
   if (filter == null) return ACCEPT;
   slot.isActive = true;
@@ -224,7 +228,7 @@ function climb(
   for (let node = from; ;) {
     const sibling = isFirst ? nextOf(node) : previousOf(node);
     if (sibling != null) return sibling;
-    const parent = node.parentNode;
+    const parent = parentOf(node);
     if (parent == null || parent === slot.root || parent === slot.current)
       return null;
     node = parent;
@@ -270,7 +274,7 @@ function siblings(slot: Slot, isNext: boolean): TraversalNode | null {
   for (;;) {
     const scanned = scan(slot, node, isNext);
     if (scanned.isFound) return scanned.node;
-    const parent = scanned.node.parentNode;
+    const parent = parentOf(scanned.node);
     if (parent == null || parent === slot.root || test(slot, parent) === ACCEPT)
       return null;
     node = parent;
@@ -281,7 +285,7 @@ function after(slot: Slot, from: TraversalNode): TraversalNode | null {
   for (
     let node: TraversalNode | null = from;
     node != null;
-    node = node.parentNode
+    node = parentOf(node)
   ) {
     if (node === slot.root) return null;
     const sibling = nextOf(node);
@@ -325,7 +329,7 @@ class TreeWalker {
     const slot = start(this, "parentNode");
     let node: TraversalNode | null = slot.current;
     while (node != null && node !== slot.root) {
-      node = node.parentNode;
+      node = parentOf(node);
       if (node != null && test(slot, node) === ACCEPT)
         return accept(slot, node);
     }
@@ -367,7 +371,7 @@ class TreeWalker {
         if (result === ACCEPT) return accept(slot, node);
         sibling = previousOf(node);
       }
-      const parent = node.parentNode;
+      const parent = parentOf(node);
       if (parent == null || node === slot.root) return null;
       node = parent;
       if (test(slot, node) === ACCEPT) return accept(slot, node);

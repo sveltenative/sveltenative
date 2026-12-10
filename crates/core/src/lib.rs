@@ -6,6 +6,7 @@ pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
+pub mod cssom;
 pub mod device;
 pub mod ffi;
 pub mod font;
@@ -426,6 +427,7 @@ pub struct Core {
     html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
+    image_generation: u64,
     images_changed: bool,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
@@ -494,6 +496,7 @@ impl Core {
             html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
+            image_generation: 0,
             images_changed: false,
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
@@ -588,8 +591,11 @@ impl Core {
     }
 
     pub fn animation_request(&mut self, request: &str) -> String {
-        self.update();
         let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
+        if let Some(answer) = cssom::request(&parsed) {
+            return answer.to_string();
+        }
+        self.update();
         let ops: Vec<serde_json::Value> = match parsed {
             serde_json::Value::Array(list) => list,
             single => vec![single],
@@ -2201,13 +2207,15 @@ impl Core {
             {
                 continue;
             }
-            let markup = match glyph {
+            let mut markup = match glyph {
                 Some((glyph, color)) => vector::Markup {
                     text: glyph::markup(glyph, size, color),
                     ..vector::Markup::default()
                 },
                 None => vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
             };
+            self.resolve_sources(&mut markup);
+            let previous = self.drawings.get(&id);
             if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
             {
                 continue;
@@ -2665,6 +2673,24 @@ impl Core {
         *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
         self.images_changed = true;
         self.dirty = true;
+        self.image_generation += 1;
+        for (&root, drawing) in &self.drawings {
+            if drawing.markup.sources.wanted.iter().any(|href| href == url) {
+                self.redraw.insert(root);
+            }
+        }
+    }
+
+    fn resolve_sources(&mut self, markup: &mut vector::Markup) {
+        if markup.sources.wanted.is_empty() {
+            return;
+        }
+        markup.sources.generation = self.image_generation;
+        for href in markup.sources.wanted.clone() {
+            if let Some(picture) = self.image(&Rc::from(href.as_str())) {
+                markup.sources.insert(&href, &picture);
+            }
+        }
     }
 
     fn image(&mut self, url: &Rc<str>) -> Decoded {
@@ -3038,11 +3064,9 @@ impl Core {
         self.tree
             .element(id)
             .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
-        Some(vector::build(
-            &vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
-            [0.0, 0.0],
-            self.env.scale,
-        ))
+        let mut markup = vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref());
+        self.resolve_sources(&mut markup);
+        Some(vector::build(&markup, [0.0, 0.0], self.env.scale))
     }
 
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
@@ -4599,11 +4623,7 @@ impl Core {
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
         let placement = &placements[index - tree.start];
-        let probe = if tree.plane(index).is_some() {
-            Self::point_probe(lx, ly)
-        } else {
-            Self::probe(placement, x, y)
-        };
+        let probe = Self::probe(placement, x, y);
         if node.id == node.style_of
             && (self
                 .html_clips
@@ -4632,8 +4652,16 @@ impl Core {
                 let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
                 self.clips_node(node, style, probe)
             })
-            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
-                if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
+            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, node: owner, .. })
+            if !self.drawn(*svg).is_some_and(|list| {
+                if *owner != node.id
+                    && self.tree.element(*owner).is_some_and(|element| element.tag == "foreignObject")
+                {
+                    list.within_box(clips, lx, ly)
+                } else {
+                    list.within(clips, lx, ly)
+                }
+            }));
         if let Some(Member {
             role: Role::Run { pieces, .. },
             svg,
@@ -4843,11 +4871,6 @@ impl Core {
             (device::round(x + width) - x).min(width),
             device::round(y + height) - y,
         ]
-    }
-
-    fn point_probe(lx: f32, ly: f32) -> [f32; 4] {
-        let unit = device::units().recip();
-        [lx, ly, lx + unit, ly + unit]
     }
 
     fn overlaps(probe: [f32; 4], rect: [f32; 4]) -> bool {
@@ -5189,7 +5212,7 @@ impl Core {
         let root = self.tree.svg_root(id)?;
         let origin = self.layout_frame(root)?;
         let list = self.drawn(root)?;
-        let mut found: Option<Frame> = None;
+        let mut boxes: Vec<([f32; 4], paint::Affine)> = Vec::new();
         for command in &list.commands {
             let (node, bounds, transform) = match command {
                 vector::Command::Fill { node, shape, .. }
@@ -5207,6 +5230,7 @@ impl Core {
                     node,
                     run,
                     transform,
+                    ..
                 } => (node, Some(list.runs[*run].cells()), transform),
                 _ => continue,
             };
@@ -5219,16 +5243,38 @@ impl Core {
             if current != Some(id) {
                 continue;
             }
-            let Some([x, y, width, height]) = bounds else {
+            let Some(rect) = bounds else {
                 continue;
             };
+            match boxes.last_mut() {
+                Some((last, shared))
+                    if matches!(command, vector::Command::Text { .. })
+                        && shared
+                            .iter()
+                            .zip(transform)
+                            .all(|(a, b)| (a - b).abs() <= 1e-3) =>
+                {
+                    let left = last[0].min(rect[0]);
+                    let top = last[1].min(rect[1]);
+                    *last = [
+                        left,
+                        top,
+                        (last[0] + last[2]).max(rect[0] + rect[2]) - left,
+                        (last[1] + last[3]).max(rect[1] + rect[3]) - top,
+                    ];
+                }
+                _ => boxes.push((rect, *transform)),
+            }
+        }
+        let mut found: Option<Frame> = None;
+        for ([x, y, width, height], transform) in boxes {
             let corners = [
                 (x, y),
                 (x + width, y),
                 (x, y + height),
                 (x + width, y + height),
             ]
-            .map(|(x, y)| paint::apply(transform, x, y));
+            .map(|(x, y)| paint::apply(&transform, x, y));
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
             for (x, y) in corners {
                 x0 = x0.min(x);
@@ -5273,6 +5319,15 @@ impl Core {
     pub fn focus_order(&mut self) -> Vec<NodeId> {
         self.update();
         a11y::Accessibility::focus_order(self)
+    }
+
+    pub(crate) fn edge_frames(&self, id: NodeId) -> Option<(Frame, Frame)> {
+        let start = *self.render_index.get(&id)?;
+        let count = self.fragments(id).len();
+        Some((
+            self.absolute(start, false)?,
+            self.absolute(start + count.checked_sub(1)?, false)?,
+        ))
     }
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {

@@ -118,7 +118,12 @@ export default antfu(
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    files: ["scripts/**", "apps/*/test/**", "tools/oracle/test/**"],
+    files: [
+      "scripts/**",
+      "apps/*/test/**",
+      "tools/oracle/test/**",
+      "packages/core/test/date-locales.test.ts",
+    ],
     rules: { "node/no-process-env": "off" },
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },
@@ -138,6 +143,13 @@ export default antfu(
   {
     files: ["packages/core/src/web/clone.ts", "packages/core/src/web/keys.ts"],
     rules: { "unicorn/prefer-code-point": "off" },
+  },
+  {
+    files: ["packages/core/src/web/url/**"],
+    rules: {
+      "sonarjs/cognitive-complexity": "off",
+      "unicorn/prefer-code-point": "off",
+    },
   },
   {
     files: ["packages/core/src/web/common.ts"],
@@ -182,6 +194,7 @@ export default antfu(
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
+      "packages/core/test/fixtures/url-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",

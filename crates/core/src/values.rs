@@ -7,24 +7,185 @@ use cssparser_color::Color;
 pub struct Len {
     pub px: f32,
     pub pct: f32,
+    pub expr: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Calc {
+    Leaf(Len),
+    Sum(Vec<(Calc, f32)>),
+    Min(Vec<Calc>),
+    Max(Vec<Calc>),
+    Clamp(Box<[Calc; 3]>),
+}
+
+struct Arena {
+    items: Vec<Calc>,
+    index: std::collections::HashMap<String, u32>,
+}
+
+static ARENA: std::sync::LazyLock<std::sync::Mutex<Arena>> = std::sync::LazyLock::new(|| {
+    std::sync::Mutex::new(Arena {
+        items: Vec::new(),
+        index: std::collections::HashMap::new(),
+    })
+});
+
+fn arena() -> std::sync::MutexGuard<'static, Arena> {
+    ARENA
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Calc {
+    fn of(len: Len) -> Self {
+        if len.expr == 0 {
+            Self::Leaf(len)
+        } else {
+            arena().items[len.expr as usize - 1].clone()
+        }
+    }
+
+    fn eval(&self, basis: f32, items: &[Calc]) -> f32 {
+        match self {
+            Self::Leaf(len) if len.expr != 0 => items[len.expr as usize - 1].eval(basis, items),
+            Self::Leaf(len) => len.px + len.pct / 100.0 * basis,
+            Self::Sum(terms) => terms
+                .iter()
+                .map(|(term, weight)| term.eval(basis, items) * weight)
+                .sum(),
+            Self::Min(args) => args
+                .iter()
+                .map(|arg| arg.eval(basis, items))
+                .fold(f32::INFINITY, f32::min),
+            Self::Max(args) => args
+                .iter()
+                .map(|arg| arg.eval(basis, items))
+                .fold(f32::NEG_INFINITY, f32::max),
+            Self::Clamp(args) => {
+                let [low, value, high] = &**args;
+                value
+                    .eval(basis, items)
+                    .min(high.eval(basis, items))
+                    .max(low.eval(basis, items))
+            }
+        }
+    }
+
+    fn css(&self, nested: bool) -> String {
+        let list = |name: &str, args: &[Calc]| {
+            let parts: Vec<String> = args.iter().map(|arg| arg.css(true)).collect();
+            format!("{name}({})", parts.join(", "))
+        };
+        match self {
+            Self::Leaf(len) if nested && len.px != 0.0 && len.pct != 0.0 => {
+                let px = serialize_number(len.px.abs());
+                let sign = if len.px < 0.0 { '-' } else { '+' };
+                format!("{}% {sign} {px}px", serialize_number(len.pct))
+            }
+            Self::Leaf(len) => len.css(),
+            Self::Min(args) => list("min", args),
+            Self::Max(args) => list("max", args),
+            Self::Clamp(args) => list("clamp", &**args),
+            Self::Sum(terms) => {
+                let mut out = String::new();
+                for (index, (term, weight)) in terms.iter().enumerate() {
+                    let text = term.css(true);
+                    let magnitude = weight.abs();
+                    let body = if magnitude == 1.0 {
+                        text
+                    } else {
+                        format!("{} * {text}", serialize_number(magnitude))
+                    };
+                    if index == 0 {
+                        if *weight < 0.0 {
+                            out.push_str(&format!("-1 * {body}"));
+                        } else {
+                            out.push_str(&body);
+                        }
+                    } else {
+                        out.push_str(if *weight < 0.0 { " - " } else { " + " });
+                        out.push_str(&body);
+                    }
+                }
+                if nested { out } else { format!("calc({out})") }
+            }
+        }
+    }
+
+    fn intern(self) -> Len {
+        if let Self::Leaf(len) = self {
+            return len;
+        }
+        let key = format!("{self:?}");
+        let mut arena = arena();
+        let expr = if let Some(&found) = arena.index.get(&key) {
+            found
+        } else {
+            arena.items.push(self);
+            let id = arena.items.len() as u32;
+            arena.index.insert(key, id);
+            id
+        };
+        Len {
+            px: 0.0,
+            pct: f32::MIN_POSITIVE,
+            expr,
+        }
+    }
 }
 
 impl Len {
-    pub const ZERO: Self = Self { px: 0.0, pct: 0.0 };
+    pub const ZERO: Self = Self {
+        px: 0.0,
+        pct: 0.0,
+        expr: 0,
+    };
 
     pub fn px(px: f32) -> Self {
-        Self { px, pct: 0.0 }
+        Self {
+            px,
+            pct: 0.0,
+            expr: 0,
+        }
     }
 
     pub fn resolve(self, basis: f32) -> f32 {
-        self.px + self.pct / 100.0 * basis
+        if self.expr == 0 {
+            self.px + self.pct / 100.0 * basis
+        } else {
+            let arena = arena();
+            arena.items[self.expr as usize - 1].eval(basis, &arena.items)
+        }
     }
 
-    pub const ZERO_PERCENT: Self = Self { px: 0.0, pct: -0.0 };
+    pub fn is_absolute(self) -> bool {
+        self.pct == 0.0 && self.expr == 0
+    }
+
+    pub fn mix(self, a: f32, other: Self, b: f32) -> Self {
+        if self.expr == 0 && other.expr == 0 {
+            Self {
+                px: self.px * a + other.px * b,
+                pct: self.pct * a + other.pct * b,
+                expr: 0,
+            }
+        } else {
+            Calc::Sum(vec![(Calc::of(self), a), (Calc::of(other), b)]).intern()
+        }
+    }
+
+    pub const ZERO_PERCENT: Self = Self {
+        px: 0.0,
+        pct: -0.0,
+        expr: 0,
+    };
 
     pub fn css(self) -> String {
         let px = |v: f32| format!("{}px", serialize_number(v));
-        if self.px == 0.0 && self.pct == 0.0 && self.pct.is_sign_negative() {
+        if self.expr != 0 {
+            Calc::of(self).css(false)
+        } else if self.px == 0.0 && self.pct == 0.0 && self.pct.is_sign_negative() {
             "0%".to_owned()
         } else if self.pct == 0.0 {
             px(self.px)
@@ -67,6 +228,79 @@ impl Units {
 enum Term {
     Num(f32),
     Len(Len),
+    Pow(Len, i32),
+}
+
+fn dims(term: Term) -> (Len, i32) {
+    match term {
+        Term::Num(value) => (Len::px(value), 0),
+        Term::Len(len) => (len, 1),
+        Term::Pow(len, power) => (len, power),
+    }
+}
+
+fn pure(term: Term) -> Option<(f32, i32)> {
+    let (len, power) = dims(term);
+    len.is_absolute().then_some((len.px, power))
+}
+
+fn from_power(value: f32, power: i32) -> Term {
+    from_dims(Len::px(value), power).unwrap_or(Term::Num(value))
+}
+
+fn from_dims(len: Len, power: i32) -> Option<Term> {
+    match power {
+        0 => len.is_absolute().then_some(Term::Num(len.px)),
+        1 => Some(Term::Len(len)),
+        _ => Some(Term::Pow(len, power)),
+    }
+}
+
+fn extreme(name: &str, terms: Vec<Term>) -> Result<Term, Fail> {
+    let is_min = name == "min";
+    let pick = |a: f32, b: f32| if is_min { a.min(b) } else { a.max(b) };
+    if let Some(powers) = terms
+        .iter()
+        .map(|term| pure(*term))
+        .collect::<Option<Vec<_>>>()
+    {
+        let (first, power) = *powers.first().ok_or_else(fail)?;
+        if powers.iter().any(|(_, other)| *other != power) {
+            return Err(fail());
+        }
+        return Ok(from_power(
+            powers.iter().map(|(value, _)| *value).fold(first, pick),
+            power,
+        ));
+    }
+    let lens = lengths(&terms)?;
+    if lens.iter().all(|len| len.expr == 0 && len.px == 0.0) {
+        let first = lens[0].pct;
+        return Ok(Term::Len(Len {
+            px: 0.0,
+            pct: lens.iter().map(|len| len.pct).fold(first, pick),
+            expr: 0,
+        }));
+    }
+    let args = lens.into_iter().map(Calc::of).collect();
+    Ok(Term::Len(
+        if is_min {
+            Calc::Min(args)
+        } else {
+            Calc::Max(args)
+        }
+        .intern(),
+    ))
+}
+
+fn lengths(terms: &[Term]) -> Result<Vec<Len>, Fail> {
+    terms
+        .iter()
+        .map(|term| match term {
+            Term::Len(len) => Ok(*len),
+            _ => Err(fail()),
+        })
+        .collect()
 }
 
 type Fail = ParseError<()>;
@@ -107,6 +341,7 @@ fn term(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
         Token::Percentage { unit_value, .. } => Ok(Term::Len(Len {
             px: 0.0,
             pct: unit_value * 100.0,
+            expr: 0,
         })),
         Token::Dimension { value, unit, .. } => unit_to_px(value, &unit, units)
             .map(|px| Term::Len(Len::px(px)))
@@ -123,38 +358,27 @@ fn term(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
 fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail> {
     match name {
         "calc" => sum(input, units),
-        "min" | "max" => {
-            let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
-            let mut result: Option<Term> = None;
-            for current in terms {
-                result = Some(match (result, current) {
-                    (None, term) => term,
-                    (Some(Term::Num(a)), Term::Num(b)) => {
-                        Term::Num(if name == "min" { a.min(b) } else { a.max(b) })
-                    }
-                    (Some(Term::Len(a)), Term::Len(b)) if a.pct == 0.0 && b.pct == 0.0 => {
-                        Term::Len(Len::px(if name == "min" {
-                            a.px.min(b.px)
-                        } else {
-                            a.px.max(b.px)
-                        }))
-                    }
-                    _ => return Err(fail()),
-                });
-            }
-            result.ok_or_else(fail)
-        }
+        "min" | "max" => extreme(name, input.parse_comma_separated(|arg| sum(arg, units))?),
         "clamp" => {
             let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
-            match terms.as_slice() {
-                [Term::Num(lo), Term::Num(v), Term::Num(hi)] => Ok(Term::Num(v.min(*hi).max(*lo))),
-                [Term::Len(lo), Term::Len(v), Term::Len(hi)]
-                    if lo.pct == 0.0 && v.pct == 0.0 && hi.pct == 0.0 =>
-                {
-                    Ok(Term::Len(Len::px(v.px.min(hi.px).max(lo.px))))
+            let [low, value, high] = terms.as_slice() else {
+                return Err(fail());
+            };
+            if let (Some(low), Some(value), Some(high)) = (pure(*low), pure(*value), pure(*high)) {
+                if low.1 != value.1 || value.1 != high.1 {
+                    return Err(fail());
                 }
-                _ => Err(fail()),
+                return Ok(from_power(value.0.min(high.0).max(low.0), value.1));
             }
+            let lens = lengths(&terms)?;
+            Ok(Term::Len(
+                Calc::Clamp(Box::new([
+                    Calc::of(lens[0]),
+                    Calc::of(lens[1]),
+                    Calc::of(lens[2]),
+                ]))
+                .intern(),
+            ))
         }
         "round" => {
             let strategy = input
@@ -199,12 +423,12 @@ fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail>
         "abs" => match sum(input, units)? {
             Term::Num(value) => Ok(Term::Num(value.abs())),
             Term::Len(len) if len.pct == 0.0 => Ok(Term::Len(Len::px(len.px.abs()))),
-            Term::Len(_) => Err(fail()),
+            Term::Len(_) | Term::Pow(..) => Err(fail()),
         },
         "sign" => match sum(input, units)? {
             Term::Num(value) => Ok(Term::Num(sign(value))),
             Term::Len(len) if len.pct == 0.0 => Ok(Term::Num(sign(len.px))),
-            Term::Len(_) => Err(fail()),
+            Term::Len(_) | Term::Pow(..) => Err(fail()),
         },
         _ => Err(fail()),
     }
@@ -230,33 +454,48 @@ fn stepped(
     }
 }
 
+fn scale(term: Term, factor: f32) -> Term {
+    match term {
+        Term::Num(value) => Term::Num(value * factor),
+        Term::Pow(len, power) => Term::Pow(len.mix(factor, Len::ZERO, 0.0), power),
+        Term::Len(len) => Term::Len(len.mix(factor, Len::ZERO, 0.0)),
+    }
+}
+
 fn product(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
     let mut left = term(input, units)?;
     loop {
         let state = input.state();
-        let op = match input.next() {
-            Ok(Token::Delim('*')) => '*',
-            Ok(Token::Delim('/')) => '/',
+        let divide = match input.next() {
+            Ok(Token::Delim('*')) => false,
+            Ok(Token::Delim('/')) => true,
             _ => {
                 input.reset(&state);
                 return Ok(left);
             }
         };
         let right = term(input, units)?;
-        left = match (left, right, op) {
-            (Term::Num(a), Term::Num(b), '*') => Term::Num(a * b),
-            (Term::Num(a), Term::Num(b), _) => Term::Num(a / b),
-            (Term::Len(a), Term::Num(b), '*') | (Term::Num(b), Term::Len(a), '*') => {
-                Term::Len(Len {
-                    px: a.px * b,
-                    pct: a.pct * b,
-                })
+        left = match (left, right, divide) {
+            (_, Term::Num(b), true) => scale(left, 1.0 / b),
+            (_, Term::Num(b), false) => scale(left, b),
+            (Term::Num(a), _, false) => scale(right, a),
+            _ => {
+                let (a, a_power) = dims(left);
+                let (b, b_power) = dims(right);
+                let (len, factor, power) = if divide {
+                    if !b.is_absolute() || b.px == 0.0 {
+                        return Err(fail());
+                    }
+                    (a, 1.0 / b.px, a_power - b_power)
+                } else if b.is_absolute() {
+                    (a, b.px, a_power + b_power)
+                } else if a.is_absolute() {
+                    (b, a.px, a_power + b_power)
+                } else {
+                    return Err(fail());
+                };
+                from_dims(len.mix(factor, Len::ZERO, 0.0), power).ok_or_else(fail)?
             }
-            (Term::Len(a), Term::Num(b), '/') => Term::Len(Len {
-                px: a.px / b,
-                pct: a.pct / b,
-            }),
-            _ => return Err(fail()),
         };
     }
 }
@@ -276,10 +515,8 @@ fn sum(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
         let right = product(input, units)?;
         left = match (left, right) {
             (Term::Num(a), Term::Num(b)) => Term::Num(a + sign * b),
-            (Term::Len(a), Term::Len(b)) => Term::Len(Len {
-                px: a.px + sign * b.px,
-                pct: a.pct + sign * b.pct,
-            }),
+            (Term::Pow(a, x), Term::Pow(b, y)) if x == y => Term::Pow(a.mix(1.0, b, sign), x),
+            (Term::Len(a), Term::Len(b)) => Term::Len(a.mix(1.0, b, sign)),
             (Term::Len(a), Term::Num(b)) | (Term::Num(b), Term::Len(a)) if b == 0.0 => Term::Len(a),
             _ => return Err(fail()),
         };
@@ -294,14 +531,14 @@ pub fn length(value: &str, units: &Units) -> Option<Len> {
     whole(value, |input| match term(input, units)? {
         Term::Len(len) => Ok(len),
         Term::Num(0.0) => Ok(Len::ZERO),
-        Term::Num(_) => Err(fail()),
+        Term::Num(_) | Term::Pow(..) => Err(fail()),
     })
 }
 
 pub fn number(value: &str, units: &Units) -> Option<f32> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(number),
-        Term::Len(_) => Err(fail()),
+        Term::Len(_) | Term::Pow(..) => Err(fail()),
     })
 }
 
@@ -317,6 +554,7 @@ pub fn number_or_length(value: &str, units: &Units) -> Option<Result<f32, Len>> 
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(Ok(number)),
         Term::Len(len) => Ok(Err(len)),
+        Term::Pow(..) => Err(fail()),
     })
 }
 
@@ -819,7 +1057,11 @@ pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
 }
 
 pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
-    let percent = |pct: f32| Len { px: 0.0, pct };
+    let percent = |pct: f32| Len {
+        px: 0.0,
+        pct,
+        expr: 0,
+    };
     let component = |word: &str| -> Option<(Len, Option<bool>)> {
         match word {
             "left" => Some((percent(0.0), Some(true))),
@@ -842,6 +1084,44 @@ pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
         [first, second] => {
             let (a, a_axis) = component(first)?;
             let (b, b_axis) = component(second)?;
+            match (a_axis, b_axis) {
+                (Some(false), Some(false)) | (Some(true), Some(true)) => None,
+                (Some(false), _) | (_, Some(true)) => Some([b, a]),
+                _ => Some([a, b]),
+            }
+        }
+        parts if parts.len() <= 4 => {
+            let mut groups: Vec<(&str, Option<Len>)> = Vec::new();
+            for word in parts {
+                if matches!(*word, "left" | "right" | "top" | "bottom" | "center") {
+                    groups.push((word, None));
+                } else {
+                    let last = groups.last_mut()?;
+                    if last.1.is_some() || last.0 == "center" {
+                        return None;
+                    }
+                    last.1 = Some(length(word, units)?);
+                }
+            }
+            let edge = |(word, offset): (&str, Option<Len>)| -> (Len, Option<bool>) {
+                let offset = offset.unwrap_or(percent(0.0));
+                let far = Len {
+                    px: -offset.px,
+                    pct: 100.0 - offset.pct,
+                    expr: 0,
+                };
+                match word {
+                    "left" => (offset, Some(true)),
+                    "right" => (far, Some(true)),
+                    "top" => (offset, Some(false)),
+                    "bottom" => (far, Some(false)),
+                    _ => (percent(50.0), None),
+                }
+            };
+            let [first, second] = groups[..] else {
+                return None;
+            };
+            let ((a, a_axis), (b, b_axis)) = (edge(first), edge(second));
             match (a_axis, b_axis) {
                 (Some(false), Some(false)) | (Some(true), Some(true)) => None,
                 (Some(false), _) | (_, Some(true)) => Some([b, a]),

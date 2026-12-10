@@ -1,34 +1,33 @@
-import { URL } from "whatwg-url-minimum";
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { define, native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
 import { createStorage, sessionBackend } from "./storage.ts";
+import { URL } from "./url/url.ts";
 
-const origin = new URL(native?.url ?? native?.baseURL ?? "about:blank").origin;
+const page = new URL(native?.url ?? native?.baseURL ?? "about:blank");
+const origin = page.origin;
 
 define("localStorage", createStorage(native?.storage ?? null));
 define("sessionStorage", createStorage(sessionBackend(origin)));
 
-if (native?.baseURL != null) {
-  const base = new URL(native.baseURL);
+if (native?.baseURL != null)
   define(
     "location",
     Object.freeze({
-      href: base.href,
-      origin: base.origin,
-      protocol: base.protocol,
-      host: base.host,
-      hostname: base.hostname,
-      port: base.port,
-      pathname: base.pathname,
-      search: base.search,
-      hash: base.hash,
-      toString: () => base.href,
+      href: page.href,
+      origin: page.origin,
+      protocol: page.protocol,
+      host: page.host,
+      hostname: page.hostname,
+      port: page.port,
+      pathname: page.pathname,
+      search: page.search,
+      hash: page.hash,
+      toString: () => page.href,
     }),
   );
-}
 
 const dataStore = hostDataStore(origin);
 if (dataStore != null) {

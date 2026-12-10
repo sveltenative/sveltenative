@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
 import { FormData } from "#web/form-data";
@@ -18,7 +18,7 @@ host.url = ORIGIN;
 installWindow();
 Reflect.set(globalThis, "FormData", FormData);
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({

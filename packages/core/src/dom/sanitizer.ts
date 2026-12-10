@@ -1,6 +1,7 @@
 import type { SNNode } from "#renderer";
 import {
   document,
+  nodeTree,
   SNComment,
   SNElement,
   SNProcessingInstruction,
@@ -747,7 +748,7 @@ function sanitizeChild(config: Config, child: SNNode): void {
   }
   sanitize(config, child);
   if (verdict === "unwrap") {
-    invoke(child, "replaceWith", ...child.childNodes);
+    invoke(child, "replaceWith", ...nodeTree.children(child));
     return;
   }
   const content = templateContent(child);

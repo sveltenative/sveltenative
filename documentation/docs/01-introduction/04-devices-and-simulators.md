@@ -19,6 +19,8 @@ A browser tab that you open at the dev server's address shows the web version to
 
 ## iOS simulators
 
+Because iOS simulators run only on a Mac, Windows developers use the `android`, `web`, and `headless` devices instead.
+
 `ios` launches the dev app on the booted simulator. If more than one is booted, or you want one that isn't, name it with `--on` (by name or by UDID). The command boots it if it needs to. If this is the first launch on a simulator, or the first launch after you update Svelte Native, the command builds the dev app and installs it:
 
 ```sh

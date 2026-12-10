@@ -62,7 +62,5 @@ export function rebuildCommand(
   app?: string,
 ): string {
   const target = app == null ? "" : ` ${app}`;
-  return platform === "ios"
-    ? `SN_SIMULATOR=${device} pnpm dev-app:ios${target}`
-    : `SN_EMULATOR=${device} pnpm dev-app:android${target}`;
+  return `pnpm dev-app:${platform} --device ${device}${target}`;
 }

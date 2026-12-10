@@ -10,6 +10,7 @@ import {
   insertIntoDocument,
   isTextControl,
   linked,
+  nodeTree,
   removeNode,
   replaceAll,
   retarget,
@@ -271,7 +272,7 @@ function isEditable(element: SNElement | null): boolean {
   for (
     let current: SNElement | null = element;
     current != null;
-    current = current.parentElement
+    current = nodeTree.element(current)
   ) {
     const value = slots(current).attributes.get("contenteditable");
     if (value == null) continue;
@@ -286,7 +287,7 @@ export function isContentEditable(element: SNElement): boolean {
   return (
     isEditable(element) ||
     (element.isConnected &&
-      Reflect.get(element.ownerDocument ?? document, "designMode") === "on")
+      Reflect.get(nodeTree.owner(element) ?? document, "designMode") === "on")
   );
 }
 

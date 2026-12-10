@@ -1,0 +1,23 @@
+{
+  "name": "@sveltenative/core-linux-arm64-musl",
+  "version": "0.0.0",
+  "license": "MIT",
+  "main": "sveltenative.node",
+  "files": [
+    "sveltenative.node"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "musl"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "directory": "crates/node/npm/linux-arm64-musl"
+  }
+}

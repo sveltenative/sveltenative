@@ -210,6 +210,9 @@ importers:
       acorn:
         specifier: 8.19.0
         version: 8.19.0
+      cross-spawn:
+        specifier: 8.0.0
+        version: 8.0.0
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.7.0)
@@ -383,7 +386,17 @@ importers:
 
   crates/node/npm/darwin-x64: {}
 
+  crates/node/npm/linux-arm64-gnu: {}
+
+  crates/node/npm/linux-arm64-musl: {}
+
   crates/node/npm/linux-x64-gnu: {}
+
+  crates/node/npm/linux-x64-musl: {}
+
+  crates/node/npm/win32-arm64-msvc: {}
+
+  crates/node/npm/win32-x64-msvc: {}
 
   hosts/android: {}
 
@@ -406,6 +419,9 @@ importers:
       create-sveltenative:
         specifier: workspace:*
         version: link:../create
+      cross-spawn:
+        specifier: 8.0.0
+        version: 8.0.0
       hermes-compiler:
         specifier: 260318099.0.9
         version: 260318099.0.9
@@ -496,9 +512,6 @@ importers:
       web-streams-polyfill:
         specifier: 4.5.1
         version: 4.5.1
-      whatwg-url-minimum:
-        specifier: 0.2.0
-        version: 0.2.0
       ws:
         specifier: ^8.23.1
         version: 8.23.1
@@ -553,9 +566,24 @@ importers:
       '@sveltenative/core-darwin-x64':
         specifier: workspace:*
         version: link:../../crates/node/npm/darwin-x64
+      '@sveltenative/core-linux-arm64-gnu':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-gnu
+      '@sveltenative/core-linux-arm64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-musl
       '@sveltenative/core-linux-x64-gnu':
         specifier: workspace:*
         version: link:../../crates/node/npm/linux-x64-gnu
+      '@sveltenative/core-linux-x64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-x64-musl
+      '@sveltenative/core-win32-arm64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-arm64-msvc
+      '@sveltenative/core-win32-x64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-x64-msvc
     publishDirectory: dist
 
   packages/create:
@@ -1966,6 +1994,10 @@ packages:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
+  cross-spawn@8.0.0:
+    resolution: {integrity: sha512-2/KkEzBTPqb9q9+cS43hbAmkAeD9WDSNAwXbwJz4bRbntJnMpFamzCCDfhzgGIp8HnZ8dkSmhPpcHGWTGlqd3g==}
+    engines: {node: '>=22.13.0'}
+
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
     engines: {node: '>= 12'}
@@ -2995,6 +3027,10 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
+  path-key@4.0.0:
+    resolution: {integrity: sha512-haREypq7xkM7ErfgIyA0z+Bj4AGKlMSdlQE2jvJo6huWD1EdkKYV+G/T4nq0YEF2vgTT8kqMFKo1uHn950r4SQ==}
+    engines: {node: '>=12'}
+
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
@@ -3505,9 +3541,6 @@ packages:
   web-streams-polyfill@4.5.1:
     resolution: {integrity: sha512-pFmV/G8K9uKW3I3xx3vqpKYLBer7K1wZej5uU66zhtjzG1bfE6e+OHNxhmGb9UsXe+geX4/lndxJDgs7wbYO9g==}
     engines: {node: '>= 8'}
-
-  whatwg-url-minimum@0.2.0:
-    resolution: {integrity: sha512-BtjXU1caNcCFfETP2DhqSeVPfRDl2MTUitI107RE34rJXjR/izfUtR5IoTFOK1WqjNLXbbeqaCH/mQAOLjpc8g==}
 
   which@2.0.2:
     resolution: {integrity: sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==}
@@ -4725,6 +4758,11 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  cross-spawn@8.0.0:
+    dependencies:
+      path-key: 4.0.0
+      shebang-command: 2.0.0
 
   data-uri-to-buffer@4.0.1: {}
 
@@ -6002,6 +6040,8 @@ snapshots:
 
   path-key@3.1.1: {}
 
+  path-key@4.0.0: {}
+
   pathe@2.0.3: {}
 
   picocolors@1.1.1: {}
@@ -6446,8 +6486,6 @@ snapshots:
   web-streams-polyfill@3.3.3: {}
 
   web-streams-polyfill@4.5.1: {}
-
-  whatwg-url-minimum@0.2.0: {}
 
   which@2.0.2:
     dependencies:

@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build, createBuilder, parseSync, Visitor } from "vite";
+import { build, createBuilder, normalizePath, parseSync, Visitor } from "vite";
 import { cached, TARGET } from "./plugins.ts";
 import { RUNTIME_PATH } from "./web/messaging.ts";
 
@@ -35,8 +35,8 @@ const MANIFEST_FILE = "__sveltenative/workers.json";
 const WORKER_PATH = "/__sveltenative/worker";
 
 const EXT = path.extname(import.meta.filename);
-const RUNTIME = fileURLToPath(
-  new URL(`web/worker-runtime${EXT}`, import.meta.url),
+const RUNTIME = normalizePath(
+  fileURLToPath(new URL(`web/worker-runtime${EXT}`, import.meta.url)),
 );
 const WORKER_QUERY = /[?&]worker(?:&|$)/;
 const URL_QUERY = /[?&]url(?:&|$)/;
@@ -279,7 +279,9 @@ export function workerPlugins(context: WorkerFiles): Array<Plugin> {
         for (const script of scripts) {
           const target = script.spec.startsWith("/")
             ? script.spec
-            : fileURLToPath(new URL(script.spec, pathToFileURL(file)));
+            : normalizePath(
+                fileURLToPath(new URL(script.spec, pathToFileURL(file))),
+              );
           const resolved = await this.resolve(target, id);
           if (resolved == null) continue;
           const url = await workerURL(
@@ -321,7 +323,7 @@ export function serveWorkers(
   const bundles = new Map<string, Promise<Bundle>>();
   const watched = new Map<string, Set<string>>();
   server.watcher.on("change", (file) => {
-    const entries = watched.get(path.resolve(file));
+    const entries = watched.get(normalizePath(path.resolve(file)));
     if (entries == null) return;
     for (const entry of entries) bundles.delete(entry);
     server.environments.native?.hot.send({ type: "full-reload" });
@@ -347,9 +349,10 @@ export function serveWorkers(
     try {
       const result = await bundle;
       for (const file of result.files) {
-        const set = watched.get(file) ?? new Set<string>();
+        const key = normalizePath(file);
+        const set = watched.get(key) ?? new Set<string>();
         set.add(entry);
-        watched.set(file, set);
+        watched.set(key, set);
         server.watcher.add(file);
       }
       return result;
@@ -366,7 +369,12 @@ export function serveWorkers(
       request.url ?? "/",
       "http://localhost",
     ).searchParams.get("entry");
-    if (entry == null || path.relative(root, entry).startsWith("..")) {
+    const relative = path.relative(root, entry ?? "");
+    if (
+      entry == null ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative)
+    ) {
       response.statusCode = 404;
       response.end();
       return;

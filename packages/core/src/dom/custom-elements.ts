@@ -9,6 +9,7 @@ import {
   isConnectedNode,
   isCustomName,
   isDisabledControl,
+  isMainDocumentNode,
   reacting,
   revalidate,
   setCustomHooks,
@@ -128,6 +129,7 @@ function customCall(
 }
 
 function lookup(element: SNElement): Definition | undefined {
+  if (!isMainDocumentNode(element)) return;
   const definition = byName.get(
     slots(element).customName ?? slots(element).tag,
   );

@@ -5,6 +5,58 @@ import { svgProbes } from "./svg-probes.ts";
 
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
+  shadowedTreeNames() {
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<p>before</p><form><input name="parentNode"><input name="childNodes"><input name="nodeType"><input name="firstChild"><input name="nextSibling"><input name="parentElement"><input name="ownerDocument"><span>text</span></form><p>after</p>';
+    document.body.append(box);
+    const form = box.querySelector("form")!;
+    const span = form.querySelector("span")!;
+    const isShadowed =
+      Reflect.get(form, "parentNode") instanceof HTMLInputElement;
+    const range = document.createRange();
+    range.setStart(span, 0);
+    range.setEnd(box, 3);
+    form.querySelector("input")?.remove();
+    span.before(document.createElement("i"));
+    const ranged = [
+      range.startContainer.nodeName,
+      range.startOffset,
+      range.endContainer.nodeName,
+      range.endOffset,
+      range.toString(),
+    ];
+    range.selectNode(form);
+    range.deleteContents();
+    box.insertBefore(form, box.lastChild);
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT);
+    const walked: Array<string> = [];
+    for (let node = walker.nextNode(); node != null; node = walker.nextNode())
+      walked.push(node.nodeName);
+    const path: Array<string> = [];
+    span.addEventListener("ping", (event) => {
+      for (const target of event.composedPath())
+        path.push(target instanceof Node ? target.nodeName : "window");
+    });
+    span.dispatchEvent(new Event("ping", { bubbles: true, composed: true }));
+    span.insertAdjacentHTML("afterend", "<b>new</b>");
+    form.insertAdjacentHTML("afterbegin", "<em>first</em>");
+    const inserted = [...form.children].map((element) => element.tagName);
+    const hasChildren = form.hasChildNodes();
+    const closest = span.closest("div")?.nodeName;
+    const rendered = [Reflect.get(span, "innerText"), span.isContentEditable];
+    box.remove();
+    return {
+      shadowed: isShadowed,
+      ranged,
+      walked,
+      path,
+      inserted,
+      hasChildren,
+      closest,
+      rendered,
+    };
+  },
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");
@@ -1957,6 +2009,65 @@ export const probes: Record<string, () => unknown> = {
       sheet?.cssRules[1] instanceof CSSConditionRule,
       sheet?.cssRules[0] instanceof CSSRule,
     ];
+    style.remove();
+    return out;
+  },
+  fontFaceDescriptors() {
+    const style = document.createElement("style");
+    style.textContent = "@font-face { font-family: X; }";
+    document.head.append(style);
+    const face = style.sheet?.cssRules[0] as CSSFontFaceRule;
+    const cases: Array<[string, string]> = [
+      ["src", "url(/a.woff2)"],
+      ["src", "url(a.woff2) format('woff2'), local(Foo Bar)"],
+      ["src", "URL(a.woff2) FORMAT(woff2)"],
+      ["font-family", "'Probe Sans'"],
+      ["font-family", "Probe   Sans"],
+      ["font-weight", "300 700"],
+      ["font-weight", "BOLD"],
+      ["font-style", "oblique 10deg 20deg"],
+      ["unicode-range", "U+0000-00FF, u+0131"],
+      ["unicode-range", "U+4??"],
+      ["font-display", "SWAP"],
+      ["font-stretch", "condensed"],
+      ["ascent-override", "90%"],
+      ["src", "bogus"],
+      ["font-weight", "1001"],
+    ];
+    const out: Array<unknown> = [];
+    for (const [name, value] of cases) {
+      face.style.setProperty(name, value);
+      out.push([name, face.style.getPropertyValue(name)]);
+    }
+    out.push(face.cssText);
+    style.remove();
+    return out;
+  },
+  fontFaceWithoutSource() {
+    const style = document.createElement("style");
+    style.textContent =
+      "@font-face { font-family: Missing; } @font-face { font-family: Empty; src: ; font-weight: 300; } .uses { font-family: Missing, Empty; }";
+    document.head.append(style);
+    const target = document.createElement("p");
+    target.className = "uses";
+    target.textContent = "Text";
+    document.body.append(target);
+    const rules = Array.from(
+      style.sheet?.cssRules ?? [],
+      (rule) => rule.cssText,
+    );
+    const face = style.sheet?.cssRules[0] as CSSFontFaceRule;
+    face.style.setProperty("src", "url(/missing.woff2)");
+    const afterSet = face.cssText;
+    face.style.removeProperty("src");
+    const out = [
+      rules,
+      afterSet,
+      face.cssText,
+      getComputedStyle(target).fontFamily,
+      target.getBoundingClientRect().height > 0,
+    ];
+    target.remove();
     style.remove();
     return out;
   },
@@ -4218,6 +4329,884 @@ export const probes: Record<string, () => unknown> = {
       }),
     };
     box.remove();
+    return out;
+  },
+  focusEventSequence() {
+    const box = document.createElement("div");
+    box.innerHTML = '<input id="x"><input id="y">';
+    document.body.append(box);
+    const log: Array<string> = [];
+    const controller = new AbortController();
+    for (const type of [
+      "blur",
+      "focusout",
+      "DOMFocusOut",
+      "focus",
+      "focusin",
+      "DOMFocusIn",
+    ])
+      document.addEventListener(
+        type,
+        (event) => {
+          const focus = event as FocusEvent;
+          const target = event.target as Element;
+          const related = focus.relatedTarget as Element | null;
+          log.push(
+            `${type} ${target.id} ${event.constructor.name} ${event.bubbles} ${event.cancelable} ${event.composed} ${related?.id ?? null} ${(focus.view as unknown) === globalThis} ${focus.detail} ${event.isTrusted}`,
+          );
+        },
+        { capture: true, signal: controller.signal },
+      );
+    box.querySelector<HTMLElement>("#x")?.focus();
+    box.querySelector<HTMLElement>("#y")?.focus();
+    box.querySelector<HTMLElement>("#y")?.blur();
+    controller.abort();
+    box.remove();
+    return log;
+  },
+  async focusFixup() {
+    const scenarios: Record<string, [string, (a: HTMLElement) => void]> = {
+      hidden: [
+        "input",
+        (a) => {
+          a.hidden = true;
+        },
+      ],
+      hiddenParent: [
+        "input",
+        (a) => {
+          a.parentElement!.hidden = true;
+        },
+      ],
+      display: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+        },
+      ],
+      visibility: [
+        "input",
+        (a) => {
+          a.style.visibility = "hidden";
+        },
+      ],
+      inert: [
+        "input",
+        (a) => {
+          a.parentElement!.inert = true;
+        },
+      ],
+      disabled: [
+        "button",
+        (a) => {
+          (a as HTMLButtonElement).disabled = true;
+        },
+      ],
+      tabindex: [
+        "div",
+        (a) => {
+          a.removeAttribute("tabindex");
+        },
+      ],
+      className: [
+        "input",
+        (a) => {
+          a.className = "gone";
+        },
+      ],
+      layoutRead: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          void a.offsetWidth;
+        },
+      ],
+      restored: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          setTimeout(() => {
+            a.style.display = "";
+          }, 0);
+        },
+      ],
+    };
+    const out: Record<string, Array<string>> = {};
+    for (const [name, [tag, act]] of Object.entries(scenarios)) {
+      const box = document.createElement("div");
+      box.innerHTML = `<style>.gone { display: none }</style><div><${tag} id="a" tabindex="0"></${tag}></div>`;
+      document.body.append(box);
+      const a = box.querySelector<HTMLElement>("#a") ?? box;
+      a.focus();
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const active = (): string => {
+        const element = document.activeElement;
+        return element?.id === "" ? element.localName : (element?.id ?? "");
+      };
+      for (const type of [
+        "blur",
+        "focusout",
+        "DOMFocusOut",
+        "focus",
+        "focusin",
+      ])
+        document.addEventListener(
+          type,
+          (event) => {
+            log.push(
+              `${type} ${(event.target as Element).id} ${active()} ${event.isTrusted}`,
+            );
+          },
+          { capture: true, signal: controller.signal },
+        );
+      log.push(`start ${active()}`);
+      act(a);
+      log.push(`sync ${active()}`);
+      await Promise.resolve();
+      log.push(`microtask ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      log.push(`task ${active()}`);
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      log.push(`frame ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      log.push(`later ${active()}`);
+      controller.abort();
+      box.remove();
+      out[name] = log;
+    }
+    return out;
+  },
+  foreignDocumentCallbacks() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    class ForeignProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(
+          `connected ${this.id} ${this.ownerDocument === document ? "main" : "other"}`,
+        );
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(): void {
+        log.push(`adopted ${this.id}`);
+      }
+    }
+    customElements.define("foreign-probe", ForeignProbe);
+    const a = document.createElement("foreign-probe");
+    a.id = "a";
+    const root = a.attachShadow({ mode: "open" });
+    const inner = document.createElement("span");
+    root.append(inner);
+    other.body.append(a);
+    log.push(
+      `in other ${a.isConnected} ${inner.isConnected} ${root.isConnected}`,
+    );
+    a.remove();
+    log.push(`removed ${a.isConnected} ${inner.isConnected}`);
+    other.body.append(a);
+    other.body.textContent = "";
+    const made = other.createElement("foreign-probe");
+    made.id = "made";
+    log.push(
+      `made ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.append(made);
+    log.push(
+      `made connected ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.innerHTML = '<foreign-probe id="parsed"></foreign-probe>';
+    const parsed = other.body.firstElementChild as HTMLElement;
+    log.push(`parsed ${parsed instanceof ForeignProbe}`);
+    document.body.append(parsed);
+    log.push(
+      `parsed in main ${parsed instanceof ForeignProbe} ${parsed.matches(":defined")}`,
+    );
+    parsed.remove();
+    const source = document.createElement("foreign-probe");
+    source.id = "source";
+    const imported = other.importNode(source);
+    const mainImport = document.importNode(source);
+    const cloned = source.cloneNode();
+    log.push(
+      `clones ${imported instanceof ForeignProbe} ${imported.matches(":defined")} ${mainImport instanceof ForeignProbe} ${cloned instanceof ForeignProbe}`,
+    );
+    document.body.append(imported);
+    log.push(`imported in main ${imported instanceof ForeignProbe}`);
+    imported.remove();
+    return log;
+  },
+  templateContentDocument() {
+    const log: Array<string> = [];
+    const documents: { inert: Document | null } = { inert: null };
+    class TemplateProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        const name = (value: unknown): string =>
+          value === document
+            ? "main"
+            : value === documents.inert
+              ? "inert"
+              : "?";
+        log.push(`adopted ${this.id} ${name(args[0])} ${name(args[1])}`);
+      }
+    }
+    customElements.define("template-probe", TemplateProbe);
+    const template = document.createElement("template");
+    const second = document.createElement("template");
+    const inertDocument = template.content.ownerDocument;
+    documents.inert = inertDocument;
+    log.push(
+      `documents ${inertDocument === document} ${inertDocument === second.content.ownerDocument} ${inertDocument.defaultView === null} ${inertDocument instanceof Document} ${inertDocument.constructor.name} ${inertDocument.contentType} ${inertDocument.childNodes.length} ${template.ownerDocument === document}`,
+    );
+    template.innerHTML =
+      '<template-probe id="parsed"></template-probe><p>x</p>';
+    const parsed = template.content.firstElementChild as HTMLElement;
+    log.push(
+      `parsed ${parsed instanceof TemplateProbe} ${parsed.ownerDocument === inertDocument}`,
+    );
+    const live = document.createElement("template-probe");
+    live.id = "live";
+    document.body.append(live);
+    template.content.append(live);
+    log.push(`moved in ${live.ownerDocument === inertDocument}`);
+    document.body.append(live);
+    log.push(`moved out ${live.ownerDocument === document}`);
+    live.remove();
+    const copy = document.importNode(template.content, true);
+    const copied = copy.firstElementChild as HTMLElement;
+    log.push(
+      `imported ${copied instanceof TemplateProbe} ${copied.ownerDocument === document}`,
+    );
+    const cloned = template.content.cloneNode(true) as DocumentFragment;
+    log.push(
+      `cloned ${(cloned.firstElementChild as HTMLElement) instanceof TemplateProbe} ${cloned.ownerDocument === inertDocument}`,
+    );
+    const shell = document.createElement("div");
+    shell.innerHTML = "<template><b>y</b></template>";
+    const nested = shell.firstElementChild as HTMLTemplateElement;
+    log.push(
+      `nested ${nested.content.ownerDocument === inertDocument} ${(nested.content.firstChild as Element).ownerDocument === inertDocument}`,
+    );
+    return log;
+  },
+  optionFactory() {
+    const out: Record<string, unknown> = {};
+    try {
+      Reflect.apply(Option as unknown as () => unknown, undefined, []);
+      out.call = "no throw";
+    } catch (error) {
+      out.call = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    const option = Reflect.construct(Option, [
+      "a",
+      "b",
+      "yes",
+      0,
+    ]) as HTMLOptionElement;
+    out.made = [
+      option.text,
+      option.value,
+      option.defaultSelected,
+      option.selected,
+      option instanceof Option,
+      option instanceof HTMLOptionElement,
+      Object.getPrototypeOf(option) === HTMLOptionElement.prototype,
+    ];
+    out.shape = [
+      Option.name,
+      Option.length,
+      Option.prototype === HTMLOptionElement.prototype,
+      Reflect.get(Option.prototype, "constructor") === HTMLOptionElement,
+      Object.getPrototypeOf(Option) === Function.prototype,
+      Object.getOwnPropertyNames(Option).toSorted(),
+      ...[
+        Object.getOwnPropertyDescriptor(Option, "prototype"),
+        Object.getOwnPropertyDescriptor(globalThis, "Option"),
+      ].map((descriptor) => [
+        descriptor?.writable,
+        descriptor?.enumerable,
+        descriptor?.configurable,
+      ]),
+    ];
+    const empty = new Option();
+    out.empty = [empty.text, empty.value, empty.hasAttribute("value")];
+    return out;
+  },
+  styleValueSerialization() {
+    const cases: Array<[string, string]> = [
+      ["color", "undefined"],
+      ["color", "RED"],
+      ["color", "#FFF"],
+      ["color", "#ff000080"],
+      ["color", "#abcd"],
+      ["color", "rgb(255 0 0)"],
+      ["color", "rgba(0,0,0,0.5)"],
+      ["color", "rgb(10%, 20%, 30%)"],
+      ["color", "hsl(120 100% 50%)"],
+      ["color", "hsla(120, 100%, 50%, .25)"],
+      ["color", "transparent"],
+      ["color", "currentColor"],
+      ["color", "Canvas"],
+      ["color", "oklch(0.5 0.1 30)"],
+      ["color", "lab(50% 20 30)"],
+      ["color", "color(display-p3 1 0 0)"],
+      ["color", "inherit"],
+      ["color", "INITIAL"],
+      ["color", "red blue"],
+      ["color", "  red  "],
+      ["color", "rgb(300, -5, 0)"],
+      ["color", "light-dark(red, blue)"],
+      ["color", "color-mix(in srgb, red 50%, blue)"],
+      ["color", "var(--x)"],
+      ["color", "rgb(var(--x))"],
+      ["width", "min(10px, 5%)"],
+      ["width", "MAX(50px,40%)"],
+      ["width", "clamp(20px, 30%, 80px)"],
+      ["width", "clamp(1px, 2em, 3px)"],
+      ["width", "calc(1px * 20em / 1em)"],
+      ["width", "calc(1px*2em/1em)"],
+      ["width", "calc(10% * 2)"],
+      ["width", "calc(min(10px, 20%) * 3)"],
+      ["width", "calc(100% - min(30px, 10%))"],
+      ["width", "calc(2 * min(1px, 2em))"],
+      ["width", "calc(10% * 1px / 1px)"],
+      ["width", "calc(10% * 2px / 1px - 1px)"],
+      ["width", "clamp(10px, calc(50% - max(20px, 5%)), 200px)"],
+      ["width", "min(10px, 5)"],
+      ["width", "calc(1px * 2px)"],
+      ["padding", "max(4px, 2%) clamp(2px, 5%, 10px)"],
+      ["font-size", "clamp(12px, 50%, 20px)"],
+      ["translate", "min(10px, 50%) max(5px, 10%)"],
+      ["grid-template-columns", "min(100px, 30%) 1fr"],
+      ["line-height", "calc(1px * 2 / 1px)"],
+      ["width", "0"],
+      ["width", "1.50PX"],
+      ["width", "10%"],
+      ["width", "-1px"],
+      ["width", "abc"],
+      ["width", "auto"],
+      ["width", "1e2px"],
+      ["width", ".5em"],
+      ["width", "calc(1px + 2px)"],
+      ["width", "calc(10% + 5px)"],
+      ["width", "calc(2 * 3px)"],
+      ["width", "fit-content"],
+      ["width", "10"],
+      ["width", "100vw"],
+      ["width", "1Q"],
+      ["width", "+5px"],
+      ["width", "0.0001px"],
+      ["width", "1234567.891px"],
+      ["height", "calc(100% - 2*10px)"],
+      ["min-width", "0"],
+      ["max-width", "none"],
+      ["margin", "1px"],
+      ["margin", "1px 2px"],
+      ["margin", "1px 2px 3px"],
+      ["margin", "1px 2px 1px 2px"],
+      ["margin", "1px 1px 1px 1px"],
+      ["margin", "auto"],
+      ["margin", "1px 2px 3px 4px 5px"],
+      ["margin", "-1px"],
+      ["margin-top", "-2px"],
+      ["padding", "-1px"],
+      ["padding", "0 0"],
+      ["inset", "0"],
+      ["gap", "1px 2px"],
+      ["gap", "3px"],
+      ["border", "1px solid red"],
+      ["border", "solid"],
+      ["border", "red 2px dashed"],
+      ["border-top", "thin dotted"],
+      ["border-width", "1px 2px"],
+      ["border-radius", "4px"],
+      ["border-radius", "1px 2px 3px 4px / 5px"],
+      ["border-color", "red green"],
+      ["outline", "1px solid"],
+      ["font-family", "Arial, 'Helvetica Neue', sans-serif"],
+      ["font-family", '"Times"'],
+      ["font", "bold 12px/1.5 Arial"],
+      ["font", "12px serif"],
+      ["font-weight", "BOLD"],
+      ["font-weight", "700"],
+      ["font-weight", "1001"],
+      ["font-size", "LARGE"],
+      ["line-height", "1.5"],
+      ["line-height", "normal"],
+      ["line-height", "150%"],
+      ["background", "red"],
+      ["background", "url(a.png) no-repeat"],
+      ["background-color", "blue"],
+      ["background-image", 'url("a b.png")'],
+      ["background-image", "linear-gradient(red, blue)"],
+      ["background-position", "center"],
+      ["background-size", "cover"],
+      ["transform", "translateX(10px) rotate(45deg)"],
+      ["transform", "scale(1.5)"],
+      ["transform", "rotate(0.5turn)"],
+      ["transform", "matrix(1,0,0,1,0,0)"],
+      ["transform", "none"],
+      ["transform", "translate(10px)"],
+      ["transform-origin", "center"],
+      ["transform-origin", "left top"],
+      ["opacity", ".5"],
+      ["opacity", "50%"],
+      ["opacity", "2"],
+      ["opacity", "-1"],
+      ["z-index", "10"],
+      ["z-index", "1.5"],
+      ["z-index", "AUTO"],
+      ["display", "BLOCK"],
+      ["display", "inline flex"],
+      ["display", "flex"],
+      ["display", "foo"],
+      ["display", "block flow"],
+      ["flex", "1"],
+      ["flex", "auto"],
+      ["flex", "none"],
+      ["flex", "1 1 0"],
+      ["flex", "2 3 10px"],
+      ["flex-direction", "row-reverse"],
+      ["flex-flow", "column wrap"],
+      ["flex-basis", "0"],
+      ["flex-grow", "2"],
+      ["order", "-1"],
+      ["transition", "opacity 0.3s"],
+      ["transition", "all 300ms ease-in-out 1s"],
+      ["transition-duration", ".5s"],
+      ["animation", "spin 1s linear infinite"],
+      ["box-shadow", "0 0 10px rgba(0,0,0,.5)"],
+      ["box-shadow", "inset 1px 2px red"],
+      ["text-shadow", "1px 1px 2px black"],
+      ["content", "'a'"],
+      ["content", '"b"'],
+      ["content", "none"],
+      ["quotes", "auto"],
+      ["grid-template-columns", "repeat(2, 1fr)"],
+      ["grid-template-columns", "100px 1fr"],
+      ["grid-area", "1 / 2"],
+      ["grid-column", "1 / -1"],
+      ["position", "Absolute"],
+      ["top", "0"],
+      ["left", "auto"],
+      ["cursor", "pointer"],
+      ["overflow", "hidden"],
+      ["overflow", "hidden auto"],
+      ["text-align", "center"],
+      ["text-decoration", "underline"],
+      ["white-space", "nowrap"],
+      ["visibility", "hidden"],
+      ["pointer-events", "none"],
+      ["user-select", "none"],
+      ["box-sizing", "border-box"],
+      ["filter", "blur(2px)"],
+      ["aspect-ratio", "16/9"],
+      ["aspect-ratio", "1"],
+      ["object-fit", "cover"],
+      ["will-change", "transform"],
+      ["--x", "  foo  "],
+      ["--Y", "1px"],
+      ["--z", ""],
+      ["float", "left"],
+      ["clip-path", "circle(50%)"],
+      ["fill", "red"],
+      ["stroke-width", "2"],
+      ["list-style", "none"],
+      ["vertical-align", "middle"],
+      ["letter-spacing", "0.1em"],
+      ["unknown-prop", "1px"],
+      ["-webkit-line-clamp", "2"],
+      ["writing-mode", "vertical-rl"],
+    ];
+    const texts: Array<string> = [
+      "color: red; width: abc; height: 10px",
+      "margin: 1px; margin-left: 2px",
+      "margin-top: 1px; margin-right: 1px; margin-bottom: 1px; margin-left: 1px",
+      "padding-top: 1px; padding-right: 2px",
+      "color: red !important; color: blue",
+      "color: blue; color: red !important",
+      "color: red !IMPORTANT",
+      "color: red ! important",
+      "border: 1px solid red",
+      "border-top: 1px solid red; border-right: 1px solid red; border-bottom: 1px solid red; border-left: 1px solid red",
+      "background: red",
+      "font: 12px Arial",
+      "COLOR: red; Width: 10PX",
+      "color:red;;;width:1px",
+      "color: red; garbage; width: 1px",
+      "color: red; {width: 1px}; height: 2px",
+      "flex: 1",
+      "--a: 1; --a: 2",
+      "transition: opacity 1s",
+      "inset: 1px 2px",
+      "gap: 4px",
+      "overflow: hidden",
+      "border-radius: 4px",
+      "outline: none",
+      "list-style: none",
+      "text-decoration: underline red",
+      "grid-area: a",
+      "place-items: center",
+      "color: red /* c */; width: 1px",
+    ];
+    const out: Array<unknown> = [];
+    for (const [name, value] of cases) {
+      const element = document.createElement("div");
+      element.style.setProperty(name, value);
+      out.push([
+        name,
+        value,
+        element.style.getPropertyValue(name),
+        element.style.cssText,
+      ]);
+    }
+    for (const text of texts) {
+      const element = document.createElement("div");
+      element.style.cssText = text;
+      out.push([text, element.style.cssText, element.style.length]);
+    }
+    return out;
+  },
+  styleMutations() {
+    const out: Array<unknown> = [];
+    const run = (
+      text: string,
+      change: (style: CSSStyleDeclaration, element: HTMLElement) => void,
+    ): void => {
+      const element = document.createElement("div");
+      element.style.cssText = text;
+      change(element.style, element);
+      out.push([
+        element.style.cssText,
+        [...element.style].join(","),
+        element.getAttribute("style"),
+      ]);
+    };
+    run("color: red; width: 1px", (style) => {
+      style.setProperty("color", "blue");
+    });
+    run("margin-top: 1px; color: red", (style) => {
+      style.setProperty("margin", "2px");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.setProperty("margin-top", "2px");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.removeProperty("margin-left");
+    });
+    run("color: red; margin: 1px; width: 1px", (style) => {
+      style.removeProperty("margin");
+    });
+    run("color: red !important", (style) => {
+      style.setProperty("color", "blue");
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", "blue", "IMPORTANT");
+    });
+    run("color: red", (style) => {
+      const priorities = ["bogus"];
+      for (const priority of priorities)
+        style.setProperty("color", "blue", priority);
+    });
+    run("color: red", (style) => {
+      style.color = "undefined";
+    });
+    run("color: red", (style) => {
+      style.color = "";
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", null);
+    });
+    run("color: red", (style) => {
+      style.setProperty("color", null);
+    });
+    run("", (style) => {
+      style.setProperty("COLOR", "red");
+    });
+    run("", (style) => {
+      style.setProperty("--X", "1");
+      style.setProperty("--x", "2");
+    });
+    run("", (style) => {
+      style.setProperty("--a", "  {a}  ");
+    });
+    run("", (style, element) => {
+      element.setAttribute("style", "color: RED; width: abc");
+    });
+    run("", (style) => {
+      style.border = "1px solid red";
+      style.borderTopColor = "blue";
+    });
+    run("", (style) => {
+      style.border = "1px solid red";
+      style.borderImage = "none";
+    });
+    run("", (style) => {
+      style.borderTopWidth = "medium";
+      style.borderTopStyle = "none";
+      style.borderTopColor = "currentcolor";
+    });
+    run("", (style) => {
+      style.border = "medium none currentcolor";
+    });
+    run("", (style) => {
+      style.outline = "initial";
+    });
+    run("", (style) => {
+      style.margin = "inherit";
+      style.marginTop = "1px";
+    });
+    run("", (style) => {
+      style.transform = "translate(0) rotate(0)";
+    });
+    run("", (style) => {
+      style.transform = "translate(0, 0) scale(1)";
+    });
+    run("", (style) => {
+      style.objectPosition = "center";
+    });
+    run("", (style) => {
+      style.perspectiveOrigin = "top";
+    });
+    run("", (style) => {
+      style.transformOrigin = "top left";
+    });
+    run("", (style) => {
+      style.transformOrigin = "10px";
+    });
+    run("", (style) => {
+      style.backgroundRepeat = "no-repeat no-repeat";
+    });
+    run("", (style) => {
+      style.backgroundRepeat = "repeat no-repeat";
+    });
+    run("", (style) => {
+      style.width = "calc(1in + 1px)";
+    });
+    run("", (style) => {
+      style.width = "calc(10px - 10px)";
+    });
+    run("", (style) => {
+      style.width = "calc(5px + 10%)";
+    });
+    run("", (style) => {
+      style.width = "calc(-5px + 10%)";
+    });
+    run("", (style) => {
+      style.width = "calc(1em + 1px + 1rem)";
+    });
+    run("", (style) => {
+      style.width = "calc(100%/3)";
+    });
+    run("", (style) => {
+      style.width = "calc(100% / 3 - 2 * 1em - 2 * 1px)";
+    });
+    run("", (style) => {
+      style.width = "max(1px, 2px)";
+    });
+    run("", (style) => {
+      style.opacity = "calc(0.5)";
+    });
+    run("", (style) => {
+      style.color = "rgb(0 0 0 / 50%)";
+    });
+    run("", (style) => {
+      style.color = "#00000000";
+    });
+    run("", (style) => {
+      style.color = "rgba(0,0,0,0.1234)";
+    });
+    run("", (style) => {
+      style.width = "0.00001px";
+    });
+    run("", (style) => {
+      style.lineHeight = "0";
+    });
+    run("", (style) => {
+      style.flexGrow = "0";
+    });
+    run("", (style) => {
+      style.gridTemplateAreas = "'a b' 'c d'";
+    });
+    run("", (style) => {
+      style.animationName = "SPIN";
+    });
+    run("", (style) => {
+      style.transitionProperty = "Opacity, TRANSFORM";
+    });
+    run("", (style) => {
+      style.content = String.raw`'a\'b"c'`;
+    });
+    run("", (style) => {
+      style.backgroundImage = String.raw`url(a\ b.png)`;
+    });
+    run("", (style) => {
+      style.listStyleType = "Disc";
+    });
+    run("", (style) => {
+      style.counterReset = "Foo 2";
+    });
+    run("", (style) => {
+      style.willChange = "Transform";
+    });
+    run("", (style) => {
+      style.display = "inline flow-root";
+    });
+    run("", (style) => {
+      style.display = "flex inline";
+    });
+    run("", (style) => {
+      style.textShadow = "red 0 0";
+    });
+    run("", (style) => {
+      style.boxShadow = "none";
+    });
+    run("", (style) => {
+      style.boxShadow = "1px 1px red, inset 0 0 0 1px blue";
+    });
+    run("", (style) => {
+      style.zIndex = "-0";
+    });
+    run("", (style) => {
+      style.width = "-0px";
+    });
+    run("", (style) => {
+      style.width = "1E3PX";
+    });
+    run("", (style) => {
+      style.fontWeight = "550.5";
+    });
+    run("", (style) => {
+      style.aspectRatio = "auto 4/3";
+    });
+    run("", (style) => {
+      style.gridTemplateColumns = "repeat(auto-fill, minmax(100px, 1fr))";
+    });
+    run("", (style) => {
+      style.filter = "drop-shadow(0 0 2px red)";
+    });
+    run("", (style) => {
+      style.color = "RGB(1,2,3)";
+    });
+    run("", (style) => {
+      style.backgroundImage =
+        "linear-gradient(to right, #fff 0%, rgba(0,0,0,.5) 100%)";
+    });
+    return out;
+  },
+  focusRefusal() {
+    const scenarios: Array<[string, string, (box: HTMLElement) => void]> = [
+      ["plain", '<button id="t">a</button>', () => {}],
+      ["display", '<button id="t" style="display: none">a</button>', () => {}],
+      [
+        "ancestor",
+        '<div style="display: none"><button id="t">a</button></div>',
+        () => {},
+      ],
+      [
+        "visibility",
+        '<button id="t" style="visibility: hidden">a</button>',
+        () => {},
+      ],
+      [
+        "collapse",
+        '<button id="t" style="visibility: collapse">a</button>',
+        () => {},
+      ],
+      [
+        "revisible",
+        '<div style="visibility: hidden"><button id="t" style="visibility: visible">a</button></div>',
+        () => {},
+      ],
+      ["opacity", '<button id="t" style="opacity: 0">a</button>', () => {}],
+      [
+        "empty",
+        '<div id="t" tabindex="0" style="width: 0; height: 0"></div>',
+        () => {},
+      ],
+      [
+        "contents",
+        '<div id="t" tabindex="0" style="display: contents">a</div>',
+        () => {},
+      ],
+      [
+        "details",
+        '<details><summary>s</summary><button id="t">a</button></details>',
+        () => {},
+      ],
+      [
+        "openDetails",
+        '<details open><summary>s</summary><button id="t">a</button></details>',
+        () => {},
+      ],
+      [
+        "template",
+        '<button id="t">a</button>',
+        (box) => {
+          box.querySelector<HTMLElement>("#t")?.setAttribute("hidden", "");
+        },
+      ],
+      [
+        "styleThenFocus",
+        '<button id="t">a</button>',
+        (box) => {
+          const target = box.querySelector<HTMLElement>("#t");
+          if (target != null) target.style.display = "none";
+        },
+      ],
+      [
+        "classThenFocus",
+        '<style>.gone { display: none }</style><button id="t">a</button>',
+        (box) => {
+          box.querySelector<HTMLElement>("#t")?.classList.add("gone");
+        },
+      ],
+      [
+        "shownThenFocus",
+        '<button id="t" style="display: none">a</button>',
+        (box) => {
+          const target = box.querySelector<HTMLElement>("#t");
+          if (target != null) target.style.display = "";
+        },
+      ],
+      [
+        "parentShown",
+        '<div id="p" style="display: none"><button id="t">a</button></div>',
+        (box) => {
+          const parent = box.querySelector<HTMLElement>("#p");
+          if (parent != null) parent.style.display = "block";
+        },
+      ],
+    ];
+    const out: Record<string, boolean> = {};
+    for (const [name, markup, prepare] of scenarios) {
+      const box = document.createElement("div");
+      box.innerHTML = markup;
+      document.body.append(box);
+      prepare(box);
+      const target = box.querySelector<HTMLElement>("#t");
+      target?.focus();
+      out[name] = document.activeElement === target;
+      target?.blur();
+      box.remove();
+    }
     return out;
   },
   formCollections() {

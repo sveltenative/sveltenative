@@ -1,6 +1,7 @@
 import type { SNChild } from "#renderer";
 import {
   cachedList,
+  createdIn,
   createElement,
   descendants,
   document,
@@ -91,10 +92,9 @@ function element(
   name: string,
   parent?: SNElement,
 ): SNElement {
-  const created = reacting(() =>
-    createElement(name, true, null, HTML_NAMESPACE),
+  const created = createdIn(owner, () =>
+    reacting(() => createElement(name, true, null, HTML_NAMESPACE)),
   );
-  setOwner(created, owner);
   if (parent != null) parent.append(created);
   return created;
 }
