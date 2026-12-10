@@ -2316,21 +2316,25 @@ export class SNElement extends SNNode {
   }
 
   get clientWidth(): number {
-    if (this === roots().html) return nativeHost()?.viewport?.()[0] ?? 0;
-    return this.offsetWidth - borderOf(this, "left") - borderOf(this, "right");
+    return Math.round(clientSize(this)[0]);
   }
 
   get clientHeight(): number {
-    if (this === roots().html) return nativeHost()?.viewport?.()[1] ?? 0;
-    return this.offsetHeight - borderOf(this, "top") - borderOf(this, "bottom");
+    return Math.round(clientSize(this)[1]);
   }
 
   get scrollWidth(): number {
-    return Math.max(this.clientWidth, Math.round(contentSize(this)[0]));
+    return Math.max(
+      this.clientWidth,
+      zoomedInt(contentSize(this)[0], this === roots().html),
+    );
   }
 
   get scrollHeight(): number {
-    return Math.max(this.clientHeight, Math.round(contentSize(this)[1]));
+    return Math.max(
+      this.clientHeight,
+      zoomedInt(contentSize(this)[1], this === roots().html),
+    );
   }
 
   get scrollTop(): number {
@@ -4081,6 +4085,41 @@ function snapChange(scroller: SNElement, landing: Targets, at: number): void {
   queueSnap(scroller, "scrollsnapchange", landing, at);
 }
 
+function deviceScale(): number {
+  return Number(Reflect.get(globalThis, "devicePixelRatio")) || 1;
+}
+
+function zoomedInt(value: number, isViewport: boolean): number {
+  const scale = deviceScale();
+  if (scale === 1) return Math.round(value);
+  if (isViewport) return Math.trunc(Math.ceil(value * scale - 1e-3) / scale);
+  const device = Math.round(value * scale);
+  return Math.trunc((device + Math.sign(device)) / scale);
+}
+
+function floorDevicePixel(value: number): number {
+  const scale = deviceScale();
+  return Math.floor(value * scale + 1e-3) / scale;
+}
+
+function devicePixel(value: number): number {
+  const scale = deviceScale();
+  return Math.round(value * scale) / scale;
+}
+
+function clientSize(element: SNElement): [width: number, height: number] {
+  const viewport = nativeHost()?.viewport?.();
+  if (viewport != null && element === roots().html) {
+    const [width = 0, height = 0] = viewport;
+    return [width, height];
+  }
+  const { width, height } = element.getBoundingClientRect();
+  return [
+    width - borderOf(element, "left") - borderOf(element, "right"),
+    height - borderOf(element, "top") - borderOf(element, "bottom"),
+  ];
+}
+
 function scrollWith(
   scroller: SNElement,
   target: { x: number; y: number },
@@ -4097,16 +4136,27 @@ function scrollWith(
   const end =
     landing?.x == null || landing.y == null
       ? target
-      : { x: Math.round(landing.x), y: Math.round(landing.y) };
-  const [width, height, originX, originY] = contentSize(scroller);
+      : { x: landing.x, y: landing.y };
+  const [width, height, exactX, exactY] = contentSize(scroller);
+  const [clientWidth, clientHeight] = clientSize(scroller);
+  const [originX, originY] = [
+    floorDevicePixel(exactX),
+    floorDevicePixel(exactY),
+  ];
   const position = {
     x: Math.max(
       0 - originX,
-      Math.min(end.x, Math.round(width) - scroller.clientWidth - originX),
+      Math.min(
+        devicePixel(end.x),
+        devicePixel(width) - devicePixel(clientWidth) - originX,
+      ),
     ),
     y: Math.max(
       0 - originY,
-      Math.min(end.y, Math.round(height) - scroller.clientHeight - originY),
+      Math.min(
+        devicePixel(end.y),
+        devicePixel(height) - devicePixel(clientHeight) - originY,
+      ),
     ),
   };
   const isMoving =
@@ -4124,8 +4174,8 @@ function scrollWith(
 
 function didSnapTo(scroller: SNElement, landing: Landing): boolean {
   const { x, y } = scroller.scrollPosition;
-  const left = landing.x == null ? x : Math.round(landing.x);
-  const top = landing.y == null ? y : Math.round(landing.y);
+  const left = landing.x == null ? x : devicePixel(landing.x);
+  const top = landing.y == null ? y : devicePixel(landing.y);
   if (left === x && top === y) return false;
   scroller.scrollPosition = { x: left, y: top };
   nativeHost()?.scrollTo?.(scroller.nodeId, left, top);

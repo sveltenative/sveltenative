@@ -8,7 +8,7 @@ import type { Image } from "#pixels";
 import { fixtures } from "#fixtures";
 import { mismatch } from "#pixels";
 import { SVG_PIXEL_SKIPPED } from "#properties";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 const SCALE = 3;
 const HTML_PIXELS = new Set([
@@ -17,8 +17,9 @@ const HTML_PIXELS = new Set([
   "FilterHtml",
   "MaskHtml",
 ]);
-const oracle = await startOracle("svg", SCALE);
+const oracle = await startOracle("svg", { scale: SCALE });
 const { page } = oracle;
+const cdp = await page.context().newCDPSession(page);
 
 afterAll(async () => {
   await oracle.close();
@@ -45,8 +46,13 @@ function cropOf(rect: Array<number>): Array<number> {
   const [x = 0, y = 0, width = 0, height = 0] = rect.map(
     (value) => value * SCALE,
   );
-  const [left, top] = [Math.floor(x), Math.floor(y)];
-  return [left, top, Math.ceil(x + width) - left, Math.ceil(y + height) - top];
+  const [left, top] = [Math.floor(x + 1e-3), Math.floor(y + 1e-3)];
+  return [
+    left,
+    top,
+    Math.ceil(x + width - 1e-3) - left,
+    Math.ceil(y + height - 1e-3) - top,
+  ];
 }
 
 async function chromium(
@@ -55,7 +61,15 @@ async function chromium(
 ): Promise<Array<Image>> {
   await oracle.open(name);
   await page.addStyleTag({ content: "html, body { background: white; }" });
-  const png = await page.screenshot({ fullPage: true });
+  const [width, height] = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    document.documentElement.scrollHeight,
+  ]);
+  const { data: png } = await cdp.send("Page.captureScreenshot", {
+    format: "png",
+    captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width, height, scale: 1 },
+  });
   const encoded = await page.evaluate(
     async ([base64, rects]) => {
       const bytes = Uint8Array.from(
@@ -76,7 +90,7 @@ async function chromium(
         return btoa(binary);
       });
     },
-    [png.toString("base64"), crops.map(({ rect }) => rect)] as const,
+    [png, crops.map(({ rect }) => rect)] as const,
   );
   return crops.map(({ rect }, index) => ({
     width: rect[2] ?? 0,
@@ -107,7 +121,7 @@ describe("svg pixels against Chromium", () => {
     it(name, async () => {
       const component = fixtures.get(name);
       if (component == null) throw new Error(`unknown fixture ${name}`);
-      const app = render(component, { viewport: VIEWPORT });
+      const app = render(component, { viewport: oracle.viewport });
       const { core } = internals(app);
       const crops: Array<Crop> = [];
       for (const element of app.elements()) {

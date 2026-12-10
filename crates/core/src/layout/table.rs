@@ -14,15 +14,15 @@ use crate::tree::NodeId;
 use crate::values::{Len, Rgba};
 
 fn lu(value: f32) -> f32 {
-    (value * 64.0).trunc() / 64.0
+    crate::device::trunc_unit(value)
 }
 
 fn raw(value: f32) -> i64 {
-    (value * 64.0).round() as i64
+    (value * crate::device::units()).round() as i64
 }
 
 fn unraw(value: i64) -> f32 {
-    value as f32 / 64.0
+    value as f32 / crate::device::units()
 }
 
 fn mul_div(value: f32, numerator: f32, denominator: f32) -> f32 {

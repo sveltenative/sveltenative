@@ -1,0 +1,86 @@
+use std::cell::Cell;
+
+thread_local! {
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+pub fn set_scale(scale: f32) {
+    SCALE.set(if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    });
+}
+
+pub fn scale() -> f32 {
+    SCALE.get()
+}
+
+pub fn units() -> f32 {
+    64.0 * scale()
+}
+
+const EPSILON: f32 = 1e-3;
+const UNIT_EPSILON: f32 = 0.02;
+
+pub fn trunc_unit(px: f32) -> f32 {
+    let units = units();
+    (px * units + UNIT_EPSILON.copysign(px)).trunc() / units
+}
+
+pub fn unit_span(start: f32, size: f32) -> f32 {
+    let units = f64::from(units());
+    let edge = |px: f32| (f64::from(px) * units + f64::from(UNIT_EPSILON.copysign(px))).trunc();
+    ((edge(start + size) - edge(start)) / units) as f32
+}
+
+pub fn floor_unit(px: f32) -> f32 {
+    let units = units();
+    (px * units + UNIT_EPSILON).floor() / units
+}
+
+pub fn round_unit(px: f32) -> f32 {
+    let units = units();
+    (px * units).round() / units
+}
+
+pub fn ceil_unit(px: f64) -> f32 {
+    let units = f64::from(units());
+    ((px * units - 1e-3).ceil() / units) as f32
+}
+
+pub fn trunc(px: f32) -> f32 {
+    let scale = scale();
+    (px * scale + EPSILON.copysign(px)).trunc() / scale
+}
+
+pub fn floor(px: f32) -> f32 {
+    let scale = scale();
+    (px * scale + EPSILON).floor() / scale
+}
+
+pub fn round(px: f32) -> f32 {
+    let scale = scale();
+    (px * scale).round() / scale
+}
+
+pub fn ceil(px: f32) -> f32 {
+    let scale = scale();
+    (px * scale - 1e-3).ceil() / scale
+}
+
+pub fn line_width(px: f32) -> f32 {
+    let scale = scale();
+    let device = px * scale;
+    if device <= 0.0 {
+        0.0
+    } else if device < 1.0 {
+        1.0 / scale
+    } else {
+        (device + EPSILON).floor() / scale
+    }
+}
+
+pub fn layout_unit(px: f32) -> f32 {
+    (px * scale() * 64.0).trunc() / units()
+}

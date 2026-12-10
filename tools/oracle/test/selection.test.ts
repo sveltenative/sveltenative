@@ -2,7 +2,7 @@ import { installWindow, render } from "@sveltenative/core/headless";
 import { nativeHost } from "@sveltenative/core/internal/renderer";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -259,7 +259,7 @@ async function chromium(probe: Case): Promise<unknown> {
 async function headless(probe: Case): Promise<unknown> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const result = probe(document, tools(document));
   await app.destroy();
@@ -357,7 +357,7 @@ async function chromiumGestures(steps: Array<Step>): Promise<unknown> {
 async function headlessGestures(steps: Array<Step>): Promise<unknown> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   for (const step of steps) {
     const { x, y } = pointOf(document, step);
@@ -465,7 +465,7 @@ async function headlessWord(
 ): Promise<string> {
   const component = fixtures.get("SelectionWords");
   if (component == null) throw new Error("unknown fixture SelectionWords");
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   const host = nativeHost();
   if (host == null) throw new Error("no host");
@@ -762,7 +762,7 @@ async function headlessCopy(
   const style = document.createElement("style");
   style.textContent = HARNESS_STYLE;
   document.head.append(style);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   app.settle();
   if (copied.press != null) {
     const [id, dx, dy] = copied.press;

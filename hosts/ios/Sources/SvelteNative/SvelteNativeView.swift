@@ -251,6 +251,7 @@ private let measure: SnMeasure = { context, text, font in
       scale: Float(traitCollection.displayScale))
     guard env.map({ !$0.matches(next) }) ?? true else { return }
     let isResize = env.map { $0.width != next.width || $0.height != next.height } ?? false
+    textEngine.scale = max(traitCollection.displayScale, 1)
     env = next
     sn_core_set_env(core, next)
     web.scaleChanged(next.scale)
@@ -867,6 +868,10 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   override public var canBecomeFirstResponder: Bool { true }
+
+  private let noKeyboard = UIView()
+
+  override public var inputView: UIView? { noKeyboard }
 
   override public var keyCommands: Array<UIKeyCommand>? {
     [UIKeyModifierFlags(), .shift].map { flags in
