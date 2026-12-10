@@ -1169,9 +1169,12 @@ impl Core {
                 op::SET_NATURAL_SIZE => {
                     let mut is_image = false;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.natural =
-                            (args[1] > 0 || args[2] > 0).then(|| (args[1] as f32, args[2] as f32));
-                        is_image = parts::Widget::of(element) == Some(parts::Widget::Image);
+                        let was_broken = element.broken;
+                        element.broken = args[1] == u32::MAX && args[2] == u32::MAX;
+                        element.natural = (!element.broken && (args[1] > 0 || args[2] > 0))
+                            .then(|| (args[1] as f32, args[2] as f32));
+                        is_image =
+                            was_broken || parts::Widget::of(element) == Some(parts::Widget::Image);
                     }
                     if is_image {
                         self.invalidate(args[0], RESTYLE_SELF);
@@ -1646,7 +1649,10 @@ impl Core {
                         animated
                     }
                 };
-                let style = self.gate_fonts(style);
+                let mut style = self.gate_fonts(style);
+                if let Some(element) = self.tree.element(id) {
+                    parts::reset_fallback(element, &mut style);
+                }
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;

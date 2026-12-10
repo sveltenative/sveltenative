@@ -2616,6 +2616,11 @@ pub extern "C" fn sn_core_a11y_role_name(role: u8) -> SnStr {
     SnStr::of(crate::a11y::wire::role_name(role))
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_broken_image() -> SnStr {
+    SnStr::of(crate::parts::BROKEN_IMAGE)
+}
+
 pub type SnWake = unsafe extern "C" fn(context: *mut c_void);
 
 #[repr(C)]

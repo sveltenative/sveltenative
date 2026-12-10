@@ -57,7 +57,6 @@ Gradients and `url()` images in `background-image` draw on every platform, with 
 
 ## Limits
 
-- no host draws an image's `alt` text when the image fails to load (a background color behind the image at least shows where it should be)
 - the user-agent stylesheet doesn't give `img` Chromium's `overflow: clip`
 - images in `content` and `@counter-style` rules are ignored
 

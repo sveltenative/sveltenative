@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import coil3.Extras
 import coil3.Image
@@ -109,13 +110,18 @@ internal class Images(
         .build(),
     )
 
-  fun background(url: String, onBitmap: (Bitmap) -> Unit): Disposable =
+  val broken: Bitmap? by lazy {
+    val bytes = Base64.decode(host().brokenImage().substringAfter(','), Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+  }
+
+  fun background(url: String, onError: () -> Unit = {}, onBitmap: (Bitmap) -> Unit): Disposable =
     loader.enqueue(
       ImageRequest.Builder(context)
         .data(local(resolve(url)))
         .size(Size.ORIGINAL)
         .allowHardware(false)
-        .target(onSuccess = { onBitmap(it.toBitmap()) })
+        .target(onError = { onError() }, onSuccess = { onBitmap(it.toBitmap()) })
         .build(),
     )
 

@@ -107,6 +107,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun roleName(code: Int): String = nativeRoleName(code)
 
+  fun brokenImage(): String = nativeBrokenImage()
+
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
 
   fun hardwareKey(key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean =
@@ -346,6 +348,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
   private external fun nativeRoleName(code: Int): String
+
+  private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean

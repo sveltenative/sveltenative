@@ -2149,6 +2149,11 @@ JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeRoleName(JNIEnv
   return javaString(env, name.ptr, name.len);
 }
 
+JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeBrokenImage(JNIEnv* env, jobject) {
+  SnStr url = sn_broken_image();
+  return javaString(env, url.ptr, url.len);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jstring name, jstring value) {
   const char* chars = env->GetStringUTFChars(name, nullptr);

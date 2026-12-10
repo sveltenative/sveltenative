@@ -1513,6 +1513,15 @@ impl Layout<'_> {
             {
                 centered()
             }
+            _ if self.tree.element(element).is_some_and(|element| {
+                matches!(
+                    crate::parts::fallback(element, style),
+                    Some(crate::parts::Fallback::Replaced { .. })
+                )
+            }) =>
+            {
+                top + size.height - style.border(2) - snap(style.padding[2].resolve(basis))
+            }
             _ => {
                 let flex_like = matches!(
                     style.display,

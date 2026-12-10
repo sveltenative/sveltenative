@@ -1,5 +1,6 @@
 import ImageIO
 import Nuke
+import SvelteNativeCore
 import UIKit
 
 @MainActor
@@ -12,9 +13,17 @@ final class Images {
     var isStarted = false
   }
 
+  nonisolated static let broken: CGImage? = {
+    guard let url = URL(string: String(sn_broken_image())), let data = try? Data(contentsOf: url),
+      let source = CGImageSourceCreateWithData(data as CFData, nil)
+    else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+  }()
+
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
   private var loading: Set<URL> = []
+  private var failed: Set<URL> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
   private var isScheduled = false
@@ -83,15 +92,20 @@ final class Images {
   func background(_ url: URL) -> CGImage? {
     let request = Self.request(url)
     if let cached = pipeline.cache[request]?.image.cgImage { return cached }
-    guard !loading.contains(url) else { return nil }
+    guard !loading.contains(url), !failed.contains(url) else { return nil }
     loading.insert(url)
     Task { [weak self, pipeline] in
       let image = try? await pipeline.image(for: request)
       guard let self else { return }
       self.loading.remove(url)
-      if image != nil { self.backgroundLoaded?(url) }
+      if image == nil { self.failed.insert(url) }
+      self.backgroundLoaded?(url)
     }
     return nil
+  }
+
+  func didFail(_ url: URL) -> Bool {
+    failed.contains(url)
   }
 
   func hide(_ id: UInt32) {

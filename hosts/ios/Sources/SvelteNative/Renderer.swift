@@ -513,7 +513,7 @@ final class Renderer {
     view.embed(owner.natives.view(for: node.id))
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
-    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { backgroundImage($0, for: node.id) })
+    view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     }
@@ -529,6 +529,12 @@ final class Renderer {
     if let image = images.background(url) { return image }
     waiting[url, default: []].insert(id)
     return nil
+  }
+
+  private func svgPicture(_ source: String, for id: UInt32) -> CGImage? {
+    if let image = backgroundImage(source, for: id) { return image }
+    guard let url = resolve(source), images.didFail(url) else { return nil }
+    return Images.broken
   }
 
   private func snap(_ value: CGFloat) -> CGFloat {

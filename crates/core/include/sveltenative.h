@@ -490,6 +490,8 @@ SnIds sn_core_a11y_focus_order(SnCore *core);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
 
+SnStr sn_broken_image(void);
+
 uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
 
 void sn_ports_detach(uint32_t runtime);
