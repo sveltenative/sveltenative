@@ -33,7 +33,7 @@ In every pass, `verify` looks for:
 
 - elements that overflow the viewport horizontally, which is usually the first thing to break at a large text size
 - controls (buttons, links, text fields, checkboxes, menu items, and the like) with no accessible name, which a screen reader would announce as just "button"
-- differences between the accessibility tree that the core computes and what the platform's screen reader actually gets (a missing element, or a different kind, label, checked state, selected state, or disabled state)
+- differences between the accessibility tree the core computes and what the platform's screen reader actually gets: a missing element, a different kind of element, a different label, a different state (checked, selected, or disabled), a different list or number of actions, or a swipe order that doesn't follow the document.
 
 After the passes, it reads the device's recent console output and counts every error the app logged as a problem. That includes errors from startup. An app that throws while it launches fails the check even if it looks fine.
 

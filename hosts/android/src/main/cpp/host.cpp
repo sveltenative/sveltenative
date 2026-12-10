@@ -1453,30 +1453,33 @@ struct Host {
       return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Random>(static_cast<size_t>(length))));
     }));
 
-    jsi::Object storage(rt);
-    storage.setProperty(rt, "load", function("load", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      JNIEnv* e = env();
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, storageLoad));
-      check(rt, e);
-      std::u16string out = nativeString(e, text);
-      e->DeleteLocalRef(text);
-      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
-    }));
-    storage.setProperty(rt, "set", function("set", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      if (count < 1) return jsi::Value::undefined();
-      JNIEnv* e = env();
-      jstring key = javaString(e, args[0].asString(rt).utf16(rt));
-      jstring value = count > 1 && args[1].isString() ? javaString(e, args[1].getString(rt).utf16(rt)) : nullptr;
-      call(rt, storageSet, key, value);
-      e->DeleteLocalRef(key);
-      if (value != nullptr) e->DeleteLocalRef(value);
-      return jsi::Value::undefined();
-    }));
-    storage.setProperty(rt, "clear", function("clear", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      call(rt, storageClear);
-      return jsi::Value::undefined();
-    }));
-    bridge.setProperty(rt, "storage", storage);
+    const char* stores[] = {"storage", "cache"};
+    for (jint scope = 0; scope < 2; scope++) {
+      jsi::Object store(rt);
+      store.setProperty(rt, "load", function("load", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+        JNIEnv* e = env();
+        auto text = static_cast<jstring>(e->CallObjectMethod(owner, storageLoad, scope));
+        check(rt, e);
+        std::u16string out = nativeString(e, text);
+        e->DeleteLocalRef(text);
+        return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+      }));
+      store.setProperty(rt, "set", function("set", 2, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+        if (count < 1) return jsi::Value::undefined();
+        JNIEnv* e = env();
+        jstring key = javaString(e, args[0].asString(rt).utf16(rt));
+        jstring value = count > 1 && args[1].isString() ? javaString(e, args[1].getString(rt).utf16(rt)) : nullptr;
+        call(rt, storageSet, key, value, scope);
+        e->DeleteLocalRef(key);
+        if (value != nullptr) e->DeleteLocalRef(value);
+        return jsi::Value::undefined();
+      }));
+      store.setProperty(rt, "clear", function("clear", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+        call(rt, storageClear, scope);
+        return jsi::Value::undefined();
+      }));
+      bridge.setProperty(rt, stores[scope], store);
+    }
     workers->install(rt, bridge);
     global.setProperty(rt, "__sveltenative", bridge);
 
@@ -1848,9 +1851,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->scrollBy = env->GetMethodID(type, "scrollBy", "(IFF)V");
   host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;)V");
   host->requestFrame = env->GetMethodID(type, "requestFrame", "()V");
-  host->storageLoad = env->GetMethodID(type, "storageLoad", "()Ljava/lang/String;");
-  host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;)V");
-  host->storageClear = env->GetMethodID(type, "storageClear", "()V");
+  host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
+  host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
+  host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->overlay = env->GetMethodID(type, "overlay",

@@ -626,20 +626,23 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return randomBytes(rt, args[0]);
   });
 
-  jsi::Object storage(rt);
-  method(storage, "load", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
-    return jsi::Value(jsString(rt, [engine->_delegate engineStorageLoad]));
-  });
-  method(storage, "set", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
-    NSString *value = count >= 2 && args[1].isString() ? string(rt, args[1]) : nil;
-    [engine->_delegate engineStorageSet:string(rt, args[0]) value:value];
-    return jsi::Value::undefined();
-  });
-  method(storage, "clear", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineStorageClear];
-    return jsi::Value::undefined();
-  });
-  host.setProperty(rt, "storage", storage);
+  const char *stores[] = {"storage", "cache"};
+  for (NSInteger scope = 0; scope < 2; scope++) {
+    jsi::Object store(rt);
+    method(store, "load", 0, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+      return jsi::Value(jsString(rt, [engine->_delegate engineStorageLoad:scope]));
+    });
+    method(store, "set", 1, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+      NSString *value = count >= 2 && args[1].isString() ? string(rt, args[1]) : nil;
+      [engine->_delegate engineStorageSet:string(rt, args[0]) value:value scope:scope];
+      return jsi::Value::undefined();
+    });
+    method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      [engine->_delegate engineStorageClear:scope];
+      return jsi::Value::undefined();
+    });
+    host.setProperty(rt, stores[scope], store);
+  }
   _workers->install(rt, host);
   global.setProperty(rt, "__sveltenative", host);
 

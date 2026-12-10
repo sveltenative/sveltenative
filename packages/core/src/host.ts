@@ -44,6 +44,7 @@ export type Host = Backend & {
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
   storage?: HostStorage;
+  cache?: HostStorage;
   randomBytes?: (length: number) => ArrayBuffer;
   focus?: (id: number) => void;
   blur?: (id: number) => void;

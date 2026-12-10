@@ -22,7 +22,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private let textEngine = TextEngine()
   private let fonts: FontLoader
   private var fontGeneration = UInt32(0)
-  private let storage: Storage
+  private let stores: [Storage]
   private let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
   private let root = Scroller(nodeID: 0)
   private let touches = TouchRecognizer()
@@ -60,7 +60,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    storage = Storage(origin: origin)
+    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
@@ -487,11 +487,11 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   }
 
   @objc private func flushStorage() {
-    storage.flush()
+    for store in stores { store.flush() }
   }
 
   @objc private func didEnterBackground() {
-    storage.flush()
+    flushStorage()
     engine?.visibility(true)
   }
 
@@ -826,16 +826,16 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     }
   }
 
-  public func engineStorageLoad() -> String {
-    storage.load()
+  public func engineStorageLoad(_ scope: Int) -> String {
+    stores[scope].load()
   }
 
-  public func engineStorageSet(_ key: String, value: String?) {
-    storage.set(key, value: value)
+  public func engineStorageSet(_ key: String, value: String?, scope: Int) {
+    stores[scope].set(key, value: value)
   }
 
-  public func engineStorageClear() {
-    storage.clear()
+  public func engineStorageClear(_ scope: Int) {
+    stores[scope].clear()
   }
 }
 

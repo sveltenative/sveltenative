@@ -1,3 +1,4 @@
+import { parse, stringify } from "@ungap/structured-clone/json";
 import type { Host } from "#host";
 import {
   document,
@@ -47,7 +48,19 @@ import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
 import { windowTarget } from "./window-target.ts";
 
-type Entry = { url: URL; state: unknown };
+type Entry = {
+  url: URL;
+  state: unknown;
+  document: number;
+  scrollRestoration: ScrollRestoration;
+};
+type Saved = {
+  entries: Array<Omit<Entry, "url"> & { url: string }>;
+  index: number;
+  document: number;
+};
+
+const SESSION_HISTORY = "sveltenative:history";
 
 function connected(): Host {
   const host = nativeHost();
@@ -84,10 +97,17 @@ function scrollToFragment(url: URL): void {
 class History {
   entries: Array<Entry> = [];
   index = 0;
-  scrollRestoration: "auto" | "manual" = "auto";
+  document = 0;
 
   get current(): Entry {
-    return this.entries[this.index] ?? { url: initialURL(), state: null };
+    return (
+      this.entries[this.index] ?? {
+        url: initialURL(),
+        state: null,
+        document: this.document,
+        scrollRestoration: "auto",
+      }
+    );
   }
 
   get length(): number {
@@ -96,6 +116,16 @@ class History {
 
   get state(): unknown {
     return this.current.state;
+  }
+
+  get scrollRestoration(): ScrollRestoration {
+    return this.current.scrollRestoration;
+  }
+
+  set scrollRestoration(value: string) {
+    if (value !== "auto" && value !== "manual") return;
+    this.current.scrollRestoration = value;
+    this.save();
   }
 
   pushState(state: unknown, _unused: string, url?: string | URL | null): void {
@@ -122,12 +152,62 @@ class History {
         `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${this.current.url.origin}'.`,
         "SecurityError",
       );
-    const entry = { url: next, state: structuredClone(state) };
+    this.put(
+      {
+        url: next,
+        state: structuredClone(state),
+        document: this.document,
+        scrollRestoration: this.current.scrollRestoration,
+      },
+      isReplace,
+    );
+  }
+
+  put(entry: Entry, isReplace: boolean): void {
     if (isReplace) this.entries[this.index] = entry;
     else {
       this.entries.splice(this.index + 1, Infinity, entry);
       this.index += 1;
     }
+    this.save();
+  }
+
+  load(url: URL): void {
+    this.document = 1;
+    const saved = callHost("session.load", 0, { origin: SESSION_HISTORY }) as {
+      history?: string;
+    } | null;
+    if (saved?.history != null) {
+      const { entries, index, document } = parse(saved.history) as Saved;
+      this.document = document + 1;
+      this.entries = entries.map((entry) => ({
+        ...entry,
+        url: new URL(entry.url),
+      }));
+      this.index = index;
+      if (this.current.url.href === url.href) {
+        this.current.document = this.document;
+        this.save();
+        return;
+      }
+    }
+    this.put(
+      { url, state: null, document: this.document, scrollRestoration: "auto" },
+      this.entries.length === 0,
+    );
+  }
+
+  save(): void {
+    const saved: Saved = {
+      entries: this.entries.map((entry) => ({ ...entry, url: entry.url.href })),
+      index: this.index,
+      document: this.document,
+    };
+    callHost("session.set", 0, {
+      origin: SESSION_HISTORY,
+      key: "history",
+      value: stringify(saved),
+    });
   }
 
   back(): void {
@@ -140,15 +220,23 @@ class History {
 
   go(delta = 0): void {
     if (delta === 0) {
-      connected().reload?.(this.current.url.href);
+      unload(this.current.url, () => {});
       return;
     }
     setTimeout(() => {
       const index = this.index + delta;
       const target = this.entries[index];
       if (target == null) return;
+      if (target.document !== this.document) {
+        unload(target.url, () => {
+          this.index = index;
+          this.save();
+        });
+        return;
+      }
       const previous = this.current.url;
       this.index = index;
+      this.save();
       fireOnWindow(new PopStateEvent("popstate", { state: target.state }));
       if (
         withoutHash(previous) === withoutHash(target.url) &&
@@ -165,6 +253,13 @@ class History {
 }
 
 const history = new History();
+
+function unload(url: URL, commit: () => void): void {
+  fireOnWindow(new Event("beforeunload", { cancelable: true }));
+  commit();
+  fireOnWindow(new PageTransitionEvent("pagehide", { persisted: false }));
+  connected().reload?.(url.href);
+}
 
 function navigate(href: string, isReplace: boolean): void {
   const current = history.current.url;
@@ -188,7 +283,12 @@ function navigate(href: string, isReplace: boolean): void {
       }, 0);
     return;
   }
-  connected().reload?.(next.href);
+  unload(next, () => {
+    history.put(
+      { url: next, state: null, document: 0, scrollRestoration: "auto" },
+      isReplace,
+    );
+  });
 }
 
 class Location {
@@ -267,7 +367,7 @@ class Location {
   }
 
   reload(): void {
-    connected().reload?.(this.href);
+    history.go(0);
   }
 
   toString(): string {
@@ -591,8 +691,7 @@ function windowScroll(
 
 export function installWindow(): void {
   const host = nativeHost();
-  history.entries = [{ url: initialURL(), state: null }];
-  history.index = 0;
+  history.load(initialURL());
   const define = (name: string, value: unknown): void => {
     Object.defineProperty(globalThis, name, {
       value,

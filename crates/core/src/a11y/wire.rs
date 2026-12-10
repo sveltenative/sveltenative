@@ -1,4 +1,6 @@
-use accesskit::{Action, AriaCurrent, HasPopup, Invalid, Live, Node, Orientation, Role, Toggled};
+use accesskit::{
+    Action, AriaCurrent, HasPopup, Invalid, Live, Node, Orientation, Role, Toggled, VerticalOffset,
+};
 
 use super::{Accessibility, Diff};
 use crate::tree::{HTML, NodeId};
@@ -37,6 +39,9 @@ pub const TAG_CONTROLS: u8 = 18;
 pub const TAG_TRANSFORM: u8 = 19;
 pub const TAG_SCROLL: u8 = 20;
 pub const TAG_KIND: u8 = 21;
+pub const TAG_RELEVANT: u8 = 22;
+pub const TAG_VERTICAL_OFFSET: u8 = 23;
+pub const TAG_CUSTOM_ACTIONS: u8 = 24;
 
 pub const KIND_TEXT: u8 = 1;
 pub const KIND_BUTTON: u8 = 2;
@@ -66,7 +71,7 @@ pub fn platform_kind(node: &Node) -> Option<u8> {
         }
         Role::Link => KIND_LINK,
         Role::Heading => KIND_HEADING,
-        Role::Image | Role::Canvas => KIND_IMAGE,
+        Role::Image | Role::Canvas | Role::GraphicsSymbol => KIND_IMAGE,
         Role::CheckBox | Role::MenuItemCheckBox => KIND_CHECKBOX,
         Role::RadioButton | Role::MenuItemRadio => KIND_RADIO,
         Role::Switch => KIND_SWITCH,
@@ -207,7 +212,7 @@ fn actions(node: &Node) -> u32 {
     bits
 }
 
-fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool) {
+fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, relevant: u8) {
     out.u32(id);
     out.u8(node.role() as u8);
     out.u8(match node.toggled() {
@@ -314,6 +319,24 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool) {
         }
     }
     out.code(TAG_KIND, platform_kind(node));
+    out.code(TAG_RELEVANT, (relevant != 0).then_some(relevant));
+    out.code(
+        TAG_VERTICAL_OFFSET,
+        node.vertical_offset().map(|offset| match offset {
+            VerticalOffset::Subscript => 1,
+            VerticalOffset::Superscript => 2,
+        }),
+    );
+    let actions = node.custom_actions();
+    if !actions.is_empty() {
+        out.u8(TAG_CUSTOM_ACTIONS);
+        out.u32(actions.len() as u32);
+        for action in actions {
+            out.u32(action.id as u32);
+            out.u32(action.description.len() as u32);
+            out.0.extend_from_slice(action.description.as_bytes());
+        }
+    }
     out.u8(TAG_END);
 }
 
@@ -336,7 +359,13 @@ pub fn tree(a11y: &Accessibility, out: &mut Vec<u8>) {
     header(&mut writer, true, a11y.focus(), order.len(), &[]);
     for id in order {
         if let Some(found) = a11y.node(id) {
-            node(&mut writer, id, found, a11y.is_surface(id));
+            node(
+                &mut writer,
+                id,
+                found,
+                a11y.is_surface(id),
+                a11y.relevant(id),
+            );
         }
     }
 }
@@ -353,7 +382,13 @@ pub fn diff(a11y: &Accessibility, diff: &Diff, out: &mut Vec<u8>) {
     );
     for &id in &diff.nodes {
         if let Some(found) = a11y.node(id) {
-            node(&mut writer, id, found, a11y.is_surface(id));
+            node(
+                &mut writer,
+                id,
+                found,
+                a11y.is_surface(id),
+                a11y.relevant(id),
+            );
         }
     }
 }

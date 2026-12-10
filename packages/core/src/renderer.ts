@@ -74,9 +74,11 @@ const OP = {
   destroy: 13,
   setNaturalSize: 14,
   setBaseURL: 15,
+  setTitle: 16,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
+const CONTEXT_MENU_STATE = 512;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -114,6 +116,7 @@ class Bridge {
   private isScheduled = false;
   private base: string | null = null;
   private isBaseSynced = false;
+  private title: string | null = null;
   private nextId = 2;
   private nextSheet = 1;
   private readonly detached = new Set<SNChild>();
@@ -142,6 +145,10 @@ class Bridge {
 
   emit(...op: Array<number>): void {
     for (const word of op) this.words.push(word);
+    this.schedule();
+  }
+
+  schedule(): void {
     if (this.isScheduled) return;
     this.isScheduled = true;
     queueMicrotask(() => this.flush());
@@ -153,6 +160,7 @@ class Bridge {
     this.strings = [];
     this.base = null;
     this.isBaseSynced = false;
+    this.title = null;
     for (const node of this.detached) this.forget(node);
     this.detached.clear();
     this.syncBase();
@@ -217,6 +225,11 @@ class Bridge {
       this.words.push(OP.destroy, node.nodeId);
     }
     this.detached.clear();
+    const { title } = roots().document;
+    if (title !== this.title) {
+      this.title = title;
+      this.words.push(OP.setTitle, this.string(title));
+    }
     if (this.backend == null || this.words.length === 0) return;
     const words = new Uint32Array(this.words);
     const { strings } = this;
@@ -264,6 +277,10 @@ export function flush(): void {
   bridge.flush();
 }
 
+export function scheduleFlush(): void {
+  bridge.schedule();
+}
+
 export function setNaturalSize(
   id: number,
   width: number,
@@ -289,7 +306,7 @@ function emitState(element: SNElement): void {
   bridge.emit(
     OP.setState,
     element.nodeId,
-    element.focusState | element.validityState,
+    element.focusState | element.validityState | element.listenerState,
   );
 }
 
@@ -795,6 +812,10 @@ function animator(): Animator {
 
 export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
+  private readonly contextMenuListeners = [
+    new Set<object>(),
+    new Set<object>(),
+  ] as const;
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
@@ -839,6 +860,41 @@ export class SNElement extends SNContainer {
         "InvalidStateError",
       );
     return { ...controlSelection(this) };
+  }
+
+  private trackContextMenu(
+    listener: object,
+    options: boolean | { capture?: boolean } | undefined,
+    isAdded: boolean,
+  ): void {
+    const isCapture =
+      typeof options === "boolean" ? options : options?.capture === true;
+    const listeners = this.contextMenuListeners[isCapture ? 1 : 0];
+    const before = this.listenerState;
+    if (isAdded) listeners.add(listener);
+    else listeners.delete(listener);
+    if (before !== this.listenerState) emitState(this);
+  }
+
+  override addEventListener(
+    ...[type, listener, options]: Parameters<EventTarget["addEventListener"]>
+  ): void {
+    super.addEventListener(type, listener, options);
+    if (type === "contextmenu" && listener != null)
+      this.trackContextMenu(listener, options, true);
+  }
+
+  override removeEventListener(
+    ...[type, listener, options]: Parameters<EventTarget["removeEventListener"]>
+  ): void {
+    super.removeEventListener(type, listener, options);
+    if (type === "contextmenu" && listener != null)
+      this.trackContextMenu(listener, options, false);
+  }
+
+  get listenerState(): number {
+    const [bubbling, capturing] = this.contextMenuListeners;
+    return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
   }
 
   override get nodeName(): string {
@@ -1930,7 +1986,7 @@ export class SNDocument extends EventTarget {
   }
 
   get title(): string {
-    const element = head.querySelector("title");
+    const element = titleElement();
     return (element == null ? this.titleText : textOf(element))
       .replaceAll(/\s+/g, " ")
       .trim();
@@ -1938,8 +1994,9 @@ export class SNDocument extends EventTarget {
 
   set title(value: string) {
     this.titleText = value;
-    const element = head.querySelector("title");
+    const element = titleElement();
     if (element != null) element.textContent = this.titleText;
+    scheduleFlush();
   }
 
   get cookie(): string {
@@ -2630,6 +2687,21 @@ function formTarget(
   };
 }
 
+export type FormPost = {
+  form: SNElement;
+  action: URL;
+  enctype: string;
+  body: BodyInit;
+};
+
+const formPosts: { didHandle: ((post: FormPost) => boolean) | null } = {
+  didHandle: null,
+};
+
+export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
+  formPosts.didHandle = didHandle;
+}
+
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
   const params = new URLSearchParams(
@@ -2645,15 +2717,19 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
     return;
   }
   if (method !== "post") return;
-  const body: unknown =
-    form.enctype === "multipart/form-data"
+  const enctype = submitter?.attributes.has("formenctype")
+    ? formEnctype(submitter.attributes.get("formenctype") ?? "")
+    : form.enctype;
+  const body = (
+    enctype === "multipart/form-data"
       ? new FormData(form, submitter ?? undefined)
-      : params;
-  void fetch(action, { method: "POST", body: body as BodyInit }).then(
-    (response) => {
-      navigateTo(response.url === "" ? action : response.url);
-    },
-  );
+      : params
+  ) as BodyInit;
+  if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
+    return;
+  void fetch(action, { method: "POST", body }).then((response) => {
+    navigateTo(response.url === "" ? action : response.url);
+  });
 }
 
 function navigateTo(url: string): void {
@@ -2687,6 +2763,13 @@ function* nodesInOrder(root: SNParent): Generator<SNNode> {
     if (child instanceof SNElement) yield* nodesInOrder(child);
     else yield child;
   }
+}
+
+function titleElement(): SNElement | undefined {
+  for (const node of nodesInOrder(head)) {
+    if (node instanceof SNElement && node.localName === "title") return node;
+  }
+  return undefined;
 }
 
 function queryAll(scope: SNParent, selector: string): Array<SNElement> {
@@ -3077,6 +3160,7 @@ type FireInit = EventInit & {
   submitter?: SNElement | null;
   pointerId?: number;
   buttons?: number;
+  button?: number;
   clientX?: number;
   clientY?: number;
   screenX?: number;
@@ -3096,6 +3180,7 @@ const EVENT_KINDS = new Map<string, string>([
   ["submit", "submit"],
   ["click", "mouse"],
   ["dblclick", "mouse"],
+  ["contextmenu", "mouse"],
 ]);
 
 function createEvent(type: string, init: FireInit): Event {
@@ -3741,6 +3826,24 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     scrollRight: (element) => didScrollPage(element, 1, 0),
     scrollIntoView: (element) => {
       element.scrollIntoView();
+      return true;
+    },
+    showContextMenu: (element) => {
+      if (element.listenerState === 0) return false;
+      fire(element, "contextmenu", {
+        ...coordinates(centerOf(element)),
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      });
+      return true;
+    },
+    customAction: (element, value) => {
+      const target = bridge.element(Number(value));
+      const ids = (element.attributes.get("aria-actions") ?? "").split(/\s+/);
+      if (target == null || target.disabled || !ids.includes(target.id))
+        return false;
+      accessibilityClick(target);
       return true;
     },
     escape: (element) => {

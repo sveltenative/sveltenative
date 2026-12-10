@@ -88,12 +88,14 @@ it("toggles values of a multiple select as native checkbox items", () => {
     { kind: "checkbox", title: "Honey", checked: false },
   ]);
   select(target, "Nuts");
-  target.click(trigger);
+  expect(target.surfaces()[0]?.items).toMatchObject([
+    { title: "Nuts", checked: true },
+    { title: "Honey", checked: false },
+  ]);
   select(target, "Honey");
   expect(text(target, "state")).toBe("apple nuts+honey -");
   expect(text(target, "toppings-value")).toBe("Nuts, Honey");
   expect(trigger.attributes.has("data-placeholder")).toBe(false);
-  target.click(trigger);
   select(target, "Nuts");
   expect(text(target, "state")).toBe("apple honey -");
 });

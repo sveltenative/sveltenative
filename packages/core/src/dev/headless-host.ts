@@ -90,6 +90,7 @@ export class HeadlessHost {
   private env: HostEnv & { width: number; height: number };
   private socket: WebSocket | null = null;
   private readonly storage: HostStorage;
+  private readonly cache: HostStorage;
   private readonly session = new Map<string, Map<string, string>>();
   private onRejection: ((reason: unknown, promise: unknown) => void) | null =
     null;
@@ -106,11 +107,13 @@ export class HeadlessHost {
     {
       name = "headless",
       storage = ":memory:",
+      cache = ":memory:",
       script = null,
       ...env
     }: HostEnv & {
       name?: string;
       storage?: string;
+      cache?: string;
       script?: string | null;
     } = {},
   ) {
@@ -119,6 +122,7 @@ export class HeadlessHost {
     this.name = name;
     this.env = { width: 390, height: 844, ...env };
     this.storage = sqliteStorage(storage);
+    this.cache = sqliteStorage(cache);
   }
 
   private wake(core: NativeCore, host: Host): void {
@@ -309,6 +313,7 @@ export class HeadlessHost {
         host.dispatch?.(id, "click", x, y);
       },
       storage: this.storage,
+      cache: this.cache,
       randomBytes: (length) => {
         const bytes = randomBytes(length);
         return bytes.buffer.slice(

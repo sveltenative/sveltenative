@@ -240,11 +240,11 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun requestFrame() = view.requestFrame()
 
-  fun storageLoad(): String = view.storageLoad()
+  fun storageLoad(scope: Int): String = view.storageLoad(scope)
 
-  fun storageSet(key: String, value: String?) = view.storageSet(key, value)
+  fun storageSet(key: String, value: String?, scope: Int) = view.storageSet(key, value, scope)
 
-  fun storageClear() = view.storageClear()
+  fun storageClear(scope: Int) = view.storageClear(scope)
 
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetEnv(

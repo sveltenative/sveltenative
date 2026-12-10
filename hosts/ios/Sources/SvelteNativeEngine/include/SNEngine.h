@@ -35,9 +35,9 @@ NS_SWIFT_UI_ACTOR
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));
 - (void)engineType:(uint32_t)target text:(NSString *)text NS_SWIFT_NAME(engineType(_:text:));
-- (NSString *)engineStorageLoad;
-- (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value NS_SWIFT_NAME(engineStorageSet(_:value:));
-- (void)engineStorageClear;
+- (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
+- (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
+- (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
 - (void)engineRequest:(uint32_t)request
                method:(NSString *)method
                   url:(NSString *)url
