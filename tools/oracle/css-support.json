@@ -859,7 +859,7 @@
     "property:-webkit-mask-position-y": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"0%","group":"WebKit Extensions"},
     "property:-webkit-rtl-ordering": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"logical","group":"Other"},
     "property:-webkit-ruby-position": {"chromium":true,"bcd":null,"core":false,"status":"gap","example":"before","group":"Other"},
-    "property:-webkit-tap-highlight-color": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"rgba(0, 0, 0, 0.18)","group":"WebKit Extensions"},
+    "property:-webkit-tap-highlight-color": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"rgba(51, 181, 229, 0.4)","group":"WebKit Extensions"},
     "property:-webkit-text-combine": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"none","group":"Other"},
     "property:-webkit-text-decorations-in-effect": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"none","group":"Other"},
     "property:-webkit-text-orientation": {"chromium":true,"bcd":null,"core":true,"status":"supported","example":"vertical-right","group":"Other"},
