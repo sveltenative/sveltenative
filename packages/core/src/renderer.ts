@@ -6007,7 +6007,9 @@ export function hostScrolled(id: number, x: number, y: number): void {
   const element = id === 0 ? html : bridge.element(id);
   if (element == null) return;
   const from = element.scrollPosition;
-  const pixel = 0.75 / Math.max(1.5, Number(devicePixelRatio) || 1);
+  const pixel =
+    0.75 /
+    Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
   if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
     beginFrame();
     const start = gestures.get(element) ?? from;
