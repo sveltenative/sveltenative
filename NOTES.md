@@ -194,7 +194,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
 - `container-type: size` and `inline-size` do not apply size containment to layout.
 - Container query units used only in `style` attributes do not mark the container dependency.
-- A gradient's interpolation hint becomes a single midpoint stop.
 - The user-agent stylesheet lets buttons inherit `font-family`, while Chromium sets `Arial` on them.
 - The iOS host draws CSS radii with circular corner curves.
 - The iOS host does not draw the `blur()` filter.

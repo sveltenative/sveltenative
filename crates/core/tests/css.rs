@@ -393,8 +393,8 @@ fn paint_reaches_the_host() {
         assert_eq!((linear.start, linear.end), ([0.0, 50.0], [100.0, 50.0]));
         let stops = std::slice::from_raw_parts(linear.stops, linear.stop_count);
         let offsets: Vec<f32> = stops.iter().map(|stop| stop.offset).collect();
-        assert_eq!(offsets, vec![0.0, 0.25, 0.5, 1.0]);
-        assert_eq!((stops[1].color.r, stops[1].color.b), (0.5, 0.5));
+        assert_eq!(offsets, vec![0.0, 0.5, 1.0]);
+        assert_eq!((stops[1].color.r, stops[1].color.b), (0.0, 1.0));
         let radial = layers[1];
         assert_eq!((radial.kind, radial.clip), (3, 1));
         assert_eq!(radial.tile, [0.0, 0.0, 220.0, 120.0]);
@@ -483,6 +483,31 @@ fn gradient_stops_reach_the_host_unrepeated_and_in_srgb() {
         layer_stops("linear-gradient(in oklab 90deg, white, black)").len(),
         10
     );
+}
+
+#[test]
+fn gradient_hints_expand_into_stops_along_the_hint_curve() {
+    let stops = layer_stops("linear-gradient(90deg, red, 25%, blue)");
+    assert_eq!(stops.len(), 11, "{stops:?}");
+    let (offset, color) = stops[1];
+    assert!(close(offset, 0.25 / 3.0));
+    let weight = (0.25_f32 / 3.0).sqrt();
+    assert!(
+        close(color[0], 1.0 - weight) && close(color[2], weight),
+        "{color:?}"
+    );
+    let (offset, color) = stops[3];
+    assert!(close(offset, 0.25) && close(color[0], 0.5) && close(color[2], 0.5));
+    assert!(close(stops[9].0, 0.25 + 0.75 * 6.0 / 13.0));
+    let stops = layer_stops("linear-gradient(90deg, red, 75%, blue)");
+    assert_eq!(stops.len(), 11);
+    assert!(close(stops[1].0, 0.75 * 7.0 / 13.0) && close(stops[8].0, 0.75 + 0.25 / 3.0));
+    assert_eq!(
+        layer_stops("linear-gradient(90deg, red, 50%, blue)").len(),
+        2
+    );
+    let stops = layer_stops("linear-gradient(90deg, red 20%, 20%, blue)");
+    assert_eq!(stops[1], (0.2, [0.0, 0.0, 1.0, 1.0]));
 }
 
 static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

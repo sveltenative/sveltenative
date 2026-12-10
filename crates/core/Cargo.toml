@@ -9,7 +9,7 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 accesskit = { version = "0.25.2", features = ["enumn"] }
-color = { version = "0.3.3", default-features = false, features = ["std"] }
+color = "0.3.3"
 cssparser = "0.38.0"
 cssparser-color = "0.6"
 precomputed-hash = "0.1"
