@@ -1,3 +1,5 @@
+import { registerHostType } from "./clone.ts";
+
 type Matrix = [
   number,
   number,
@@ -130,6 +132,187 @@ export class DOMPoint extends DOMPointReadOnly {
   declare z: number;
   declare w: number;
 }
+
+export type DOMRectInit = {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+};
+
+type RectValues = [number, number, number, number];
+
+const rects = new WeakMap<DOMRectReadOnly, RectValues>();
+const listToken = Symbol("DOMRectList");
+
+function valuesOf(rect: DOMRectReadOnly): RectValues {
+  const values = rects.get(rect);
+  if (values == null) throw new TypeError("Illegal invocation");
+  return values;
+}
+
+export class DOMRectReadOnly {
+  static fromRect(other: DOMRectInit = {}): DOMRectReadOnly {
+    return new this(other.x, other.y, other.width, other.height);
+  }
+
+  constructor(
+    x: unknown = 0,
+    y: unknown = 0,
+    width: unknown = 0,
+    height: unknown = 0,
+  ) {
+    rects.set(this, [Number(x), Number(y), Number(width), Number(height)]);
+  }
+
+  get x(): number {
+    return valuesOf(this)[0];
+  }
+
+  get y(): number {
+    return valuesOf(this)[1];
+  }
+
+  get width(): number {
+    return valuesOf(this)[2];
+  }
+
+  get height(): number {
+    return valuesOf(this)[3];
+  }
+
+  get top(): number {
+    const [, y, , height] = valuesOf(this);
+    return Math.min(y, y + height);
+  }
+
+  get right(): number {
+    const [x, , width] = valuesOf(this);
+    return Math.max(x, x + width);
+  }
+
+  get bottom(): number {
+    const [, y, , height] = valuesOf(this);
+    return Math.max(y, y + height);
+  }
+
+  get left(): number {
+    const [x, , width] = valuesOf(this);
+    return Math.min(x, x + width);
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "DOMRectReadOnly";
+  }
+
+  toJSON(): Record<string, number> {
+    return {
+      x: this.x,
+      y: this.y,
+      width: this.width,
+      height: this.height,
+      top: this.top,
+      right: this.right,
+      bottom: this.bottom,
+      left: this.left,
+    };
+  }
+}
+
+export class DOMRect extends DOMRectReadOnly {
+  static override fromRect(other: DOMRectInit = {}): DOMRect {
+    return new this(other.x, other.y, other.width, other.height);
+  }
+
+  override get x(): number {
+    return valuesOf(this)[0];
+  }
+
+  override set x(value: unknown) {
+    valuesOf(this)[0] = Number(value);
+  }
+
+  override get y(): number {
+    return valuesOf(this)[1];
+  }
+
+  override set y(value: unknown) {
+    valuesOf(this)[1] = Number(value);
+  }
+
+  override get width(): number {
+    return valuesOf(this)[2];
+  }
+
+  override set width(value: unknown) {
+    valuesOf(this)[2] = Number(value);
+  }
+
+  override get height(): number {
+    return valuesOf(this)[3];
+  }
+
+  override set height(value: unknown) {
+    valuesOf(this)[3] = Number(value);
+  }
+
+  override get [Symbol.toStringTag](): string {
+    return "DOMRect";
+  }
+}
+
+export class DOMRectList {
+  readonly [index: number]: DOMRect;
+
+  readonly #rects: Array<DOMRect>;
+
+  constructor(token?: symbol, list: Array<DOMRect> = []) {
+    if (token !== listToken)
+      throw new TypeError(
+        "Failed to construct 'DOMRectList': Illegal constructor",
+      );
+    this.#rects = list;
+    for (const [index, rect] of list.entries())
+      Object.defineProperty(this, index, {
+        value: rect,
+        enumerable: true,
+        configurable: true,
+      });
+  }
+
+  get length(): number {
+    return this.#rects.length;
+  }
+
+  item(...args: Array<unknown>): DOMRect | null {
+    if (args.length === 0)
+      throw new TypeError(
+        "Failed to execute 'item' on 'DOMRectList': 1 argument required, but only 0 present.",
+      );
+    return this.#rects[Number(args[0]) >>> 0] ?? null;
+  }
+
+  [Symbol.iterator](): IterableIterator<DOMRect> {
+    return this.#rects.values();
+  }
+
+  get [Symbol.toStringTag](): string {
+    return "DOMRectList";
+  }
+}
+
+export function rectList(list: Array<DOMRect>): DOMRectList {
+  return new DOMRectList(listToken, list);
+}
+
+for (const Rect of [DOMRect, DOMRectReadOnly])
+  registerHostType({
+    name: Rect.name,
+    matches: (value) => value instanceof Rect,
+    clone: (value) => [...valuesOf(value as DOMRectReadOnly)],
+    create: ([x = 0, y = 0, width = 0, height = 0]) =>
+      new Rect(x, y, width, height),
+  });
 
 export class DOMMatrixReadOnly {
   static fromMatrix(init: DOMMatrixInit = {}): DOMMatrix {

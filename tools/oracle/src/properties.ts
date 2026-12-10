@@ -245,7 +245,7 @@ export type Measured = {
   geometry: Geometry | null;
 };
 
-export const PSEUDOS = ["marker", "before", "after"] as const;
+export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
 
 export const PSEUDO_PROPERTIES = [
   "display",
@@ -330,6 +330,7 @@ export const PAINT_FIXTURES = [
   "Perspective",
   "Preserve3d",
   "ContainmentPaint",
+  "TopLayer",
 ];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };

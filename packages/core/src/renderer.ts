@@ -6,6 +6,7 @@ import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
+import type { DOMRectList } from "./web/geometry.ts";
 import { AttributeMap } from "./dom/attributes.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import {
@@ -63,6 +64,7 @@ import {
   withEventHandlers,
 } from "./web/events.ts";
 import { File, FileList, FormData } from "./web/form-data.ts";
+import { DOMRect, rectList } from "./web/geometry.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -196,8 +198,8 @@ export type DialogHooks = {
   isBlocked: (element: SNElement) => boolean;
   didInvoke: (button: SNElement) => boolean;
   didRequestClose: () => boolean;
-  pointerDown: (target: SNElement) => void;
-  pointerUp: (target: SNElement) => void;
+  pointerDown: (target: SNElement, point: Point) => void;
+  pointerUp: (target: SNElement, point: Point) => void;
   submitDialog: (form: SNElement, submitter: SNElement | null) => void;
   removed: () => void;
   retarget: (target: SNElement) => SNElement;
@@ -1039,10 +1041,11 @@ const FORM_CONTROLS = new Set([
   "fieldset",
 ]);
 
-const focus: { element: SNElement | null; isEdited: boolean } = {
-  element: null,
-  isEdited: false,
-};
+const focus: {
+  element: SNElement | null;
+  isEdited: boolean;
+  isPointer: boolean;
+} = { element: null, isEdited: false, isPointer: false };
 
 const BODY_ID = 1;
 
@@ -1908,27 +1911,18 @@ export class SNElement extends SNContainer {
     return 1;
   }
 
-  getBoundingClientRect(): DOMRectLike {
+  getBoundingClientRect(): DOMRect {
     bridge.flush();
     const [x = 0, y = 0, width = 0, height = 0] =
       nativeHost()?.rect?.(this.nodeId) ?? [];
-    return {
-      x,
-      y,
-      width,
-      height,
-      top: y,
-      left: x,
-      right: x + width,
-      bottom: y + height,
-    };
+    return new DOMRect(x, y, width, height);
   }
 
-  getClientRects(): Array<DOMRectLike> {
+  getClientRects(): DOMRectList {
     const rect = this.getBoundingClientRect();
-    return rect.width === 0 && rect.height === 0 && !this.isConnected
-      ? []
-      : [rect];
+    return rectList(
+      rect.width === 0 && rect.height === 0 && !this.isConnected ? [] : [rect],
+    );
   }
 
   get offsetWidth(): number {
@@ -4537,9 +4531,10 @@ function focusElement(
   if (next == null || focus.element != null) return;
   focus.element = next;
   focus.isEdited = false;
+  if (isKeyboard) focus.isPointer = false;
   setFocusState(
     next,
-    FOCUS | (isKeyboard || next.isTextControl ? FOCUS_VISIBLE : 0),
+    FOCUS | (!focus.isPointer || next.isTextControl ? FOCUS_VISIBLE : 0),
   );
   hostFocus(next, FOCUS);
   if (!isFromHost && next.isTextControl) host?.focus?.(next.nodeId);
@@ -4814,8 +4809,8 @@ function press(target: SNElement, type: string, point: Point): Event {
     buttons: isPressed ? 1 : 0,
   });
   const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
-  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured);
-  else if (type === "pointerup") dialogs.hooks?.pointerUp(target);
+  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured, point);
+  else if (type === "pointerup") dialogs.hooks?.pointerUp(target, point);
   if (type === "pointerdown" && event.defaultPrevented)
     pointer.isMouseSuppressed = true;
   if (type !== "pointermove" && touch.defaultPrevented)
@@ -4876,6 +4871,7 @@ function clickFocusTarget(target: SNElement): SNElement | null {
 }
 
 function moveFocus(target: SNElement): void {
+  focus.isPointer = true;
   const focusable = clickFocusTarget(target);
   const label = closest(target, (element) => element.tag === "label");
   const isOwnLabel =

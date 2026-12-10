@@ -8,7 +8,7 @@ use crate::container;
 use crate::layout::{Paint, RenderNode};
 use crate::paint::{self, Matrix, Projective};
 use crate::style::{ComputedStyle, Display, Position};
-use crate::tree::{BODY, HTML, NodeId};
+use crate::tree::{BODY, HTML, NodeId, Pseudo, is_pseudo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Layer {
@@ -309,6 +309,23 @@ impl Core {
         Layer::default()
     }
 
+    fn top_layer_order(&self, node: &RenderNode) -> Option<i32> {
+        if node.id != node.node || node.paint != Paint::Box {
+            return None;
+        }
+        let tree = self.tree();
+        let is_backdrop = is_pseudo(node.node)
+            && tree
+                .element(node.node)
+                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(Pseudo::Backdrop));
+        if is_pseudo(node.node) && !is_backdrop {
+            return None;
+        }
+        let rank = self.top_layer_rank(tree.originating(node.node))?;
+        let above = 2 * (self.top_layer_len() - 1 - rank) + usize::from(is_backdrop);
+        Some(i32::MAX - i32::try_from(above).unwrap_or(i32::MAX))
+    }
+
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
         self.layer(node).order
     }
@@ -400,6 +417,11 @@ impl Core {
             let frame = [node.frame.x, node.frame.y];
             let parent = self.parent_index(index).filter(|&parent| parent >= start);
             let local = |at: usize| at - start;
+            if let Some(order) = self.top_layer_order(node) {
+                layer.order = order;
+                layer.layered = true;
+                layer.stacking = true;
+            }
             let stacking = parent.and_then(|parent| {
                 if layers[local(parent)].stacking {
                     Some(parent)

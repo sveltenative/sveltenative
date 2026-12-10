@@ -1585,3 +1585,43 @@ fn destroying_pinned_nodes_before_layout_is_safe() {
     assert!(core.absolute_frame(sticky).is_none());
     assert!(core.absolute_frame(fixed).is_none());
 }
+
+#[test]
+fn destroying_a_shadow_root_before_its_host_is_safe() {
+    let mut b = Builder::new();
+    let host = b.element(BODY, "div", &[]);
+    let light = b.element(host, "p", &[]);
+    let root = b.next;
+    b.next += 1;
+    b.words.extend([op::ATTACH_SHADOW, host, root]);
+    let inner = b.element(root, "div", &[]);
+    let slot = b.element(inner, "slot", &[]);
+    b.words.extend([
+        op::ASSIGN_SLOT,
+        slot,
+        op::NONE,
+        op::ASSIGN_SLOT,
+        slot,
+        light,
+    ]);
+    let mut core = b.core();
+    core.update();
+    let words = [
+        op::REMOVE,
+        host,
+        op::DESTROY,
+        root,
+        op::DESTROY,
+        host,
+        op::DESTROY,
+        inner,
+        op::DESTROY,
+        light,
+    ];
+    core.apply(&words, &[])
+        .expect("destroying in any order applies");
+    core.update();
+    for id in [host, light, root, inner, slot] {
+        assert!(core.absolute_frame(id).is_none());
+    }
+}

@@ -3326,7 +3326,7 @@ pub struct Styler {
     by_tag: HashMap<String, Vec<usize>>,
     unkeyed: Vec<usize>,
     unkeyed_pseudo: Vec<usize>,
-    content_rules: [Vec<(usize, usize)>; 3],
+    content_rules: [Vec<(usize, usize)>; 4],
     parsed: HashMap<String, Rc<Sheet>>,
     scoped: HashMap<NodeId, Vec<(usize, u8)>>,
     parts: Vec<usize>,
