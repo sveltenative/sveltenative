@@ -331,15 +331,17 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        self.hold_time.or_else(|| self.unheld_time(now))
+    }
+
+    fn unheld_time(&self, now: f64) -> Option<f64> {
         if let Some(scroll) = &self.scroll {
-            return self.hold_time.or_else(|| {
-                self.start_time
-                    .and(scroll.time)
-                    .map(|time| if self.rate < 0.0 { 100.0 - time } else { time })
-            });
+            return self
+                .start_time
+                .and(scroll.time)
+                .map(|time| if self.rate < 0.0 { 100.0 - time } else { time });
         }
-        self.hold_time
-            .or_else(|| self.start_time.map(|start| (now - start) * self.rate))
+        self.start_time.map(|start| (now - start) * self.rate)
     }
 
     pub fn end(&self) -> f64 {
@@ -697,7 +699,7 @@ impl Engine {
         let unconstrained = if did_seek {
             a.current_time(now)
         } else {
-            a.start_time.map(|start| (now - start) * a.rate)
+            a.unheld_time(now)
         };
         if let (Some(time), Some(_)) = (unconstrained, a.start_time)
             && a.pending == Pending::None

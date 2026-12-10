@@ -234,3 +234,67 @@ fn animated_opacity_and_transform_create_stacking_contexts() {
     let node = core.render_node(id).expect("rendered").clone();
     assert!(!core.layer(&node).stacking);
 }
+
+#[test]
+fn scroll_driven_animations_follow_the_scroll_as_time_passes() {
+    let css = ".s { position: relative; height: 160px; overflow-y: auto; } .f { height: 800px; } .a { position: absolute; top: 0; width: 40px; height: 40px; animation: c linear both; animation-timeline: scroll(); } @keyframes c { to { transform: translateY(640px) } }";
+    let strings: Vec<String> = ["div", "class", "s", "f", "a", css]
+        .map(str::to_owned)
+        .to_vec();
+    let words = [
+        op::ADD_SHEET,
+        1,
+        5,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        3,
+        0,
+        op::SET_ATTR,
+        3,
+        1,
+        3,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        4,
+        0,
+        op::SET_ATTR,
+        4,
+        1,
+        4,
+        op::INSERT,
+        2,
+        4,
+        op::NONE,
+    ];
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        ..Env::default()
+    });
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    core.tick(100.0);
+    for (time, offset, expected) in [
+        (1000.0, 40.0, "matrix(1, 0, 0, 1, 0, 40)"),
+        (2000.0, 640.0, "matrix(1, 0, 0, 1, 0, 640)"),
+        (3000.0, 320.0, "matrix(1, 0, 0, 1, 0, 320)"),
+    ] {
+        core.set_scroll(2, 0.0, offset);
+        core.tick(time);
+        assert_eq!(core.css_value(4, "transform").as_deref(), Some(expected));
+    }
+}
