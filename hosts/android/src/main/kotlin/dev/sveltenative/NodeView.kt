@@ -78,6 +78,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   private var rendering = false
   private var backdrop: Bitmap? = null
   private val captureBackdrop = ViewTreeObserver.OnPreDrawListener { captureBackdrop(); true }
+  private var softBlend = 0
+  private var blendBackdrop: Bitmap? = null
+  private val captureBlend = ViewTreeObserver.OnPreDrawListener { captureBlendBackdrop(); true }
   var overscroll = 0
     private set
   private var pointerEvents = true
@@ -159,6 +162,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
   }
 
   fun recycle() {
+    setSoftBlend(0)
     for (job in backgroundJobs) job.dispose()
     backgroundJobs = emptyList()
     effects = Effects.NONE
@@ -344,6 +348,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       } else {
         null
       }
+    setSoftBlend(if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && blend in SoftBlend.MODES) blend else 0)
     if (blender != null || filter == null && !isolates) {
       if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
       return
@@ -359,6 +364,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     if (Backdrop.skips(this)) return
     val reach = overflow()
     val bounds = RectF(-reach, -reach, width + reach, height + reach)
+    if (softBlend != 0) return drawSoftBlend(canvas, bounds, ceil(reach).toInt())
     val blender = blender ?: return drawFaded(canvas, bounds)
     val blended = canvas.saveLayer(bounds, blender)
     drawFaded(canvas, bounds)
@@ -369,6 +375,55 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     val under = canvas.saveLayer(bounds, underlay)
     drawFaded(canvas, bounds)
     canvas.restoreToCount(under)
+  }
+
+  private fun setSoftBlend(mode: Int) {
+    if ((mode != 0) != (softBlend != 0)) {
+      if (mode == 0) {
+        root.viewTreeObserver.removeOnPreDrawListener(captureBlend)
+        blendBackdrop = null
+      } else {
+        root.viewTreeObserver.addOnPreDrawListener(captureBlend)
+      }
+    }
+    softBlend = mode
+  }
+
+  private fun captureBlendBackdrop() {
+    if (!isAttachedToWindow || flags and VISIBLE == 0 || width == 0 || height == 0) return
+    val group: View = stackingHost() ?: root
+    val margin = ceil(overflow()).toInt()
+    val bitmap = Bitmap.createBitmap(width + margin * 2, height + margin * 2, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val mine = IntArray(2).also { getLocationInWindow(it) }
+    val base = IntArray(2).also { group.getLocationInWindow(it) }
+    canvas.translate((margin - (mine[0] - base[0])).toFloat(), (margin - (mine[1] - base[1])).toFloat())
+    Backdrop.capture(this) { group.draw(canvas) }
+    if (blendBackdrop?.sameAs(bitmap) == true) return
+    blendBackdrop = bitmap
+    invalidate()
+  }
+
+  private fun drawSoftBlend(canvas: Canvas, bounds: RectF, margin: Int) {
+    val backdrop = blendBackdrop
+    if (backdrop == null || backdrop.width != width + margin * 2 || backdrop.height != height + margin * 2) {
+      return drawFaded(canvas, bounds)
+    }
+    val source = Bitmap.createBitmap(backdrop.width, backdrop.height, Bitmap.Config.ARGB_8888)
+    val offscreen = Canvas(source)
+    offscreen.translate(margin.toFloat(), margin.toFloat())
+    rendering = true
+    try {
+      drawFaded(offscreen, bounds)
+    } finally {
+      rendering = false
+    }
+    val size = source.width * source.height
+    val pixels = IntArray(size).also { source.getPixels(it, 0, source.width, 0, 0, source.width, source.height) }
+    val under = IntArray(size).also { backdrop.getPixels(it, 0, source.width, 0, 0, source.width, source.height) }
+    SoftBlend.apply(softBlend, pixels, under)
+    source.setPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+    canvas.drawBitmap(source, -margin.toFloat(), -margin.toFloat(), null)
   }
 
   private fun drawFaded(canvas: Canvas, bounds: RectF) {
