@@ -89,8 +89,3 @@ The [SvelteKit on native](sveltekit-on-native) guide covers the release model, w
 - an installed app never checks its version against the server, which means it keeps calling a server that may have moved on (keep your server routes and `__data.json` backward compatible)
 - a POST form submitted without `use:enhance` loses the action's result (use `use:enhance`, as the [form actions](form-actions) guide shows)
 - a full-page navigation loses the scroll positions and snapshots that SvelteKit keeps in `sessionStorage`
-
-## Native components
-
-- a native sheet with no snap points can open taller than its content, which leaves a blank band below it (give the drawer `snapPoints`, as the [dialogs and sheets](dialogs-and-sheets) guide shows)
-- on Android, a sheet's grabber and theme are fixed when it opens

@@ -352,14 +352,14 @@ private final class Presented: Overlay {
 
   private func applyDetents(_ sheet: UISheetPresentationController) {
     let window = overlays.owner.window?.bounds.height ?? overlays.owner.bounds.height
+    let bottom = overlays.owner.window?.safeAreaInsets.bottom ?? overlays.owner.safeAreaInsets.bottom
     if detents.isEmpty {
       sheet.detents = [
         .custom(identifier: detentID(0)) { [weak self] context in
-          min(self?.size.height ?? 0, context.maximumDetentValue)
+          min(max(1, (self?.size.height ?? 0) - bottom), context.maximumDetentValue)
         }
       ]
     } else {
-      let bottom = overlays.owner.window?.safeAreaInsets.bottom ?? overlays.owner.safeAreaInsets.bottom
       sheet.detents = detents.enumerated().map { index, detent in
         let height = number(detent["height"]).map { CGFloat($0) }
         let fraction = number(detent["fraction"]).map { CGFloat($0) }

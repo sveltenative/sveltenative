@@ -88,13 +88,8 @@ A `Drawer` turns its `snapPoints` into detents. A number is a fraction of the sc
 </Drawer.Root>
 ```
 
-The sheet always shows a grabber, and without snap points it is as tall as its content.
+The sheet always shows a grabber. Without snap points, it is as tall as its content, down to the bottom edge of the screen. As with a drawer on the web, pad the content with `env(safe-area-inset-bottom)` to keep it clear of the home indicator.
 
 On Android, if a sheet has more than three snap points, the ones between the first and the last rest at the middle height, because Android's bottom sheet has at most three resting heights (collapsed, half expanded, and expanded).
 
 `dismissible={false}` keeps the sheet from being swiped away. `modal={false}` leaves the page behind the sheet interactive, which is the usual way to build a sheet that sits over a map or a list.
-
-## Known issues
-
-- a native sheet with no snap points can open taller than its content, which leaves a blank band below it
-- on Android, a sheet's grabber and theme are fixed when the sheet is created

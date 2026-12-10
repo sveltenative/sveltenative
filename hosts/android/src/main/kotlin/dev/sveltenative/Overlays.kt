@@ -40,6 +40,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -359,6 +360,33 @@ internal class Overlays(private val root: SvelteNativeView) {
     private val isModal get() = props.optBoolean("modal", true)
     private val outside get() = dialog.findViewById<View>(Material.id.touch_outside)
     private var shade: ValueAnimator? = null
+    private var grabber: BottomSheetDragHandleView? = null
+    private var isDark = root.isDark
+
+    private fun grab() {
+      val view = grabber
+      if (props.optBoolean("grabber", true) == (view != null)) return
+      if (view != null) {
+        content.removeView(view)
+        grabber = null
+        return
+      }
+      val made = BottomSheetDragHandleView(dialog.context)
+      made.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      content.addView(made, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+      grabber = made
+    }
+
+    private fun retheme() {
+      if (root.isDark == isDark) return
+      isDark = root.isDark
+      grabber?.imageTintList = ColorStateList.valueOf(color(Material.attr.colorOnSurfaceVariant))
+      val window = dialog.window ?: return
+      WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = !isDark
+        isAppearanceLightNavigationBars = !isDark
+      }
+    }
 
     private fun shadeColor(): Int {
       if (!isModal) return Color.TRANSPARENT
@@ -385,9 +413,7 @@ internal class Overlays(private val root: SvelteNativeView) {
     }
 
     init {
-      if (props.optBoolean("grabber", true)) {
-        content.addView(BottomSheetDragHandleView(dialog.context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-      }
+      grab()
       content.addView(pane, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
       dialog.setContentView(content)
       dialog.setCancelable(false)
@@ -487,8 +513,14 @@ internal class Overlays(private val root: SvelteNativeView) {
       send(handle, "detent", JSONObject().put("index", current))
     }
 
+    override fun rendered() {
+      super.rendered()
+      retheme()
+    }
+
     override fun update(changes: JSONObject) {
       super.update(changes)
+      grab()
       configure()
       if (changes.has("selected") || changes.has("detents")) {
         current = selected()
