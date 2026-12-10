@@ -448,6 +448,9 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "container"
                 | "transition"
                 | "animation"
+                | "animation-range"
+                | "scroll-timeline"
+                | "view-timeline"
                 | "background"
                 | "grid"
                 | "grid-template"
@@ -707,7 +710,64 @@ pub fn shorthand(
                 },
             ))
         }
+        "animation-range" => {
+            let lists = layers(read(&["animation-range-start", "animation-range-end"])?);
+            Some(joined(&lists, |[start, end]| {
+                let implied = start
+                    .split_whitespace()
+                    .next()
+                    .filter(|word| {
+                        !word.ends_with('%') && !word.ends_with("px") && *word != "normal"
+                    })
+                    .unwrap_or("normal")
+                    .to_owned();
+                if end == implied {
+                    start
+                } else {
+                    format!("{start} {end}")
+                }
+            }))
+        }
+        "scroll-timeline" => {
+            let lists = layers(read(&["scroll-timeline-name", "scroll-timeline-axis"])?);
+            Some(joined(&lists, |[name, axis]| {
+                if axis == "block" {
+                    name
+                } else {
+                    format!("{name} {axis}")
+                }
+            }))
+        }
+        "view-timeline" => {
+            let lists = layers(read(&[
+                "view-timeline-name",
+                "view-timeline-axis",
+                "view-timeline-inset",
+            ])?);
+            Some(joined(&lists, |[name, axis, inset]| {
+                let mut parts = vec![name];
+                if axis != "block" {
+                    parts.push(axis);
+                }
+                if inset != "auto" {
+                    parts.push(inset);
+                }
+                parts.join(" ")
+            }))
+        }
         "animation" => {
+            let extra = read(&[
+                "animation-timeline",
+                "animation-range-start",
+                "animation-range-end",
+            ])?;
+            if extra[0].split(',').any(|item| item.trim() != "auto")
+                || extra[1..]
+                    .iter()
+                    .any(|list| list.split(',').any(|item| item.trim() != "normal"))
+            {
+                return Some(String::new());
+            }
             let lists = layers(read(&[
                 "animation-name",
                 "animation-duration",

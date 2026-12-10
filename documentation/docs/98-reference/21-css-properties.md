@@ -26,22 +26,23 @@ These properties are not supported:
 
 ## CSS Animations
 
-| Property                    | Values                                                                                                                                                                                                  | Not supported |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `animation`                 | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-direction`, `animation-iteration-count`, `animation-fill-mode`, `animation-play-state` |               |
-| `animation-composition`     | `replace`, `add`, `accumulate`                                                                                                                                                                          |               |
-| `animation-delay`           | `<time>`                                                                                                                                                                                                |               |
-| `animation-direction`       | `normal`, `reverse`, `alternate`, `alternate-reverse`                                                                                                                                                   |               |
-| `animation-duration`        | `<time>`                                                                                                                                                                                                | `auto`        |
-| `animation-fill-mode`       | `none`, `forwards`, `backwards`, `both`                                                                                                                                                                 |               |
-| `animation-iteration-count` | `infinite`, `<number>`                                                                                                                                                                                  |               |
-| `animation-name`            | `none`, `<custom-ident>`, `<string>`                                                                                                                                                                    |               |
-| `animation-play-state`      | `running`, `paused`                                                                                                                                                                                     |               |
-| `animation-timing-function` | `<easing-function>`                                                                                                                                                                                     |               |
+| Property                    | Values                                                                                                                                                                                                                        | Not supported |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `animation`                 | Shorthand for `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-direction`, `animation-iteration-count`, `animation-fill-mode`, `animation-play-state`, `animation-timeline` |               |
+| `animation-composition`     | `replace`, `add`, `accumulate`                                                                                                                                                                                                |               |
+| `animation-delay`           | `<time>`                                                                                                                                                                                                                      |               |
+| `animation-direction`       | `normal`, `reverse`, `alternate`, `alternate-reverse`                                                                                                                                                                         |               |
+| `animation-duration`        | `<time>`                                                                                                                                                                                                                      | `auto`        |
+| `animation-fill-mode`       | `none`, `forwards`, `backwards`, `both`                                                                                                                                                                                       |               |
+| `animation-iteration-count` | `infinite`, `<number>`                                                                                                                                                                                                        |               |
+| `animation-name`            | `none`, `<custom-ident>`, `<string>`                                                                                                                                                                                          |               |
+| `animation-play-state`      | `running`, `paused`                                                                                                                                                                                                           |               |
+| `animation-timeline`        | `auto`, `none`, `<dashed-ident>`                                                                                                                                                                                              |               |
+| `animation-timing-function` | `<easing-function>`                                                                                                                                                                                                           |               |
 
 These properties are not supported:
 
-`animation-timeline`, `animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
+`animation-trigger`, `timeline-trigger`, `timeline-trigger-activation-range`, `timeline-trigger-activation-range-end`, `timeline-trigger-activation-range-start`, `timeline-trigger-active-range`, `timeline-trigger-active-range-end`, `timeline-trigger-active-range-start`, `timeline-trigger-name`, `timeline-trigger-source`, `trigger-scope`
 
 ## CSS Backgrounds and Borders
 
@@ -641,9 +642,22 @@ These properties are not supported:
 
 ## Scroll-driven Animations
 
+| Property                | Values                                                                                                  | Not supported |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
+| `animation-range`       | Shorthand for `animation-range-start`, `animation-range-end`                                            |               |
+| `animation-range-end`   | `normal`, `<length-percentage>`, `cover`, `contain`, `entry`, `exit`, `entry-crossing`, `exit-crossing` |               |
+| `animation-range-start` | `normal`, `<length-percentage>`, `cover`, `contain`, `entry`, `exit`, `entry-crossing`, `exit-crossing` |               |
+| `scroll-timeline`       | Shorthand for `scroll-timeline-name`, `scroll-timeline-axis`                                            |               |
+| `scroll-timeline-axis`  | `block`, `inline`, `x`, `y`                                                                             |               |
+| `scroll-timeline-name`  | `none`, `<dashed-ident>`                                                                                |               |
+| `view-timeline`         | Shorthand for `view-timeline-name`, `view-timeline-axis`                                                |               |
+| `view-timeline-axis`    | `block`, `inline`, `x`, `y`                                                                             |               |
+| `view-timeline-inset`   | `auto`, `<length-percentage>`                                                                           |               |
+| `view-timeline-name`    | `none`, `<dashed-ident>`                                                                                |               |
+
 These properties are not supported:
 
-`animation-range`, `animation-range-end`, `animation-range-start`, `scroll-timeline`, `scroll-timeline-axis`, `scroll-timeline-name`, `timeline-scope`, `view-timeline`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`
+`timeline-scope`
 
 ## WebKit Extensions
 

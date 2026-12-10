@@ -957,6 +957,7 @@ struct Host {
     }
     sn_core_set_scroll(core, id, x, y);
     sync(false);
+    wake();
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {

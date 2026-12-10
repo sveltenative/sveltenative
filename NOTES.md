@@ -342,7 +342,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The SVG geometry properties (`r`, `cx`, `d`, and CSS `width` on `<rect>`) only work as attributes.
 - `clip-path`, `clip-rule`, and `mask` on SVG children only work as attributes.
 - If an `<svg>` flex item has only a CSS height and a `viewBox`, it gets the ratio width, while Chromium gives it 0.
-- `animation-timeline` with scroll and view timelines is not supported.
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`.
 - The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Both hosts tick animations on the main thread; neither hands transforms or opacity to Core Animation or the RenderThread.
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.

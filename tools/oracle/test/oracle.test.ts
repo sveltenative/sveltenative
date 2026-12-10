@@ -14,6 +14,8 @@ import {
   PROPERTIES,
   PSEUDO_PROPERTIES,
   PSEUDOS,
+  SCROLL_FIXTURES,
+  SCROLL_OFFSETS,
   SEEK_FIXTURES,
   SEEK_PROPERTIES,
   SEEK_TIMES,
@@ -405,9 +407,59 @@ describe("seeked animations", () => {
   }
 });
 
+async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
+  await oracle.open(name);
+  return page.evaluate<Seeked>(`(async () => {
+    for (const element of document.querySelectorAll("[data-scroll]")) element.scrollTop = ${offset};
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return [...document.body.querySelectorAll("*")].map((element) => {
+      const computed = getComputedStyle(element);
+      return Object.fromEntries(${JSON.stringify(SEEK_PROPERTIES)}.map((name) => [name, computed.getPropertyValue(name)]));
+    });
+  })()`);
+}
+
+async function headlessScroll(name: string, offset: number): Promise<Seeked> {
+  const component = fixtures.get(name);
+  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const app = render(component, { viewport: VIEWPORT });
+  app.settle();
+  for (const element of app.elements())
+    if (element.attributes.has("data-scroll")) element.scrollTop = offset;
+  app.settle();
+  const out: Seeked = [];
+  for (const element of app.elements()) {
+    const styles: Record<string, string> = {};
+    for (const property of SEEK_PROPERTIES)
+      styles[property] = app.style(element, property) ?? "(unsupported)";
+    out.push(styles);
+  }
+  await app.destroy();
+  return out;
+}
+
+describe("scroll-driven animations", () => {
+  for (const name of SCROLL_FIXTURES) {
+    for (const offset of SCROLL_OFFSETS) {
+      it(`${name} at ${offset}px`, async () => {
+        const diff = seekDifferences(
+          await chromiumScroll(name, offset),
+          await headlessScroll(name, offset),
+        );
+        expect(diff).toEqual([]);
+      });
+    }
+  }
+});
+
 describe("chromium oracle", () => {
   for (const name of fixtures.keys()) {
-    if (name.startsWith("a11y:") || SEEK_FIXTURES.includes(name)) continue;
+    if (
+      name.startsWith("a11y:") ||
+      SEEK_FIXTURES.includes(name) ||
+      SCROLL_FIXTURES.includes(name)
+    )
+      continue;
     it(name, async () => {
       const expected = await chromiumMeasure(name);
       const actual = await headlessMeasure(name);

@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use crate::motion::{self, Keyframes};
 use crate::style::{self, ComputedStyle, Display};
+use crate::timeline::{self, Edge, Source};
 use crate::tree::NodeId;
 use crate::values::Units;
 use easing::Easing;
@@ -63,6 +64,14 @@ struct Track {
     stops: Vec<Stop>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scroll {
+    pub source: Source,
+    pub start: Edge,
+    pub end: Edge,
+    pub time: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Transition {
     pub property: String,
@@ -92,6 +101,7 @@ pub struct Animation {
     pub timing: Timing,
     pub frames: Vec<Frame>,
     pub composite: Composite,
+    pub scroll: Option<Scroll>,
     tracks: Vec<Track>,
     resolved: bool,
     pub start_time: Option<f64>,
@@ -293,6 +303,7 @@ impl Animation {
             timing,
             frames,
             composite: Composite::Replace,
+            scroll: None,
             tracks: Vec::new(),
             resolved: false,
             start_time: None,
@@ -317,6 +328,13 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        if let Some(scroll) = &self.scroll {
+            return self.hold_time.or_else(|| {
+                self.start_time
+                    .and(scroll.time)
+                    .map(|time| if self.rate < 0.0 { 100.0 - time } else { time })
+            });
+        }
         self.hold_time
             .or_else(|| self.start_time.map(|start| (now - start) * self.rate))
     }
@@ -553,7 +571,9 @@ impl Engine {
         let now = self.time();
         self.animations.iter().any(|a| {
             a.pending != Pending::None
-                || (a.play_state(now) == PlayState::Running && a.target.is_some())
+                || (a.play_state(now) == PlayState::Running
+                    && a.target.is_some()
+                    && a.scroll.is_none())
         })
     }
 
@@ -1091,6 +1111,37 @@ impl Engine {
             let frames = css_frames(&rule, &easing, &easing_css);
             let composite = Composite::parse(column(motion, "animation-composition", index))
                 .unwrap_or_default();
+            let scroll = timeline::parse_source(column(motion, "animation-timeline", index))
+                .filter(|source| *source != Source::Auto)
+                .map(|source| Scroll {
+                    source,
+                    start: timeline::parse_edge(column(motion, "animation-range-start", index))
+                        .unwrap_or(Edge {
+                            range: None,
+                            offset: None,
+                        }),
+                    end: timeline::parse_edge(column(motion, "animation-range-end", index))
+                        .unwrap_or(Edge {
+                            range: None,
+                            offset: None,
+                        }),
+                    time: None,
+                });
+            let timing = if scroll.is_some() {
+                let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
+                    timing.iterations
+                } else {
+                    1.0
+                };
+                Timing {
+                    delay: 0.0,
+                    end_delay: 0.0,
+                    duration: 100.0 / iterations,
+                    ..timing
+                }
+            } else {
+                timing
+            };
             let found = existing.iter().enumerate().position(|(slot, &i)| {
                 !used[slot]
                     && matches!(&self.animations[i].kind, Kind::Css { name: n, .. } if n == name)
@@ -1111,6 +1162,16 @@ impl Engine {
                         a.frames = frames;
                         a.composite = composite;
                         a.resolved = false;
+                    }
+                    let same = |a: &Option<Scroll>, b: &Option<Scroll>| match (a, b) {
+                        (Some(x), Some(y)) => {
+                            x.source == y.source && x.start == y.start && x.end == y.end
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same(&a.scroll, &scroll) {
+                        a.scroll = scroll;
                     }
                     let timing_changed = !a.overridden && a.timing != timing;
                     if timing_changed {
@@ -1151,6 +1212,7 @@ impl Engine {
                     a.css_paused = paused;
                     a.overridden = false;
                     a.composite = composite;
+                    a.scroll = scroll;
                 }
             }
         }
@@ -1377,6 +1439,39 @@ impl Engine {
         out
     }
 
+    pub fn has_timelines(&self) -> bool {
+        self.animations.iter().any(|a| a.scroll.is_some())
+    }
+
+    pub fn timelines(&self) -> Vec<(usize, NodeId, Source, Edge, Edge)> {
+        self.animations
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| {
+                let scroll = a.scroll.as_ref()?;
+                Some((
+                    i,
+                    a.target?,
+                    scroll.source.clone(),
+                    scroll.start,
+                    scroll.end,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn set_scroll_time(&mut self, i: usize, time: Option<f64>) -> bool {
+        let Some(scroll) = self.animations[i].scroll.as_mut() else {
+            return false;
+        };
+        if scroll.time == time {
+            return false;
+        }
+        scroll.time = time;
+        self.touch(i);
+        true
+    }
+
     pub fn register(&mut self, registered: &HashMap<String, crate::css::Registration>) {
         if self.registry.len() != registered.len()
             || registered
@@ -1554,7 +1649,7 @@ impl Engine {
             let a = &self.animations[i];
             let after = a.play_state(now);
             if let Some(target) = a.target
-                && (before == PlayState::Running || after != before)
+                && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
                 && !changed.contains(&target)
             {
                 changed.push(target);

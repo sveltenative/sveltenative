@@ -48,7 +48,7 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Animations
 
-- scroll-driven animations (`animation-timeline` with scroll and view timelines) aren't supported
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces)
 
 ## DOM and web APIs

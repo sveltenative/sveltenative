@@ -1034,7 +1034,9 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out
         }
         "background" => paint::expand_background(value, keyword),
-        "transition" | "animation" => motion::expand(name, value, keyword).unwrap_or_default(),
+        "transition" | "animation" | "animation-range" | "scroll-timeline" | "view-timeline" => {
+            motion::expand(name, value, keyword).unwrap_or_default()
+        }
         "outline" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {

@@ -758,6 +758,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
   if (x == 0 && y == 0) _scroll.erase(target);
   else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
+  if (sn_core_animating(_core)) [self wake];
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {

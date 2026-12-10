@@ -81,6 +81,31 @@ An unregistered custom property flips halfway through, as it does in Chromium.
 <section {@attach rise}>...</section>
 ```
 
+## Scroll-driven animations
+
+An animation with `animation-timeline` follows a scroll position instead of the clock. `scroll()` tracks how far the nearest scroll container has scrolled, and `view()` tracks the element as it crosses that container's scrollport. `animation-range` limits the animation to part of the timeline (such as `entry`, `exit`, or `cover 20% contain 80%`), and `scroll-timeline` and `view-timeline` name a timeline that descendants can use:
+
+```svelte
+<div class="card">...</div>
+
+<style>
+  .card {
+    animation: reveal linear both;
+    animation-timeline: view();
+    animation-range: entry;
+  }
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      translate: 0 40px;
+    }
+  }
+</style>
+```
+
+Whenever the host reports a scroll, the core samples these timelines, so they stay in step with the scroll view.
+
 ## Svelte transitions
 
 The custom renderer that Svelte Native builds on doesn't support transitions yet, so the Vite plugin restores them when it compiles a component. You write `transition:`, `in:`, `out:`, and `animate:` as usual, and Svelte's own transition code runs them:
@@ -124,6 +149,7 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 
 ## Limits
 
-- scroll-driven animations (`animation-timeline` with scroll and view timelines) and view transitions aren't supported
+- view transitions aren't supported
+- `ScrollTimeline` and `ViewTimeline` can't be constructed from JavaScript, and a scroll-driven animation reports its `currentTime` as a number of percent, not as a `CSSUnitValue`
 
 The [CSS properties](css-properties#css-animations) reference lists exactly which animation and transition values the core accepts.

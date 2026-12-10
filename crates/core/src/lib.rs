@@ -17,6 +17,7 @@ pub mod stack;
 pub mod style;
 pub mod svg;
 pub mod text;
+pub mod timeline;
 pub mod tree;
 pub mod values;
 pub mod vector;
@@ -122,6 +123,7 @@ pub struct Core {
     surfaces: rustc_hash::FxHashMap<NodeId, Surface>,
     font_status: rustc_hash::FxHashMap<String, u8>,
     dirty: bool,
+    timelines_moved: bool,
     measurer: Box<dyn TextMeasurer>,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
@@ -159,6 +161,7 @@ impl Core {
             surfaces: rustc_hash::FxHashMap::default(),
             font_status: rustc_hash::FxHashMap::default(),
             dirty: true,
+            timelines_moved: false,
             measurer,
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
@@ -201,12 +204,13 @@ impl Core {
 
     pub fn tick(&mut self, now: f64) -> u32 {
         self.update();
+        let moved = std::mem::take(&mut self.timelines_moved);
         if !self.animation.has_any() {
             self.animation.observe(now);
-            return 0;
+            return if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
-        let changed = !outcome.changed.is_empty();
+        let changed = moved || !outcome.changed.is_empty();
         for id in outcome.changed {
             self.animation_changed(id);
         }
@@ -224,7 +228,9 @@ impl Core {
     }
 
     pub fn animating(&self) -> bool {
-        self.animation.animating() || self.animation.has_events()
+        self.animation.animating()
+            || self.animation.has_events()
+            || (self.dirty && self.animation.has_timelines())
     }
 
     pub fn animation_request(&mut self, request: &str) -> String {
@@ -1021,6 +1027,7 @@ impl Core {
         if !self.dirty {
             return;
         }
+        self.sync_timelines();
         for _ in 0..CONTAINER_PASSES {
             self.restyle();
             if self.layout.needs_layout() {
@@ -1102,7 +1109,8 @@ impl Core {
                 }
                 self.merge(laid, &specs);
             }
-            if !self.sync_containers() {
+            let containers = self.sync_containers();
+            if !self.sync_timelines() && !containers {
                 break;
             }
         }
@@ -1706,6 +1714,9 @@ impl Core {
 
     pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
         self.a11y.scrolled(id);
+        if self.animation.has_timelines() && self.scroll_offset(id) != (x, y) {
+            self.dirty = true;
+        }
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
         } else {
@@ -1715,6 +1726,161 @@ impl Core {
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
         self.scroll.get(&id).copied().unwrap_or((0.0, 0.0))
+    }
+
+    fn sync_timelines(&mut self) -> bool {
+        if !self.animation.has_timelines() || self.render.is_empty() {
+            return false;
+        }
+        let mut moved = false;
+        for (i, target, source, start, end) in self.animation.timelines() {
+            let time = self.timeline_time(target, &source, start, end);
+            if self.animation.set_scroll_time(i, time) {
+                moved = true;
+                self.animation_changed(target);
+            }
+        }
+        self.timelines_moved |= moved;
+        moved
+    }
+
+    fn scroll_container(&self, id: NodeId) -> NodeId {
+        let viewport = self.viewport_overflow();
+        let mut current = self.tree.node(id).parent;
+        while let Some(node) = current {
+            if node == HTML {
+                break;
+            }
+            let scrolls =
+                |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
+            if let Some(style) = self.style(node)
+                && (scrolls(style.overflow_x) || scrolls(style.overflow_y))
+                && !(node == tree::BODY && (style.overflow_x, style.overflow_y) == viewport)
+            {
+                return node;
+            }
+            current = self.tree.node(node).parent;
+        }
+        HTML
+    }
+
+    fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
+        let axis = usize::from(vertical);
+        let node = self.fragments(scroller).first()?;
+        let size = if scroller == HTML {
+            if vertical {
+                self.env.height
+            } else {
+                self.env.width
+            }
+        } else {
+            let style = self.style(scroller)?;
+            let frame = if vertical {
+                node.frame.height
+            } else {
+                node.frame.width
+            };
+            let (a, b) = if vertical { (0, 2) } else { (3, 1) };
+            frame - style.border(a) - style.border(b)
+        };
+        let (x, y) = self.scroll_offset(scroller);
+        Some(timeline::Port {
+            offset: if vertical { y } else { x },
+            max: (node.content[axis] - size).max(0.0),
+            size,
+        })
+    }
+
+    fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {
+        let first = self.fragments(id).first()?;
+        let mut index = *self.render_index.get(&first.id)?;
+        let mut start = 0.0;
+        loop {
+            let node = &self.render[index];
+            if node.node == scroller {
+                break;
+            }
+            start += if vertical { node.frame.y } else { node.frame.x };
+            index = self.parent_index(index)?;
+        }
+        if scroller != HTML {
+            let style = self.style(scroller)?;
+            start -= style.border(if vertical { 0 } else { 3 });
+        }
+        Some(timeline::Subject {
+            start,
+            size: if vertical {
+                first.frame.height
+            } else {
+                first.frame.width
+            },
+        })
+    }
+
+    fn timeline_time(
+        &self,
+        target: NodeId,
+        source: &timeline::Source,
+        start: timeline::Edge,
+        end: timeline::Edge,
+    ) -> Option<f64> {
+        let view = |subject_id: NodeId, axis: timeline::Axis, inset| {
+            let scroller = self.scroll_container(subject_id);
+            let port = self.port(scroller, axis.vertical())?;
+            let subject = self.subject(subject_id, scroller, axis.vertical())?;
+            timeline::progress(&port, Some((&subject, inset)), start, end)
+        };
+        let scroll = |scroller: NodeId, axis: timeline::Axis| {
+            let port = self.port(scroller, axis.vertical())?;
+            timeline::progress(&port, None, start, end)
+        };
+        match source {
+            timeline::Source::Auto | timeline::Source::None => None,
+            timeline::Source::Scroll(which, axis) => scroll(
+                match which {
+                    timeline::Scroller::Nearest => self.scroll_container(target),
+                    timeline::Scroller::Root => HTML,
+                    timeline::Scroller::Own => target,
+                },
+                *axis,
+            ),
+            timeline::Source::View(axis, inset) => view(target, *axis, *inset),
+            timeline::Source::Named(name) => {
+                let mut current = Some(target);
+                while let Some(node) = current {
+                    if let Some(style) = self.style(node) {
+                        let columns = &style.motion.0;
+                        let column =
+                            |name: &str| &columns[motion::index(name).expect("timeline longhand")];
+                        let pick = |list: &[String], at: usize| {
+                            list.get(at % list.len().max(1))
+                                .cloned()
+                                .unwrap_or_default()
+                        };
+                        if let Some(at) = column("scroll-timeline-name")
+                            .iter()
+                            .position(|n| n == name)
+                        {
+                            return scroll(
+                                node,
+                                timeline::parse_axis(&pick(column("scroll-timeline-axis"), at)),
+                            );
+                        }
+                        if let Some(at) =
+                            column("view-timeline-name").iter().position(|n| n == name)
+                        {
+                            return view(
+                                node,
+                                timeline::parse_axis(&pick(column("view-timeline-axis"), at)),
+                                timeline::parse_inset(&pick(column("view-timeline-inset"), at)),
+                            );
+                        }
+                    }
+                    current = self.tree.node(node).parent;
+                }
+                None
+            }
+        }
     }
 
     fn child_shift(&self, parent: NodeId) -> (f32, f32) {
