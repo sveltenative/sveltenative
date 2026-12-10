@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-10: Native scripts are strict
+
+- Every native script is strict code, as app modules are on the web. Rolldown's IIFE output defaults to `strict: "auto"`, which keeps only the source's own directives; module sources have none, so the release bundle, the Intl chunk, the worker runtime, and app workers all ran sloppy on iOS, Android, and the headless host. Each of those builds now sets `strict: true`. The dev client starts with `"use strict"` ahead of its dynamic import stub. In dev, Vite's module runner already evaluates each module as strict.
+- A build test runs the release bundle of the lab app in the headless host with a probe appended to `main.js` (assigning to an undeclared variable must throw a `ReferenceError`), and it checks that the Hermes bytecode of every script has no `*Loose` instructions.
+- Prior art checked: rolldown's `output.strict` and its directives guide, Rollup's `output.strict` (default `true`), Hermes's strict and loose bytecode instruction pairs, and Vite's `ESModulesEvaluator`.
+
 ### 2026-12-10: Point hits, read-only collections, and flattened interfaces
 
 - `elementsFromPoint` gets every element under the point from the core. The core's hit test walks the paint tree in the same order as the single-element hit test, but with a collecting mode that records each element whose own box takes the hit and keeps going. The result matches Chromium's list-based hit testing because the walk skips an SVG `<g>`, an `inert` subtree, content clipped by `overflow: hidden`, and ancestors whose boxes don't contain the point, and retargets shadow content for the document. Both point methods convert their arguments as WebIDL doubles and throw Chromium's non-finite error. A point is inside the viewport when its rounded coordinates are, as in Chromium at every device scale. The old one-device-pixel cutoff for negative fractions is gone (the oracle's hit tests still pass).
@@ -695,7 +701,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
-- The native app bundle is built without `"use strict"` (rolldown's `strict: "auto"` with module sources), so on iOS and Android app code runs sloppy, while the same modules run strict on the web.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
 - `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.

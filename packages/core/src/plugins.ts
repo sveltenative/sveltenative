@@ -601,7 +601,7 @@ async function buildDevClient(): Promise<string> {
   const result = Array.isArray(output) ? output[0] : output;
   if (result == null || !("output" in result))
     throw new Error("the dev client did not build");
-  return `${NO_IMPORT}\n${withoutDynamicImports(result.output[0].code)}`;
+  return `"use strict";\n${NO_IMPORT}\n${withoutDynamicImports(result.output[0].code)}`;
 }
 
 export function cached<T>(load: () => Promise<T>): () => Promise<T> {
@@ -783,6 +783,7 @@ function native(
                 },
                 output: {
                   format: "iife",
+                  strict: true,
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",
                   codeSplitting: false,
                 },
