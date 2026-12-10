@@ -417,7 +417,7 @@ fn tiles(
         explicit,
         fit,
         mask.repeats[cycle(mask.repeats.len())],
-        natural,
+        natural.map(|[width, height]| crate::svg_image::Intrinsic::sized(width, height)),
     );
     if tile[2] <= 0.0 || tile[3] <= 0.0 {
         return Vec::new();

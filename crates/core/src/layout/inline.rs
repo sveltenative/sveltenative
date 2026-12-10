@@ -1487,7 +1487,7 @@ impl Layout<'_> {
             top + inner_top + snap((content - line_height) / 2.0) + metrics.ascent + leading
         };
         match self.state.boxes[child].content {
-            Content::Image | Content::Vector(_) => bottom,
+            Content::Image(_) | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
                 Control::Checkbox | Control::Radio => top + size.height,
                 Control::TextArea => bottom,

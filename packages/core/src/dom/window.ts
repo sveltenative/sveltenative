@@ -8,6 +8,7 @@ import {
   html,
   HTMLDocument,
   interfaces,
+  keyboardMoved,
   nativeHost,
   onLayout,
   scrollToFragment,
@@ -658,6 +659,7 @@ export function hasHistoryEntry(delta: number): boolean {
 export function keyboardChanged(inset: number): void {
   if (inset === visualViewport.keyboard) return;
   visualViewport.keyboard = inset;
+  keyboardMoved(inset);
   const event = new Event("resize");
   event.isTrusted = true;
   dispatch(visualViewport, event);

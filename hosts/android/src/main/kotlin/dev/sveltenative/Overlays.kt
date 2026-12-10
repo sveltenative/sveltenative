@@ -97,7 +97,8 @@ internal class Pane(context: Context, private val surface: Int, private val root
   }
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean = root.track(this, event, surface) { super.dispatchTouchEvent(it) }
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+    root.resized(event, surface) || root.track(this, event, surface) { super.dispatchTouchEvent(it) }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = root.accessibility.provider(surface, this)
 

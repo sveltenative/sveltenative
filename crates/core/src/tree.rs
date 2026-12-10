@@ -119,6 +119,12 @@ impl State {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Natural {
+    pub size: (f32, f32),
+    pub intrinsic: Option<crate::svg_image::Intrinsic>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Element {
     pub tag: String,
@@ -127,7 +133,7 @@ pub struct Element {
     pub attrs: Vec<(String, String)>,
     pub style_attr: String,
     pub state: State,
-    pub natural: Option<(f32, f32)>,
+    pub natural: Option<Box<Natural>>,
     pub broken: bool,
     pub label: Option<Box<str>>,
     pub svg: bool,
@@ -152,6 +158,7 @@ pub enum LabeledInput {
 
 pub const PICKER_SEGMENT: char = '\u{1f}';
 pub const PICKER_FIELD: char = '\u{1e}';
+pub const PICKER_RTL: char = '\u{1d}';
 
 pub const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 pub const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
@@ -190,6 +197,14 @@ impl Element {
         }
     }
 
+    pub fn natural_size(&self) -> Option<(f32, f32)> {
+        self.natural.as_ref().map(|natural| natural.size)
+    }
+
+    pub fn intrinsic(&self) -> Option<crate::svg_image::Intrinsic> {
+        self.natural.as_ref().and_then(|natural| natural.intrinsic)
+    }
+
     pub fn display_size(&self) -> u32 {
         let size = self
             .attr("size")
@@ -226,6 +241,18 @@ impl Element {
             "time" => Some(LabeledInput::Clock),
             _ => None,
         }
+    }
+
+    pub fn picker_rtl(&self) -> Option<bool> {
+        matches!(
+            self.labeled_input(),
+            Some(LabeledInput::Calendar | LabeledInput::Clock)
+        )
+        .then(|| {
+            self.label
+                .as_deref()
+                .is_some_and(|label| label.starts_with(PICKER_RTL))
+        })
     }
 
     pub fn file_status(&self) -> &str {

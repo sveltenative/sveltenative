@@ -152,6 +152,7 @@ typedef struct {
   SnColor outline_shades[2];
   float outline_offset;
   uint8_t overscroll[2];
+  uint8_t resizer;
   uint8_t effects;
   uint64_t effects_key;
   uint8_t blend;
@@ -378,6 +379,14 @@ typedef struct {
   uint64_t version;
 } SnCanvasInfo;
 
+typedef struct {
+  float natural_width;
+  float natural_height;
+  float width;
+  float height;
+  float ratio;
+} SnImageSize;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -446,6 +455,12 @@ SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
 
+uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
+
+uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);
+
+bool sn_core_resize_move(SnCore *core, float x, float y, float *out);
+
 bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
 
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
@@ -474,7 +489,7 @@ SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
-void sn_layer_tile(const SnLayer *layer, float natural_width, float natural_height, float *out);
+void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 
 uint8_t sn_border_dash(bool dotted, float thickness, float length, bool closed, float *out);
 
@@ -538,6 +553,16 @@ uint32_t sn_canvas_put_image(uint32_t id,
                              uint32_t height,
                              const uint8_t *pixels,
                              size_t stride);
+
+bool sn_svg_size(const uint8_t *data, size_t len, SnImageSize *out);
+
+bool sn_svg_render(const uint8_t *data,
+                   size_t len,
+                   float width,
+                   float height,
+                   uint32_t pixel_width,
+                   uint32_t pixel_height,
+                   uint8_t *target);
 
 void sn_path_move(SnPathSink *sink, float x, float y);
 

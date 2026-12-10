@@ -7,7 +7,7 @@ import { dataStore, HeadlessData } from "./headless-data.ts";
 import { decodeClipboard, encodeClipboard } from "./web/clipboard.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
-export type HeadlessBubble = { id: number; message: string };
+export type HeadlessBubble = { id: number; message: string; limit: number };
 export type HeadlessFile = {
   name: string;
   type?: string;
@@ -97,6 +97,10 @@ export class HeadlessWeb {
   bubble: HeadlessBubble | null = null;
   pick: HeadlessPick | null = null;
   picker: HeadlessPicker | null = null;
+  suggestions: {
+    id: number;
+    options: Array<{ value: string; label: string }>;
+  } | null = null;
   scale = 3;
   storeLatency = 0;
 
@@ -237,12 +241,27 @@ export class HeadlessWeb {
         return undefined;
       }
       case "bubble.show": {
-        this.bubble = { id, message: String(detail.message) };
+        this.bubble = {
+          id,
+          message: String(detail.message),
+          limit: Number(detail.limit),
+        };
         this.bubbles.push(this.bubble);
         return undefined;
       }
       case "bubble.hide": {
         this.bubble = null;
+        return undefined;
+      }
+      case "datalist.show": {
+        this.suggestions = {
+          id,
+          options: detail.options as Array<{ value: string; label: string }>,
+        };
+        return undefined;
+      }
+      case "datalist.hide": {
+        this.suggestions = null;
         return undefined;
       }
       case "picker.open":
@@ -443,6 +462,12 @@ export class HeadlessWeb {
       },
       slice(data),
     );
+  }
+
+  suggest(value: string): void {
+    const suggestions = this.suggestions;
+    if (suggestions == null) throw new Error("no suggestions are shown");
+    this.emit("datalist.picked", suggestions.id, { value });
   }
 
   choosePicked(value: string | null): void {

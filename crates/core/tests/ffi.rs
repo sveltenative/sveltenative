@@ -306,6 +306,11 @@ fn stale_ids_are_ignored_across_the_c_abi() {
             2,
             10,
             10,
+            op::SET_INTRINSIC_SIZE,
+            2,
+            0,
+            0,
+            0,
         ];
         assert!(apply(core, &late, &strings));
         let changes = sn_core_changes(core);
@@ -444,6 +449,228 @@ fn border_dashes_follow_chromium_gap_selection() {
     assert_eq!(dash(false, 4.0, 15.0, false).0, 0);
     let (_, [on, off]) = dash(false, 1.0, 7.0, false);
     assert!(close(on, 2.625) && close(off, 1.75), "{on} {off}");
+}
+
+fn svg(attributes: &str, body: &str) -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {attributes}>{body}</svg>"#)
+}
+
+#[test]
+fn svg_images_report_chromium_sizes() {
+    use sveltenative_core::ffi::{SnImageSize, sn_svg_size};
+    let size = |data: &[u8]| {
+        let mut out = SnImageSize {
+            natural_width: 0.0,
+            natural_height: 0.0,
+            width: 0.0,
+            height: 0.0,
+            ratio: 0.0,
+        };
+        let found = unsafe { sn_svg_size(data.as_ptr(), data.len(), &raw mut out) };
+        found.then_some([
+            out.natural_width,
+            out.natural_height,
+            out.width,
+            out.height,
+            out.ratio,
+        ])
+    };
+    let shape = r#"<rect width="24" height="24"/>"#;
+    let cases: [(&str, [f32; 5]); 13] = [
+        (r#"width="40" height="20""#, [40.0, 20.0, 40.0, 20.0, 2.0]),
+        (
+            r#"width="40" height="20" viewBox="0 0 10 10""#,
+            [40.0, 20.0, 40.0, 20.0, 2.0],
+        ),
+        (r#"viewBox="0 0 100 50""#, [300.0, 150.0, -1.0, -1.0, 2.0]),
+        (r#"viewBox="0 0 50 100""#, [75.0, 150.0, -1.0, -1.0, 0.5]),
+        (r#"viewBox="0 0 24 24""#, [150.0, 150.0, -1.0, -1.0, 1.0]),
+        ("", [300.0, 150.0, -1.0, -1.0, 0.0]),
+        (r#"width="40""#, [40.0, 150.0, 40.0, -1.0, 0.0]),
+        (
+            r#"width="40" viewBox="0 0 100 50""#,
+            [40.0, 20.0, 40.0, -1.0, 2.0],
+        ),
+        (
+            r#"height="40" viewBox="0 0 100 50""#,
+            [80.0, 40.0, -1.0, 40.0, 2.0],
+        ),
+        (
+            r#"width="50%" height="100%" viewBox="0 0 100 50""#,
+            [300.0, 150.0, -1.0, -1.0, 2.0],
+        ),
+        (r#"width="1in" height="2em""#, [96.0, 32.0, 96.0, 32.0, 3.0]),
+        (r#"width="0" height="10""#, [0.0, 10.0, 0.0, 10.0, 0.0]),
+        (
+            r#"width="10.6" height="20.4""#,
+            [11.0, 20.0, 10.6, 20.4, 10.6 / 20.4],
+        ),
+    ];
+    for (attributes, expected) in cases {
+        assert_eq!(
+            size(svg(attributes, shape).as_bytes()),
+            Some(expected),
+            "{attributes}"
+        );
+    }
+    assert_eq!(
+        size(br#"<svg xmlns="http://www.w3.org/2000/svg" width="10"><rect"#),
+        None
+    );
+    assert_eq!(size(br#"<svg width="10" height="20"></svg>"#), None);
+    assert_eq!(size(b"\x89PNG\r\n\x1a\n"), None);
+    assert_eq!(size(b""), None);
+}
+
+#[test]
+fn svg_images_draw_into_their_concrete_object_size() {
+    use sveltenative_core::ffi::sn_svg_render;
+    let halves = r#"<rect width="20" height="20" fill="red"/><rect x="20" width="20" height="20" fill="blue"/>"#;
+    let render = |attributes: &str, viewport: [f32; 2], pixels: [u32; 2]| {
+        let data = svg(attributes, halves);
+        let mut target = vec![0_u8; (pixels[0] * pixels[1] * 4) as usize];
+        let drawn = unsafe {
+            sn_svg_render(
+                data.as_ptr(),
+                data.len(),
+                viewport[0],
+                viewport[1],
+                pixels[0],
+                pixels[1],
+                target.as_mut_ptr(),
+            )
+        };
+        assert!(drawn, "{attributes}");
+        move |x: u32, y: u32| {
+            let at = ((y * pixels[0] + x) * 4) as usize;
+            match target[at..at + 4] {
+                [255, 0, 0, 255] => 'r',
+                [0, 0, 255, 255] => 'b',
+                [0, 0, 0, 0] => '.',
+                _ => '?',
+            }
+        }
+    };
+    let letterboxed = render(r#"viewBox="0 0 40 20""#, [100.0, 100.0], [100, 100]);
+    assert_eq!(
+        [(25, 10), (25, 50), (75, 50), (75, 90)].map(|(x, y)| letterboxed(x, y)),
+        ['.', 'r', 'b', '.']
+    );
+    let sharp = render(r#"viewBox="0 0 40 20""#, [100.0, 100.0], [300, 300]);
+    assert_eq!(
+        [(75, 30), (75, 150), (225, 150), (225, 270)].map(|(x, y)| sharp(x, y)),
+        ['.', 'r', 'b', '.']
+    );
+    let stretched = render(
+        r#"viewBox="0 0 40 20" preserveAspectRatio="none""#,
+        [100.0, 100.0],
+        [100, 100],
+    );
+    assert_eq!(
+        [(25, 5), (75, 95)].map(|(x, y)| stretched(x, y)),
+        ['r', 'b']
+    );
+    let sliced = render(
+        r#"width="40" height="20" viewBox="0 0 40 20" preserveAspectRatio="xMinYMin slice""#,
+        [100.0, 100.0],
+        [100, 100],
+    );
+    assert_eq!([(10, 90), (90, 90)].map(|(x, y)| sliced(x, y)), ['r', 'r']);
+    let scaled = render(r#"width="40" height="20""#, [80.0, 80.0], [80, 80]);
+    assert_eq!([(20, 70), (60, 70)].map(|(x, y)| scaled(x, y)), ['r', 'b']);
+    let partial = render(r#"width="40""#, [80.0, 100.0], [80, 100]);
+    assert_eq!(
+        [(30, 10), (50, 10), (30, 50)].map(|(x, y)| partial(x, y)),
+        ['r', 'b', '.']
+    );
+    let bare = render("", [100.0, 60.0], [200, 120]);
+    assert_eq!(
+        [(30, 30), (50, 30), (90, 30), (30, 50)].map(|(x, y)| bare(x, y)),
+        ['r', 'b', '.', '.']
+    );
+    let mut target = [0_u8; 4];
+    let text = b"not an svg";
+    assert!(!unsafe {
+        sn_svg_render(
+            text.as_ptr(),
+            text.len(),
+            1.0,
+            1.0,
+            1,
+            1,
+            target.as_mut_ptr(),
+        )
+    });
+}
+
+#[test]
+fn svg_images_lay_out_and_fit_like_chromium() {
+    let strings = [
+        "div",
+        "style",
+        "width: 200px",
+        "img",
+        "src",
+        "a.svg",
+        "display: block; width: 100px; height: 100px; object-fit: none",
+        "display: block; width: 100px; height: 100px; object-fit: cover",
+        "display: block; width: 100px; height: 100px",
+    ];
+    let ratio_only = [-1.0_f32, -1.0, 2.0].map(f32::to_bits);
+    let mut words = vec![
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        1,
+        2,
+        op::NONE,
+    ];
+    for (id, style) in [(3, None), (4, Some(6)), (5, Some(7)), (6, Some(8))] {
+        words.extend([op::CREATE_ELEMENT, id, 3, op::SET_ATTR, id, 4, 5]);
+        if let Some(style) = style {
+            words.extend([op::SET_ATTR, id, 1, style]);
+        }
+        words.extend([
+            op::INSERT,
+            2,
+            id,
+            op::NONE,
+            op::SET_NATURAL_SIZE,
+            id,
+            300,
+            150,
+            op::SET_INTRINSIC_SIZE,
+            id,
+            ratio_only[0],
+            ratio_only[1],
+            ratio_only[2],
+        ]);
+    }
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        assert!(apply(core, &words, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let fitted = |id: u32| {
+            nodes
+                .iter()
+                .find(|node| node.id == id)
+                .map(|node| node.image_rect)
+        };
+        let mut rect = [0.0_f32; 4];
+        assert!(sn_core_rect(core, 3, rect.as_mut_ptr()));
+        assert_eq!(rect[2..], [200.0, 100.0]);
+        assert_eq!(fitted(4), Some([0.0, 25.0, 100.0, 50.0]));
+        assert_eq!(fitted(5), Some([-50.0, 0.0, 200.0, 100.0]));
+        assert_eq!(fitted(6), Some([0.0, 0.0, 100.0, 100.0]));
+        sn_core_free(core);
+    }
 }
 
 #[test]

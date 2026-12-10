@@ -60,8 +60,8 @@ final class Renderer {
 
   func want(_ sources: String) {
     for source in sources.split(separator: "\n").map(String.init) {
-      guard let url = resolve(source) else { continue }
-      if let image = images.background(url) {
+      guard let url = imageURL(source) else { continue }
+      if let image = maskImage(url) {
         owner.setImage(source, image)
       } else {
         masks[url, default: []].append(source)
@@ -69,8 +69,16 @@ final class Renderer {
     }
   }
 
+  private func maskImage(_ url: URL) -> CGImage? {
+    switch images.background(url) {
+    case .bitmap(let image): image
+    case .vector(let vector): images.raster(vector, url: url, size: vector.natural, scale: scale).image
+    case nil: nil
+    }
+  }
+
   private func loaded(_ url: URL) {
-    if let sources = masks.removeValue(forKey: url), let image = images.background(url) {
+    if let sources = masks.removeValue(forKey: url), let image = maskImage(url) {
       for source in sources { owner.setImage(source, image) }
     }
     guard let ids = waiting.removeValue(forKey: url) else { return }
@@ -363,7 +371,7 @@ final class Renderer {
       images.remove(node.id)
       return
     }
-    let url = URL(string: node.image, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
+    let url = imageURL(node.image)
     images.source(node.id, url: url, eager: owner.attribute(node.id, "loading")?.lowercased() != "lazy")
   }
 
@@ -500,8 +508,8 @@ final class Renderer {
       : nil
     let value = node.isTextControl ? owner.attribute(node.id, "value") ?? "" : nil
     var effects = entry.effects
-    for (index, background) in effects.backgrounds.enumerated() where background.kind == 1 {
-      effects.backgrounds[index].place(backgroundImage(background.url, for: node.id))
+    for index in effects.backgrounds.indices where effects.backgrounds[index].kind == 1 {
+      placeBackground(&effects.backgrounds[index], for: node.id)
     }
     view.pieces = entry.pieces.list
     view.pieceContext = entry.pieces.context
@@ -520,20 +528,46 @@ final class Renderer {
     NodeView.invalidate(from: view)
   }
 
-  private func resolve(_ source: String) -> URL? {
-    URL(string: source, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
+  private func imageURL(_ source: String) -> URL? {
+    let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "#%"))
+    let isData = source.prefix(5).lowercased() == "data:"
+    let text = isData ? source.addingPercentEncoding(withAllowedCharacters: allowed) ?? source : source
+    return URL(string: text, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
   }
 
   private func backgroundImage(_ source: String, for id: UInt32) -> CGImage? {
-    guard let url = resolve(source) else { return nil }
-    if let image = images.background(url) { return image }
-    waiting[url, default: []].insert(id)
-    return nil
+    guard let url = imageURL(source) else { return nil }
+    switch images.background(url) {
+    case .bitmap(let image):
+      return image
+    case .vector(let vector):
+      let (image, isReady) = images.raster(vector, url: url, size: vector.natural, scale: scale)
+      if !isReady { waiting[url, default: []].insert(id) }
+      return image
+    case nil:
+      waiting[url, default: []].insert(id)
+      return nil
+    }
+  }
+
+  private func placeBackground(_ background: inout Background, for id: UInt32) {
+    guard let url = imageURL(background.url) else { return }
+    switch images.background(url) {
+    case .bitmap(let image):
+      background.place(image)
+    case .vector(let vector):
+      background.place(vector)
+      let (image, isReady) = images.raster(vector, url: url, size: background.tile.size, scale: scale)
+      background.image = image
+      if !isReady { waiting[url, default: []].insert(id) }
+    case nil:
+      waiting[url, default: []].insert(id)
+    }
   }
 
   private func svgPicture(_ source: String, for id: UInt32) -> CGImage? {
     if let image = backgroundImage(source, for: id) { return image }
-    guard let url = resolve(source), images.didFail(url) else { return nil }
+    guard let url = imageURL(source), images.didFail(url) else { return nil }
     return Images.broken
   }
 
