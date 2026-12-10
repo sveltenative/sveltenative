@@ -100,4 +100,12 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_CanvasBridge_read(JNIEnv* env, jcl
   if (address == nullptr || capacity <= 0) return 0;
   return static_cast<jlong>(sn_canvas_read(static_cast<uint32_t>(id), address, static_cast<size_t>(capacity)));
 }
+
+JNIEXPORT jint JNICALL Java_dev_sveltenative_CanvasBridge_putImage(JNIEnv* env, jclass, jint id, jint width, jint height,
+                                                                   jobject pixels) {
+  auto* address = static_cast<const uint8_t*>(env->GetDirectBufferAddress(pixels));
+  if (address == nullptr || width <= 0 || height <= 0) return 0;
+  return static_cast<jint>(sn_canvas_put_image(static_cast<uint32_t>(id), static_cast<uint32_t>(width),
+                                               static_cast<uint32_t>(height), address, static_cast<size_t>(width) * 4));
+}
 }

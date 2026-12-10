@@ -176,6 +176,8 @@ internal object CanvasBridge {
 
   @JvmStatic external fun install()
 
+  @JvmStatic external fun putImage(id: Int, width: Int, height: Int, pixels: ByteBuffer): Int
+
   @JvmStatic
   fun path(
     text: ByteArray,
