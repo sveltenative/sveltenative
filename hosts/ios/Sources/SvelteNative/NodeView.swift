@@ -26,8 +26,9 @@ struct Node {
   var background: SnColor
   var borderWidths: Array<CGFloat>
   var borderColors: Array<SnColor>
+  var borderInnerColors: Array<SnColor>
   var borderStyles: Array<UInt8>
-  var radii: Array<CGFloat>
+  var radii: Array<CGSize>
   var padding: Array<CGFloat>
   var text: String
   var baseline: CGFloat
@@ -39,6 +40,7 @@ struct Node {
   var textAlign: UInt8
   var control: UInt8
   var checked: Bool
+  var pressed: Bool
   var readonly: Bool
   var appearance: Bool
   var accent: SnColor
@@ -58,10 +60,12 @@ struct Node {
   var outlineWidth: CGFloat
   var outlineStyle: UInt8
   var outlineColor: SnColor
+  var outlineShades: (dark: SnColor, light: SnColor)
   var outlineOffset: CGFloat
   var overscroll: (x: UInt8, y: UInt8)
   var effects: UInt8
   var effectsKey: UInt64
+  var blend: UInt8
 
   init(_ node: SnNode) {
     id = node.id
@@ -78,10 +82,12 @@ struct Node {
     borderWidths = [widths.0, widths.1, widths.2, widths.3].map { CGFloat($0) }
     let colors = node.border_color
     borderColors = [colors.0, colors.1, colors.2, colors.3]
+    let inner = node.border_inner_color
+    borderInnerColors = [inner.0, inner.1, inner.2, inner.3]
     let styles = node.border_style
     borderStyles = [styles.0, styles.1, styles.2, styles.3]
-    let radii = node.border_radius
-    self.radii = [radii.0, radii.1, radii.2, radii.3].map { CGFloat($0) }
+    let r = node.border_radius
+    radii = [(r.0, r.1), (r.2, r.3), (r.4, r.5), (r.6, r.7)].map { CGSize(width: CGFloat($0.0), height: CGFloat($0.1)) }
     let padding = node.padding
     self.padding = [padding.0, padding.1, padding.2, padding.3].map { CGFloat($0) }
     text = String(node.text)
@@ -94,6 +100,7 @@ struct Node {
     textAlign = node.text_align
     control = node.control
     checked = node.checked
+    pressed = node.pressed
     readonly = node.readonly
     appearance = node.appearance
     accent = node.accent
@@ -125,24 +132,12 @@ struct Node {
     outlineWidth = CGFloat(node.outline_width)
     outlineStyle = node.outline_style
     outlineColor = node.outline_color
+    outlineShades = (node.outline_shades.0, node.outline_shades.1)
     outlineOffset = CGFloat(node.outline_offset)
     overscroll = (node.overscroll.0, node.overscroll.1)
     effects = node.effects
     effectsKey = node.effects_key
-  }
-
-  func filtered(_ filter: ColorFilter) -> Node {
-    guard !filter.isEmpty else { return self }
-    var copy = self
-    copy.background = filter.apply(background)
-    copy.borderColors = borderColors.map(filter.apply)
-    copy.color = filter.apply(color)
-    copy.accent = filter.apply(accent)
-    copy.placeholderColor = filter.apply(placeholderColor)
-    copy.caretColor = filter.apply(caretColor)
-    copy.outlineColor = filter.apply(outlineColor)
-    copy.decoration.color = filter.apply(decoration.color)
-    return copy
+    blend = node.blend
   }
 
   var paintedFrame: CGRect {
@@ -184,10 +179,8 @@ struct Node {
 struct Decoration {
   var size: CGSize
   var background: CGColor?
-  var widths: Array<CGFloat>
-  var colors: Array<CGColor?>
-  var styles: Array<UInt8> = [0, 0, 0, 0]
-  var radii: Array<CGFloat>
+  var edges: Edges
+  var radii: Array<CGSize>
   var padding: Array<CGFloat> = [0, 0, 0, 0]
   var backgrounds: Array<Background> = []
   var inset: Array<Shadow> = []
@@ -251,26 +244,55 @@ final class Scroller: UIScrollView {
 final class NodeView: UIView {
   override class var layerClass: AnyClass { NodeLayer.self }
 
-  private var textLayer: TextLayer?
+  private static let blendModes: Array<String?> = [
+    nil, "multiplyBlendMode", "screenBlendMode", "overlayBlendMode", "darkenBlendMode", "lightenBlendMode",
+    "colorDodgeBlendMode", "colorBurnBlendMode", "hardLightBlendMode", "softLightBlendMode", "differenceBlendMode",
+    "exclusionBlendMode", "hueBlendMode", "saturationBlendMode", "colorBlendMode", "luminosityBlendMode",
+    "linearDodgeBlendMode", "linearBurnBlendMode",
+  ]
+  private(set) static var filtered = 0
+  private static var dirty: Array<NodeView> = []
+  private static var isScheduled = false
+  static let backdrops = NSHashTable<NodeView>.weakObjects()
+  static let textClips = NSHashTable<NodeView>.weakObjects()
+
+  private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
   private var outlineLayer: OutlineLayer?
+  private var clipText: ClipTextLayer?
+  private var backdropLayer: CALayer?
+  private var backdropImage: CALayer?
+  private var filterLayer: CALayer?
+  private var filterImage: CALayer?
+  private let blank = CALayer()
   private var face: NodeLayer?
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
+  private(set) var lower: UIView?
   private(set) var embedded: UIView?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
   private(set) var contentRadii = Array(repeating: CGSize.zero, count: 4)
   private(set) var paintOrder = 0
+  private var filterSteps: Array<FilterStep> = []
+  private var backdropSteps: Array<FilterStep> = []
+  private var blendMode: String?
+  private var displayScale: CGFloat = 1
+  private var displayAlpha: CGFloat = 1
+  private var borderRadii = Array(repeating: CGSize.zero, count: 4)
+  private var hasNegative = false
+  private var isDirty = false
   var kind = ViewKind.box
   var imageKey: String?
   var vector: SvgLayer?
 
   var contentView: UIView { scroller?.content ?? clipper ?? self }
+
+  func container(for order: Int) -> UIView { order < 0 ? lower ?? contentView : contentView }
 
   init() {
     super.init(frame: .zero)
@@ -285,6 +307,16 @@ final class NodeView: UIView {
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     nil
+  }
+
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    placeFilter()
+    if superview == nil, let lower, lower.superview !== self {
+      lower.removeFromSuperview()
+      self.lower = nil
+      Self.hoisted.remove(self)
+    }
   }
 
   func childFrame(_ frame: CGRect) -> CGRect {
@@ -312,27 +344,67 @@ final class NodeView: UIView {
 
   func showImage(_ image: CGImage?) {
     imageLayer?.contents = image
+    Self.invalidate(from: self)
   }
 
   var isLowered: Bool { face != nil }
 
-  func restack(isStacking: Bool) -> Bool {
-    let lowered = contentView === self && !isStacking && subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 }
-    guard lowered else {
-      guard let face else { return false }
+  func restack(isStacking: Bool, negative: Bool, host: UIView?) -> Bool {
+    hasNegative = negative
+    let lowers = negative && !isStacking
+    var changed = false
+    let wantsLower = lowers && (scroller != nil || clipper != nil)
+    let target = host ?? self
+    if wantsLower, lower?.superview !== target {
+      let under = lower ?? UIView()
+      under.clipsToBounds = true
+      under.isUserInteractionEnabled = false
+      target.insertSubview(under, at: 0)
+      lower = under
+      if host == nil { Self.hoisted.remove(self) } else { Self.hoisted.add(self) }
+      shapeLower()
+      changed = true
+    } else if !wantsLower, let lower {
+      lower.removeFromSuperview()
+      self.lower = nil
+      Self.hoisted.remove(self)
+      changed = true
+    }
+    let inside = lower.map { $0.superview === self } ?? false
+    let lowered = lowers && (inside || subviews.contains { ($0 as? NodeView)?.paintOrder ?? 0 < 0 })
+    guard lowered || backdropLayer != nil else {
+      guard let face else { return changed }
       face.removeFromSuperlayer()
       self.face = nil
       return true
     }
     let created = face == nil
-    let target = face ?? NodeLayer()
-    face = target
-    if let above = subviews.first(where: { ($0 as? NodeView).map { $0.paintOrder >= 0 } ?? false }) {
-      layer.insertSublayer(target, below: above.layer)
+    let drawn = face ?? NodeLayer()
+    face = drawn
+    if let lower, inside {
+      layer.insertSublayer(drawn, above: lower.layer)
+    } else if lowered, let above = subviews.first(where: { ($0 as? NodeView).map { $0.paintOrder >= 0 } ?? false }) {
+      layer.insertSublayer(drawn, below: above.layer)
+    } else if let backdropLayer {
+      layer.insertSublayer(drawn, above: backdropLayer)
     } else {
-      layer.addSublayer(target)
+      layer.addSublayer(drawn)
     }
-    return created
+    return created || changed
+  }
+
+  static let hoisted = NSHashTable<NodeView>.weakObjects()
+
+  func shapeLower() {
+    guard let lower, let clip = scroller ?? clipper, let host = lower.superview else { return }
+    let frame = host === self ? clip.frame : convert(clip.frame, to: host)
+    if lower.frame != frame { lower.frame = frame }
+    lower.bounds.origin = scroller?.contentOffset ?? .zero
+    lower.layer.mask = Self.mask(frame.size, radii: shrink(borderRadii, by: inset))
+  }
+
+  func scrolled() {
+    lower?.bounds.origin = scroller?.contentOffset ?? .zero
   }
 
   func update(
@@ -342,29 +414,63 @@ final class NodeView: UIView {
     bounds = CGRect(origin: .zero, size: frame.size)
     center = frame.origin
     transform3D = node.transform
-    alpha = node.opacity * effects.opacity
     paintOrder = node.paintOrder
+    displayScale = scale
 
     let size = frame.size
     contentBox = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
     var widths = node.visible ? node.borderWidths : [0, 0, 0, 0]
     var borderColors = node.borderColors
+    var innerColors = node.borderInnerColors
     var borderStyles = node.borderStyles
-    var cornerRadii = node.radii
+    var radii = node.radii
     if node.visible, node.appearance, node.isTextControl {
       let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
       widths = Array(repeating: 1 / scale, count: 4)
       borderColors = Array(repeating: line, count: 4)
+      innerColors = borderColors
       borderStyles = [0, 0, 0, 0]
-      cornerRadii = Array(repeating: 5, count: 4)
+      radii = Array(repeating: CGSize(width: 5, height: 5), count: 4)
     }
+    borderRadii = radii
     let background = node.visible ? node.background.cgColor : nil
     let colors = borderColors.map { node.visible ? $0.cgColor : nil }
-    let radii = Self.fit(cornerRadii, in: size)
-    let backgrounds = node.visible ? effects.backgrounds.map { $0.filtered(effects.filter) } : []
+    let inner = innerColors.map { node.visible ? $0.cgColor : nil }
+    let backgrounds = node.visible ? effects.backgrounds : []
+    let colorClipsText = backgrounds.last?.clip == 3
+    let boxBackgrounds = backgrounds.filter { $0.clip < 3 }
+    let textBackgrounds = backgrounds.filter { $0.clip == 3 }
     let insetShadows = node.visible ? effects.inset : []
+    let edges = Edges(widths: widths, colors: colors, inner: inner, styles: borderStyles)
+
+    backdropSteps = node.visible ? effects.backdrop : []
+    if backdropSteps.isEmpty {
+      backdropLayer?.removeFromSuperlayer()
+      backdropLayer = nil
+      backdropImage = nil
+      Self.backdrops.remove(self)
+    } else if backdropLayer == nil {
+      let backdrop = CALayer()
+      let image = CALayer()
+      backdrop.addSublayer(image)
+      layer.insertSublayer(backdrop, at: 0)
+      backdropLayer = backdrop
+      backdropImage = image
+      Self.backdrops.add(self)
+    }
+    let host = lower?.superview === self ? nil : lower?.superview
+    if (face != nil) != (backdropLayer != nil || (hasNegative && !node.isStacking && host == nil)) {
+      _ = restack(isStacking: node.isStacking, negative: hasNegative, host: host)
+    }
+    if let backdropLayer {
+      backdropLayer.frame = CGRect(origin: .zero, size: size)
+      Self.round(backdropLayer, radii: radii)
+      backdropLayer.masksToBounds = true
+    }
+
+    let circular = radii.allSatisfy { $0 == radii[0] } && radii[0].width == radii[0].height
     let uniform =
-      Set(widths).count == 1 && Set(radii).count == 1
+      Set(widths).count == 1 && circular
       && (widths[0] == 0 || Set(borderColors.map(\.rgba)).count == 1 && borderStyles.allSatisfy { $0 == 0 })
       && backgrounds.isEmpty && insetShadows.isEmpty
     let target = face ?? (layer as! NodeLayer)
@@ -379,7 +485,7 @@ final class NodeView: UIView {
     if uniform {
       target.decoration = nil
       target.backgroundColor = background
-      target.cornerRadius = radii[0]
+      target.cornerRadius = radii[0].width
       target.borderWidth = widths[0]
       target.borderColor = widths[0] > 0 ? colors[0] : nil
     } else {
@@ -387,12 +493,35 @@ final class NodeView: UIView {
       target.cornerRadius = 0
       target.borderWidth = 0
       target.decoration = Decoration(
-        size: size, background: background, widths: widths, colors: colors, styles: borderStyles, radii: radii,
-        padding: node.padding, backgrounds: backgrounds, inset: insetShadows)
+        size: size, background: colorClipsText ? nil : background, edges: edges, radii: radii,
+        padding: node.padding, backgrounds: boxBackgrounds, inset: insetShadows)
     }
     target.cornerCurve = .circular
     clipsToBounds = false
     layer.mask = nil
+
+    if textBackgrounds.isEmpty, !colorClipsText || background == nil {
+      clipText?.removeFromSuperlayer()
+      clipText = nil
+      Self.textClips.remove(self)
+    } else {
+      let clip = clipText ?? ClipTextLayer()
+      if clipText == nil {
+        clip.host = self
+        clipText = clip
+        Self.textClips.add(self)
+      }
+      if let anchor = face ?? backdropLayer {
+        layer.insertSublayer(clip, above: anchor)
+      } else if clip.superlayer !== layer {
+        layer.insertSublayer(clip, at: 0)
+      }
+      clip.contentsScale = scale
+      clip.frame = CGRect(origin: .zero, size: size)
+      clip.decoration = Decoration(
+        size: size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
+        padding: node.padding, backgrounds: textBackgrounds)
+    }
 
     let outer = node.visible ? effects.outer : []
     if outer.isEmpty {
@@ -401,22 +530,18 @@ final class NodeView: UIView {
     } else {
       let shadows = shadowLayer ?? ShadowLayer()
       if shadowLayer == nil {
-        layer.insertSublayer(shadows, at: 0)
+        layer.insertSublayer(shadows, at: backdropLayer == nil ? 0 : 1)
         shadowLayer = shadows
       }
       shadows.contentsScale = scale
-      shadows.show(outer.map { shadow in
-        var filtered = shadow
-        filtered.color = effects.filter.apply(shadow.color)
-        return filtered
-      }, size: size, radii: radii)
+      shadows.show(outer, size: size, radii: radii)
     }
 
     if node.visible, let drop = effects.dropShadow, let color = drop.color.cgColor {
       layer.shadowColor = color
       layer.shadowOpacity = 1
       layer.shadowOffset = drop.offset
-      layer.shadowRadius = drop.blur
+      layer.shadowRadius = drop.blur / 2
     } else if layer.shadowOpacity != 0 {
       layer.shadowOpacity = 0
     }
@@ -430,20 +555,15 @@ final class NodeView: UIView {
       }
       outline.contentsScale = scale
       outline.show(
-        width: node.outlineWidth, style: node.outlineStyle, color: node.outlineColor, offset: node.outlineOffset,
-        size: size, radii: radii)
+        width: node.outlineWidth, style: node.outlineStyle, color: node.outlineColor, shades: node.outlineShades,
+        offset: node.outlineOffset, size: size, radii: radii)
     } else {
       outlineLayer?.removeFromSuperlayer()
       outlineLayer = nil
     }
 
     let borders = UIEdgeInsets(top: widths[0], left: widths[3], bottom: widths[2], right: widths[1])
-    let innerRadii = [
-      CGSize(width: max(0, radii[0] - borders.left), height: max(0, radii[0] - borders.top)),
-      CGSize(width: max(0, radii[1] - borders.right), height: max(0, radii[1] - borders.top)),
-      CGSize(width: max(0, radii[2] - borders.right), height: max(0, radii[2] - borders.bottom)),
-      CGSize(width: max(0, radii[3] - borders.left), height: max(0, radii[3] - borders.bottom)),
-    ]
+    let innerRadii = shrink(radii, by: borders)
     if node.wantsClipper, kind == .box {
       let clip = clipper ?? UIView()
       if clipper == nil {
@@ -470,12 +590,12 @@ final class NodeView: UIView {
         ] {
           edge.isHidden = true
         }
-        insertSubview(scroller, at: 0)
+        insertSubview(scroller, at: lower?.superview === self ? 1 : 0)
         self.scroller = scroller
       }
       inset = borders
       scroller.frame = CGRect(origin: .zero, size: size).inset(by: inset)
-      scroller.layer.cornerRadius = innerRadii.map(\.width).min() ?? 0
+      scroller.layer.cornerRadius = innerRadii.map { min($0.width, $0.height) }.min() ?? 0
       scroller.isUserInteractionEnabled = node.pointerEvents
       scroller.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll)
     } else if let scroller {
@@ -484,6 +604,7 @@ final class NodeView: UIView {
       self.scroller = nil
       if clipper == nil { inset = .zero }
     }
+    shapeLower()
 
     if node.text.isEmpty || !node.visible {
       textLayer?.removeFromSuperlayer()
@@ -523,13 +644,7 @@ final class NodeView: UIView {
       self.control = nil
     }
 
-    let box = node.contentInset
-    contentRadii = [
-      CGSize(width: max(0, radii[0] - box.left), height: max(0, radii[0] - box.top)),
-      CGSize(width: max(0, radii[1] - box.right), height: max(0, radii[1] - box.top)),
-      CGSize(width: max(0, radii[2] - box.right), height: max(0, radii[2] - box.bottom)),
-      CGSize(width: max(0, radii[3] - box.left), height: max(0, radii[3] - box.bottom)),
-    ]
+    contentRadii = shrink(radii, by: node.contentInset)
     if node.visible, !node.image.isEmpty {
       let clip = imageClip ?? CALayer()
       let drawn = imageLayer ?? CALayer()
@@ -568,6 +683,139 @@ final class NodeView: UIView {
       toggle?.removeFromSuperlayer()
       toggle = nil
     }
+
+    blendMode = Self.blendModes[Int(min(node.blend, 17))]
+    displayAlpha = node.opacity * effects.opacity
+    filterSteps = node.visible ? effects.filters : []
+    applyFilter()
+  }
+
+  private func applyFilter() {
+    alpha = displayAlpha
+    guard !filterSteps.isEmpty else {
+      if let filterLayer {
+        filterLayer.removeFromSuperlayer()
+        self.filterLayer = nil
+        filterImage = nil
+        Self.filtered -= 1
+      }
+      layer.compositingFilter = blendMode
+      return
+    }
+    if filterLayer == nil {
+      let host = CALayer()
+      let image = CALayer()
+      host.anchorPoint = .zero
+      host.addSublayer(image)
+      filterLayer = host
+      filterImage = image
+      Self.filtered += 1
+    }
+    layer.compositingFilter = nil
+    layer.mask = blank
+    placeFilter()
+    Self.invalidate(from: self)
+  }
+
+  func placeFilter() {
+    guard let filterLayer else { return }
+    guard let host = layer.superlayer else {
+      filterLayer.removeFromSuperlayer()
+      return
+    }
+    let sublayers = host.sublayers ?? []
+    if filterLayer.superlayer !== host || sublayers.firstIndex(of: filterLayer) != sublayers.firstIndex(of: layer).map({ $0 + 1 }) {
+      host.insertSublayer(filterLayer, above: layer)
+    }
+    filterLayer.bounds = layer.bounds
+    filterLayer.position = layer.position
+    filterLayer.transform = layer.transform
+    filterLayer.zPosition = layer.zPosition
+    filterLayer.opacity = Float(displayAlpha)
+    filterLayer.compositingFilter = blendMode
+  }
+
+  private func snapshot() {
+    isDirty = false
+    guard let filterImage, !filterSteps.isEmpty else { return }
+    layer.mask = nil
+    layer.opacity = 1
+    Effecter.display(layer)
+    let reach = Effecter.reach(filterSteps).rounded(.up)
+    let rect = Effecter.extent(of: layer, in: layer).insetBy(dx: -reach, dy: -reach).integral
+      .intersection(bounds.insetBy(dx: -2048, dy: -2048))
+    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
+    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
+    layer.mask = blank
+    layer.opacity = Float(displayAlpha)
+    filterImage.frame = rect.isNull ? .zero : rect
+    filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
+  }
+
+  func refreshBackdrop() {
+    guard let backdropImage, !backdropSteps.isEmpty, let root = window?.layer else { return }
+    let reach = Effecter.reach(backdropSteps).rounded(.up)
+    let local = bounds.insetBy(dx: -reach, dy: -reach)
+    let rect = root.convert(local, from: layer)
+    var hidden: Array<CALayer> = [layer]
+    layer.isHidden = true
+    var current: CALayer = layer
+    while current !== root, let parent = current.superlayer {
+      let siblings = parent.sublayers ?? []
+      if let index = siblings.firstIndex(of: current) {
+        for sibling in siblings[(index + 1)...] where !sibling.isHidden {
+          sibling.isHidden = true
+          hidden.append(sibling)
+        }
+      }
+      current = parent
+    }
+    let shot = Effecter.snapshot(root, rect: rect, scale: displayScale)
+    for each in hidden { each.isHidden = false }
+    backdropImage.frame = local
+    backdropImage.contents = shot.flatMap { Effecter.apply(backdropSteps, to: $0, scale: displayScale) }
+  }
+
+  func refreshClipText() {
+    clipText?.setNeedsDisplay()
+  }
+
+  static func invalidate(from view: UIView) {
+    guard filtered > 0 else { return }
+    var cursor: UIView? = view
+    while let current = cursor {
+      if let node = current as? NodeView, node.filterLayer != nil, !node.isDirty {
+        node.isDirty = true
+        dirty.append(node)
+      }
+      cursor = current.superview
+    }
+    guard !dirty.isEmpty, !isScheduled else { return }
+    isScheduled = true
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { flush() }
+    }
+  }
+
+  static func flush() {
+    isScheduled = false
+    if !dirty.isEmpty {
+      let views = dirty.map { ($0, $0.depth) }.sorted { $0.1 > $1.1 }.map(\.0)
+      dirty = []
+      for view in views { view.snapshot() }
+    }
+    for view in textClips.allObjects { view.refreshClipText() }
+    for view in backdrops.allObjects { view.refreshBackdrop() }
+  }
+
+  private var depth: Int {
+    var count = 0
+    var cursor = superview
+    while let current = cursor {
+      count += 1
+      cursor = current.superview
+    }
+    return count
   }
 
   static func round(_ layer: CALayer, radii: Array<CGSize>) {
@@ -578,16 +826,6 @@ final class NodeView: UIView {
     let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
     mask.path = roundedPath(CGRect(origin: .zero, size: layer.bounds.size), radii: radii)
     layer.mask = mask
-  }
-
-  private static func fit(_ radii: Array<CGFloat>, in size: CGSize) -> Array<CGFloat> {
-    let sums = [radii[0] + radii[1], radii[1] + radii[2], radii[2] + radii[3], radii[3] + radii[0]]
-    let lengths = [size.width, size.height, size.width, size.height]
-    var scale: CGFloat = 1
-    for (sum, length) in zip(sums, lengths) where sum > length {
-      scale = min(scale, length / sum)
-    }
-    return radii.map { $0 * scale }
   }
 
   private static func mask(_ size: CGSize, radii: Array<CGSize>) -> CAShapeLayer? {
@@ -611,91 +849,80 @@ final class NodeLayer: CALayer {
 
   override func draw(in context: CGContext) {
     guard let decoration else { return }
-    let rect = CGRect(origin: .zero, size: decoration.size)
-    let w = decoration.widths
-    let outer = roundedPath(rect, radii: decoration.radii.map { CGSize(width: $0, height: $0) })
-    let r = decoration.radii
-    func box(_ edges: Array<CGFloat>) -> (CGRect, Array<CGSize>) {
-      let frame = CGRect(
-        x: edges[3], y: edges[0], width: max(0, rect.width - edges[1] - edges[3]),
-        height: max(0, rect.height - edges[0] - edges[2]))
-      let radii = [
-        CGSize(width: max(0, r[0] - edges[3]), height: max(0, r[0] - edges[0])),
-        CGSize(width: max(0, r[1] - edges[1]), height: max(0, r[1] - edges[0])),
-        CGSize(width: max(0, r[2] - edges[1]), height: max(0, r[2] - edges[2])),
-        CGSize(width: max(0, r[3] - edges[3]), height: max(0, r[3] - edges[2])),
-      ]
-      return (frame, radii)
-    }
-    let (inner, innerRadii) = box(w)
-    let p = decoration.padding
-    let boxes = [
-      (rect, decoration.radii.map { CGSize(width: $0, height: $0) }), (inner, innerRadii),
-      box((0..<4).map { w[$0] + p[$0] }),
-    ]
-    func clip(_ kind: UInt8) -> (CGRect, CGPath) {
-      let (frame, radii) = boxes[Int(min(kind, 2))]
-      return (frame, roundedPath(frame, radii: radii))
-    }
-    if let background = decoration.background {
-      context.addPath(clip(decoration.backgrounds.last?.clip ?? 0).1)
-      context.setFillColor(background)
-      context.fillPath()
-    }
-    for layer in decoration.backgrounds.reversed() where layer.clip < 3 {
-      let (area, path) = clip(layer.clip)
-      drawBackground(context, layer, clip: path, area: area)
-    }
-    drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
-    guard w.contains(where: { $0 > 0 }) else { return }
+    drawDecoration(context, decoration)
+  }
+}
 
-    context.addPath(outer)
-    context.addPath(roundedPath(inner, radii: innerRadii))
-    context.clip(using: .evenOdd)
+func drawDecoration(_ context: CGContext, _ decoration: Decoration) {
+  let rect = CGRect(origin: .zero, size: decoration.size)
+  let w = decoration.edges.widths
+  let (inner, innerRadii) = insetBox(rect, decoration.radii, w)
+  let p = decoration.padding
+  let boxes = [
+    (rect, decoration.radii), (inner, innerRadii), insetBox(rect, decoration.radii, (0..<4).map { w[$0] + p[$0] }),
+  ]
+  func clip(_ kind: UInt8) -> (CGRect, CGPath) {
+    let (frame, radii) = boxes[kind >= 3 ? 0 : Int(kind)]
+    return (frame, roundedPath(frame, radii: radii))
+  }
+  if let background = decoration.background {
+    context.addPath(clip(decoration.backgrounds.last?.clip ?? 0).1)
+    context.setFillColor(background)
+    context.fillPath()
+  }
+  for layer in decoration.backgrounds.reversed() {
+    let (area, path) = clip(layer.clip)
+    drawBackground(context, layer, clip: path, area: area)
+  }
+  drawInsetShadows(context, decoration.inset, padding: inner, radii: innerRadii)
+  drawBorders(context, rect, radii: decoration.radii, decoration.edges)
+}
 
-    let corners = [
-      (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: inner.minX, y: inner.minY)),
-      (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: inner.maxX, y: inner.minY)),
-      (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: inner.maxX, y: inner.maxY)),
-      (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: inner.minX, y: inner.maxY)),
-    ]
-    for side in 0..<4 {
-      guard w[side] > 0, let color = decoration.colors[side] else { continue }
-      let (a, innerA) = corners[side]
-      let (b, innerB) = corners[(side + 1) % 4]
-      context.saveGState()
-      context.addLines(between: [a, b, innerB, innerA])
-      context.closePath()
-      context.clip()
-      let width = w[side]
-      switch decoration.styles[side] {
-      case 1, 2:
-        let (middle, middleRadii) = box(w.map { $0 / 2 })
-        context.addPath(roundedPath(middle, radii: middleRadii))
-        context.setStrokeColor(color)
-        context.setLineWidth(width)
-        if decoration.styles[side] == 2 {
-          context.setLineCap(.round)
-          context.setLineDash(phase: 0, lengths: [0, width * 2])
-        } else {
-          context.setLineDash(phase: 0, lengths: [width * 3, width * 3])
+final class ClipTextLayer: CALayer {
+  weak var host: NodeView?
+  var decoration: Decoration? {
+    didSet { setNeedsDisplay() }
+  }
+
+  override func draw(in context: CGContext) {
+    guard let host, var decoration, let mask = textMask(host) else { return }
+    let height = bounds.height
+    context.translateBy(x: 0, y: height)
+    context.scaleBy(x: 1, y: -1)
+    context.clip(to: bounds, mask: mask)
+    context.scaleBy(x: 1, y: -1)
+    context.translateBy(x: 0, y: -height)
+    decoration.edges.widths = [0, 0, 0, 0]
+    decoration.inset = []
+    drawDecoration(context, decoration)
+  }
+
+  private func textMask(_ host: NodeView) -> CGImage? {
+    let scale = contentsScale
+    let width = Int((bounds.width * scale).rounded(.up))
+    let height = Int((bounds.height * scale).rounded(.up))
+    guard width > 0, height > 0,
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return nil }
+    context.translateBy(x: 0, y: CGFloat(height))
+    context.scaleBy(x: scale, y: -scale)
+    let white = CGColor(gray: 1, alpha: 1)
+    func visit(_ view: UIView) {
+      for child in view.subviews {
+        if let node = child as? NodeView, let text = node.textLayer {
+          let origin = host.layer.convert(CGPoint.zero, from: text)
+          context.saveGState()
+          context.translateBy(x: origin.x, y: origin.y)
+          text.drawText(in: context, color: white)
+          context.restoreGState()
         }
-        context.strokePath()
-      case 3:
-        let (outerThird, outerRadii) = box(w.map { $0 / 3 })
-        let (innerThird, innerThirdRadii) = box(w.map { $0 * 2 / 3 })
-        context.addPath(outer)
-        context.addPath(roundedPath(outerThird, radii: outerRadii))
-        context.addPath(roundedPath(innerThird, radii: innerThirdRadii))
-        context.addPath(roundedPath(inner, radii: innerRadii))
-        context.setFillColor(color)
-        context.fillPath(using: .evenOdd)
-      default:
-        context.setFillColor(color)
-        context.fill(rect)
+        visit(child)
       }
-      context.restoreGState()
     }
+    visit(host)
+    return context.makeImage()
   }
 }
 
@@ -736,7 +963,11 @@ final class TextLayer: CALayer {
   }
 
   override func draw(in context: CGContext) {
-    guard let line, let font, let color else { return }
+    drawText(in: context, color: nil)
+  }
+
+  func drawText(in context: CGContext, color override: CGColor?) {
+    guard let line, let font, let color = override ?? color else { return }
     context.textMatrix = .identity
     context.translateBy(x: 0, y: bounds.height)
     context.scaleBy(x: 1, y: -1)
