@@ -1084,3 +1084,37 @@ fn textareas_reserve_the_overlay_scrollbar_in_their_intrinsic_size() {
         Some(4.0)
     );
 }
+
+#[test]
+fn urls_resolve_against_the_document_base_url_when_parsed() {
+    let mut b = Builder::new();
+    let base = b.string("https://example.com/app/page?x=1");
+    b.words.extend([op::SET_BASE_URL, base]);
+    b.sheet(
+        ".sheet { background-image: url(images/a.png); }
+         .layers { background: url('/b.png'), linear-gradient(red, blue); }",
+    );
+    let sheet = b.element(BODY, "div", &[("class", "sheet")]);
+    let layers = b.element(BODY, "div", &[("class", "layers")]);
+    let inline = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "background-image: url(\"../c.png\"), url(data:image/png;base64,AA==)",
+        )],
+    );
+    let mut core = b.core();
+    assert_eq!(
+        value(&mut core, sheet, "background-image"),
+        "url(\"https://example.com/app/images/a.png\")"
+    );
+    assert_eq!(
+        value(&mut core, layers, "background-image"),
+        "url(\"https://example.com/b.png\"), linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"
+    );
+    assert_eq!(
+        value(&mut core, inline, "background-image"),
+        "url(\"https://example.com/c.png\"), url(\"data:image/png;base64,AA==\")"
+    );
+}

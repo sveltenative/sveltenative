@@ -1003,7 +1003,8 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut boxes: Vec<&str> = Vec::new();
         let mut after_slash = false;
         for part in words(layer) {
-            let (part, slash) = match part.split_once('/') {
+            let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
+            let (part, slash) = match slash_at.map(|(at, _)| (&part[..at], &part[at + 1..])) {
                 Some((before, after)) => {
                     if !before.trim().is_empty() {
                         position_words.push(before.trim());

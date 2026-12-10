@@ -118,6 +118,62 @@ pub fn parse_style_attribute(css: &str) -> Vec<Declaration> {
     parse_declarations(&mut Parser::new(css))
 }
 
+pub fn absolutize(css: &str, base: &url::Url) -> Option<String> {
+    let mut urls = Vec::new();
+    find_urls(&mut Parser::new(css), &mut urls);
+    let mut out = String::with_capacity(css.len());
+    let mut at = 0;
+    for (start, end, written) in urls {
+        if written.is_empty() || written.starts_with('#') {
+            continue;
+        }
+        let Ok(resolved) = base.join(&written) else {
+            continue;
+        };
+        out.push_str(&css[at..start]);
+        out.push_str(&format!("url(\"{resolved}\")"));
+        at = end;
+    }
+    if at == 0 {
+        return None;
+    }
+    out.push_str(&css[at..]);
+    Some(out)
+}
+
+fn find_urls(input: &mut Parser, urls: &mut Vec<(usize, usize, String)>) {
+    loop {
+        let start = input.position().byte_index();
+        let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
+            return;
+        };
+        let end = |input: &Parser| input.position().byte_index();
+        match token {
+            Token::UnquotedUrl(url) => urls.push((start, end(input), url.to_string())),
+            Token::Function(name) if name.eq_ignore_ascii_case("url") => {
+                let written = input.parse_nested_block(|inner| {
+                    let url = inner.expect_string()?.to_string();
+                    inner.expect_exhausted()?;
+                    Ok::<_, ParseError<()>>(url)
+                });
+                if let Ok(written) = written {
+                    urls.push((start, end(input), written));
+                }
+            }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                let _ = input.parse_nested_block(|inner| {
+                    find_urls(inner, urls);
+                    Ok::<_, ParseError<()>>(())
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
 enum Prelude {
     Media(String),
     Container(Vec<ContainerQuery>),

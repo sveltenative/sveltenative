@@ -250,27 +250,31 @@ pub fn number_or_length(value: &str, units: &Units) -> Option<Result<f32, Len>> 
     })
 }
 
-pub fn split_top_level(value: &str, separator: char) -> Vec<&str> {
-    let mut parts = Vec::new();
+pub fn top_level(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
-    let mut start = 0;
-    for (index, ch) in value.char_indices() {
+    value.char_indices().filter(move |&(_, ch)| {
         match (quote, ch) {
             (Some(q), c) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(ch),
             (None, '(') => depth += 1,
             (None, ')') => depth -= 1,
-            (None, c)
-                if depth == 0 && (c == separator || (separator == ' ' && c.is_whitespace())) =>
-            {
-                if index > start {
-                    parts.push(&value[start..index]);
-                }
-                start = index + ch.len_utf8();
+            _ => return depth == 0,
+        }
+        false
+    })
+}
+
+pub fn split_top_level(value: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (index, ch) in top_level(value) {
+        if ch == separator || (separator == ' ' && ch.is_whitespace()) {
+            if index > start {
+                parts.push(&value[start..index]);
             }
-            _ => {}
+            start = index + ch.len_utf8();
         }
     }
     if start < value.len() {
