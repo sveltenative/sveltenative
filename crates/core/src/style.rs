@@ -2873,6 +2873,7 @@ pub struct Styler {
     by_class: HashMap<String, Vec<usize>>,
     unkeyed: Vec<usize>,
     content_rules: [Vec<(usize, usize)>; 3],
+    starting: bool,
     font_generation: u32,
 }
 
@@ -3144,6 +3145,7 @@ impl Styler {
             by_class: HashMap::default(),
             unkeyed: Vec::new(),
             content_rules: Default::default(),
+            starting: false,
             font_generation: 0,
         };
         styler.insert(u32::MAX, UA, Origin::Agent);
@@ -3333,11 +3335,13 @@ impl Styler {
         self.by_class.clear();
         self.unkeyed.clear();
         self.content_rules = Default::default();
+        self.starting = false;
         for (e, entry) in self.entries.iter().enumerate() {
             for (r, rule) in entry.sheet.rules.iter().enumerate() {
                 if !rule.media.iter().all(|query| media_matches(query, env)) {
                     continue;
                 }
+                self.starting |= rule.starting;
                 let index = self.active.len();
                 self.active.push((e, r));
                 if rule.classes.iter().all(Option::is_some) {
@@ -3403,9 +3407,42 @@ impl Styler {
         env: &Env,
         pseudo: Option<&PseudoElement>,
     ) -> (ComputedStyle, Vec<String>) {
+        self.compute_with(lookup, id, parent, initial, env, pseudo, false)
+            .expect("computed")
+    }
+
+    pub fn compute_starting(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<ComputedStyle> {
+        if !self.starting {
+            return None;
+        }
+        self.compute_with(lookup, id, parent, initial, env, None, true)
+            .map(|(style, _)| style)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compute_with(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+        pseudo: Option<&PseudoElement>,
+        starting: bool,
+    ) -> Option<(ComputedStyle, Vec<String>)> {
         let tree = lookup.tree;
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, pseudo.copied(), &mut matched);
+        let started = self.collect(lookup, id, pseudo.copied(), starting, &mut matched);
+        if starting && !started {
+            return None;
+        }
         let hints = if pseudo.is_none() {
             hints_of(tree, id)
         } else {
@@ -3434,7 +3471,7 @@ impl Styler {
                 order: (usize::MAX, 0, d),
             });
         }
-        self.resolve(lookup, id, pseudo.is_some(), matched, parent, initial, env)
+        Some(self.resolve(lookup, id, pseudo.is_some(), matched, parent, initial, env))
     }
 
     pub fn compute_pseudo(
@@ -3447,7 +3484,13 @@ impl Styler {
         env: &Env,
     ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, Some(PseudoElement::of(pseudo)), &mut matched);
+        self.collect(
+            lookup,
+            id,
+            Some(PseudoElement::of(pseudo)),
+            false,
+            &mut matched,
+        );
         if matched.is_empty() && pseudo != Pseudo::Marker {
             return None;
         }
@@ -3460,8 +3503,10 @@ impl Styler {
         lookup: &Lookup,
         id: NodeId,
         wanted: Option<PseudoElement>,
+        starting: bool,
         matched: &mut Vec<Matched<'s>>,
-    ) {
+    ) -> bool {
+        let mut started = false;
         let element = El::new(lookup.tree, id);
         let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
@@ -3483,6 +3528,9 @@ impl Styler {
         for index in candidates {
             let (e, r) = self.active[index];
             let rule = self.rule(e, r);
+            if rule.starting && !starting {
+                continue;
+            }
             let mut best: Option<u32> = None;
             for ((selector, required), class) in
                 rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
@@ -3505,6 +3553,7 @@ impl Styler {
                     .iter()
                     .all(|queries| lookup.matches(id, queries))
             {
+                started |= rule.starting;
                 let entry = &self.entries[e];
                 for (d, declaration) in rule.declarations.iter().enumerate() {
                     matched.push(Matched {
@@ -3517,6 +3566,7 @@ impl Styler {
                 }
             }
         }
+        started
     }
 
     #[allow(clippy::too_many_arguments)]

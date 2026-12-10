@@ -48,7 +48,6 @@ Within the supported subset of HTML and CSS, Chromium's behavior is the spec, an
 
 ## Animations
 
-- `@starting-style` is ignored, which means an element's first style never starts a transition (start an entrance with a Svelte transition or `element.animate()`, as the [animations](animations) guide shows)
 - custom properties animate discretely, even when `@property` registers a syntax
 - `composite: add`, `accumulate`, and `animation-composition` behave as `replace`
 - gradient stops in `background-image`, and background position and size lists of different lengths, animate discretely

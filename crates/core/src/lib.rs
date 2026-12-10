@@ -890,12 +890,22 @@ impl Core {
                             cqh: viewport[1],
                         };
                         let styler = &self.styler;
+                        let previous = self.styles[id]
+                            .as_ref()
+                            .filter(|previous| previous.display != style::Display::None);
+                        let starting = (previous.is_none()
+                            && base.display != style::Display::None
+                            && !parent_hidden)
+                            .then(|| {
+                                styler.compute_starting(&lookup, id, parent_style, &initial, &env)
+                            })
+                            .flatten();
                         let keyframes = |name: &str| styler.keyframes(name).cloned();
                         let mut animated = self.animation.style(
                             id,
                             base,
                             important,
-                            self.styles[id].as_ref(),
+                            starting.as_ref().or(previous),
                             parent_style,
                             units,
                             parent_hidden,

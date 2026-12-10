@@ -26,6 +26,7 @@ pub struct Rule {
     pub layer: Option<Vec<String>>,
     pub media: Vec<String>,
     pub containers: Vec<Vec<ContainerQuery>>,
+    pub starting: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +184,7 @@ enum Prelude {
     Property(String),
     FontFace,
     Keyframes(String),
+    StartingStyle,
     Skip,
 }
 
@@ -193,6 +195,7 @@ struct SheetParser<'s> {
     media: Vec<String>,
     containers: Vec<Vec<ContainerQuery>>,
     anonymous: u32,
+    starting: bool,
 }
 
 impl SheetParser<'_> {
@@ -316,6 +319,7 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             "property" => Prelude::Property(input.expect_ident()?.to_string()),
             "font-face" => Prelude::FontFace,
+            "starting-style" => Prelude::StartingStyle,
             "keyframes" | "-webkit-keyframes" => {
                 let token = input.next()?.clone();
                 match token {
@@ -361,6 +365,12 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 self.containers.pop();
             }
             Prelude::Supports(true) => self.nested(input),
+            Prelude::StartingStyle => {
+                let saved = self.starting;
+                self.starting = true;
+                self.nested(input);
+                self.starting = saved;
+            }
             Prelude::Layer(names) => {
                 let saved = self.layer.clone();
                 match names.as_slice() {
@@ -441,6 +451,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
                 layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
                 media: self.media.clone(),
                 containers: self.containers.clone(),
+                starting: self.starting,
             });
         }
         Ok(())
@@ -457,6 +468,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         media: Vec::new(),
         containers: Vec::new(),
         anonymous: 0,
+        starting: false,
     };
     sheet_parser.nested(&mut parser);
     sheet

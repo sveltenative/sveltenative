@@ -94,7 +94,6 @@ The [Chromium oracle](chromium-oracle) seeks animations to fixed times and compa
 
 ## Limits
 
-- an element's first style never starts a transition, because `@starting-style` is ignored (use an `in:` transition instead)
 - custom properties always animate discretely, even when `@property` registers a syntax
 - keyframe `composite: add` and `accumulate`, and `animation-composition`, behave as `replace`
 - gradient stops in `background-image` animate discretely

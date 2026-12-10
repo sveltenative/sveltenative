@@ -271,7 +271,7 @@ export function isSameStyle(
   );
 }
 
-export const SEEK_FIXTURES = ["Seek"];
+export const SEEK_FIXTURES = ["Seek", "Interpolation"];
 export const PAINT_FIXTURES = ["Stacking", "Perspective"];
 export const HIT_STEP = 5;
 export const HIT_AREA = { width: 390, height: 480 };
