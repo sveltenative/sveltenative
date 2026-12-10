@@ -297,7 +297,10 @@ class Headless {
   private loadImages(): boolean {
     let hasLoaded = false;
     for (const element of elements(body)) {
-      const src = element.tag === "img" ? element.attributes.get("src") : null;
+      const isImage =
+        element.tag === "img" ||
+        (element.tag === "input" && element.type === "image");
+      const src = isImage ? element.attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
       const size = this.images(src);

@@ -551,6 +551,9 @@ export class WebDevice {
       case "reader": {
         throw new Error("this host has no screen reader tree");
       }
+      case "choose": {
+        throw new Error("the web host opens no native pickers");
+      }
       case "pick": {
         const { chooser } = this;
         if (chooser == null) throw new Error("no file picker is open");

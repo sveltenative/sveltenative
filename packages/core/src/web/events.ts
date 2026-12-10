@@ -412,6 +412,10 @@ export class UserActivation {
 
 export const userActivation = new UserActivation();
 
+export function consumeActivation(): void {
+  activation().last = -Infinity;
+}
+
 export function resetActivation(): void {
   Reflect.deleteProperty(globalThis, ACTIVATION);
 }

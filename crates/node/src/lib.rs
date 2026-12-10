@@ -306,7 +306,9 @@ impl Core {
 
     #[napi]
     pub fn attribute(&self, id: u32, name: String) -> Option<String> {
-        self.inner.attribute(id, &name).map(str::to_owned)
+        self.inner
+            .attribute(id, &name)
+            .map(std::borrow::Cow::into_owned)
     }
 
     #[napi]

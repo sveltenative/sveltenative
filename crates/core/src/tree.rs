@@ -142,7 +142,12 @@ pub enum LabeledInput {
     Reset,
     Button,
     File,
+    Calendar,
+    Clock,
 }
+
+pub const PICKER_SEGMENT: char = '\u{1f}';
+pub const PICKER_FIELD: char = '\u{1e}';
 
 const SVG_MIXED_CASE: [&str; 32] = [
     "animateMotion",
@@ -212,6 +217,8 @@ impl Element {
             "reset" => Some(LabeledInput::Reset),
             "button" => Some(LabeledInput::Button),
             "file" => Some(LabeledInput::File),
+            "date" | "datetime-local" | "month" | "week" => Some(LabeledInput::Calendar),
+            "time" => Some(LabeledInput::Clock),
             _ => None,
         }
     }
@@ -846,6 +853,16 @@ impl Tree {
             tree: self,
             next: self.node(id).first_child,
         }
+    }
+
+    pub fn child_text(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        for child in self.children(id) {
+            if let Kind::Text(text) = &self.node(child).kind {
+                out.push_str(text);
+            }
+        }
+        out
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

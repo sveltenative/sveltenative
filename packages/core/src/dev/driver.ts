@@ -657,6 +657,13 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "pick": {
       return pick(args);
     }
+    case "choose": {
+      const value = args.join(" ");
+      if (callHost("picker.complete", 0, { value }) !== true)
+        throw new Error("no picker is open");
+      settle();
+      return { chose: value };
+    }
     case "eval": {
       return serializable(
         await Promise.resolve(globalThis.eval(args.join(" "))),

@@ -36,7 +36,12 @@ import {
   LINK_RELATIONS,
 } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
-import { dateTemporal, serializeTemporal } from "./temporal.ts";
+import {
+  dateTemporal,
+  isTemporal,
+  pickerLabel,
+  serializeTemporal,
+} from "./temporal.ts";
 import {
   applyStep,
   parseNumber,
@@ -49,6 +54,7 @@ import {
 } from "./validity.ts";
 import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
 import {
+  consumeActivation,
   dispatch,
   DOMException,
   Event,
@@ -1106,6 +1112,11 @@ const NOT_TEXT = new Set([
   "file",
   "color",
   "range",
+  "date",
+  "datetime-local",
+  "month",
+  "time",
+  "week",
 ]);
 
 const FORM_CONTROLS = new Set([
@@ -1875,6 +1886,22 @@ export class SNElement extends SNContainer {
       );
     const time = next == null ? null : dateTemporal(this.type, next.getTime());
     this.value = time == null ? "" : serializeTemporal(this.type, time);
+  }
+
+  showPicker(): void {
+    const failure = "Failed to execute 'showPicker' on 'HTMLInputElement':";
+    if (!isMutable(this))
+      throw new DOMException(
+        `${failure} HTMLInputElement::showPicker() cannot be used on immutable controls.`,
+        "InvalidStateError",
+      );
+    if (!userActivation.isActive)
+      throw new DOMException(
+        `${failure} HTMLInputElement::showPicker() requires user activation.`,
+        "NotAllowedError",
+      );
+    showNativePicker(this);
+    consumeActivation();
   }
 
   stepUp(count = 1): void {
@@ -3671,6 +3698,7 @@ function emitAttribute(
   name: string,
   text: string | null,
 ): void {
+  if (name === "value") markPicker(element);
   if (text == null)
     bridge.emit(OP.removeAttribute, element.nodeId, bridge.string(name));
   else
@@ -4535,6 +4563,82 @@ function markValidity(): void {
   if (validated.size > 0) validation.isStale = true;
 }
 
+const PICKER_ATTRIBUTES = new Set(["type", "value", "min", "max", "step"]);
+const stalePickers = new ElementSet();
+const pickerLabels = new WeakMap<SNElement, string>();
+
+function markPicker(element: SNElement): void {
+  if (element.tag === "input" && isTemporal(element.type))
+    stalePickers.add(element);
+}
+
+flushStarting.add(() => {
+  for (const element of stalePickers) {
+    stalePickers.delete(element);
+    if (element.tag !== "input" || !isTemporal(element.type)) continue;
+    const label = pickerLabel(element.type, element.value, element.attributes);
+    if (pickerLabels.get(element) === label) continue;
+    pickerLabels.set(element, label);
+    bridge.emit(OP.setLabel, element.nodeId, bridge.string(label));
+  }
+});
+
+function isPickerType(type: string): boolean {
+  return type === "color" || isTemporal(type);
+}
+
+const pickerTypes = new WeakMap<SNElement, string>();
+
+function openPicker(input: SNElement): void {
+  const attribute = (name: string): string => input.attributes.get(name) ?? "";
+  const anchor = input.getBoundingClientRect();
+  pickerTypes.set(input, input.type);
+  callHost("picker.open", input.nodeId, {
+    type: input.type,
+    value: input.value,
+    min: attribute("min"),
+    max: attribute("max"),
+    step: attribute("step"),
+    x: anchor.x,
+    y: anchor.y,
+    width: anchor.width,
+    height: anchor.height,
+  });
+}
+
+onHostEvent("picker.picked", (id, { value }) => {
+  const input = bridge.element(id);
+  if (input == null) return;
+  const type = pickerTypes.get(input);
+  pickerTypes.delete(input);
+  if (
+    typeof value !== "string" ||
+    value === input.value ||
+    !input.isConnected ||
+    input.type !== type ||
+    !isMutable(input)
+  )
+    return;
+  setControlValue(input, value);
+});
+
+function showNativePicker(input: SNElement): void {
+  if (input.type === "file") pickFiles(input);
+  else if (
+    isPickerType(input.type) &&
+    isMutable(input) &&
+    userActivation.isActive
+  )
+    openPicker(input);
+}
+
+function isMutable(element: SNElement): boolean {
+  return !(
+    isDisabledControl(element) ||
+    (TEXT_ENTRY.has(element.type) && element.attributes.has("readonly"))
+  );
+}
+
 function attributeChanged(
   element: SNElement,
   name: string,
@@ -4547,6 +4651,7 @@ function attributeChanged(
   if (name === "type" && element.tag === "input" && element.isValueDirty)
     typeChanged(element);
   attributeWatchers.get(element.tag)?.(element, name);
+  if (PICKER_ATTRIBUTES.has(name)) markPicker(element);
   if (
     VALIDATED_TAGS.has(element.tag) ||
     element.tag === "option" ||
@@ -5143,8 +5248,10 @@ function labeledControl(label: SNElement): SNElement | null {
 function hasActivation(element: SNElement): boolean {
   switch (element.tag) {
     case "input": {
-      return ["checkbox", "radio", "submit", "reset", "image", "file"].includes(
-        element.type,
+      return (
+        ["checkbox", "radio", "submit", "reset", "image", "file"].includes(
+          element.type,
+        ) || isPickerType(element.type)
       );
     }
     case "button":
@@ -5281,8 +5388,11 @@ function activateAfterClick(
     click(control, event.isTrusted);
     return;
   }
-  if (activator.tag === "input" && activator.type === "file") {
-    pickFiles(activator);
+  if (
+    activator.tag === "input" &&
+    (activator.type === "file" || isPickerType(activator.type))
+  ) {
+    showNativePicker(activator);
     return;
   }
   if (isImageButton(activator)) {
@@ -5400,6 +5510,77 @@ function fireTouch(target: SNElement, type: string, point: Point): Event {
   return event;
 }
 
+const RANGE_THUMB = 16;
+
+const slide: {
+  element: SNElement | null;
+  origin: Point;
+  isHorizontal: boolean | null;
+  initial: string;
+} = { element: null, origin: { x: 0, y: 0 }, isHorizontal: null, initial: "" };
+
+function isRange(element: SNElement): boolean {
+  return (
+    element.tag === "input" && element.type === "range" && !element.disabled
+  );
+}
+
+function pixelsOf(element: SNElement, property: string): number {
+  const value = Number(computedOf(element, property).replace("px", ""));
+  return Number.isFinite(value) ? value : 0;
+}
+
+function setRangeFromPoint(element: SNElement, point: Point): void {
+  const rect = element.getBoundingClientRect();
+  const start = borderOf(element, "left") + pixelsOf(element, "padding-left");
+  const end = borderOf(element, "right") + pixelsOf(element, "padding-right");
+  const travel = rect.width - start - end - RANGE_THUMB;
+  const position = Math.max(
+    0,
+    Math.min(travel, point.x - rect.x - start - RANGE_THUMB / 2),
+  );
+  const ratio = travel > 0 ? position / travel : 0;
+  const isRtl = computedOf(element, "direction") === "rtl";
+  const fraction = isRtl ? 1 - ratio : ratio;
+  const { min, max } = stepRange("range", element.attributes, null);
+  const value = sanitizeValue(
+    "range",
+    String(min + fraction * (max - min)),
+    element.attributes,
+  );
+  if (value === element.value) return;
+  element.value = value;
+  element.isUserEdited = true;
+  fire(element, "input", { bubbles: true });
+}
+
+function slideRange(
+  target: SNElement,
+  type: string,
+  point: Point,
+  isPrevented: boolean,
+): void {
+  if (type === "pointerdown") {
+    slide.element = !isPrevented && isRange(target) ? target : null;
+    if (slide.element == null) return;
+    slide.origin = point;
+    slide.isHorizontal = null;
+    slide.initial = target.value;
+    setRangeFromPoint(target, point);
+    return;
+  }
+  const { element } = slide;
+  if (element == null) return;
+  if (type === "pointermove") {
+    slide.isHorizontal ??=
+      Math.abs(point.x - slide.origin.x) >= Math.abs(point.y - slide.origin.y);
+    if (!isPrevented && slide.isHorizontal) setRangeFromPoint(element, point);
+    return;
+  }
+  slide.element = null;
+  if (element.value !== slide.initial) fireChange(element);
+}
+
 function press(target: SNElement, type: string, point: Point): Event {
   if (type === "pointerdown") {
     pointer.target = target;
@@ -5417,6 +5598,7 @@ function press(target: SNElement, type: string, point: Point): Event {
     buttons: isPressed ? 1 : 0,
   });
   const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
+  slideRange(captured, type, point, touch.defaultPrevented);
   if (type === "pointerdown") dialogs.hooks?.pointerDown(captured, point);
   else if (type === "pointerup") dialogs.hooks?.pointerUp(target, point);
   if (type === "pointerdown" && event.defaultPrevented)
@@ -5501,7 +5683,9 @@ function implicitSubmit(input: SNElement): void {
   }
   const fields = [...descendants(html)].filter(
     (element) =>
-      element.form === form && element.tag === "input" && element.isTextControl,
+      element.form === form &&
+      element.tag === "input" &&
+      TEXT_ENTRY.has(element.type),
   );
   if (fields.length <= 1) submit(form, null);
 }
@@ -5541,6 +5725,66 @@ export function hostInput(id: number, value: string): void {
   fire(element, "keyup", key);
 }
 
+const RANGE_KEYS = new Map<string, number>([
+  ["PageUp", 33],
+  ["PageDown", 34],
+  ["End", 35],
+  ["Home", 36],
+  ["ArrowLeft", 37],
+  ["ArrowUp", 38],
+  ["ArrowRight", 39],
+  ["ArrowDown", 40],
+]);
+
+function rangeKeyTarget(element: SNElement, key: string): number {
+  const range = stepRange("range", element.attributes, null);
+  const { min, max } = range;
+  if (key === "Home") return min;
+  if (key === "End") return max;
+  const step = range.step ?? (max - min) / 100;
+  const page = Math.max((max - min) / 10, step);
+  const forward = computedOf(element, "direction") === "rtl" ? -1 : 1;
+  const deltas: Record<string, number> = {
+    ArrowUp: step,
+    ArrowDown: -step,
+    ArrowRight: step * forward,
+    ArrowLeft: -step * forward,
+    PageUp: page,
+    PageDown: -page,
+  };
+  return Number(element.value) + (deltas[key] ?? 0);
+}
+
+function didRangeKey(
+  element: SNElement,
+  key: string,
+  isDown: boolean,
+  isShift: boolean,
+  isRepeat: boolean,
+): boolean {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    key,
+    code: key,
+    keyCode: RANGE_KEYS.get(key) ?? 0,
+    shiftKey: isShift,
+    repeat: isRepeat,
+  };
+  if (!isDown) {
+    fire(element, "keyup", init);
+    return true;
+  }
+  if (fire(element, "keydown", init).defaultPrevented) return true;
+  const value = sanitizeValue(
+    "range",
+    String(rangeKeyTarget(element, key)),
+    element.attributes,
+  );
+  if (value !== element.value) setControlValue(element, value);
+  return true;
+}
+
 const HARDWARE_KEYS: Record<string, { code: string; keyCode: number }> = {
   Tab: { code: "Tab", keyCode: 9 },
   Enter: { code: "Enter", keyCode: 13 },
@@ -5560,7 +5804,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
   }
   if (isDefault && key === "Enter" && element.tag === "input") {
     isDefault = false;
-    if (element.isTextControl) {
+    if (TEXT_ENTRY.has(element.type)) {
       commitChange(element);
       implicitSubmit(element);
     }
@@ -5725,7 +5969,11 @@ function didSetValue(element: SNElement, value: string): boolean {
   if (
     element.disabled ||
     element.attributes.has("readonly") ||
-    !(element.isTextControl || element.type === "range")
+    !(
+      element.isTextControl ||
+      element.type === "range" ||
+      isTemporal(element.type)
+    )
   )
     return false;
   setControlValue(element, value);
@@ -5895,6 +6143,9 @@ export function didHostKey(
   isShift = false,
   isRepeat = false,
 ): boolean {
+  const focused = focus.element;
+  if (focused != null && RANGE_KEYS.has(key) && isRange(focused))
+    return didRangeKey(focused, key, isDown, isShift, isRepeat);
   const codes = HARDWARE_KEYS[key];
   if (codes == null) return false;
   const target = focus.element ?? body;

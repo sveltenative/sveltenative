@@ -916,6 +916,10 @@ export const errorProbes: Record<
     form.append(plain);
     document.body.append(form, other);
     other.append(outsider);
+    const spent = input("text");
+    caught(() => {
+      spent.showPicker();
+    });
     const results = [
       caught(() => {
         input("text").valueAsNumber = 1;
@@ -971,6 +975,24 @@ export const errorProbes: Record<
       }),
       caught(() => {
         document.createElement("meter").min = NaN;
+      }),
+      caught(() => {
+        spent.showPicker();
+      }),
+      caught(() => {
+        const element = input("time");
+        element.disabled = true;
+        element.showPicker();
+      }),
+      caught(() => {
+        const element = input("text");
+        element.readOnly = true;
+        element.showPicker();
+      }),
+      caught(() => {
+        const element = input("color");
+        element.readOnly = true;
+        element.showPicker();
       }),
     ];
     form.remove();

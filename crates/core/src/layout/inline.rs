@@ -1418,11 +1418,33 @@ impl Layout<'_> {
                 Control::Checkbox | Control::Radio => top + size.height,
                 Control::TextField | Control::TextArea => centered(),
             },
+            _ if let Some(widget) = self
+                .tree
+                .element(element)
+                .and_then(crate::parts::Widget::of)
+                && let Some(baseline) = crate::parts::baseline(
+                    widget,
+                    size.height,
+                    style.border(0) + snap(style.padding[0].resolve(basis)),
+                    style.border(2) + snap(style.padding[2].resolve(basis)),
+                ) =>
+            {
+                top + baseline
+            }
             _ => {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self.tree.is_button(element);
+                ) || self.tree.is_button(element)
+                    || self.tree.element(element).is_some_and(|element| {
+                        matches!(
+                            element.labeled_input(),
+                            Some(
+                                crate::tree::LabeledInput::Calendar
+                                    | crate::tree::LabeledInput::Clock
+                            )
+                        )
+                    });
                 let scrolls = [style.overflow_x, style.overflow_y]
                     .into_iter()
                     .any(|overflow| {
@@ -2127,7 +2149,13 @@ impl Layout<'_> {
                                     baseline: owner_box.ascent,
                                     rtl: unit_rtl,
                                     word_spacing: style.word_spacing + expansion,
-                                    opacity: if style.font_blocked {
+                                    opacity: if style.font_blocked
+                                        || (style.generated.marker.is_some()
+                                            && style
+                                                .generated
+                                                .symbol()
+                                                .is_some_and(crate::generated::is_disclosure))
+                                    {
                                         0.0
                                     } else {
                                         owner_box.opacity

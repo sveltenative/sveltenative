@@ -230,6 +230,7 @@ async function chromiumOrder(): Promise<Array<string>> {
   for (let step = 0; step < MAX_TABS; step++) {
     await oracle.page.keyboard.press("Tab");
     const focused = await oracle.page.evaluate<string | null>("focused()");
+    if (focused != null && focused === order.at(-1)) continue;
     if (focused == null || order.includes(focused)) break;
     order.push(focused);
   }
