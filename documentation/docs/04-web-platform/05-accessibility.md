@@ -33,6 +33,8 @@ Each node that a screen reader presents gets a _kind_: text, button, link, headi
 
 Reading order follows the document, as in Safari and Chrome. On iOS, VoiceOver gets the elements in that order, and each list (`<ul>`, `<ol>`, or an element with a list role such as `list`, `listbox`, or `menu`) becomes a list container, so VoiceOver announces the list and its item count. On Android, TalkBack sees lists, list items, and scroll containers as groups (with collection info and scroll actions) and everything else as flat nodes. Text fields are the real `UITextField` and `EditText` controls on both platforms, which is why editing works the way screen reader users expect.
 
+As in Chromium, the root of the tree is named after `document.title`, which `<title>` inside `<svelte:head>` sets. On iOS, the title becomes the title of the view controller that shows the app, so a navigation bar shows it. On Android, it becomes the pane title of the app's view, which TalkBack announces when it changes.
+
 Screen reader gestures map onto web behavior:
 
 - activating an element (a double tap) clicks it the way Chromium's accessibility click does, with the pointer and mouse events, but without moving focus

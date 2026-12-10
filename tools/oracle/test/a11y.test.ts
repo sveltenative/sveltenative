@@ -1,9 +1,11 @@
 import type { AXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
-import { render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
 import { startOracle, VIEWPORT } from "./harness.ts";
+
+installWindow();
 
 type Value = { type: string; value?: unknown };
 type ChromiumNode = {
@@ -246,6 +248,7 @@ function coreLines(node: AXNode, depth: number, out: Array<string>): void {
 async function coreSnapshot(name: string): Promise<Snapshot> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
+  document.title = "";
   const app = render(component, { viewport: VIEWPORT });
   const tree: Array<string> = [];
   const root = app.a11y();

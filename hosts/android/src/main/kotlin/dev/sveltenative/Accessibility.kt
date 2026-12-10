@@ -244,6 +244,8 @@ internal class Accessibility(
       items[id] = item
       for (child in item.children) parents[child] = id
     }
+    val title = items[rootId]?.label?.ifEmpty { null }
+    if (root.accessibilityPaneTitle?.toString() != title) root.accessibilityPaneTitle = title
     return structure to live
   }
 
@@ -435,7 +437,11 @@ internal class Accessibility(
           .put("previous", JSONArray(walk(layout, false))),
       )
     }
-    return JSONObject().put("active", isActive).put("containers", containers).toString()
+    return JSONObject()
+      .put("active", isActive)
+      .put("title", root.accessibilityPaneTitle?.toString() ?: "")
+      .put("containers", containers)
+      .toString()
   }
 
   private fun edge(layout: Layout, id: Int, first: Boolean): Int? {
@@ -545,6 +551,7 @@ internal class Accessibility(
         info.setBoundsInScreen(Rect(location[0], location[1], location[0] + view.width, location[1] + view.height))
         info.isVisibleToUser = view.isShown
         info.isEnabled = view.isEnabled
+        if (view === root) info.paneTitle = root.accessibilityPaneTitle
         for (child in layout.children[HOST] ?: IntArray(0)) addChild(info, child)
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }

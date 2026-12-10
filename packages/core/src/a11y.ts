@@ -486,6 +486,7 @@ export type ReaderElement = {
 
 export type ReaderTree = {
   active: boolean;
+  title?: string;
   containers: Array<{
     surface: number;
     elements: Array<ReaderElement>;
@@ -566,13 +567,22 @@ function orderMismatches(
   return problems;
 }
 
+function titleMismatches(root: AXNode, reader: ReaderTree): Array<string> {
+  const title = root.name ?? "";
+  return reader.title == null || reader.title === title
+    ? []
+    : [
+        `the screen reader titles the screen ${JSON.stringify(reader.title)}, not ${JSON.stringify(title)}`,
+      ];
+}
+
 export function readerMismatches(
   root: AXNode,
   reader: ReaderTree,
 ): Array<string> {
   const expected = new Map<number, Array<Presented>>();
   presented(root, 0, { list: undefined, actions: 0 }, expected);
-  const problems: Array<string> = [];
+  const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
     const wanted = expected.get(container.surface) ?? [];
     const found = new Map(

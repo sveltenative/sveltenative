@@ -74,6 +74,7 @@ const OP = {
   destroy: 13,
   setNaturalSize: 14,
   setBaseURL: 15,
+  setTitle: 16,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -115,6 +116,7 @@ class Bridge {
   private isScheduled = false;
   private base: string | null = null;
   private isBaseSynced = false;
+  private title: string | null = null;
   private nextId = 2;
   private nextSheet = 1;
   private readonly detached = new Set<SNChild>();
@@ -143,6 +145,10 @@ class Bridge {
 
   emit(...op: Array<number>): void {
     for (const word of op) this.words.push(word);
+    this.schedule();
+  }
+
+  schedule(): void {
     if (this.isScheduled) return;
     this.isScheduled = true;
     queueMicrotask(() => this.flush());
@@ -154,6 +160,7 @@ class Bridge {
     this.strings = [];
     this.base = null;
     this.isBaseSynced = false;
+    this.title = null;
     for (const node of this.detached) this.forget(node);
     this.detached.clear();
     this.syncBase();
@@ -218,6 +225,11 @@ class Bridge {
       this.words.push(OP.destroy, node.nodeId);
     }
     this.detached.clear();
+    const { title } = roots().document;
+    if (title !== this.title) {
+      this.title = title;
+      this.words.push(OP.setTitle, this.string(title));
+    }
     if (this.backend == null || this.words.length === 0) return;
     const words = new Uint32Array(this.words);
     const { strings } = this;
@@ -263,6 +275,10 @@ export function elementById(id: number): SNElement | undefined {
 
 export function flush(): void {
   bridge.flush();
+}
+
+export function scheduleFlush(): void {
+  bridge.schedule();
 }
 
 export function setNaturalSize(
@@ -1970,7 +1986,7 @@ export class SNDocument extends EventTarget {
   }
 
   get title(): string {
-    const element = head.querySelector("title");
+    const element = titleElement();
     return (element == null ? this.titleText : textOf(element))
       .replaceAll(/\s+/g, " ")
       .trim();
@@ -1978,8 +1994,9 @@ export class SNDocument extends EventTarget {
 
   set title(value: string) {
     this.titleText = value;
-    const element = head.querySelector("title");
+    const element = titleElement();
     if (element != null) element.textContent = this.titleText;
+    scheduleFlush();
   }
 
   get cookie(): string {
@@ -2746,6 +2763,13 @@ function* nodesInOrder(root: SNParent): Generator<SNNode> {
     if (child instanceof SNElement) yield* nodesInOrder(child);
     else yield child;
   }
+}
+
+function titleElement(): SNElement | undefined {
+  for (const node of nodesInOrder(head)) {
+    if (node instanceof SNElement && node.localName === "title") return node;
+  }
+  return undefined;
 }
 
 function queryAll(scope: SNParent, selector: string): Array<SNElement> {

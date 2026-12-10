@@ -2,10 +2,14 @@ import { expect, it } from "vitest";
 import type { AXNode, ReaderTree } from "#a11y";
 import type { SNElement } from "#renderer";
 import { readerMismatches, walk } from "#a11y";
+import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import A11y from "./fixtures/A11y.svelte";
 import Actions from "./fixtures/Actions.svelte";
 import Reading from "./fixtures/Reading.svelte";
+import Title from "./fixtures/Title.svelte";
+
+installWindow();
 
 type App = ReturnType<typeof render>;
 
@@ -220,6 +224,7 @@ function platformReader(root: AXNode): ReaderTree {
   const next = elements.map((element) => element.id);
   return {
     active: true,
+    title: root.name ?? "",
     containers: [{ surface: 0, elements, next, previous: next.toReversed() }],
   };
 }
@@ -261,5 +266,22 @@ it("checks the platform's reading order, list containers, and actions", async ()
   expect(readerMismatches(root, reader)).toContain(
     "swiping back doesn't retrace the forward order",
   );
+  await app.destroy();
+});
+
+it("names the root after the document title, as Chromium does", async () => {
+  const app = render(Title);
+  expect(app.a11y().name).toBe("Inbox (0)");
+  app.click(byClass(app, "more"));
+  expect(app.a11y().name).toBe("Inbox (1)");
+  document.title = "Archive";
+  const root = app.a11y();
+  expect(root.name).toBe("Archive");
+  const reader = platformReader(root);
+  expect(readerMismatches(root, reader)).toEqual([]);
+  reader.title = "Inbox (1)";
+  expect(readerMismatches(root, reader)).toEqual([
+    'the screen reader titles the screen "Inbox (1)", not "Archive"',
+  ]);
   await app.destroy();
 });

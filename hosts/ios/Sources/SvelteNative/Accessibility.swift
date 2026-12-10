@@ -480,8 +480,18 @@ final class Accessibility {
       items[id] = item
       for child in item.children { parents[child] = id }
     }
+    syncTitle()
     surfaces = Set(items.compactMap { $0.value.flags & flagSurface != 0 ? $0.key : nil })
     return (structure, announcements(live))
+  }
+
+  private func syncTitle() {
+    guard let view = container(noNode) else { return }
+    let title = items[root].flatMap { $0.label.isEmpty ? nil : $0.label }
+    var responder: UIResponder? = view
+    while let current = responder, !(current is UIViewController) { responder = current.next }
+    guard let controller = responder as? UIViewController, controller.title != title else { return }
+    controller.title = title
   }
 
   private func announcements(_ changes: Array<(UInt32, UInt8)>) -> Array<(String, Bool)> {
@@ -790,7 +800,10 @@ final class Accessibility {
         "next": walk(objects, forward: true), "previous": walk(objects, forward: false),
       ])
     }
-    let data = (try? JSONSerialization.data(withJSONObject: ["active": isActive, "containers": containers])) ?? Data()
+    let title = items[root]?.label ?? ""
+    let data =
+      (try? JSONSerialization.data(withJSONObject: ["active": isActive, "title": title, "containers": containers]))
+      ?? Data()
     return String(decoding: data, as: UTF8.self)
   }
 }

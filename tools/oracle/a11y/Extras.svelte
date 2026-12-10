@@ -2,6 +2,10 @@
   const actions = { "aria-actions": "share remove" };
 </script>
 
+<svelte:head>
+  <title>Extras</title>
+</svelte:head>
+
 <p>H<sub>2</sub>O and E = mc<sup>2</sup></p>
 <div aria-live="polite" aria-relevant="additions removals">Updates</div>
 <div aria-live="assertive" aria-relevant="all">Everything</div>

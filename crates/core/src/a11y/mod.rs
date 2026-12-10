@@ -1342,6 +1342,9 @@ impl Accessibility {
     fn visit_root(&mut self, names: &Names, forced: bool) -> Exposure {
         let children = self.visit_children(names, HTML, &Ctx::default(), None, forced);
         let mut node = Node::new(Role::RootWebArea);
+        if !names.core.title().is_empty() {
+            node.set_label(names.core.title());
+        }
         node.set_children(
             children
                 .iter()

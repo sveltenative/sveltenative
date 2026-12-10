@@ -42,6 +42,7 @@ pub mod op {
     pub const DESTROY: u32 = 13;
     pub const SET_NATURAL_SIZE: u32 = 14;
     pub const SET_BASE_URL: u32 = 15;
+    pub const SET_TITLE: u32 = 16;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -124,6 +125,7 @@ pub struct Core {
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     base_url: Option<url::Url>,
+    title: String,
     drawings: rustc_hash::FxHashMap<NodeId, Drawing>,
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
@@ -160,6 +162,7 @@ impl Core {
             scroll: rustc_hash::FxHashMap::default(),
             containers: rustc_hash::FxHashMap::default(),
             base_url: None,
+            title: String::new(),
             drawings: rustc_hash::FxHashMap::default(),
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
@@ -270,6 +273,10 @@ impl Core {
 
     pub fn tree(&self) -> &Tree {
         &self.tree
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     pub fn set_env(&mut self, env: Env) {
@@ -477,7 +484,8 @@ impl Core {
                 | op::REMOVE
                 | op::REMOVE_SHEET
                 | op::DESTROY
-                | op::SET_BASE_URL => 1,
+                | op::SET_BASE_URL
+                | op::SET_TITLE => 1,
                 op::CREATE_ELEMENT
                 | op::CREATE_TEXT
                 | op::SET_TEXT
@@ -639,6 +647,10 @@ impl Core {
                     self.layout.invalidate(&self.tree, args[0]);
                 }
                 op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
+                op::SET_TITLE => {
+                    text(args[0])?.clone_into(&mut self.title);
+                    self.a11y.mark(&self.tree, HTML, false);
+                }
                 op::ADD_SHEET => {
                     let sheet = text(args[1])?;
                     let resolved = self
