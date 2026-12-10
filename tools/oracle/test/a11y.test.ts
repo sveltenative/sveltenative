@@ -46,12 +46,12 @@ const STATES = [
   "valuemin",
   "valuemax",
   "valuenow",
+  "relevant",
 ] as const;
 const KEEP_FALSE = new Set(["checked", "pressed", "expanded", "selected"]);
 const RANGES = new Set(["slider", "progressbar", "meter", "scrollbar"]);
 const UNVALUED = new Set(["spinbutton", ...RANGES]);
 const MAX_TABS = 200;
-const FLATTENED = new Set(["subscript", "superscript"]);
 
 const oracle = await startOracle("a11y");
 const cdp: CDPSession = await oracle.page.context().newCDPSession(oracle.page);
@@ -142,9 +142,7 @@ function isPrinted(
 ): boolean {
   const dom = node.backendDOMNodeId ?? -1;
   const isShadow = role !== "MenuListPopup" && chromium.shadow.has(dom);
-  return (
-    !node.ignored && !isShadow && dom !== chromium.body && !FLATTENED.has(role)
-  );
+  return !node.ignored && !isShadow && dom !== chromium.body;
 }
 
 function chromiumLines(

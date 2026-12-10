@@ -31,16 +31,26 @@ Neither host asks for the tree while no screen reader is on, so it costs nothing
 
 Each node that a screen reader presents gets a _kind_: text, button, link, heading, image, checkbox, radio, switch, text field, search field, adjustable, progress, popup button, tab, option, or menu item. A node with a kind is one element to the screen reader, with the elements inside it hidden. That's why the button above reads as its accessible name rather than as the icon and the count inside it.
 
-Reading order follows the document, as in Safari and Chrome, and on iOS the host gives VoiceOver a flat list of elements. On Android, TalkBack sees lists, list items, and scroll containers as groups (with collection info and scroll actions) and everything else as flat nodes. Text fields are the real `UITextField` and `EditText` controls on both platforms, which is why editing works the way screen reader users expect.
+Reading order follows the document, as in Safari and Chrome. On iOS, VoiceOver gets the elements in that order, and each list (`<ul>`, `<ol>`, or an element with a list role such as `list`, `listbox`, or `menu`) becomes a list container, so VoiceOver announces the list and its item count. On Android, TalkBack sees lists, list items, and scroll containers as groups (with collection info and scroll actions) and everything else as flat nodes. Text fields are the real `UITextField` and `EditText` controls on both platforms, which is why editing works the way screen reader users expect.
 
-The screen reader's gestures map onto web behavior:
+Screen reader gestures map onto web behavior:
 
-- activating an element (a double tap) clicks it the way Chromium's accessibility click does, with the pointer and mouse events but without moving focus
+- activating an element (a double tap) clicks it the way Chromium's accessibility click does, with the pointer and mouse events, but without moving focus
 - swiping up or down on an adjustable element, like `<input type="range">`, steps its value and fires `input` and `change`
+- an element with a `contextmenu` listener (a [`ContextMenu`](menus#context-menus) trigger, for one) offers VoiceOver's "Show Menu" action and TalkBack's long-press action, either of which fires `contextmenu` at the element
+- the elements that `aria-actions` names become custom actions, and choosing one clicks that element; a `ContextMenu` trigger lists its items this way
 - TalkBack's expand and collapse actions work on elements with `aria-expanded` and on `<details>`
 - VoiceOver's escape gesture sends an `Escape` `keydown` to the focused element
 - TalkBack's dismiss action closes a modal sheet or dialog
-- a change in an `aria-live` region is announced, politely or assertively
+- a change in an `aria-live` region is announced, politely or assertively, when it matches the region's `aria-relevant` (additions and text by default)
+
+```svelte
+<p aria-actions="reply archive">{message.text}</p>
+<button id="reply" onclick={reply}>Reply</button>
+<button id="archive" onclick={archive}>Archive</button>
+```
+
+The screen reader offers Reply and Archive as actions on the message, so that screen reader users can reach them without swiping to the buttons.
 
 VoiceOver follows focus when it moves. When a sheet or dialog from [`@sveltenative/ui`](dialogs-and-sheets) opens, VoiceOver moves into it.
 
@@ -69,7 +79,7 @@ The driver has three operations for checking by hand:
 pnpm sveltenative drive reader --on ios
 ```
 
-[`sveltenative verify`](verifying-an-app) runs these checks for you on every device, in light and dark mode, at the largest text size, and at tablet width. It reports each control with no accessible name. It also reports each place where the screen reader's tree disagrees with the core's tree about an element's kind, name, or checked, selected, or disabled state.
+[`sveltenative verify`](verifying-an-app) runs these checks for you on every device, in light and dark mode, at the largest text size, and at tablet width. It reports each control with no accessible name. It also reports each place where the screen reader's tree disagrees with the core's tree, whether in an element's kind, name, state, list, or actions, or in the order that swiping forward and back moves through the elements.
 
 In [headless tests](headless-tests), `app.a11y()` returns the core's tree, so that you can assert on it directly:
 
@@ -89,9 +99,4 @@ it("names every button", async () => {
 
 ## Limits
 
-- swipe navigation with a real screen reader is untested, because VoiceOver can't run in the iOS Simulator and `adb` input bypasses TalkBack's touch exploration
-- neither host offers a long press or custom actions to the screen reader
-- iOS presents lists flat, without list containers
-- an inline `<svg>` is one image, and its children with a title or a role aren't exposed
-- `<sub>` and `<sup>` get no role of their own
-- `aria-relevant` isn't exposed
+- the swipe order comes from walking the platform's own tree (`accessibilityElements` on iOS and the virtual node tree on Android), but swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb` input bypasses TalkBack's touch exploration

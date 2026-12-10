@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
-import type { AXNode } from "#a11y";
+import type { AXNode, ReaderTree } from "#a11y";
 import type { SNElement } from "#renderer";
-import { walk } from "#a11y";
+import { readerMismatches, walk } from "#a11y";
 import { render } from "@sveltenative/core/headless";
 import A11y from "./fixtures/A11y.svelte";
+import Actions from "./fixtures/Actions.svelte";
+import Reading from "./fixtures/Reading.svelte";
 
 type App = ReturnType<typeof render>;
 
@@ -126,5 +128,138 @@ it("sends Escape to the focused element", async () => {
   app.act(save, "focus");
   expect(app.act(save, "escape")).toBe(true);
   expect(keys).toEqual(["Escape"]);
+  await app.destroy();
+});
+
+it("offers a context menu and aria-actions as accessibility actions", async () => {
+  const app = render(Actions);
+  const withMenu = (): Array<AXNode> =>
+    [...walk(app.a11y())].filter((node) =>
+      (node.actions ?? []).includes("showContextMenu"),
+    );
+  expect(withMenu().map((node) => node.role)).toEqual(["generic"]);
+  expect(app.act(byClass(app, "card"), "showContextMenu")).toBe(true);
+  expect(app.text(byClass(app, "log"))).toBe("menu 2");
+  app.click(byClass(app, "toggle"));
+  expect(withMenu()).toEqual([]);
+  expect(app.act(byClass(app, "card"), "showContextMenu")).toBe(false);
+  let message: AXNode | undefined;
+  for (const node of walk(app.a11y()))
+    if (node.customActions != null) message = node;
+  expect(message?.actions).toContain("customAction");
+  expect(message?.customActions?.map((action) => action.name)).toEqual([
+    "Reply",
+    "Archive",
+  ]);
+  const archive = message?.customActions?.[1]?.id ?? 0;
+  expect(
+    app.act(byClass(app, "message"), "customAction", String(archive)),
+  ).toBe(true);
+  expect(app.text(byClass(app, "log"))).toBe("menu 2 archive");
+  const reply = app.find((element) => element.id === "reply").nodeId;
+  expect(app.act(byClass(app, "card"), "customAction", String(reply))).toBe(
+    false,
+  );
+  await app.destroy();
+});
+
+it("places the inline SVG children that the tree exposes", async () => {
+  const app = render(Actions);
+  const root = app.a11y();
+  const chart = app.rect(byClass(app, "chart"));
+  const bar = named(root, "graphics-symbol", "Bar");
+  const point = named(root, "button", "Point");
+  expect(bar.rect).toEqual({
+    x: chart.x + 10,
+    y: chart.y + 10,
+    width: 20,
+    height: 30,
+  });
+  expect(point.rect).toEqual({
+    x: chart.x + 50,
+    y: chart.y + 5,
+    width: 20,
+    height: 20,
+  });
+  await app.destroy();
+});
+
+function platformReader(root: AXNode): ReaderTree {
+  const elements: ReaderTree["containers"][number]["elements"] = [];
+  const visit = (
+    node: AXNode,
+    list: number | undefined,
+    inherited: Array<string>,
+  ): void => {
+    const kind = node.kind ?? "none";
+    const own = [
+      ...((node.actions ?? []).includes("showContextMenu")
+        ? ["Show Menu"]
+        : []),
+      ...(node.customActions ?? []).map((action) => action.name),
+    ];
+    const actions = own.length > 0 ? own : inherited;
+    if (kind !== "none" && (kind !== "text" || (node.name ?? "") !== "")) {
+      elements.push({
+        id: node.id,
+        kind,
+        label: node.name ?? "",
+        ...(list != null && { list }),
+        ...(actions.length > 0 && { actions }),
+        frame: [0, 0, 0, 0],
+      });
+      return;
+    }
+    const inner = ["list", "listbox", "menu"].includes(node.role)
+      ? node.id
+      : list;
+    const children = node.children ?? [];
+    for (const child of children) visit(child, inner, actions);
+  };
+  visit(root, undefined, []);
+  const next = elements.map((element) => element.id);
+  return {
+    active: true,
+    containers: [{ surface: 0, elements, next, previous: next.toReversed() }],
+  };
+}
+
+it("checks the platform's reading order, list containers, and actions", async () => {
+  const app = render(Reading);
+  const root = app.a11y();
+  const reader = platformReader(root);
+  expect(readerMismatches(root, reader)).toEqual([]);
+  const [container] = reader.containers;
+  if (container == null) throw new Error("no container");
+  const elements = container.elements;
+  const labels = elements.map((element) => element.label);
+  expect(labels).toEqual([
+    "Inbox",
+    "First",
+    "Second",
+    "Third",
+    "Nested",
+    "Compose",
+    "Draft",
+    "Archive",
+  ]);
+  const lists = new Set(elements.map((element) => element.list));
+  expect(lists.size).toBe(3);
+  const next = container.next ?? [];
+  container.next = [next[0] ?? 0, next[2] ?? 0, next[1] ?? 0, ...next.slice(3)];
+  container.previous = container.next.toReversed();
+  const second = elements[2];
+  if (second != null) delete second.list;
+  const draft = elements[6];
+  if (draft != null) delete draft.actions;
+  expect(readerMismatches(root, reader)).toEqual([
+    `link "Second" has list undefined on the screen reader, not ${elements[1]?.list}`,
+    'text "Draft" has action count 0 on the screen reader, not 1',
+    'swiping forward reaches link "Second" where the document has text "First"',
+  ]);
+  container.previous = next;
+  expect(readerMismatches(root, reader)).toContain(
+    "swiping back doesn't retrace the forward order",
+  );
   await app.destroy();
 });

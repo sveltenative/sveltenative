@@ -51,8 +51,21 @@ private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
 private let actionScrollDown: UInt32 = 1 << 11
 private let actionScrollUp: UInt32 = 1 << 14
+private let actionShowContextMenu: UInt32 = 1 << 21
+private let relevantAdditions: UInt8 = 1
+private let relevantRemovals: UInt8 = 2
+private let relevantText: UInt8 = 4
+private let relevantAll: UInt8 = 8
+private let listRoles: Set<String> = ["list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup"]
+private let showMenuName = Bundle(for: UIView.self).localizedString(forKey: "Show Menu", value: "Show Menu", table: nil)
+
+struct AXCustomAction: Equatable {
+  var id: UInt32
+  var name: String
+}
 
 struct AXItem: Equatable {
+  var role: UInt8 = 0
   var toggled: UInt8 = 0
   var expanded: UInt8 = 0
   var selected: UInt8 = 0
@@ -68,6 +81,20 @@ struct AXItem: Equatable {
   var translate = CGPoint.zero
   var scroll: Array<CGFloat>?
   var kind: UInt8 = 0
+  var relevant: UInt8 = 0
+  var customActions: Array<AXCustomAction> = []
+
+  func changes(from previous: AXItem) -> UInt8 {
+    let before = Set(previous.children)
+    let after = Set(children)
+    var kinds: UInt8 = 0
+    if !after.subtracting(before).isEmpty { kinds |= relevantAdditions }
+    if !before.subtracting(after).isEmpty { kinds |= relevantRemovals }
+    if kinds == 0 || label != previous.label || value != previous.value || description != previous.description {
+      kinds |= relevantText
+    }
+    return kinds
+  }
 
   func sameContent(as other: AXItem) -> Bool {
     var mine = self
@@ -111,7 +138,7 @@ private struct Reader {
   mutating func item() -> (UInt32, AXItem) {
     let id = u32()
     var item = AXItem()
-    _ = u8()
+    item.role = u8()
     item.toggled = u8()
     item.expanded = u8()
     item.selected = u8()
@@ -143,6 +170,13 @@ private struct Reader {
         item.translate = CGPoint(x: coefficients[4], y: coefficients[5])
       case 20: item.scroll = (0..<4).map { _ in f32() }
       case 21: item.kind = u8()
+      case 22: item.relevant = u8()
+      case 23: _ = u8()
+      case 24:
+        item.customActions = (0..<u32()).map { _ in
+          let target = u32()
+          return AXCustomAction(id: target, name: text())
+        }
       default: return (id, item)
       }
     }
@@ -154,7 +188,7 @@ final class AXElement: UIAccessibilityElement {
   let id: UInt32
   fileprivate unowned let model: Accessibility
 
-  fileprivate init(id: UInt32, model: Accessibility, container: UIView) {
+  fileprivate init(id: UInt32, model: Accessibility, container: Any) {
     self.id = id
     self.model = model
     super.init(accessibilityContainer: container)
@@ -228,6 +262,11 @@ final class AXElement: UIAccessibilityElement {
     set {}
   }
 
+  override var accessibilityCustomActions: Array<UIAccessibilityCustomAction>? {
+    get { model.customActions(model.actionOwners[id] ?? id) }
+    set {}
+  }
+
   override func accessibilityActivate() -> Bool {
     model.perform(id, "click")
   }
@@ -254,6 +293,44 @@ final class AXElement: UIAccessibilityElement {
 }
 
 @MainActor
+final class AXList: UIAccessibilityElement {
+  let id: UInt32
+  fileprivate unowned let model: Accessibility
+  fileprivate var elements: Array<Any> = []
+
+  fileprivate init(id: UInt32, model: Accessibility, container: Any) {
+    self.id = id
+    self.model = model
+    super.init(accessibilityContainer: container)
+  }
+
+  override var isAccessibilityElement: Bool {
+    get { false }
+    set {}
+  }
+
+  override var accessibilityElements: Array<Any>? {
+    get { elements }
+    set {}
+  }
+
+  override var accessibilityContainerType: UIAccessibilityContainerType {
+    get { .list }
+    set {}
+  }
+
+  override var accessibilityLabel: String? {
+    get { model.items[id].flatMap { $0.label.isEmpty ? nil : $0.label } }
+    set {}
+  }
+
+  override var accessibilityFrame: CGRect {
+    get { model.screenFrame(id) }
+    set {}
+  }
+}
+
+@MainActor
 final class Accessibility {
   private let core: () -> OpaquePointer
   private let engine: () -> SNEngine?
@@ -264,6 +341,11 @@ final class Accessibility {
   fileprivate var items: Dictionary<UInt32, AXItem> = [:]
   private var parents: Dictionary<UInt32, UInt32> = [:]
   private var elements: Dictionary<UInt32, AXElement> = [:]
+  private var listContainers: Dictionary<UInt32, AXList> = [:]
+  private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
+  fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
+  private lazy var listRoleCodes: Set<UInt8> = Set(
+    (0...255).map(UInt8.init).filter { listRoles.contains(String(sn_core_a11y_role_name($0))) })
   private var lists: Dictionary<UInt32, Array<Any>> = [:]
   private var root: UInt32 = 0
   private var focus: UInt32 = 0
@@ -308,6 +390,8 @@ final class Accessibility {
     items = [:]
     parents = [:]
     elements = [:]
+    listContainers = [:]
+    parentOf = [:]
     lists = [:]
     surfaces = []
   }
@@ -380,17 +464,18 @@ final class Accessibility {
       parents = [:]
     }
     var structure = isFull || !removed.isEmpty
-    var live: Array<UInt32> = []
+    var live: Array<(UInt32, UInt8)> = []
     for id in removed {
       items[id] = nil
       elements[id] = nil
+      listContainers[id] = nil
     }
     for _ in 0..<count {
       let (id, item) = reader.item()
       let previous = items[id]
       if previous == nil || !(previous?.sameContent(as: item) ?? false) {
         structure = true
-        if previous != nil { live.append(id) }
+        if let previous { live.append((id, item.changes(from: previous))) }
       }
       items[id] = item
       for child in item.children { parents[child] = id }
@@ -399,14 +484,17 @@ final class Accessibility {
     return (structure, announcements(live))
   }
 
-  private func announcements(_ ids: Array<UInt32>) -> Array<(String, Bool)> {
+  private func announcements(_ changes: Array<(UInt32, UInt8)>) -> Array<(String, Bool)> {
     var out: Array<(String, Bool)> = []
     var regions: Set<UInt32> = []
-    for id in ids {
+    for (id, kinds) in changes {
       var current: UInt32? = id
       while let node = current, let item = items[node] {
         if item.live != 0 {
-          if regions.insert(node).inserted { out.append((text(node), item.live == 2)) }
+          let relevant = item.relevant == 0 ? relevantAdditions | relevantText : item.relevant
+          if relevant & (kinds | relevantAll) != 0, regions.insert(node).inserted {
+            out.append((text(node), item.live == 2))
+          }
           break
         }
         current = parents[node]
@@ -433,31 +521,8 @@ final class Accessibility {
     }
     guard let view = container(surface) else { return [] }
     var out: Array<Any> = []
-    var stack: Array<UInt32> = [surface == noNode ? root : surface]
-    while let id = stack.popLast() {
-      guard let item = items[id] else { continue }
-      if item.flags & flagSurface != 0, id != surface { continue }
-      if item.kind == Kind.embedded.rawValue {
-        if let view = embedded(id) {
-          embeddedIDs[ObjectIdentifier(view)] = id
-          out.append(view)
-        }
-        stack.append(contentsOf: item.children.reversed())
-        continue
-      }
-      if let kind = Kind(rawValue: item.kind), kind != .none {
-        if kind == .text, item.label.isEmpty { continue }
-        if kind == .textField || kind == .searchField, let field = control(id) {
-          field.accessibilityLabel = item.label
-          field.accessibilityHint = item.description.isEmpty ? nil : item.description
-          out.append(field)
-        } else {
-          out.append(element(id, in: view))
-        }
-        continue
-      }
-      stack.append(contentsOf: item.children.reversed())
-    }
+    let start = surface == noNode ? root : surface
+    collect(start, start: start, container: view, owner: 0, into: &out)
     if surface != noNode {
       view.accessibilityViewIsModal = isModal(surface)
     }
@@ -465,14 +530,82 @@ final class Accessibility {
     return out
   }
 
+  private func collect(
+    _ id: UInt32, start: UInt32, container: AnyObject, owner: UInt32, into out: inout Array<Any>
+  ) {
+    guard let item = items[id] else { return }
+    if item.flags & flagSurface != 0, id != start { return }
+    let owner = item.actions & actionShowContextMenu != 0 || !item.customActions.isEmpty ? id : owner
+    actionOwners[id] = owner == 0 ? nil : owner
+    if item.kind == Kind.embedded.rawValue {
+      if let view = embedded(id) {
+        embeddedIDs[ObjectIdentifier(view)] = id
+        parentOf[ObjectIdentifier(view)] = container
+        out.append(view)
+      }
+      for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+      return
+    }
+    if let kind = Kind(rawValue: item.kind), kind != .none {
+      if kind == .text, item.label.isEmpty { return }
+      if kind == .textField || kind == .searchField, let field = control(id) {
+        field.accessibilityLabel = item.label
+        field.accessibilityHint = item.description.isEmpty ? nil : item.description
+        field.accessibilityCustomActions = customActions(owner == 0 ? id : owner)
+        parentOf[ObjectIdentifier(field)] = container
+        out.append(field)
+      } else {
+        out.append(element(id, in: container))
+      }
+      return
+    }
+    if id != start, listRoleCodes.contains(item.role) {
+      let list = listContainer(id, in: container)
+      var inner: Array<Any> = []
+      for child in item.children { collect(child, start: start, container: list, owner: owner, into: &inner) }
+      guard !inner.isEmpty else { return }
+      list.elements = inner
+      out.append(list)
+      return
+    }
+    for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+  }
+
+  private func listContainer(_ id: UInt32, in container: AnyObject) -> AXList {
+    if let existing = listContainers[id], existing.accessibilityContainer as AnyObject? === container {
+      return existing
+    }
+    let made = AXList(id: id, model: self, container: container)
+    listContainers[id] = made
+    return made
+  }
+
+  fileprivate func customActions(_ id: UInt32) -> Array<UIAccessibilityCustomAction>? {
+    guard let item = items[id] else { return nil }
+    var out: Array<UIAccessibilityCustomAction> = []
+    if item.actions & actionShowContextMenu != 0 {
+      out.append(
+        UIAccessibilityCustomAction(name: showMenuName) { [weak self] _ in
+          self?.perform(id, "showContextMenu") ?? false
+        })
+    }
+    for action in item.customActions {
+      out.append(
+        UIAccessibilityCustomAction(name: action.name) { [weak self] _ in
+          self?.perform(id, "customAction", String(action.id)) ?? false
+        })
+    }
+    return out.isEmpty ? nil : out
+  }
+
   private func isModal(_ surface: UInt32) -> Bool {
     guard let item = items[surface] else { return false }
     return item.flags & flagModal != 0 || item.children.contains { (items[$0]?.flags ?? 0) & flagModal != 0 }
   }
 
-  private func element(_ id: UInt32, in view: UIView) -> AXElement {
-    if let existing = elements[id], existing.accessibilityContainer as? UIView === view { return existing }
-    let made = AXElement(id: id, model: self, container: view)
+  private func element(_ id: UInt32, in container: AnyObject) -> AXElement {
+    if let existing = elements[id], existing.accessibilityContainer as AnyObject? === container { return existing }
+    let made = AXElement(id: id, model: self, container: container)
     elements[id] = made
     return made
   }
@@ -528,8 +661,8 @@ final class Accessibility {
     if !view.bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) { _ = perform(id, "scrollIntoView") }
   }
 
-  fileprivate func perform(_ id: UInt32, _ action: String) -> Bool {
-    engine()?.action(id, name: action, value: "") ?? false
+  fileprivate func perform(_ id: UInt32, _ action: String, _ value: String = "") -> Bool {
+    engine()?.action(id, name: action, value: value) ?? false
   }
 
   fileprivate func scroll(from id: UInt32, _ direction: UIAccessibilityScrollDirection) -> Bool {
@@ -555,17 +688,76 @@ final class Accessibility {
     return false
   }
 
+  private func nodeID(_ object: NSObject) -> UInt32 {
+    if let element = object as? AXElement { return element.id }
+    if let field = object as? any TextControl { return field.nodeID }
+    if let view = object as? UIView, let found = embeddedIDs[ObjectIdentifier(view)] { return found }
+    return 0
+  }
+
+  private func containerOf(_ entry: AnyObject) -> AnyObject? {
+    if let element = entry as? UIAccessibilityElement { return element.accessibilityContainer as AnyObject? }
+    return parentOf[ObjectIdentifier(entry)]
+  }
+
+  private func children(of container: AnyObject) -> Array<AnyObject> {
+    if let list = container as? AXList { return list.elements.map { $0 as AnyObject } }
+    if let view = container as? UIView { return (view.accessibilityElements ?? []).map { $0 as AnyObject } }
+    return []
+  }
+
+  private func edge(_ entry: AnyObject, first: Bool) -> AnyObject? {
+    guard let list = entry as? AXList else { return entry }
+    let inner = list.elements.map { $0 as AnyObject }
+    for element in first ? inner : inner.reversed() {
+      if let found = edge(element, first: first) { return found }
+    }
+    return nil
+  }
+
+  private func step(from entry: AnyObject, forward: Bool) -> AnyObject? {
+    var current = entry
+    while let container = containerOf(current) {
+      let siblings = children(of: container)
+      guard let index = siblings.firstIndex(where: { $0 === current }) else { return nil }
+      let rest = forward ? Array(siblings[(index + 1)...]) : Array(siblings[..<index].reversed())
+      for sibling in rest {
+        if let found = edge(sibling, first: forward) { return found }
+      }
+      if container is UIView { return nil }
+      current = container
+    }
+    return nil
+  }
+
+  private func walk(_ entries: Array<AnyObject>, forward: Bool) -> Array<UInt32> {
+    var out: Array<UInt32> = []
+    let ordered = forward ? entries : entries.reversed()
+    var current = ordered.lazy.compactMap { self.edge($0, first: forward) }.first
+    while let entry = current, out.count <= 4096 {
+      if let object = entry as? NSObject { out.append(nodeID(object)) }
+      current = step(from: entry, forward: forward)
+    }
+    return out
+  }
+
+  private func leaves(_ entries: Array<Any>) -> Array<Any> {
+    var out: Array<Any> = []
+    for entry in entries {
+      if let list = entry as? AXList { out.append(contentsOf: leaves(list.elements)) } else { out.append(entry) }
+    }
+    return out
+  }
+
   func readerJSON() -> String {
     isForced = true
     activate()
     var containers: Array<Dictionary<String, Any>> = []
     for surface in [noNode] + surfaces.sorted() where container(surface) != nil {
-      let entries: Array<Dictionary<String, Any>> = list(surface).compactMap { entry in
+      let top = list(surface)
+      let entries: Array<Dictionary<String, Any>> = leaves(top).compactMap { entry in
         guard let object = entry as? NSObject else { return nil }
-        var id: UInt32 = 0
-        if let element = object as? AXElement { id = element.id }
-        if let field = object as? any TextControl { id = field.nodeID }
-        if let view = object as? UIView, let found = embeddedIDs[ObjectIdentifier(view)] { id = found }
+        let id = nodeID(object)
         let kind = Kind(rawValue: items[id]?.kind ?? 0) ?? .none
         let traits = object.accessibilityTraits
         var out: Dictionary<String, Any> = [
@@ -587,9 +779,16 @@ final class Accessibility {
         }
         if traits.contains(.notEnabled) { out["disabled"] = true }
         if let field = object as? UIControl, !field.isEnabled { out["disabled"] = true }
+        if let list = containerOf(object) as? AXList, list.accessibilityContainerType == .list { out["list"] = list.id }
+        let actions = (object.accessibilityCustomActions ?? []).map(\.name)
+        if !actions.isEmpty { out["actions"] = actions }
         return out
       }
-      containers.append(["surface": surface == noNode ? 0 : surface, "elements": entries])
+      let objects = top.map { $0 as AnyObject }
+      containers.append([
+        "surface": surface == noNode ? 0 : surface, "elements": entries,
+        "next": walk(objects, forward: true), "previous": walk(objects, forward: false),
+      ])
     }
     let data = (try? JSONSerialization.data(withJSONObject: ["active": isActive, "containers": containers])) ?? Data()
     return String(decoding: data, as: UTF8.self)

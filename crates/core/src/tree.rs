@@ -103,6 +103,7 @@ impl State {
     pub const USER_VALIDITY: u16 = 64;
     pub const IN_RANGE: u16 = 128;
     pub const OUT_OF_RANGE: u16 = 256;
+    pub const CONTEXT_MENU: u16 = 512;
 
     pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0

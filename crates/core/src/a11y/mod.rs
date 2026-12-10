@@ -6,13 +6,13 @@ pub mod wire;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use accesskit::{
-    Action, Affine, AriaCurrent, HasPopup, Invalid, Live, Node, NodeId as AxId, Orientation, Rect,
-    Role, Toggled,
+    Action, Affine, AriaCurrent, CustomAction, HasPopup, Invalid, Live, Node, NodeId as AxId,
+    Orientation, Rect, Role, Toggled,
 };
 
 use crate::Core;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Tree, is_pseudo};
+use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, State, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
@@ -40,6 +40,7 @@ struct Ctx {
     list_depth: u32,
     label_text: bool,
     layout_table: bool,
+    in_svg: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +50,7 @@ pub struct Accessibility {
     pending: bool,
     built: bool,
     nodes: HashMap<NodeId, Node>,
+    relevant: HashMap<NodeId, u8>,
     changed: HashSet<NodeId>,
     removed: HashSet<NodeId>,
     related: HashMap<NodeId, Vec<NodeId>>,
@@ -250,6 +252,33 @@ fn is_form_control(tag: &str) -> bool {
     )
 }
 
+pub const RELEVANT_ADDITIONS: u8 = 1;
+pub const RELEVANT_REMOVALS: u8 = 2;
+pub const RELEVANT_TEXT: u8 = 4;
+pub const RELEVANT_ALL: u8 = 8;
+
+fn relevant(element: &Element) -> u8 {
+    let mut bits = 0;
+    for token in element
+        .attr("aria-relevant")
+        .unwrap_or_default()
+        .split_ascii_whitespace()
+    {
+        bits |= match token.to_ascii_lowercase().as_str() {
+            "additions" => RELEVANT_ADDITIONS,
+            "removals" => RELEVANT_REMOVALS,
+            "text" => RELEVANT_TEXT,
+            "all" => RELEVANT_ALL,
+            _ => 0,
+        };
+    }
+    if bits == 0 {
+        RELEVANT_ADDITIONS | RELEVANT_TEXT
+    } else {
+        bits
+    }
+}
+
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
     if !is_form_control(tag) || tag == "fieldset" {
@@ -286,8 +315,77 @@ fn is_first_summary(tree: &Tree, id: NodeId) -> bool {
         }) == Some(id)
 }
 
+const SVG_HIDDEN: [&str; 15] = [
+    "title",
+    "desc",
+    "defs",
+    "style",
+    "script",
+    "metadata",
+    "clipPath",
+    "mask",
+    "linearGradient",
+    "radialGradient",
+    "pattern",
+    "filter",
+    "marker",
+    "symbol",
+    "stop",
+];
+
+fn svg_hidden(element: &Element) -> bool {
+    element.svg && SVG_HIDDEN.contains(&element.tag.as_str())
+}
+
+fn svg_link(element: &Element) -> bool {
+    element.svg
+        && element.tag == "a"
+        && (element.attr("href").is_some() || element.attr("xlink:href").is_some())
+}
+
+fn svg_titled(tree: &Tree, id: NodeId, element: &Element) -> bool {
+    has_text(element.attr("aria-label"))
+        || tree.element_children(id).any(|child| {
+            tree.element(child)
+                .is_some_and(|child| child.tag == "title")
+                && has_text(Some(&name::text_content(tree, child)))
+        })
+}
+
+fn svg_implicit(tree: &Tree, id: NodeId, element: &Element) -> Option<Role> {
+    if svg_link(element) {
+        return Some(Role::Link);
+    }
+    if !svg_titled(tree, id, element) {
+        return None;
+    }
+    match element.tag.as_str() {
+        "g" => Some(Role::Group),
+        "image" => Some(Role::Image),
+        "circle" | "ellipse" | "line" | "path" | "polygon" | "polyline" | "rect" | "use" => {
+            Some(Role::GraphicsSymbol)
+        }
+        _ => None,
+    }
+}
+
+fn svg_exposes_children(tree: &Tree, id: NodeId) -> bool {
+    tree.element_children(id).any(|child| {
+        let Some(element) = tree.element(child) else {
+            return false;
+        };
+        if svg_hidden(element) {
+            return false;
+        }
+        matches!(role::explicit(element), Some(role::Explicit::Role(_)))
+            || svg_implicit(tree, child, element).is_some()
+            || svg_exposes_children(tree, child)
+    })
+}
+
 fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
     match element.tag.as_str() {
+        "a" if element.svg => svg_link(element),
         "a" | "area" => element.attr("href").is_some(),
         "button" | "select" | "textarea" | "iframe" => true,
         "input" => role::input_type(element) != "hidden",
@@ -475,7 +573,9 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
     let mut found = false;
     for child in tree.children(id) {
         match &tree.node(child).kind {
-            Kind::Text(_) => found |= space::has_layout(core, child),
+            Kind::Text(text) => {
+                found |= space::has_layout(core, child) || is_pseudo(child) && !text.is_empty();
+            }
             Kind::Element(_) => {
                 let Some(style) = core.style(child) else {
                     continue;
@@ -579,7 +679,9 @@ fn placement(core: &Core, id: NodeId) -> Placement {
             f64::from(env.height),
         ))
     } else {
-        core.layout_frame(id).map(rect_of)
+        core.layout_frame(id)
+            .or_else(|| core.svg_child_frame(id))
+            .map(rect_of)
     };
     let scroll = core.render_node(id).and_then(|node| {
         let axes = core.scroll_axes(node);
@@ -788,6 +890,7 @@ impl Accessibility {
     }
 
     fn drop_node(&mut self, id: NodeId) {
+        self.relevant.remove(&id);
         for key in [id, id | POPUP] {
             if self.nodes.remove(&key).is_some() {
                 self.removed.insert(key);
@@ -806,6 +909,21 @@ impl Accessibility {
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
+    }
+
+    pub fn relevant(&self, id: NodeId) -> u8 {
+        self.relevant.get(&id).copied().unwrap_or(0)
+    }
+
+    fn set_relevant(&mut self, id: NodeId, bits: u8) {
+        let previous = if bits == 0 {
+            self.relevant.remove(&id)
+        } else {
+            self.relevant.insert(id, bits)
+        };
+        if previous.unwrap_or(0) != bits {
+            self.changed.insert(id);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1072,6 +1190,13 @@ impl Accessibility {
             match generated(names.core, names.tree, id) {
                 Generated::Hidden => String::new(),
                 Generated::Alt(text) => text,
+                Generated::Plain
+                    if is_pseudo(id)
+                        && space::is_blank_text(names.core, id)
+                        && !space::is_empty_text(names.core, id) =>
+                {
+                    "  ".to_owned()
+                }
                 Generated::Plain | Generated::Unnamed => rendered_text(names.core, id),
             }
         };
@@ -1105,7 +1230,7 @@ impl Accessibility {
                 .attr("aria-hidden")
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
             || element.attr("inert").is_some()
-            || element.svg && tag != "svg"
+            || element.svg && tag != "svg" && (!ctx.in_svg || svg_hidden(element))
             || tag == "input" && role::input_type(element) == "hidden"
             || in_closed_details(tree, id)
             || tag == "::marker"
@@ -1137,6 +1262,8 @@ impl Accessibility {
             || tag == "body"
         {
             None
+        } else if element.svg && tag != "svg" {
+            svg_implicit(tree, id, element)
         } else {
             role::implicit(element, &scope)
         };
@@ -1164,6 +1291,11 @@ impl Accessibility {
                 role => role,
             };
         }
+        let exposes = tag == "svg" && svg_exposes_children(tree, id);
+        if exposes && !explicit && role == Some(Role::Image) {
+            role = Some(Role::SvgRoot);
+        }
+        let offset = role.and(role::vertical_offset(element));
         let embedded = element.attr(crate::NATIVE_VIEW).is_some();
         if embedded {
             role = Some(Role::EmbeddedObject);
@@ -1193,6 +1325,8 @@ impl Accessibility {
             && role.is_some_and(|role| {
                 surface
                     || embedded
+                    || offset.is_some()
+                    || element.svg && (tag != "svg" || role == Role::SvgRoot)
                     || role::is_table_like(role) && tag != "tbody"
                     || focusable
                     || explicit
@@ -1274,7 +1408,9 @@ impl Accessibility {
                         | "textarea"
                         | "map"
                         | "::marker"
-                ),
+                )
+                || tag == "svg" && !exposes,
+            in_svg: ctx.in_svg || tag == "svg",
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
@@ -1308,9 +1444,12 @@ impl Accessibility {
             }
             self.visit_children(names, id, &child_ctx, legend_ctx.as_ref(), forced)
         };
-        let node = self.build(
+        let mut node = self.build(
             names, id, element, role, ctx, disabled, focusable, named, &children,
         );
+        if let Some(offset) = offset {
+            node.set_vertical_offset(offset);
+        }
         self.put(id, node);
         Exposure::Included
     }
@@ -1421,7 +1560,12 @@ impl Accessibility {
             node.set_label(name);
         }
         let mut targets = Vec::new();
-        for attr in ["aria-labelledby", "aria-describedby", "aria-controls"] {
+        for attr in [
+            "aria-labelledby",
+            "aria-describedby",
+            "aria-controls",
+            "aria-actions",
+        ] {
             targets.extend(names.refs(element, attr));
         }
         if name::is_labelable(element) {
@@ -1659,6 +1803,7 @@ impl Accessibility {
         if let Some(live) = live {
             node.set_live(live);
         }
+        self.set_relevant(id, if live.is_some() { relevant(element) } else { 0 });
         let atomic = element
             .attr("aria-atomic")
             .map_or(implicit_atomic, |value| {
@@ -1729,6 +1874,28 @@ impl Accessibility {
                 Some(false) => node.add_action(Action::Expand),
                 None => {}
             }
+            if element.state.has(State::CONTEXT_MENU) {
+                node.add_action(Action::ShowContextMenu);
+            }
+            for target in names.refs(element, "aria-actions") {
+                let Some(action) = tree.element(target) else {
+                    continue;
+                };
+                if is_true(action, "aria-disabled")
+                    || is_form_control(&action.tag) && action.attr("disabled").is_some()
+                {
+                    continue;
+                }
+                let description = names.reference_text(&[target]);
+                if description.is_empty() {
+                    continue;
+                }
+                node.push_custom_action(CustomAction {
+                    id: target as i32,
+                    description,
+                });
+                node.add_action(Action::CustomAction);
+            }
         }
         place(&mut node, &placement(names.core, id));
         node
@@ -1747,7 +1914,7 @@ impl Accessibility {
                 || core
                     .style(id)
                     .is_none_or(|style| style.display == Display::None)
-                || element.svg && element.tag != "svg"
+                || svg_hidden(element)
             {
                 continue;
             }

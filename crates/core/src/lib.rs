@@ -1942,6 +1942,65 @@ impl Core {
             .reduce(Frame::union)
     }
 
+    pub fn svg_child_frame(&self, id: NodeId) -> Option<Frame> {
+        self.tree
+            .element(id)
+            .filter(|element| element.svg && element.tag != "svg")?;
+        let root = self.tree.svg_root(id)?;
+        let origin = self.layout_frame(root)?;
+        let drawing = self.drawings.get(&root)?;
+        let built;
+        let list = match &drawing.list {
+            Some(list) => list,
+            None => {
+                built = vector::build(&drawing.markup, drawing.offset);
+                &built
+            }
+        };
+        let mut found: Option<Frame> = None;
+        for command in &list.commands {
+            let (vector::Command::Fill { node, shape, .. }
+            | vector::Command::Stroke { node, shape, .. }) = command
+            else {
+                continue;
+            };
+            let mut current = Some(*node);
+            while let Some(ancestor) =
+                current.filter(|&ancestor| ancestor != id && ancestor != root)
+            {
+                current = self.tree.node(ancestor).parent;
+            }
+            if current != Some(id) {
+                continue;
+            }
+            let Some([x, y, width, height]) = list.bounds(shape) else {
+                continue;
+            };
+            let corners = [
+                (x, y),
+                (x + width, y),
+                (x, y + height),
+                (x + width, y + height),
+            ]
+            .map(|(x, y)| paint::apply(&shape.transform, x, y));
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for (x, y) in corners {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+            let frame = Frame {
+                x: origin.x + x0,
+                y: origin.y + y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            };
+            found = Some(found.map_or(frame, |previous| previous.union(frame)));
+        }
+        found
+    }
+
     pub fn accessibility(&mut self) -> &a11y::Accessibility {
         self.update();
         let mut accessibility = std::mem::take(&mut self.a11y);

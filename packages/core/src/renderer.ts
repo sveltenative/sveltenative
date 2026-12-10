@@ -55,6 +55,7 @@ const OP = {
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
+const CONTEXT_MENU_STATE = 512;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -266,7 +267,7 @@ function emitState(element: SNElement): void {
   bridge.emit(
     OP.setState,
     element.nodeId,
-    element.focusState | element.validityState,
+    element.focusState | element.validityState | element.listenerState,
   );
 }
 
@@ -768,6 +769,10 @@ function animator(): Animator {
 
 export class SNElement extends SNContainer {
   private styleDeclaration: CSSStyleDeclaration | null = null;
+  private readonly contextMenuListeners = [
+    new Set<object>(),
+    new Set<object>(),
+  ] as const;
   private tokenList: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
@@ -798,6 +803,41 @@ export class SNElement extends SNContainer {
         get: () => this.templateFragment(),
         enumerable: true,
       });
+  }
+
+  private trackContextMenu(
+    listener: object,
+    options: boolean | { capture?: boolean } | undefined,
+    isAdded: boolean,
+  ): void {
+    const isCapture =
+      typeof options === "boolean" ? options : options?.capture === true;
+    const listeners = this.contextMenuListeners[isCapture ? 1 : 0];
+    const before = this.listenerState;
+    if (isAdded) listeners.add(listener);
+    else listeners.delete(listener);
+    if (before !== this.listenerState) emitState(this);
+  }
+
+  override addEventListener(
+    ...[type, listener, options]: Parameters<EventTarget["addEventListener"]>
+  ): void {
+    super.addEventListener(type, listener, options);
+    if (type === "contextmenu" && listener != null)
+      this.trackContextMenu(listener, options, true);
+  }
+
+  override removeEventListener(
+    ...[type, listener, options]: Parameters<EventTarget["removeEventListener"]>
+  ): void {
+    super.removeEventListener(type, listener, options);
+    if (type === "contextmenu" && listener != null)
+      this.trackContextMenu(listener, options, false);
+  }
+
+  get listenerState(): number {
+    const [bubbling, capturing] = this.contextMenuListeners;
+    return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
   }
 
   override get nodeName(): string {
@@ -2728,6 +2768,7 @@ type FireInit = EventInit & {
   submitter?: SNElement | null;
   pointerId?: number;
   buttons?: number;
+  button?: number;
   clientX?: number;
   clientY?: number;
   screenX?: number;
@@ -2747,6 +2788,7 @@ const EVENT_KINDS = new Map<string, string>([
   ["submit", "submit"],
   ["click", "mouse"],
   ["dblclick", "mouse"],
+  ["contextmenu", "mouse"],
 ]);
 
 function createEvent(type: string, init: FireInit): Event {
@@ -3375,6 +3417,24 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
     scrollRight: (element) => didScrollPage(element, 1, 0),
     scrollIntoView: (element) => {
       element.scrollIntoView();
+      return true;
+    },
+    showContextMenu: (element) => {
+      if (element.listenerState === 0) return false;
+      fire(element, "contextmenu", {
+        ...coordinates(centerOf(element)),
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      });
+      return true;
+    },
+    customAction: (element, value) => {
+      const target = bridge.element(Number(value));
+      const ids = (element.attributes.get("aria-actions") ?? "").split(/\s+/);
+      if (target == null || target.disabled || !ids.includes(target.id))
+        return false;
+      accessibilityClick(target);
       return true;
     },
     escape: (element) => {
