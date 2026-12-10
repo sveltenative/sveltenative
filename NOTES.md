@@ -490,7 +490,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
-- When an outside list marker is taller than the first line and pushes the content down, the extra height is missing from the list item's min-content and max-content sizes.
+- `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
 - A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
 - A table part inside an inline box is not wrapped in an anonymous inline table.
 - Hosts paint a table row's, row group's, or column's background over its whole box, spacing included, while Chromium paints it only into the cells.

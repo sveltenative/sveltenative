@@ -2031,7 +2031,27 @@ impl<'a> Layout<'a> {
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let b = usize::from(node);
             tree.state.stats.laid_out += 1;
-            let mut output = tree.algorithm(b, inputs, block);
+            let marker = tree.state.boxes[b].marker.filter(|_| {
+                inputs.run_mode == RunMode::ComputeSize
+                    && inputs.axis != taffy::RequestedAxis::Horizontal
+            });
+            let run = if marker.is_some() {
+                LayoutInput {
+                    run_mode: RunMode::PerformLayout,
+                    ..inputs
+                }
+            } else {
+                inputs
+            };
+            let mut output = tree.algorithm(b, run, block);
+            if let Some(marker) = marker {
+                let basis = inputs.parent_size.width.unwrap_or(0.0);
+                tree.state.boxes[b].first = output.baselines.first;
+                let shift = tree.place_marker(b, marker, output.size, basis);
+                if shift > 0.0 && tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height += shift;
+                }
+            }
             if inputs.run_mode != RunMode::PerformLayout {
                 return output;
             }
