@@ -577,15 +577,16 @@ pub fn is_disclosure(style: &str) -> bool {
 }
 
 pub fn snap(value: f32) -> f32 {
-    (value * 64.0).floor() / 64.0
+    crate::device::floor_unit(value)
 }
 
 pub fn symbol_size(style: &str, font_size: f32, ascent: f32) -> f32 {
     if is_disclosure(style) {
         snap(font_size * 0.66)
     } else {
-        let third = (ascent.round() * 2.0 / 3.0).floor();
-        ((third + 1.0) / 2.0).floor() + 2.0
+        let scale = crate::device::scale();
+        let third = ((ascent * scale).round() * 2.0 / 3.0).floor();
+        (((third + 1.0) / 2.0).floor() + 2.0) / scale
     }
 }
 
@@ -593,7 +594,8 @@ pub fn symbol_offset(style: &str, font_size: f32, ascent: f32) -> f32 {
     if is_disclosure(style) {
         snap(font_size * 0.66)
     } else {
-        (ascent.round() * 2.0 / 3.0).floor()
+        let scale = crate::device::scale();
+        ((ascent * scale).round() * 2.0 / 3.0).floor() / scale
     }
 }
 

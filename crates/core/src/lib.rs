@@ -6,6 +6,7 @@ pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
+pub mod device;
 pub mod ffi;
 pub mod font;
 pub mod generated;
@@ -689,8 +690,10 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
+        device::set_scale(env.scale);
         if old.scale != env.scale {
             self.drawings.clear();
+            self.layout.reset(false);
         }
         let resized = Env {
             width: old.width,
@@ -1722,6 +1725,7 @@ impl Core {
     }
 
     pub fn update(&mut self) {
+        device::set_scale(self.env.scale);
         if std::mem::take(&mut self.fonts_reported) {
             self.update_font_gates();
         }
@@ -2563,10 +2567,13 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
+        device::set_scale(self.env.scale);
         self.computed_value(id, name).or_else(|| {
             let color = self.style(id)?.color;
             initial::value(name).map(|value| {
-                if value == "currentcolor" {
+                if name == "column-rule-width" {
+                    format!("{}px", values::serialize_number(device::line_width(3.0)))
+                } else if value == "currentcolor" {
                     color.to_css()
                 } else {
                     value.to_owned()
@@ -2625,7 +2632,7 @@ impl Core {
         if let Some(side) = style::side_index(name)
             && let Some(used) = self.used_inset(id, style, side)
         {
-            return Some(px(used));
+            return Some(px(device::trunc_unit(used)));
         }
         let side = |prefix: &str| match name.strip_prefix(prefix)? {
             "top" => Some(0),
@@ -2705,7 +2712,7 @@ impl Core {
                     outer - node.padding[start] - node.padding[end] - border(start) - border(end)
                 }
             };
-            return Some(px((used.max(0.0) * 64.0).round() / 64.0));
+            return Some(px(device::round_unit(used.max(0.0))));
         }
         if matches!(
             name,
@@ -2718,12 +2725,11 @@ impl Core {
                     self.tag(id),
                     Some("img" | "button" | "select" | "svg" | "iframe")
                 );
-            let snap = |value: f32| (value * 64.0).trunc() / 64.0;
             let frame = node.frame;
             let size = if atomic {
                 [
-                    snap(frame.x + frame.width) - snap(frame.x),
-                    snap(frame.y + frame.height) - snap(frame.y),
+                    device::unit_span(frame.x, frame.width),
+                    device::unit_span(frame.y, frame.height),
                 ]
             } else {
                 [0.0, 0.0]
@@ -2804,7 +2810,13 @@ impl Core {
             };
             found = Some(found.map_or(frame, |found| found.union(frame)));
         }
-        found.map(|frame| [frame.x + frame.width, frame.y + frame.height])
+        let scale = device::scale();
+        found.map(|frame| {
+            [
+                (frame.x + frame.width) / scale,
+                (frame.y + frame.height) / scale,
+            ]
+        })
     }
 
     fn layout_origin(&self, id: NodeId) -> Option<[f32; 2]> {
@@ -3093,7 +3105,7 @@ impl Core {
 
     pub fn scroll_range(&self, node: &RenderNode) -> [f32; 4] {
         let [width, height] = self.client_size(node);
-        let [x, y] = node.origin;
+        let [x, y] = node.origin.map(device::floor);
         [
             0.0 - x,
             0.0 - y,
@@ -3103,7 +3115,7 @@ impl Core {
     }
 
     fn max_scroll(content: f32, size: f32) -> f32 {
-        (content.round() - size.round()).max(0.0)
+        (device::round(content) - device::round(size)).max(0.0)
     }
 
     fn snap_container(&mut self, id: NodeId) -> Option<(snap::Container, [f32; 2], [f32; 2])> {
@@ -3180,7 +3192,7 @@ impl Core {
                 continue;
             };
             let [top, right, bottom, left] = style.snap.margin;
-            let exact = |value: f32| (value * 64.0).round() / 64.0;
+            let exact = device::round_unit;
             let [x, y] = [exact(frame.x + shift[0]), exact(frame.y + shift[1])];
             let rect = snap::Rect {
                 x: x - left,
@@ -3787,7 +3799,11 @@ impl Core {
 
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        if x < 0.0 || y < 0.0 || x >= self.env.width || y >= self.env.height {
+        let scale = device::scale();
+        let within = |at: f32, extent: f32| {
+            at * scale > -1.0 && at.round() >= 0.0 && at.round() < extent.floor()
+        };
+        if !within(x, self.env.width) || !within(y, self.env.height) {
             return None;
         }
         self.hit_test_in(HTML, x, y).or(Some(HTML))
@@ -3819,6 +3835,7 @@ impl Core {
     }
 
     fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
+        let (x, y) = (device::layout_unit(x), device::layout_unit(y));
         let range = self.range_of(root)?;
         let tree = self.paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
@@ -3869,7 +3886,13 @@ impl Core {
         if tree.clip(index).is_some() {
             let mut clipper = tree.clip(index);
             while let Some(at) = clipper {
-                if !self.clips_point(at, &placements[at - tree.start], x, y) {
+                if !self.clips_point(
+                    at,
+                    &placements[at - tree.start],
+                    tree.layer(at).stacking,
+                    x,
+                    y,
+                ) {
                     return None;
                 }
                 clipper = tree.chain(at);
@@ -3879,18 +3902,24 @@ impl Core {
         let (lx, ly) =
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
-        let inside = lx >= 0.0
-            && ly >= 0.0
-            && lx < width
-            && ly < height
+        let placement = &placements[index - tree.start];
+        let probe = if tree.plane(index).is_some() {
+            Self::point_probe(lx, ly)
+        } else {
+            Self::probe(placement, x, y)
+        };
+        let inside = Self::overlaps(probe, [0.0, 0.0, width, height])
             && style.is_none_or(|style| {
                 node.id != node.style_of
-                    || Self::within_rounded(style, [lx, ly], [width, height], false)
+                    || Self::within_rounded(style, probe, [width, height], false)
             });
         let clipped = node.id == node.style_of
             && node.id != HTML
             && node.id != tree::BODY
-            && style.is_some_and(|style| Self::clips_local(style, lx, ly, width, height));
+            && style.is_some_and(|style| {
+                let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
+                Self::clips_local(style, probe, width, height)
+            });
         let member = self.members.get(&node.id);
         if let Some(Member {
             role: Role::Run { pieces, wraps, .. },
@@ -4018,8 +4047,47 @@ impl Core {
             && !self.is_blocked(shape)
     }
 
-    fn within_rounded(style: &ComputedStyle, point: [f32; 2], size: [f32; 2], inset: bool) -> bool {
-        let [lx, ly] = point;
+    fn probe(placement: &paint::Projective, x: f32, y: f32) -> [f32; 4] {
+        let side = device::scale().recip();
+        let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (cx, cy) in [(x, y), (x + side, y), (x, y + side), (x + side, y + side)] {
+            let Some((lx, ly)) = paint::unproject(placement, cx, cy) else {
+                return [f32::NAN; 4];
+            };
+            bounds = [
+                bounds[0].min(lx),
+                bounds[1].min(ly),
+                bounds[2].max(lx),
+                bounds[3].max(ly),
+            ];
+        }
+        bounds
+    }
+
+    fn clip_probe(placement: &paint::Projective, stacking: bool, x: f32, y: f32) -> [f32; 4] {
+        let mut probe = Self::probe(placement, x, y);
+        if stacking && paint::is_affine(placement) {
+            let shift = [6, 7].map(|at| device::round(placement[at]) - placement[at]);
+            for (at, value) in probe.iter_mut().enumerate() {
+                *value -= shift[at % 2];
+            }
+        }
+        probe
+    }
+
+    fn point_probe(lx: f32, ly: f32) -> [f32; 4] {
+        let unit = device::units().recip();
+        [lx, ly, lx + unit, ly + unit]
+    }
+
+    fn overlaps(probe: [f32; 4], rect: [f32; 4]) -> bool {
+        let unit = |value: f32| (value * device::units()).round();
+        let [x0, y0, x1, y1] = probe.map(unit);
+        let [left, top, right, bottom] = rect.map(unit);
+        left < right && top < bottom && x0 < right && x1 > left && y0 < bottom && y1 > top
+    }
+
+    fn within_rounded(style: &ComputedStyle, probe: [f32; 4], size: [f32; 2], inset: bool) -> bool {
         let edges = if inset {
             [0, 1, 2, 3].map(|side| style.border(side))
         } else {
@@ -4027,7 +4095,7 @@ impl Core {
         };
         let (left, top) = (edges[3], edges[0]);
         let (right, bottom) = (size[0] - edges[1], size[1] - edges[2]);
-        if !(lx >= left && ly >= top && lx < right && ly < bottom) {
+        if !Self::overlaps(probe, [left, top, right, bottom]) {
             return false;
         }
         let radii = ffi::corner_radii(style, size[0], size[1], |_| false);
@@ -4070,6 +4138,8 @@ impl Core {
                 return true;
             }
             let (ox, oy) = (cx + sx * rx, cy + sy * ry);
+            let lx = ox.clamp(probe[0], probe[2]);
+            let ly = oy.clamp(probe[1], probe[3]);
             let (dx, dy) = ((lx - ox) * sx, (ly - oy) * sy);
             if dx >= 0.0 || dy >= 0.0 {
                 return true;
@@ -4078,23 +4148,30 @@ impl Core {
         })
     }
 
-    fn clips_local(style: &ComputedStyle, lx: f32, ly: f32, width: f32, height: f32) -> bool {
+    fn clips_local(style: &ComputedStyle, probe: [f32; 4], width: f32, height: f32) -> bool {
         let scrolls =
             style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible;
         if !scrolls && !container::clips(style) {
             return false;
         }
         let inset = scrolls;
-        !Self::within_rounded(style, [lx, ly], [width, height], inset)
+        !Self::within_rounded(style, probe, [width, height], inset)
     }
 
-    fn clips_point(&self, index: usize, placement: &paint::Projective, x: f32, y: f32) -> bool {
+    fn clips_point(
+        &self,
+        index: usize,
+        placement: &paint::Projective,
+        stacking: bool,
+        x: f32,
+        y: f32,
+    ) -> bool {
         let node = &self.render[index];
         let Some(style) = self.style(node.style_of) else {
             return true;
         };
-        let (lx, ly) = paint::unproject(placement, x, y).unwrap_or((f32::NAN, f32::NAN));
-        !Self::clips_local(style, lx, ly, node.frame.width, node.frame.height)
+        let probe = Self::clip_probe(placement, stacking, x, y);
+        !Self::clips_local(style, probe, node.frame.width, node.frame.height)
     }
 
     pub fn top_layer_len(&self) -> usize {

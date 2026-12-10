@@ -357,7 +357,7 @@ pub fn write(
             } else if let Some(i) = side(name, "", "") {
                 style.inset[i] = Some(len);
             } else if let Some(i) = side(name, "border-", "-width") {
-                style.border_width[i] = len.px;
+                style.border_width[i] = crate::device::line_width(len.px);
             } else if let Some(i) = style::corner_index(name) {
                 style.border_radius[i] = [len, len];
             } else {
@@ -367,8 +367,14 @@ pub fn write(
                     "word-spacing" => style.word_spacing = len.px,
                     "text-indent" => style.text_indent = len,
                     "line-height" => style.line_height = LineHeight::Px(len.px),
-                    "outline-width" => Rc::make_mut(&mut style.paint).outline_width = len.px,
-                    "outline-offset" => Rc::make_mut(&mut style.paint).outline_offset = len.px,
+                    "outline-width" => {
+                        Rc::make_mut(&mut style.paint).outline_width =
+                            crate::device::line_width(len.px);
+                    }
+                    "outline-offset" => {
+                        Rc::make_mut(&mut style.paint).outline_offset =
+                            crate::device::trunc(len.px);
+                    }
                     "width" => style.width = Some(len),
                     "height" => style.height = Some(len),
                     "min-width" => style.min_width = Some(len),

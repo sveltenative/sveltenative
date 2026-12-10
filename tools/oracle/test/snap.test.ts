@@ -1,7 +1,7 @@
 import { render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollSnap";
 const FRAMES = 4;
@@ -141,7 +141,7 @@ async function chromium(steps: Array<Step>): Promise<Snapped> {
 async function headless(steps: Array<Step>): Promise<Snapped> {
   const component = fixtures.get(FIXTURE);
   if (component == null) throw new Error(`unknown fixture ${FIXTURE}`);
-  const app = render(component, { viewport: VIEWPORT });
+  const app = render(component, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>

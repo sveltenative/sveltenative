@@ -1804,7 +1804,7 @@ impl ComputedStyle {
                         "thick" => Some(5.0),
                         _ => len(value).filter(|l| l.pct == 0.0).map(|l| l.px.max(0.0)),
                     }
-                    .map(|v| self.border_width[i] = v)
+                    .map(|v| self.border_width[i] = crate::device::line_width(v))
                     .is_some(),
                     "style" => border_style(value)
                         .map(|v| self.border_style[i] = v)

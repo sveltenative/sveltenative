@@ -12,13 +12,17 @@ export const VIEWPORT = { width: 390, height: 844 };
 
 export type Oracle = {
   page: Page;
+  viewport: { width: number; height: number; scale: number };
   open: (name: string) => Promise<void>;
   close: () => Promise<void>;
 };
 
 export async function startOracle(
   name: string,
-  deviceScaleFactor = 1,
+  {
+    emulatedScale = 1,
+    scale = 1,
+  }: { emulatedScale?: number; scale?: number } = {},
 ): Promise<Oracle> {
   const server = await createServer({
     root: new URL("..", import.meta.url).pathname,
@@ -35,8 +39,13 @@ export async function startOracle(
     },
   });
   await server.listen();
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor });
+  const browser = await chromium.launch(
+    scale === 1 ? {} : { args: [`--force-device-scale-factor=${scale}`] },
+  );
+  const page = await browser.newPage({
+    viewport: VIEWPORT,
+    deviceScaleFactor: scale === 1 ? emulatedScale : 0,
+  });
   const font = Buffer.from(ahem());
   await page.route("**/ahem.ttf", async (route) =>
     route.fulfill({ body: font, contentType: "font/ttf" }),
@@ -56,6 +65,11 @@ export async function startOracle(
   await open(first);
   return {
     page,
+    viewport: {
+      width: Math.round(VIEWPORT.width * scale) / scale,
+      height: Math.round(VIEWPORT.height * scale) / scale,
+      scale,
+    },
     open,
     close: async () => {
       await browser.close();

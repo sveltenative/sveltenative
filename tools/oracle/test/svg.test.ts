@@ -8,10 +8,10 @@ import type { Image } from "#pixels";
 import { fixtures } from "#fixtures";
 import { mismatch } from "#pixels";
 import { SVG_PIXEL_SKIPPED } from "#properties";
-import { startOracle, VIEWPORT } from "./harness.ts";
+import { startOracle } from "./harness.ts";
 
 const SCALE = 3;
-const oracle = await startOracle("svg", SCALE);
+const oracle = await startOracle("svg", { emulatedScale: SCALE });
 const { page } = oracle;
 
 afterAll(async () => {
@@ -91,7 +91,7 @@ describe("svg pixels against Chromium", () => {
     it(name, async () => {
       const component = fixtures.get(name);
       if (component == null) throw new Error(`unknown fixture ${name}`);
-      const app = render(component, { viewport: VIEWPORT });
+      const app = render(component, { viewport: oracle.viewport });
       const { core } = internals(app);
       const crops: Array<Crop> = [];
       for (const element of app.elements()) {
