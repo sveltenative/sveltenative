@@ -10,6 +10,7 @@ import { nativeViews } from "#native-bridge";
 import {
   activeElement,
   body,
+  didHostKey,
   document,
   elementById,
   emulateTyping,
@@ -382,6 +383,30 @@ async function frames(args: Array<string>): Promise<unknown> {
   });
 }
 
+const KEY_NAMES: Record<string, string> = {
+  Enter: "Enter",
+  Space: " ",
+  Tab: "Tab",
+};
+
+function press(args: Array<string>): unknown {
+  const native = host();
+  const [name = "", modifier] = args;
+  const key = KEY_NAMES[name];
+  if (key == null) throw new Error("key takes Enter, Space, or Tab");
+  const isShift = modifier === "shift";
+  if (native.press == null) {
+    didHostKey(key, true, isShift);
+    settle();
+    didHostKey(key, false, isShift);
+  } else {
+    native.press(key, isShift);
+  }
+  settle();
+  const focused = activeElement();
+  return { key: name, focused: focused === body ? null : focused.tag };
+}
+
 function type(args: Array<string>): unknown {
   const native = host();
   const [selector = "", ...words] = args;
@@ -616,6 +641,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "type": {
       return type(args);
+    }
+    case "key": {
+      return press(args);
     }
     case "scroll": {
       return scroll(args);
