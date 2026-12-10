@@ -41,7 +41,7 @@ sveltenative drive reader
 Prints the border box of the matched element in viewport coordinates.
 
 ```sh
-sveltenative drive layout <selector>
+sveltenative drive layout [selector]
 ```
 
 ## styles
@@ -65,7 +65,7 @@ sveltenative drive screenshot
 Taps the center of the matched element, or a point, through the host's own touch handling. A tap that lands on an iframe goes into the frame's web view as a real touch, so the page inside the frame receives it (on iOS, only in debug builds).
 
 ```sh
-sveltenative drive tap <selector | x,y>
+sveltenative drive tap <selector> | <x> <y>
 ```
 
 ## drag
@@ -137,7 +137,7 @@ sveltenative drive frames [selector] [dy] [ms]
 Changes the device's preferences (dark mode, text scale, reduced motion, and, where the viewport can change, its size).
 
 ```sh
-sveltenative drive prefer [dark=<bool>] [fontScale=<n>] [reducedMotion=<bool>] [width=<px>] [height=<px>]
+sveltenative drive prefer [dark=<bool>] [font-scale=<n>] [reduced-motion=<bool>] [width=<px>] [height=<px>]
 ```
 
 ## surfaces
@@ -194,6 +194,14 @@ Goes back one entry in the history.
 
 ```sh
 sveltenative drive back
+```
+
+## forward
+
+Goes forward one entry in the history.
+
+```sh
+sveltenative drive forward
 ```
 
 ## url

@@ -11,6 +11,7 @@
   import * as Popover from "#ui/popover";
   import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
+  import Busy from "./Busy.svelte";
   import Frames from "./Frames.svelte";
   import Workers from "./Workers.svelte";
 
@@ -467,6 +468,8 @@
       City: {city || "none"}, country: {country || "none"}
     </p>
   </section>
+
+  <Busy />
 
   <Workers />
 

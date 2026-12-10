@@ -1,4 +1,4 @@
-import type { AXNode } from "@sveltenative/core/headless";
+import type { HeadlessAXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
 import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
@@ -219,7 +219,11 @@ async function chromiumSnapshot(name: string): Promise<Snapshot> {
   return { tree, order: await chromiumOrder() };
 }
 
-function coreLines(node: AXNode, depth: number, out: Array<string>): void {
+function coreLines(
+  node: HeadlessAXNode,
+  depth: number,
+  out: Array<string>,
+): void {
   const states = new Map<string, unknown>();
   for (const key of STATES) states.set(key, node[key]);
   if (!RANGES.has(node.role)) {
@@ -252,7 +256,7 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   const all = [...app.elements()];
   const order = app
     .focusOrder()
-    .map((element) => `${all.indexOf(element)} <${element.tag}>`);
+    .map((element) => `${all.indexOf(element)} <${element.localName}>`);
   await app.destroy();
   return { tree, order };
 }

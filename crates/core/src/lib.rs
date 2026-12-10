@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod animation;
+pub mod compositor;
 pub mod computed;
 pub mod container;
 pub mod css;
@@ -164,6 +165,7 @@ pub struct Core {
     redraw: rustc_hash::FxHashSet<NodeId>,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
 }
@@ -207,6 +209,7 @@ impl Core {
             redraw: rustc_hash::FxHashSet::default(),
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
         }
@@ -2079,9 +2082,10 @@ impl Core {
         self.dirty = true;
     }
 
-    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) {
+    pub fn set_scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {
         self.a11y.scrolled(id);
-        if self.animation.has_timelines() && self.scroll_offset(id) != (x, y) {
+        let moves = self.animation.has_timelines() && self.scroll_offset(id) != (x, y);
+        if moves {
             self.dirty = true;
         }
         if x == 0.0 && y == 0.0 {
@@ -2089,6 +2093,7 @@ impl Core {
         } else {
             self.scroll.insert(id, (x, y));
         }
+        moves
     }
 
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
@@ -2134,28 +2139,35 @@ impl Core {
     fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
         let axis = usize::from(vertical);
         let node = self.fragments(scroller).first()?;
-        let size = if scroller == HTML {
-            if vertical {
-                self.env.height
-            } else {
-                self.env.width
-            }
-        } else {
-            let style = self.style(scroller)?;
-            let frame = if vertical {
-                node.frame.height
-            } else {
-                node.frame.width
-            };
-            let (a, b) = if vertical { (0, 2) } else { (3, 1) };
-            frame - style.border(a) - style.border(b)
-        };
+        let size = self.client_size(node)[axis];
         let (x, y) = self.scroll_offset(scroller);
         Some(timeline::Port {
-            offset: if vertical { y } else { x },
+            offset: if vertical { y } else { x }.abs(),
             max: (node.content[axis] - size).max(0.0),
             size,
         })
+    }
+
+    fn client_size(&self, node: &RenderNode) -> [f32; 2] {
+        if node.id == HTML {
+            return [self.env.width, self.env.height];
+        }
+        let border = |side| self.style(node.id).map_or(0.0, |style| style.border(side));
+        [
+            node.frame.width - border(3) - border(1),
+            node.frame.height - border(0) - border(2),
+        ]
+    }
+
+    pub fn scroll_range(&self, node: &RenderNode) -> [f32; 4] {
+        let [width, height] = self.client_size(node);
+        let [x, y] = node.origin;
+        [
+            0.0 - x,
+            0.0 - y,
+            (node.content[0] - width).max(0.0) - x,
+            (node.content[1] - height).max(0.0) - y,
+        ]
     }
 
     fn subject(&self, id: NodeId, scroller: NodeId, vertical: bool) -> Option<timeline::Subject> {
@@ -2165,6 +2177,7 @@ impl Core {
         loop {
             let node = &self.render[index];
             if node.node == scroller {
+                start += node.origin[usize::from(vertical)];
                 break;
             }
             start += if vertical { node.frame.y } else { node.frame.x };
@@ -2439,6 +2452,11 @@ impl Core {
         select::query(&self.tree, scope, selector)
     }
 
+    pub fn matches(&self, id: NodeId, selector: &str) -> Option<bool> {
+        self.tree.get(id)?;
+        select::matches(&self.tree, id, selector)
+    }
+
     pub fn attribute(&self, id: NodeId, name: &str) -> Option<&str> {
         self.tree.element(id)?.attr(name)
     }
@@ -2632,9 +2650,13 @@ impl Core {
             .reduce(Frame::union)
     }
 
-    pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 2]> {
+    pub fn scroll_size(&mut self, id: NodeId) -> Option<[f32; 4]> {
         self.update();
-        self.fragments(id).first().map(|node| node.content)
+        self.fragments(id).first().map(|node| {
+            let [width, height] = node.content;
+            let [x, y] = node.origin;
+            [width, height, x, y]
+        })
     }
 
     pub(crate) fn exact_offsets(&self) -> Vec<Exact> {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Select } from "@sveltenative/ui/bits";
+  import { Select } from "@sveltenative/ui/internal/bits";
 
   let fruit = $state("apple");
   let toppings = $state<Array<string>>([]);

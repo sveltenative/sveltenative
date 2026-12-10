@@ -12,6 +12,10 @@ Elements whose default `display` is `block`:
 
 `<address>`, `<article>`, `<aside>`, `<blockquote>`, `<body>`, `<center>`, `<dd>`, `<details>`, `<dialog>`, `<dir>`, `<div>`, `<dl>`, `<dt>`, `<fieldset>`, `<figcaption>`, `<figure>`, `<footer>`, `<form>`, `<h1>`, `<h2>`, `<h3>`, `<h4>`, `<h5>`, `<h6>`, `<header>`, `<hgroup>`, `<hr>`, `<html>`, `<legend>`, `<listing>`, `<main>`, `<menu>`, `<nav>`, `<ol>`, `<p>`, `<plaintext>`, `<pre>`, `<search>`, `<section>`, `<summary>`, `<ul>`, `<xmp>`
 
+Elements whose default `display` is `contents`:
+
+`<slot>`
+
 Elements whose default `display` is `inline-block`:
 
 `<button>`, `<input>`, `<meter>`, `<progress>`, `<select>`, `<textarea>`

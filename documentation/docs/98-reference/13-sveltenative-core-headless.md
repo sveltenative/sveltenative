@@ -1,0 +1,455 @@
+---
+title: @sveltenative/core/headless
+---
+
+The harness that [headless tests](headless-tests) use.
+
+<!-- generated: headless -->
+
+```ts
+import {
+  HeadlessData,
+  installWindow,
+  render,
+  walk,
+} from "@sveltenative/core/headless";
+```
+
+<!-- end generated -->
+
+## render
+
+Mounts a component in the headless host and returns its [`Headless`](#headless) harness. Call `destroy()` on the harness at the end of each test.
+
+<!-- generated: headless-render -->
+
+```ts
+export function render(
+  component: Component,
+  options?: HeadlessOptions,
+): Headless;
+```
+
+<!-- end generated -->
+
+## installWindow
+
+Defines `window`, `document`, and the other browser globals that the harness provides, for libraries that read them as they load. Call it in a Vitest setup file.
+
+<!-- generated: headless-installWindow -->
+
+```ts
+export function installWindow(): void;
+```
+
+<!-- end generated -->
+
+## walk
+
+Iterates over an accessibility node and all of its descendants, depth first, as in `[...walk(app.a11y())]`.
+
+<!-- generated: headless-walk -->
+
+```ts
+export function walk(node: HeadlessAXNode): Generator<HeadlessAXNode>;
+```
+
+<!-- end generated -->
+
+## Types
+
+### Headless
+
+When you call a method on the harness that `render` returns, the app settles before the method returns.
+
+<!-- generated: headless-Headless -->
+
+```ts
+export interface Headless {
+  readonly natives: HeadlessNativeTools;
+  settle(): void;
+  now(): number;
+  advance(milliseconds: number): void;
+  find<Match extends HTMLElement>(
+    isMatch: (element: HTMLElement) => element is Match,
+  ): Match;
+  find(isMatch: (element: HTMLElement) => boolean): HTMLElement;
+  elements(): Generator<HTMLElement>;
+  byTag<Tag extends keyof HTMLElementTagNameMap>(
+    tag: Tag,
+  ): HTMLElementTagNameMap[Tag];
+  byTag<Tag extends keyof SVGElementTagNameMap>(
+    tag: Tag,
+  ): SVGElementTagNameMap[Tag];
+  byText(text: string): HTMLElement;
+  text(element?: Element): string;
+  rect(element: Element): HeadlessRect;
+  rects(element: Element): Array<HeadlessRect>;
+  textRects(element: Element): Array<HeadlessRect>;
+  style(element: Element, property: string): string | null;
+  tap(element: Element): void;
+  drag(element: Element, path: Array<{ x: number; y: number }>): void;
+  focused(): HTMLElement;
+  type(element: Element, text: string): void;
+  press(element: Element, key: string): boolean;
+  keyboard(inset: number): void;
+  blur(): void;
+  scroll(element: Element, x: number, y: number): void;
+  surfaces(): Array<HeadlessSurface>;
+  dismiss(reason?: "outside" | "escape"): boolean;
+  select(title: string): void;
+  longPress(element: Element): void;
+  tapAt(x: number, y: number, surface?: Element): HTMLElement | null;
+  a11y(): HeadlessAXNode;
+  focusOrder(): Array<HTMLElement>;
+  act(
+    target: Element | HeadlessAXNode,
+    action: HeadlessAction,
+    value?: string,
+  ): boolean;
+  tab(isBackward?: boolean): boolean;
+  prefer(changes: Partial<HeadlessViewport>): void;
+  destroy(): Promise<void>;
+}
+```
+
+<!-- end generated -->
+
+- `natives` holds the tools for [testing custom native code](custom-native-code#testing)
+- `settle()` flushes Svelte's updates into the core, loads images, and runs animation frames until nothing is left to do
+- `now()` returns the harness clock in milliseconds, and `advance(milliseconds)` moves it forward one frame at a time
+- `find(isMatch)` returns the first element that matches, `byText(text)` the first element whose trimmed text is `text`, and `byTag(tag)` the first element with that tag (each throws when nothing matches). `elements()` iterates over every element
+- `text(element)` returns the text of an element, or of the whole page without one
+- `rect(element)` returns the border box of an element, `rects(element)` one box per fragment (one per line for an inline element), and `textRects(element)` one box per line of its own text
+- `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
+- Use `tap(element)` to fire the whole tap sequence from `pointerdown` to `click`, `longPress(element)` to open the context menu of an element, and `drag(element, path)` to move a touch along a path
+- `type(element, text)` types into a text field, where `\n` presses the return key
+- `press(element, key)` fires the `keydown` and `keyup` of a key, and returns `false` when a listener prevented its default action
+- Use `keyboard(inset)` to show the on-screen keyboard at that height, and `keyboard(0)` to hide it
+- Use `focused()` to return the focused element, `tab(isBackward)` to move focus as the Tab key would and return whether it moved, and `blur()` to remove focus
+- `scroll(element, x, y)` scrolls a container to an offset
+- `tapAt(x, y, surface)` hit-tests a point through the core, inside `surface` when you pass one, and taps and returns the element there
+- `surfaces()` lists the native sheets, dialogs, alerts, popovers, and menus that `@sveltenative/ui` has presented. `dismiss(reason)` dismisses the topmost one, as a tap outside it or the Escape key would, and returns whether it agreed to close. `select(title)` picks the item with that title in the topmost menu
+- `a11y()` returns the accessibility tree, with `focusOrder()` listing the elements in the order that Tab reaches them
+- `act(target, action, value)` performs an accessibility action on an element or an accessibility node, as a screen reader would, and returns whether the app handled it
+- `prefer(changes)` changes the viewport and the user's preferences, and fires the events that a device would
+- `destroy()` unmounts the app and destroys its native views
+
+### HeadlessAction
+
+The actions that `act` performs: the accessibility actions, plus `escape`, which is the gesture that dismisses with a screen reader.
+
+<!-- generated: headless-HeadlessAction -->
+
+```ts
+export type HeadlessAction =
+  | "click"
+  | "focus"
+  | "blur"
+  | "collapse"
+  | "expand"
+  | "customAction"
+  | "decrement"
+  | "increment"
+  | "hideTooltip"
+  | "showTooltip"
+  | "replaceSelectedText"
+  | "scrollDown"
+  | "scrollLeft"
+  | "scrollRight"
+  | "scrollUp"
+  | "scrollIntoView"
+  | "scrollToPoint"
+  | "setScrollOffset"
+  | "setTextSelection"
+  | "setSequentialFocusNavigationStartingPoint"
+  | "setValue"
+  | "showContextMenu"
+  | "escape";
+```
+
+<!-- end generated -->
+
+### HeadlessAXNode
+
+A node of the accessibility tree. `role` is the ARIA role, with `kind` the native control that the hosts present the node as. `rect` is relative to the page, or to the surface for a node inside a native surface (`surface` marks the root of one).
+
+<!-- generated: headless-HeadlessAXNode -->
+
+```ts
+export type HeadlessAXNode = {
+  checked?: "true" | "false" | "mixed";
+  pressed?: "true" | "false" | "mixed";
+  expanded?: boolean;
+  selected?: boolean;
+  disabled?: true;
+  readonly?: true;
+  required?: true;
+  busy?: true;
+  modal?: true;
+  multiselectable?: true;
+  atomic?: true;
+  focusable?: true;
+  invalid?: "true" | "grammar" | "spelling";
+  live?: "off" | "polite" | "assertive";
+  relevant?: string;
+  current?: string;
+  haspopup?: string;
+  orientation?: "horizontal" | "vertical";
+  level?: number;
+  posinset?: number;
+  setsize?: number;
+  valuenow?: number;
+  valuemin?: number;
+  valuemax?: number;
+  valuestep?: number;
+  id: number;
+  role: string;
+  name?: string;
+  description?: string;
+  value?: string;
+  placeholder?: string;
+  url?: string;
+  actions?: Array<string>;
+  controls?: Array<number>;
+  rect?: HeadlessRect;
+  offscreen?: true;
+  scroll?: { x: number; y: number; maxX: number; maxY: number };
+  surface?: true;
+  kind?:
+    | "none"
+    | "text"
+    | "button"
+    | "link"
+    | "heading"
+    | "image"
+    | "checkbox"
+    | "radio"
+    | "switch"
+    | "textField"
+    | "searchField"
+    | "adjustable"
+    | "progress"
+    | "popupButton"
+    | "tab"
+    | "option"
+    | "menuItem"
+    | "embedded";
+  customActions?: Array<{ id: number; name: string }>;
+  children?: Array<HeadlessAXNode>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessCall
+
+An entry of `natives.log`: a call from the app to a native module or view.
+
+<!-- generated: headless-HeadlessCall -->
+
+```ts
+export type HeadlessCall = {
+  name: string;
+  method: string;
+  args: Array<unknown>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessData
+
+Holds the IndexedDB databases and Cache Storage that the `data` option backs. To relaunch an app with the data of an earlier launch, pass the same instance to a second `render`. A `path` keeps the data in a SQLite file instead of in memory; `close()` closes that file.
+
+<!-- generated: headless-HeadlessData -->
+
+```ts
+export class HeadlessData {
+  constructor(path?: string);
+  close(): void;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessFrame
+
+An `<iframe>`, as `natives.frame(element)` returns it. Because nothing loads in the headless host, the frame stands in for the page inside it. `url` and `attributes` describe the frame. `loads` counts its loads, `navigations` lists the URLs it navigated to, and `messages` holds what the app posted to it. From the frame, use `reply(data, origin)` to post a message to the app or `open(url)` to open a new window.
+
+<!-- generated: headless-HeadlessFrame -->
+
+```ts
+export type HeadlessFrame = {
+  readonly url: string;
+  readonly isLocal: boolean;
+  readonly attributes: Map<string, string>;
+  readonly messages: Array<{ data: unknown; targetOrigin: string }>;
+  readonly navigations: Array<string>;
+  readonly loads: number;
+  readonly origin: string;
+  reply: (data: unknown, origin?: string) => void;
+  open: (url: string) => void;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessMenuEntry
+
+An entry of a native menu, as `surfaces()` reports it in `items`.
+
+<!-- generated: headless-HeadlessMenuEntry -->
+
+```ts
+export type HeadlessMenuEntry =
+  | {
+      kind: "section";
+      title?: string | undefined;
+      children: Array<HeadlessMenuEntry>;
+    }
+  | {
+      kind: "item" | "checkbox" | "radio";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      destructive?: boolean;
+      checked?: boolean;
+      shortcut?: string;
+      icon?: number;
+    }
+  | {
+      kind: "submenu";
+      id: string;
+      title: string;
+      disabled?: boolean;
+      icon?: number;
+      children: Array<HeadlessMenuEntry>;
+    };
+```
+
+<!-- end generated -->
+
+### HeadlessNativeTools
+
+Of the tools in `natives`, `log` records every call to a native module or view. `view(name)` returns a mounted native view. `emit(target, type, detail)` sends an event to a view or to every user of a module and returns what the handler returned. `isObserved(name, event)` tells whether anything listens to an event of a module. Because headless views have no size, `resize(view, width, height)` gives a view the natural size that a device would report. `frame(element)` returns the frame of an `<iframe>`.
+
+<!-- generated: headless-HeadlessNativeTools -->
+
+```ts
+export type HeadlessNativeTools = {
+  readonly log: Array<HeadlessCall>;
+  view: (name: string) => HeadlessView;
+  emit: (
+    target: string | HeadlessView,
+    type: string,
+    detail?: Record<string, unknown>,
+  ) => unknown;
+  isObserved: (name: string, event: string) => boolean;
+  resize: (view: HeadlessView, width: number, height: number) => void;
+  frame: (target: Element) => HeadlessFrame;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessOptions
+
+The options of `render`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `modules` and `views` hold stubs that answer the calls to native modules and views.
+
+<!-- generated: headless-HeadlessOptions -->
+
+```ts
+export type HeadlessOptions = {
+  viewport?: HeadlessViewport;
+  localStorage?: Map<string, string>;
+  data?: HeadlessData;
+  images?: (src: string) => [width: number, height: number] | null;
+  modules?: Record<string, HeadlessStub>;
+  views?: Record<string, HeadlessStub>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessRect
+
+A box in `px`, relative to the top left of the page.
+
+<!-- generated: headless-HeadlessRect -->
+
+```ts
+export type HeadlessRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessStub
+
+Functions that answer the calls to a native module or view, by function name.
+
+<!-- generated: headless-HeadlessStub -->
+
+```ts
+export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+```
+
+<!-- end generated -->
+
+### HeadlessSurface
+
+A presented native surface: its `name` is `sheet`, `dialog`, `alert`, `popover`, or `menu`. `props` holds what its native view received, and `items` the entries of a menu.
+
+<!-- generated: headless-HeadlessSurface -->
+
+```ts
+export type HeadlessSurface = {
+  readonly name: string;
+  readonly props: Record<string, unknown>;
+  readonly phase: "idle" | "presenting" | "presented" | "dismissing";
+  readonly items: Array<HeadlessMenuEntry> | null;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessView
+
+A mounted native view has its `name`, the `element` it's attached to, and its current `props`.
+
+<!-- generated: headless-HeadlessView -->
+
+```ts
+export type HeadlessView = {
+  readonly name: string;
+  readonly element: HTMLElement;
+  readonly props: Record<string, unknown>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessViewport
+
+The screen in `px` (390 by 844 by default), the text size (`fontScale`), dark mode, reduced motion, the safe-area insets, and the device pixel ratio (`scale`, 3 by default).
+
+<!-- generated: headless-HeadlessViewport -->
+
+```ts
+export type HeadlessViewport = {
+  width: number;
+  height: number;
+  fontScale?: number;
+  dark?: boolean;
+  safeArea?: [top: number, right: number, bottom: number, left: number];
+  reducedMotion?: boolean;
+  scale?: number;
+};
+```
+
+<!-- end generated -->

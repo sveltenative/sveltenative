@@ -69,10 +69,21 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     horizontal.isNestedScrollingEnabled = x == AUTO
   }
 
-  val offsetX get() = horizontal.scrollX
-  val offsetY get() = scrollY
+  private var originX = 0
+  private var originY = 0
+  val offsetX get() = horizontal.scrollX - originX
+  val offsetY get() = scrollY - originY
 
-  fun place(left: Int, top: Int, right: Int, bottom: Int, contentWidth: Int, contentHeight: Int) {
+  fun place(
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    contentWidth: Int,
+    contentHeight: Int,
+    originX: Int,
+    originY: Int,
+  ) {
     if (content.contentWidth != contentWidth || content.contentHeight != contentHeight) {
       content.contentWidth = contentWidth
       content.contentHeight = contentHeight
@@ -83,11 +94,18 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
       MeasureSpec.makeMeasureSpec(bottom - top, MeasureSpec.EXACTLY),
     )
     layout(left, top, right, bottom)
+    if (originX == this.originX && originY == this.originY) return
+    val x = offsetX
+    val y = offsetY
+    this.originX = originX
+    this.originY = originY
+    content.scrollTo(-originX, -originY)
+    restore(x, y)
   }
 
   fun scrollToOffset(x: Int, y: Int) {
-    horizontal.scrollTo(x, 0)
-    scrollTo(0, y)
+    horizontal.scrollTo(x + originX, 0)
+    scrollTo(0, y + originY)
   }
 
   fun restore(x: Int, y: Int) {

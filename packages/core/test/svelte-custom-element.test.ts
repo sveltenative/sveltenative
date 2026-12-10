@@ -26,7 +26,7 @@ describe("svelte custom element output", () => {
   it("defines the element, passes props, slots children, and injects its styles", async () => {
     const app = render(GreetingUser, { viewport: { width: 390, height: 844 } });
     await settle();
-    const host = app.byTag("sn-greeting");
+    const host = app.find((element) => element.localName === "sn-greeting");
     const root = host.shadowRoot;
     const line = root?.querySelector("p");
     expect(customElements.get("sn-greeting")).toBeTypeOf("function");
@@ -34,12 +34,12 @@ describe("svelte custom element output", () => {
     expect(line == null ? null : app.style(line, "padding-top")).toBe("7px");
     expect(
       root
-        ?.querySelector("slot[name=extra]")
+        ?.querySelector<HTMLSlotElement>("slot[name=extra]")
         ?.assignedElements()
         .map((element) => element.localName),
     ).toEqual(["span"]);
     expect(app.rect(app.byTag("b")).height).toBeGreaterThan(0);
-    app.click(app.byTag("button"));
+    app.tap(app.byTag("button"));
     await settle();
     expect(line?.textContent).toBe("Hello Ada 4 3");
     host.setAttribute("count", "9");

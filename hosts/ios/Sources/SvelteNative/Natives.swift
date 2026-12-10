@@ -272,8 +272,7 @@ final class Natives {
   }
 }
 
-extension SvelteNativeView {
-  public static func register(_ modules: any Module.Type...) {
-    Natives.registered.append(contentsOf: modules)
-  }
+@MainActor
+public func registerModules(_ modules: any Module.Type...) {
+  Natives.registered.append(contentsOf: modules)
 }

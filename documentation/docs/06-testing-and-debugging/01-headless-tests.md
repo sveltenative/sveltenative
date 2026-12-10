@@ -14,8 +14,8 @@ it("counts taps", async () => {
   const app = render(App);
   const button = app.byText("Count: 0");
 
-  app.click(button);
-  app.click(button);
+  app.tap(button);
+  app.tap(button);
   expect(app.text(button)).toBe("Count: 2");
 
   await app.destroy();
@@ -60,7 +60,8 @@ export default defineConfig({
 
 `render` returns a harness. You find an element with `find` (which takes a predicate), `byText` (the trimmed text of the element), or `byTag`, and `elements()` iterates over all of them. Then you drive them the way a user would:
 
-- `click(element)` fires the whole tap sequence, from `pointerdown` to `click`
+- `tap(element)` fires the whole tap sequence, from `pointerdown` to `click`
+- `longPress(element)` opens the element's context menu
 - `type(element, text)` types into a text field, where `\n` presses the return key
 - `press(element, key)` fires a key's `keydown` and `keyup`
 - `drag(element, points)` moves a touch along a path
@@ -79,7 +80,7 @@ Because the core answers these, they're the same values a device would use:
 - `style(element, property)` returns a computed value, serialized as `getComputedStyle` would
 - `focused()` returns the focused element
 - `a11y()` returns the accessibility tree, and `focusOrder()` the order that Tab follows
-- `surfaces()` lists the native sheets, dialogs, popovers, and menus that `@sveltenative/ui` has presented, and `dismiss()` and `select(id)` act on the topmost one
+- `surfaces()` lists the native sheets, dialogs, popovers, and menus that `@sveltenative/ui` has presented. `dismiss()` and `select(title)` act on the topmost one
 
 ```ts
 it("keeps the toolbar on one line", async () => {
@@ -104,14 +105,18 @@ Layout assertions come out exact and the same on every machine, but a test can't
 ```ts
 const app = render(App, {
   viewport: { width: 820, height: 1180, fontScale: 2, dark: true },
-  storage: new Map([["todos", "[]"]]),
+  localStorage: new Map([["todos", "[]"]]),
   images: (src) => (src.includes("avatar") ? [80, 80] : [600, 400]),
 });
 ```
 
 - `viewport` sets the size in `px` (390 by 844 by default), and optionally the text size (`fontScale`), dark mode, reduced motion, and the safe-area insets
-- `storage` backs `localStorage`, which lets you start a test with saved data and read what the app wrote
+- `localStorage` is the storage behind `localStorage`, which lets you start a test with saved data and read what the app wrote
+- `data` is the storage behind IndexedDB and Cache Storage. When you pass the same [`HeadlessData`](sveltenative-core-headless#headlessdata) to a second `render`, the app relaunches with its data.
 - `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded
+- `modules` and `views` hold stubs for [custom native code](custom-native-code#testing)
+
+You can change the viewport or the user's preferences in the middle of a test by calling `prefer` with the fields to change, such as `app.prefer({ dark: true })`. The app gets the same events a device would send.
 
 Because `fetch` is Node's own, stub it in tests that load data (`vi.stubGlobal("fetch", ...)`, for example). Animations and transitions run on the harness's clock, which `advance(ms)` moves forward a frame at a time, rather than on wall time.
 

@@ -309,11 +309,13 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, relevant: u8) 
     }
     if let (Some(x), Some(y)) = (node.scroll_x(), node.scroll_y()) {
         out.u8(TAG_SCROLL);
+        let min_x = node.scroll_x_min().unwrap_or(0.0);
+        let min_y = node.scroll_y_min().unwrap_or(0.0);
         for value in [
-            x,
-            y,
-            node.scroll_x_max().unwrap_or(0.0),
-            node.scroll_y_max().unwrap_or(0.0),
+            x - min_x,
+            y - min_y,
+            node.scroll_x_max().unwrap_or(0.0) - min_x,
+            node.scroll_y_max().unwrap_or(0.0) - min_y,
         ] {
             out.f32(value as f32);
         }

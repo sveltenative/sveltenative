@@ -8,7 +8,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-open class SvelteNativeActivity : ComponentActivity() {
+public open class SvelteNativeActivity : ComponentActivity() {
   private var view: SvelteNativeView? = null
   private var socket: HubSocket? = null
   private val main = Handler(Looper.getMainLooper())

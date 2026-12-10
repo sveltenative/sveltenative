@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import type { SNElement } from "#renderer";
 import { decode, encode } from "#dom/frame-wire";
 import { installWindow } from "#dom/window";
+import { dom } from "#headless-internals";
 import { html, nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Frames from "./fixtures/frame/Frames.svelte";
@@ -18,7 +18,7 @@ type FrameWindow = {
   document: unknown;
 };
 
-function setup(): { app: App; remote: SNElement } {
+function setup(): { app: App; remote: HTMLElement } {
   const app = render(Frames);
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
@@ -30,7 +30,7 @@ function setup(): { app: App; remote: SNElement } {
   };
 }
 
-function windowOf(element: SNElement): FrameWindow {
+function windowOf(element: HTMLElement): FrameWindow {
   return Reflect.get(element, "contentWindow") as FrameWindow;
 }
 
@@ -71,7 +71,7 @@ it("loads the frame's attributes into a web view and fires load", async () => {
   expect(
     app.text(app.find((element) => element.classList.contains("loads"))),
   ).toBe("1");
-  app.click(app.byText("next"));
+  app.tap(app.byText("next"));
   expect(frame.attributes.get("src")).toBe(
     "https://frames.example/widget?id=2",
   );
@@ -219,12 +219,12 @@ it("tears the web view down with the element and loads lazy frames near the view
   const target = windowOf(remote);
   const lazy = app.find((element) => element.classList.contains("lazy"));
   expect(() => app.natives.frame(lazy)).toThrow();
-  app.scroll(html, 0, 6000);
+  app.scroll(dom(html), 0, 6000);
   await tick();
   expect(app.natives.frame(lazy).attributes.get("src")).toBe(
     "https://frames.example/lazy",
   );
-  app.click(app.byText("hide"));
+  app.tap(app.byText("hide"));
   expect(target.closed).toBe(true);
   expect(() => app.natives.frame(remote)).toThrow();
   await app.destroy();

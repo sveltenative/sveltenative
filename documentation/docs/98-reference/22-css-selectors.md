@@ -22,7 +22,7 @@ These are not supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:has()`, `:host`, `:host()`, `:host-context()`, `:hover`, `:in-range`, `:invalid`, `:is()`, `:last-child`, `:last-of-type`, `:link`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes parse, but never match:
 
@@ -30,7 +30,7 @@ These pseudo-classes parse, but never match:
 
 These pseudo-classes are not supported:
 
-`:active-view-transition`, `:active-view-transition-type()`, `:blank`, `:buffering`, `:current`, `:first`, `:future`, `:has-slotted`, `:host-context()`, `:lang()`, `:left`, `:muted`, `:past`, `:right`, `:seeking`, `:stalled`, `:state()`, `:target-current`, `:volume-locked`, `:xr-overlay`
+`:active-view-transition`, `:active-view-transition-type()`, `:blank`, `:buffering`, `:current`, `:first`, `:future`, `:has-slotted`, `:lang()`, `:left`, `:muted`, `:past`, `:right`, `:seeking`, `:stalled`, `:target-current`, `:volume-locked`, `:xr-overlay`
 
 ## Pseudo-elements
 

@@ -64,6 +64,13 @@ android {
   }
 }
 
+kotlin {
+  explicitApi()
+  compilerOptions {
+    optIn.add("dev.sveltenative.DevApi")
+  }
+}
+
 publishing {
   publications {
     register<MavenPublication>("release") {

@@ -19,6 +19,7 @@ final class Entry {
 final class Renderer {
   let root: Scroller
   let images = Images()
+  let compositor = Compositor()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
   private unowned let owner: SvelteNativeView
@@ -180,7 +181,7 @@ final class Renderer {
     guard !isBusy else { return }
     let id = scroller.nodeID
     let offset = scroller.contentOffset
-    if id != 0 { offsets[id] = offset }
+    if id != 0 { offsets[id] = scroller.position }
     if id != 0 { entries[id]?.view?.scrolled() }
     for view in NodeView.hoisted.allObjects { view.shapeLower() }
     if NodeView.backdrops.count > 0 {
@@ -199,6 +200,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
   }
@@ -219,6 +221,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
   }
@@ -258,6 +261,7 @@ final class Renderer {
       "nodes": NSNumber(value: entries.count),
       "realized": NSNumber(value: realized),
       "pooled": NSNumber(value: pooled),
+      "compositorTracks": NSNumber(value: compositor.count),
       "images": NSNumber(value: images.count),
       "imageCacheBytes": NSNumber(value: images.cacheBytes),
       "imageCacheLimit": NSNumber(value: images.cacheLimit),
@@ -354,7 +358,7 @@ final class Renderer {
     let size = scroller.bounds.size
     let dx = axes & 1 != 0 ? size.width : 0
     let dy = axes & 2 != 0 ? size.height : 0
-    let offset = scroller.contentOffset
+    let offset = scroller.position
     return CGRect(
       x: inset.left + offset.x - dx, y: inset.top + offset.y - dy, width: size.width + 2 * dx,
       height: size.height + 2 * dy)
@@ -382,7 +386,7 @@ final class Renderer {
     if let scroller = view.scroller, let offset = offsets[entry.node.id] {
       let delegate = scroller.delegate
       scroller.delegate = nil
-      scroller.contentOffset = scroller.clamp(offset)
+      scroller.contentOffset = scroller.offset(for: offset)
       scroller.delegate = delegate
     }
     insert(entry, view)
@@ -440,7 +444,9 @@ final class Renderer {
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { backgroundImage($0, for: node.id) })
-    if node.id == top { root.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll) }
+    if node.id == top {
+      root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
+    }
     NodeView.invalidate(from: view)
   }
 

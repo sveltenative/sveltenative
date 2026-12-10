@@ -16,6 +16,12 @@ export function constructElement(target: unknown, name: string): object {
   return late.construct(target);
 }
 
+export function shadowModeError(mode: unknown): TypeError {
+  return new TypeError(
+    `Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value '${typeof mode === "string" ? mode : "undefined"}' is not a valid enum value of type ShadowRootMode.`,
+  );
+}
+
 function HTMLElementConstructor(): object {
   return constructElement(new.target, "HTMLElement");
 }

@@ -1,4 +1,3 @@
-import "./dom/html-element.ts";
 import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
@@ -8,6 +7,7 @@ import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import { AttributeMap } from "./dom/attributes.ts";
+import { shadowModeError } from "./dom/html-element.ts";
 import {
   keepObserving,
   queueAttribute,
@@ -528,13 +528,14 @@ function asChild(node: SNNode): SNChild {
     node instanceof SNComment
   )
     return node;
-  throw new TypeError("A document fragment cannot be a child node.");
+  throw new TypeError("a document fragment cannot be a child node");
 }
 
 function asParent(node: unknown, method: string): SNParent {
   if (node instanceof SNElement || node instanceof SNFragment) return node;
-  throw new TypeError(
+  throw new DOMException(
     `Failed to execute '${method}' on 'Node': This node type does not support this method.`,
+    "HierarchyRequestError",
   );
 }
 
@@ -713,6 +714,11 @@ export abstract class SNNode extends EventTarget {
   }
 
   removeChild<T extends SNChild>(node: T): T {
+    if (!(this instanceof SNElement || this instanceof SNFragment))
+      throw new DOMException(
+        "Failed to execute 'removeChild' on 'Node': This node type does not support this method.",
+        "NotFoundError",
+      );
     if (!Object.is(node.parent, this))
       throw new DOMException(
         "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
@@ -723,6 +729,7 @@ export abstract class SNNode extends EventTarget {
   }
 
   replaceChild<T extends SNChild>(node: SNChild | SNFragment, old: T): T {
+    asParent(this, "replaceChild");
     if (!Object.is(old.parent, this))
       throw new DOMException(
         "Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
@@ -801,11 +808,11 @@ abstract class SNContainer extends SNNode {
   }
 
   querySelector(selector: string): SNElement | null {
-    return queryAll(this as SNParent, selector)[0] ?? null;
+    return queryAll(this as SNParent, selector, "querySelector")[0] ?? null;
   }
 
   querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(this as SNParent, selector);
+    return queryAll(this as SNParent, selector, "querySelectorAll");
   }
 
   getElementsByTagName(name: string): Array<SNElement> {
@@ -1298,11 +1305,12 @@ export class SNElement extends SNContainer {
   }
 
   matches(selector: string): boolean {
-    return doesMatch(this, selector);
+    return doesMatch(this, selector, "matches");
   }
 
   closest(selector: string): SNElement | null {
-    return closest(this, (element) => doesMatch(element, selector));
+    doesMatch(this, selector, "closest");
+    return closest(this, (element) => doesMatch(element, selector, "closest"));
   }
 
   get src(): string {
@@ -1801,12 +1809,12 @@ export class SNElement extends SNContainer {
 
   get clientWidth(): number {
     if (this === roots().html) return nativeHost()?.viewport?.()[0] ?? 0;
-    return this.offsetWidth;
+    return this.offsetWidth - borderOf(this, "left") - borderOf(this, "right");
   }
 
   get clientHeight(): number {
     if (this === roots().html) return nativeHost()?.viewport?.()[1] ?? 0;
-    return this.offsetHeight;
+    return this.offsetHeight - borderOf(this, "top") - borderOf(this, "bottom");
   }
 
   get scrollWidth(): number {
@@ -1845,10 +1853,16 @@ export class SNElement extends SNContainer {
             x: x.left ?? scroller.scrollPosition.x,
             y: x.top ?? scroller.scrollPosition.y,
           };
-    const [width, height] = contentSize(scroller);
+    const [width, height, originX, originY] = contentSize(scroller);
     const position = {
-      x: Math.max(0, Math.min(target.x, width - scroller.clientWidth)),
-      y: Math.max(0, Math.min(target.y, height - scroller.clientHeight)),
+      x: Math.max(
+        0 - originX,
+        Math.min(target.x, width - scroller.clientWidth - originX),
+      ),
+      y: Math.max(
+        0 - originY,
+        Math.min(target.y, height - scroller.clientHeight - originY),
+      ),
     };
     scroller.scrollPosition = position;
     nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
@@ -2161,10 +2175,7 @@ function canHost(element: SNElement): boolean {
 
 function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
   const mode: unknown = init.mode;
-  if (mode !== "open" && mode !== "closed")
-    throw new TypeError(
-      `Failed to execute 'attachShadow' on 'Element': Failed to read the 'mode' property from 'ShadowRootInit': The provided value '${typeof mode === "string" ? mode : "undefined"}' is not a valid enum value of type ShadowRootMode.`,
-    );
+  if (mode !== "open" && mode !== "closed") throw shadowModeError(mode);
   if (!canHost(host))
     throw new DOMException(
       "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow",
@@ -2729,11 +2740,11 @@ export class SNDocument extends EventTarget {
   }
 
   querySelector(selector: string): SNElement | null {
-    return queryAll(html, selector)[0] ?? null;
+    return documentQuery(selector, "querySelector")[0] ?? null;
   }
 
   querySelectorAll(selector: string): Array<SNElement> {
-    return queryAll(html, selector);
+    return documentQuery(selector, "querySelectorAll");
   }
 
   getElementsByTagName(name: string): Array<SNElement> {
@@ -2990,13 +3001,11 @@ function rectFrom(
 
 function scrollport(element: SNElement): DOMRectLike {
   const box = element.getBoundingClientRect();
-  const border = (side: string): number =>
-    Number(computedOf(element, `border-${side}-width`).replace("px", "")) || 0;
   return rectFrom(
-    box.left + border("left"),
-    box.top + border("top"),
-    box.right - border("right"),
-    box.bottom - border("bottom"),
+    box.left + borderOf(element, "left"),
+    box.top + borderOf(element, "top"),
+    box.right - borderOf(element, "right"),
+    box.bottom - borderOf(element, "bottom"),
   );
 }
 
@@ -3049,11 +3058,21 @@ function alignment(
   }
 }
 
-function contentSize(element: SNElement): [number, number] {
+function contentSize(element: SNElement): [number, number, number, number] {
   bridge.flush();
-  const [width = 0, height = 0] =
+  const [width = 0, height = 0, originX = 0, originY = 0] =
     nativeHost()?.scrollSize?.(element.nodeId) ?? [];
-  return [width, height];
+  return [width, height, originX, originY];
+}
+
+function borderOf(
+  element: SNElement,
+  side: "top" | "right" | "bottom" | "left",
+): number {
+  const width = Number(
+    computedOf(element, `border-${side}-width`).replace("px", ""),
+  );
+  return Number.isNaN(width) ? 0 : width;
 }
 
 function computedOf(element: SNElement, property: string): string {
@@ -3743,16 +3762,28 @@ function titleElement(): SNElement | undefined {
   return undefined;
 }
 
-function queryAll(scope: SNParent, selector: string): Array<SNElement> {
+function invalidSelector(
+  method: string,
+  owner: string,
+  selector: string,
+): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on '${owner}': '${selector}' is not a valid selector.`,
+    "SyntaxError",
+  );
+}
+
+function queryAll(
+  scope: SNParent,
+  selector: string,
+  method: string,
+  owner = scope instanceof SNElement ? "Element" : "DocumentFragment",
+): Array<SNElement> {
   const host = nativeHost();
   if (host?.query == null) throw new Error("querying needs a connected host");
   bridge.flush();
   const ids = host.query(scope.nodeId, selector);
-  if (ids == null)
-    throw new DOMException(
-      `Failed to execute 'querySelectorAll': '${selector}' is not a valid selector.`,
-      "SyntaxError",
-    );
+  if (ids == null) throw invalidSelector(method, owner, selector);
   const found: Array<SNElement> = [];
   for (const id of ids) {
     const element = id === html.nodeId ? html : bridge.element(id);
@@ -3761,19 +3792,26 @@ function queryAll(scope: SNParent, selector: string): Array<SNElement> {
   return found;
 }
 
-const scratch: { fragment: SNFragment | null } = { fragment: null };
-
-function doesMatch(element: SNElement, selector: string): boolean {
-  const { parent } = element;
-  if (parent != null) return queryAll(parent, selector).includes(element);
+function doesMatch(
+  element: SNElement,
+  selector: string,
+  method: string,
+  owner = "Element",
+): boolean {
   if (element.isDestroyed) return false;
-  scratch.fragment ??= createFragment();
-  bridge.emit(OP.insert, scratch.fragment.nodeId, element.nodeId, NONE);
-  try {
-    return queryAll(scratch.fragment, selector).includes(element);
-  } finally {
-    bridge.emit(OP.remove, element.nodeId);
-  }
+  const host = nativeHost();
+  if (host?.matches == null) throw new Error("matching needs a connected host");
+  bridge.flush();
+  const isMatch = host.matches(element.nodeId, selector);
+  if (isMatch == null) throw invalidSelector(method, owner, selector);
+  return isMatch;
+}
+
+function documentQuery(selector: string, method: string): Array<SNElement> {
+  const found = queryAll(html, selector, method, "Document");
+  return doesMatch(html, selector, method, "Document")
+    ? [html, ...found]
+    : found;
 }
 
 const BOOLEAN_ATTRIBUTES = new Set([
@@ -5038,8 +5076,6 @@ export default createRenderer<{
   embed({ parent }) {
     if (parent instanceof SNElement || parent instanceof SNFragment)
       return { container: parent };
-    throw new TypeError(
-      "Svelte Native content can only mount into its own nodes",
-    );
+    throw new TypeError("content can only mount into Svelte Native nodes");
   },
 });

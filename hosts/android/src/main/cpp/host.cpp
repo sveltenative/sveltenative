@@ -941,6 +941,8 @@ struct Host {
       out[39] = node.decoration_style;
       out[40] = argb(node.decoration_color);
       out[41] = static_cast<int32_t>(node.index);
+      out[42] = bits(node.scroll_origin[0]);
+      out[43] = bits(node.scroll_origin[1]);
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
@@ -1069,10 +1071,10 @@ struct Host {
   }
 
   jsi::Value scrollSize(jsi::Runtime& rt, uint32_t id) {
-    float values[2];
+    float values[4];
     if (!sn_core_scroll_size(core, id, values)) return jsi::Value::null();
-    jsi::Array out(rt, 2);
-    for (size_t i = 0; i < 2; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+    jsi::Array out(rt, 4);
+    for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
     return out;
   }
 
@@ -1097,8 +1099,9 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
-    sn_core_set_scroll(core, id, x, y);
-    sync(false);
+    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick(core, now()) : 0;
+    if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    sync(flags & TICK_CHANGED);
     wake();
   }
 
@@ -1138,6 +1141,12 @@ struct Host {
     jsi::Array out(rt, ids.len);
     for (size_t i = 0; i < ids.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(ids.ptr[i]));
     return out;
+  }
+
+  jsi::Value matches(uint32_t id, const std::string& selector) {
+    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
+    if (result < 0) return jsi::Value::null();
+    return jsi::Value(result == 1);
   }
 
   void startRequest(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
@@ -1299,6 +1308,10 @@ struct Host {
     bridge.setProperty(rt, "computed", function("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();
       return computed(rt, static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
+    }));
+    bridge.setProperty(rt, "matches", function("matches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 2) return jsi::Value::null();
+      return matches(static_cast<uint32_t>(args[0].asNumber()), args[1].asString(rt).utf8(rt));
     }));
     bridge.setProperty(rt, "query", function("query", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 2) return jsi::Value::null();

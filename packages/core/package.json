@@ -24,6 +24,8 @@
     },
     "./internal/renderer": "./src/renderer.ts",
     "./internal/html": "./src/html.ts",
+    "./internal/headless": "./src/headless-internals.ts",
+    "./internal/native": "./src/native-bridge.ts",
     "./internal/a11y": "./src/a11y.ts",
     "./internal/dev": "./src/dev/index.ts"
   },

@@ -51,10 +51,9 @@
   .intrinsic {
     display: grid;
     width: 300px;
-    grid-template-columns: min-content max-content minmax(
-        40px,
-        1fr
-      ) fit-content(30px);
+    grid-template-columns:
+      min-content max-content minmax(40px, 1fr)
+      fit-content(30px);
     grid-template-rows: auto;
   }
 

@@ -1,23 +1,33 @@
+import type { HeadlessFrame } from "./headless-frames.ts";
 import type { Host } from "./host.ts";
+import type { MenuEntry } from "./native-types.ts";
 import { FRAME_VIEW } from "./dom/frame-wire.ts";
-import { HeadlessFrame } from "./headless-frames.ts";
+import { FrameStub } from "./headless-frames.ts";
 
-type Phase = "idle" | "presenting" | "presented" | "dismissing";
 type Props = Record<string, unknown>;
 
-export type HeadlessNative = {
-  handle: number;
-  name: string;
-  props: Props;
-  phase: Phase;
-  items: unknown;
+export type HeadlessSurface = {
+  readonly name: string;
+  readonly props: Record<string, unknown>;
+  readonly phase: "idle" | "presenting" | "presented" | "dismissing";
+  readonly items: Array<MenuEntry> | null;
 };
 
+type Surface = {
+  -readonly [Key in keyof HeadlessSurface]: HeadlessSurface[Key];
+} & { readonly handle: number };
+
 export type HeadlessView = {
-  handle: number;
-  name: string;
-  node: number;
-  props: Props;
+  readonly name: string;
+  readonly element: HTMLElement;
+  readonly props: Record<string, unknown>;
+};
+
+type CustomView = {
+  readonly handle: number;
+  readonly name: string;
+  readonly element: HTMLElement;
+  props: Record<string, unknown>;
 };
 
 export type HeadlessCall = {
@@ -26,7 +36,20 @@ export type HeadlessCall = {
   args: Array<unknown>;
 };
 
-export type ModuleStub = Record<string, (...args: Array<never>) => unknown>;
+export type HeadlessStub = Record<string, (...args: Array<never>) => unknown>;
+
+export type HeadlessNativeTools = {
+  readonly log: Array<HeadlessCall>;
+  view: (name: string) => HeadlessView;
+  emit: (
+    target: string | HeadlessView,
+    type: string,
+    detail?: Record<string, unknown>,
+  ) => unknown;
+  isObserved: (name: string, event: string) => boolean;
+  resize: (view: HeadlessView, width: number, height: number) => void;
+  frame: (target: Element) => HeadlessFrame;
+};
 
 function handleOf(modules: Map<number, string>, name: string): number {
   let found: number | null = null;
@@ -64,37 +87,54 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-function idOf(items: unknown, title: string): string | null {
-  if (!Array.isArray(items)) return null;
-  for (const item of items as Array<Props>) {
-    if (item.title === title && typeof item.id === "string") return item.id;
-    const nested = idOf(item.children, title);
+function idOf(
+  items: Array<MenuEntry> | null | undefined,
+  title: string,
+): string | null {
+  const entries = items ?? [];
+  for (const item of entries) {
+    if (item.kind !== "section" && item.title === title) return item.id;
+    const nested = "children" in item ? idOf(item.children, title) : null;
     if (nested != null) return nested;
   }
   return null;
 }
 
-export class HeadlessNatives {
+type HeadlessElements = {
+  byId: (node: number) => HTMLElement | null;
+  idOf: (element: Element) => number;
+};
+
+export class HeadlessNatives implements HeadlessNativeTools {
   private readonly core: SurfaceCore;
   private readonly screen: () => Screen;
   private host: Host | null = null;
-  private readonly stubs = new Map<string, ModuleStub>();
-  private readonly viewStubs = new Map<string, ModuleStub>();
+  private readonly elements: HeadlessElements | undefined;
+  private readonly stubs = new Map<string, HeadlessStub>();
+  private readonly viewStubs = new Map<string, HeadlessStub>();
   private readonly modules = new Map<number, string>();
   private readonly observed = new Map<string, Set<string>>();
-  readonly views = new Map<number, HeadlessNative>();
-  readonly custom = new Map<number, HeadlessView>();
-  readonly frames = new Map<number, HeadlessFrame>();
+  readonly views = new Map<number, Surface>();
+  readonly custom = new Map<number, CustomView>();
+  readonly frames = new Map<number, FrameStub>();
   readonly log: Array<HeadlessCall> = [];
 
   constructor(
     core: SurfaceCore,
     screen: () => Screen,
-    modules: Record<string, ModuleStub> = {},
-    views: Record<string, ModuleStub> = {},
+    {
+      modules = {},
+      views = {},
+      elements,
+    }: {
+      modules?: Record<string, HeadlessStub> | undefined;
+      views?: Record<string, HeadlessStub> | undefined;
+      elements?: HeadlessElements;
+    } = {},
   ) {
     this.core = core;
     this.screen = screen;
+    this.elements = elements;
     for (const [name, stub] of Object.entries(modules)) this.module(name, stub);
     for (const [name, stub] of Object.entries(views))
       this.viewStubs.set(name, stub);
@@ -130,7 +170,7 @@ export class HeadlessNatives {
   private invoke(
     handle: number,
     name: string,
-    stub: ModuleStub | undefined,
+    stub: HeadlessStub | undefined,
     props: Props,
   ): string {
     const fn = String(props.fn);
@@ -145,7 +185,7 @@ export class HeadlessNatives {
 
   private reply(
     handle: number,
-    body: ModuleStub[string] | undefined,
+    body: HeadlessStub[string] | undefined,
     args: Array<unknown>,
     id: number,
   ): Reply {
@@ -180,10 +220,17 @@ export class HeadlessNatives {
   ): string {
     switch (method) {
       case "create": {
-        const created: HeadlessView = {
+        const node = Number(props.node);
+        const { elements } = this;
+        const created: CustomView = {
           handle,
           name,
-          node: Number(props.node),
+          get element() {
+            const element = elements?.byId(node);
+            if (element == null)
+              throw new Error(`the ${name} view's element is gone`);
+            return element;
+          },
           props: (props.props ?? {}) as Props,
         };
         this.custom.set(handle, created);
@@ -215,7 +262,7 @@ export class HeadlessNatives {
         const page = (props.props as Props | undefined)?.page;
         this.frames.set(
           handle,
-          new HeadlessFrame(handle, Number(props.node), page, (type, detail) =>
+          new FrameStub(handle, Number(props.node), page, (type, detail) =>
             this.send(handle, type, detail),
           ),
         );
@@ -240,7 +287,7 @@ export class HeadlessNatives {
   }
 
   private create(handle: number, name: string, props: Props): void {
-    const created: HeadlessNative = {
+    const created: Surface = {
       handle,
       name,
       props,
@@ -251,7 +298,7 @@ export class HeadlessNatives {
     this.place(created);
   }
 
-  private change(view: HeadlessNative, method: string, props: Props): void {
+  private change(view: Surface, method: string, props: Props): void {
     switch (method) {
       case "update": {
         view.props = { ...view.props, ...props };
@@ -259,7 +306,8 @@ export class HeadlessNatives {
         break;
       }
       case "present": {
-        view.items = props.items ?? view.items;
+        view.items =
+          (props.items as Array<MenuEntry> | undefined) ?? view.items;
         if (view.phase === "idle") view.phase = "presented";
         break;
       }
@@ -279,7 +327,7 @@ export class HeadlessNatives {
     }
   }
 
-  private user(view: HeadlessNative, method: string, props: Props): string {
+  private user(view: Surface, method: string, props: Props): string {
     switch (method) {
       case "user-dismiss": {
         return String(
@@ -287,13 +335,8 @@ export class HeadlessNatives {
         );
       }
       case "user-select": {
-        const id =
-          typeof props.id === "string"
-            ? props.id
-            : idOf(view.items, String(props.title ?? ""));
-        if (id == null)
-          throw new Error(`no menu item is titled ${String(props.title)}`);
-        this.select(view.handle, id);
+        if (typeof props.id === "string") this.select(view.handle, props.id);
+        else this.selectTitle(view.handle, String(props.title ?? ""));
         return "";
       }
       case "user-open": {
@@ -306,11 +349,11 @@ export class HeadlessNatives {
     }
   }
 
-  private surfaceOf(view: HeadlessNative): number | null {
+  private surfaceOf(view: Surface): number | null {
     return typeof view.props.surface === "number" ? view.props.surface : null;
   }
 
-  private place(view: HeadlessNative): void {
+  private place(view: Surface): void {
     const surface = this.surfaceOf(view);
     if (surface == null) return;
     const { width, safeArea = [0, 0, 0, 0] } = this.screen();
@@ -335,7 +378,12 @@ export class HeadlessNatives {
     return this.host?.nativeEvent?.(handle, type, JSON.stringify(detail)) ?? "";
   }
 
-  module(name: string, stub: ModuleStub): void {
+  private handleOfView(view: HeadlessView): number {
+    for (const [handle, each] of this.custom) if (each === view) return handle;
+    throw new Error(`the ${view.name} view isn't mounted`);
+  }
+
+  module(name: string, stub: HeadlessStub): void {
     this.stubs.set(name, stub);
   }
 
@@ -346,7 +394,7 @@ export class HeadlessNatives {
   }
 
   resize(view: HeadlessView, width: number, height: number): void {
-    this.send(view.handle, SIZE, { width, height });
+    this.send(this.handleOfView(view), SIZE, { width, height });
   }
 
   isObserved(name: string, event: string): boolean {
@@ -361,16 +409,17 @@ export class HeadlessNatives {
     const handle =
       typeof target === "string"
         ? handleOf(this.modules, target)
-        : target.handle;
+        : this.handleOfView(target);
     const result = this.send(handle, type, detail);
     return result === "" ? null : (JSON.parse(result) as unknown);
   }
 
-  frame(node: number | { nodeId: number }): HeadlessFrame {
-    const id = typeof node === "number" ? node : node.nodeId;
+  frame(target: Element): HeadlessFrame {
+    if (this.elements == null) throw new Error("this host has no elements");
+    const id = this.elements.idOf(target);
     for (const frame of this.frames.values())
       if (frame.node === id) return frame;
-    throw new Error(`no frame is loaded for node ${id}`);
+    throw new Error("the element has no loaded frame");
   }
 
   call(handle: number, name: string, method: string, json: string): string {
@@ -411,13 +460,13 @@ export class HeadlessNatives {
     return isChanged;
   }
 
-  presented(): Array<HeadlessNative> {
+  presented(): Array<Surface> {
     return [...this.views.values()].filter(
       (view) => view.phase === "presented" || view.phase === "presenting",
     );
   }
 
-  top(): HeadlessNative | null {
+  top(): Surface | null {
     return this.presented().at(-1) ?? null;
   }
 
@@ -430,6 +479,12 @@ export class HeadlessNatives {
     return isAllowed;
   }
 
+  selectTitle(handle: number, title: string): void {
+    const id = idOf(this.views.get(handle)?.items, title);
+    if (id == null) throw new Error(`no menu item is titled ${title}`);
+    this.select(handle, id);
+  }
+
   select(handle: number, id: string): void {
     const view = this.views.get(handle);
     if (view == null) return;
@@ -437,7 +492,7 @@ export class HeadlessNatives {
     const selected =
       reply === ""
         ? null
-        : (JSON.parse(reply) as { keep?: boolean; items?: unknown });
+        : (JSON.parse(reply) as { keep?: boolean; items?: Array<MenuEntry> });
     if (selected?.keep === true) view.items = selected.items ?? view.items;
     else view.phase = "dismissing";
   }
@@ -446,7 +501,7 @@ export class HeadlessNatives {
     const view = this.views.get(handle);
     if (view == null) return;
     const items = this.send(handle, "menu-request");
-    view.items = items === "" ? null : (JSON.parse(items) as unknown);
+    view.items = items === "" ? null : (JSON.parse(items) as Array<MenuEntry>);
     view.phase = "presented";
   }
 }

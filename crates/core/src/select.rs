@@ -781,31 +781,51 @@ impl selectors::Element for El<'_> {
     }
 }
 
-pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
+fn parse_list(selector: &str) -> Option<SelectorList<Impl>> {
     let selector = rewrite_host_context(selector);
-    let list = SelectorList::parse(
+    SelectorList::parse(
         &SelectorParser::default(),
         &mut Parser::new(&selector),
         ParseRelative::No,
     )
-    .ok()?;
-    let mut caches = SelectorCaches::default();
-    let mut context = MatchingContext::new(
+    .ok()
+}
+
+fn matching_context(caches: &mut SelectorCaches) -> MatchingContext<'_, Impl> {
+    MatchingContext::new(
         MatchingMode::Normal,
         None,
-        &mut caches,
+        caches,
         QuirksMode::NoQuirks,
         NeedsSelectorFlags::No,
         MatchingForInvalidation::No,
-    );
+    )
+}
+
+fn scope_host(tree: &Tree, scope: NodeId) -> Option<El<'_>> {
     let root = if tree.is_shadow_root(scope) {
         Some(scope)
     } else {
         tree.containing_root(scope)
     };
-    let host = root
-        .and_then(|root| tree.host_of(root))
-        .map(|host| El::new(tree, host));
+    root.and_then(|root| tree.host_of(root))
+        .map(|host| El::new(tree, host))
+}
+
+pub fn matches(tree: &Tree, id: NodeId, selector: &str) -> Option<bool> {
+    let list = parse_list(selector)?;
+    let mut caches = SelectorCaches::default();
+    let mut context = matching_context(&mut caches);
+    Some(context.with_shadow_host(scope_host(tree, id), |context| {
+        matches_selector_list(&list, El::new(tree, id), context)
+    }))
+}
+
+pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> {
+    let list = parse_list(selector)?;
+    let mut caches = SelectorCaches::default();
+    let mut context = matching_context(&mut caches);
+    let host = scope_host(tree, scope);
     let mut found = Vec::new();
     let mut stack: Vec<NodeId> = tree.dom_element_children(scope).collect();
     stack.reverse();

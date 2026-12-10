@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
-import type { CoreStats, Host, HostEnv, HostStorage } from "#host";
+import type { NativeCore } from "#headless-internals";
+import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
@@ -14,38 +15,6 @@ import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#vite-workers";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
-
-type NativeCore = {
-  apply: (words: Uint32Array, strings: Array<string>) => void;
-  rect: (id: number) => Array<number> | null;
-  scrollSize: (id: number) => Array<number> | null;
-  setViewport: (viewport: HostEnv & { width: number; height: number }) => void;
-  computed: (id: number, property: string) => string | null;
-  query: (scope: number, selector: string) => Array<number> | null;
-  mediaMatches: (query: string) => boolean;
-  attribute: (id: number, name: string) => string | null;
-  layout: () => Array<number>;
-  hitTest: (x: number, y: number) => number | null;
-  hitTestSurface: (surface: number, x: number, y: number) => number | null;
-  setSurface: (
-    id: number,
-    width?: number | null,
-    insets?: Array<number> | null,
-  ) => void;
-  press: (id: number | null) => void;
-  setScroll: (id: number, x: number, y: number) => void;
-  scroll: (id: number) => Array<number> | null;
-  a11yTree: () => Uint8Array<ArrayBuffer>;
-  a11yFocusOrder: () => Array<number>;
-  tick: (now: number) => number;
-  animating: () => boolean;
-  animations: (request: string) => string;
-  fonts: () => string;
-  fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
-  setFontStatus: (index: number, status: number) => void;
-  frame: () => number;
-  stats: () => CoreStats;
-};
 
 const native = binding as {
   Core: new () => NativeCore;
@@ -286,6 +255,7 @@ export class HeadlessHost {
       focusOrder: () => core.a11yFocusOrder(),
       computed: (id, property) => core.computed(id, property),
       query: (scope, selector) => core.query(scope, selector),
+      matches: (id, selector) => core.matches(id, selector),
       mediaMatches: (query) => core.mediaMatches(query),
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);
@@ -327,10 +297,11 @@ export class HeadlessHost {
         );
       },
       scrollTo: (id, x, y) => {
-        const [, width = 0, height = 0, frameWidth = 0, frameHeight = 0] =
-          core.scroll(id) ?? [];
-        const left = Math.max(0, Math.min(x, width - frameWidth));
-        const top = Math.max(0, Math.min(y, height - frameHeight));
+        const [minX = 0, minY = 0, maxX = 0, maxY = 0] = (
+          core.scroll(id) ?? []
+        ).slice(5);
+        const left = Math.max(minX, Math.min(x, maxX));
+        const top = Math.max(minY, Math.min(y, maxY));
         core.setScroll(id, left, top);
         host.scrolled?.(id, left, top);
       },
