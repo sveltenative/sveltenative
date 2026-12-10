@@ -12,6 +12,8 @@
   import * as Select from "#ui/select";
   import * as Tooltip from "#ui/tooltip";
   import Frames from "./Frames.svelte";
+  import Graphics from "./Graphics.svelte";
+  import Media from "./Media.svelte";
   import Workers from "./Workers.svelte";
 
   let name = $state("Ada Lovelace");
@@ -471,6 +473,10 @@
   <Workers />
 
   <Frames />
+
+  <Graphics />
+
+  <Media />
 
   <NotesCard />
 </main>
