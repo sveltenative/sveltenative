@@ -4,6 +4,7 @@ import {
   createText,
   insertNode,
   nodesOf,
+  nodeTree,
   parentOf,
   removeNode,
   replaceData,
@@ -21,8 +22,8 @@ import { DOMException } from "#web/events";
 import { Attr, attrNamespace, createAttr } from "./attributes.ts";
 import { rangesMerged, rangesSplit } from "./selection.ts";
 
-export const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
-export const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
+const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
 
 export function required(
   count: number,
@@ -121,16 +122,12 @@ export function qualifyName(
   return { ...name, namespace: resolved };
 }
 
-export function checkAttributeName(name: string, context: string): void {
+function checkAttributeName(name: string, context: string): void {
   if (name === "" || ATTRIBUTE_INVALID.test(name))
     throw new DOMException(
       `${context}The localName provided ('${name}') contains an invalid character.`,
       "InvalidCharacterError",
     );
-}
-
-function childrenOf(node: SNNode | SNDocument): Array<SNNode> {
-  return [...(node as SNNode).childNodes] as Array<SNNode>;
 }
 
 function areAttributesEqual(left: SNElement, right: SNElement): boolean {
@@ -189,8 +186,8 @@ function isEqual(
 ): boolean {
   if (left.nodeType !== right.nodeType || !isShallowEqual(left, right))
     return false;
-  const mine = childrenOf(left);
-  const theirs = childrenOf(right);
+  const mine = nodeTree.children(left);
+  const theirs = nodeTree.children(right);
   return (
     mine.length === theirs.length &&
     mine.every((child, index) => {

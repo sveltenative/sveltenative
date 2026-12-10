@@ -28,7 +28,7 @@ async function until(isReady: () => boolean): Promise<void> {
 }
 
 it("keeps IndexedDB and Cache API data across launches of a release bundle", async () => {
-  const app = await bundleApp(lab);
+  const app = await bundleApp(lab, { hasBytecode: false });
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const file = path.join(app.bundle, url.pathname);

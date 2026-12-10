@@ -25,6 +25,15 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.flac.FlacExtractor
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.ogg.OggExtractor
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.extractor.wav.WavExtractor
 import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import java.net.URL
@@ -62,12 +71,25 @@ internal class Media : Module() {
 @OptIn(UnstableApi::class)
 internal class MediaView(private val events: ViewContext) : FrameLayout(events.context), Player.Listener, TextureView.SurfaceTextureListener {
   private val player =
-    ExoPlayer.Builder(events.context, DefaultRenderersFactory(events.context).setEnableDecoderFallback(true))
-      .setMediaSourceFactory(
-        DefaultMediaSourceFactory(
-          DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(events.context).createDataSource()) },
-        ),
-      ).build()
+    ExoPlayer.Builder(
+      events.context,
+      DefaultRenderersFactory(events.context).setEnableDecoderFallback(true),
+      DefaultMediaSourceFactory(
+        DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(events.context).createDataSource()) },
+        ExtractorsFactory {
+          arrayOf(
+            FragmentedMp4Extractor(),
+            Mp4Extractor(),
+            MatroskaExtractor(),
+            OggExtractor(),
+            Mp3Extractor(),
+            AdtsExtractor(),
+            WavExtractor(),
+            FlacExtractor(),
+          )
+        },
+      ),
+    ).build()
   private val texture = TextureView(events.context)
   private val posterView = ImageView(events.context)
   private val controls = PlayerControlView(events.context)

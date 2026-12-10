@@ -727,11 +727,3 @@ pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buf
     let data = data.as_deref().unwrap_or(&[]);
     Buffer::from(sveltenative_core::canvas::run(&commands, &borrowed, data))
 }
-
-#[napi]
-pub fn canvas_read(id: u32) -> Option<Buffer> {
-    let info = sveltenative_core::canvas::info(id)?;
-    let mut target = vec![0_u8; info.width as usize * info.height as usize * 4];
-    sveltenative_core::canvas::read(id, &mut target)?;
-    Some(Buffer::from(target))
-}

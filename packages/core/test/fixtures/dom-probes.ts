@@ -5,6 +5,58 @@ import { svgProbes } from "./svg-probes.ts";
 
 export const probes: Record<string, () => unknown> = {
   ...methodProbes,
+  shadowedTreeNames() {
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<p>before</p><form><input name="parentNode"><input name="childNodes"><input name="nodeType"><input name="firstChild"><input name="nextSibling"><input name="parentElement"><input name="ownerDocument"><span>text</span></form><p>after</p>';
+    document.body.append(box);
+    const form = box.querySelector("form")!;
+    const span = form.querySelector("span")!;
+    const isShadowed =
+      Reflect.get(form, "parentNode") instanceof HTMLInputElement;
+    const range = document.createRange();
+    range.setStart(span, 0);
+    range.setEnd(box, 3);
+    form.querySelector("input")?.remove();
+    span.before(document.createElement("i"));
+    const ranged = [
+      range.startContainer.nodeName,
+      range.startOffset,
+      range.endContainer.nodeName,
+      range.endOffset,
+      range.toString(),
+    ];
+    range.selectNode(form);
+    range.deleteContents();
+    box.insertBefore(form, box.lastChild);
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT);
+    const walked: Array<string> = [];
+    for (let node = walker.nextNode(); node != null; node = walker.nextNode())
+      walked.push(node.nodeName);
+    const path: Array<string> = [];
+    span.addEventListener("ping", (event) => {
+      for (const target of event.composedPath())
+        path.push(target instanceof Node ? target.nodeName : "window");
+    });
+    span.dispatchEvent(new Event("ping", { bubbles: true, composed: true }));
+    span.insertAdjacentHTML("afterend", "<b>new</b>");
+    form.insertAdjacentHTML("afterbegin", "<em>first</em>");
+    const inserted = [...form.children].map((element) => element.tagName);
+    const hasChildren = form.hasChildNodes();
+    const closest = span.closest("div")?.nodeName;
+    const rendered = [Reflect.get(span, "innerText"), span.isContentEditable];
+    box.remove();
+    return {
+      shadowed: isShadowed,
+      ranged,
+      walked,
+      path,
+      inserted,
+      hasChildren,
+      closest,
+      rendered,
+    };
+  },
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");

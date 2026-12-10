@@ -239,9 +239,13 @@ pub enum Picture {
 impl Picture {
     pub fn decode(data: &[u8]) -> Option<Self> {
         if crate::canvas::image::is_svg(data) {
-            usvg::Tree::from_data(data, &usvg::Options::default(), &usvg::Resolvers::default())
-                .ok()
-                .map(|tree| Self::Vector(Box::new(tree)))
+            usvg::Tree::from_data(
+                data,
+                &usvg::Options::default(),
+                &crate::vector::resolvers(&crate::vector::Sources::default()),
+            )
+            .ok()
+            .map(|tree| Self::Vector(Box::new(tree)))
         } else {
             crate::canvas::image::decode(data).map(Self::Raster)
         }

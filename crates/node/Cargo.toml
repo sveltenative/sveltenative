@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = "3"
 napi-derive = "3"
-sveltenative-core = { path = "../core" }
+sveltenative-core = { path = "../core", features = ["codecs"] }
 
 [build-dependencies]
 napi-build = "2"

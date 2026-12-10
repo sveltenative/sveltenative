@@ -3,7 +3,6 @@
   "type": "module",
   "private": true,
   "imports": {
-    "#lib": "./src/lib",
     "#lib/*": "./src/lib/*"
   },
   "scripts": {

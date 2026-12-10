@@ -99,7 +99,7 @@ function element(
   return created;
 }
 
-export class DOMImplementation {
+class DOMImplementation {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
   }
@@ -171,7 +171,7 @@ function ownerOf(implementation: DOMImplementation): SNDocument {
   return owner;
 }
 
-export function implementationOf(owner: SNDocument): DOMImplementation {
+function implementationOf(owner: SNDocument): DOMImplementation {
   let found = implementations.get(owner);
   if (found == null) {
     found = new DOMImplementation(TOKEN);

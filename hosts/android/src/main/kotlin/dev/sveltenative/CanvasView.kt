@@ -2,6 +2,8 @@ package dev.sveltenative
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathIterator
@@ -13,9 +15,11 @@ import android.os.Looper
 import android.text.TextPaint
 import android.view.Choreographer
 import android.view.View
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal class Canvases : Module() {
   override fun definition() =
@@ -177,6 +181,49 @@ internal object CanvasBridge {
   @JvmStatic external fun install()
 
   @JvmStatic external fun putImage(id: Int, width: Int, height: Int, pixels: ByteBuffer): Int
+
+  @JvmStatic
+  fun decode(data: ByteArray, size: IntArray): ByteBuffer? {
+    val decoded = try {
+      ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, _, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+      }
+    } catch (_: Exception) {
+      return null
+    }
+    val bitmap = if (decoded.config == Bitmap.Config.ARGB_8888) decoded else decoded.copy(Bitmap.Config.ARGB_8888, false)
+    if (bitmap == null || bitmap.rowBytes != bitmap.width * 4) return null
+    val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+    bitmap.copyPixelsToBuffer(pixels)
+    size[0] = bitmap.width
+    size[1] = bitmap.height
+    return pixels
+  }
+
+  @JvmStatic
+  fun encode(pixels: ByteArray, width: Int, height: Int, kind: Int, quality: Float): ByteArray? {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+    val isLossless = kind == 2 && quality == 1f
+    val format = when {
+      kind == 1 -> Bitmap.CompressFormat.JPEG
+      kind != 2 -> Bitmap.CompressFormat.PNG
+      Build.VERSION.SDK_INT < 30 -> @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+      isLossless -> Bitmap.CompressFormat.WEBP_LOSSLESS
+      else -> Bitmap.CompressFormat.WEBP_LOSSY
+    }
+    val level = when {
+      isLossless -> if (Build.VERSION.SDK_INT < 30) 100 else 75
+      quality in 0f..1f -> (quality * 100).roundToInt()
+      kind == 2 -> 80
+      else -> 92
+    }
+    val output = ByteArrayOutputStream()
+    val isWritten = bitmap.compress(format, level, output)
+    bitmap.recycle()
+    return if (isWritten) output.toByteArray() else null
+  }
 
   @JvmStatic
   fun path(

@@ -29,10 +29,10 @@ type Emitter = {
   }) => string;
 };
 
-export const WORKER_ENTRY = "sveltenative:worker-entry";
-export const RUNTIME_FILE = RUNTIME_PATH.slice(1);
-export const MANIFEST_FILE = "__sveltenative/workers.json";
-export const WORKER_PATH = "/__sveltenative/worker";
+const WORKER_ENTRY = "sveltenative:worker-entry";
+const RUNTIME_FILE = RUNTIME_PATH.slice(1);
+const MANIFEST_FILE = "__sveltenative/workers.json";
+const WORKER_PATH = "/__sveltenative/worker";
 
 const EXT = path.extname(import.meta.filename);
 const RUNTIME = normalizePath(
@@ -92,7 +92,7 @@ function isChunk(
   return item.type === "chunk";
 }
 
-export async function bundleWorker(
+async function bundleWorker(
   config: ResolvedConfig,
   entry: string,
   mode: string,

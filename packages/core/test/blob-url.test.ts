@@ -1,12 +1,20 @@
 import { chromium } from "playwright-core";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  inject,
+  it,
+} from "vitest";
 import type { Headless } from "@sveltenative/core/headless";
 import { render } from "@sveltenative/core/headless";
 import { blobProbes } from "./fixtures/blob-probes.ts";
 import Counter from "./fixtures/Counter.svelte";
 
 const ORIGIN = "http://app.test/";
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage();
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill({

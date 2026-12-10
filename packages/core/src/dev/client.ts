@@ -2,6 +2,7 @@ import type { HotPayload } from "vite";
 import type { ModuleRunnerTransport } from "vite/module-runner";
 import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner";
 import { host } from "#host";
+import type { DevState } from "./state.ts";
 import { listen, record, send, state } from "./device.ts";
 import { Prefetcher } from "./prefetch.ts";
 
@@ -78,8 +79,13 @@ async function boot(
   };
   try {
     await runner.import(globals);
-    await runner.import(driver);
-    await runner.import(entry);
+    const { drive } =
+      await runner.import<Required<Pick<DevState, "drive">>>(driver);
+    try {
+      await runner.import(entry);
+    } finally {
+      state.drive = drive;
+    }
   } catch (error) {
     record("error", [error]);
   }

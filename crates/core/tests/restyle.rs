@@ -219,6 +219,27 @@ fn children_that_inherit_a_reset_property_follow_their_parent() {
 }
 
 #[test]
+fn removing_a_sheet_drops_its_registered_properties_and_layer_order() {
+    let (mut core, [_, target, ..]) = family(
+        "@layer a, b; @property --size { syntax: '<length>'; inherits: false; initial-value: 0px }",
+    );
+    let strings = vec![
+        "@layer b { div { width: 2px } } @layer a { div { width: 1px } } div { --size: 1em }"
+            .to_owned(),
+    ];
+    core.apply(&[op::ADD_SHEET, 2, 0], &strings)
+        .expect("add sheet");
+    core.update();
+    assert_eq!(core.frame(target).map(|frame| frame.width), Some(2.0));
+    assert_eq!(core.css_value(target, "--size").as_deref(), Some("16px"));
+    core.apply(&[op::REMOVE_SHEET, 1], &[])
+        .expect("remove sheet");
+    core.update();
+    assert_eq!(core.frame(target).map(|frame| frame.width), Some(1.0));
+    assert_eq!(core.css_value(target, "--size").as_deref(), Some("1em"));
+}
+
+#[test]
 #[ignore = "benchmark: cargo test --release --test restyle -- --ignored --nocapture"]
 fn class_toggle_benchmark() {
     let (mut core, paragraphs, nodes) = page();
