@@ -1,0 +1,777 @@
+import { parse } from "parse5";
+import {
+  buildInto,
+  cachedList,
+  createInstruction,
+  descendants,
+  document,
+  documentNodes,
+  hitElement,
+  insertIntoDocument,
+  isTextControl,
+  linked,
+  removeNode,
+  replaceAll,
+  retarget,
+  setOwner,
+  slots,
+  SNDocument,
+  SNDocumentType,
+  SNElement,
+  SNShadowRoot,
+  writeAttribute,
+} from "#renderer";
+import { DOMException } from "#web/events";
+import type { HTMLCollection } from "./lists.ts";
+import { createCData, isSecondary } from "./documents.ts";
+import { SVG_NAMESPACE } from "./interfaces.ts";
+import { elementCollection } from "./lists.ts";
+import { invalidCharacter, required } from "./node-members.ts";
+import { installViewTransitions } from "./view-transitions.ts";
+
+const TOKEN = Symbol("DocumentMembers");
+const ENCODING = ["UTF", "8"].join("-");
+const FEATURES =
+  "geolocation ch-ua-full-version-list cross-origin-isolated screen-wake-lock on-device-speech-recognition translator publickey-credentials-get ch-ua-arch bluetooth compute-pressure focus-without-user-activation ch-prefers-reduced-transparency deferred-fetch web-app-installation usb ch-save-data publickey-credentials-create deferred-fetch-minimal ch-downlink ch-ua-form-factors otp-credentials payment ch-ua ch-ua-model ch-ect autoplay camera language-detector private-state-token-issuance digital-credentials-get accelerometer ch-ua-platform-version idle-detection language-model speaker-selection ch-viewport-height captured-surface-control local-fonts ch-ua-platform midi ch-ua-full-version xr-spatial-tracking clipboard-read gamepad display-capture keyboard-map aria-notify local-network ch-ua-high-entropy-values ch-width ch-prefers-reduced-motion encrypted-media local-network-access gyroscope serial ch-rtt ch-ua-mobile window-management unload ch-dpr ch-prefers-color-scheme ch-ua-wow64 fullscreen identity-credentials-get private-state-token-redemption hid summarizer ch-ua-bitness digital-credentials-create storage-access sync-xhr ch-device-memory ch-viewport-width picture-in-picture loopback-network magnetometer clipboard-write media-playback-while-not-visible microphone".split(
+    " ",
+  );
+const EVERYONE = new Set(
+  "focus-without-user-activation ch-save-data deferred-fetch-minimal ch-ua private-state-token-issuance ch-ua-platform gamepad aria-notify ch-ua-high-entropy-values ch-ua-mobile private-state-token-redemption storage-access sync-xhr picture-in-picture media-playback-while-not-visible".split(
+    " ",
+  ),
+);
+const DENIED = new Set(["unload"]);
+const COMMANDS = new Set(
+  "backcolor bold copy createlink cut defaultparagraphseparator delete fontname fontsize forecolor formatblock forwarddelete hilitecolor indent inserthorizontalrule inserthtml insertimage insertlinebreak insertorderedlist insertparagraph inserttext insertunorderedlist italic justifycenter justifyfull justifyleft justifynone justifyright outdent pasteandmatchstyle print redo removeformat selectall strikethrough stylewithcss subscript superscript transpose underline undo unlink unselect usecss findstring".split(
+    " ",
+  ),
+);
+const ALWAYS_ENABLED = new Set([
+  "defaultparagraphseparator",
+  "print",
+  "selectall",
+  "stylewithcss",
+  "usecss",
+  "findstring",
+]);
+const TEXT_ENABLED = new Set([
+  "delete",
+  "forwarddelete",
+  "inserthtml",
+  "insertlinebreak",
+  "insertparagraph",
+  "inserttext",
+  "unselect",
+]);
+const RICH_DISABLED = new Set([
+  "copy",
+  "cut",
+  "insertlinebreak",
+  "insertparagraph",
+  "inserthorizontalrule",
+  "insertorderedlist",
+  "insertunorderedlist",
+  "justifyfull",
+  "justifynone",
+  "justifyright",
+  "pasteandmatchstyle",
+  "redo",
+  "subscript",
+  "superscript",
+  "transpose",
+  "underline",
+  "undo",
+]);
+const STYLE_COMMANDS = new Set([
+  "bold",
+  "italic",
+  "strikethrough",
+  "underline",
+  "subscript",
+  "superscript",
+  "insertorderedlist",
+  "insertunorderedlist",
+]);
+const JUSTIFY = new Set([
+  "justifycenter",
+  "justifyfull",
+  "justifyleft",
+  "justifynone",
+  "justifyright",
+]);
+
+type DocumentState = {
+  modified: Date;
+  xmlVersion: string | null;
+  buffer: string | null;
+};
+
+const states = new WeakMap<SNDocument, DocumentState>();
+
+function stateOf(owner: SNDocument): DocumentState {
+  let found = states.get(owner);
+  if (found == null) {
+    found = {
+      modified: new Date(),
+      xmlVersion: slots(owner).contentType === "text/html" ? null : "1.0",
+      buffer: null,
+    };
+    states.set(owner, found);
+  }
+  return found;
+}
+
+function registry(): unknown {
+  return Reflect.get(globalThis, "customElements");
+}
+
+function failure(method: string): string {
+  return `Failed to execute '${method}' on 'Document': `;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function formatModified(date: Date): string {
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export class FragmentDirective {
+  constructor(token?: symbol) {
+    if (token !== TOKEN) throw new TypeError("Illegal constructor");
+  }
+}
+
+export class PermissionsPolicy {
+  constructor(token?: symbol) {
+    if (token !== TOKEN) throw new TypeError("Illegal constructor");
+  }
+
+  allowsFeature(...args: [feature: string, origin?: string]): boolean {
+    required(args.length, 1, "allowsFeature", "PermissionsPolicy");
+    const [feature, origin] = args;
+    const name = feature;
+    if (!FEATURES.includes(name) || DENIED.has(name)) return false;
+    if (origin === undefined) return true;
+    try {
+      return EVERYONE.has(name) || new URL(origin).origin === ownOrigin();
+    } catch {
+      return false;
+    }
+  }
+
+  features(): Array<string> {
+    return [...FEATURES];
+  }
+
+  allowedFeatures(): Array<string> {
+    return FEATURES.filter((feature) => !DENIED.has(feature));
+  }
+
+  getAllowlistForFeature(...args: [feature: string]): Array<string> {
+    required(args.length, 1, "getAllowlistForFeature", "PermissionsPolicy");
+    const name = args[0];
+    if (!FEATURES.includes(name) || DENIED.has(name)) return [];
+    return [EVERYONE.has(name) ? "*" : ownOrigin()];
+  }
+}
+
+function ownOrigin(): string {
+  try {
+    return new URL(document.URL).origin;
+  } catch {
+    return "null";
+  }
+}
+
+const directives = new WeakMap<SNDocument, FragmentDirective>();
+const policies = new WeakMap<object, PermissionsPolicy>();
+
+export function policyOf(owner: object): PermissionsPolicy {
+  let found = policies.get(owner);
+  if (found == null) {
+    found = new PermissionsPolicy(TOKEN);
+    policies.set(owner, found);
+  }
+  return found;
+}
+
+function isEditable(element: SNElement | null): boolean {
+  for (
+    let current: SNElement | null = element;
+    current != null;
+    current = current.parentElement
+  ) {
+    const value = slots(current).attributes.get("contenteditable");
+    if (value == null) continue;
+    const normalized = value.toLowerCase();
+    if (normalized === "false") return false;
+    if (["", "true", "plaintext-only"].includes(normalized)) return true;
+  }
+  return false;
+}
+
+export function isContentEditable(element: SNElement): boolean {
+  return element.isConnected && isEditable(element);
+}
+
+function editingHost(): SNElement | null {
+  const active = document.activeElement;
+  if (isTextControl(active) || isEditable(active)) return active;
+  return null;
+}
+
+function hasRange(): boolean {
+  return !document.getSelection().isCollapsed;
+}
+
+function isCommandEnabled(command: string): boolean {
+  if (!COMMANDS.has(command)) return false;
+  if (ALWAYS_ENABLED.has(command)) return true;
+  const host = editingHost();
+  if (host == null) return false;
+  if (command === "copy" || command === "cut") return hasRange();
+  if (isTextControl(host)) return TEXT_ENABLED.has(command);
+  return !RICH_DISABLED.has(command);
+}
+
+const LEGACY_SIZES = [10, 13, 16, 18, 24, 32, 48];
+
+function legacySize(pixels: number): string {
+  let best = 0;
+  for (const [index, size] of LEGACY_SIZES.entries())
+    if (Math.abs(size - pixels) < Math.abs((LEGACY_SIZES[best] ?? 0) - pixels))
+      best = index;
+  return String(best + 1);
+}
+
+function styleOf(element: SNElement): CSSStyleDeclaration {
+  const compute: unknown = Reflect.get(globalThis, "getComputedStyle");
+  if (typeof compute !== "function") throw new TypeError("no window");
+  return Reflect.apply(compute, globalThis, [element]) as CSSStyleDeclaration;
+}
+
+function commandValue(command: string): string {
+  if (!COMMANDS.has(command)) return "";
+  if (command === "defaultparagraphseparator") return "div";
+  if (STYLE_COMMANDS.has(command)) return "false";
+  const host = editingHost();
+  if (host == null) return "";
+  if (JUSTIFY.has(command)) return "left";
+  const style = styleOf(host);
+  switch (command) {
+    case "backcolor": {
+      return style.backgroundColor;
+    }
+    case "forecolor": {
+      return style.color;
+    }
+    case "fontname": {
+      return (style.fontFamily.split(",", 1)[0] ?? "")
+        .trim()
+        .replaceAll(/^["']|["']$/g, "");
+    }
+    case "fontsize": {
+      return legacySize(Number(style.fontSize.replace("px", "")));
+    }
+    default: {
+      return "";
+    }
+  }
+}
+
+function isCommandActive(command: string): boolean {
+  return command === "justifyleft" && editingHost() != null;
+}
+
+function hitChain(x: number, y: number): Array<SNElement> {
+  const top = hitElement(x, y);
+  if (top == null) return [];
+  const html = document.documentElement;
+  const found: Array<SNElement> = [];
+  for (const element of [html, ...descendants(html)].toReversed()) {
+    if (element === top) continue;
+    const rect = element.getBoundingClientRect();
+    const style = styleOf(element);
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      x >= rect.left &&
+      x < rect.right &&
+      y >= rect.top &&
+      y < rect.bottom &&
+      style.pointerEvents !== "none" &&
+      style.visibility === "visible"
+    )
+      found.push(element);
+  }
+  const chain = [top, ...found.filter((element) => element !== html)];
+  return chain.includes(html) ? chain : [...chain, html];
+}
+
+function elementsFromPoint(
+  scope: SNDocument | SNShadowRoot,
+  args: Array<unknown>,
+  owner: string,
+): Array<SNElement> {
+  required(args.length, 2, "elementsFromPoint", owner);
+  if (isSecondary(scope)) return [];
+  const chain = hitChain(Number(args[0]), Number(args[1]));
+  if (scope instanceof SNDocument) return chain;
+  const found: Array<SNElement> = [];
+  for (const element of chain) {
+    const target = retarget(element, scope);
+    if (target instanceof SNElement && !found.includes(target))
+      found.push(target);
+  }
+  return found;
+}
+
+function openDocument(owner: SNDocument): void {
+  const state = stateOf(owner);
+  state.buffer = "";
+  if (owner === document) {
+    const html = document.documentElement;
+    for (const child of documentNodes(owner))
+      if (child !== html) child.remove();
+    for (const name of html.getAttributeNames())
+      writeAttribute(html, name, null);
+    replaceAll(html, []);
+    return;
+  }
+  for (const child of documentNodes(owner)) child.remove();
+}
+
+function write(owner: SNDocument, method: string, text: string): void {
+  if (slots(owner).contentType !== "text/html")
+    throw new DOMException(
+      `${failure(method)}Only HTML documents support write().`,
+      "InvalidStateError",
+    );
+  const state = stateOf(owner);
+  if (state.buffer == null) openDocument(owner);
+  state.buffer = `${state.buffer ?? ""}${text}`;
+  render(owner, state.buffer);
+}
+
+function render(owner: SNDocument, markup: string): void {
+  const parsed = parse(markup);
+  if (owner === document) {
+    const html = document.documentElement;
+    const root = parsed.childNodes.find((node) => node.nodeName === "html");
+    replaceAll(html, []);
+    if (root != null && "childNodes" in root) {
+      if ("attrs" in root)
+        for (const { name, value } of root.attrs)
+          writeAttribute(html, name, value);
+      buildInto(html, root.childNodes, false);
+    }
+    return;
+  }
+  for (const child of documentNodes(owner)) child.remove();
+  const holder = document.createDocumentFragment();
+  buildInto(holder, parsed.childNodes, false);
+  const doctype = parsed.childNodes.find(
+    (node) => node.nodeName === "#documentType",
+  );
+  if (doctype != null && "name" in doctype)
+    insertIntoDocument(
+      owner,
+      [linked(new SNDocumentType(doctype.name, "", ""))],
+      null,
+      "",
+    );
+  for (const child of holder.childNodes) {
+    removeNode(linked(child));
+    insertIntoDocument(owner, [child], null, "");
+  }
+}
+
+function tagNameNS(
+  root: SNElement | null,
+  owner: object,
+  namespace: unknown,
+  localName: unknown,
+  isRootIncluded: boolean,
+): HTMLCollection {
+  const key = `tagNS:${String(namespace)}:${String(localName)}`;
+  return cachedList(owner, key, () =>
+    elementCollection(() => {
+      if (root == null) return [];
+      const candidates = isRootIncluded
+        ? [root, ...descendants(root)]
+        : [...descendants(root)];
+      return candidates.filter((element) =>
+        isNamespaceMatch(element, namespace, localName),
+      );
+    }, true),
+  );
+}
+
+function method(
+  owner: string,
+  name: string,
+  needed: number,
+  run: (self: never, args: Array<unknown>) => unknown,
+): PropertyDescriptor {
+  const value = {
+    [name](this: never, ...args: Array<unknown>): unknown {
+      required(args.length, needed, name, owner);
+      return run(this, args);
+    },
+  }[name];
+  if (value == null) throw new Error(`no method ${name}`);
+  Object.defineProperty(value, "length", { value: needed });
+  return { configurable: true, enumerable: true, writable: true, value };
+}
+
+function getter(get: (self: never) => unknown): PropertyDescriptor {
+  return {
+    configurable: true,
+    enumerable: true,
+    get(this: never): unknown {
+      return get(this);
+    },
+  };
+}
+
+async function rejection(name: string, message: string): Promise<never> {
+  throw new DOMException(message, name);
+}
+
+function documentDescriptors(): PropertyDescriptorMap {
+  return {
+    characterSet: getter(() => ENCODING),
+    charset: getter(() => ENCODING),
+    inputEncoding: getter(() => ENCODING),
+    lastModified: getter((self: SNDocument) =>
+      formatModified(stateOf(self).modified),
+    ),
+    xmlEncoding: getter(() => null),
+    xmlVersion: {
+      configurable: true,
+      enumerable: true,
+      get(this: SNDocument): string | null {
+        return stateOf(this).xmlVersion;
+      },
+      set(this: SNDocument, value: unknown): void {
+        stateOf(this).xmlVersion = value == null ? null : String(value);
+      },
+    },
+    rootElement: getter((self: SNDocument) => {
+      const root = self.documentElement;
+      return root.namespaceURI === SVG_NAMESPACE && root.localName === "svg"
+        ? root
+        : null;
+    }),
+    wasDiscarded: getter(() => false),
+    prerendering: getter(() => false),
+    customElementRegistry: getter((self: SNDocument) =>
+      isSecondary(self) ? null : registry(),
+    ),
+    fragmentDirective: getter((self: SNDocument) => {
+      let found = directives.get(self);
+      if (found == null) {
+        found = new FragmentDirective(TOKEN);
+        directives.set(self, found);
+      }
+      return found;
+    }),
+    featurePolicy: getter((self: SNDocument) => policyOf(self)),
+    pointerLockElement: getter(() => null),
+    exitPointerLock: method("Document", "exitPointerLock", 0, () => {}),
+    pictureInPictureElement: getter(() => null),
+    pictureInPictureEnabled: getter((self: SNDocument) => !isSecondary(self)),
+    exitPictureInPicture: method(
+      "Document",
+      "exitPictureInPicture",
+      0,
+      async () =>
+        rejection(
+          "InvalidStateError",
+          `${failure("exitPictureInPicture")}There is no Picture-in-Picture element in this document.`,
+        ),
+    ),
+    hasStorageAccess: method(
+      "Document",
+      "hasStorageAccess",
+      0,
+      async (self: SNDocument) =>
+        isSecondary(self)
+          ? rejection(
+              "InvalidStateError",
+              "hasStorageAccess: Cannot be used unless the document is fully active.",
+            )
+          : Promise.resolve(false),
+    ),
+    hasUnpartitionedCookieAccess: method(
+      "Document",
+      "hasUnpartitionedCookieAccess",
+      0,
+      async () => false,
+    ),
+    requestStorageAccess: method(
+      "Document",
+      "requestStorageAccess",
+      0,
+      async () =>
+        rejection("NotAllowedError", "requestStorageAccess not allowed"),
+    ),
+    captureEvents: method("Document", "captureEvents", 0, () => {}),
+    releaseEvents: method("Document", "releaseEvents", 0, () => {}),
+    clear: method("Document", "clear", 0, () => {}),
+    ariaNotify: method("Document", "ariaNotify", 1, () => {}),
+    queryCommandSupported: method(
+      "Document",
+      "queryCommandSupported",
+      1,
+      (self: SNDocument, [command]) =>
+        !isSecondary(self) && COMMANDS.has(String(command).toLowerCase()),
+    ),
+    queryCommandEnabled: method(
+      "Document",
+      "queryCommandEnabled",
+      1,
+      (self: SNDocument, [command]) =>
+        !isSecondary(self) && isCommandEnabled(String(command).toLowerCase()),
+    ),
+    queryCommandState: method(
+      "Document",
+      "queryCommandState",
+      1,
+      (self: SNDocument, [command]) =>
+        !isSecondary(self) && isCommandActive(String(command).toLowerCase()),
+    ),
+    queryCommandIndeterm: method(
+      "Document",
+      "queryCommandIndeterm",
+      1,
+      () => false,
+    ),
+    queryCommandValue: method(
+      "Document",
+      "queryCommandValue",
+      1,
+      (self: SNDocument, [command]) =>
+        isSecondary(self) ? "" : commandValue(String(command).toLowerCase()),
+    ),
+    webkitHidden: getter((self: SNDocument) => self.hidden),
+    webkitVisibilityState: getter((self: SNDocument) => self.visibilityState),
+    webkitIsFullScreen: getter(
+      (self: SNDocument) => fullscreenOf(self) != null,
+    ),
+    webkitCurrentFullScreenElement: getter(fullscreenOf),
+    webkitFullscreenElement: getter(fullscreenOf),
+    webkitFullscreenEnabled: getter((self: SNDocument) =>
+      Reflect.get(self, "fullscreenEnabled"),
+    ),
+    webkitCancelFullScreen: method(
+      "Document",
+      "webkitCancelFullScreen",
+      0,
+      exitQuietly,
+    ),
+    webkitExitFullscreen: method(
+      "Document",
+      "webkitExitFullscreen",
+      0,
+      exitQuietly,
+    ),
+    elementsFromPoint: method(
+      "Document",
+      "elementsFromPoint",
+      2,
+      (self: SNDocument, args) => elementsFromPoint(self, args, "Document"),
+    ),
+    getElementsByTagNameNS: method(
+      "Document",
+      "getElementsByTagNameNS",
+      2,
+      (self: SNDocument, [namespace, local]) =>
+        tagNameNS(self.documentElement, self, namespace, local, true),
+    ),
+    open: {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: function open(this: SNDocument, ...args: Array<unknown>): unknown {
+        if (args.length >= 3)
+          return Reflect.apply(
+            Reflect.get(globalThis, "open") as (
+              ...values: Array<unknown>
+            ) => unknown,
+            globalThis,
+            args,
+          );
+        if (slots(this).contentType !== "text/html")
+          throw new DOMException(
+            `${failure("open")}Only HTML documents support open().`,
+            "InvalidStateError",
+          );
+        openDocument(this);
+        return this;
+      },
+    },
+    close: method("Document", "close", 0, (self: SNDocument) => {
+      if (slots(self).contentType !== "text/html")
+        throw new DOMException(
+          `${failure("close")}Only HTML documents support close().`,
+          "InvalidStateError",
+        );
+      stateOf(self).buffer = null;
+    }),
+    write: method("Document", "write", 0, (self: SNDocument, args) => {
+      write(self, "write", args.map(String).join(""));
+    }),
+    writeln: method("Document", "writeln", 0, (self: SNDocument, args) => {
+      write(self, "writeln", `${args.map(String).join("")}\n`);
+    }),
+    createCDATASection: method(
+      "Document",
+      "createCDATASection",
+      1,
+      (self: SNDocument, [data]) => {
+        if (slots(self).contentType === "text/html")
+          throw new DOMException(
+            `${failure("createCDATASection")}This operation is not supported for HTML documents.`,
+            "NotSupportedError",
+          );
+        const text = String(data);
+        if (text.includes("]]>"))
+          throw new DOMException(
+            `${failure("createCDATASection")}String cannot contain ']]>' since that is the end delimiter of a CData section.`,
+            "InvalidCharacterError",
+          );
+        return createCData(self, text);
+      },
+    ),
+    createProcessingInstruction: method(
+      "Document",
+      "createProcessingInstruction",
+      2,
+      (self: SNDocument, [target, data]) => {
+        const name = String(target);
+        if (name === "" || invalidCharacter(name, true) != null)
+          throw new DOMException(
+            `${failure("createProcessingInstruction")}The target provided ('${name}') is not a valid name.`,
+            "InvalidCharacterError",
+          );
+        const text = String(data);
+        if (text.includes("?>"))
+          throw new DOMException(
+            `${failure("createProcessingInstruction")}The data provided ('${text}') contains '?>'.`,
+            "InvalidCharacterError",
+          );
+        const created = createInstruction(name, text);
+        setOwner(created, self);
+        return created;
+      },
+    ),
+  };
+}
+
+async function exitSilently(self: SNDocument): Promise<void> {
+  const exit = Reflect.get(self, "exitFullscreen") as () => Promise<void>;
+  try {
+    await Reflect.apply(exit, self, []);
+  } catch {}
+}
+
+function exitQuietly(self: SNDocument): void {
+  if (Reflect.get(self, "fullscreenElement") != null) void exitSilently(self);
+}
+
+function fullscreenOf(self: SNDocument): unknown {
+  return Reflect.get(self, "fullscreenElement");
+}
+
+function isNamespaceMatch(
+  element: SNElement,
+  namespace: unknown,
+  local: unknown,
+): boolean {
+  const wanted =
+    namespace == null || namespace === "" ? null : String(namespace);
+  return (
+    (wanted === "*" || element.namespaceURI === wanted) &&
+    (local === "*" || element.localName === String(local))
+  );
+}
+
+function shadowDescriptors(): PropertyDescriptorMap {
+  return {
+    elementsFromPoint: method(
+      "ShadowRoot",
+      "elementsFromPoint",
+      2,
+      (self: SNShadowRoot, args) => elementsFromPoint(self, args, "ShadowRoot"),
+    ),
+    fullscreenElement: {
+      configurable: true,
+      enumerable: true,
+      get(this: SNShadowRoot): unknown {
+        const element = Reflect.get(
+          document,
+          "fullscreenElement",
+        ) as SNElement | null;
+        if (element == null) return null;
+        const target = retarget(element, this);
+        return target instanceof SNElement && target.getRootNode() === this
+          ? target
+          : null;
+      },
+      set(): void {},
+    },
+    getAnimations: method(
+      "ShadowRoot",
+      "getAnimations",
+      0,
+      (self: SNShadowRoot) =>
+        (
+          document.getAnimations() as Array<{
+            effect: { target: SNElement | null } | null;
+          }>
+        ).filter((animation) => {
+          const target = animation.effect?.target;
+          return target?.getRootNode() === self;
+        }),
+    ),
+    getSelection: method("ShadowRoot", "getSelection", 0, () =>
+      document.getSelection(),
+    ),
+    pictureInPictureElement: getter(() => null),
+    pointerLockElement: getter(() => null),
+    customElementRegistry: getter(registry),
+  };
+}
+
+function elementDescriptors(): PropertyDescriptorMap {
+  return {
+    getElementsByTagNameNS: method(
+      "Element",
+      "getElementsByTagNameNS",
+      2,
+      (self: SNElement, [namespace, local]) =>
+        tagNameNS(self, self, namespace, local, false),
+    ),
+  };
+}
+
+export function installDocumentMembers(): void {
+  Object.defineProperties(SNDocument.prototype, documentDescriptors());
+  Object.defineProperties(SNShadowRoot.prototype, shadowDescriptors());
+  Object.defineProperties(SNElement.prototype, elementDescriptors());
+  for (const type of [FragmentDirective, PermissionsPolicy]) {
+    for (const name of Object.getOwnPropertyNames(type.prototype))
+      if (name !== "constructor")
+        Object.defineProperty(type.prototype, name, { enumerable: true });
+    Object.defineProperty(type.prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: type.name,
+    });
+  }
+  installViewTransitions();
+}
+
+export const documentGlobals = { FragmentDirective };

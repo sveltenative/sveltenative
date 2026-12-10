@@ -174,6 +174,7 @@ export default antfu(
     files: [
       "packages/core/test/fixtures/dom-probes.ts",
       "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/method-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",
@@ -193,7 +194,10 @@ export default antfu(
     },
   },
   {
-    files: ["packages/core/test/fixtures/error-probes.ts"],
+    files: [
+      "packages/core/test/fixtures/error-probes.ts",
+      "packages/core/test/fixtures/method-probes.ts",
+    ],
     rules: {
       "ts/no-deprecated": "off",
       "ts/unbound-method": "off",

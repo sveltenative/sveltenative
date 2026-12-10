@@ -16,6 +16,7 @@ import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { DOMRectList } from "./web/geometry.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
+import { installDocumentMembers } from "./dom/document-members.ts";
 import { installDocuments } from "./dom/documents.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import {
@@ -73,6 +74,7 @@ import {
 } from "./dom/token-list.ts";
 import { ValidityState } from "./dom/validity-state.ts";
 import { windowTarget } from "./dom/window-target.ts";
+import { installXPath } from "./dom/xpath.ts";
 import {
   dateTemporal,
   isTemporal,
@@ -704,7 +706,8 @@ type NodeKind =
   | "fragment"
   | "doctype"
   | "attribute"
-  | "instruction";
+  | "instruction"
+  | "cdata";
 
 class NodeSlots {
   parent: SNParent | null = null;
@@ -715,7 +718,7 @@ class NodeSlots {
   first: SNChild | null = null;
   last: SNChild | null = null;
   readonly nodeId: number;
-  readonly kind: NodeKind;
+  kind: NodeKind;
 
   constructor(nodeId: number, kind: NodeKind) {
     this.nodeId = nodeId;
@@ -861,6 +864,7 @@ const NODE_TYPES: Record<NodeKind | "document", number> = {
   element: 1,
   attribute: 2,
   text: 3,
+  cdata: 4,
   instruction: 7,
   comment: 8,
   document: 9,
@@ -878,6 +882,9 @@ function nodeNameOf(node: SNNode): string {
     }
     case "text": {
       return "#text";
+    }
+    case "cdata": {
+      return "#cdata-section";
     }
     case "comment": {
       return "#comment";
@@ -2874,12 +2881,65 @@ function serializedTag(element: SNElement): string {
     : `${prefix}:${tag}`;
 }
 
-function serialize(node: SNChild, options?: HTMLOptions): string {
-  if (node instanceof SNText) return escapeText(node.data);
+function escapeXML(text: string, isAttribute: boolean): string {
+  const escaped = text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return isAttribute ? escaped.replaceAll('"', "&quot;") : escaped;
+}
+
+function serializeLeaf(node: SNNode, isXML: boolean): string | null {
+  if (node instanceof SNText)
+    return slots(node).kind === "cdata"
+      ? `<![CDATA[${node.data}]]>`
+      : isXML
+        ? escapeXML(node.data, false)
+        : escapeText(node.data);
   if (node instanceof SNComment) return `<!--${node.data}-->`;
-  const instruction: SNNode = node;
-  if (instruction instanceof SNProcessingInstruction)
-    return `<?${instruction.target} ${instruction.data}>`;
+  if (node instanceof SNProcessingInstruction)
+    return `<?${node.target} ${node.data}?>`;
+  return null;
+}
+
+function serializeXML(
+  node: SNNode,
+  scope: ReadonlyMap<string | null, string | null>,
+): string {
+  const leaf = serializeLeaf(node, true);
+  if (leaf != null) return leaf;
+  if (!(node instanceof SNElement))
+    return [...nodesOf(node)]
+      .map((child) => serializeXML(child, scope))
+      .join("");
+  const { prefix, namespaceURI, attributes } = slots(node);
+  const inner = new Map(scope);
+  let text = `<${prefix == null ? node.localName : `${prefix}:${node.localName}`}`;
+  if (
+    !(prefix == null && namespaceURI == null) &&
+    inner.get(prefix) !== namespaceURI
+  ) {
+    inner.set(prefix, namespaceURI);
+    text += ` ${prefix == null ? "xmlns" : `xmlns:${prefix}`}="${escapeXML(namespaceURI ?? "", true)}"`;
+  }
+  for (const [name, value] of attributes.entries())
+    text += ` ${name}="${escapeXML(value, true)}"`;
+  const children = [...nodesOf(node)];
+  if (children.length === 0) {
+    if (namespaceURI !== HTML_NAMESPACE) return `${text}/>`;
+    if (VOID_TAGS.has(node.localName)) return `${text} />`;
+  }
+  return `${text}>${children.map((child) => serializeXML(child, inner)).join("")}</${prefix == null ? node.localName : `${prefix}:${node.localName}`}>`;
+}
+
+function isXMLOwned(node: SNNode): boolean {
+  return foreign.isPresent && slots(ownerOf(node)).contentType !== "text/html";
+}
+
+function serialize(node: SNChild, options?: HTMLOptions): string {
+  if (isXMLOwned(node)) return serializeXML(node, new Map([[null, null]]));
+  const leaf = serializeLeaf(node, false);
+  if (leaf != null || !(node instanceof SNElement)) return leaf ?? "";
   const open = openTag(node);
   if (VOID_TAGS.has(slots(node).tag)) return open;
   return `${open}${shadowHTML(node, options)}${childrenHTML(templateContent(node) ?? node, options)}</${serializedTag(node)}>`;
@@ -8422,3 +8482,5 @@ export default createRenderer<{
 installTextSelection();
 installNodeMembers();
 installDocuments();
+installXPath();
+installDocumentMembers();

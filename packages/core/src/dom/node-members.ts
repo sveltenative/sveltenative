@@ -44,7 +44,10 @@ const ATTRIBUTE_INVALID = /[\0\t\n\f\r />=]/;
 const ELEMENT_INVALID = /[\0\t\n\f\r />]/;
 const ELEMENT_TAIL = /[^\w\-.:\u{80}-\u{10FFFF}]/u;
 
-function invalidCharacter(name: string, isElement: boolean): string | null {
+export function invalidCharacter(
+  name: string,
+  isElement: boolean,
+): string | null {
   if (!isElement) return ATTRIBUTE_INVALID.exec(name)?.[0] ?? null;
   const first = name[0] ?? "";
   if (/[a-z]/i.test(first)) return ELEMENT_INVALID.exec(name)?.[0] ?? null;
@@ -404,7 +407,110 @@ function method(
   return { configurable: true, enumerable: true, writable: true, value };
 }
 
+const PSEUDO_ATTRIBUTE = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+
+function pseudoAttributes(data: string): Map<string, string> {
+  const found = new Map<string, string>();
+  let position = 0;
+  for (;;) {
+    PSEUDO_ATTRIBUTE.lastIndex = position;
+    const match = PSEUDO_ATTRIBUTE.exec(data);
+    if (match == null) break;
+    const [, name = "", double, single] = match;
+    if (found.has(name)) return new Map<string, string>();
+    found.set(name, decode(double ?? single ?? ""));
+    position = PSEUDO_ATTRIBUTE.lastIndex;
+  }
+  return data.slice(position).trim() === "" ? found : new Map<string, string>();
+}
+
+function decode(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function writePseudo(
+  instruction: SNProcessingInstruction,
+  entries: Map<string, string>,
+): void {
+  instruction.data = [...entries]
+    .map(
+      ([name, value]) =>
+        `${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"`,
+    )
+    .join(" ");
+}
+
+function installInstructionMembers(): void {
+  const owner = "ProcessingInstruction";
+  Object.defineProperties(SNProcessingInstruction.prototype, {
+    sheet: { configurable: true, enumerable: true, get: (): null => null },
+    getAttribute: method(
+      owner,
+      "getAttribute",
+      1,
+      (self: SNProcessingInstruction, [name]) =>
+        pseudoAttributes(self.data).get(String(name)) ?? null,
+    ),
+    getAttributeNames: method(
+      owner,
+      "getAttributeNames",
+      0,
+      (self: SNProcessingInstruction) => [
+        ...pseudoAttributes(self.data).keys(),
+      ],
+    ),
+    hasAttribute: method(
+      owner,
+      "hasAttribute",
+      1,
+      (self: SNProcessingInstruction, [name]) =>
+        pseudoAttributes(self.data).has(String(name)),
+    ),
+    hasAttributes: method(
+      owner,
+      "hasAttributes",
+      0,
+      (self: SNProcessingInstruction) => pseudoAttributes(self.data).size > 0,
+    ),
+    setAttribute: method(
+      owner,
+      "setAttribute",
+      2,
+      (self: SNProcessingInstruction, [name, value]) => {
+        const entries = pseudoAttributes(self.data);
+        entries.set(String(name), String(value));
+        writePseudo(self, entries);
+      },
+    ),
+    removeAttribute: method(
+      owner,
+      "removeAttribute",
+      1,
+      (self: SNProcessingInstruction, [name]) => {
+        const entries = pseudoAttributes(self.data);
+        if (entries.delete(String(name))) writePseudo(self, entries);
+      },
+    ),
+    toggleAttribute: method(
+      owner,
+      "toggleAttribute",
+      1,
+      (self: SNProcessingInstruction, [name, force]) => {
+        const entries = pseudoAttributes(self.data);
+        if (force !== true && entries.delete(String(name)))
+          writePseudo(self, entries);
+      },
+    ),
+  });
+}
+
 export function installNodeMembers(): void {
+  installInstructionMembers();
   Object.defineProperties(SNNode.prototype, {
     isEqualNode: method(
       "Node",
@@ -621,10 +727,14 @@ function installAttributeMembers(): void {
       "Document",
       "createAttribute",
       1,
-      (_self: SNDocument, [value]) => {
+      (self: SNDocument, [value]) => {
         const name = String(value);
         checkAttributeName(name, failure("createAttribute", "Document"));
-        return createAttr(name.toLowerCase(), null, null);
+        return createAttr(
+          slots(self).contentType === "text/html" ? name.toLowerCase() : name,
+          null,
+          null,
+        );
       },
     ),
     createAttributeNS: method(

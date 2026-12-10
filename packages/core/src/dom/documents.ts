@@ -16,10 +16,12 @@ import {
   SNDocumentType,
   SNElement,
   SNProcessingInstruction,
+  SNText,
   textOf,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
+import { documentGlobals } from "./document-members.ts";
 import {
   defineInterface,
   HTML_NAMESPACE,
@@ -27,12 +29,29 @@ import {
 } from "./interfaces.ts";
 import { elementCollection, nodeList } from "./lists.ts";
 import { qualifyName, required } from "./node-members.ts";
+import { viewTransitionGlobals } from "./view-transitions.ts";
+import { xpathGlobals } from "./xpath.ts";
 
 const TOKEN = Symbol("DOMImplementation");
 const implementations = new WeakMap<object, DOMImplementation>();
 const owners = new WeakMap<DOMImplementation, SNDocument>();
 
-const types: { xml: Interface | null } = { xml: null };
+const types: { xml: Interface | null; cdata: Interface | null } = {
+  xml: null,
+  cdata: null,
+};
+
+function cdataSection(): Interface {
+  types.cdata ??= defineInterface("CDATASection", SNText);
+  return types.cdata;
+}
+
+export function createCData(owner: SNDocument, data: string): SNText {
+  const created = owner.createTextNode(data);
+  slots(created).kind = "cdata";
+  Object.setPrototypeOf(created, cdataSection().prototype);
+  return created;
+}
 
 function xmlDocument(): Interface {
   types.xml ??= defineInterface("XMLDocument", SNDocument);
@@ -398,5 +417,9 @@ export function methodGlobals(): Record<string, unknown> {
     ProcessingInstruction: SNProcessingInstruction,
     DOMImplementation,
     XMLDocument: xmlDocument(),
+    CDATASection: cdataSection(),
+    ...xpathGlobals,
+    ...viewTransitionGlobals,
+    ...documentGlobals,
   };
 }

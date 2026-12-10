@@ -571,4 +571,577 @@ export const methodProbes: Record<string, () => unknown> = {
     out.thrown = attributeErrors.length;
     return out;
   },
+
+  secondaryDocuments() {
+    const secondaryErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        secondaryErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const kind = (value: unknown): unknown =>
+      value != null && typeof value === "object"
+        ? Object.prototype.toString.call(value)
+        : value;
+    const { implementation } = document;
+    const html = implementation.createHTMLDocument("Title");
+    const xml = implementation.createDocument("urn:x", "p:root", null);
+    const doctype = implementation.createDocumentType(
+      "svg:svg",
+      "-//W3C",
+      "http://x",
+    );
+    const keys = [
+      "visibilityState",
+      "hidden",
+      "readyState",
+      "contentType",
+      "characterSet",
+      "URL",
+      "documentURI",
+      "cookie",
+      "activeElement",
+      "scrollingElement",
+      "defaultView",
+      "location",
+      "title",
+      "doctype",
+      "rootElement",
+      "xmlVersion",
+      "xmlEncoding",
+      "pictureInPictureEnabled",
+      "customElementRegistry",
+    ] as const;
+    const read = (target: Document): Array<unknown> =>
+      keys.map((key) => attempt(() => kind(Reflect.get(target, key))));
+    html.body.innerHTML = '<p id="a" class="c" name="n">x</p><img name="i">';
+    const lookup = (method: string, value: string): unknown =>
+      Reflect.apply(
+        Reflect.get(html, method) as (argument: string) => unknown,
+        html,
+        [value],
+      );
+    const moved = html.createElement("span");
+    html.body.append(moved);
+    document.body.append(moved);
+    const out = {
+      html: read(html),
+      xml: read(xml),
+      implementation: [
+        kind(implementation),
+        implementation === document.implementation,
+        implementation.hasFeature(),
+        Object.getOwnPropertyNames(DOMImplementation.prototype).toSorted(
+          (left, right) => left.localeCompare(right),
+        ),
+        [doctype.name, doctype.publicId, doctype.systemId, doctype.parentNode],
+        doctype.ownerDocument === document,
+      ],
+      structure: [
+        html.documentElement.outerHTML,
+        html.childNodes.length,
+        html.doctype?.name,
+        html.body.ownerDocument === html,
+        html.head.parentNode === html.documentElement,
+        html.documentElement.parentNode === html,
+        html.body.isConnected,
+        html.body.getRootNode() === html,
+        html.createElement("div").ownerDocument === html,
+        (lookup("getElementById", "a") as Element | null)?.tagName,
+        html.querySelector("p")?.className,
+        html.querySelectorAll("*").length,
+        (lookup("getElementsByTagName", "*") as HTMLCollection).length,
+        (lookup("getElementsByClassName", "c") as HTMLCollection).length,
+        (lookup("getElementsByName", "n") as NodeList).length,
+        moved.ownerDocument === document,
+        html.body.contains(moved),
+      ],
+      xmlStructure: [
+        xml.documentElement.outerHTML,
+        xml.childNodes.length,
+        xml.createElement("Foo").tagName,
+        xml.createElement("Foo").namespaceURI,
+        xml.createAttribute("AbC").name,
+        xml.head,
+        xml.body,
+        kind(xml),
+        kind(html),
+        attempt(() => xml.createCDATASection("a]]>b")),
+        attempt(() => {
+          const section = xml.createCDATASection("cd");
+          const element = xml.createElement("e");
+          element.append(section);
+          return [
+            section.nodeName,
+            section.nodeType,
+            element.getHTML(),
+            element.textContent,
+            Object.getPrototypeOf(CDATASection.prototype) === Text.prototype,
+            kind(section),
+          ];
+        }),
+      ],
+      titles: [
+        attempt(() => {
+          html.title = "Renamed";
+          return [html.title, html.head.getHTML()];
+        }),
+        attempt(() => {
+          const bare = implementation.createHTMLDocument();
+          bare.head.remove();
+          bare.title = "Z";
+          return [bare.title, bare.documentElement.outerHTML];
+        }),
+      ],
+      errors: [
+        attempt(() => implementation.createDocumentType("a>", "", "")),
+        attempt(() => implementation.createDocument("urn:x", "a b")),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(implementation, "createDocument") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            implementation,
+            ["urn:x", "a", 5],
+          ),
+        ),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(implementation, "createDocument") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            implementation,
+            ["urn:x"],
+          ),
+        ),
+      ],
+      writes: [
+        attempt(() => xml.open()),
+        attempt(() => {
+          xml.write("a");
+          return null;
+        }),
+        attempt(() => {
+          const written = implementation.createHTMLDocument("t");
+          const isOpened = written.open() === written;
+          const empty = [written.childNodes.length, written.documentElement];
+          written.write("<p>a");
+          const first = written.documentElement.outerHTML;
+          written.write("b</p><i>");
+          written.writeln("c");
+          written.close();
+          const closed = written.documentElement.outerHTML;
+          written.write("<!doctype html><b>z");
+          return [
+            isOpened,
+            empty,
+            first,
+            closed,
+            written.documentElement.outerHTML,
+            written.doctype?.name,
+          ];
+        }),
+      ],
+      thrown: secondaryErrors.length,
+    };
+    moved.remove();
+    return out;
+  },
+  xpath() {
+    const xpathErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        xpathErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div id="a"><p>one</p><p>two</p><svg><circle r="1"></circle></svg></div>';
+    document.body.append(host);
+    const iterate = (result: XPathResult): Array<string> => {
+      const names: Array<string> = [];
+      for (
+        let node = result.iterateNext();
+        node != null;
+        node = result.iterateNext()
+      )
+        names.push(node.nodeName);
+      return names;
+    };
+    const snapshot = document.evaluate(
+      "//p",
+      document,
+      null,
+      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+      null,
+    );
+    const describe = (expression: string): unknown =>
+      attempt(() => {
+        const result = document.evaluate(expression, document);
+        switch (result.resultType) {
+          case 1: {
+            return [1, result.numberValue];
+          }
+          case 2: {
+            return [2, result.stringValue];
+          }
+          case 3: {
+            return [3, result.booleanValue];
+          }
+          default: {
+            return [result.resultType, iterate(result)];
+          }
+        }
+      });
+    const live = document.evaluate("//p", document, null, 4, null);
+    host.append("z");
+    const out = {
+      snapshot: [
+        snapshot.resultType,
+        snapshot.snapshotLength,
+        snapshot.snapshotItem(1)?.textContent,
+        snapshot.snapshotItem(5),
+        snapshot.invalidIteratorState,
+        attempt(() => snapshot.iterateNext()),
+        attempt(() => snapshot.numberValue),
+        attempt(() => snapshot.stringValue),
+        attempt(() => snapshot.booleanValue),
+        attempt(() => snapshot.singleNodeValue),
+      ],
+      values: [
+        "count(//p)",
+        "string(//p)",
+        "1=1",
+        "//p",
+        "//P",
+        "//circle",
+        "//svg:circle",
+        "//div[@id='a']/@id",
+        "name(//div[@id='a'])",
+      ].map((expression) => describe(expression)),
+      errors: [
+        attempt(() => document.evaluate("//[", document)),
+        attempt(() => document.createExpression("//[")),
+        attempt(() => document.evaluate("//x:p", document)),
+        attempt(() => document.evaluate("1", document, null, 7, null)),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(document, "evaluate") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            document,
+            ["//p", {}],
+          ),
+        ),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(document, "evaluate") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            document,
+            ["//p"],
+          ),
+        ),
+        attempt(() => live.iterateNext()),
+        live.invalidIteratorState,
+        attempt(() => new XPathEvaluator().evaluate("1", document).numberValue),
+        attempt(() => Reflect.construct(XPathResult, [])),
+      ],
+      first: attempt(
+        () =>
+          document.evaluate("//p", document, null, 9, null).singleNodeValue
+            ?.textContent,
+      ),
+      resolver: [
+        document.createNSResolver(document.body) === document.body,
+        document.evaluate("count(//p)", host, () => null).numberValue,
+        document
+          .createExpression("count(.//p)")
+          .evaluate(host, XPathResult.NUMBER_TYPE).numberValue,
+      ],
+      shapes: [
+        Object.getOwnPropertyNames(XPathResult.prototype).toSorted(
+          (left, right) => left.localeCompare(right),
+        ),
+        Object.getOwnPropertyNames(XPathExpression.prototype),
+        Reflect.get(Reflect.get(document, "evaluate"), "length"),
+      ],
+      thrown: xpathErrors.length,
+    };
+    host.remove();
+    return out;
+  },
+  documentMisc() {
+    const miscErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        miscErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const kind = (value: unknown): unknown =>
+      value != null && typeof value === "object"
+        ? Object.prototype.toString.call(value)
+        : value;
+    const policy = Reflect.get(document, "featurePolicy") as {
+      features: () => Array<string>;
+      allowedFeatures: () => Array<string>;
+      allowsFeature: (feature: string, origin?: string) => boolean;
+      getAllowlistForFeature: (feature: string) => Array<string>;
+    };
+    const instruction = document.createProcessingInstruction(
+      "xml-stylesheet",
+      "c='1' a='2' b='3'",
+    );
+    const broken = document.createProcessingInstruction("x", "one two");
+    const holder = document.createElement("div");
+    holder.append(instruction, "x");
+    const commands = [
+      "bold",
+      "copy",
+      "paste",
+      "selectAll",
+      "insertText",
+      "defaultParagraphSeparator",
+      "BOLD",
+      "foo",
+    ];
+    return {
+      values: [
+        document.characterSet,
+        document.charset,
+        document.inputEncoding,
+        /^\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d$/.test(document.lastModified),
+        Reflect.get(document, "xmlEncoding"),
+        Reflect.get(document, "xmlVersion"),
+        document.rootElement,
+        Reflect.get(document, "wasDiscarded"),
+        Reflect.get(document, "prerendering"),
+        document.activeViewTransition,
+        document.customElementRegistry === customElements,
+        kind(document.fragmentDirective),
+        document.pointerLockElement,
+        document.pictureInPictureElement,
+        document.pictureInPictureEnabled,
+        Reflect.get(document, "webkitHidden"),
+        Reflect.get(document, "webkitVisibilityState"),
+        Reflect.get(document, "webkitIsFullScreen"),
+        Reflect.get(document, "webkitCurrentFullScreenElement"),
+        Reflect.get(document, "webkitFullscreenElement"),
+        Reflect.get(document, "webkitFullscreenEnabled"),
+        document.captureEvents(),
+        document.releaseEvents(),
+        document.clear(),
+        document.exitPointerLock(),
+        Reflect.apply(
+          Reflect.get(document, "ariaNotify") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          document,
+          ["hello"],
+        ),
+        Reflect.apply(
+          Reflect.get(document, "webkitExitFullscreen") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          document,
+          [],
+        ),
+        Reflect.apply(
+          Reflect.get(document, "webkitCancelFullScreen") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          document,
+          [],
+        ),
+      ],
+      policy: [
+        kind(policy),
+        policy.features().length,
+        policy.allowedFeatures().length,
+        policy.allowsFeature("camera"),
+        policy.allowsFeature("unload"),
+        policy.allowsFeature("bogus"),
+        policy.allowsFeature("camera", "http://app.test"),
+        policy.allowsFeature("camera", "http://other.test"),
+        policy.getAllowlistForFeature("camera"),
+        policy.getAllowlistForFeature("gamepad"),
+        policy.getAllowlistForFeature("unload"),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(policy, "allowsFeature") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            policy,
+            [],
+          ),
+        ),
+      ],
+      commands: commands.map((command) => [
+        document.queryCommandSupported(command),
+        document.queryCommandEnabled(command),
+        document.queryCommandState(command),
+        document.queryCommandIndeterm(command),
+        document.queryCommandValue(command),
+      ]),
+      instruction: [
+        holder.getHTML(),
+        holder.textContent,
+        Reflect.apply(
+          Reflect.get(instruction, "getAttribute") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          instruction,
+          ["a"],
+        ),
+        Reflect.apply(
+          Reflect.get(instruction, "getAttributeNames") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          instruction,
+          [],
+        ),
+        Reflect.apply(
+          Reflect.get(instruction, "hasAttribute") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          instruction,
+          ["b"],
+        ),
+        Reflect.apply(
+          Reflect.get(instruction, "hasAttributes") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          instruction,
+          [],
+        ),
+        instruction.sheet,
+        attempt(() => {
+          Reflect.apply(
+            Reflect.get(instruction, "setAttribute") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            instruction,
+            ["a", 'x"y<&'],
+          );
+          return instruction.data;
+        }),
+        attempt(() => {
+          Reflect.apply(
+            Reflect.get(instruction, "removeAttribute") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            instruction,
+            ["c"],
+          );
+          return instruction.data;
+        }),
+        attempt(() => {
+          Reflect.apply(
+            Reflect.get(instruction, "toggleAttribute") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            instruction,
+            ["b"],
+          );
+          return instruction.data;
+        }),
+        Reflect.apply(
+          Reflect.get(broken, "getAttributeNames") as () => unknown,
+          broken,
+          [],
+        ),
+        attempt(() => document.createProcessingInstruction("1x", "d")),
+        attempt(() => document.createProcessingInstruction("x", "a?>b")),
+        attempt(() => document.createCDATASection("x")),
+      ],
+      tagNames: [
+        document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "body")
+          .length,
+        document.getElementsByTagNameNS("*", "html").length,
+        document.getElementsByTagNameNS(null, "body").length,
+        document.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "BODY")
+          .length,
+        document.documentElement.getElementsByTagNameNS("*", "html").length,
+        Object.is(
+          document.getElementsByTagNameNS("*", "body"),
+          document.getElementsByTagNameNS("*", "body"),
+        ),
+      ],
+      points: [
+        document.elementsFromPoint(-1, -1),
+        attempt(() =>
+          Reflect.apply(
+            Reflect.get(document, "elementsFromPoint") as (
+              ...args: Array<unknown>
+            ) => unknown,
+            document,
+            [1],
+          ),
+        ),
+      ],
+      thrown: miscErrors.length,
+    };
+  },
+  async documentPromises() {
+    const settle = async (run: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        return (await run()) ?? "resolved";
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    };
+    const secondary = document.implementation.createHTMLDocument("");
+    const skipped = document.startViewTransition();
+    skipped.skipTransition();
+    const failed = document.startViewTransition({
+      update: () => {
+        throw new Error("boom");
+      },
+      types: ["a"],
+    });
+    const types = [...failed.types];
+    const isRoot =
+      Reflect.get(failed, "transitionRoot") === document.documentElement;
+    const isActive = document.activeViewTransition === failed;
+    return [
+      await settle(async () => document.hasStorageAccess()),
+      await settle(async () =>
+        Reflect.apply(
+          Reflect.get(document, "hasUnpartitionedCookieAccess") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          document,
+          [],
+        ),
+      ),
+      await settle(async () => document.requestStorageAccess()),
+      await settle(async () => document.exitPictureInPicture()),
+      await settle(async () => secondary.hasStorageAccess()),
+      await settle(async () => skipped.updateCallbackDone),
+      await settle(async () => skipped.ready),
+      await settle(async () => skipped.finished),
+      await settle(async () => failed.updateCallbackDone),
+      await settle(async () => failed.ready),
+      await settle(async () => failed.finished),
+      types,
+      isRoot,
+      isActive,
+      document.activeViewTransition,
+      Object.getOwnPropertyNames(ViewTransition.prototype).toSorted(
+        (left, right) => left.localeCompare(right),
+      ),
+    ];
+  },
 };
