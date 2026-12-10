@@ -20,6 +20,7 @@ import { installDocumentMembers } from "./dom/document-members.ts";
 import { installDocuments } from "./dom/documents.ts";
 import { installElementMembers } from "./dom/element-members.ts";
 import { shadowModeError } from "./dom/html-element.ts";
+import { installHTMLInsertion } from "./dom/html-insertion.ts";
 import { installHTMLMembers } from "./dom/html-members.ts";
 import {
   defineInterface,
@@ -8526,3 +8527,4 @@ installDocumentMembers();
 installHTMLMembers();
 installObservable();
 installElementMembers();
+installHTMLInsertion();

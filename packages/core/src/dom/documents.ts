@@ -32,6 +32,7 @@ import { elementCollection, nodeList } from "./lists.ts";
 import { qualifyName, required } from "./node-members.ts";
 import { observableGlobals } from "./observable.ts";
 import { rangeGlobals } from "./opaque-range.ts";
+import { sanitizerGlobals } from "./sanitizer.ts";
 import { viewTransitionGlobals } from "./view-transitions.ts";
 import { xpathGlobals } from "./xpath.ts";
 
@@ -427,5 +428,6 @@ export function methodGlobals(): Record<string, unknown> {
     ...rangeGlobals,
     ...observableGlobals,
     ...elementGlobals,
+    ...sanitizerGlobals,
   };
 }

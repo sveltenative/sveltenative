@@ -1986,4 +1986,267 @@ export const methodProbes: Record<string, () => unknown> = {
     other.remove();
     return out;
   },
+
+  sanitizer() {
+    const scope = globalThis as unknown as Record<
+      string,
+      (new (
+        ...args: Array<unknown>
+      ) => Record<string, (...args: Array<unknown>) => unknown>) & {
+        prototype: object;
+        length: number;
+      }
+    >;
+    const SanitizerType = scope.Sanitizer;
+    if (SanitizerType == null) return null;
+    const build = (config?: unknown): unknown => {
+      try {
+        return (
+          config === undefined ? new SanitizerType() : new SanitizerType(config)
+        ).get?.();
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    };
+    const blank = new SanitizerType({});
+    const ops = [
+      blank.allowElement?.("div"),
+      blank.allowElement?.({
+        name: "svg",
+        namespace: "http://www.w3.org/2000/svg",
+        attributes: ["viewBox"],
+      }),
+      blank.removeElement?.("b"),
+      blank.replaceElementWithChildren?.("i"),
+      blank.allowAttribute?.("title"),
+      blank.removeAttribute?.("onclick"),
+      blank.setComments?.(false),
+      blank.setDataAttributes?.(true),
+      blank.setJavascriptURLs?.(false),
+      blank.allowProcessingInstruction?.("xml-stylesheet"),
+      blank.removeProcessingInstruction?.("foo"),
+    ];
+    const allow = new SanitizerType({
+      elements: [
+        "p",
+        { name: "a", attributes: ["href"], removeAttributes: [] },
+      ],
+      attributes: ["class"],
+      replaceWithChildrenElements: ["span"],
+    });
+    const second = [
+      allow.allowElement?.("p"),
+      allow.removeElement?.("p"),
+      allow.allowAttribute?.("id"),
+      allow.removeAttribute?.("class"),
+      allow.setDataAttributes?.(true),
+      allow.get?.(),
+      allow.allowElement?.({ name: "a", attributes: ["title"] }),
+      allow.get?.(),
+    ];
+    const unsafe = new SanitizerType({});
+    unsafe.removeUnsafe?.();
+    return {
+      defaults: build(),
+      named: JSON.stringify(build("default")) === JSON.stringify(build()),
+      empty: build({}),
+      invalid: [
+        build({ elements: ["p"], removeElements: ["b"] }),
+        build({ attributes: ["a"], removeAttributes: ["b"] }),
+        build({ removeAttributes: [], dataAttributes: true }),
+        build({ elements: ["p", "p"] }),
+        build({ replaceWithChildrenElements: ["b"], removeElements: ["b"] }),
+        build("x"),
+        build(5),
+        build({ elements: "p" }),
+      ],
+      named2: build({
+        elements: [
+          "P",
+          { name: "circle", namespace: "http://www.w3.org/2000/svg" },
+          { name: "x", namespace: null },
+        ],
+        attributes: [
+          { name: "href", namespace: "http://www.w3.org/1999/xlink" },
+          "id",
+        ],
+      }),
+      instructions: build({ processingInstructions: ["a", { target: "b" }] }),
+      ops,
+      after: blank.get?.(),
+      second,
+      unsafe: unsafe.get?.(),
+      shape: [
+        Object.getOwnPropertyNames(SanitizerType.prototype).toSorted(),
+        SanitizerType.length,
+        Reflect.get(
+          Reflect.get(SanitizerType.prototype, "allowElement") as object,
+          "length",
+        ),
+      ],
+    };
+  },
+  async htmlInsertion() {
+    const insertErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        insertErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const call = (
+      target: object,
+      key: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, key) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const make = (): HTMLElement => {
+      const host = document.createElement("div");
+      host.innerHTML = "<p>x</p>";
+      return host;
+    };
+    const names = [
+      "setHTML",
+      "setHTMLUnsafe",
+      "beforeHTML",
+      "beforeHTMLUnsafe",
+      "afterHTML",
+      "afterHTMLUnsafe",
+      "appendHTML",
+      "appendHTMLUnsafe",
+      "prependHTML",
+      "prependHTMLUnsafe",
+      "replaceWithHTML",
+      "replaceWithHTMLUnsafe",
+      "streamHTML",
+      "streamHTMLUnsafe",
+      "streamAppendHTML",
+      "streamBeforeHTML",
+      "streamReplaceWithHTML",
+    ];
+    const evil =
+      '<b onclick="x()" title="t" data-k="v" style="color:red">a</b><script>window.__ran=1</script><a href="javascript:alert(1)">l</a><a href="/ok">o</a><!--c--><iframe></iframe><svg><use href="#x"></use><circle r="1" onload="y"></circle></svg><template><i onclick="z">t</i></template><x-foo>f</x-foo><unknown-el>u</unknown-el><span id="s" class="c">s</span>';
+    const run = (key: string, markup: string, options?: unknown): string => {
+      const host = make();
+      call(host, key, markup, options);
+      return host.getHTML();
+    };
+    const first = make();
+    call(first.firstChild as object, "beforeHTML", "<b>1</b>");
+    call(first.firstChild?.nextSibling as object, "afterHTML", "<i>2</i>");
+    const second = make();
+    call(second, "prependHTML", "<u>0</u>");
+    call(second.firstChild as object, "replaceWithHTML", "<s>r</s><s>t</s>");
+    const text = make();
+    call(text.firstChild?.firstChild as object, "afterHTML", "<b>t</b>");
+    const style = document.createElement("style");
+    call(style, "setHTML", "p{}");
+    const script = document.createElement("script");
+    call(script, "setHTML", "1");
+    const appended = make();
+    const writer = (
+      call(appended, "streamAppendHTML") as WritableStream<string>
+    ).getWriter();
+    await writer.write("<b>a");
+    await writer.write("</b><i>b</i>");
+    await writer.close();
+    const streamed = make();
+    const setter = (
+      call(streamed, "streamHTML") as WritableStream<string>
+    ).getWriter();
+    await setter.write("<script>1</script><u onclick=1>x</u>");
+    await setter.close();
+    const shadowHost = document.createElement("div");
+    const root = shadowHost.attachShadow({ mode: "open" });
+    call(root, "setHTML", "<b onclick=1>s</b>");
+    call(root, "appendHTML", "<i>a</i>");
+    call(root, "prependHTML", "<u>p</u>");
+    const safeShadow = make();
+    call(
+      safeShadow,
+      "setHTML",
+      '<div><template shadowrootmode="open"><b>s</b></template></div>',
+    );
+    const unsafeShadow = make();
+    call(
+      unsafeShadow,
+      "setHTMLUnsafe",
+      '<div><template shadowrootmode="open"><b>s</b></template></div>',
+    );
+    const appendShadow = make();
+    call(
+      appendShadow,
+      "appendHTMLUnsafe",
+      '<div><template shadowrootmode="open"><b>s</b></template></div>',
+    );
+    return {
+      lengths: names.map((name): [string, unknown] => [
+        name,
+        Reflect.get(Reflect.get(Element.prototype, name) as object, "length"),
+      ]),
+      setHTML: run("setHTML", evil),
+      setHTMLUnsafe: run("setHTMLUnsafe", evil).length,
+      appendHTML: run("appendHTML", evil),
+      appendHTMLUnsafe: run(
+        "appendHTMLUnsafe",
+        "<i onclick=1>u</i><script>window.__ran2=1</script>",
+      ),
+      placed: [first.getHTML(), second.getHTML(), text.getHTML()],
+      detached: [
+        attempt(() => call(document.createElement("div"), "beforeHTML", "<b>")),
+        attempt(() =>
+          call(document.createElement("div"), "replaceWithHTML", "<b>"),
+        ),
+        attempt(() => call(document.createTextNode("x"), "afterHTML", "<b>")),
+      ],
+      configured: [
+        run("setHTML", "<b onclick=1 title=t>x</b><i>y</i>", {
+          sanitizer: { elements: ["b"], attributes: ["onclick"] },
+        }),
+        run("setHTMLUnsafe", "<b onclick=1 title=t>x</b><i>y</i>", {
+          sanitizer: { elements: ["b"], attributes: ["onclick"] },
+        }),
+        run("setHTML", "<b>x</b><i>y</i>", {
+          sanitizer: new (Reflect.get(globalThis, "Sanitizer") as new (
+            config: unknown,
+          ) => object)({ removeElements: ["i"] }),
+        }),
+        run("setHTML", "<b>x</b>", { sanitizer: "default" }),
+        attempt(() => call(make(), "setHTML", "x", { sanitizer: "nope" })),
+        run("setHTML", "<b>x</b><i>y</i><p>z</p>", {
+          sanitizer: {
+            replaceWithChildrenElements: ["b"],
+            removeElements: ["i"],
+          },
+        }),
+        run(
+          "setHTML",
+          '<div data-x="1" aria-label="l" role="r" dir="ltr" lang="en" hidden tabindex=1>d</div>',
+        ),
+      ],
+      contexts: [style.getHTML(), script.getHTML()],
+      streams: [
+        Object.prototype.toString.call(call(make(), "streamAppendHTML")),
+        appended.getHTML(),
+        streamed.getHTML(),
+      ],
+      shadow: [
+        root.getHTML(),
+        [
+          safeShadow.getHTML(),
+          safeShadow.firstElementChild?.shadowRoot != null,
+        ],
+        unsafeShadow.firstElementChild?.shadowRoot != null,
+        appendShadow.lastElementChild?.shadowRoot != null,
+      ],
+      thrown: insertErrors.length,
+    };
+  },
 };
