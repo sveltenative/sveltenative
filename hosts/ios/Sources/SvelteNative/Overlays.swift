@@ -352,14 +352,14 @@ private final class Presented: Overlay {
 
   private func applyDetents(_ sheet: UISheetPresentationController) {
     let window = overlays.owner.window?.bounds.height ?? overlays.owner.bounds.height
+    let bottom = overlays.owner.window?.safeAreaInsets.bottom ?? overlays.owner.safeAreaInsets.bottom
     if detents.isEmpty {
       sheet.detents = [
         .custom(identifier: detentID(0)) { [weak self] context in
-          min(self?.size.height ?? 0, context.maximumDetentValue)
+          min(max(1, (self?.size.height ?? 0) - bottom), context.maximumDetentValue)
         }
       ]
     } else {
-      let bottom = overlays.owner.window?.safeAreaInsets.bottom ?? overlays.owner.safeAreaInsets.bottom
       sheet.detents = detents.enumerated().map { index, detent in
         let height = number(detent["height"]).map { CGFloat($0) }
         let fraction = number(detent["fraction"]).map { CGFloat($0) }
@@ -621,18 +621,19 @@ private final class Menu: Overlay {
       case "section":
         return UIMenu(title: title, options: .displayInline, children: elements(children))
       case "submenu":
-        return UIMenu(title: title, image: icon(entry), children: elements(children))
+        return UIMenu(
+          title: title, image: icon(entry), identifier: submenuIdentifier(entry["id"] as? String ?? ""),
+          children: elements(children))
       default:
         let id = entry["id"] as? String ?? ""
-        var attributes: UIMenuElement.Attributes = []
+        var attributes: UIMenuElement.Attributes = [.keepsMenuPresented]
         if entry["disabled"] as? Bool == true { attributes.insert(.disabled) }
         if entry["destructive"] as? Bool == true { attributes.insert(.destructive) }
         let kind = entry["kind"] as? String
         let state: UIMenuElement.State =
           kind != "item" && entry["checked"] as? Bool == true ? .on : .off
         let action = UIAction(title: title, image: icon(entry), attributes: attributes, state: state) {
-          [weak self] _ in
-          _ = self?.send("select", ["id": id])
+          [weak self] _ in self?.select(id)
         }
         if let shortcut = entry["shortcut"] as? String, !shortcut.isEmpty { action.subtitle = shortcut }
         return action
@@ -640,9 +641,39 @@ private final class Menu: Overlay {
     }
   }
 
+  private func submenuIdentifier(_ id: String) -> UIMenu.Identifier {
+    UIMenu.Identifier("sveltenative.\(handle).\(id)")
+  }
+
+  private func select(_ id: String) {
+    let reply = send("select", ["id": id])
+    guard let data = reply.data(using: .utf8),
+      let selected = try? JSONSerialization.jsonObject(with: data) as? Props,
+      selected["keep"] as? Bool == true, let entries = selected["items"] as? Array<Props>
+    else {
+      dismiss()
+      return
+    }
+    items = entries
+    let fresh = elements(entries)
+    let update: (UIMenu) -> UIMenu = { [weak self] current in
+      self?.find(fresh, identifier: current.identifier) ?? current.replacingChildren(fresh)
+    }
+    button.contextMenuInteraction?.updateVisibleMenu(update)
+    if !isDropdown { overlays.contextMenus.updateVisibleMenu(update) }
+  }
+
+  private func find(_ elements: Array<UIMenuElement>, identifier: UIMenu.Identifier) -> UIMenu? {
+    for case let menu as UIMenu in elements {
+      if menu.identifier == identifier { return menu }
+      if let nested = find(menu.children, identifier: identifier) { return nested }
+    }
+    return nil
+  }
+
   override func present(_ props: Props) {
     if let entries = props["items"] as? Array<Props> { items = entries }
-    guard isDropdown, !isShowing else { return }
+    guard !isShowing else { return }
     open()
   }
 
@@ -667,13 +698,7 @@ private final class Menu: Overlay {
     case "user-open":
       open()
     case "user-select":
-      let id = props["id"] as? String ?? find(items, title: props["title"] as? String ?? "") ?? ""
-      dismiss()
-      _ = send("select", ["id": id])
-      if isShowing {
-        isShowing = false
-        _ = send("dismissed")
-      }
+      select(props["id"] as? String ?? find(items, title: props["title"] as? String ?? "") ?? "")
     case "user-dismiss":
       dismiss()
       if isShowing {
@@ -716,6 +741,10 @@ final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
 
   func dismissMenu() {
     for interaction in interactions { interaction.dismissMenu() }
+  }
+
+  func updateVisibleMenu(_ update: @escaping (UIMenu) -> UIMenu) {
+    for interaction in interactions { interaction.updateVisibleMenu(update) }
   }
 
   func contextMenuInteraction(

@@ -1,9 +1,11 @@
 import type { AXNode } from "@sveltenative/core/headless";
 import type { CDPSession } from "playwright-core";
-import { render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@sveltenative/core/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtures } from "#fixtures";
 import { startOracle, VIEWPORT } from "./harness.ts";
+
+installWindow();
 
 type Value = { type: string; value?: unknown };
 type ChromiumNode = {
@@ -46,12 +48,12 @@ const STATES = [
   "valuemin",
   "valuemax",
   "valuenow",
+  "relevant",
 ] as const;
 const KEEP_FALSE = new Set(["checked", "pressed", "expanded", "selected"]);
 const RANGES = new Set(["slider", "progressbar", "meter", "scrollbar"]);
 const UNVALUED = new Set(["spinbutton", ...RANGES]);
 const MAX_TABS = 200;
-const FLATTENED = new Set(["subscript", "superscript"]);
 
 const oracle = await startOracle("a11y");
 const cdp: CDPSession = await oracle.page.context().newCDPSession(oracle.page);
@@ -142,9 +144,7 @@ function isPrinted(
 ): boolean {
   const dom = node.backendDOMNodeId ?? -1;
   const isShadow = role !== "MenuListPopup" && chromium.shadow.has(dom);
-  return (
-    !node.ignored && !isShadow && dom !== chromium.body && !FLATTENED.has(role)
-  );
+  return !node.ignored && !isShadow && dom !== chromium.body;
 }
 
 function chromiumLines(
@@ -248,6 +248,7 @@ function coreLines(node: AXNode, depth: number, out: Array<string>): void {
 async function coreSnapshot(name: string): Promise<Snapshot> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
+  document.title = "";
   const app = render(component, { viewport: VIEWPORT });
   const tree: Array<string> = [];
   const root = app.a11y();

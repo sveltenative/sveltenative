@@ -1477,8 +1477,17 @@ impl<'a> Layout<'a> {
                 match (content, element_style) {
                     (Content::Control(sizing), Some(element_style)) => {
                         let size = self.intrinsic_control(sizing, element_style);
+                        let is_compressed = available.width == AvailableSpace::MinContent
+                            && [element_style.width, element_style.max_width]
+                                .into_iter()
+                                .flatten()
+                                .any(|len| len.pct != 0.0);
                         Size {
-                            width: known.width.unwrap_or(size.width),
+                            width: known.width.unwrap_or(if is_compressed {
+                                0.0
+                            } else {
+                                size.width
+                            }),
                             height: known.height.unwrap_or(size.height),
                         }
                     }

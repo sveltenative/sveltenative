@@ -69,7 +69,6 @@ it("runs native menu selections synchronously", () => {
   const app = open();
   app.click(byClass(app, "menu-trigger"));
   select(app, "Bold");
-  app.click(byClass(app, "menu-trigger"));
   select(app, "Large");
   expect(app.text()).toContain("Bold: on, size: large");
   app.openMenu(byClass(app, "area"));

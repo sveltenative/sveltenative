@@ -187,17 +187,19 @@ export function findById(root: Element, id: string): HTMLElement | null {
   return null;
 }
 
-export class Handlers {
-  private readonly handlers = new Map<string, (event: Event) => void>();
+type Handler = (event: Event) => boolean;
 
-  register(id: string, handler: (event: Event) => void): () => void {
-    this.handlers.set(id, handler);
+export class Handlers {
+  private readonly handlers = new Map<string, Handler>();
+
+  register(id: string, shouldKeepOpen: Handler): () => void {
+    this.handlers.set(id, shouldKeepOpen);
     return () => {
-      if (this.handlers.get(id) === handler) this.handlers.delete(id);
+      if (this.handlers.get(id) === shouldKeepOpen) this.handlers.delete(id);
     };
   }
 
-  get(id: string): ((event: Event) => void) | undefined {
+  get(id: string): Handler | undefined {
     return this.handlers.get(id);
   }
 }

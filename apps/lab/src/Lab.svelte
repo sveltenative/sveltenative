@@ -25,6 +25,7 @@
   let country = $state("");
   let query = $state("");
   const cities = ["Amsterdam", "Athens", "Berlin", "Lisbon", "Madrid", "Paris"];
+  const actions = { "aria-actions": "lab-reply lab-archive" };
   const countries = [
     "Argentina",
     "Australia",
@@ -90,7 +91,7 @@
           <label class="flex flex-col gap-2 text-sm font-medium">
             Name
             <input
-              class="name h-10 rounded-md border border-border bg-background px-3 text-base"
+              class="name h-10 w-full min-w-0 rounded-md border border-border bg-background px-3 text-base"
               bind:value={draft}
             />
           </label>
@@ -249,7 +250,7 @@
           <DropdownMenu.Item disabled>Billing</DropdownMenu.Item>
         </DropdownMenu.Group>
         <DropdownMenu.Separator />
-        <DropdownMenu.CheckboxItem bind:checked={bold}
+        <DropdownMenu.CheckboxItem bind:checked={bold} closeOnSelect={false}
           >Bold</DropdownMenu.CheckboxItem
         >
         <DropdownMenu.Separator />
@@ -387,6 +388,41 @@
       </HoverCard.Root>
     </div>
   </section>
+  <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+    <h2 class="font-medium">Reading</h2>
+    <ul class="inbox list-disc ps-5 text-sm" aria-label="Inbox">
+      <li>Water is H<sub>2</sub>O</li>
+      <li>Energy is mc<sup>2</sup></li>
+      <li>Lunch at noon</li>
+    </ul>
+    <svg class="chart" width="120" height="48" viewBox="0 0 120 48">
+      <title>Visits</title>
+      <rect x="8" y="16" width="24" height="32" fill="currentColor"
+        ><title>Monday</title></rect
+      >
+      <rect x="48" y="4" width="24" height="44" fill="currentColor"
+        ><title>Tuesday</title></rect
+      >
+    </svg>
+    <p class="message text-sm" {...actions}>Message from Grace</p>
+    <div class="flex gap-2">
+      <Button
+        variant="outline"
+        id="lab-reply"
+        onclick={() => {
+          last = "Replied";
+        }}>Reply</Button
+      >
+      <Button
+        variant="outline"
+        id="lab-archive"
+        onclick={() => {
+          last = "Archived";
+        }}>Archive</Button
+      >
+    </div>
+  </section>
+
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Pickers</h2>
     <Select.Root type="single" bind:value={city}>

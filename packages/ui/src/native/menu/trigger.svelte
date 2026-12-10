@@ -64,8 +64,12 @@
             return menu.build();
           }
           case "select": {
-            menu.select(String(detail.id ?? ""));
-            return null;
+            const selected = menu.select(String(detail.id ?? ""));
+            if (!selected.keep) {
+              hide();
+              menu.open = false;
+            }
+            return selected;
           }
           case "dismissed": {
             if (isShown) hide();
@@ -102,6 +106,13 @@
     ...(menu.kind === "select" && {
       role: "combobox",
       "data-disabled": disabled ? "" : undefined,
+    }),
+    ...(menu.kind === "context" && {
+      "aria-actions": menu.actions.join(" ") || undefined,
+      oncontextmenu: (event: MouseEvent) => {
+        event.preventDefault();
+        menu.open = true;
+      },
     }),
     [register]: attach,
     onclick: (event: MouseEvent) => {
