@@ -1960,6 +1960,37 @@ export const probes: Record<string, () => unknown> = {
     style.remove();
     return out;
   },
+  fontFaceDescriptors() {
+    const style = document.createElement("style");
+    style.textContent = "@font-face { font-family: X; }";
+    document.head.append(style);
+    const face = style.sheet?.cssRules[0] as CSSFontFaceRule;
+    const cases: Array<[string, string]> = [
+      ["src", "url(/a.woff2)"],
+      ["src", "url(a.woff2) format('woff2'), local(Foo Bar)"],
+      ["src", "URL(a.woff2) FORMAT(woff2)"],
+      ["font-family", "'Probe Sans'"],
+      ["font-family", "Probe   Sans"],
+      ["font-weight", "300 700"],
+      ["font-weight", "BOLD"],
+      ["font-style", "oblique 10deg 20deg"],
+      ["unicode-range", "U+0000-00FF, u+0131"],
+      ["unicode-range", "U+4??"],
+      ["font-display", "SWAP"],
+      ["font-stretch", "condensed"],
+      ["ascent-override", "90%"],
+      ["src", "bogus"],
+      ["font-weight", "1001"],
+    ];
+    const out: Array<unknown> = [];
+    for (const [name, value] of cases) {
+      face.style.setProperty(name, value);
+      out.push([name, face.style.getPropertyValue(name)]);
+    }
+    out.push(face.cssText);
+    style.remove();
+    return out;
+  },
   fontFaceWithoutSource() {
     const style = document.createElement("style");
     style.textContent =
@@ -1974,7 +2005,7 @@ export const probes: Record<string, () => unknown> = {
       (rule) => rule.cssText,
     );
     const face = style.sheet?.cssRules[0] as CSSFontFaceRule;
-    face.style.setProperty("src", 'url("/missing.woff2")');
+    face.style.setProperty("src", "url(/missing.woff2)");
     const afterSet = face.cssText;
     face.style.removeProperty("src");
     const out = [
@@ -4603,6 +4634,8 @@ export const probes: Record<string, () => unknown> = {
       ["width", "calc(min(10px, 20%) * 3)"],
       ["width", "calc(100% - min(30px, 10%))"],
       ["width", "calc(2 * min(1px, 2em))"],
+      ["width", "calc(10% * 1px / 1px)"],
+      ["width", "calc(10% * 2px / 1px - 1px)"],
       ["width", "clamp(10px, calc(50% - max(20px, 5%)), 200px)"],
       ["width", "min(10px, 5)"],
       ["width", "calc(1px * 2px)"],

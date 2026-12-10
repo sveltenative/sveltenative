@@ -228,23 +228,31 @@ impl Units {
 enum Term {
     Num(f32),
     Len(Len),
-    Pow(f32, i32),
+    Pow(Len, i32),
 }
 
-fn pure(term: Term) -> Option<(f32, i32)> {
+fn dims(term: Term) -> (Len, i32) {
     match term {
-        Term::Num(value) => Some((value, 0)),
-        Term::Len(len) if len.is_absolute() => Some((len.px, 1)),
-        Term::Len(_) => None,
-        Term::Pow(value, power) => Some((value, power)),
+        Term::Num(value) => (Len::px(value), 0),
+        Term::Len(len) => (len, 1),
+        Term::Pow(len, power) => (len, power),
     }
 }
 
+fn pure(term: Term) -> Option<(f32, i32)> {
+    let (len, power) = dims(term);
+    len.is_absolute().then_some((len.px, power))
+}
+
 fn from_power(value: f32, power: i32) -> Term {
+    from_dims(Len::px(value), power).unwrap_or(Term::Num(value))
+}
+
+fn from_dims(len: Len, power: i32) -> Option<Term> {
     match power {
-        0 => Term::Num(value),
-        1 => Term::Len(Len::px(value)),
-        _ => Term::Pow(value, power),
+        0 => len.is_absolute().then_some(Term::Num(len.px)),
+        1 => Some(Term::Len(len)),
+        _ => Some(Term::Pow(len, power)),
     }
 }
 
@@ -449,7 +457,7 @@ fn stepped(
 fn scale(term: Term, factor: f32) -> Term {
     match term {
         Term::Num(value) => Term::Num(value * factor),
-        Term::Pow(value, power) => Term::Pow(value * factor, power),
+        Term::Pow(len, power) => Term::Pow(len.mix(factor, Len::ZERO, 0.0), power),
         Term::Len(len) => Term::Len(len.mix(factor, Len::ZERO, 0.0)),
     }
 }
@@ -472,13 +480,21 @@ fn product(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
             (_, Term::Num(b), false) => scale(left, b),
             (Term::Num(a), _, false) => scale(right, a),
             _ => {
-                let (a, a_power) = pure(left).ok_or_else(fail)?;
-                let (b, b_power) = pure(right).ok_or_else(fail)?;
-                if divide {
-                    from_power(a / b, a_power - b_power)
+                let (a, a_power) = dims(left);
+                let (b, b_power) = dims(right);
+                let (len, factor, power) = if divide {
+                    if !b.is_absolute() || b.px == 0.0 {
+                        return Err(fail());
+                    }
+                    (a, 1.0 / b.px, a_power - b_power)
+                } else if b.is_absolute() {
+                    (a, b.px, a_power + b_power)
+                } else if a.is_absolute() {
+                    (b, a.px, a_power + b_power)
                 } else {
-                    from_power(a * b, a_power + b_power)
-                }
+                    return Err(fail());
+                };
+                from_dims(len.mix(factor, Len::ZERO, 0.0), power).ok_or_else(fail)?
             }
         };
     }
@@ -499,7 +515,7 @@ fn sum(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
         let right = product(input, units)?;
         left = match (left, right) {
             (Term::Num(a), Term::Num(b)) => Term::Num(a + sign * b),
-            (Term::Pow(a, x), Term::Pow(b, y)) if x == y => Term::Pow(a + sign * b, x),
+            (Term::Pow(a, x), Term::Pow(b, y)) if x == y => Term::Pow(a.mix(1.0, b, sign), x),
             (Term::Len(a), Term::Len(b)) => Term::Len(a.mix(1.0, b, sign)),
             (Term::Len(a), Term::Num(b)) | (Term::Num(b), Term::Len(a)) if b == 0.0 => Term::Len(a),
             _ => return Err(fail()),

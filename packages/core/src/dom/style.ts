@@ -246,7 +246,23 @@ function ask(
   request: Record<string, unknown>,
 ): Record<string, unknown> {
   const host = nativeHost();
-  if (isRaw(style) || host?.animations == null) return fallback(request);
+  if (host?.animations == null) return fallback(request);
+  if (
+    request.action === "set" &&
+    stateOf(style).parentRule?.constructor.name === "CSSFontFaceRule"
+  ) {
+    const answer = JSON.parse(
+      host.animations(
+        JSON.stringify({ ...request, op: "cssom", action: "descriptor" }),
+      ),
+    ) as { value: string | null };
+    return fallback(
+      answer.value == null
+        ? { ...request, action: "keep" }
+        : { ...request, value: answer.value },
+    );
+  }
+  if (isRaw(style)) return fallback(request);
   return JSON.parse(
     host.animations(JSON.stringify({ op: "cssom", ...request })),
   ) as Record<string, unknown>;
