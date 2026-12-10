@@ -33,7 +33,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
   private(set) lazy var natives = Natives(owner: self)
   private lazy var web = WebBridge(
     host: self, transport: transport, engine: { [unowned self] in engine },
-    control: { [unowned self] in renderer.view($0)?.control })
+    control: { [unowned self] in renderer.view($0)?.control },
+    bottomInset: { [unowned self] in max(keyboardInset, safeAreaInsets.bottom) })
   private(set) lazy var accessibility = Accessibility(
     core: { [unowned self] in core }, engine: { [unowned self] in engine },
     control: { [unowned self] in renderer.view($0)?.control },
