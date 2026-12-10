@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: stacking contexts and 3D transforms
+
+- The core builds a paint tree from the render list. An element becomes a layer when it is positioned or creates a stacking context: a `z-index` on a positioned, flex, or grid item, `position: fixed` or `sticky`, opacity below 1, any transform (including `translate`, `scale`, and `rotate`), filters, `isolation: isolate`, `perspective`, the matching `will-change` values, and `container-type: size` or `inline-size`. A layer moves under its nearest ancestor that is a stacking context, clips, or scrolls, and other elements stay under their DOM parent. Siblings in the paint tree sort as in CSS 2.1 Appendix E: negative `z-index` first, then normal flow, then layers with `z-index` auto or 0, then positive `z-index`, with DOM order breaking ties. Each node in the render list carries its paint parent, its offset within that parent, and its order, which lets the hosts still draw children by order and index without any change to how they sort. Hit testing walks the same tree in reverse paint order.
+- An element that clips or scrolls also holds its layers, because a host view clips everything inside it. Chromium paints such a layer in the enclosing stacking context and clips it separately.
+- Block backgrounds and inline content stay together per box instead of running as separate passes (Appendix E steps 3 to 7). Splitting them would move every text run up to the stacking context and cost one view move per run.
+- With a flat `transform-style`, the 4x4 transform of an element (its parent's perspective, its offset, and its own transform) flattens exactly into a 3x3 projective matrix. Hit testing inverts the same matrix that the w divide uses to map the corners of rects. The host gets the affine part plus a perspective row: iOS sets them as a `CATransform3D`, and Android concatenates them as a `Matrix` with perspective terms, which means neither needs camera distance or `rotationX` and `rotationY`. `transform-style: preserve-3d` and `backface-visibility` stay out of 1.0, because preserve-3d needs depth sorting and plane splitting across elements, which neither UIKit's view nesting nor Android's canvas can do without a separate 3D renderer.
+- The oracle's Stacking and Perspective fixtures compare Chromium's paint order from DOMSnapshot and a grid of `elementFromPoint` hits with the core's. Inside a layer whose transform is not rectilinear, Chromium tests the 1x1 pixel square at the point instead of the point itself, which means the grid accepts a core hit anywhere in that square.
+- Prior art checked: Chromium's PaintLayer tree and property trees, CSS 2.1 Appendix E, CSS Transforms Level 2 on flattening and 3D rendering contexts, WebKit's compositing on Core Animation (which keeps preserve-3d in `CATransformLayer`), and React Native, whose `zIndex` only orders siblings.
+
 ### 2026-12-09: stale node IDs at the C ABI
 
 - The C ABI never aborts on a node ID that the core no longer knows. Stale IDs are normal: JS keeps references to destroyed elements, as the DOM allows, and the hosts hold IDs in views and overlays across asynchronous callbacks. When an op sets the text, an attribute, the element state, or the natural size of an unknown node, the core skips that op (and logs it to stderr in a debug build) and applies the rest of the batch. Every query that takes an ID returns its empty answer for an unknown node. `sn_core_changes` drops the changes recorded for nodes that were destroyed before the call. Destroying a node also clears its computed style. Ops that change the tree's structure still fail the batch, since the renderer never sends them for a destroyed node. The FFI functions don't use `catch_unwind`, since a panic still means a bug in the core.
@@ -191,8 +200,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The `xyz`, `a98-rgb`, `prophoto-rgb`, and `rec2020` color spaces convert as if they were sRGB.
 - A percentage `border-radius` resolves against the shorter side of the box instead of each axis.
 - `:active` ignores controls disabled by a `<fieldset disabled>` ancestor.
-- Hit testing and `paint_order` sort siblings within each parent, so a `z-index` cannot lift an element above content outside a parent that is not a stacking context.
-- 3D transforms are flattened to 2D, and `perspective()` is dropped from rects and hit testing.
+- A `z-index` inside a parent that clips or scrolls but is not a stacking context cannot rise above content outside that parent. Chromium lifts it in paint order and still clips it.
+- Because block backgrounds and inline content paint per box, a later block's background covers an earlier block's overflowing text, which Chromium paints on top.
+- A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
+- `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
 - A `url()` in `background-image` serializes as written, while Chromium resolves it against the document URL.
 - `container-type: size` and `inline-size` do not apply size containment to layout.
 - Container query units used only in `style` attributes do not mark the container dependency.

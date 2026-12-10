@@ -480,12 +480,14 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
                 let Some(style) = core.style(child) else {
                     continue;
                 };
-                if style.display == Display::None
-                    || matches!(
-                        style.position,
-                        crate::style::Position::Absolute | crate::style::Position::Fixed
-                    )
-                {
+                if style.display == Display::None {
+                    continue;
+                }
+                if matches!(
+                    style.position,
+                    crate::style::Position::Absolute | crate::style::Position::Fixed
+                ) {
+                    found = true;
                     continue;
                 }
                 if !style.display.is_inline_level() && style.display != Display::Contents {

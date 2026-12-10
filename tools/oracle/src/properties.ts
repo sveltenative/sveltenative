@@ -48,6 +48,8 @@ export const PROPERTIES = [
   "scale",
   "rotate",
   "transform-origin",
+  "perspective",
+  "perspective-origin",
   "outline-width",
   "outline-style",
   "outline-color",
@@ -227,6 +229,9 @@ export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
 
 export const SEEK_FIXTURES = ["Seek"];
+export const PAINT_FIXTURES = ["Stacking", "Perspective"];
+export const HIT_STEP = 5;
+export const HIT_AREA = { width: 390, height: 480 };
 export const SEEK_TIMES = [0, 150, 400, 650, 990];
 export const SEEK_PROPERTIES = [
   "transform",

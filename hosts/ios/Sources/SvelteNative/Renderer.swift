@@ -116,7 +116,7 @@ final class Renderer {
         } else if old.index != node.index {
           dirty.insert(node.parent)
         }
-        if entry.view != nil, old.frame != node.frame || old.transform != node.transform, !entry.children.isEmpty {
+        if entry.view != nil, old.frame != node.frame || !CATransform3DEqualToTransform(old.transform, node.transform), !entry.children.isEmpty {
           needsCull = true
         }
         if old.paintOrder != node.paintOrder { dirty.insert(node.parent) }
@@ -334,7 +334,7 @@ final class Renderer {
         .infinite
       } else if node.parent == noNode {
         visible(root, inset: .zero, axes: node.scroll).offsetBy(dx: -node.frame.minX, dy: -node.frame.minY)
-      } else if !node.transform.isIdentity {
+      } else if !CATransform3DIsIdentity(node.transform) {
         .infinite
       } else if let view = entry.view, let scroller = view.scroller {
         visible(scroller, inset: view.inset, axes: node.scroll)
