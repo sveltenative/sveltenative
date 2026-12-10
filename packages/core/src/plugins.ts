@@ -563,6 +563,8 @@ async function serveDevClient(
 
 const UNBUNDLED = ["svelte", "@sveltejs/kit", "@sveltenative/core"];
 
+const ABSENT_CSSSTYLE = "\0sveltenative:absent-cssstyle";
+
 function isSvelteLibrary(json: Record<string, unknown>): boolean {
   return (
     json.svelte != null ||
@@ -659,6 +661,19 @@ function native(
                     ...(await nativeOptimizeDeps(userConfig)),
                     noDiscovery: false,
                     entries: [],
+                    rolldownOptions: {
+                      plugins: [
+                        {
+                          name: "sveltenative:without-cssstyle",
+                          resolveId: (id) =>
+                            id === "cssstyle" ? ABSENT_CSSSTYLE : null,
+                          load: (id) =>
+                            id === ABSENT_CSSSTYLE
+                              ? "module.exports = {};"
+                              : null,
+                        },
+                      ],
+                    },
                   }
                 : { noDiscovery: true, include: [] },
             define: {
@@ -685,6 +700,11 @@ function native(
               rolldownOptions: {
                 input: workerEntry ?? entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
+                onLog(level, log, handler) {
+                  if (log.code === "EVAL" && log.id?.includes("@acemir/cssom"))
+                    return;
+                  handler(level, log);
+                },
                 output: {
                   format: "iife",
                   entryFileNames: workerEntry == null ? "main.js" : "worker.js",

@@ -32,6 +32,7 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
+    "@acemir/cssom": "0.10.1",
     "@formatjs/intl-datetimeformat": "8.2.3",
     "@formatjs/intl-displaynames": "8.0.6",
     "@formatjs/intl-durationformat": "0.13.3",
@@ -56,6 +57,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@emotion/sheet": "1.4.0",
     "@tanstack/query-async-storage-persister": "5.108.7",
     "@tanstack/query-core": "5.108.7",
     "@tanstack/query-persist-client-core": "5.108.7",

@@ -1682,4 +1682,445 @@ export const probes: Record<string, () => unknown> = {
     script.remove();
     return [...result, [...document.scripts].includes(script)];
   },
+  cssomRules() {
+    const style = document.createElement("style");
+    style.textContent =
+      '.a{color:red} @media (min-width: 100px){.b{color:blue}} @keyframes spin{from{opacity:0}50%{opacity:0.5}to{opacity:1}} @font-face{font-family:Foo;src:url("a.woff2")} @supports (display: grid){.c{display:grid}} @layer base, components; @layer base{.d{color:green}} @container card (min-width: 400px){.e{color:red}} @property --x {syntax:"<length>";inherits:false;initial-value:0px} @starting-style{.f{opacity:0}}';
+    document.head.append(style);
+    const describe = (rules: CSSRuleList): Array<unknown> =>
+      Array.from(rules, (rule) => [
+        rule.constructor.name,
+        rule.cssText,
+        rule.parentStyleSheet === style.sheet,
+        "cssRules" in rule
+          ? describe((rule as CSSGroupingRule).cssRules)
+          : null,
+      ]);
+    const sheet = style.sheet;
+    const rules = sheet?.cssRules;
+    const out = [
+      describe(rules ?? new CSSStyleSheet().cssRules),
+      rules === sheet?.cssRules,
+      sheet?.cssRules[0] === sheet?.cssRules.item(0),
+      (sheet?.cssRules[1] as CSSMediaRule).cssRules[0]?.parentRule ===
+        sheet?.cssRules[1],
+      sheet?.cssRules instanceof CSSRuleList,
+      sheet?.cssRules[0] instanceof CSSStyleRule,
+      sheet?.cssRules[1] instanceof CSSGroupingRule,
+      sheet?.cssRules[1] instanceof CSSConditionRule,
+      sheet?.cssRules[0] instanceof CSSRule,
+    ];
+    style.remove();
+    return out;
+  },
+  cssomStyleRule() {
+    const target = document.createElement("p");
+    target.className = "rule-probe";
+    document.body.append(target);
+    const color = (): Array<string> => {
+      const computed = getComputedStyle(target);
+      return [computed.color, computed.marginLeft];
+    };
+    const style = document.createElement("style");
+    style.textContent =
+      ".rule-probe { color: rgb(1, 2, 3); margin-left: 4px !important; }";
+    document.head.append(style);
+    const rule = style.sheet?.cssRules[0] as CSSStyleRule;
+    const out: Array<unknown> = [
+      color(),
+      rule.selectorText,
+      rule.style.color,
+      rule.style.getPropertyValue("margin-left"),
+      rule.style.getPropertyPriority("margin-left"),
+      rule.style.length,
+      rule.style.cssText,
+      rule.style.parentRule === rule,
+    ];
+    rule.style.color = "rgb(4, 5, 6)";
+    out.push(color(), rule.cssText);
+    rule.style.setProperty("margin-left", "7px");
+    rule.style.setProperty("padding-top", "1px", "important");
+    out.push(color(), rule.cssText);
+    rule.style.removeProperty("color");
+    out.push(color(), rule.style.length);
+    rule.style.cssText = "color: rgb(8, 9, 10)";
+    out.push(color(), rule.cssText, style.textContent);
+    rule.selectorText = ".other-probe";
+    out.push(color(), rule.selectorText);
+    rule.selectorText = "p.rule-probe";
+    out.push(color(), rule.cssText);
+    style.remove();
+    target.remove();
+    return out;
+  },
+  cssomInsertDelete() {
+    const target = document.createElement("p");
+    target.className = "insert-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const style = document.createElement("style");
+    style.textContent = ".insert-probe { color: rgb(1, 1, 1); }";
+    document.head.append(style);
+    const sheet = style.sheet!;
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const out: Array<unknown> = [
+      color(),
+      sheet.insertRule(".insert-probe { color: rgb(2, 2, 2); }", 1),
+      color(),
+      sheet.insertRule(".insert-probe { color: rgb(3, 3, 3); }"),
+      color(),
+      sheet.cssRules.length,
+      attempt(() => sheet.insertRule(".x { color: red; }", 9)),
+      attempt(() => sheet.insertRule("not a rule", 0)),
+      attempt(() => sheet.insertRule(".a {} .b {}", 0)),
+      attempt(() => sheet.insertRule("@import url(x.css);", 1)),
+      attempt(() => sheet.deleteRule(9)),
+      attempt(() => sheet.deleteRule(-1)),
+    ];
+    sheet.deleteRule(2);
+    out.push(color(), sheet.cssRules.length);
+    const index = sheet.insertRule(
+      "@media (min-width: 1px) { .insert-probe { color: rgb(4, 4, 4); } }",
+      sheet.cssRules.length,
+    );
+    out.push(index, color());
+    const media = sheet.cssRules[index] as CSSMediaRule;
+    out.push(
+      media.insertRule(".insert-probe { color: rgb(5, 5, 5); }", 1),
+      color(),
+      media.cssRules.length,
+      attempt(() => media.insertRule(".x { color: red; }", 7)),
+      attempt(() => media.deleteRule(7)),
+    );
+    media.deleteRule(1);
+    out.push(color(), media.cssText);
+    sheet.deleteRule(index);
+    out.push(color(), sheet.cssRules.length);
+    style.remove();
+    target.remove();
+    return out;
+  },
+  cssomMediaKeyframes() {
+    const target = document.createElement("p");
+    target.className = "media-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const style = document.createElement("style");
+    style.textContent =
+      "@media (max-width: 1px) { .media-probe { color: rgb(1, 2, 3); } } @keyframes probe-spin { 0% { opacity: 0; } 100% { opacity: 1; } }";
+    document.head.append(style);
+    const sheet = style.sheet!;
+    const media = sheet.cssRules[0] as CSSMediaRule;
+    const keyframes = sheet.cssRules[1] as CSSKeyframesRule;
+    const out: Array<unknown> = [
+      color(),
+      media.media.mediaText,
+      media.conditionText,
+      media.media.length,
+      media.media instanceof MediaList,
+    ];
+    media.media.mediaText = "(min-width: 1px)";
+    out.push(color(), media.cssText);
+    media.media.appendMedium("print");
+    out.push(media.media.mediaText, color());
+    media.media.deleteMedium("(min-width: 1px)");
+    out.push(media.media.mediaText, color());
+    out.push(
+      keyframes.name,
+      keyframes.cssRules.length,
+      keyframes.findRule("100%")?.cssText,
+      (keyframes.cssRules[0] as CSSKeyframeRule).keyText,
+      (keyframes.cssRules[0] as CSSKeyframeRule).style.opacity,
+    );
+    keyframes.appendRule("50% { opacity: 0.5; }");
+    out.push(keyframes.cssRules.length, keyframes.cssText);
+    keyframes.deleteRule("0%");
+    out.push(keyframes.cssRules.length);
+    keyframes.name = "probe-turn";
+    out.push(keyframes.cssText);
+    style.remove();
+    target.remove();
+    return out;
+  },
+  cssomDisabled() {
+    const target = document.createElement("p");
+    target.className = "disabled-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const style = document.createElement("style");
+    style.textContent = ".disabled-probe { color: rgb(1, 2, 3); }";
+    document.head.append(style);
+    const sheet = style.sheet!;
+    const out: Array<unknown> = [color(), sheet.disabled];
+    sheet.disabled = true;
+    out.push(color(), sheet.disabled, document.styleSheets.length > 0);
+    sheet.disabled = false;
+    out.push(color());
+    const adopted = new CSSStyleSheet({ disabled: true });
+    adopted.replaceSync(".disabled-probe { color: rgb(4, 5, 6); }");
+    document.adoptedStyleSheets = [adopted];
+    out.push(color(), adopted.disabled);
+    adopted.disabled = false;
+    out.push(color());
+    document.adoptedStyleSheets = [];
+    style.remove();
+    target.remove();
+    return out;
+  },
+  async cssomReplace() {
+    const target = document.createElement("p");
+    target.className = "replace-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const sheet = new CSSStyleSheet({ media: "screen, print" });
+    const out: Array<unknown> = [
+      sheet.cssRules.length,
+      sheet.ownerNode,
+      sheet.href,
+      sheet.title,
+      sheet.ownerRule,
+      sheet.parentStyleSheet,
+      sheet.type,
+      sheet.media.mediaText,
+      sheet.disabled,
+      "replace" in CSSStyleSheet.prototype,
+      "adoptedStyleSheets" in Document.prototype,
+    ];
+    sheet.replaceSync(
+      '@import url("x.css"); .replace-probe { color: rgb(1, 2, 3); } .other { color: red; }',
+    );
+    out.push(sheet.cssRules.length, sheet.cssRules[0]?.cssText);
+    document.adoptedStyleSheets = [sheet];
+    out.push(color());
+    const promise = sheet.replace(".replace-probe { color: rgb(4, 5, 6); }");
+    out.push(sheet.cssRules.length, color());
+    out.push((await promise) === sheet, color());
+    const style = document.createElement("style");
+    style.textContent = ".x { color: red; }";
+    document.head.append(style);
+    const owned = style.sheet!;
+    try {
+      owned.replaceSync(".x { color: blue; }");
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    try {
+      await owned.replace(".x { color: blue; }");
+      out.push("resolved");
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    try {
+      sheet.insertRule("@import url(y.css);", 0);
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    document.adoptedStyleSheets = [];
+    out.push(color());
+    style.remove();
+    target.remove();
+    return out;
+  },
+  cssomStyleSheets() {
+    const target = document.createElement("p");
+    target.className = "list-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const before = document.styleSheets.length;
+    const first = document.createElement("style");
+    first.textContent = ".list-probe { color: rgb(1, 1, 1); }";
+    first.title = "first";
+    first.media = "screen";
+    document.body.append(first);
+    const second = document.createElement("style");
+    second.textContent = ".list-probe { color: rgb(2, 2, 2); }";
+    document.head.append(second);
+    const list = document.styleSheets;
+    const firstSheet = first.sheet;
+    const out: Array<unknown> = [
+      list.length - before,
+      list === document.styleSheets,
+      list instanceof StyleSheetList,
+      list[before] === second.sheet,
+      list.item(before + 1) === first.sheet,
+      [...list].includes(first.sheet!),
+      color(),
+      firstSheet === first.sheet,
+      first.sheet?.ownerNode === first,
+      first.sheet?.title,
+      second.sheet?.title,
+      first.sheet?.media.mediaText,
+      first.sheet?.href,
+      first.sheet?.type,
+      first.sheet instanceof CSSStyleSheet,
+      first.sheet instanceof StyleSheet,
+      Reflect.get(document.createElement("div"), "sheet"),
+    ];
+    const old = first.sheet;
+    first.textContent = ".list-probe { color: rgb(3, 3, 3); }";
+    out.push(old === first.sheet, old?.ownerNode, color());
+    first.media = "print";
+    out.push(first.sheet?.media.mediaText, color());
+    first.removeAttribute("media");
+    document.head.prepend(first);
+    out.push(document.styleSheets[before] === first.sheet, color());
+    const kept = second.sheet;
+    second.remove();
+    out.push(
+      second.sheet,
+      kept?.ownerNode,
+      document.styleSheets.length - before,
+      color(),
+    );
+    const typed = document.createElement("style");
+    typed.setAttribute("type", "text/plain");
+    typed.textContent = ".list-probe { color: rgb(9, 9, 9); }";
+    document.head.append(typed);
+    out.push(typed.sheet, color(), document.styleSheets.length - before);
+    typed.remove();
+    first.remove();
+    target.remove();
+    return out;
+  },
+  cssomAdoptedOrder() {
+    const target = document.createElement("p");
+    target.className = "order-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const adopted = new CSSStyleSheet();
+    adopted.replaceSync(".order-probe { color: rgb(1, 1, 1); }");
+    const other = new CSSStyleSheet();
+    other.replaceSync(".order-probe { color: rgb(2, 2, 2); }");
+    const array = document.adoptedStyleSheets;
+    document.adoptedStyleSheets = [adopted];
+    const style = document.createElement("style");
+    style.textContent = ".order-probe { color: rgb(3, 3, 3); }";
+    document.head.append(style);
+    const out: Array<unknown> = [
+      color(),
+      array === document.adoptedStyleSheets,
+      Array.isArray(document.adoptedStyleSheets),
+    ];
+    document.adoptedStyleSheets.push(other);
+    out.push(color());
+    document.adoptedStyleSheets = [other, adopted];
+    out.push(color());
+    adopted.insertRule(".order-probe { color: rgb(4, 4, 4); }", 1);
+    out.push(color());
+    other.cssRules[0] &&
+      ((other.cssRules[0] as CSSStyleRule).style.color = "rgb(5, 5, 5)");
+    document.adoptedStyleSheets = [adopted, other];
+    out.push(color());
+    try {
+      document.adoptedStyleSheets = [style.sheet!];
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    try {
+      document.adoptedStyleSheets.push({} as CSSStyleSheet);
+    } catch (error) {
+      out.push((error as Error).name);
+    }
+    out.push(document.adoptedStyleSheets.length);
+    document.adoptedStyleSheets.splice(1, 1);
+    out.push(document.adoptedStyleSheets.length, color());
+    document.adoptedStyleSheets = [];
+    out.push(color());
+    style.remove();
+    out.push(color());
+    target.remove();
+    return out;
+  },
+  async cssomLink() {
+    const target = document.createElement("p");
+    target.className = "link-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const before = document.styleSheets.length;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `data:text/css,${encodeURIComponent(".link-probe { color: rgb(1, 2, 3); }")}`;
+    const loaded = new Promise<string>((resolve) => {
+      link.addEventListener("load", () => {
+        resolve("load");
+      });
+      link.addEventListener("error", () => {
+        resolve("error");
+      });
+    });
+    document.head.append(link);
+    const out: Array<unknown> = [link.sheet != null, color(), await loaded];
+    const sheet = link.sheet!;
+    out.push(
+      color(),
+      sheet.href === link.href,
+      sheet.ownerNode === link,
+      sheet.cssRules[0]?.cssText,
+      document.styleSheets.length - before,
+    );
+    (sheet.cssRules[0] as CSSStyleRule).style.color = "rgb(4, 5, 6)";
+    out.push(color());
+    link.remove();
+    out.push(link.sheet, document.styleSheets.length - before, color());
+    target.remove();
+    return out;
+  },
+  cssomSelectors() {
+    const sheet = new CSSStyleSheet();
+    const selectors = [
+      ".a>.b",
+      ".a  ~ .b+c",
+      "a[href='x']",
+      "a[ data-x = y i ]",
+      ".a,.b",
+      "li:nth-child(2n+1)",
+      ".a \n .b",
+      "*",
+      ":is(.a, .b) > p",
+      'input[type="text"]::placeholder',
+    ];
+    return selectors.map((selector) => {
+      sheet.insertRule(`${selector} { color: red; }`, 0);
+      const rule = sheet.cssRules[0] as CSSStyleRule;
+      return [rule.selectorText, rule.cssText];
+    });
+  },
+  cssomInJs() {
+    const target = document.createElement("p");
+    target.className = "in-js-probe";
+    document.body.append(target);
+    const color = (): string => getComputedStyle(target).color;
+    const tag = document.createElement("style");
+    tag.setAttribute("data-styled", "active");
+    document.head.append(tag);
+    tag.append(document.createTextNode(""));
+    const sheet =
+      tag.sheet ??
+      [...document.styleSheets].find(
+        (candidate) => candidate.ownerNode === tag,
+      );
+    if (sheet == null) return "no sheet";
+    sheet.insertRule(".in-js-probe { color: rgb(1, 2, 3); }", 0);
+    sheet.insertRule(".in-js-probe:hover { color: red; }", 1);
+    const out: Array<unknown> = [
+      color(),
+      sheet.cssRules[0]?.cssText,
+      sheet.cssRules.length,
+      tag.textContent,
+    ];
+    sheet.insertRule(".in-js-probe { color: rgb(4, 5, 6); }", 2);
+    out.push(color());
+    sheet.deleteRule(2);
+    sheet.deleteRule(0);
+    out.push(color(), sheet.cssRules.length);
+    tag.remove();
+    target.remove();
+    return out;
+  },
 };
