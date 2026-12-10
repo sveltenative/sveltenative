@@ -1119,6 +1119,48 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
 }
 
 #[test]
+fn svg_text_length_spaces_or_stretches_runs_like_chromium() {
+    let mut b = Builder::new();
+    let svg = b.element(BODY, "svg", &[("width", "400"), ("height", "100")]);
+    let spaced = b.element(
+        svg,
+        "text",
+        &[("x", "10"), ("y", "20"), ("textLength", "300")],
+    );
+    b.text(spaced, "AB");
+    let inner = b.element(spaced, "tspan", &[("textLength", "100")]);
+    b.text(inner, "CD");
+    b.text(spaced, "EF");
+    let stretched = b.element(
+        svg,
+        "text",
+        &[
+            ("x", "10"),
+            ("y", "60"),
+            ("textLength", "200"),
+            ("lengthAdjust", "spacingAndGlyphs"),
+        ],
+    );
+    b.text(stretched, "ABCD");
+    let mut core = b.core();
+    core.update();
+    let list = core.drawing(svg).expect("drawing").clone();
+    let runs: Vec<(String, f32, f32, Option<[f32; 6]>)> = list
+        .runs
+        .iter()
+        .map(|run| (run.text.clone(), run.x, run.letter_spacing, run.local))
+        .collect();
+    let texts: Vec<&str> = runs.iter().map(|run| run.0.as_str()).collect();
+    assert_eq!(texts, ["AB", "C", "D", "EF", "ABCD"]);
+    let starts: Vec<f32> = runs.iter().map(|run| run.1).collect();
+    assert_eq!(starts, [10.0, 76.0, 177.0, 261.0, 10.0]);
+    assert_eq!(runs[0].2, 17.0);
+    assert_eq!(runs[3].2, 17.0);
+    assert_eq!(runs[4].3, Some([3.125, 0.0, 0.0, 1.0, -21.25, 0.0]));
+    assert_eq!(list.runs[4].bounds()[2], 200.0);
+}
+
+#[test]
 fn user_agent_svg_rules_match_only_svg_elements() {
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[]);
