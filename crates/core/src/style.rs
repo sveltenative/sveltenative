@@ -2094,7 +2094,7 @@ const NO_EFFECT: &[&str] = &[
     "text-size-adjust",
 ];
 
-fn uses_query_units(value: &str) -> bool {
+pub fn uses_query_units(value: &str) -> bool {
     value.match_indices("cq").any(|(at, _)| {
         value[..at].ends_with(|c: char| c.is_ascii_digit() || c == '.')
             && ["w", "h", "i", "b", "min", "max"]
@@ -3181,7 +3181,12 @@ impl Styler {
                 && (name.starts_with("background")
                     || (name.starts_with("border") && !name.contains("radius")))
         });
-        let [cqw, cqh] = if self.dependencies.containers {
+        let [cqw, cqh] = if self.dependencies.containers
+            || lookup
+                .tree
+                .element(id)
+                .is_some_and(|element| uses_query_units(&element.style_attr))
+        {
             lookup.query_units(id)
         } else {
             [env.width, env.height]

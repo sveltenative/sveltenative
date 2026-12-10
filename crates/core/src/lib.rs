@@ -1159,7 +1159,13 @@ impl Core {
             .map(|(id, _)| *id)
             .collect();
         self.containers = sizes;
-        if !self.styler.dependencies().containers {
+        if !self.styler.dependencies().containers
+            && !(0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+        {
             return false;
         }
         for id in &changed {

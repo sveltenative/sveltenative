@@ -1001,3 +1001,33 @@ fn controls_in_a_disabled_fieldset_are_disabled_outside_its_first_legend() {
     core.press(Some(inside_legend));
     assert_eq!(value(&mut core, inside_legend, "color"), "rgb(255, 0, 0)");
 }
+
+#[test]
+fn container_query_units_in_style_attributes_follow_the_container() {
+    let mut b = Builder::new();
+    let container = b.element(
+        BODY,
+        "div",
+        &[("style", "container-type: size; width: 200px; height: 100px")],
+    );
+    let item = b.element(
+        container,
+        "div",
+        &[("style", "width: 50cqw; height: 10cqh")],
+    );
+    let mut core = b.core();
+    assert_eq!(
+        core.frame(item).map(|f| (f.width, f.height)),
+        Some((100.0, 10.0))
+    );
+    set_attr(
+        &mut core,
+        container,
+        "style",
+        "container-type: size; width: 300px; height: 50px",
+    );
+    assert_eq!(
+        core.frame(item).map(|f| (f.width, f.height)),
+        Some((150.0, 5.0))
+    );
+}
