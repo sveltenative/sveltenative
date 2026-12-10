@@ -1554,4 +1554,436 @@ export const methodProbes: Record<string, () => unknown> = {
     rows.push(query("camera"));
     return [before, rows, frame.getSVGDocument()];
   },
+
+  async observables() {
+    const observableErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        observableErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const scope = globalThis as unknown as Record<
+      string,
+      (new (...args: Array<unknown>) => object) & { prototype: object }
+    >;
+    const ObservableType = scope.Observable;
+    const SubscriberType = scope.Subscriber;
+    if (ObservableType == null || SubscriberType == null) return null;
+    type Stream = {
+      map: (mapper: (value: unknown) => unknown) => Stream;
+      subscribe: (next: (value: unknown) => void, options?: object) => void;
+      toArray: () => Promise<Array<unknown>>;
+    };
+    const target = new EventTarget();
+    const seen: Array<unknown> = [];
+    const controller = new AbortController();
+    const when = (type?: string): Stream =>
+      Reflect.apply(
+        Reflect.get(target, "when") as (...args: Array<unknown>) => Stream,
+        target,
+        type == null ? [] : [type],
+      );
+    when("ping")
+      .map((event) => `${(event as Event).type}!`)
+      .subscribe((value) => seen.push(value), { signal: controller.signal });
+    target.dispatchEvent(new Event("ping"));
+    controller.abort();
+    target.dispatchEvent(new Event("ping"));
+    const stream = new ObservableType(
+      (subscriber: {
+        next: (value: unknown) => void;
+        complete: () => void;
+      }) => {
+        subscriber.next(1);
+        subscriber.next(2);
+        subscriber.complete();
+      },
+    ) as Stream;
+    const results: Array<unknown> = await stream.toArray();
+    const whenLength: unknown = Reflect.get(
+      Reflect.get(EventTarget.prototype, "when") as object,
+      "length",
+    );
+    return [
+      seen,
+      Object.getOwnPropertyNames(ObservableType.prototype).toSorted(),
+      Object.getOwnPropertyNames(ObservableType).toSorted(),
+      Object.getOwnPropertyNames(SubscriberType.prototype).toSorted(),
+      whenLength,
+      attempt(() => when()),
+      Object.prototype.toString.call(when("a")),
+      attempt(() => new SubscriberType()),
+      results,
+      observableErrors.length,
+    ];
+  },
+
+  async elementMembers() {
+    const elementErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        elementErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const settle = async (run: () => unknown): Promise<unknown> => {
+      try {
+        return (await run()) ?? "resolved";
+      } catch (error) {
+        return `${(error as Error).name}: ${(error as Error).message}`;
+      }
+    };
+    const read = (target: object, key: string): unknown =>
+      Reflect.get(target, key);
+    const call = (
+      target: object,
+      key: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, key) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const ids = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map((element: Element) => element.id)
+        : value;
+    const source = document.createElement("div");
+    const first = document.createElement("div");
+    first.id = "member-b";
+    const second = document.createElement("div");
+    second.id = "member-c";
+    const hidden = document.createElement("div");
+    hidden.style.display = "none";
+    const inner = document.createElement("span");
+    hidden.append(inner);
+    const invisible = document.createElement("div");
+    invisible.style.visibility = "hidden";
+    invisible.textContent = "v";
+    const clear = document.createElement("div");
+    clear.style.opacity = "0";
+    clear.textContent = "o";
+    const bordered = document.createElement("div");
+    bordered.style.cssText =
+      "border-left: 3.6px solid; border-top: 7px solid; width: 10px";
+    const contents = document.createElement("div");
+    contents.style.display = "contents";
+    contents.textContent = "x";
+    document.body.append(
+      source,
+      first,
+      second,
+      hidden,
+      invisible,
+      clear,
+      bordered,
+      contents,
+    );
+    source.setAttribute("aria-labelledby", "member-b member-c missing");
+    const out = {
+      aria: [
+        ids(read(source, "ariaLabelledByElements")),
+        Object.is(
+          read(source, "ariaLabelledByElements"),
+          read(source, "ariaLabelledByElements"),
+        ),
+        Object.isFrozen(read(source, "ariaLabelledByElements")),
+        read(source, "ariaActiveDescendantElement"),
+        attempt(() => {
+          source.setAttribute("aria-activedescendant", "member-b");
+          return (read(source, "ariaActiveDescendantElement") as Element | null)
+            ?.id;
+        }),
+        attempt(() => {
+          Reflect.set(source, "ariaControlsElements", [second, first]);
+          return [
+            source.getAttribute("aria-controls"),
+            ids(read(source, "ariaControlsElements")),
+          ];
+        }),
+        attempt(() => {
+          Reflect.set(source, "ariaDescribedByElements", null);
+          return source.getAttribute("aria-describedby");
+        }),
+        attempt(() => {
+          Reflect.set(source, "ariaFlowToElements", [1]);
+        }),
+        attempt(() => {
+          Reflect.set(source, "ariaErrorMessageElements", second);
+        }),
+        read(source, "ariaDetailsElements"),
+        read(source, "ariaActionsElements"),
+        attempt(() => {
+          Reflect.set(source, "ariaActiveDescendantElement", second);
+          return source.getAttribute("aria-activedescendant");
+        }),
+        attempt(() => {
+          Reflect.set(source, "ariaActiveDescendantElement", {});
+        }),
+        attempt(() => call(source, "ariaNotify", "x")),
+        attempt(() => call(source, "ariaNotify")),
+      ],
+      visibility: [
+        source.checkVisibility(),
+        hidden.checkVisibility(),
+        inner.checkVisibility(),
+        invisible.checkVisibility(),
+        invisible.checkVisibility({ visibilityProperty: true }),
+        invisible.checkVisibility({ checkVisibilityCSS: true }),
+        clear.checkVisibility({ opacityProperty: true }),
+        clear.checkVisibility({ checkOpacity: true }),
+        clear.checkVisibility(),
+        document.createElement("div").checkVisibility(),
+        attempt(() => call(source, "checkVisibility", 5)),
+        document.head.checkVisibility(),
+        contents.checkVisibility(),
+      ],
+      client: [
+        bordered.clientLeft,
+        bordered.clientTop,
+        document.createElement("div").clientLeft,
+      ],
+      pointer: [
+        source.hasPointerCapture(1),
+        attempt(() => source.setPointerCapture(1)),
+        attempt(() => source.releasePointerCapture(1)),
+        attempt(() => call(source, "hasPointerCapture")),
+        attempt(() => document.createElement("div").setPointerCapture(1)),
+        attempt(() => source.setPointerCapture(99)),
+        attempt(() => source.releasePointerCapture(99)),
+        attempt(() => document.createElement("div").releasePointerCapture(1)),
+        source.hasPointerCapture(99),
+        attempt(() => source.setPointerCapture(Number("x"))),
+        attempt(() => source.setPointerCapture(1.7)),
+      ],
+      part: [
+        Object.prototype.toString.call(source.part),
+        Object.is(source.part, source.part),
+        (source.part.add("x"), source.getAttribute("part")),
+        (Reflect.set(source, "part", "y z"), source.part.length),
+      ],
+      pseudo: [
+        [
+          "::before",
+          "::after",
+          "::marker",
+          "::backdrop",
+          "::selection",
+          "::placeholder",
+          "::view-transition",
+          "::scroll-marker",
+          ":before",
+          "::BEFORE",
+          "::part(x)",
+          ":marker",
+        ].map(
+          (type) =>
+            (call(source, "pseudo", type) as { type: string } | null)?.type ??
+            null,
+        ),
+        attempt(() => {
+          const pseudo = call(source, "pseudo", "::after") as {
+            type: string;
+            element: Element;
+            parent: unknown;
+            pseudo: (type: string) => { type: string; parent: unknown } | null;
+          };
+          const marker = pseudo.pseudo("::marker");
+          return [
+            Object.prototype.toString.call(pseudo),
+            Object.getOwnPropertyNames(
+              Object.getPrototypeOf(pseudo),
+            ).toSorted(),
+            pseudo.element === source,
+            Object.is(pseudo, call(source, "pseudo", "::after")),
+            pseudo.parent === source,
+            marker?.type,
+            marker?.parent === pseudo,
+            pseudo.pseudo("::before"),
+            typeof read(pseudo, "addEventListener"),
+          ];
+        }),
+        attempt(() => call(source, "pseudo")),
+        attempt(() =>
+          Reflect.construct(
+            Reflect.get(globalThis, "CSSPseudoElement") as new () => object,
+            [],
+          ),
+        ),
+      ],
+      legacy: [
+        call(source, "webkitMatchesSelector", "div"),
+        attempt(() => call(source, "webkitMatchesSelector", "[")),
+        call(source, "scrollIntoViewIfNeeded"),
+        call(source, "scrollIntoViewIfNeeded", false),
+        call(document.createElement("div"), "webkitRequestFullscreen"),
+        Object.is(read(source, "customElementRegistry"), customElements),
+        Object.is(
+          read(document.createElement("div"), "customElementRegistry"),
+          customElements,
+        ),
+        read(
+          document.implementation.createHTMLDocument("").createElement("div"),
+          "customElementRegistry",
+        ),
+        await settle(async () => source.requestPointerLock()),
+        await settle(async () =>
+          document.createElement("div").requestPointerLock(),
+        ),
+      ],
+      lengths: [
+        "ariaNotify",
+        "checkVisibility",
+        "hasPointerCapture",
+        "setPointerCapture",
+        "pseudo",
+        "requestPointerLock",
+        "scrollIntoViewIfNeeded",
+        "webkitMatchesSelector",
+        "webkitRequestFullScreen",
+        "moveBefore",
+      ].map((name): unknown =>
+        Reflect.get(Reflect.get(Element.prototype, name) as object, "length"),
+      ),
+      thrown: elementErrors.length,
+    };
+    for (const element of [
+      source,
+      first,
+      second,
+      hidden,
+      invisible,
+      clear,
+      bordered,
+      contents,
+    ])
+      element.remove();
+    return out;
+  },
+  moveBefore() {
+    const moveErrors: Array<string> = [];
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        moveErrors.push(name);
+        return `${name}: ${message}`;
+      }
+    };
+    const move = (parent: object, ...args: Array<unknown>): unknown =>
+      Reflect.apply(
+        Reflect.get(parent, "moveBefore") as (
+          ...values: Array<unknown>
+        ) => unknown,
+        parent,
+        args,
+      );
+    const log: Array<string> = [];
+    class Plain extends HTMLElement {
+      connectedCallback(): void {
+        log.push("c");
+      }
+
+      disconnectedCallback(): void {
+        log.push("d");
+      }
+    }
+    class Mover extends HTMLElement {
+      connectedCallback(): void {
+        log.push("nc");
+      }
+
+      disconnectedCallback(): void {
+        log.push("nd");
+      }
+
+      connectedMoveCallback(): void {
+        log.push("move");
+      }
+    }
+    customElements.define("x-move-plain", Plain);
+    customElements.define("x-move-aware", Mover);
+    const host = document.createElement("div");
+    const other = document.createElement("div");
+    document.body.append(host, other);
+    const plain = document.createElement("x-move-plain");
+    const aware = document.createElement("x-move-aware");
+    const input = document.createElement("input");
+    host.append(plain, aware, input);
+    log.length = 0;
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.body, { childList: true, subtree: true });
+    input.focus();
+    move(other, plain, null);
+    move(other, aware, null);
+    move(other, input, null);
+    const records = observer
+      .takeRecords()
+      .map((record) => [
+        record.target === other ? "other" : "host",
+        record.addedNodes.length,
+        record.removedNodes.length,
+      ]);
+    observer.disconnect();
+    const detached = document.createElement("div");
+    const loose = document.createElement("span");
+    const out = {
+      log: [...log],
+      focused: document.activeElement === input,
+      records,
+      errors: [
+        attempt(() => move(other, loose, null)),
+        attempt(() => move(detached, plain, null)),
+        attempt(() => move(other, document.createTextNode("t"), null)),
+        attempt(() => {
+          const text = document.createTextNode("t");
+          other.append(text);
+          move(other, text, null);
+          return other.lastChild === text;
+        }),
+        attempt(() => move(other, plain, loose)),
+        attempt(() => move(other, other, null)),
+        attempt(() => move(other, plain)),
+        attempt(() => move(other, {}, null)),
+        attempt(() => {
+          const fragment = document.createDocumentFragment();
+          fragment.append(loose);
+          return move(fragment, document.createElement("i"), null);
+        }),
+        attempt(() => {
+          const fragment = document.createDocumentFragment();
+          const left = document.createElement("i");
+          const right = document.createElement("b");
+          fragment.append(left, right);
+          move(fragment, right, left);
+          return [...fragment.childNodes].map((node) => node.nodeName);
+        }),
+        attempt(() => move(document, document.documentElement, null)),
+        attempt(() => {
+          const comment = document.createComment("c");
+          document.append(comment);
+          move(document, comment, document.documentElement);
+          const isFirst =
+            document.firstChild === comment ||
+            document.childNodes[1] === comment;
+          comment.remove();
+          return isFirst;
+        }),
+      ],
+      after: [...log],
+      thrown: moveErrors.length,
+    };
+    host.remove();
+    other.remove();
+    return out;
+  },
 };

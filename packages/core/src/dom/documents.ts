@@ -22,6 +22,7 @@ import {
 import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
 import { documentGlobals } from "./document-members.ts";
+import { elementGlobals } from "./element-members.ts";
 import {
   defineInterface,
   HTML_NAMESPACE,
@@ -29,6 +30,7 @@ import {
 } from "./interfaces.ts";
 import { elementCollection, nodeList } from "./lists.ts";
 import { qualifyName, required } from "./node-members.ts";
+import { observableGlobals } from "./observable.ts";
 import { rangeGlobals } from "./opaque-range.ts";
 import { viewTransitionGlobals } from "./view-transitions.ts";
 import { xpathGlobals } from "./xpath.ts";
@@ -423,5 +425,7 @@ export function methodGlobals(): Record<string, unknown> {
     ...viewTransitionGlobals,
     ...documentGlobals,
     ...rangeGlobals,
+    ...observableGlobals,
+    ...elementGlobals,
   };
 }

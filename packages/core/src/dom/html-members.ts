@@ -72,7 +72,7 @@ function failure(member: string, owner: string): string {
   return `Failed to execute '${member}' on '${owner}': `;
 }
 
-function settingFailure(member: string, owner: string): string {
+export function settingFailure(member: string, owner: string): string {
   return `Failed to set the '${member}' property on '${owner}': `;
 }
 
@@ -381,7 +381,7 @@ function scopeOf(node: SNElement): SNElement | null {
   return root instanceof SNShadowRoot ? root.host : null;
 }
 
-function isReachable(source: SNElement, target: SNElement): boolean {
+export function isReachable(source: SNElement, target: SNElement): boolean {
   const root = target.getRootNode();
   for (
     let scope: SNElement | null = source;
@@ -392,7 +392,10 @@ function isReachable(source: SNElement, target: SNElement): boolean {
   return false;
 }
 
-function referenced(source: SNElement, attribute: string): SNElement | null {
+export function referenced(
+  source: SNElement,
+  attribute: string,
+): SNElement | null {
   const explicit = references.get(source)?.get(attribute)?.element.deref();
   if (explicit != null) return isReachable(source, explicit) ? explicit : null;
   const id = source.getAttribute(attribute);
@@ -404,7 +407,7 @@ function referenced(source: SNElement, attribute: string): SNElement | null {
   return found instanceof SNElement ? found : null;
 }
 
-function reference(
+export function reference(
   member: string,
   attribute: string,
   owner: string,

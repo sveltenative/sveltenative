@@ -18,6 +18,7 @@ import type { DOMRectList } from "./web/geometry.ts";
 import { Attr, attributeHooks, AttributeMap } from "./dom/attributes.ts";
 import { installDocumentMembers } from "./dom/document-members.ts";
 import { installDocuments } from "./dom/documents.ts";
+import { installElementMembers } from "./dom/element-members.ts";
 import { shadowModeError } from "./dom/html-element.ts";
 import { installHTMLMembers } from "./dom/html-members.ts";
 import {
@@ -48,6 +49,7 @@ import {
   installNodeMembers,
   qualifyName,
 } from "./dom/node-members.ts";
+import { installObservable } from "./dom/observable.ts";
 import {
   attachRangeDocument,
   CaretPosition,
@@ -241,6 +243,7 @@ export type CustomHooks = {
   created: (element: SNElement, isSynchronous: boolean) => void;
   connected: (element: SNElement) => void;
   disconnected: (element: SNElement) => void;
+  moved: (element: SNElement) => void;
   attributeChanged: (
     element: SNElement,
     name: string,
@@ -5965,6 +5968,8 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
   slotTreeChanged(parent);
 }
 
+export const moving = { isActive: false };
+
 function customWalk(node: SNChild, visit: (element: SNElement) => void): void {
   if (!(node instanceof SNElement)) return;
   visit(node);
@@ -5984,7 +5989,12 @@ function placeNode(
     );
   const previous = slots(node).parent;
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
-  if (hooks != null && previous != null && isConnectedNode(node))
+  if (
+    hooks != null &&
+    previous != null &&
+    !moving.isActive &&
+    isConnectedNode(node)
+  )
     customWalk(node, hooks.disconnected);
   if (previous != null) {
     if (isMoveRecorded)
@@ -6004,7 +6014,8 @@ function placeNode(
   markValidity();
   sheetTextChanged(previous);
   styleChanged(node);
-  if (hooks != null && isConnectedNode(node)) customWalk(node, hooks.connected);
+  if (hooks != null && isConnectedNode(node))
+    customWalk(node, moving.isActive ? hooks.moved : hooks.connected);
 }
 
 export function insertNodes(
@@ -7558,6 +7569,28 @@ const pointer: {
   isClickSuppressed: false,
 };
 
+export function hasPointerCapture(
+  element: SNElement,
+  id: number,
+  method: string,
+): boolean {
+  if (id !== 1)
+    throw new DOMException(
+      `Failed to execute '${method}' on 'Element': No active pointer with the given id is found.`,
+      "NotFoundError",
+    );
+  return pointer.target === element;
+}
+
+export function capturePointer(element: SNElement | null): void {
+  if (pointer.target == null || pointer.target === element) return;
+  const previous = pointer.target;
+  pointer.target = element;
+  fire(previous, "lostpointercapture", { bubbles: true, pointerId: 1 });
+  if (element != null)
+    fire(element, "gotpointercapture", { bubbles: true, pointerId: 1 });
+}
+
 export function suppressClick(): void {
   pointer.isClickSuppressed = true;
 }
@@ -8491,3 +8524,5 @@ installDocuments();
 installXPath();
 installDocumentMembers();
 installHTMLMembers();
+installObservable();
+installElementMembers();

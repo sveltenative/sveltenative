@@ -475,6 +475,9 @@ importers:
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21
+      observable-polyfill:
+        specifier: 0.0.29
+        version: 0.0.29
       parse5:
         specifier: 8.1.1
         version: 8.1.1
@@ -2645,6 +2648,9 @@ packages:
 
   object-deep-merge@2.0.1:
     resolution: {integrity: sha512-aKttDKcU3pyZqKcCkDhsMn70WmZFG2JGDQLP9EcLyTSIFQRCPWLAmBZRLJnrVUrhPG1jETEEbfdgbNtJf1LyMg==}
+
+  observable-polyfill@0.0.29:
+    resolution: {integrity: sha512-/sOoCFLPOgxkabgJ6uppEbQzMa22wStqDoSDaklyt/QwSqhJmG11PwZvVq+pquzvkXKYWbRED9oL/XnHV3R6sw==}
 
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
@@ -5388,6 +5394,8 @@ snapshots:
       boolbase: 1.0.0
 
   object-deep-merge@2.0.1: {}
+
+  observable-polyfill@0.0.29: {}
 
   obug@3.0.0: {}
 
