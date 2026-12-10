@@ -3277,15 +3277,16 @@ impl Core {
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events
-                    && !matches!(
-                        style.display,
-                        Display::TableRowGroup
-                            | Display::TableHeaderGroup
-                            | Display::TableFooterGroup
-                            | Display::TableRow
-                            | Display::TableColumn
-                            | Display::TableColumnGroup
-                    )
+                    && !(node.id == node.style_of
+                        && matches!(
+                            style.display,
+                            Display::TableRowGroup
+                                | Display::TableHeaderGroup
+                                | Display::TableFooterGroup
+                                | Display::TableRow
+                                | Display::TableColumn
+                                | Display::TableColumnGroup
+                        ))
             })
             && !self.is_blocked(node.style_of)
         {

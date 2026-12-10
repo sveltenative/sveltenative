@@ -179,6 +179,8 @@ pub enum TextAlign {
     Right,
     Center,
     WebkitCenter,
+    WebkitLeft,
+    WebkitRight,
     Justify,
 }
 
@@ -2222,6 +2224,8 @@ impl ComputedStyle {
                     "right" => TextAlign::Right,
                     "center" | "-internal-center" => TextAlign::Center,
                     "-webkit-center" => TextAlign::WebkitCenter,
+                    "-webkit-left" => TextAlign::WebkitLeft,
+                    "-webkit-right" => TextAlign::WebkitRight,
                     "justify" => TextAlign::Justify,
                     _ => return false,
                 };

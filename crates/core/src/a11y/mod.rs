@@ -654,6 +654,40 @@ fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
     Some(found)
 }
 
+fn css_table_part(core: &Core, id: NodeId) -> bool {
+    let display = |id: NodeId| core.style(id).map(|style| style.display);
+    let parent = |id: NodeId| core.tree().node(id).parent;
+    let in_table = |id: NodeId| {
+        parent(id).is_some_and(|up| {
+            matches!(display(up), Some(Display::Table | Display::InlineTable))
+                || matches!(
+                    display(up),
+                    Some(
+                        Display::TableRowGroup
+                            | Display::TableHeaderGroup
+                            | Display::TableFooterGroup
+                    )
+                ) && parent(up).is_some_and(|table| {
+                    matches!(display(table), Some(Display::Table | Display::InlineTable))
+                })
+        })
+    };
+    match display(id) {
+        Some(Display::TableRow) => in_table(id),
+        Some(Display::TableCell) => parent(id).is_some_and(|row| {
+            display(row) == Some(Display::TableRow)
+                && in_table(row)
+                && !core.tree().element(row).is_some_and(|element| {
+                    matches!(
+                        role::explicit(element),
+                        Some(role::Explicit::Presentational)
+                    )
+                })
+        }),
+        _ => false,
+    }
+}
+
 fn shown(style: Option<&ComputedStyle>) -> bool {
     style.is_some_and(|style| style.display != Display::None && style.visible)
 }
@@ -1507,6 +1541,12 @@ impl Accessibility {
                 {
                     Some(Role::LayoutTable)
                 }
+                Some(Role::GenericContainer) if ctx.layout_table && css_table_part(core, id) => {
+                    match core.style(id).map(|style| style.display) {
+                        Some(Display::TableRow) => Some(Role::LayoutTableRow),
+                        _ => Some(Role::LayoutTableCell),
+                    }
+                }
                 Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),
                 Some(Role::Cell | Role::ColumnHeader | Role::RowHeader) if ctx.layout_table => {
                     Some(Role::LayoutTableCell)
@@ -1620,7 +1660,7 @@ impl Accessibility {
                 || ctx.presentational_parent
                     && matches!(tag, "thead" | "tbody" | "tfoot" | "tr" | "slot"),
             table: ctx.table || tag == "table",
-            layout_table: if tag == "table" {
+            layout_table: if tag == "table" || role == Some(Role::LayoutTable) {
                 role == Some(Role::LayoutTable)
             } else {
                 ctx.layout_table

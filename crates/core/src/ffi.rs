@@ -784,7 +784,7 @@ fn node_of(
         font: font_of(style),
         text_align: match style.text_align {
             TextAlign::Center | TextAlign::WebkitCenter => 1,
-            TextAlign::Right | TextAlign::End => 2,
+            TextAlign::Right | TextAlign::WebkitRight | TextAlign::End => 2,
             TextAlign::Justify => 3,
             _ => 0,
         },

@@ -1906,6 +1906,43 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn align_legacy(&mut self, b: usize, inputs: &LayoutInput, width: f32) {
+        let node = &self.state.boxes[b];
+        let Some(style) = self.style(node.style_of) else {
+            return;
+        };
+        let rtl = style.rtl;
+        let factor = match style.text_align {
+            crate::style::TextAlign::WebkitCenter if rtl => -0.5,
+            crate::style::TextAlign::WebkitCenter => 0.5,
+            crate::style::TextAlign::WebkitRight if !rtl => 1.0,
+            crate::style::TextAlign::WebkitLeft if rtl => -1.0,
+            _ => return,
+        };
+        let (padding, border) = edges(style, inputs.parent_size.width.unwrap_or(0.0));
+        let inner = width - padding[1] - padding[3] - border[1] - border[3];
+        for index in 0..self.state.boxes[b].children.len() {
+            let child = self.state.boxes[b].children[index];
+            let node = &self.state.boxes[child];
+            if matches!(
+                node.style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) {
+                continue;
+            }
+            let Some(child_style) = node.element.and_then(|id| self.style(id)) else {
+                continue;
+            };
+            let (Some(left), Some(right)) = (child_style.margin[3], child_style.margin[1]) else {
+                continue;
+            };
+            let free = inner - node.layout.size.width - left.resolve(inner) - right.resolve(inner);
+            if free > 0.0 {
+                self.state.boxes[child].layout.location.x += free * factor;
+            }
+        }
+    }
+
     fn last_baseline(&self, b: usize) -> Option<f32> {
         let node = &self.state.boxes[b];
         node.children.iter().rev().find_map(|&child| {
@@ -2062,6 +2099,7 @@ impl<'a> Layout<'a> {
                 )
             {
                 output.baselines.last = tree.last_baseline(b);
+                tree.align_legacy(b, &inputs, output.size.width);
             }
             if tree.state.boxes[b].style.contain.suppresses_baseline() {
                 output.baselines.first = None;
