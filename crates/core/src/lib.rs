@@ -2462,7 +2462,7 @@ impl Core {
             && node.id != HTML
             && node.id != tree::BODY
             && style.is_some_and(|style| {
-                style.overflow_x != Overflow::Visible
+                (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
                     && !(lx >= style.border(3)
                         && ly >= style.border(0)
                         && lx < width - style.border(1)
