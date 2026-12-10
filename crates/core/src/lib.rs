@@ -4598,11 +4598,7 @@ impl Core {
             paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
         let (width, height) = (node.frame.width, node.frame.height);
         let placement = &placements[index - tree.start];
-        let probe = if tree.plane(index).is_some() {
-            Self::point_probe(lx, ly)
-        } else {
-            Self::probe(placement, x, y)
-        };
+        let probe = Self::probe(placement, x, y);
         if node.id == node.style_of
             && (self
                 .html_clips
@@ -4631,8 +4627,16 @@ impl Core {
                 let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
                 self.clips_node(node, style, probe)
             })
-            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, .. })
-                if !self.drawn(*svg).is_some_and(|list| list.within(clips, lx, ly)));
+            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, node: owner, .. })
+            if !self.drawn(*svg).is_some_and(|list| {
+                if *owner != node.id
+                    && self.tree.element(*owner).is_some_and(|element| element.tag == "foreignObject")
+                {
+                    list.within_box(clips, lx, ly)
+                } else {
+                    list.within(clips, lx, ly)
+                }
+            }));
         if let Some(Member {
             role: Role::Run { pieces, .. },
             svg,
@@ -4842,11 +4846,6 @@ impl Core {
             (device::round(x + width) - x).min(width),
             device::round(y + height) - y,
         ]
-    }
-
-    fn point_probe(lx: f32, ly: f32) -> [f32; 4] {
-        let unit = device::units().recip();
-        [lx, ly, lx + unit, ly + unit]
     }
 
     fn overlaps(probe: [f32; 4], rect: [f32; 4]) -> bool {
@@ -5295,6 +5294,15 @@ impl Core {
     pub fn focus_order(&mut self) -> Vec<NodeId> {
         self.update();
         a11y::Accessibility::focus_order(self)
+    }
+
+    pub(crate) fn edge_frames(&self, id: NodeId) -> Option<(Frame, Frame)> {
+        let start = *self.render_index.get(&id)?;
+        let count = self.fragments(id).len();
+        Some((
+            self.absolute(start, false)?,
+            self.absolute(start + count.checked_sub(1)?, false)?,
+        ))
     }
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {

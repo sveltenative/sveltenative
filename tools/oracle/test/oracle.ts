@@ -13,7 +13,7 @@ import process from "node:process";
 import { afterAll, expect, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { supportedProperties } from "#css-probe";
-import { fixtures } from "#fixtures";
+import { fixtureNames } from "#fixtures";
 import {
   GEOMETRY_TOLERANCE,
   HIT_AREA,
@@ -36,7 +36,7 @@ import {
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
-import { sharded, startOracle } from "./harness.ts";
+import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -258,8 +258,7 @@ async function headlessMeasure(
   name: string,
   expected: Array<Measured> = [],
 ): Promise<Measurement> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   vi.stubGlobal("location", new URL(page.url()));
   const app = render(component, { viewport: oracle.viewport });
   vi.unstubAllGlobals();
@@ -503,8 +502,7 @@ async function chromiumSeek(name: string, time: number): Promise<Seeked> {
 }
 
 async function headlessSeek(name: string, time: number): Promise<Seeked> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   const app = render(component, { viewport: oracle.viewport });
   for (const element of app.elements())
     if (Object.hasOwn(element.dataset, "seek")) element.classList.add("on");
@@ -551,8 +549,7 @@ async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
 }
 
 async function headlessScroll(name: string, offset: number): Promise<Seeked> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   const app = render(component, { viewport: oracle.viewport });
   app.settle();
   for (const element of app.elements())
@@ -584,7 +581,7 @@ group("scroll-driven animations", () => {
 });
 
 group("chromium oracle", () => {
-  for (const name of fixtures.keys()) {
+  for (const name of fixtureNames) {
     if (
       name.startsWith("a11y:") ||
       SEEK_FIXTURES.includes(name) ||
@@ -671,8 +668,7 @@ async function headlessPaint(
   name: string,
   expected: Array<Array<number>>,
 ): Promise<Painted> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   const app = render(component, { viewport: oracle.viewport });
   const ids = [...app.elements()].map((element) => nodeIdOf(element));
   const pairs = internals(app).core.paintLayers();
@@ -814,8 +810,7 @@ async function headlessScrolled(
   dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
-  const component = fixtures.get(name);
-  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const component = await isolatedFixture(name);
   const app = render(component, { viewport: oracle.viewport });
   const html = dom(nativeDocument.documentElement);
   html.setAttribute("dir", dir);

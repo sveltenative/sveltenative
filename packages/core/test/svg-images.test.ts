@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -68,7 +68,7 @@ function measure(): Record<string, Array<string>> {
   return out;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.connect(inject("chromium"));
 
 afterAll(async () => {
   await browser.close();

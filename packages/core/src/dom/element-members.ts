@@ -10,6 +10,7 @@ import {
   insertIntoDocument,
   linked,
   moving,
+  nodeTree,
   rootOf,
   slots,
   SNCharacterData,
@@ -224,7 +225,7 @@ function styleOf(element: SNElement): CSSStyleDeclaration {
 }
 
 function flatParent(element: SNElement): SNElement | null {
-  const parent = element.parentElement;
+  const parent = nodeTree.element(element);
   if (parent instanceof SNElement) return parent;
   const root = element.getRootNode();
   return root instanceof SNShadowRoot ? (linked(root.host) as SNElement) : null;
@@ -318,7 +319,7 @@ function moveBefore(
   if (shadowIncludingRoot(parent) !== shadowIncludingRoot(node))
     throw invalidHierarchy(context);
   const anchor = (child ?? null) as SNChild | null;
-  if (anchor != null && anchor.parentNode !== parent)
+  if (anchor != null && nodeTree.parent(anchor) !== parent)
     throw new DOMException(
       `${context}The node before which the new node is to be inserted is not a child of this node.`,
       "NotFoundError",
@@ -329,14 +330,14 @@ function moveBefore(
       insertIntoDocument(
         parent,
         [node],
-        anchor === node ? node.nextSibling : anchor,
+        anchor === node ? nodeTree.next(node) : anchor,
         context,
       );
     else
       insertChecked(
         parent,
         [node],
-        anchor === node ? node.nextSibling : anchor,
+        anchor === node ? nodeTree.next(node) : anchor,
         context,
       );
   } finally {
@@ -496,7 +497,7 @@ function elementMembers(): PropertyDescriptorMap {
       fullscreen,
     ),
     customElementRegistry: getter((self: SNElement) =>
-      self.ownerDocument === document
+      nodeTree.owner(self) === document
         ? Reflect.get(globalThis, "customElements")
         : null,
     ),

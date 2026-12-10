@@ -138,7 +138,13 @@ export function devShell(root: string, platform: NativePlatform): Shell {
   };
 }
 
-export async function bundleApp(root: string, hasDriver = false): Promise<App> {
+export async function bundleApp(
+  root: string,
+  {
+    hasDriver = false,
+    hasBytecode = true,
+  }: { hasDriver?: boolean; hasBytecode?: boolean } = {},
+): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   const builder = await createBuilder({ root, mode: "production" });
   const plugin = builder.config.plugins.find((item) => item.name === PLUGIN);
@@ -151,7 +157,7 @@ export async function bundleApp(root: string, hasDriver = false): Promise<App> {
   await builder.buildApp();
   const options = api.app;
   const bundle = path.resolve(root, native.config.build.outDir);
-  compile(bundle);
+  if (hasBytecode) compile(bundle);
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string; version?: string };
@@ -188,6 +194,6 @@ export async function build(
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: sveltenative build <ios|android>");
-  const app = await bundleApp(process.cwd(), options.driver);
+  const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
   return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
 }
