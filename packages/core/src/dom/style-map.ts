@@ -3,7 +3,7 @@ import { DOMMatrix } from "#web/geometry";
 import type { Property } from "./css-properties.ts";
 import type { CSSStyleDeclaration } from "./style.ts";
 import type { CSSTransformComponent, Token } from "./typed-om.ts";
-import { KEYWORD_SETS, resolve } from "./css-properties.ts";
+import { keywordSets, once, resolve } from "./css-properties.ts";
 import {
   baseOf,
   categoryOf,
@@ -56,12 +56,17 @@ const LETTERS: Record<string, string> = {
 
 const MATH_FUNCTIONS = new Set(["calc", "-webkit-calc", "min", "max", "clamp"]);
 
-const KNOWN_KEYWORDS = new Set([
-  ...WIDE,
-  ...KEYWORD_SETS.flatMap((set) => [...set]).filter((word) => word !== "*"),
-]);
+const known = once(
+  () =>
+    new Set([
+      ...WIDE,
+      ...keywordSets()
+        .flatMap((set) => [...set])
+        .filter((word) => word !== "*"),
+    ]),
+);
 
-knownKeywords.has = (keyword) => KNOWN_KEYWORDS.has(keyword);
+knownKeywords.has = (keyword) => known().has(keyword);
 
 function hasFlag(property: Property, flag: string): boolean {
   return property.flags.includes(flag);

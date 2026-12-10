@@ -1,5 +1,5 @@
 import { DOMException } from "#web/events";
-import { dashed, isPropertyName, PROPERTY_NAMES } from "./css-properties.ts";
+import { dashed, isPropertyName, propertyNames } from "./css-properties.ts";
 
 type Declaration = { name: string; value: string; isImportant: boolean };
 type Owner = {
@@ -276,7 +276,7 @@ export function withProperties<T extends CSSStyleDeclaration>(style: T): T {
       const indices: Array<string> = [];
       for (let index = 0; index < object.length; index += 1)
         indices.push(String(index));
-      return [...indices, ...Reflect.ownKeys(object), ...PROPERTY_NAMES];
+      return [...indices, ...Reflect.ownKeys(object), ...propertyNames()];
     },
     getOwnPropertyDescriptor(object, key) {
       const own = Reflect.getOwnPropertyDescriptor(object, key);
