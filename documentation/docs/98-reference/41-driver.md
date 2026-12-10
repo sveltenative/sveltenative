@@ -30,7 +30,7 @@ sveltenative drive a11y
 
 ## reader
 
-Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.
+Prints the accessibility tree that the platform's screen reader sees, read back from the platform's own objects. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.
 
 ```sh
 sveltenative drive reader
