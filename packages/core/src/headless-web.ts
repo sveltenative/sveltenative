@@ -1,6 +1,6 @@
 import type { Host } from "./host.ts";
 import { directionOf } from "./dom/selection.ts";
-import { HeadlessData } from "./headless-data.ts";
+import { dataStore, HeadlessData } from "./headless-data.ts";
 import { decodeRange, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string };
@@ -110,7 +110,11 @@ export class HeadlessWeb {
       }
       case "store.read": {
         const [lower, upper] = decodeRange(new Uint8Array(data ?? []));
-        const entries = this.data.read(String(detail.origin), lower, upper);
+        const entries = dataStore(this.data).read(
+          String(detail.origin),
+          lower,
+          upper,
+        );
         setTimeout(
           () => this.emit("store.done", id, {}, encodeEntries(entries).buffer),
           this.storeLatency,
@@ -120,7 +124,7 @@ export class HeadlessWeb {
       case "store.write": {
         let reply: Detail = {};
         try {
-          this.data.write(
+          dataStore(this.data).write(
             String(detail.origin),
             decodeWrite(new Uint8Array(data ?? [])),
           );
@@ -131,7 +135,7 @@ export class HeadlessWeb {
         return undefined;
       }
       case "store.estimate": {
-        return this.data.estimate(String(detail.origin));
+        return dataStore(this.data).estimate(String(detail.origin));
       }
       case "selection.set": {
         this.selections.set(id, {

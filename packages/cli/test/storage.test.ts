@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { bundleApp } from "@sveltenative/cli/build";
+import { bundleApp } from "@sveltenative/cli/internal/build";
 
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
 

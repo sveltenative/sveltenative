@@ -1682,4 +1682,59 @@ export const probes: Record<string, () => unknown> = {
     script.remove();
     return [...result, [...document.scripts].includes(script)];
   },
+  selectorMatching() {
+    const detached = document.createElement("section");
+    detached.innerHTML = '<p class="a"><b>x</b></p>';
+    const bold = detached.querySelector("b");
+    const error = (run: () => unknown): string => {
+      try {
+        run();
+        return "no error";
+      } catch (error_) {
+        return error_ instanceof DOMException
+          ? `${error_.name}: ${error_.message}`
+          : String(error_);
+      }
+    };
+    return [
+      document.documentElement.matches("html"),
+      document.documentElement.matches(":root"),
+      document.body.closest("html") === document.documentElement,
+      document.querySelector("html") === document.documentElement,
+      document.querySelectorAll("html, body").length,
+      detached.matches("section"),
+      bold?.matches("section .a > b"),
+      bold?.closest("section") === detached,
+      error(() => document.body.matches("##")),
+      error(() => document.body.closest("##")),
+      error(() => document.querySelector("##")),
+      error(() => document.body.querySelectorAll("##")),
+      error(() => document.createDocumentFragment().querySelector("##")),
+    ];
+  },
+  hierarchyErrors() {
+    const text = document.createTextNode("a");
+    const out: Array<string> = [];
+    for (const run of [
+      () => text.appendChild(document.createElement("b")),
+      () => text.insertBefore(document.createElement("b"), null),
+      () => text.removeChild(document.createElement("b")),
+      () =>
+        text.replaceChild(
+          document.createElement("b"),
+          document.createElement("i"),
+        ),
+    ])
+      try {
+        run();
+        out.push("no error");
+      } catch (error) {
+        out.push(
+          error instanceof DOMException
+            ? `${error.name}: ${error.message}`
+            : String(error),
+        );
+      }
+    return out;
+  },
 };

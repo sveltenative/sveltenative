@@ -1,7 +1,17 @@
 import type { AXNode, Rect } from "@sveltenative/core/internal/a11y";
-import type { Log, Message, Op } from "@sveltenative/core/internal/dev";
+import type {
+  HostEnv,
+  Log,
+  Message,
+  Op,
+} from "@sveltenative/core/internal/dev";
 import type { Browser, CDPSession, FileChooser, Page } from "playwright-core";
-import { HUB_PATH } from "@sveltenative/core/internal/dev";
+import {
+  dragOf,
+  HUB_PATH,
+  pointOf,
+  preferences,
+} from "@sveltenative/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -234,7 +244,7 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
       );
     }
     case "layout": {
-      return rect(find(args.join(" ")));
+      return rect(find(args.join(" ") || "html"));
     }
     case "styles": {
       const style = getComputedStyle(find(first));
@@ -349,6 +359,71 @@ async function accessibilityTree(cdp: CDPSession): Promise<AXNode | null> {
   return root ?? null;
 }
 
+async function navigate(
+  page: Page,
+  op: "goto" | "back" | "forward" | "url",
+  args: Array<string>,
+): Promise<string> {
+  switch (op) {
+    case "goto": {
+      const url = new URL(args.join(" ") || "/", page.url()).href;
+      await page.evaluate(followLink, url);
+      await page.waitForURL(url, { waitUntil: "commit" });
+
+      break;
+    }
+    case "back": {
+      if ((await page.goBack({ waitUntil: "commit" })) == null)
+        throw new Error("there is no page to go back to");
+
+      break;
+    }
+    case "forward": {
+      if ((await page.goForward({ waitUntil: "commit" })) == null)
+        throw new Error("there is no page to go forward to");
+
+      break;
+    }
+    case "url": {
+      break;
+    }
+  }
+  return page.url();
+}
+
+async function drag(
+  page: Page,
+  cdp: CDPSession,
+  args: Array<string>,
+): Promise<ReturnType<typeof dragOf>> {
+  const path = dragOf(args);
+  const [x, y] = path.from;
+  const [toX, toY] = path.to;
+  const steps = Math.max(1, Math.round(path.duration / 16));
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y }],
+  });
+  const indices = Array.from({ length: steps }, (_, index) => index + 1);
+  for (const step of indices) {
+    await page.waitForTimeout(path.duration / steps);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: x + ((toX - x) * step) / steps,
+          y: y + ((toY - y) * step) / steps,
+        },
+      ],
+    });
+  }
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  return path;
+}
+
 export class WebDevice {
   private readonly url: string;
   private readonly logs: Array<Log> = [];
@@ -396,16 +471,12 @@ export class WebDevice {
         return { png: png.toString("base64") };
       }
       case "tap": {
-        const coordinates = /^(-?[\d.]+)\s*,\s*(-?[\d.]+)$/.exec(
-          args.join(" "),
-        );
         const point =
-          coordinates == null
-            ? ((await page.evaluate(inPage, ["point", args] as const)) as {
-                x: number;
-                y: number;
-              })
-            : { x: Number(coordinates[1]), y: Number(coordinates[2]) };
+          pointOf(args) ??
+          ((await page.evaluate(inPage, ["point", args] as const)) as {
+            x: number;
+            y: number;
+          });
         await page.touchscreen.tap(point.x, point.y);
         return point;
       }
@@ -449,21 +520,21 @@ export class WebDevice {
         );
       }
       case "prefer": {
-        await this.prefer(this.started, args);
-        return args;
+        const env = preferences(args);
+        await this.prefer(this.started, env);
+        return env;
       }
-      case "goto": {
-        const url = new URL(args.join(" ") || "/", page.url()).href;
-        await page.evaluate(followLink, url);
-        await page.waitForURL(url, { waitUntil: "commit" });
-        return { url: page.url() };
-      }
-      case "back": {
-        await page.goBack({ waitUntil: "commit" });
-        return { url: page.url() };
-      }
+      case "goto":
+      case "back":
+      case "forward":
       case "url": {
-        return { url: page.url() };
+        return { url: await navigate(page, op, args) };
+      }
+      case "drag": {
+        return drag(page, cdp, args);
+      }
+      case "reader": {
+        throw new Error("this host has no screen reader tree");
       }
       case "pick": {
         const { chooser } = this;
@@ -574,48 +645,23 @@ export class WebDevice {
 
   private async prefer(
     { page, cdp }: Started,
-    args: Array<string>,
+    { dark, reducedMotion, fontScale, width, height }: HostEnv,
   ): Promise<void> {
+    if (dark != null)
+      await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    if (reducedMotion != null)
+      await page.emulateMedia({
+        reducedMotion: reducedMotion ? "reduce" : "no-preference",
+      });
+    if (fontScale != null)
+      await cdp.send("Page.setFontSizes", {
+        fontSizes: { standard: Math.round(16 * fontScale) },
+      });
     const viewport = page.viewportSize() ?? { width: 390, height: 844 };
-    for (const arg of args) {
-      const [key, value = ""] = arg.split("=", 2);
-      switch (key) {
-        case "dark": {
-          const isDark = value !== "false" && value !== "0";
-          await page.emulateMedia({ colorScheme: isDark ? "dark" : "light" });
-
-          break;
-        }
-        case "width": {
-          viewport.width = Number(value);
-
-          break;
-        }
-        case "height": {
-          viewport.height = Number(value);
-
-          break;
-        }
-        case "reducedMotion": {
-          const isReduced = value !== "false" && value !== "0";
-          await page.emulateMedia({
-            reducedMotion: isReduced ? "reduce" : "no-preference",
-          });
-
-          break;
-        }
-        case "fontScale": {
-          const standard = Math.round(16 * Number(value));
-          await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
-
-          break;
-        }
-        default: {
-          throw new Error(`unknown preference ${arg}`);
-        }
-      }
-    }
-    await page.setViewportSize(viewport);
+    await page.setViewportSize({
+      width: width ?? viewport.width,
+      height: height ?? viewport.height,
+    });
   }
 
   private post(message: Message): void {

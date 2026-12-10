@@ -51,7 +51,7 @@ html {
 
 When the user changes the text size while your app is running, the core restyles and lays out the whole tree again. Media queries in `em` or `rem` measure against the initial font size, as in a browser, so at larger text sizes an `em` breakpoint sits at a wider viewport.
 
-To try a text size without opening the device's settings, use the driver's [`prefer`](driver#prefer) op (`fontScale=2`, for example). [`sveltenative verify`](verifying-an-app) also checks each device at the largest text size.
+To try a text size without opening the device's settings, use the driver's [`prefer`](driver#prefer) op (`font-scale=2`, for example). [`sveltenative verify`](verifying-an-app) also checks each device at the largest text size.
 
 ## Viewport units
 

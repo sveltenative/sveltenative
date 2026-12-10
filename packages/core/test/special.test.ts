@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
 import { rewriteBindings } from "#bind";
 import { installWindow } from "#dom/window";
 import { render } from "@sveltenative/core/headless";
@@ -7,9 +6,9 @@ import Special from "./fixtures/Special.svelte";
 
 installWindow();
 
-function byClass(app: ReturnType<typeof render>, name: string): SNElement {
+function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -24,23 +23,23 @@ it("routes window, document, and body handlers, size bindings, and on: directive
   await Promise.resolve();
   app.settle();
   expect(app.text(byClass(app, "height"))).toBe("37");
-  app.click(byClass(app, "grow"));
+  app.tap(byClass(app, "grow"));
   await Promise.resolve();
   app.settle();
   expect(app.text(byClass(app, "height"))).toBe("50");
   expect(app.text(byClass(app, "probe"))).toBe("true");
-  app.click(byClass(app, "emit"));
+  app.tap(byClass(app, "emit"));
   expect(app.text(byClass(app, "counts"))).toBe("7");
   expect(app.text(byClass(app, "emitted"))).toBe("1");
   const full = app.rect(byClass(app, "panel")).height;
-  app.click(byClass(app, "toggle"));
+  app.tap(byClass(app, "toggle"));
   app.advance(100);
   expect(app.text(byClass(app, "panel"))).toBe("open");
   expect(app.rect(byClass(app, "panel")).height).toBeGreaterThan(0);
   expect(app.rect(byClass(app, "panel")).height).toBeLessThan(full);
   app.advance(400);
   expect(app.text()).not.toContain("open");
-  app.click(byClass(app, "toggle"));
+  app.tap(byClass(app, "toggle"));
   app.advance(100);
   const shown = app.byText("shown");
   expect(Number(app.style(shown, "opacity"))).toBeGreaterThan(0);

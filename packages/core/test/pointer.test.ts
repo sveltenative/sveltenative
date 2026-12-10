@@ -1,12 +1,11 @@
 import { expect, it } from "vitest";
-import type { SNElement } from "#renderer";
 import { document } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Pointer from "./fixtures/Pointer.svelte";
 
-function byClass(app: ReturnType<typeof render>, name: string): SNElement {
+function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -14,9 +13,9 @@ it("fires pointer and compatibility mouse events around a tap, as a mobile brows
   const app = render(Pointer);
   const field = byClass(app, "field");
   const keep = byClass(app, "keep");
-  app.click(field);
+  app.tap(field);
   expect(app.focused()).toBe(field);
-  app.click(keep);
+  app.tap(keep);
   expect(app.text(byClass(app, "log"))).toBe(
     "keep:pointerdown keep:touchstart keep:pointerup keep:touchend keep:mousedown keep:mouseup keep:click",
   );
@@ -25,13 +24,13 @@ it("fires pointer and compatibility mouse events around a tap, as a mobile brows
     `${rect.x + rect.width / 2},${rect.y + rect.height / 2},${rect.x + rect.width / 2}`,
   );
   expect(app.focused()).toBe(field);
-  app.click(byClass(app, "suppress"));
-  app.click(keep);
+  app.tap(byClass(app, "suppress"));
+  app.tap(keep);
   expect(app.text(byClass(app, "log"))).toMatch(
     / keep:click keep:pointerdown keep:touchstart keep:pointerup keep:touchend keep:click$/,
   );
   expect(document.elementFromPoint(rect.x + 1, rect.y + 1)).toBe(keep);
-  app.click(byClass(app, "cancel"));
+  app.tap(byClass(app, "cancel"));
   expect(app.text(byClass(app, "log"))).not.toContain("cancel:click");
   await app.destroy();
 });

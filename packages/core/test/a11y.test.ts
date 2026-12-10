@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import type { AXNode, ReaderTree } from "#a11y";
-import type { SNElement } from "#renderer";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
+import { a11yChanges, own } from "#headless-internals";
 import { render } from "@sveltenative/core/headless";
 import A11y from "./fixtures/A11y.svelte";
 import Actions from "./fixtures/Actions.svelte";
@@ -13,9 +13,9 @@ installWindow();
 
 type App = ReturnType<typeof render>;
 
-function byClass(app: App, name: string): SNElement {
+function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
-    (element.attributes.get("class") ?? "").split(" ").includes(name),
+    (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
@@ -47,7 +47,7 @@ it("exposes roles, names, states, and viewport rects on the headless host", asyn
 it("clicks like a Chromium accessibility action without moving focus", async () => {
   const app = render(A11y);
   const field = byClass(app, "field");
-  app.click(field);
+  app.tap(field);
   expect(app.act(byClass(app, "save"), "click")).toBe(true);
   expect(app.text(byClass(app, "log"))).toBe(
     "pointerdown mousedown pointerup mouseup click",
@@ -74,16 +74,16 @@ it("steps ranges, sets values, and toggles disclosure", async () => {
 
 it("reports only changed nodes after an update", async () => {
   const app = render(A11y);
-  expect(app.a11yChanges().full).toBe(true);
-  expect(app.a11yChanges().nodes.size).toBe(0);
+  expect(a11yChanges(app).full).toBe(true);
+  expect(a11yChanges(app).nodes.size).toBe(0);
   const menu = byClass(app, "menu");
   app.act(menu, "expand");
-  const update = app.a11yChanges();
+  const update = a11yChanges(app);
   expect(update.full).toBe(false);
   expect([...update.nodes.values()].map((node) => node.role)).toEqual([
     "button",
   ]);
-  expect(update.nodes.get(menu.nodeId)?.expanded).toBe(true);
+  expect(update.nodes.get(own(menu).nodeId)?.expanded).toBe(true);
   await app.destroy();
 });
 
@@ -92,7 +92,7 @@ it("orders focus like sequential navigation in Chromium", async () => {
   expect(
     app
       .focusOrder()
-      .map((element) => element.attributes.get("class") ?? element.tag),
+      .map((element) => element.getAttribute("class") ?? element.localName),
   ).toEqual(["field", "save", "volume", "menu", "summary"]);
   await app.destroy();
 });
@@ -126,7 +126,7 @@ it("sends Escape to the focused element", async () => {
   const save = byClass(app, "save");
   const keys: Array<string> = [];
   save.addEventListener("keydown", (event) => {
-    keys.push(String(Reflect.get(event, "key")));
+    keys.push(Reflect.get(event, "key"));
     event.preventDefault();
   });
   app.act(save, "focus");
@@ -144,7 +144,7 @@ it("offers a context menu and aria-actions as accessibility actions", async () =
   expect(withMenu().map((node) => node.role)).toEqual(["generic"]);
   expect(app.act(byClass(app, "card"), "showContextMenu")).toBe(true);
   expect(app.text(byClass(app, "log"))).toBe("menu 2");
-  app.click(byClass(app, "toggle"));
+  app.tap(byClass(app, "toggle"));
   expect(withMenu()).toEqual([]);
   expect(app.act(byClass(app, "card"), "showContextMenu")).toBe(false);
   let message: AXNode | undefined;
@@ -160,7 +160,7 @@ it("offers a context menu and aria-actions as accessibility actions", async () =
     app.act(byClass(app, "message"), "customAction", String(archive)),
   ).toBe(true);
   expect(app.text(byClass(app, "log"))).toBe("menu 2 archive");
-  const reply = app.find((element) => element.id === "reply").nodeId;
+  const reply = own(app.find((element) => element.id === "reply")).nodeId;
   expect(app.act(byClass(app, "card"), "customAction", String(reply))).toBe(
     false,
   );
@@ -272,7 +272,7 @@ it("checks the platform's reading order, list containers, and actions", async ()
 it("names the root after the document title, as Chromium does", async () => {
   const app = render(Title);
   expect(app.a11y().name).toBe("Inbox (0)");
-  app.click(byClass(app, "more"));
+  app.tap(byClass(app, "more"));
   expect(app.a11y().name).toBe("Inbox (1)");
   document.title = "Archive";
   const root = app.a11y();

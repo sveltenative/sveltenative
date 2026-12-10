@@ -391,6 +391,30 @@ class Worker {
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  host.setProperty(rt, "canvas", detail::function(rt, "canvas", 4, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
+    jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);
+    size_t length = std::min(static_cast<size_t>(args[1].asNumber()), commands.size(rt) / sizeof(double));
+    jsi::Array list = args[2].getObject(rt).asArray(rt);
+    size_t total = list.size(rt);
+    std::vector<std::string> strings;
+    strings.reserve(total);
+    for (size_t index = 0; index < total; ++index) strings.push_back(list.getValueAtIndex(rt, index).asString(rt).utf8(rt));
+    std::vector<SnStr> views;
+    views.reserve(total);
+    for (const std::string &text : strings) views.push_back({reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+    SnBytes data{nullptr, 0};
+    if (count >= 4 && args[3].isObject()) {
+      jsi::Object object = args[3].getObject(rt);
+      if (object.isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+        data = {buffer.data(rt), buffer.size(rt)};
+      }
+    }
+    SnBytes result = sn_canvas_run(reinterpret_cast<const double *>(commands.data(rt)), length, views.data(), views.size(), data);
+    if (result.len == 0) return jsi::Value::null();
+    return detail::arrayBuffer(rt, result.ptr, result.len);
+  }));
   host.setProperty(rt, "portChannel", detail::function(rt, "portChannel", 0, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     uint32_t ports[2] = {0, 0};
     sn_ports_channel(runtime_, ports);

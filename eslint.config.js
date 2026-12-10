@@ -169,6 +169,8 @@ export default antfu(
   {
     files: ["packages/core/test/fixtures/dom-probes.ts"],
     rules: {
+      "unicorn/prefer-dom-node-append": "off",
+      "unicorn/prefer-dom-node-remove": "off",
       "slop/no-chained-type-assertions": "off",
       "sonarjs/no-identical-functions": "off",
       "unicorn/better-dom-traversing": "off",

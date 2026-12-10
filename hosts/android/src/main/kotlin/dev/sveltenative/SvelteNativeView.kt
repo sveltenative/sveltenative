@@ -45,7 +45,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import okhttp3.Request
 
-class SvelteNativeView @JvmOverloads constructor(
+@DevApi
+public class SvelteNativeView @JvmOverloads public constructor(
   context: Context,
   origin: String = context.packageName,
   private val baseURL: String = "file:///android_asset/",
@@ -59,6 +60,12 @@ class SvelteNativeView @JvmOverloads constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
+
+  init {
+    CanvasBridge.typesetter = typesetter
+    CanvasBridge.install()
+  }
+
   internal val overlays = Overlays(this)
   internal val natives = Natives(this)
   internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
@@ -79,6 +86,7 @@ class SvelteNativeView @JvmOverloads constructor(
   private var downX = 0f
   private var downY = 0f
   private var touching = false
+  internal var touchAction = TOUCH_AUTO
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -100,13 +108,13 @@ class SvelteNativeView @JvmOverloads constructor(
   private var hidden = false
   private var drawn = false
   private var backDispatcher: OnBackPressedDispatcher? = null
-  var url = url
+  public var url: String = url
     private set
-  var onSend: ((String) -> Unit)? = null
-  var onReload: (() -> Unit)? = null
-  var preferredDark: Boolean? = null
-  var preferredFontScale: Float? = null
-  var preferredReducedMotion: Boolean? = null
+  public var onSend: ((String) -> Unit)? = null
+  public var onReload: (() -> Unit)? = null
+  public var preferredDark: Boolean? = null
+  public var preferredFontScale: Float? = null
+  public var preferredReducedMotion: Boolean? = null
 
   private val motionObserver =
     object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -154,19 +162,21 @@ class SvelteNativeView @JvmOverloads constructor(
     }
   }
 
-  fun run() {
+  public fun run() {
     prepare()
     host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
   }
 
-  fun evaluate(source: String, url: String) {
+  public fun evaluate(source: String, url: String) {
     prepare()
     host.evaluate(source, url)
   }
 
-  fun receive(text: String) = host.receive(text)
+  public fun receive(text: String) {
+    host.receive(text)
+  }
 
-  fun destroy() {
+  public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
     probe?.stop()
     network.cancelAll()
@@ -524,6 +534,7 @@ class SvelteNativeView @JvmOverloads constructor(
         downX = event.x
         downY = event.y
         val hit = hitTest(surface, x, y)
+        touchAction = host.touchAction(hit)
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
         isTap = true
         lastX = x
@@ -838,15 +849,10 @@ class SvelteNativeView @JvmOverloads constructor(
     return metrics.widthPixels to metrics.heightPixels
   }
 
-  companion object {
+  private companion object {
     private const val TAG = "SvelteNative"
     private const val FLING_GRACE = 100L
     private const val POOL_LIMIT = 256
     private const val DARK_CANVAS = 0xFF121212.toInt()
-
-    @JvmStatic
-    fun register(vararg modules: () -> Module) {
-      Natives.registered.addAll(modules)
-    }
   }
 }
