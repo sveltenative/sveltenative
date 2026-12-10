@@ -11,6 +11,12 @@ import { SVG_PIXEL_SKIPPED } from "#properties";
 import { startOracle } from "./harness.ts";
 
 const SCALE = 3;
+const HTML_PIXELS = new Set([
+  "BrokenImages",
+  "ClipPathHtml",
+  "FilterHtml",
+  "MaskHtml",
+]);
 const oracle = await startOracle("svg", { scale: SCALE });
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
@@ -26,6 +32,14 @@ function isOuterSvg(element: SNElement): boolean {
   for (let parent = element.parent; parent != null; parent = parent.parent)
     if (parent.kind === "element" && parent.tag === "svg") return false;
   return true;
+}
+
+function paintRoot(element: SNElement): number {
+  if (isOuterSvg(element)) return element.nodeId;
+  let root = element;
+  for (let parent = element.parent; parent != null; parent = parent.parent)
+    if (parent.kind === "element") root = parent;
+  return root.nodeId;
 }
 
 function cropOf(rect: Array<number>): Array<number> {
@@ -97,7 +111,9 @@ function overWhite(premultiplied: Uint8Array): Array<number> {
 }
 
 const names = [...fixtures.keys()].filter(
-  (name) => name.startsWith("Svg") && SVG_PIXEL_SKIPPED[name] == null,
+  (name) =>
+    (name.startsWith("Svg") || HTML_PIXELS.has(name)) &&
+    SVG_PIXEL_SKIPPED[name] == null,
 );
 
 describe("svg pixels against Chromium", () => {
@@ -111,10 +127,14 @@ describe("svg pixels against Chromium", () => {
       for (const element of app.elements()) {
         const node = own(element);
         const rect = core.rect(node.nodeId);
-        if (rect == null || !isOuterSvg(node)) continue;
+        if (
+          rect == null ||
+          !(isOuterSvg(node) || node.attributes.has("data-pixels"))
+        )
+          continue;
         const crop = cropOf(rect);
         if ((crop[2] ?? 0) > 0 && (crop[3] ?? 0) > 0)
-          crops.push({ id: node.nodeId, rect: crop });
+          crops.push({ id: paintRoot(node), rect: crop });
       }
       const painted = crops.map(({ id, rect }) =>
         core.paint(

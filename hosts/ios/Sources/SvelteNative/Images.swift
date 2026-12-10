@@ -64,9 +64,17 @@ final class Images {
     var isStarted = false
   }
 
+  nonisolated static let broken: CGImage? = {
+    guard let url = URL(string: String(sn_broken_image())), let data = try? Data(contentsOf: url),
+      let source = CGImageSourceCreateWithData(data as CFData, nil)
+    else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+  }()
+
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
   private var loading: Set<URL> = []
+  private var failed: Set<URL> = []
   private var rendering: Set<String> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
@@ -170,7 +178,7 @@ final class Images {
     if let vector = vectors.object(forKey: url as NSURL) { return .vector(vector) }
     let request = Self.request(url)
     if let cached = pipeline.cache[request]?.image.cgImage { return .bitmap(cached) }
-    guard !loading.contains(url) else { return nil }
+    guard !loading.contains(url), !failed.contains(url) else { return nil }
     loading.insert(url)
     Task { [weak self, pipeline] in
       var vector: Vector?
@@ -182,9 +190,14 @@ final class Images {
       guard let self else { return }
       self.loading.remove(url)
       if let vector { self.vectors.setObject(vector, forKey: url as NSURL) }
-      if isLoaded { self.backgroundLoaded?(url) }
+      if !isLoaded { self.failed.insert(url) }
+      self.backgroundLoaded?(url)
     }
     return nil
+  }
+
+  func didFail(_ url: URL) -> Bool {
+    failed.contains(url)
   }
 
   func raster(_ vector: Vector, url: URL, size: CGSize, scale: CGFloat) -> (image: CGImage?, isReady: Bool) {

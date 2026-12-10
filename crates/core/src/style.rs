@@ -1219,6 +1219,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             out
         }
         "background" => paint::expand_background(value, keyword),
+        "mask" => crate::mask::expand(value, keyword),
         "transition" | "animation" | "animation-range" | "scroll-timeline" | "view-timeline" => {
             motion::expand(name, value, keyword).unwrap_or_default()
         }
@@ -2759,9 +2760,6 @@ impl ComputedStyle {
             "z-index" => self
                 .z_index
                 .map_or_else(|| "auto".to_owned(), |z| z.to_string()),
-            "mask-image" if self.svg.mask.is_some() => {
-                svg::css_value(&self.svg, "mask", self.color)?
-            }
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,

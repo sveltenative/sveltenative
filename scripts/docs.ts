@@ -325,7 +325,7 @@ function htmlElements(): string {
   const notText = rustStrings(
     "crates/core/src/layout/mod.rs",
     '"checkbox" => Some(Self::Checkbox)',
-    "=> {",
+    "=> None,",
   ).filter((type) => type !== "checkbox" && type !== "radio");
   const skipped = rustStrings(
     "crates/core/src/vector.rs",

@@ -10,7 +10,7 @@ Every element gets its default styles from Chromium's user-agent stylesheet, so 
 
 Elements whose default `display` is `block`:
 
-`<address>`, `<article>`, `<aside>`, `<blockquote>`, `<body>`, `<center>`, `<dd>`, `<details>`, `<dialog>`, `<dir>`, `<div>`, `<dl>`, `<dt>`, `<fieldset>`, `<figcaption>`, `<figure>`, `<footer>`, `<form>`, `<h1>`, `<h2>`, `<h3>`, `<h4>`, `<h5>`, `<h6>`, `<header>`, `<hgroup>`, `<hr>`, `<html>`, `<legend>`, `<listing>`, `<main>`, `<menu>`, `<nav>`, `<ol>`, `<p>`, `<plaintext>`, `<pre>`, `<search>`, `<section>`, `<summary>`, `<ul>`, `<xmp>`
+`<address>`, `<article>`, `<aside>`, `<blockquote>`, `<body>`, `<center>`, `<dd>`, `<details>`, `<dialog>`, `<dir>`, `<div>`, `<dl>`, `<dt>`, `<fieldset>`, `<figcaption>`, `<figure>`, `<footer>`, `<form>`, `<h1>`, `<h2>`, `<h3>`, `<h4>`, `<h5>`, `<h6>`, `<header>`, `<hgroup>`, `<hr>`, `<html>`, `<legend>`, `<listing>`, `<main>`, `<menu>`, `<nav>`, `<ol>`, `<optgroup>`, `<option>`, `<p>`, `<plaintext>`, `<pre>`, `<search>`, `<section>`, `<summary>`, `<ul>`, `<xmp>`
 
 Elements whose default `display` is `contents`:
 
@@ -68,7 +68,7 @@ Elements whose default `display` is `table-row-group`:
 
 An `<input>` draws a native text field unless its `type` is one of these:
 
-`checkbox`, `radio`, `hidden`, `button`, `submit`, `reset`, `image`, `file`, `color`, `range`
+`checkbox`, `radio`, `hidden`, `button`, `submit`, `reset`, `image`, `file`, `color`, `range`, `date`, `datetime-local`, `month`, `week`, `time`
 
 ## SVG
 

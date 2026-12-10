@@ -41,8 +41,9 @@ pub struct Svg {
     pub y: Len,
     pub d: Option<Rc<str>>,
     pub clip_path: Option<Rc<str>>,
+    pub clip_shape: Option<Rc<crate::shape::ClipShape>>,
     pub clip_rule: u8,
-    pub mask: Option<Rc<str>>,
+    pub mask: Option<Rc<crate::mask::Mask>>,
     pub text_anchor: u8,
     pub baseline: u8,
     pub writing_mode: u8,
@@ -76,6 +77,7 @@ impl Default for Svg {
             y: Len::ZERO,
             d: None,
             clip_path: None,
+            clip_shape: None,
             clip_rule: 0,
             mask: None,
             text_anchor: 0,
@@ -170,7 +172,7 @@ pub const BASELINES: [&str; 9] = [
 
 pub const GEOMETRY: [&str; 8] = ["cx", "cy", "r", "rx", "ry", "x", "y", "d"];
 
-pub const PRESENTATION: [&str; 31] = [
+pub const PRESENTATION: [&str; 32] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -193,6 +195,7 @@ pub const PRESENTATION: [&str; 31] = [
     "clip-path",
     "clip-rule",
     "mask",
+    "filter",
     "text-anchor",
     "dominant-baseline",
     "font-family",
@@ -213,7 +216,7 @@ pub fn maps(tag: &str, name: &str) -> bool {
             tag,
             "rect" | "image" | "foreignObject" | "svg" | "use" | "symbol"
         ),
-        "width" | "height" => matches!(tag, "rect" | "image" | "foreignObject"),
+        "width" | "height" => matches!(tag, "rect" | "image" | "foreignObject" | "mask"),
         "d" => tag == "path",
         _ => PRESENTATION.contains(&name),
     }
@@ -223,13 +226,9 @@ pub fn is_longhand(name: &str) -> bool {
     INHERITED.contains(&name)
         || matches!(
             name,
-            "vector-effect"
-                | "stop-color"
-                | "stop-opacity"
-                | "transform-box"
-                | "clip-path"
-                | "mask"
+            "vector-effect" | "stop-color" | "stop-opacity" | "transform-box" | "clip-path"
         )
+        || crate::mask::LONGHANDS.contains(&name)
         || GEOMETRY.contains(&name)
 }
 
@@ -482,8 +481,22 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "rx" => auto_length(value, units).map(|v| svg.rx = v).is_some(),
         "ry" => auto_length(value, units).map(|v| svg.ry = v).is_some(),
         "d" => path_value(value).map(|v| svg.d = v).is_some(),
-        "clip-path" => reference(value).map(|v| svg.clip_path = v).is_some(),
-        "mask" => reference(value).map(|v| svg.mask = v).is_some(),
+        "clip-path" => {
+            if let Some(url) = reference(value) {
+                svg.clip_path = url;
+                svg.clip_shape = None;
+                true
+            } else if let Some(shape) = crate::shape::parse(value, units) {
+                svg.clip_path = None;
+                svg.clip_shape = Some(Rc::new(shape));
+                true
+            } else {
+                false
+            }
+        }
+        _ if crate::mask::LONGHANDS.contains(&name) => {
+            with_mask(svg, |mask| crate::mask::set(mask, name, value, units, dark))
+        }
         "clip-rule" => keyword(&FILL_RULES, value)
             .map(|v| svg.clip_rule = v)
             .is_some(),
@@ -518,6 +531,15 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
     }
 }
 
+fn with_mask(svg: &mut Svg, change: impl FnOnce(&mut crate::mask::Mask) -> bool) -> bool {
+    let mut mask = svg.mask.as_deref().cloned().unwrap_or_default();
+    if !change(&mut mask) {
+        return false;
+    }
+    svg.mask = (mask != crate::mask::Mask::default()).then(|| Rc::new(mask));
+    true
+}
+
 pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
     match name {
         "fill" => svg.fill = from.fill.clone(),
@@ -543,8 +565,20 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         "x" => svg.x = from.x,
         "y" => svg.y = from.y,
         "d" => svg.d.clone_from(&from.d),
-        "clip-path" => svg.clip_path.clone_from(&from.clip_path),
-        "mask" => svg.mask.clone_from(&from.mask),
+        "clip-path" => {
+            svg.clip_path.clone_from(&from.clip_path);
+            svg.clip_shape.clone_from(&from.clip_shape);
+        }
+        _ if crate::mask::LONGHANDS.contains(&name) => {
+            with_mask(svg, |mask| {
+                crate::mask::copy(
+                    mask,
+                    name,
+                    from.mask.as_deref().unwrap_or(&Default::default()),
+                );
+                true
+            });
+        }
         "clip-rule" => svg.clip_rule = from.clip_rule,
         "text-anchor" => svg.text_anchor = from.text_anchor,
         "dominant-baseline" => svg.baseline = from.baseline,
@@ -613,14 +647,16 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
             .d
             .as_ref()
             .map_or_else(|| "none".to_owned(), |data| format!("path(\"{data}\")")),
-        "clip-path" => svg
-            .clip_path
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
-        "mask" => svg
-            .mask
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |url| format!("url(\"{url}\")")),
+        "clip-path" => match (&svg.clip_path, &svg.clip_shape) {
+            (Some(url), _) => format!("url(\"{url}\")"),
+            (None, Some(shape)) => shape.css(),
+            (None, None) => "none".to_owned(),
+        },
+        _ if crate::mask::LONGHANDS.contains(&name) => crate::mask::css_value(
+            svg.mask.as_deref().unwrap_or(&crate::mask::Mask::default()),
+            name,
+            current,
+        )?,
         "clip-rule" => FILL_RULES[usize::from(svg.clip_rule)].to_owned(),
         "text-anchor" => TEXT_ANCHORS[usize::from(svg.text_anchor)].to_owned(),
         "dominant-baseline" => BASELINES[usize::from(svg.baseline)].to_owned(),

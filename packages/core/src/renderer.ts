@@ -7868,7 +7868,7 @@ export function hostFailed(id: number): void {
   element.imageHeight = 0;
   element.isImageComplete = true;
   element.sourceURL = sourceOf(element);
-  bridge.emit(OP.setNaturalSize, id, 0, 0);
+  bridge.emit(OP.setNaturalSize, id, NONE, NONE);
   fire(element, "error");
 }
 

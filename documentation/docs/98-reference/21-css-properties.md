@@ -90,23 +90,24 @@ These properties are not supported:
 
 ## CSS Basic User Interface
 
-| Property         | Values                                                                                                               | Not supported                                                                                   |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `accent-color`   | `auto`, `<color>`                                                                                                    |                                                                                                 |
-| `appearance`     | `none`, `auto`, `searchfield`, `textarea`, `checkbox`, `radio`, `menulist`, `button`, `textfield`, `menulist-button` | `listbox`, `meter`, `progress-bar`                                                              |
-| `caret-color`    | `auto`, `<color>`                                                                                                    |                                                                                                 |
-| `cursor`         | Accepted, with no effect                                                                                             |                                                                                                 |
-| `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                      |                                                                                                 |
-| `outline-color`  | `auto`, `<color>`                                                                                                    |                                                                                                 |
-| `outline-offset` | `<length>`                                                                                                           |                                                                                                 |
-| `outline-style`  | `auto`, `none`, `dotted`, `dashed`, `solid`, `double`, `groove`, `ridge`, `inset`, `outset`                          |                                                                                                 |
-| `outline-width`  | `<length>`, `thin`, `medium`, `thick`                                                                                |                                                                                                 |
-| `pointer-events` | `auto`, `none`                                                                                                       | `visiblePainted`, `visibleFill`, `visibleStroke`, `visible`, `painted`, `fill`, `stroke`, `all` |
-| `user-select`    | `auto`, `text`, `none`, `all`                                                                                        |                                                                                                 |
+| Property         | Values                                                                                                               | Not supported                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `accent-color`   | `auto`, `<color>`                                                                                                    |                                    |
+| `appearance`     | `none`, `auto`, `searchfield`, `textarea`, `checkbox`, `radio`, `menulist`, `button`, `textfield`, `menulist-button` | `listbox`, `meter`, `progress-bar` |
+| `caret-color`    | `auto`, `<color>`                                                                                                    |                                    |
+| `cursor`         | Accepted, with no effect                                                                                             |                                    |
+| `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                      |                                    |
+| `outline-color`  | `auto`, `<color>`                                                                                                    |                                    |
+| `outline-offset` | `<length>`                                                                                                           |                                    |
+| `outline-style`  | `auto`, `none`, `dotted`, `dashed`, `solid`, `double`, `groove`, `ridge`, `inset`, `outset`                          |                                    |
+| `outline-width`  | `<length>`, `thin`, `medium`, `thick`                                                                                |                                    |
+| `pointer-events` | `auto`, `none`, `visiblePainted`, `visibleFill`, `visibleStroke`, `visible`, `painted`, `fill`, `stroke`, `all`      |                                    |
+| `resize`         | `none`, `both`, `horizontal`, `vertical`, `block`, `inline`                                                          |                                    |
+| `user-select`    | `auto`, `text`, `none`, `all`                                                                                        |                                    |
 
 These properties are not supported:
 
-`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `resize`, `window-drag`
+`caret`, `caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`, `window-drag`
 
 ## CSS Box Alignment
 
@@ -373,15 +374,23 @@ These properties are not supported:
 
 ## CSS Masking
 
-| Property    | Values               | Not supported                                                                                                                                                                                                                                                                                                                           |
-| ----------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `clip-path` | `<url>`, `none`      | `<basic-shape>`, `content-box`, `padding-box`, `border-box`, `margin-box`, `fill-box`, `stroke-box`, `view-box`                                                                                                                                                                                                                         |
-| `clip-rule` | `nonzero`, `evenodd` |                                                                                                                                                                                                                                                                                                                                         |
-| `mask`      | `none`, `<url>`      | `<image>`, `<position>`, `<length-percentage>`, `auto`, `cover`, `contain`, `repeat-x`, `repeat-y`, `repeat`, `space`, `round`, `no-repeat`, `content-box`, `padding-box`, `border-box`, `margin-box`, `fill-box`, `stroke-box`, `view-box`, `no-clip`, `add`, `subtract`, `intersect`, `exclude`, `alpha`, `luminance`, `match-source` |
+| Property         | Values                                                                                                                             | Not supported |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `clip-path`      | `<url>`, `<basic-shape>`, `content-box`, `padding-box`, `border-box`, `margin-box`, `fill-box`, `stroke-box`, `view-box`, `none`   |               |
+| `clip-rule`      | `nonzero`, `evenodd`                                                                                                               |               |
+| `mask`           | Shorthand for `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-clip`, `mask-origin`, `mask-size`, `mask-composite` |               |
+| `mask-clip`      | `content-box`, `padding-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`, `no-clip`                                        |               |
+| `mask-composite` | `add`, `subtract`, `intersect`, `exclude`                                                                                          |               |
+| `mask-image`     | `none`, `<image>`, `<url>`                                                                                                         |               |
+| `mask-mode`      | `alpha`, `luminance`, `match-source`                                                                                               |               |
+| `mask-origin`    | `content-box`, `padding-box`, `border-box`, `fill-box`, `stroke-box`, `view-box`                                                   |               |
+| `mask-position`  | `<position>`                                                                                                                       |               |
+| `mask-repeat`    | `repeat-x`, `repeat-y`, `repeat`, `space`, `round`, `no-repeat`                                                                    |               |
+| `mask-size`      | `<length-percentage>`, `auto`, `cover`, `contain`                                                                                  |               |
 
 These properties are not supported:
 
-`mask-border`, `mask-border-mode`, `mask-border-outset`, `mask-border-repeat`, `mask-border-slice`, `mask-border-source`, `mask-border-width`, `mask-clip`, `mask-composite`, `mask-image`, `mask-mode`, `mask-origin`, `mask-position`, `mask-repeat`, `mask-size`, `mask-type`
+`mask-border`, `mask-border-mode`, `mask-border-outset`, `mask-border-repeat`, `mask-border-slice`, `mask-border-source`, `mask-border-width`, `mask-type`
 
 ## CSS Mobile Text Size Adjustment
 
@@ -615,10 +624,12 @@ These properties are not supported:
 
 ## CSS Writing Modes
 
-| Property       | Values                                                                         | Not supported |
-| -------------- | ------------------------------------------------------------------------------ | ------------- |
-| `direction`    | `ltr`, `rtl`                                                                   |               |
-| `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `isolate-override`, `plaintext` |               |
+| Property           | Values                                                                         | Not supported |
+| ------------------ | ------------------------------------------------------------------------------ | ------------- |
+| `direction`        | `ltr`, `rtl`                                                                   |               |
+| `text-orientation` | `mixed`, `upright`, `sideways`                                                 |               |
+| `unicode-bidi`     | `normal`, `embed`, `isolate`, `bidi-override`, `isolate-override`, `plaintext` |               |
+| `writing-mode`     | `horizontal-tb`, `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr`    |               |
 
 These properties are not supported:
 
@@ -626,10 +637,10 @@ These properties are not supported:
 
 ## Filter Effects
 
-| Property          | Values | Not supported |
-| ----------------- | ------ | ------------- |
-| `backdrop-filter` | `none` | `<url>`       |
-| `filter`          | `none` | `<url>`       |
+| Property          | Values          | Not supported |
+| ----------------- | --------------- | ------------- |
+| `backdrop-filter` | `none`          | `<url>`       |
+| `filter`          | `none`, `<url>` |               |
 
 These properties are not supported:
 

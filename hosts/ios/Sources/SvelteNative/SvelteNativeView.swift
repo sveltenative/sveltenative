@@ -315,7 +315,37 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   func paint(_ id: UInt32, key: UInt64) -> Effects {
-    Effects(sn_core_paint(core, id), key: key)
+    Effects(sn_core_paint(core, id), key: key) { [weak self] index, rect, pixels in
+      guard let self, !rect.isNull else { return }
+      pixels.withBytes { bytes, width, height in
+        _ = sn_core_svg_filter(
+          self.core, id, UInt32(index), Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
+          width, height, bytes)
+      }
+    }
+  }
+
+  func setImage(_ source: String, _ image: CGImage) {
+    let (width, height) = (image.width, image.height)
+    var pixels = Array<UInt8>(repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(
+          data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    var source = source
+    source.withUTF8 { url in
+      pixels.withUnsafeBufferPointer { data in
+        sn_core_set_image(
+          core, SnStr(ptr: url.baseAddress, len: url.count), UInt32(width), UInt32(height),
+          drawn ? data.baseAddress : nil)
+      }
+    }
+    scheduleRender()
   }
 
   private func decodeFont(_ data: Data) -> Data {
@@ -367,9 +397,11 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
     let canvas = renderer.apply(changes)
+    if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
     renderer.timing = (applied - start, CACurrentMediaTime() - applied)

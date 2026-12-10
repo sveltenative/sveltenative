@@ -349,7 +349,8 @@ extension SvgDrawing {
         }
         context.restoreGState()
       case .picture(let href, let rect, let transform, let align, let slice):
-        guard let image = pictures[href], image.width > 0, image.height > 0 else { continue }
+        guard let image = pictures[href], image.width > 0, image.height > 0, align != 0 || image !== Images.broken
+        else { continue }
         context.saveGState()
         context.concatenate(transform)
         var target = rect

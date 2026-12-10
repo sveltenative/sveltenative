@@ -45,7 +45,7 @@
   height="80"
   viewBox="0 0 180 40"
   aria-hidden="true"
-  style="border: 3px solid rgb(0 0 0)"
+  style="border: 3px solid rgb(0 0 0); padding: 6px"
 >
   <defs>
     <linearGradient id="ramp">

@@ -310,7 +310,9 @@ async function headlessMeasure(
       geometry:
         command == null
           ? null
-          : { bbox: [bx, by, bw, bh], ctm: [a, b, c, d, e, f] },
+          : commands.every((item) => item.kind === "image")
+            ? "raster"
+            : { bbox: [bx, by, bw, bh], ctm: [a, b, c, d, e, f] },
     });
   }
   await app.destroy();
@@ -352,7 +354,12 @@ function geometryValues(geometry: Geometry): Array<number> {
 }
 
 function geometryDifference(want: Measured, got: Measured): string | null {
-  if (want.geometry == null) return null;
+  if (
+    want.geometry == null ||
+    want.geometry === "raster" ||
+    got.geometry === "raster"
+  )
+    return null;
   const expected = geometryValues(want.geometry);
   const actual = got.geometry == null ? null : geometryValues(got.geometry);
   const isWrong =

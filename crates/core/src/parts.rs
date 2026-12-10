@@ -17,6 +17,117 @@ const ICON: f32 = 16.0;
 const NO_REPEAT: u8 = 3;
 const BORDER_BOX: u8 = 0;
 const PADDING_BOX: u8 = 1;
+const CONTENT_BOX: u8 = 2;
+const ALT_IMAGE: f32 = 18.0;
+const POINTER_EVENTS_NONE: u8 = 1;
+pub const BROKEN_IMAGE: &str = include_str!("broken-image.url");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    Replaced { framed: bool },
+    Inline { icon: bool },
+}
+
+pub fn fallback(element: &Element, style: &ComputedStyle) -> Option<Fallback> {
+    if !element.broken || element.svg || element.tag != "img" {
+        return None;
+    }
+    let alt = element.attr("alt");
+    let sized = match (style.width, style.height) {
+        (Some(_), Some(_)) => true,
+        (Some(_), None) | (None, Some(_)) => style.aspect_ratio.is_some() && !style.aspect_auto,
+        (None, None) => false,
+    };
+    if sized && alt_of(element).is_none() {
+        let small = [style.width, style.height]
+            .into_iter()
+            .flatten()
+            .any(|length| length.pct == 0.0 && length.px < ALT_IMAGE);
+        return Some(Fallback::Replaced { framed: !small });
+    }
+    let nothing =
+        alt == Some("") || (alt.is_none() && element.attr("src").is_none_or(str::is_empty));
+    Some(Fallback::Inline { icon: !nothing })
+}
+
+fn broken_icon(style: &mut ComputedStyle, end: bool, origin: u8, clip: u8) {
+    let paint = Rc::make_mut(&mut style.paint);
+    paint.images = vec![Image::Url(Rc::from(BROKEN_IMAGE))];
+    paint.sizes = vec![Size::Explicit(Some(Len::px(ICON)), Some(Len::px(ICON)))];
+    paint.positions = vec![[if end { pct(1.0) } else { Len::ZERO }, Len::ZERO]];
+    paint.repeats = vec![[NO_REPEAT; 2]];
+    paint.origins = vec![origin];
+    paint.clips = vec![clip];
+}
+
+fn icon_box(facts: &Facts<'_>) -> ComputedStyle {
+    let mut icon = part(facts, Display::InlineBlock);
+    icon.width = Some(Len::px(ICON));
+    icon.height = Some(Len::px(ICON));
+    icon.vertical_align = VerticalAlign::Top;
+    broken_icon(&mut icon, false, BORDER_BOX, BORDER_BOX);
+    icon
+}
+
+fn alt_box(facts: &Facts<'_>, text: &str) -> ComputedStyle {
+    let mut alt = part(facts, Display::Inline);
+    Rc::make_mut(&mut alt.generated).content =
+        Content::Items(vec![Item::Text(Rc::from(text))], None);
+    alt
+}
+
+fn replaced_frame(facts: &Facts<'_>) -> ComputedStyle {
+    let host = facts.style;
+    let mut frame = part(facts, Display::Block);
+    frame.width = host.width;
+    frame.height = host.height;
+    frame.max_width = host.max_width;
+    frame.max_height = host.max_height;
+    frame.box_sizing = taffy::BoxSizing::BorderBox;
+    frame.overflow_x = taffy::Overflow::Hidden;
+    frame.overflow_y = taffy::Overflow::Hidden;
+    frame.pointer_events = POINTER_EVENTS_NONE;
+    frame.text_decoration_line = 0;
+    outline(&mut frame, 1.0, Rgba::rgb8(192, 192, 192));
+    frame.padding = [Len::px(1.0); 4];
+    broken_icon(&mut frame, host.rtl, CONTENT_BOX, PADDING_BOX);
+    frame
+}
+
+fn alt_of(element: &Element) -> Option<&str> {
+    element
+        .attr("alt")
+        .or_else(|| element.attr("title"))
+        .filter(|text| !text.is_empty())
+}
+
+pub fn reset_fallback(element: &Element, style: &mut ComputedStyle) {
+    if style.display == Display::Inline
+        && matches!(fallback(element, style), Some(Fallback::Inline { .. }))
+    {
+        style.width = None;
+        style.height = None;
+        style.aspect_ratio = None;
+        style.aspect_auto = false;
+    }
+}
+
+fn broken_image(pseudo: Pseudo, facts: &Facts<'_>) -> Option<ComputedStyle> {
+    match (fallback(facts.element, facts.style)?, pseudo) {
+        (Fallback::Replaced { framed: true }, Pseudo::Before) => Some(replaced_frame(facts)),
+        (Fallback::Inline { icon: true }, Pseudo::Before) => {
+            let mut icon = icon_box(facts);
+            if alt_of(facts.element).is_none() {
+                icon.display = Display::Block;
+            }
+            Some(icon)
+        }
+        (Fallback::Inline { .. }, Pseudo::After) => {
+            alt_of(facts.element).map(|text| alt_box(facts, text))
+        }
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget {
@@ -33,6 +144,7 @@ impl Widget {
             return None;
         }
         match element.tag.as_str() {
+            "img" => element.broken.then_some(Self::Image),
             "meter" => Some(Self::Meter),
             "progress" => Some(Self::Progress),
             "input" => match element.attr("type")?.to_ascii_lowercase().as_str() {
@@ -318,19 +430,9 @@ pub fn style(widget: Widget, pseudo: Pseudo, facts: &Facts<'_>) -> Option<Comput
         (Widget::Range, Pseudo::Before) => Some(range_track(facts)),
         (Widget::Range, Pseudo::After) => Some(range_thumb(facts)),
         (Widget::Color, Pseudo::Before) => Some(swatch(facts)),
-        (Widget::Image, Pseudo::Before) => alt_text(facts.element).map(|_| {
-            let mut icon = part(facts, Display::InlineBlock);
-            icon.width = Some(Len::px(ICON));
-            icon.height = Some(Len::px(ICON));
-            icon.vertical_align = VerticalAlign::Top;
-            icon
-        }),
-        (Widget::Image, Pseudo::After) => alt_text(facts.element).map(|text| {
-            let mut alt = part(facts, Display::Inline);
-            Rc::make_mut(&mut alt.generated).content =
-                Content::Items(vec![Item::Text(Rc::from(text))], None);
-            alt
-        }),
+        (Widget::Image, _) if facts.element.tag == "img" => broken_image(pseudo, facts),
+        (Widget::Image, Pseudo::Before) => alt_text(facts.element).map(|_| icon_box(facts)),
+        (Widget::Image, Pseudo::After) => alt_text(facts.element).map(|text| alt_box(facts, text)),
         (Widget::Meter, Pseudo::Before) => Some(meter_bar(facts)),
         (Widget::Progress, Pseudo::Before) => Some(progress_bar(facts)),
         (Widget::Progress, Pseudo::After) => facts.frame.map(|frame| progress_pill(facts, frame)),

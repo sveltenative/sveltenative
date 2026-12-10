@@ -917,6 +917,7 @@ dependencies = [
  "color",
  "cssparser",
  "cssparser-color",
+ "filtra",
  "gif",
  "idna_adapter",
  "image-webp",

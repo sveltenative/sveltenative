@@ -1051,6 +1051,10 @@ impl<'a> Layout<'a> {
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
             crate::parts::size(widget, style, &mut node_style);
         }
+        let fallback = element.and_then(|element| crate::parts::fallback(element, style));
+        if fallback.is_some() {
+            node_style.display = TaffyDisplay::FlowRoot;
+        }
         if let Some(element) = element.filter(|element| element.tag == "select" && !element.svg) {
             self.size_select(id, element.is_menu_list(), style, &mut node_style);
         } else if is_pseudo(id)
@@ -1100,7 +1104,9 @@ impl<'a> Layout<'a> {
             node_style.item_is_compressible_replaced = true;
             Content::Control(sizing)
         } else if let Some(element) = element.filter(|element| {
-            !element.svg && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
+            fallback.is_none()
+                && !element.svg
+                && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
                 || element.natural.is_some()
                     && crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
         }) {

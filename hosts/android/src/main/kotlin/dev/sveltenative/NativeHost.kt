@@ -2,6 +2,7 @@ package dev.sveltenative
 
 import android.content.Intent
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale
 import android.net.Uri
@@ -11,6 +12,7 @@ import android.os.LocaleList
 import android.os.Looper
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
+import java.nio.ByteBuffer
 
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
@@ -50,6 +52,16 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun clip(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeClip(handle, id)
 
   fun mask(id: Int): ByteArray = if (handle == 0L) ByteArray(24) else nativeMask(handle, id)
+
+  fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) {
+    if (handle == 0L) return
+    val buffer = ByteBuffer.allocate(image.width * image.height * 4)
+    image.copyPixelsToBuffer(buffer)
+    if (nativeSvgFilter(handle, id, index, area[0], area[1], area[2], area[3], image.width, image.height, buffer.array())) {
+      buffer.rewind()
+      image.copyPixelsFromBuffer(buffer)
+    }
+  }
 
   fun svgImage(id: Int, width: Float, height: Float): FloatArray =
     if (handle == 0L) FloatArray(1) else nativeSvgImage(handle, id, width, height)
@@ -110,6 +122,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun a11y(full: Boolean): ByteArray = if (handle == 0L) ByteArray(0) else nativeA11y(handle, full)
 
   fun roleName(code: Int): String = nativeRoleName(code)
+
+  fun brokenImage(): String = nativeBrokenImage()
 
   fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
 
@@ -243,6 +257,18 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
 
+  fun wantImages(urls: String) {
+    for (url in urls.split('\n')) {
+      view.images.background(url) { bitmap ->
+        if (handle == 0L) return@background
+        val pixels = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val buffer = ByteBuffer.allocate(pixels.width * pixels.height * 4)
+        pixels.copyPixelsToBuffer(buffer)
+        nativeSetImage(handle, url, pixels.width, pixels.height, buffer.array())
+      }
+    }
+  }
+
   fun openURL(url: String) {
     runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -307,6 +333,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)
   private external fun nativeSync(handle: Long)
+  private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
   private external fun nativeSvg(handle: Long, id: Int): FloatArray
 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
@@ -316,6 +343,19 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeClip(handle: Long, id: Int): FloatArray
 
   private external fun nativeMask(handle: Long, id: Int): ByteArray
+
+  private external fun nativeSvgFilter(
+    handle: Long,
+    id: Int,
+    index: Int,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    pixels: ByteArray,
+  ): Boolean
   private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
   private external fun nativePaint(handle: Long, id: Int): FloatArray
 
@@ -343,6 +383,8 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
   private external fun nativeRoleName(code: Int): String
+
+  private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, key: String, down: Boolean, shift: Boolean, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean

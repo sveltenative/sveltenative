@@ -105,6 +105,7 @@ typedef struct {
   float height;
   bool visible;
   bool clips;
+  bool clip_content;
   float opacity;
   SnColor background;
   float border_width[4];
@@ -472,11 +473,30 @@ SnStr sn_core_fonts(SnCore *core);
 
 void sn_core_set_font_status(SnCore *core, uint32_t index, uint8_t status);
 
+SnStr sn_core_wanted_images(SnCore *core);
+
+void sn_core_set_image(SnCore *core,
+                       SnStr url,
+                       uint32_t width,
+                       uint32_t height,
+                       const uint8_t *pixels);
+
 void sn_core_invalidate_fonts(SnCore *core);
 
 SnStr sn_core_decode_font(SnCore *core, const uint8_t *data, size_t len);
 
 SnIds sn_core_font_coverage(SnCore *core, const uint8_t *data, size_t len);
+
+bool sn_core_svg_filter(SnCore *core,
+                        uint32_t id,
+                        uint32_t index,
+                        float x,
+                        float y,
+                        float w,
+                        float h,
+                        uint32_t width,
+                        uint32_t height,
+                        uint8_t *pixels);
 
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
@@ -495,6 +515,8 @@ SnBytes sn_core_a11y_changes(SnCore *core);
 SnIds sn_core_a11y_focus_order(SnCore *core);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
+
+SnStr sn_broken_image(void);
 
 uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
 
