@@ -181,7 +181,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     pendingFocus = nil
     script = nil
     isEvaluated = false
-    root.contentOffset = .zero
+    root.contentOffset = root.offset(for: .zero)
     syncEnv()
   }
 
@@ -546,7 +546,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
-    let offset = scroller.contentOffset
+    let offset = scroller.position
     engine?.setScroll(scroller.nodeID, x: offset.x, y: offset.y)
     renderer.scrolled(scroller)
     accessibility.scrolled()
@@ -562,7 +562,8 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     let limit = CGPoint(
       x: max(0, scroller.contentSize.width - scroller.bounds.width),
       y: max(0, scroller.contentSize.height - scroller.bounds.height))
-    return CGPoint(x: min(max(0, offset.x), limit.x), y: min(max(0, offset.y), limit.y))
+    return CGPoint(
+      x: min(max(0, offset.x), limit.x) - scroller.origin.x, y: min(max(0, offset.y), limit.y) - scroller.origin.y)
   }
 
   public func engineDidApply() {
@@ -824,7 +825,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
     guard let scroller = scroller(for: target) else { return }
-    let next = scroller.clamp(CGPoint(x: x, y: y))
+    let next = scroller.offset(for: CGPoint(x: x, y: y))
     if next != scroller.contentOffset { scroller.setContentOffset(next, animated: false) }
   }
 
@@ -835,7 +836,7 @@ public final class SvelteNativeView: UIView, SNEngineDelegate, TextControlOwner,
     if next != current { scroller.setContentOffset(next, animated: false) }
     let position = reportable(scroller)
     reported[target] = position
-    engine?.setScroll(target, x: next.x, y: next.y)
+    engine?.setScroll(target, x: next.x - scroller.origin.x, y: next.y - scroller.origin.y)
     engine?.scrolledNow(target, x: position.x, y: position.y)
   }
 

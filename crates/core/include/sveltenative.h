@@ -96,6 +96,7 @@ typedef struct {
   uint8_t scroll;
   float content_width;
   float content_height;
+  float scroll_origin[2];
   SnStr image;
   float image_rect[4];
   float transform[6];

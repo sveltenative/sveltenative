@@ -914,6 +914,8 @@ struct Host {
       out[39] = node.decoration_style;
       out[40] = argb(node.decoration_color);
       out[41] = static_cast<int32_t>(node.index);
+      out[42] = bits(node.scroll_origin[0]);
+      out[43] = bits(node.scroll_origin[1]);
       auto scroll = scrollOf(node.id);
       out[46] = bits(scroll.first);
       out[47] = bits(scroll.second);
@@ -1042,10 +1044,10 @@ struct Host {
   }
 
   jsi::Value scrollSize(jsi::Runtime& rt, uint32_t id) {
-    float values[2];
+    float values[4];
     if (!sn_core_scroll_size(core, id, values)) return jsi::Value::null();
-    jsi::Array out(rt, 2);
-    for (size_t i = 0; i < 2; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+    jsi::Array out(rt, 4);
+    for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
     return out;
   }
 

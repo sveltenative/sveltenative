@@ -150,6 +150,7 @@ pub struct SnNode {
     pub scroll: u8,
     pub content_width: f32,
     pub content_height: f32,
+    pub scroll_origin: [f32; 2],
     pub image: SnStr,
     pub image_rect: [f32; 4],
     pub transform: [f32; 6],
@@ -755,6 +756,7 @@ fn node_of(
         scroll,
         content_width: node.content[0],
         content_height: node.content[1],
+        scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
             image_rect(natural, node, style)
@@ -1281,14 +1283,14 @@ pub unsafe extern "C" fn sn_core_rect(core: *mut SnCore, id: u32, rect: *mut f32
 }
 
 /// # Safety
-/// `core` must be live and `size` must point to two writable floats.
+/// `core` must be live and `size` must point to four writable floats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_scroll_size(core: *mut SnCore, id: u32, size: *mut f32) -> bool {
     let core = unsafe { &mut *core };
     let Some(content) = core.core.scroll_size(id) else {
         return false;
     };
-    let out = unsafe { std::slice::from_raw_parts_mut(size, 2) };
+    let out = unsafe { std::slice::from_raw_parts_mut(size, 4) };
     out.copy_from_slice(&content);
     true
 }

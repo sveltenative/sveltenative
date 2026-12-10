@@ -29,6 +29,10 @@ import { startOracle, VIEWPORT } from "./harness.ts";
 const compared = new Set([...PROPERTIES, ...supportedProperties().keys()]);
 for (const forced of ["font", "font-family"]) compared.delete(forced);
 const COMPARED = [...compared];
+const RTL_SCROLL_FIXTURES = new Map([
+  ["RtlScroll", "ltr"],
+  ["RtlRoot", "rtl"],
+]);
 
 const oracle = await startOracle("oracle");
 const { page } = oracle;
@@ -457,7 +461,8 @@ describe("chromium oracle", () => {
     if (
       name.startsWith("a11y:") ||
       SEEK_FIXTURES.includes(name) ||
-      SCROLL_FIXTURES.includes(name)
+      SCROLL_FIXTURES.includes(name) ||
+      RTL_SCROLL_FIXTURES.has(name)
     )
       continue;
     it(name, async () => {
@@ -575,5 +580,168 @@ describe("painted order", () => {
       }
       expect(out).toEqual([]);
     });
+  }
+});
+
+type ScrollStep =
+  | { left: number }
+  | { top: number }
+  | { by: number }
+  | { to: number }
+  | { into: true };
+
+type Scrolled = {
+  scrollers: Array<Array<number>>;
+  rects: Array<Array<number>>;
+  heights: Array<string>;
+};
+
+type Scrollable = {
+  scrollLeft: number;
+  scrollTop: number;
+  scrollBy: (x: number, y: number) => void;
+  scrollTo: (options: { left: number }) => void;
+};
+
+function scrollStep(
+  scrollers: Array<Scrollable>,
+  targets: Array<{ scrollIntoView: () => void }>,
+  step: ScrollStep,
+): void {
+  if ("into" in step) {
+    for (const target of targets) target.scrollIntoView();
+    return;
+  }
+  for (const scroller of scrollers) {
+    if ("left" in step) scroller.scrollLeft = step.left;
+    else if ("top" in step) scroller.scrollTop = step.top;
+    else if ("by" in step) scroller.scrollBy(step.by, step.by);
+    else scroller.scrollTo({ left: step.to });
+  }
+}
+
+async function chromiumRtlScroll(
+  name: string,
+  steps: Array<ScrollStep>,
+): Promise<Scrolled> {
+  await oracle.open(name);
+  await page.evaluate(
+    `document.documentElement.dir = ${JSON.stringify(RTL_SCROLL_FIXTURES.get(name))}`,
+  );
+  for (const step of steps)
+    await page.evaluate(
+      `(${scrollStep.toString()})([document.documentElement, ...document.querySelectorAll("[data-scroll]")], [...document.querySelectorAll("[data-target]")], ${JSON.stringify(step)})`,
+    );
+  return page.evaluate(async () => {
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    const all = [...document.body.querySelectorAll<HTMLElement>("*")];
+    return {
+      scrollers: [
+        document.documentElement,
+        ...all.filter((element) => element.dataset.scroll != null),
+      ].map((element) => [
+        element.scrollLeft,
+        element.scrollTop,
+        element.scrollWidth,
+        element.scrollHeight,
+      ]),
+      rects: all.map((element) => {
+        const rect = element.getBoundingClientRect();
+        return [rect.x, rect.y, rect.width, rect.height];
+      }),
+      heights: all.map((element) => getComputedStyle(element).height),
+    };
+  });
+}
+
+async function headlessRtlScroll(
+  name: string,
+  steps: Array<ScrollStep>,
+): Promise<Scrolled> {
+  const component = fixtures.get(name);
+  if (component == null) throw new Error(`unknown fixture ${name}`);
+  const app = render(component, { viewport: VIEWPORT });
+  const html = nativeDocument.documentElement;
+  html.setAttribute("dir", RTL_SCROLL_FIXTURES.get(name) ?? "ltr");
+  app.settle();
+  const all = [...app.elements()];
+  const scrollers = [
+    html,
+    ...all.filter((element) => element.attributes.has("data-scroll")),
+  ];
+  for (const step of steps) {
+    scrollStep(
+      scrollers,
+      all.filter((element) => element.attributes.has("data-target")),
+      step,
+    );
+    app.settle();
+  }
+  const out: Scrolled = {
+    scrollers: scrollers.map((element) => [
+      element.scrollLeft,
+      element.scrollTop,
+      element.scrollWidth,
+      element.scrollHeight,
+    ]),
+    rects: all.map((element) => {
+      const { x, y, width, height } = app.rect(element);
+      return [x, y, width, height];
+    }),
+    heights: all.map((element) => app.style(element, "height") ?? ""),
+  };
+  html.removeAttribute("dir");
+  await app.destroy();
+  return out;
+}
+
+function scrolledDifferences(want: Scrolled, got: Scrolled): Array<string> {
+  const out: Array<string> = [];
+  for (const [index, values] of want.scrollers.entries()) {
+    const found = got.scrollers[index] ?? [];
+    if (isOff(values, found))
+      out.push(
+        `scroller #${index}: chromium ${values.join(", ")}; core ${found.join(", ")}`,
+      );
+  }
+  for (const [index, rect] of want.rects.entries()) {
+    const found = got.rects[index] ?? [];
+    if (isOff(rect, found))
+      out.push(
+        `#${index} rect: chromium ${rect.join(", ")}; core ${found.join(", ")}`,
+      );
+    if (want.heights[index] !== got.heights[index])
+      out.push(
+        `#${index} height: chromium ${want.heights[index]}; core ${got.heights[index]}`,
+      );
+  }
+  return out;
+}
+
+const RTL_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
+  ["at rest", []],
+  ["scrollLeft -60", [{ left: -60 }]],
+  ["scrollLeft -10_000", [{ left: -10_000 }]],
+  ["scrollLeft 50", [{ left: -100 }, { left: 50 }]],
+  ["scrollTop -30", [{ top: -30 }]],
+  ["scrollBy", [{ left: -100 }, { by: 40 }]],
+  ["scrollTo", [{ to: -75 }]],
+  ["scrollIntoView", [{ into: true }]],
+];
+
+describe("rtl scrolling", () => {
+  for (const fixture of RTL_SCROLL_FIXTURES.keys()) {
+    for (const [name, steps] of RTL_SCROLL_CASES) {
+      it(`${fixture} ${name}`, async () => {
+        expect(
+          scrolledDifferences(
+            await chromiumRtlScroll(fixture, steps),
+            await headlessRtlScroll(fixture, steps),
+          ),
+        ).toEqual([]);
+      });
+    }
   }
 });

@@ -50,6 +50,7 @@ struct Node {
   var decoration: TextDecoration
   var scroll: UInt8
   var contentSize: CGSize
+  var scrollOrigin: CGPoint
   var image: String
   var imageRect: CGRect
   var svg: UInt64
@@ -110,6 +111,7 @@ struct Node {
     decoration = TextDecoration(lines: node.decoration, style: node.decoration_style, color: node.decoration_color)
     scroll = node.scroll
     contentSize = CGSize(width: CGFloat(node.content_width), height: CGFloat(node.content_height))
+    scrollOrigin = CGPoint(x: CGFloat(node.scroll_origin.0), y: CGFloat(node.scroll_origin.1))
     image = String(node.image)
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
@@ -207,6 +209,16 @@ final class Scroller: UIScrollView {
     true
   }
 
+  private(set) var origin = CGPoint.zero
+
+  var position: CGPoint {
+    CGPoint(x: contentOffset.x - origin.x, y: contentOffset.y - origin.y)
+  }
+
+  func offset(for position: CGPoint) -> CGPoint {
+    clamp(CGPoint(x: position.x + origin.x, y: position.y + origin.y))
+  }
+
   var maxOffset: CGPoint {
     CGPoint(
       x: max(-adjustedContentInset.left, contentSize.width + adjustedContentInset.right - bounds.width),
@@ -220,7 +232,9 @@ final class Scroller: UIScrollView {
       y: min(max(point.y, -adjustedContentInset.top), limit.y))
   }
 
-  func update(content size: CGSize, axes: UInt8, overscroll: (x: UInt8, y: UInt8) = (0, 0)) {
+  func update(
+    content size: CGSize, origin start: CGPoint = .zero, axes: UInt8, overscroll: (x: UInt8, y: UInt8) = (0, 0)
+  ) {
     let horizontal = axes & 1 != 0
     let vertical = axes & 2 != 0
     let next = CGSize(
@@ -228,6 +242,12 @@ final class Scroller: UIScrollView {
       height: vertical ? max(size.height, bounds.height) : bounds.height)
     if contentSize != next { contentSize = next }
     content.frame = CGRect(origin: .zero, size: next)
+    content.bounds.origin = CGPoint(x: -start.x, y: -start.y)
+    if origin != start {
+      let shift = CGPoint(x: start.x - origin.x, y: start.y - origin.y)
+      origin = start
+      contentOffset = CGPoint(x: contentOffset.x + shift.x, y: contentOffset.y + shift.y)
+    }
     isScrollEnabled = axes != 0
     bouncesHorizontally = overscroll.x != 2
     bouncesVertically = overscroll.y != 2
@@ -399,12 +419,12 @@ final class NodeView: UIView {
     guard let lower, let clip = scroller ?? clipper, let host = lower.superview else { return }
     let frame = host === self ? clip.frame : convert(clip.frame, to: host)
     if lower.frame != frame { lower.frame = frame }
-    lower.bounds.origin = scroller?.contentOffset ?? .zero
+    lower.bounds.origin = scroller?.position ?? .zero
     lower.layer.mask = Self.mask(frame.size, radii: shrink(borderRadii, by: inset))
   }
 
   func scrolled() {
-    lower?.bounds.origin = scroller?.contentOffset ?? .zero
+    lower?.bounds.origin = scroller?.position ?? .zero
   }
 
   func update(
@@ -597,7 +617,8 @@ final class NodeView: UIView {
       scroller.frame = CGRect(origin: .zero, size: size).inset(by: inset)
       scroller.layer.cornerRadius = innerRadii.map { min($0.width, $0.height) }.min() ?? 0
       scroller.isUserInteractionEnabled = node.pointerEvents
-      scroller.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll)
+      scroller.update(
+        content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
     } else if let scroller {
       scroller.contentOffset = .zero
       scroller.removeFromSuperview()

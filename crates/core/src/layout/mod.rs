@@ -81,6 +81,7 @@ pub struct RenderNode {
     pub margin: [f32; 4],
     pub padding: [f32; 4],
     pub content: [f32; 2],
+    pub origin: [f32; 2],
     pub paint: Paint,
     pub hidden: bool,
 }
@@ -2457,13 +2458,26 @@ impl<'a> Layout<'a> {
         element: NodeId,
         x: f32,
         y: f32,
-        viewport_content: [f32; 2],
+        viewport: [f32; 3],
     ) -> RenderNode {
         let used = self.state.boxes[b].layout;
         let sides = |rect: Rect<f32>| [rect.top, rect.right, rect.bottom, rect.left];
         let (w, h) = (used.size.width, used.size.height);
+        let reversed = used.scrollable_overflow_rect.is_reversed();
+        let origin = if element == HTML {
+            [viewport[2], 0.0]
+        } else {
+            [
+                if reversed.x { used.scroll_width() } else { 0.0 },
+                if reversed.y {
+                    used.scroll_height()
+                } else {
+                    0.0
+                },
+            ]
+        };
         let content = if element == HTML {
-            [viewport_content[0].max(w), viewport_content[1].max(h)]
+            [viewport[0].max(w), viewport[1].max(h)]
         } else {
             let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
             [
@@ -2497,17 +2511,21 @@ impl<'a> Layout<'a> {
             margin: sides(used.margin),
             padding: sides(used.padding),
             content,
+            origin,
             paint: Paint::Box,
             hidden: false,
         }
     }
 
-    fn viewport_content(&self, root: usize, [width, height]: [f32; 2]) -> [f32; 2] {
+    fn viewport_content(&self, root: usize, [width, height]: [f32; 2]) -> [f32; 3] {
         let viewport = self.state.boxes[root].layout;
-        [
-            width + viewport.scroll_width(),
-            height + viewport.scroll_height(),
-        ]
+        let start = (-viewport.scrollable_overflow_rect.left()).max(0.0);
+        let (reach, origin) = if self.style(HTML).is_some_and(|style| style.rtl) {
+            (start, start)
+        } else {
+            (viewport.scroll_width(), 0.0)
+        };
+        [width + reach, height + viewport.scroll_height(), origin]
     }
 
     fn emit(&mut self, root: usize, top: NodeId, [width, height]: [f32; 2]) -> Vec<RenderNode> {
@@ -2672,6 +2690,7 @@ fn fragment_node(fragment: &inline::Fragment, x: f32, y: f32) -> RenderNode {
         margin: fragment.margin,
         padding: fragment.padding,
         content: [fragment.width, fragment.height],
+        origin: [0.0, 0.0],
         paint: fragment.paint.clone(),
         hidden: fragment.hidden,
     }

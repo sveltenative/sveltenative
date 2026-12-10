@@ -180,7 +180,7 @@ final class Renderer {
     guard !isBusy else { return }
     let id = scroller.nodeID
     let offset = scroller.contentOffset
-    if id != 0 { offsets[id] = offset }
+    if id != 0 { offsets[id] = scroller.position }
     if id != 0 { entries[id]?.view?.scrolled() }
     for view in NodeView.hoisted.allObjects { view.shapeLower() }
     if NodeView.backdrops.count > 0 {
@@ -354,7 +354,7 @@ final class Renderer {
     let size = scroller.bounds.size
     let dx = axes & 1 != 0 ? size.width : 0
     let dy = axes & 2 != 0 ? size.height : 0
-    let offset = scroller.contentOffset
+    let offset = scroller.position
     return CGRect(
       x: inset.left + offset.x - dx, y: inset.top + offset.y - dy, width: size.width + 2 * dx,
       height: size.height + 2 * dy)
@@ -382,7 +382,7 @@ final class Renderer {
     if let scroller = view.scroller, let offset = offsets[entry.node.id] {
       let delegate = scroller.delegate
       scroller.delegate = nil
-      scroller.contentOffset = scroller.clamp(offset)
+      scroller.contentOffset = scroller.offset(for: offset)
       scroller.delegate = delegate
     }
     insert(entry, view)
@@ -440,7 +440,9 @@ final class Renderer {
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale) { owner.svg(node.id) }
-    if node.id == top { root.update(content: node.contentSize, axes: node.scroll, overscroll: node.overscroll) }
+    if node.id == top {
+      root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
+    }
     NodeView.invalidate(from: view)
   }
 

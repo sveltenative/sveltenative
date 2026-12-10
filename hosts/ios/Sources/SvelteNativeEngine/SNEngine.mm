@@ -285,10 +285,10 @@ static jsi::Value rect(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id)
 }
 
 static jsi::Value scrollSize(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id) {
-  float values[2];
+  float values[4];
   if (!sn_core_scroll_size(engine->_core, static_cast<uint32_t>(id.asNumber()), values)) return jsi::Value::null();
-  jsi::Array out(rt, 2);
-  for (size_t i = 0; i < 2; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+  jsi::Array out(rt, 4);
+  for (size_t i = 0; i < 4; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
   return out;
 }
 

@@ -55,6 +55,10 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     private set
   var contentHeight = 0f
     private set
+  var scrollOriginX = 0f
+    private set
+  var scrollOriginY = 0f
+    private set
   var paintOrder = 0
     private set
   private val transform = FloatArray(9)
@@ -222,6 +226,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
     scrollAxes = frame[at + 35]
     contentWidth = Float.fromBits(frame[at + 36])
     contentHeight = Float.fromBits(frame[at + 37])
+    scrollOriginX = Float.fromBits(frame[at + 42])
+    scrollOriginY = Float.fromBits(frame[at + 43])
     decoration = frame[at + 38]
     decorationStyle = frame[at + 39]
     decorationColor = frame[at + 40]
@@ -460,6 +466,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: SvelteN
       scrollRect.bottom,
       if (scrollAxes and HORIZONTAL != 0) max(width, ceil(contentWidth * root.density).toInt()) else width,
       if (scrollAxes and VERTICAL != 0) max(height, ceil(contentHeight * root.density).toInt()) else height,
+      (scrollOriginX * root.density).roundToInt(),
+      (scrollOriginY * root.density).roundToInt(),
     )
     if (fresh || box.reportedX.isNaN()) {
       box.restore((restoreX * root.density).roundToInt(), (restoreY * root.density).roundToInt())

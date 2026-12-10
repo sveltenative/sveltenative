@@ -1593,12 +1593,12 @@ export class SNElement extends SNContainer {
 
   get clientWidth(): number {
     if (this === roots().html) return nativeHost()?.viewport?.()[0] ?? 0;
-    return this.offsetWidth;
+    return this.offsetWidth - borderOf(this, "left") - borderOf(this, "right");
   }
 
   get clientHeight(): number {
     if (this === roots().html) return nativeHost()?.viewport?.()[1] ?? 0;
-    return this.offsetHeight;
+    return this.offsetHeight - borderOf(this, "top") - borderOf(this, "bottom");
   }
 
   get scrollWidth(): number {
@@ -1637,10 +1637,16 @@ export class SNElement extends SNContainer {
             x: x.left ?? scroller.scrollPosition.x,
             y: x.top ?? scroller.scrollPosition.y,
           };
-    const [width, height] = contentSize(scroller);
+    const [width, height, originX, originY] = contentSize(scroller);
     const position = {
-      x: Math.max(0, Math.min(target.x, width - scroller.clientWidth)),
-      y: Math.max(0, Math.min(target.y, height - scroller.clientHeight)),
+      x: Math.max(
+        0 - originX,
+        Math.min(target.x, width - scroller.clientWidth - originX),
+      ),
+      y: Math.max(
+        0 - originY,
+        Math.min(target.y, height - scroller.clientHeight - originY),
+      ),
     };
     scroller.scrollPosition = position;
     nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
@@ -1662,11 +1668,21 @@ export class SNElement extends SNContainer {
   }
 
   scrollIntoView(): void {
-    const rect = this.getBoundingClientRect();
-    roots().html.scrollTo(
-      roots().html.scrollPosition.x,
-      roots().html.scrollPosition.y + rect.top,
-    );
+    const { html, body } = roots();
+    let node = this.parent;
+    while (node !== html && node instanceof SNElement) {
+      if (node !== body && isScrollContainer(node)) {
+        const box = node.getBoundingClientRect();
+        revealIn(
+          this,
+          node,
+          box.left + borderOf(node, "left"),
+          box.top + borderOf(node, "top"),
+        );
+      }
+      node = node.parent;
+    }
+    revealIn(this, html, 0, 0);
   }
 
   focus(): void {
@@ -2236,11 +2252,49 @@ function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
 }
 
-function contentSize(element: SNElement): [number, number] {
+function contentSize(element: SNElement): [number, number, number, number] {
   bridge.flush();
-  const [width = 0, height = 0] =
+  const [width = 0, height = 0, originX = 0, originY = 0] =
     nativeHost()?.scrollSize?.(element.nodeId) ?? [];
-  return [width, height];
+  return [width, height, originX, originY];
+}
+
+function borderOf(
+  element: SNElement,
+  side: "top" | "right" | "bottom" | "left",
+): number {
+  const width = Number(
+    computedOf(element, `border-${side}-width`).replace("px", ""),
+  );
+  return Number.isNaN(width) ? 0 : width;
+}
+
+function isScrollContainer(element: SNElement): boolean {
+  return ["overflow-x", "overflow-y"].some(
+    (property) => !["visible", "clip"].includes(computedOf(element, property)),
+  );
+}
+
+function nearest(start: number, size: number, port: number): number {
+  const end = start + size;
+  if (start < 0 && end > port) return 0;
+  if (start < 0) return size <= port ? start : end - port;
+  if (end > port) return size <= port ? end - port : start;
+  return 0;
+}
+
+function revealIn(
+  element: SNElement,
+  scroller: SNElement,
+  left: number,
+  top: number,
+): void {
+  const rect = element.getBoundingClientRect();
+  scroller.scrollTo(
+    scroller.scrollLeft +
+      nearest(rect.left - left, rect.width, scroller.clientWidth),
+    scroller.scrollTop + rect.top - top,
+  );
 }
 
 function computedOf(element: SNElement, property: string): string {
