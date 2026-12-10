@@ -111,6 +111,7 @@ const OP = {
   setCustomStates: 21,
   setDefaultAria: 22,
   setTopLayer: 23,
+  createElementNS: 24,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -3462,7 +3463,15 @@ export function createBareElement(
 ): SNElement {
   const element = bridge.register(newElement(bridge.id(), name, namespace));
   watched.get(name)?.add(element);
-  bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
+  if (namespace === HTML_NAMESPACE)
+    bridge.emit(OP.createElement, element.nodeId, bridge.string(name));
+  else
+    bridge.emit(
+      OP.createElementNS,
+      element.nodeId,
+      bridge.string(name),
+      bridge.string(namespace ?? ""),
+    );
   if (VALIDATED_TAGS.has(name)) {
     validated.add(element);
     markValidity();
@@ -4158,7 +4167,7 @@ function collectText(
     collectTextData(node, out, parent, range);
     return;
   }
-  if (!(node instanceof SNElement)) return;
+  if (!(node instanceof SNElement) || isOutOfContext(node)) return;
   const display = computedOf(node, "display");
   if (display === "none") return;
   if (node.tag === "br") {
@@ -4171,6 +4180,17 @@ function collectText(
   if (display === "table-cell" && node.nextElementSibling != null)
     out.endLine("\t");
   out.lineBreaks(breaks);
+}
+
+function isOutOfContext(element: SNElement): boolean {
+  const { parent } = element;
+  const isSvgParent =
+    parent instanceof SNElement &&
+    parent.namespaceURI === SVG_NAMESPACE &&
+    parent.tag !== "foreignObject";
+  return element.namespaceURI === SVG_NAMESPACE
+    ? element.tag !== "svg" && !isSvgParent
+    : isSvgParent;
 }
 
 function isRendered(element: SNElement): boolean {

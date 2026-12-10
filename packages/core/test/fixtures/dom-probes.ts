@@ -2995,4 +2995,68 @@ export const probes: Record<string, () => unknown> = {
       ],
     };
   },
+
+  namespacedRendering() {
+    const svg = "http://www.w3.org/2000/svg";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const stray = document.createElementNS(svg, "rect");
+    stray.setAttribute("width", "30");
+    stray.setAttribute("height", "30");
+    stray.append("stray");
+    host.append(stray);
+    const root = document.createElementNS(svg, "svg");
+    root.setAttribute("width", "100");
+    root.setAttribute("height", "50");
+    host.append(root);
+    const lost = document.createElement("div");
+    lost.style.width = "40px";
+    lost.style.height = "20px";
+    root.append(lost);
+    const object = document.createElementNS(svg, "foreignObject");
+    object.setAttribute("width", "80");
+    object.setAttribute("height", "40");
+    root.append(object);
+    const inner = document.createElement("p");
+    inner.style.margin = "0";
+    inner.style.height = "10px";
+    object.append(inner);
+    const fake = document.createElement("foreignObject");
+    const svgDiv = document.createElementNS(svg, "div");
+    const other = document.createElementNS("urn:x", "Thing");
+    const math = document.createElementNS(
+      "http://www.w3.org/1998/Math/MathML",
+      "mi",
+    );
+    host.append(fake, svgDiv, other, math);
+    const size = (element: Element): Array<number> => {
+      const rect = element.getBoundingClientRect();
+      return [rect.width, rect.height];
+    };
+    const out = {
+      sizes: [stray, lost, inner, root].map((element) => size(element)),
+      text: Reflect.get(host, "innerText").includes("stray"),
+      origins: [stray, root, lost].map(
+        (element) => getComputedStyle(element).transformOrigin,
+      ),
+      matches: [
+        object.matches("foreignObject"),
+        object.matches("foreignobject"),
+        fake.matches("foreignObject"),
+        fake.localName,
+        svgDiv.matches("div"),
+        svgDiv.matches("DIV"),
+        stray.matches("svg rect"),
+        inner.matches("foreignObject > p"),
+        host.querySelectorAll("rect").length,
+        other.matches("Thing"),
+        other.matches("thing"),
+        math.matches("mi"),
+        math.matches("MI"),
+        getComputedStyle(other).display,
+      ],
+    };
+    host.remove();
+    return out;
+  },
 };
