@@ -302,7 +302,12 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
       return true
     }
     picker.dismiss(animated: false)
-    deliver(urls.compactMap { NSItemProvider(contentsOf: $0) })
+    deliver(
+      urls.compactMap { url in
+        let provider = NSItemProvider(contentsOf: url)
+        provider?.suggestedName = url.deletingPathExtension().lastPathComponent
+        return provider
+      })
     return true
   }
 
