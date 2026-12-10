@@ -333,7 +333,8 @@ final class NodeView: UIView {
   var pieces: Array<Piece> = []
   var pieceContext: UInt32 = 0
   private(set) var pieceLayers: Array<CALayer> = []
-  private static var pieced = 0
+  private static let snapshotted = NSHashTable<NodeView>.weakObjects()
+  private static var clock: PieceClock?
   private var filterImage: CALayer?
   private let blank = CALayer()
   private var face: NodeLayer?
@@ -720,15 +721,13 @@ final class NodeView: UIView {
   }
 
   private func applyPieces() {
+    filterLayer?.mask = nil
     guard pieces.count > 1 else {
-      if !pieceLayers.isEmpty {
-        for piece in pieceLayers { piece.removeFromSuperlayer() }
-        pieceLayers = []
-        Self.pieced -= 1
-      }
+      for piece in pieceLayers { piece.removeFromSuperlayer() }
+      pieceLayers = []
+      register()
       return
     }
-    if pieceLayers.isEmpty { Self.pieced += 1 }
     while pieceLayers.count < pieces.count - 1 {
       let host = CALayer()
       host.addSublayer(CALayer())
@@ -738,13 +737,20 @@ final class NodeView: UIView {
     while pieceLayers.count > pieces.count - 1 { pieceLayers.removeLast().removeFromSuperlayer() }
     let live = CAShapeLayer()
     live.path = pieces[0].path
-    layer.mask = live
+    if let filterLayer { filterLayer.mask = live } else { layer.mask = live }
     for (host, piece) in zip(pieceLayers, pieces.dropFirst()) {
       (host.mask as? CAShapeLayer)?.path = piece.path
     }
     placePieces()
+    register()
     Self.invalidate(from: self)
   }
+
+  private func register() {
+    if filterLayer != nil || !pieceLayers.isEmpty { Self.snapshotted.add(self) } else { Self.snapshotted.remove(self) }
+  }
+
+  var shownLayer: CALayer { filterLayer ?? layer }
 
   func clearPieces() {
     pieces = []
@@ -752,30 +758,98 @@ final class NodeView: UIView {
   }
 
   func placePieces() {
+    let shown = shownLayer
     for host in pieceLayers {
       host.bounds = layer.bounds
       host.anchorPoint = layer.anchorPoint
       host.position = layer.position
       host.transform = layer.transform
-      host.opacity = layer.opacity
-      host.compositingFilter = layer.compositingFilter
+      host.opacity = shown.opacity
+      host.compositingFilter = shown.compositingFilter
     }
   }
 
   private func snapshotPieces() {
     guard !pieceLayers.isEmpty else { return }
-    let mask = layer.mask
-    layer.mask = nil
-    Effecter.display(layer)
-    let rect = Effecter.extent(of: layer, in: layer).intersection(bounds.insetBy(dx: -2048, dy: -2048)).integral
-    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
-    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
-    layer.mask = mask
+    let rect: CGRect
+    let shot: Any?
+    if let filterImage, !filterSteps.isEmpty {
+      rect = filterImage.frame
+      shot = filterImage.contents
+    } else {
+      (rect, shot, _) = capture(reach: 0)
+    }
     for host in pieceLayers {
       guard let image = host.sublayers?.first else { continue }
       image.frame = rect.isNull ? .zero : rect
       image.contents = shot
     }
+  }
+
+  private func capture(reach: CGFloat) -> (CGRect, CGImage?, CGFloat) {
+    let (mask, opacity) = (layer.mask, layer.opacity)
+    layer.mask = nil
+    layer.opacity = 1
+    Effecter.display(layer)
+    var moved: Array<(CALayer, String, Any?)> = []
+    var stack = layer.sublayers ?? []
+    while let current = stack.popLast() {
+      stack.append(contentsOf: current.sublayers ?? [])
+      guard let keys = current.animationKeys(), let presented = current.presentation() else { continue }
+      for key in keys {
+        guard let path = (current.animation(forKey: key) as? CAPropertyAnimation)?.keyPath else { continue }
+        moved.append((current, path, current.value(forKeyPath: path)))
+        current.setValue(presented.value(forKeyPath: path), forKeyPath: path)
+      }
+    }
+    let rect = Effecter.extent(of: layer, in: layer).insetBy(dx: -reach, dy: -reach).integral
+      .intersection(bounds.insetBy(dx: -2048, dy: -2048))
+    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
+    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
+    for (current, path, value) in moved.reversed() { current.setValue(value, forKeyPath: path) }
+    layer.mask = mask
+    layer.opacity = opacity
+    return (rect, shot, scale)
+  }
+
+  private var isAnimating: Bool {
+    var stack = [layer]
+    while let current = stack.popLast() {
+      let now = current.convertTime(CACurrentMediaTime(), from: nil)
+      for key in current.animationKeys() ?? [] {
+        guard let animation = current.animation(forKey: key) else { continue }
+        let span = animation.repeatDuration > 0
+          ? animation.repeatDuration
+          : animation.duration * Double(max(animation.repeatCount, 1)) * (animation.autoreverses ? 2 : 1)
+        if now < animation.beginTime + span { return true }
+      }
+      stack.append(contentsOf: current.sublayers ?? [])
+    }
+    return false
+  }
+
+  static func watchAnimations() {
+    guard clock == nil, snapshotted.allObjects.contains(where: \.isAnimating) else { return }
+    clock = PieceClock()
+  }
+
+  fileprivate static func tickSnapshots() -> Bool {
+    var isRunning = false
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for view in snapshotted.allObjects where view.isAnimating {
+      isRunning = true
+      view.snapshot()
+      if view.filterLayer == nil {
+        for host in view.pieceLayers { host.opacity = (view.layer.presentation() ?? view.layer).opacity }
+      }
+    }
+    CATransaction.commit()
+    if !isRunning {
+      clock = nil
+      for view in snapshotted.allObjects { invalidate(from: view) }
+    }
+    return isRunning
   }
 
   private func applyFilter() {
@@ -786,6 +860,7 @@ final class NodeView: UIView {
         self.filterLayer = nil
         filterImage = nil
         Self.filtered -= 1
+        register()
       }
       layer.compositingFilter = blendMode
       return
@@ -802,6 +877,7 @@ final class NodeView: UIView {
     layer.compositingFilter = nil
     layer.mask = blank
     placeFilter()
+    register()
     Self.invalidate(from: self)
   }
 
@@ -825,18 +901,9 @@ final class NodeView: UIView {
 
   private func snapshot() {
     isDirty = false
-    snapshotPieces()
+    defer { snapshotPieces() }
     guard let filterImage, !filterSteps.isEmpty else { return }
-    layer.mask = nil
-    layer.opacity = 1
-    Effecter.display(layer)
-    let reach = Effecter.reach(filterSteps).rounded(.up)
-    let rect = Effecter.extent(of: layer, in: layer).insetBy(dx: -reach, dy: -reach).integral
-      .intersection(bounds.insetBy(dx: -2048, dy: -2048))
-    let scale = min(displayScale, (16_000_000 / max(1, rect.width * rect.height)).squareRoot())
-    let shot = rect.isNull ? nil : Effecter.snapshot(layer, rect: rect, scale: scale)
-    layer.mask = blank
-    layer.opacity = Float(displayAlpha)
+    let (rect, shot, scale) = capture(reach: Effecter.reach(filterSteps).rounded(.up))
     filterImage.frame = rect.isNull ? .zero : rect
     filterImage.contents = shot.flatMap { Effecter.apply(filterSteps, to: $0, scale: scale) }
   }
@@ -870,7 +937,7 @@ final class NodeView: UIView {
   }
 
   static func invalidate(from view: UIView) {
-    guard filtered > 0 || pieced > 0 else { return }
+    guard snapshotted.count > 0 else { return }
     var cursor: UIView? = view
     while let current = cursor {
       if let node = current as? NodeView, node.filterLayer != nil || !node.pieceLayers.isEmpty, !node.isDirty {
@@ -895,6 +962,7 @@ final class NodeView: UIView {
     }
     for view in textClips.allObjects { view.refreshClipText() }
     for view in backdrops.allObjects { view.refreshBackdrop() }
+    watchAnimations()
   }
 
   private var depth: Int {
@@ -1226,4 +1294,22 @@ extension SnColor {
 struct Piece {
   let order: Float
   let path: CGPath?
+}
+
+@MainActor
+private final class PieceClock: NSObject {
+  private var link: CADisplayLink?
+
+  override init() {
+    super.init()
+    let link = CADisplayLink(target: self, selector: #selector(tick))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func tick() {
+    guard !NodeView.tickSnapshots() else { return }
+    link?.invalidate()
+    link = nil
+  }
 }
