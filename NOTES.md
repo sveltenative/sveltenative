@@ -367,5 +367,3 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A full-page navigation in a release app is untested on a device.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.
-- Inputs of type `submit`, `reset`, `button`, and `file` draw no label, where Chromium draws the value (or "Choose Files" and "No file chosen" for a file input).
-- A script's `click()` on a file input opens the picker without user activation, where Chromium refuses to open it.
