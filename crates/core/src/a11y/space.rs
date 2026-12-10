@@ -1,6 +1,6 @@
 use crate::Core;
 use crate::style::{Display, Position, TextTransform, WhiteSpace};
-use crate::tree::{Kind, NodeId};
+use crate::tree::{Kind, NodeId, is_pseudo};
 
 const MAX_DEPTH: u32 = 3;
 
@@ -430,6 +430,10 @@ enum Neighbor {
 }
 
 fn neighbor(core: &Core, id: NodeId, forward: bool) -> Option<Neighbor> {
+    adjacent(core, id, forward).map(|(neighbor, _)| neighbor)
+}
+
+fn adjacent(core: &Core, id: NodeId, forward: bool) -> Option<(Neighbor, NodeId)> {
     let tree = core.tree();
     let mut candidate = step(core, id, forward)?;
     for _ in 0..4096 {
@@ -441,7 +445,7 @@ fn neighbor(core: &Core, id: NodeId, forward: bool) -> Option<Neighbor> {
                     last_char(core, candidate)
                 };
                 if let Some(char) = char {
-                    return Some(Neighbor::Char(char));
+                    return Some((Neighbor::Char(char), candidate));
                 }
             }
             Kind::Element(element) if !out_of_flow(core, candidate) => {
@@ -457,9 +461,9 @@ fn neighbor(core: &Core, id: NodeId, forward: bool) -> Option<Neighbor> {
                     }
                 } else if has_layout(core, candidate) {
                     if element.tag == "br" {
-                        return Some(Neighbor::Break);
+                        return Some((Neighbor::Break, candidate));
                     }
-                    return inline_level(core, candidate).then_some(Neighbor::Atomic);
+                    return inline_level(core, candidate).then_some((Neighbor::Atomic, candidate));
                 }
             }
             _ => {}
@@ -480,13 +484,23 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         mode,
         WhiteSpace::Normal | WhiteSpace::NoWrap | WhiteSpace::PreLine
     ) {
-        let before = neighbor(core, id, false);
+        let [starts_line, ends_line] = wrapped_edges(core, id);
         if out.starts_with(' ')
-            && !matches!(before, Some(Neighbor::Atomic | Neighbor::Char('\x21'..)))
+            && (starts_line
+                || !matches!(
+                    neighbor(core, id, false),
+                    Some(Neighbor::Atomic | Neighbor::Char('\x21'..))
+                ))
         {
             out.remove(0);
         }
-        if out.ends_with(' ') && !trailing_space(core, id) {
+        if out.ends_with(' ')
+            && (ends_line
+                || !matches!(
+                    neighbor(core, id, true),
+                    Some(Neighbor::Char(_) | Neighbor::Atomic)
+                ))
+        {
             out.pop();
         }
     }
@@ -503,9 +517,20 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     transform(&out, style.text_transform, word_start)
 }
 
-pub fn trailing_space(core: &Core, id: NodeId) -> bool {
-    matches!(
-        neighbor(core, id, true),
-        Some(Neighbor::Char(_) | Neighbor::Atomic)
-    )
+pub fn wrapped_edges(core: &Core, id: NodeId) -> [bool; 2] {
+    if !is_pseudo(id) {
+        return [false, false];
+    }
+    [
+        adjacent(core, id, false).is_some_and(|(_, previous)| on_new_line(core, previous, id)),
+        adjacent(core, id, true).is_some_and(|(_, next)| on_new_line(core, id, next)),
+    ]
+}
+
+fn on_new_line(core: &Core, before: NodeId, after: NodeId) -> bool {
+    let (Some((_, last)), Some((first, _))) = (core.edge_frames(before), core.edge_frames(after))
+    else {
+        return false;
+    };
+    first.y + first.height / 2.0 > last.y + last.height
 }

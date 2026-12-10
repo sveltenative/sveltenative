@@ -5250,6 +5250,15 @@ impl Core {
         a11y::Accessibility::focus_order(self)
     }
 
+    pub(crate) fn edge_frames(&self, id: NodeId) -> Option<(Frame, Frame)> {
+        let start = *self.render_index.get(&id)?;
+        let count = self.fragments(id).len();
+        Some((
+            self.absolute(start, false)?,
+            self.absolute(start + count.checked_sub(1)?, false)?,
+        ))
+    }
+
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
         if self
