@@ -400,6 +400,8 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub contain: u8,
+    pub contain_intrinsic: [container::Intrinsic; 2],
     pub grid: Rc<Grid>,
     pub paint: Rc<Paint>,
     pub motion: Rc<Motion>,
@@ -557,6 +559,8 @@ impl ComputedStyle {
             decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            contain: 0,
+            contain_intrinsic: [container::Intrinsic::default(); 2],
             grid: Rc::new(Grid::default()),
             paint: Rc::new(Paint::default()),
             motion: Rc::new(Motion::default()),
@@ -835,6 +839,8 @@ pub(crate) fn logical(name: &str) -> Option<String> {
             "min-block-size" => "min-height",
             "max-inline-size" => "max-width",
             "max-block-size" => "max-height",
+            "contain-intrinsic-inline-size" => "contain-intrinsic-width",
+            "contain-intrinsic-block-size" => "contain-intrinsic-height",
             _ => return None,
         }
         .to_owned(),
@@ -991,6 +997,23 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             ]
         }
         "size" => pair("width", "height"),
+        "contain-intrinsic-size" => {
+            let names = ["contain-intrinsic-width", "contain-intrinsic-height"];
+            let values = if keyword {
+                vec![value.to_owned(), value.to_owned()]
+            } else {
+                match container::split_intrinsic(value) {
+                    Some(list) if list.len() == 1 => vec![list[0].clone(), list[0].clone()],
+                    Some(list) => list,
+                    None => return Vec::new(),
+                }
+            };
+            names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| ((*name).to_owned(), value))
+                .collect()
+        }
         "container" => {
             let (name, kind) = match value.split_once('/') {
                 _ if keyword => (value, value),
@@ -1614,6 +1637,9 @@ impl ComputedStyle {
             "text-decoration-color" => self.text_decoration_color = from.text_decoration_color,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            "contain" => self.contain = from.contain,
+            "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
+            "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
             _ if NO_EFFECT.contains(&name) => {
                 let value = from.inert_value(inert_key(name)).map(str::to_owned);
                 self.store_inert(inert_key(name), value);
@@ -2371,6 +2397,15 @@ impl ComputedStyle {
             "text-decoration-color" => values::color(value, self.color, self.dark)
                 .map(|color| self.text_decoration_color = color)
                 .is_some(),
+            "contain" => container::parse_contain(value)
+                .map(|bits| self.contain = bits)
+                .is_some(),
+            "contain-intrinsic-width" | "contain-intrinsic-height" => {
+                let axis = usize::from(name == "contain-intrinsic-height");
+                container::Intrinsic::parse(value, units)
+                    .map(|value| self.contain_intrinsic[axis] = value)
+                    .is_some()
+            }
             "container-type" => {
                 self.container_type = match value {
                     "normal" => container::NORMAL,
@@ -2589,6 +2624,9 @@ impl ComputedStyle {
             "text-indent" => len(self.text_indent),
             "word-spacing" => px(self.word_spacing),
             "text-overflow" => if self.ellipsis { "ellipsis" } else { "clip" }.to_owned(),
+            "contain" => container::serialize_contain(self.contain),
+            "contain-intrinsic-width" => self.contain_intrinsic[0].serialize(),
+            "contain-intrinsic-height" => self.contain_intrinsic[1].serialize(),
             "container-type" => match self.container_type {
                 container::INLINE_SIZE => "inline-size",
                 container::SIZE => "size",

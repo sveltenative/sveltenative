@@ -10,6 +10,8 @@ pub struct Measured {
     pub descent: f32,
     pub line_height: f32,
     pub x_height: f32,
+    pub avg_char_width: f32,
+    pub max_char_width: f32,
 }
 
 pub trait TextMeasurer {
@@ -112,6 +114,8 @@ impl TextMeasurer for Ahem {
             descent,
             line_height: ascent + descent,
             x_height: size * 0.8,
+            avg_char_width: Self::advance(size, 0.0) as f32,
+            max_char_width: ascent,
         }
     }
 }

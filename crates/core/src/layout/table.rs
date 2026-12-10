@@ -1801,9 +1801,9 @@ impl<'a> Layout<'a> {
     }
 
     fn part_offset(&self, b: usize, basis: f32) -> (f32, f32) {
-        self.state.boxes[b]
-            .element
-            .map_or((0.0, 0.0), |element| self.relative_offset(element, basis))
+        self.state.boxes[b].element.map_or((0.0, 0.0), |element| {
+            self.relative_offset(element, basis, None)
+        })
     }
 
     fn claim(

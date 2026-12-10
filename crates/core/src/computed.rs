@@ -410,6 +410,10 @@ fn longhands(name: &str) -> Option<(Shape, Vec<String>)> {
             ]),
         ),
         "gap" => (Shape::Pair, list(&["row-gap", "column-gap"])),
+        "contain-intrinsic-size" => (
+            Shape::Pair,
+            list(&["contain-intrinsic-width", "contain-intrinsic-height"]),
+        ),
         "overflow" => (Shape::Pair, list(&["overflow-x", "overflow-y"])),
         "overscroll-behavior" => (
             Shape::Pair,

@@ -81,6 +81,8 @@ pub struct SnMeasured {
     pub descent: f32,
     pub line_height: f32,
     pub x_height: f32,
+    pub avg_char_width: f32,
+    pub max_char_width: f32,
 }
 
 pub type SnMeasure =
@@ -477,6 +479,8 @@ impl TextMeasurer for Callback {
             descent: measured.descent,
             line_height: measured.line_height,
             x_height: measured.x_height,
+            avg_char_width: measured.avg_char_width,
+            max_char_width: measured.max_char_width,
         }
     }
 }
@@ -724,7 +728,7 @@ fn node_of(
         width: frame.width,
         height: frame.height,
         visible: style.visible && !node.hidden,
-        clips: is_box && style.overflow_x != taffy::style::Overflow::Visible,
+        clips: is_box && crate::container::clips(style),
         opacity: if is_text { text_opacity } else { style.opacity },
         background: if is_text {
             transparent

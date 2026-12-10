@@ -15,7 +15,7 @@ import com.facebook.soloader.nativeloader.SystemDelegate
 internal class NativeHost(private val view: SvelteNativeView, baseURL: String, url: String) {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(5)
+  private val measured = FloatArray(7)
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
 

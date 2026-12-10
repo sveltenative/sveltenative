@@ -87,6 +87,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[2] = descent
     out[3] = ascent + descent + (metrics.leading / density).roundToInt()
     out[4] = -bounds.top / density
+    out[5] = 0f
+    out[6] = 0f
   }
 
   fun draw(
