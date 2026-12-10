@@ -4,6 +4,7 @@
   import "@awesome.me/webawesome/dist/styles/webawesome.css";
   import "@awesome.me/webawesome/dist/components/button/button.js";
   import "@awesome.me/webawesome/dist/components/input/input.js";
+  import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 
   let counted = $state(0);
   let typed = $state("");
@@ -32,3 +33,6 @@
   ) => (typed = event.currentTarget.value)}
 ></wa-input>
 <p class="typed">{typed}</p>
+<wa-dialog class="dialog" label="Hello">
+  <p class="body">Inside</p>
+</wa-dialog>

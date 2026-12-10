@@ -91,11 +91,14 @@ const OP = {
   assignSlot: 20,
   setCustomStates: 21,
   setDefaultAria: 22,
+  setTopLayer: 23,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
 const CONTEXT_MENU_STATE = 512;
 const UNDEFINED_STATE = 1024;
+const MODAL_STATE = 2048;
+const POPOVER_OPEN_STATE = 4096;
 
 export type Flushed = { words: number; strings: number; milliseconds: number };
 export type DOMRectLike = {
@@ -154,6 +157,30 @@ const custom: { hooks: CustomHooks | null } = { hooks: null };
 
 export function setCustomHooks(hooks: CustomHooks): void {
   custom.hooks = hooks;
+}
+
+export type DialogHooks = {
+  isBlocked: (element: SNElement) => boolean;
+  didInvoke: (button: SNElement) => boolean;
+  didRequestClose: () => boolean;
+  pointerDown: (target: SNElement) => void;
+  pointerUp: (target: SNElement) => void;
+  submitDialog: (form: SNElement, submitter: SNElement | null) => void;
+  removed: () => void;
+  retarget: (target: SNElement) => SNElement;
+};
+
+const dialogs: { hooks: DialogHooks | null; layer: Array<SNElement> } = {
+  hooks: null,
+  layer: [],
+};
+
+export function setDialogHooks(hooks: DialogHooks): void {
+  dialogs.hooks = hooks;
+}
+
+export function didRequestClose(): boolean {
+  return dialogs.hooks?.didRequestClose() ?? false;
 }
 
 export function reacting<T>(run: () => T): T {
@@ -411,7 +438,8 @@ function emitState(element: SNElement): void {
     element.focusState |
       element.validityState |
       element.listenerState |
-      element.definedState,
+      element.definedState |
+      element.layerState,
   );
 }
 
@@ -1058,6 +1086,7 @@ export class SNElement extends SNContainer {
   currentSrc = "";
   focusState = 0;
   definedState = 0;
+  layerState = 0;
   customName: string | null = null;
   association: FormAssociation | null = null;
   validityState = 0;
@@ -3647,6 +3676,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
+  dialogs.hooks?.removed();
 }
 
 const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
@@ -3797,7 +3827,10 @@ function formTarget(
   const method = submitter?.attributes.get("formmethod")?.toLowerCase();
   return {
     action: action == null ? form.action : resolveURL(action),
-    method: method === "post" || method === "get" ? method : form.method,
+    method:
+      method != null && ["post", "get", "dialog"].includes(method)
+        ? method
+        : form.method,
   };
 }
 
@@ -3818,6 +3851,10 @@ export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
 
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
+  if (method === "dialog") {
+    dialogs.hooks?.submitDialog(form, submitter);
+    return;
+  }
   const params = new URLSearchParams(
     formEntries(form, submitter).map(([name, value]) => [
       name,
@@ -3922,13 +3959,15 @@ function doesMatch(
   method: string,
   owner = "Element",
 ): boolean {
-  if (element.isDestroyed) return false;
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
   bridge.flush();
-  const isMatch = host.matches(element.nodeId, selector);
+  const isMatch = host.matches(
+    element.isDestroyed ? html.nodeId : element.nodeId,
+    selector,
+  );
   if (isMatch == null) throw invalidSelector(method, owner, selector);
-  return isMatch;
+  return isMatch && !element.isDestroyed;
 }
 
 function documentQuery(selector: string, method: string): Array<SNElement> {
@@ -4264,7 +4303,8 @@ function isFocusable(element: SNElement): boolean {
   if (
     element.disabled ||
     !isConnectedNode(element) ||
-    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null
+    closest(element, (ancestor) => ancestor.attributes.has("inert")) != null ||
+    dialogs.hooks?.isBlocked(element) === true
   )
     return false;
   if (element.attributes.has("tabindex")) return true;
@@ -4401,12 +4441,95 @@ function commitChange(element: SNElement): void {
   fireChange(element);
 }
 
+export function focusTo(element: SNElement): void {
+  focusElement(element, false, false, element.tag === "dialog");
+}
+
+export function autofocusDelegate(root: SNElement): SNElement | null {
+  for (const element of descendants(root)) {
+    if (!element.attributes.has("autofocus")) continue;
+    const target =
+      element.shadow?.delegatesFocus === true
+        ? focusDelegate(element)
+        : isFocusable(element)
+          ? element
+          : null;
+    if (target != null) return target;
+  }
+  return null;
+}
+
+export function dialogFocusTarget(dialog: SNElement): SNElement | null {
+  const delegate = autofocusDelegate(dialog);
+  if (delegate != null) return delegate;
+  for (const element of descendants(dialog)) {
+    const target =
+      element.shadow?.delegatesFocus === true
+        ? focusDelegate(element)
+        : isFocusable(element)
+          ? element
+          : null;
+    if (target != null) return target;
+  }
+  return null;
+}
+
+export function setTopLayer(
+  entries: Array<{ element: SNElement; isModal: boolean; isPopover: boolean }>,
+): void {
+  const next = entries.map(({ element }) => element);
+  const changed = new Set([...dialogs.layer, ...next]);
+  for (const element of changed) {
+    const entry = entries.find((item) => item.element === element);
+    const state =
+      (entry?.isModal === true ? MODAL_STATE : 0) |
+      (entry?.isPopover === true ? POPOVER_OPEN_STATE : 0);
+    if (element.layerState === state || element.isDestroyed) continue;
+    element.layerState = state;
+    emitState(element);
+  }
+  dialogs.layer = next;
+  bridge.emit(
+    OP.setTopLayer,
+    bridge.string(next.map((element) => element.nodeId).join(" ")),
+  );
+}
+
+export function composedParentElement(node: SNNode): SNElement | null {
+  let current = composedParent(node);
+  while (current != null && !(current instanceof SNElement))
+    current = composedParent(current);
+  return current;
+}
+
+export function isComposedInclusiveAncestor(
+  ancestor: SNElement | null,
+  node: SNNode | null,
+): boolean {
+  return ancestor != null && node != null && isShadowIncluding(ancestor, node);
+}
+
+export function elementInScope(
+  element: SNElement,
+  id: string,
+): SNElement | null {
+  const root = rootOf(element);
+  const scope = root instanceof SNDocument ? html : root;
+  if (!(scope instanceof SNElement || scope instanceof SNFragment)) return null;
+  if (scope instanceof SNElement && scope.attributes.get("id") === id)
+    return scope;
+  for (const candidate of descendants(scope))
+    if (candidate.attributes.get("id") === id) return candidate;
+  return null;
+}
+
 function focusElement(
   next: SNElement | null,
   isFromHost: boolean,
   isKeyboard = false,
+  isForced = false,
 ): void {
-  if (next != null && !isFocusable(next)) return;
+  if (next != null && !isForced && !isFocusable(next)) return;
   if (next === focus.element) return;
   const previous = focus.element;
   const host = nativeHost();
@@ -4583,6 +4706,10 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     pickFiles(activator);
     return;
   }
+  if (dialogs.hooks?.didInvoke(activator) !== true) activateForm(activator);
+}
+
+function activateForm(activator: SNElement): void {
   const form = activator.form;
   if (form == null || activator.disabled) return;
   if (activator.type === "submit" || activator.type === "image")
@@ -4697,6 +4824,8 @@ function press(target: SNElement, type: string, point: Point): Event {
     buttons: isPressed ? 1 : 0,
   });
   const touch = fireTouch(captured, TOUCHES[type] ?? "touchcancel", point);
+  if (type === "pointerdown") dialogs.hooks?.pointerDown(captured);
+  else if (type === "pointerup") dialogs.hooks?.pointerUp(target);
   if (type === "pointerdown" && event.defaultPrevented)
     pointer.isMouseSuppressed = true;
   if (type !== "pointermove" && touch.defaultPrevented)
@@ -4711,10 +4840,11 @@ function press(target: SNElement, type: string, point: Point): Event {
 }
 
 export function activate(
-  target: SNElement,
+  hit: SNElement,
   type: string,
   point?: Point,
 ): Event | null {
+  const target = dialogs.hooks?.retarget(hit) ?? hit;
   if (target.disabled) return null;
   if (type.startsWith("pointer"))
     return press(target, type, point ?? centerOf(pointer.target ?? target));
@@ -4831,6 +4961,7 @@ export function shouldInsertKey(id: number, key: string): boolean {
     key,
   });
   let isDefault = !down.defaultPrevented;
+  if (isDefault && key === "Escape" && didRequestClose()) isDefault = false;
   if (isDefault && key === "Enter" && element.tag === "input") {
     isDefault = false;
     if (element.isTextControl) {
@@ -5051,7 +5182,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       const init = { bubbles: true, cancelable: true, key: "Escape" };
       const down = fire(target, "keydown", init);
       fire(target, "keyup", init);
-      return down.defaultPrevented;
+      return down.defaultPrevented || didRequestClose();
     },
   };
 
