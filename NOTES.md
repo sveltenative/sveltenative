@@ -312,6 +312,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because block backgrounds and inline content paint per box, a later block's background covers an earlier block's overflowing text, which Chromium paints on top.
 - A positioned inline element that is not atomic, such as a relative `<span>`, does not become a layer.
 - `transform-style: preserve-3d` and `backface-visibility` are ignored, so 3D children flatten into their parent's plane.
+- An RTL horizontal scroller keeps its origin on the left: the core clips negative overflow and the hosts start at offset 0, so `scrollLeft` never goes negative. A fix shifts the scroller's content by its negative overflow, starts the host scroll view at that offset, and maps `scrollLeft` to offset minus overflow.
 - The iOS host draws CSS radii with circular corner curves.
 - The iOS host does not draw the `blur()` filter.
 - The iOS host applies color filters to each painted color instead of to the rasterized element, which leaves images and inline SVG unfiltered and can make `saturate()` and `brightness()` differ from Chromium on blended pixels.
