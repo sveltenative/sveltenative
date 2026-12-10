@@ -20,8 +20,8 @@ import {
 import { crawlFrameworkPkgs } from "vitefu";
 import type { IntlOptions } from "./vite-intl.ts";
 import type { WorkerFiles } from "./vite-workers.ts";
+import type { Unsupported } from "./web-support.ts";
 import { rewriteBindings } from "./bind.ts";
-import { UNSUPPORTED_CSS, unsupportedCss } from "./css-support.ts";
 import { Hub } from "./dev/hub.ts";
 import { mirrorLoopback } from "./dev/loopback.ts";
 import { CLIENT_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
@@ -37,6 +37,12 @@ import {
   workerEntryOf,
   workerPlugins,
 } from "./vite-workers.ts";
+import {
+  unsupported,
+  UNSUPPORTED_CSS,
+  UNSUPPORTED_HTML,
+  unsupportedStylesheet,
+} from "./web-support.ts";
 
 type Environment = "client" | "native";
 export type AppOptions = {
@@ -379,6 +385,20 @@ function lowerSyntax(): Plugin {
   };
 }
 
+function warnUnsupported(
+  context: { warn: (message: string, position?: number) => void },
+  found: Array<Unsupported>,
+): void {
+  for (const { kind, feature, start } of found)
+    context.warn(
+      (kind === "css" ? UNSUPPORTED_CSS : UNSUPPORTED_HTML).replaceAll(
+        "{feature}",
+        () => feature,
+      ),
+      start,
+    );
+}
+
 function transformSvelte(
   context: { warn: (message: string, position?: number) => void },
   code: string,
@@ -388,12 +408,7 @@ function transformSvelte(
   "code" | "map"
 > | null {
   const isDependency = file.includes("/node_modules/");
-  const warnings = isDependency ? [] : unsupportedCss(code, file);
-  for (const { declaration, start } of warnings)
-    context.warn(
-      UNSUPPORTED_CSS.replaceAll("{declaration}", () => declaration),
-      start,
-    );
+  if (!isDependency) warnUnsupported(context, unsupported(code, file));
   const rewritten = rewriteBindings(code, file);
   if (rewritten == null) return null;
   if (!isDependency)
@@ -564,7 +579,10 @@ function inlineCss(): Plugin {
         return null;
       const match = INLINE_CSS.exec(code);
       if (match?.[1] == null) return null;
-      const css = lowerCss(JSON.parse(match[1]) as string, file);
+      const source = JSON.parse(match[1]) as string;
+      if (!file.includes("/node_modules/"))
+        warnUnsupported(this, unsupportedStylesheet(source));
+      const css = lowerCss(source, file);
       return { code: `export default ${JSON.stringify(css)};`, map: null };
     },
   };
