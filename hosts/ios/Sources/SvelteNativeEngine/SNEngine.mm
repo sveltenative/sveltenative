@@ -100,9 +100,12 @@ NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *fil
   NSString *root = files.stringByStandardizingPath;
   NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
   if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
-  BOOL isDirectory = NO;
-  if (![NSFileManager.defaultManager fileExistsAtPath:file isDirectory:&isDirectory] || isDirectory) return nil;
-  return file;
+  NSString *bytecode = [file.pathExtension isEqual:@"js"] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
+  for (NSString *candidate in bytecode == nil ? @[ file ] : @[ bytecode, file ]) {
+    BOOL isDirectory = NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory] && !isDirectory) return candidate;
+  }
+  return nil;
 }
 
 std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
@@ -115,13 +118,7 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
   @autoreleasepool {
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
     if (url == nil) return std::nullopt;
-    if (NSString *file = bundledFile(url, base, files)) {
-      if ([file.pathExtension isEqual:@"js"]) {
-        NSString *bytecode = [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"];
-        if ([NSFileManager.defaultManager fileExistsAtPath:bytecode]) return bytesOf([NSData dataWithContentsOfFile:bytecode]);
-      }
-      return bytesOf([NSData dataWithContentsOfFile:file]);
-    }
+    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
     if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
     if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
     __block NSData *body = nil;
@@ -364,7 +361,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
     _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files), _ports);
-    _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
+    _runtime = sveltenative::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
   return self;
