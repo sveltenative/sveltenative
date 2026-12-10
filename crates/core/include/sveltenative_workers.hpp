@@ -36,9 +36,25 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
 
 enum class LogLevel { Log, Info, Debug, Warn, Error };
 
+struct SyncRequest {
+  std::string method;
+  std::string url;
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::optional<std::vector<uint8_t>> body;
+  double timeout = 0;
+};
+
+struct SyncReply {
+  std::string json;
+  std::vector<uint8_t> body;
+};
+
+using SyncTransport = std::function<SyncReply(const SyncRequest &request)>;
+
 struct WorkerPlatform {
   std::string name;
   std::function<std::optional<std::vector<uint8_t>>(const std::string &url)> fetch;
+  SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
   std::function<void()> enterThread;
@@ -84,6 +100,31 @@ inline uint32_t id(const jsi::Value &value) {
   return value.isNumber() ? static_cast<uint32_t>(value.getNumber()) : 0;
 }
 
+}
+
+inline facebook::jsi::Function requestSync(facebook::jsi::Runtime &rt, SyncTransport transport) {
+  namespace jsi = facebook::jsi;
+  return detail::function(rt, "requestSync", 5, [transport = std::move(transport)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 3) throw jsi::JSError(rt, "requestSync takes a method, a URL, and headers");
+    SyncRequest request;
+    request.method = args[0].asString(rt).utf8(rt);
+    request.url = args[1].asString(rt).utf8(rt);
+    jsi::Array headers = args[2].asObject(rt).asArray(rt);
+    for (size_t i = 0, size = headers.size(rt); i < size; i++) {
+      jsi::Array pair = headers.getValueAtIndex(rt, i).asObject(rt).asArray(rt);
+      request.headers.emplace_back(pair.getValueAtIndex(rt, 0).asString(rt).utf8(rt), pair.getValueAtIndex(rt, 1).asString(rt).utf8(rt));
+    }
+    if (count >= 4 && args[3].isObject() && args[3].getObject(rt).isArrayBuffer(rt)) {
+      jsi::ArrayBuffer buffer = args[3].getObject(rt).getArrayBuffer(rt);
+      request.body = std::vector<uint8_t>(buffer.data(rt), buffer.data(rt) + buffer.size(rt));
+    }
+    request.timeout = count >= 5 && args[4].isNumber() ? args[4].getNumber() : 0;
+    SyncReply reply = transport(request);
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, jsi::String::createFromUtf8(rt, reply.json));
+    out.setValueAtIndex(rt, 1, detail::arrayBuffer(rt, reply.body.data(), reply.body.size()));
+    return out;
+  });
 }
 
 class Worker;
@@ -246,6 +287,7 @@ class Worker {
       if (count < 1) return jsi::Value(false);
       return jsi::Value(load(rt, args[0].asString(rt).utf8(rt)));
     }));
+    if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
     host.setProperty(rt, "close", detail::function(rt, "close", 0, [this](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
       {
         std::lock_guard<std::mutex> lock(mutex_);

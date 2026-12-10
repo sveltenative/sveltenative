@@ -95,11 +95,31 @@ export interface Headless {
   keyboard(inset: number): void;
   blur(): void;
   scroll(element: Element, x: number, y: number): void;
+  release(
+    element: Element,
+    x: number,
+    y: number,
+    dx?: number,
+    dy?: number,
+  ): void;
   surfaces(): Array<HeadlessSurface>;
   dismiss(reason?: "outside" | "escape"): boolean;
   select(title: string): void;
   longPress(element: Element): void;
   tapAt(x: number, y: number, surface?: Element): HTMLElement | null;
+  longPressAt(x: number, y: number): boolean;
+  dragHandle(
+    handle: "start" | "end",
+    path: Array<{ x: number; y: number }>,
+  ): void;
+  textMenu(action: string): void;
+  textSelection(): {
+    rects: Array<[number, number, number, number, string | null]>;
+    handles: [[number, number, number], [number, number, number]] | null;
+    menu: Array<string> | null;
+    text: string;
+  } | null;
+  copied(): { text: string; html: string } | null;
   a11y(): HeadlessAXNode;
   focusOrder(): Array<HTMLElement>;
   act(

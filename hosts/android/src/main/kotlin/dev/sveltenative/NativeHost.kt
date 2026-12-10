@@ -115,6 +115,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
 
+  fun snap(id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray? =
+    if (handle == 0L) null else nativeSnap(handle, id, x, y, dx, dy)
+
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
 
   fun loaded(id: Int, width: Int, height: Int) { if (handle != 0L) nativeLoaded(handle, id, width, height) }
@@ -160,6 +163,9 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
 
   fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?) =
     view.network.request(id, method, url, headers, body)
+
+  fun requestSync(method: String, url: String, headers: Array<String>, body: ByteArray?, timeout: Double): Array<Any?> =
+    view.network.requestSync(method, url, headers, body, timeout)
 
   fun cancelRequest(id: Int) = view.network.cancel(id)
 
@@ -288,6 +294,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
   private external fun nativeTouchAction(handle: Long, id: Int): Int
+  private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String

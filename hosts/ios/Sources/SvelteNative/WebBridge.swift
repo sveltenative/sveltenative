@@ -121,6 +121,8 @@ final class WebBridge: NSObject, URLSessionWebSocketDelegate, PHPickerViewContro
     case "store.write": writeStore(id, data ?? Data())
     case "store.estimate": return encode(store.estimate())
     case "selection.set": select(UInt32(id), detail)
+    case "clipboard.write":
+      TextSelectionOverlay.write(text: detail["text"] as? String ?? "", html: detail["html"] as? String ?? "")
     case "bubble.show": showBubble(detail)
     case "bubble.hide": hideBubble()
     case "file.pick": pick(id, detail)

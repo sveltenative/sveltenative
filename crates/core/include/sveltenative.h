@@ -395,6 +395,8 @@ bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
 
+SnStr sn_core_text(SnCore *core, SnStr request);
+
 SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
@@ -402,6 +404,8 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector);
 SnColor sn_core_background_color(SnCore *core, uint32_t id);
 
 SnStr sn_core_attribute(SnCore *core, uint32_t id, SnStr name);
+
+bool sn_core_snap(SnCore *core, uint32_t id, float x, float y, float dx, float dy, float *out);
 
 bool sn_core_set_scroll(SnCore *core, uint32_t id, float x, float y);
 

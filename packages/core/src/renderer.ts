@@ -2,6 +2,7 @@ import type { DefaultTreeAdapterMap } from "parse5";
 import { defaultTreeAdapter, html as parse5, parseFragment } from "parse5";
 import { createRenderer } from "svelte/renderer";
 import type { FontFaceSet } from "./dom/fonts.ts";
+import type { TreeNode } from "./dom/selection.ts";
 import type { CSSStyleDeclaration } from "./dom/style.ts";
 import type { Host } from "./host.ts";
 import type { Validity } from "./validity.ts";
@@ -17,10 +18,12 @@ import {
 } from "./dom/mutation.ts";
 import {
   attachRangeDocument,
+  CaretPosition,
   controlSelection,
   directionOf,
   moveCaretToEnd,
   onControlSelection,
+  onRangeGeometry,
   queueSelectionChange,
   Range,
   rangesChanged,
@@ -28,8 +31,10 @@ import {
   rangesRemoving,
   selectControl,
   Selection,
+  selectionHooks,
 } from "./dom/selection.ts";
 import { inlineStyle } from "./dom/style.ts";
+import { installTextSelection } from "./dom/text-selection.ts";
 import {
   DOMTokenList,
   HYPERLINK_RELATIONS,
@@ -57,6 +62,7 @@ import {
   resetActivation,
   scroll,
   setShadows,
+  SnapEvent,
   SubmitEvent,
   Touch,
   TouchEvent,
@@ -97,6 +103,7 @@ const OP = {
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
+const SIDES = ["top", "right", "bottom", "left"] as const;
 const CONTEXT_MENU_STATE = 512;
 const UNDEFINED_STATE = 1024;
 const MODAL_STATE = 2048;
@@ -363,6 +370,7 @@ class Bridge {
     };
     for (const listener of this.flushListeners) listener(flushed);
     for (const listener of layoutListeners) listener();
+    resnap();
   }
 }
 
@@ -1970,7 +1978,12 @@ export class SNElement extends SNContainer {
   }
 
   set scrollTop(y: number) {
-    this.scrollTo(this.scrollLeft, y);
+    const scroller = scrollerOf(this);
+    scrollWith(
+      scroller,
+      { x: scroller.scrollPosition.x, y },
+      { kind: "end", x: false, y: true },
+    );
   }
 
   get scrollLeft(): number {
@@ -1978,7 +1991,12 @@ export class SNElement extends SNContainer {
   }
 
   set scrollLeft(x: number) {
-    this.scrollTo(x, this.scrollTop);
+    const scroller = scrollerOf(this);
+    scrollWith(
+      scroller,
+      { x, y: scroller.scrollPosition.y },
+      { kind: "end", x: true, y: false },
+    );
   }
 
   scrollTo(
@@ -1986,26 +2004,18 @@ export class SNElement extends SNContainer {
     y = 0,
   ): void {
     const scroller = scrollerOf(this);
-    const target =
-      typeof x === "number"
-        ? { x, y }
-        : {
-            x: x.left ?? scroller.scrollPosition.x,
-            y: x.top ?? scroller.scrollPosition.y,
-          };
-    const [width, height, originX, originY] = contentSize(scroller);
-    const position = {
-      x: Math.max(
-        0 - originX,
-        Math.min(target.x, width - scroller.clientWidth - originX),
-      ),
-      y: Math.max(
-        0 - originY,
-        Math.min(target.y, height - scroller.clientHeight - originY),
-      ),
-    };
-    scroller.scrollPosition = position;
-    nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
+    if (typeof x === "number") {
+      scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
+      return;
+    }
+    scrollWith(
+      scroller,
+      {
+        x: x.left ?? scroller.scrollPosition.x,
+        y: x.top ?? scroller.scrollPosition.y,
+      },
+      { kind: "end", x: x.left != null, y: x.top != null },
+    );
   }
 
   scroll(
@@ -2017,9 +2027,14 @@ export class SNElement extends SNContainer {
 
   scrollBy(x: number | { left?: number; top?: number } = {}, y = 0): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
-    this.scrollTo(
-      this.scrollLeft + (delta.left ?? 0),
-      this.scrollTop + (delta.top ?? 0),
+    const scroller = scrollerOf(this);
+    const dx = delta.left ?? 0;
+    const dy = delta.top ?? 0;
+    const { x: left, y: top } = scroller.scrollPosition;
+    scrollWith(
+      scroller,
+      { x: left + dx, y: top + dy },
+      { kind: "displacement", dx, dy },
     );
   }
 
@@ -2036,20 +2051,35 @@ export class SNElement extends SNContainer {
       typeof options === "boolean"
         ? { block: options ? "start" : "end" }
         : options;
+    const margin = SIDES.map((side) =>
+      lengthOf(computedOf(this, `scroll-margin-${side}`), 0),
+    );
     for (const [scroller, port] of scrollports(this)) {
-      const target = this.getBoundingClientRect();
+      const box = this.getBoundingClientRect();
+      const target = rectFrom(
+        box.left - (margin[3] ?? 0),
+        box.top - (margin[0] ?? 0),
+        box.right + (margin[1] ?? 0),
+        box.bottom + (margin[2] ?? 0),
+      );
+      const padding = SIDES.map((side, index) =>
+        lengthOf(
+          computedOf(scroller, `scroll-padding-${side}`),
+          index % 2 === 0 ? port.height : port.width,
+        ),
+      );
       const dx = alignment(
         target.left,
         target.right,
-        port.left,
-        port.right,
+        port.left + (padding[3] ?? 0),
+        port.right - (padding[1] ?? 0),
         inline,
       );
       const dy = alignment(
         target.top,
         target.bottom,
-        port.top,
-        port.bottom,
+        port.top + (padding[0] ?? 0),
+        port.bottom - (padding[2] ?? 0),
         block,
       );
       if (dx !== 0 || dy !== 0)
@@ -2148,6 +2178,13 @@ function childrenHTML(node: SNParent, options?: HTMLOptions): string {
   return [...node.nodes()].map((child) => serialize(child, options)).join("");
 }
 
+function escapeText(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function shadowHTML(element: SNElement, options?: HTMLOptions): string {
   const root = element.shadow;
   if (
@@ -2167,24 +2204,24 @@ function shadowHTML(element: SNElement, options?: HTMLOptions): string {
   return `<template shadowrootmode="${root.mode}"${flags}>${childrenHTML(root, options)}</template>`;
 }
 
-function serialize(node: SNChild, options?: HTMLOptions): string {
-  if (node instanceof SNText)
-    return node.data
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-  if (node instanceof SNComment) return `<!--${node.data}-->`;
-  const attributes = [...node.attributes.entries()]
+function openTag(element: SNElement): string {
+  const attributes = [...element.attributes.entries()]
     .map(
       ([name, value]) =>
         ` ${name}="${value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`,
     )
     .join("");
   const is =
-    node.customName != null && !node.attributes.has("is")
-      ? ` is="${node.customName}"`
+    element.customName != null && !element.attributes.has("is")
+      ? ` is="${element.customName}"`
       : "";
-  const open = `<${node.tag}${is}${attributes}>`;
+  return `<${element.tag}${is}${attributes}>`;
+}
+
+function serialize(node: SNChild, options?: HTMLOptions): string {
+  if (node instanceof SNText) return escapeText(node.data);
+  if (node instanceof SNComment) return `<!--${node.data}-->`;
+  const open = openTag(node);
   if (VOID_TAGS.has(node.tag)) return open;
   return `${open}${shadowHTML(node, options)}${childrenHTML(node.templateFragment() ?? node, options)}</${node.tag}>`;
 }
@@ -2647,6 +2684,92 @@ export const selection = new Selection(() => {
   return element?.isSelectable === true ? element : null;
 });
 
+function treeNode(node: object): TreeNode {
+  return node as TreeNode;
+}
+
+function snNode(node: object): SNNode {
+  return node as SNNode;
+}
+
+function nodeAt(id: number, parentId: number | null): SNNode | null {
+  const element = id === html.nodeId ? html : bridge.element(id);
+  if (element != null) return element;
+  const parent =
+    parentId === html.nodeId ? html : bridge.element(parentId ?? -1);
+  if (parent == null) return null;
+  for (const child of parent.nodes()) if (child.nodeId === id) return child;
+  return null;
+}
+
+function textQuery<Result>(request: Record<string, unknown>): Result | null {
+  bridge.flush();
+  const result = nativeHost()?.text?.(JSON.stringify(request));
+  return result == null ? null : (JSON.parse(result) as Result | null);
+}
+
+export function caretPoint(x: number, y: number): [TreeNode, number] | null {
+  const found = textQuery<[number, number, number | null, number]>({
+    op: "caret",
+    x,
+    y,
+  });
+  if (found == null) return null;
+  const [id, offset, parentId, placement] = found;
+  const node = nodeAt(id, parentId);
+  if (node == null) return null;
+  if (placement === 0 || !(node instanceof SNElement))
+    return [treeNode(node), offset];
+  if (placement === 2) return [treeNode(node), [...node.nodes()].length];
+  const parent = node.parent;
+  return parent == null
+    ? null
+    : [treeNode(parent), [...parent.nodes()].indexOf(node)];
+}
+
+export function letterPoint(x: number, y: number): [SNText, number] | null {
+  const found = textQuery<[number, number, number | null]>({
+    op: "letter",
+    x,
+    y,
+  });
+  if (found == null) return null;
+  const node = nodeAt(found[0], found[2]);
+  return node instanceof SNText ? [node, found[1]] : null;
+}
+
+export function wordBounds(text: string): Array<number> {
+  return textQuery<Array<number>>({ op: "words", text }) ?? [];
+}
+
+export function highlightRects(
+  parts: Array<Array<number>>,
+): Array<Array<number>> {
+  return (
+    textQuery<Array<Array<number>>>({ op: "rects", parts, clip: true }) ?? []
+  );
+}
+
+export function highlightColor(element: SNElement): string | null {
+  const colors = textQuery<Array<string>>({
+    op: "highlight",
+    node: element.nodeId,
+  });
+  const background = colors?.[1];
+  return background == null || background === "rgba(0, 0, 0, 0)"
+    ? null
+    : background;
+}
+
+export const textHooks: {
+  tap: (x: number, y: number) => void;
+  command: (command: string) => boolean;
+} = { tap: () => {}, command: () => false };
+
+onRangeGeometry(
+  (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
+);
+
 onControlSelection((control, { start, end, direction }) => {
   callHost("selection.set", control.nodeId, { start, end, direction });
 });
@@ -2913,8 +3036,25 @@ export class SNDocument extends EventTarget {
     return found instanceof SNElement ? found : null;
   }
 
+  execCommand(command: string): boolean {
+    return textHooks.command(command.toLowerCase());
+  }
+
   getSelection(): Selection {
     return selection;
+  }
+
+  caretPositionFromPoint(x: number, y: number): CaretPosition | null {
+    const point = caretPoint(x, y);
+    return point == null ? null : new CaretPosition(point[0], point[1]);
+  }
+
+  caretRangeFromPoint(x: number, y: number): Range | null {
+    const point = caretPoint(x, y);
+    if (point == null) return null;
+    const range = new Range();
+    range.setStart(point[0], point[1]);
+    return range;
   }
 
   createEvent(): never {
@@ -3131,6 +3271,151 @@ function scrollerOf(element: SNElement): SNElement {
   return element === body ? html : element;
 }
 
+function lengthOf(value: string, basis: number): number {
+  const calc = /^calc\((-?[\d.]+)% ([+-]) ([\d.]+)px\)$/.exec(value);
+  if (calc != null)
+    return (
+      (Number(calc[1]) / 100) * basis +
+      (calc[2] === "-" ? -1 : 1) * Number(calc[3])
+    );
+  const number = Number(value.replace(/(?:px|%)$/, ""));
+  if (Number.isNaN(number)) return 0;
+  return value.endsWith("%") ? (number / 100) * basis : number;
+}
+
+type Landing = {
+  id: number;
+  x?: number;
+  y?: number;
+  block: number | null;
+  inline: number | null;
+};
+
+type SnapRequest =
+  | { kind: "end"; x: boolean; y: boolean }
+  | { kind: "displacement" | "page"; dx: number; dy: number };
+
+const snapEvents = new WeakMap<
+  SNElement,
+  { changing: string | null; change: string | null }
+>();
+
+function askCore(request: Record<string, unknown>): unknown {
+  const host = nativeHost();
+  if (host?.animations == null) return null;
+  bridge.flush();
+  return JSON.parse(host.animations(JSON.stringify(request))) as unknown;
+}
+
+function fireSnap(
+  scroller: SNElement,
+  type: "scrollsnapchanging" | "scrollsnapchange",
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  const target = (id: number | null): SNElement | null =>
+    id == null ? null : (bridge.element(id) ?? null);
+  const event = new SnapEvent(type, {
+    snapTargetBlock: target(landing.block),
+    snapTargetInline: target(landing.inline),
+  });
+  event.isTrusted = true;
+  dispatch(scroller, event);
+}
+
+function snapChanging(
+  scroller: SNElement,
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  const state = snapEvents.get(scroller) ?? { changing: null, change: null };
+  snapEvents.set(scroller, state);
+  const key = `${landing.block} ${landing.inline}`;
+  if (state.changing === key) return;
+  state.changing = key;
+  fireSnap(scroller, "scrollsnapchanging", landing);
+}
+
+function snapChange(
+  scroller: SNElement,
+  landing: Pick<Landing, "block" | "inline">,
+): void {
+  snapChanging(scroller, landing);
+  const state = snapEvents.get(scroller);
+  const key = `${landing.block} ${landing.inline}`;
+  if (state == null || state.change === key) return;
+  state.change = key;
+  fireSnap(scroller, "scrollsnapchange", landing);
+}
+
+function scrollWith(
+  scroller: SNElement,
+  target: { x: number; y: number },
+  request: SnapRequest,
+): void {
+  const from = request.kind === "end" ? target : scroller.scrollPosition;
+  const landing = askCore({
+    op: "snap",
+    id: scroller.nodeId,
+    left: from.x,
+    top: from.y,
+    ...request,
+  }) as Landing | null;
+  const end =
+    landing?.x == null || landing.y == null
+      ? target
+      : { x: Math.round(landing.x), y: Math.round(landing.y) };
+  const [width, height, originX, originY] = contentSize(scroller);
+  const position = {
+    x: Math.max(
+      0 - originX,
+      Math.min(end.x, width - scroller.clientWidth - originX),
+    ),
+    y: Math.max(
+      0 - originY,
+      Math.min(end.y, height - scroller.clientHeight - originY),
+    ),
+  };
+  const isMoving =
+    position.x !== scroller.scrollPosition.x ||
+    position.y !== scroller.scrollPosition.y;
+  if (!isMoving) return;
+  if (landing != null) snapChanging(scroller, landing);
+  scroller.scrollPosition = position;
+  nativeHost()?.scrollTo?.(scroller.nodeId, position.x, position.y);
+  if (landing != null) snapChange(scroller, landing);
+}
+
+function resnap(): void {
+  const landings = askCore({ op: "resnap" });
+  if (!Array.isArray(landings)) return;
+  for (const landing of landings as Array<Landing>) {
+    const scroller = landing.id === 0 ? html : bridge.element(landing.id);
+    if (scroller?.isConnected !== true) continue;
+    const key = `${landing.block} ${landing.inline}`;
+    const state = snapEvents.get(scroller) ?? { changing: key, change: key };
+    snapEvents.set(scroller, state);
+    const { x, y } = scroller.scrollPosition;
+    if (landing.x != null && landing.y != null) {
+      const left = Math.round(landing.x);
+      const top = Math.round(landing.y);
+      if (left !== x || top !== y) {
+        scroller.scrollPosition = { x: left, y: top };
+        nativeHost()?.scrollTo?.(scroller.nodeId, left, top);
+      }
+    }
+    snapChange(scroller, landing);
+  }
+}
+
+function followSnap(element: SNElement): void {
+  if (!snapEvents.has(element)) return;
+  const snapped = askCore({ op: "snapped", id: element.nodeId }) as
+    | (Pick<Landing, "block" | "inline"> & { settled: boolean })
+    | null;
+  if (snapped == null) return;
+  if (snapped.settled) snapChange(element, snapped);
+  else snapChanging(element, snapped);
+}
+
 type ScrollAlignment = "start" | "center" | "end" | "nearest";
 
 const SCROLLING = new Set(["auto", "scroll"]);
@@ -3229,7 +3514,7 @@ function borderOf(
   return Number.isNaN(width) ? 0 : width;
 }
 
-function computedOf(element: SNElement, property: string): string {
+export function computedOf(element: SNElement, property: string): string {
   return nativeHost()?.computed?.(element.nodeId, property) ?? "";
 }
 
@@ -3248,7 +3533,12 @@ class TextBuilder {
   private breaks = 0;
   private space = false;
   private isLineStart = true;
+  readonly isOriginal: boolean;
   text = "";
+
+  constructor(isOriginal = false) {
+    this.isOriginal = isOriginal;
+  }
 
   private flush(): void {
     if (this.text !== "" && this.breaks > 0) {
@@ -3257,6 +3547,10 @@ class TextBuilder {
     } else if (this.space && !this.isLineStart) this.text += " ";
     this.breaks = 0;
     this.space = false;
+  }
+
+  continueLine(): void {
+    this.isLineStart = false;
   }
 
   lineBreaks(count: number): void {
@@ -3294,29 +3588,73 @@ class TextBuilder {
   }
 }
 
+function transformed(data: string, transform: string): string {
+  if (transform === "uppercase") return data.toUpperCase();
+  if (transform === "lowercase") return data.toLowerCase();
+  if (transform === "capitalize")
+    return data.replaceAll(
+      /(^|[^\p{L}\p{N}])(\p{L})/gu,
+      (_, before: string, letter: string) => `${before}${letter.toUpperCase()}`,
+    );
+  return data;
+}
+
 function collectTextNode(
-  node: SNText,
+  raw: string,
   out: TextBuilder,
   parent: SNElement,
 ): void {
+  const data = out.isOriginal
+    ? raw
+    : transformed(raw, computedOf(parent, "text-transform"));
   if (computedOf(parent, "visibility") !== "visible") {
-    out.invisible(node.data);
+    out.invisible(data);
     return;
   }
   const whitespace = computedOf(parent, "white-space");
   if (whitespace === "pre-line")
-    for (const [index, line] of node.data.split("\n").entries()) {
+    for (const [index, line] of data.split("\n").entries()) {
       if (index > 0) out.endLine("\n");
       out.collapsed(line);
     }
   else if (whitespace === "break-spaces" || whitespace.startsWith("pre"))
-    out.preserved(node.data);
-  else out.collapsed(node.data);
+    out.preserved(data);
+  else out.collapsed(data);
 }
 
-function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
+function rangeSlice(node: SNText, range: Range): string | null {
+  const parent = node.parent;
+  if (
+    parent instanceof SNElement &&
+    computedOf(parent, "user-select") === "none"
+  )
+    return null;
+  const start = Object.is(range.startContainer, node) ? range.startOffset : 0;
+  const end = Object.is(range.endContainer, node)
+    ? range.endOffset
+    : node.data.length;
+  return node.data.slice(start, end);
+}
+
+function collectTextData(
+  node: SNText,
+  out: TextBuilder,
+  parent: SNElement,
+  range?: Range,
+): void {
+  const data = range == null ? node.data : rangeSlice(node, range);
+  if (data != null) collectTextNode(data, out, parent);
+}
+
+function collectText(
+  node: SNNode,
+  out: TextBuilder,
+  parent: SNElement,
+  range?: Range,
+): void {
+  if (range != null && !range.intersectsNode(treeNode(node))) return;
   if (node instanceof SNText) {
-    collectTextNode(node, out, parent);
+    collectTextData(node, out, parent, range);
     return;
   }
   if (!(node instanceof SNElement)) return;
@@ -3328,7 +3666,7 @@ function collectText(node: SNNode, out: TextBuilder, parent: SNElement): void {
   }
   const breaks = node.tag === "p" ? 2 : Number(BLOCK_DISPLAYS.has(display));
   out.lineBreaks(breaks);
-  for (const child of node.nodes()) collectText(child, out, node);
+  for (const child of node.nodes()) collectText(child, out, node, range);
   if (display === "table-cell" && node.nextElementSibling != null)
     out.endLine("\t");
   out.lineBreaks(breaks);
@@ -3344,6 +3682,58 @@ function isRendered(element: SNElement): boolean {
   )
     if (computedOf(current, "display") === "none") return false;
   return true;
+}
+
+export function rangeText(range: Range, isOriginal = false): string {
+  const root = snNode(range.commonAncestorContainer);
+  const parent = root instanceof SNElement ? root : root.parent;
+  if (!(parent instanceof SNElement) || !isRendered(parent))
+    return range.toString();
+  const out = new TextBuilder(isOriginal);
+  const start = snNode(range.startContainer);
+  if (
+    start instanceof SNText &&
+    start.data.slice(0, range.startOffset).trim() !== ""
+  )
+    out.continueLine();
+  if (root instanceof SNElement)
+    for (const child of root.nodes()) collectText(child, out, root, range);
+  else collectText(root, out, parent, range);
+  return out.text;
+}
+
+selectionHooks.text = (range) => rangeText(range);
+
+function isCollapsedAway(node: SNText): boolean {
+  if (node.data.trim() !== "") return false;
+  const found = textQuery<Array<Array<number>>>({
+    op: "rects",
+    parts: [[node.nodeId, 0, node.data.length]],
+  });
+  return (found?.[0]?.length ?? 0) === 0;
+}
+
+function rangeMarkup(node: SNNode, range: Range): string {
+  if (!range.intersectsNode(treeNode(node))) return "";
+  if (node instanceof SNText) {
+    const data = rangeSlice(node, range);
+    return data == null || isCollapsedAway(node) ? "" : escapeText(data);
+  }
+  if (!(node instanceof SNElement) || computedOf(node, "display") === "none")
+    return "";
+  const open = openTag(node);
+  if (VOID_TAGS.has(node.tag)) return open;
+  const inner = [...node.nodes()]
+    .map((child) => rangeMarkup(child, range))
+    .join("");
+  if (inner === "" && computedOf(node, "user-select") === "none") return "";
+  return `${open}${inner}</${node.tag}>`;
+}
+
+export function rangeHtml(range: Range): string {
+  const root = snNode(range.commonAncestorContainer);
+  if (!(root instanceof SNElement)) return rangeMarkup(root, range);
+  return [...root.nodes()].map((child) => rangeMarkup(child, range)).join("");
 }
 
 function renderedText(element: SNElement): string {
@@ -4754,6 +5144,10 @@ const pointer: {
   isClickSuppressed: false,
 };
 
+export function suppressClick(): void {
+  pointer.isClickSuppressed = true;
+}
+
 function centerOf(target: SNElement): Point {
   const rect = target.getBoundingClientRect();
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -4848,7 +5242,10 @@ export function activate(
         cancelable: true,
         buttons: 1,
       });
-  if (mousedown != null && !mousedown.defaultPrevented) moveFocus(target);
+  if (mousedown != null && !mousedown.defaultPrevented) {
+    textHooks.tap(at.clientX ?? 0, at.clientY ?? 0);
+    moveFocus(target);
+  }
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
   return click(target, true, at);
@@ -5085,7 +5482,11 @@ function didScrollPage(element: SNElement, dx: number, dy: number): boolean {
       ? (nativeHost()?.viewport?.() ?? [0, 0])
       : [scroller.clientWidth, scroller.clientHeight];
   const { x, y } = scroller.scrollPosition;
-  scroller.scrollTo(x + dx * width, y + dy * height);
+  scrollWith(
+    scroller,
+    { x: x + dx * width, y: y + dy * height },
+    { kind: "page", dx, dy },
+  );
   return true;
 }
 
@@ -5248,6 +5649,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
   if (element == null) return;
   element.scrollPosition = { x, y };
   fire(element, "scroll");
+  followSnap(element);
   for (const listener of layoutListeners) listener();
 }
 
@@ -5329,3 +5731,5 @@ export default createRenderer<{
     throw new TypeError("content can only mount into Svelte Native nodes");
   },
 });
+
+installTextSelection();

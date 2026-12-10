@@ -14,6 +14,7 @@ import type { SNShadowRoot } from "./renderer.ts";
 import { decode, tree } from "./a11y.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { installFonts } from "./dom/fonts.ts";
+import { flushTextSelection } from "./dom/text-selection.ts";
 import { keyboardChanged, viewportResized } from "./dom/window.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
@@ -62,6 +63,13 @@ import { serveEngine } from "./web/storage-server.ts";
 import { SNStorage, withPropertyAccess } from "./web/storage.ts";
 
 export type HeadlessAction = AXAction | "escape";
+
+type TextSelectionState = {
+  rects: Array<[number, number, number, number, string | null]>;
+  handles: [[number, number, number], [number, number, number]] | null;
+  menu: Array<string> | null;
+  text: string;
+};
 
 export type HeadlessViewport = {
   width: number;
@@ -187,6 +195,7 @@ class Headless {
       matches: (id, selector) => this.core.matches(id, selector),
       mediaMatches: (query) => this.core.mediaMatches(query),
       animations: (request) => this.core.animations(request),
+      text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
       loadFont: (index) => {
         void this.loadFont(index);
@@ -470,6 +479,18 @@ class Headless {
     this.settle();
   }
 
+  release(element: Element, x: number, y: number, dx = 0, dy = 0): void {
+    const target = own(element);
+    const id = target === body ? html.nodeId : target.nodeId;
+    this.settle();
+    this.scrollTo(id, x, y);
+    this.settle();
+    const [left = x + dx, top = y + dy] =
+      this.core.snap(id, x, y, dx, dy) ?? [];
+    this.scrollTo(id, left, top);
+    this.settle();
+  }
+
   surfaces(): Array<HeadlessSurface> {
     this.settle();
     return this.internal.natives.presented();
@@ -507,14 +528,56 @@ class Headless {
       surface == null
         ? this.core.hitTest(x, y)
         : this.core.hitTestSurface(own(surface).nodeId, x, y);
-    for (const element of elements(html)) {
-      if (element.nodeId !== id) continue;
-      for (const type of ["pointerdown", "pointerup", "click"])
-        activate(element, type, { x, y });
+    const element = elementAt(id);
+    if (element == null) return null;
+    const point = { x, y };
+    activate(element, "pointerdown", point);
+    activate(element, "pointerup", point);
+    activate(element, "click", point);
+    this.settle();
+    return dom(element);
+  }
+
+  longPressAt(x: number, y: number): boolean {
+    this.settle();
+    const element = elementAt(this.core.hitTest(x, y));
+    if (element == null) return false;
+    const point = { x, y };
+    activate(element, "pointerdown", point);
+    const result = this.internal.web.emit("text.press", 0, { x, y });
+    activate(element, "pointerup", point);
+    activate(element, "click", point);
+    this.settle();
+    return (result as { handled?: boolean } | null)?.handled === true;
+  }
+
+  dragHandle(
+    handle: "start" | "end",
+    path: Array<{ x: number; y: number }>,
+  ): void {
+    this.settle();
+    for (const [index, { x, y }] of path.entries()) {
+      const phase =
+        index === 0 ? "begin" : index === path.length - 1 ? "end" : "move";
+      this.internal.web.emit("text.handle", 0, { handle, x, y, phase });
       this.settle();
-      return dom(element);
     }
-    return null;
+  }
+
+  textMenu(action: string): void {
+    this.settle();
+    this.internal.web.emit("text.action", 0, { action });
+    this.settle();
+  }
+
+  textSelection(): TextSelectionState | null {
+    this.settle();
+    flushTextSelection();
+    return this.internal.web.textSelection as TextSelectionState | null;
+  }
+
+  copied(): { text: string; html: string } | null {
+    return this.internal.web.clipboard;
   }
 
   a11y(): AXNode {
@@ -574,6 +637,12 @@ class Headless {
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
   }
+}
+
+function elementAt(id: number | null): SNElement | null {
+  for (const element of elements(html))
+    if (element.nodeId === id) return element;
+  return null;
 }
 
 export function render(

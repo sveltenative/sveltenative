@@ -22,7 +22,33 @@ export type BodyInit =
   | FormData
   | ReadableStream<Uint8Array>
   | null;
-type Transport = Pick<Host, "request" | "cancelRequest" | "baseURL" | "web">;
+type Transport = Pick<
+  Host,
+  "request" | "cancelRequest" | "baseURL" | "web" | "requestSync" | "worker"
+>;
+
+type SyncWire =
+  | {
+      status: number;
+      statusText: string;
+      url: string;
+      headers: Array<[string, string]>;
+    }
+  | { error: string; isTimeout?: boolean };
+
+export type SyncFetch = {
+  isWorker: boolean;
+  send: (
+    request: Request,
+    timeout: number,
+  ) => "timeout" | "error" | { response: Response; bytes: Uint8Array };
+};
+
+const sync: { fetch: SyncFetch | null } = { fetch: null };
+
+export function synchronousFetch(): SyncFetch | null {
+  return sync.fetch;
+}
 
 function byCodePoint(a: string, b: string): number {
   if (a === b) return 0;
@@ -485,6 +511,52 @@ export function createFetch(
     else
       entry.controller.error(new TypeError("network error", { cause: error }));
   };
+  const outgoing = (request: Request): Headers => {
+    const headers = new Headers(request.headers);
+    const userAgent = (globalThis.navigator as Navigator | undefined)
+      ?.userAgent;
+    if (userAgent != null && !headers.has("user-agent"))
+      headers.set("user-agent", userAgent);
+    if (
+      origin != null &&
+      request.method !== "GET" &&
+      request.method !== "HEAD" &&
+      new URL(request.url).origin === origin
+    )
+      headers.set("origin", origin);
+    return headers;
+  };
+  const { requestSync } = native;
+  if (requestSync != null)
+    sync.fetch = {
+      isWorker: native.worker != null,
+      send(request, timeout) {
+        const body = payloads.get(request) ?? null;
+        const [json, data] = requestSync(
+          request.method,
+          request.url,
+          [...outgoing(request).entries()],
+          body == null
+            ? null
+            : body.buffer.slice(
+                body.byteOffset,
+                body.byteOffset + body.byteLength,
+              ),
+          timeout,
+        );
+        const reply = JSON.parse(json) as SyncWire;
+        if ("error" in reply)
+          return reply.isTimeout === true ? "timeout" : "error";
+        const response = new Response(null, {
+          status: reply.status,
+          statusText: reply.statusText,
+          headers: reply.headers,
+        });
+        response.url = reply.url;
+        response.redirected = reply.url !== request.url;
+        return { response, bytes: new Uint8Array(data) };
+      },
+    };
   return async function fetch(
     input: string | URL | Request,
     init?: RequestInit,
@@ -500,18 +572,7 @@ export function createFetch(
         : (payloads.get(request) ??
           (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
-    const headers = new Headers(request.headers);
-    const userAgent = (globalThis.navigator as Navigator | undefined)
-      ?.userAgent;
-    if (userAgent != null && !headers.has("user-agent"))
-      headers.set("user-agent", userAgent);
-    if (
-      origin != null &&
-      request.method !== "GET" &&
-      request.method !== "HEAD" &&
-      new URL(request.url).origin === origin
-    )
-      headers.set("origin", origin);
+    const headers = outgoing(request);
     const id = ++nextId;
     return new Promise<Response>((resolve, reject) => {
       const entry: Pending = {

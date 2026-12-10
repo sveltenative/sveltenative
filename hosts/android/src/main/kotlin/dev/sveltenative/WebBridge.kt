@@ -70,6 +70,8 @@ internal class WebBridge(
       "store.write" -> writeStore(id, data ?: ByteArray(0))
       "store.estimate" -> return view.data.estimate().toString()
       "selection.set" -> select(id.toInt(), detail)
+      "text.selection" -> view.selection.update(json)
+      "clipboard.write" -> TextSelectionOverlay.write(view.context, detail.optString("text"), detail.optString("html"))
       "bubble.show" -> showBubble(detail)
       "bubble.hide" -> hideBubble()
       "file.pick" -> pick(id, detail)

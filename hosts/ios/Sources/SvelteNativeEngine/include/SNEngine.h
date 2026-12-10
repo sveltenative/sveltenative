@@ -44,6 +44,11 @@ NS_SWIFT_UI_ACTOR
               headers:(NSArray<NSArray<NSString *> *> *)headers
                  body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
 - (void)engineCancelRequest:(uint32_t)request;
+- (NSArray *)engineRequestSync:(NSString *)method
+                           url:(NSString *)url
+                       headers:(NSArray<NSArray<NSString *> *> *)headers
+                          body:(nullable NSData *)body
+                       timeout:(double)timeout NS_SWIFT_NONISOLATED NS_SWIFT_NAME(engineRequestSync(_:url:headers:body:timeout:));
 - (NSString *)engineWeb:(NSString *)op
                      id:(double)target
                    json:(NSString *)json

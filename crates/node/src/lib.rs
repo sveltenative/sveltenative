@@ -247,6 +247,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn text(&mut self, request: String) -> String {
+        self.inner.text_request(&request)
+    }
+
+    #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
         self.inner.css_value(id, &property)
     }
@@ -330,6 +335,13 @@ impl Core {
     #[napi]
     pub fn set_scroll(&mut self, id: u32, x: f64, y: f64) {
         self.inner.set_scroll(id, x as f32, y as f32);
+    }
+
+    #[napi]
+    pub fn snap(&mut self, id: u32, x: f64, y: f64, dx: f64, dy: f64) -> Option<Vec<f64>> {
+        self.inner
+            .snap_release(id, [x as f32, y as f32], [dx as f32, dy as f32])
+            .map(|position| position.map(f64::from).to_vec())
     }
 
     #[napi]
