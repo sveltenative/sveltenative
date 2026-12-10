@@ -45,6 +45,7 @@ export type Viewport = {
   dark?: boolean;
   safeArea?: Array<number>;
   reducedMotion?: boolean;
+  scale?: number;
 };
 const PHONE: Viewport = { width: 390, height: 844 };
 const FRAME = 1000 / 60;
@@ -209,6 +210,7 @@ export class Headless {
     });
     this.natives.connect(host);
     this.web.connect(host);
+    this.web.setScale(this.viewport.scale ?? 3);
     installAnimations();
     installFonts();
     this.time = (
@@ -520,6 +522,13 @@ export class Headless {
   resize(viewport: Viewport): void {
     this.viewport = viewport;
     this.core.setViewport(viewport);
+  }
+
+  setScale(scale: number): void {
+    this.viewport = { ...this.viewport, scale };
+    this.core.setViewport(this.viewport);
+    this.web.setScale(scale);
+    this.settle();
   }
 
   async destroy(): Promise<void> {

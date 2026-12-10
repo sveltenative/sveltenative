@@ -72,3 +72,25 @@ it("reports bad input when the user types something that is not a number", async
   ]).toEqual(["", true, "Please enter a number."]);
   await app.destroy();
 });
+
+it("shows the validation bubble next to the first invalid field and hides it when the user types", async () => {
+  const app = render(Validation);
+  const name = byClass(app, "name");
+  const email = byClass(app, "email");
+  app.click(byClass(app, "save"));
+  expect(app.web.bubble).toEqual({
+    id: name.nodeId,
+    message: "Please fill out this field.",
+  });
+  app.type(name, "milk");
+  expect(app.web.bubble).toBeNull();
+  expect(email.reportValidity()).toBe(false);
+  expect(app.web.bubble).toEqual({
+    id: email.nodeId,
+    message: "Please fill out this field.",
+  });
+  app.blur();
+  expect(app.web.bubble).toBeNull();
+  expect(app.web.bubbles).toHaveLength(2);
+  await app.destroy();
+});

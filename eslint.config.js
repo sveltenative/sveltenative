@@ -119,6 +119,15 @@ export default antfu(
     rules: { "unicorn/prefer-add-event-listener": "off" },
   },
   {
+    files: ["packages/core/src/dom/selection.ts"],
+    rules: {
+      "unicorn/better-dom-traversing": "off",
+      "unicorn/prefer-dom-node-append": "off",
+      "unicorn/prefer-dom-node-remove": "off",
+      "unicorn/prefer-modern-dom-apis": "off",
+    },
+  },
+  {
     files: ["packages/core/src/web/globals.ts"],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
@@ -134,6 +143,8 @@ export default antfu(
     files: ["packages/core/test/fixtures/dom-probes.ts"],
     rules: {
       "slop/no-chained-type-assertions": "off",
+      "sonarjs/no-identical-functions": "off",
+      "unicorn/better-dom-traversing": "off",
       "unicorn/consistent-function-scoping": "off",
       "unicorn/dom-node-dataset": "off",
       "unicorn/no-array-sort": "off",

@@ -17,8 +17,15 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private val cookies = Clients.cookies(view.context)
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
 
-  fun setEnv(width: Float, height: Float, fontScale: Float, dark: Boolean, reducedMotion: Boolean, safeArea: FloatArray) =
-    nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3])
+  fun setEnv(
+    width: Float,
+    height: Float,
+    fontScale: Float,
+    dark: Boolean,
+    reducedMotion: Boolean,
+    safeArea: FloatArray,
+    scale: Float,
+  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
 
   fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
 
@@ -57,6 +64,11 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
   fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
+
+  fun web(op: String, id: Double, json: String, data: ByteArray?): String = view.web.handle(op, id, json, data)
+
+  fun webEvent(op: String, id: Double, json: String, data: ByteArray? = null): String =
+    if (handle == 0L) "" else nativeWebEvent(handle, op, id, json, data)
 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
@@ -219,6 +231,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
     right: Float,
     bottom: Float,
     left: Float,
+    scale: Float,
   )
   private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
@@ -236,6 +249,7 @@ internal class NativeHost(private val view: SvelteNativeView, baseURL: String, u
   private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
+  private external fun nativeWebEvent(handle: Long, op: String, id: Double, json: String, data: ByteArray?): String
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?

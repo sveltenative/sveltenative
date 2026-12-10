@@ -36,6 +36,10 @@ NS_SWIFT_UI_ACTOR
               headers:(NSArray<NSArray<NSString *> *> *)headers
                  body:(nullable NSData *)body NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:));
 - (void)engineCancelRequest:(uint32_t)request;
+- (NSString *)engineWeb:(NSString *)op
+                     id:(double)target
+                   json:(NSString *)json
+                   data:(nullable NSData *)data NS_SWIFT_NAME(engineWeb(_:id:json:data:));
 - (void)engineLoadFont:(uint32_t)index;
 - (NSDictionary<NSString *, NSNumber *> *)engineStats;
 - (void)engineSweep:(uint32_t)target
@@ -61,6 +65,8 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail
     NS_SWIFT_NAME(nativeEvent(_:type:detail:));
 - (nullable NSString *)input:(uint32_t)target value:(NSString *)value NS_SWIFT_NAME(input(_:value:));
+- (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data
+    NS_SWIFT_NAME(webEvent(_:id:json:data:));
 - (BOOL)key:(uint32_t)target key:(NSString *)key NS_SWIFT_NAME(key(_:key:));
 - (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value NS_SWIFT_NAME(action(_:name:value:));
 - (BOOL)tab:(BOOL)backward;

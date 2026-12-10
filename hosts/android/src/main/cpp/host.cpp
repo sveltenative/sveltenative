@@ -366,6 +366,7 @@ struct Host {
   jmethodID storageClear;
   jmethodID request;
   jmethodID cancelRequest;
+  jmethodID web;
   jmethodID fontFaces;
   jmethodID loadFont;
   jmethodID overlay;
@@ -1096,6 +1097,26 @@ struct Host {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "web", function("web", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (count < 3) return jsi::Value(rt, jsi::String::createFromAscii(rt, ""));
+      JNIEnv* e = env();
+      jstring op = javaString(e, args[0].asString(rt).utf16(rt));
+      jstring json = javaString(e, args[2].asString(rt).utf16(rt));
+      jbyteArray data = nullptr;
+      if (count > 3 && args[3].isObject() && args[3].asObject(rt).isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = args[3].asObject(rt).getArrayBuffer(rt);
+        data = e->NewByteArray(static_cast<jsize>(buffer.size(rt)));
+        e->SetByteArrayRegion(data, 0, static_cast<jsize>(buffer.size(rt)), reinterpret_cast<const jbyte*>(buffer.data(rt)));
+      }
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, web, op, args[1].asNumber(), json, data));
+      for (jobject ref : {static_cast<jobject>(op), static_cast<jobject>(json), static_cast<jobject>(data)}) {
+        if (ref != nullptr) e->DeleteLocalRef(ref);
+      }
+      check(rt, e);
+      std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
+      if (text != nullptr) e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "cancelRequest", function("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count > 0 && args[0].isNumber()) call(rt, cancelRequest, static_cast<jint>(args[0].asNumber()));
       return jsi::Value::undefined();
@@ -1448,6 +1469,20 @@ struct Host {
     return out;
   }
 
+  std::u16string webEvent(const std::u16string& op, double id, const std::u16string& json,
+                          std::optional<std::vector<uint8_t>> data) {
+    std::u16string out;
+    enter([&] {
+      jsi::Runtime& rt = *runtime;
+      jsi::Value buffer = data ? jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*data))))
+                               : jsi::Value::null();
+      jsi::Value value = callBridge("webEvent", jsi::String::createFromUtf16(rt, op.data(), op.size()), id,
+                                    jsi::String::createFromUtf16(rt, json.data(), json.size()), std::move(buffer));
+      if (value.isString()) out = value.getString(rt).utf16(rt);
+    });
+    return out;
+  }
+
   void receive(const std::u16string& text) {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
   }
@@ -1629,6 +1664,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[B)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
+  host->web = env->GetMethodID(type, "web", "(Ljava/lang/String;DLjava/lang/String;[B)Ljava/lang/String;");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
   host->screenshot = env->GetMethodID(type, "screenshot", "()V");
@@ -1665,9 +1701,9 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                       jfloat height, jfloat fontScale, jboolean dark,
                                                                       jboolean reducedMotion, jfloat top, jfloat right,
-                                                                      jfloat bottom, jfloat left) {
+                                                                      jfloat bottom, jfloat left, jfloat scale) {
   from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
-                             static_cast<bool>(reducedMotion), {top, right, bottom, left}});
+                             static_cast<bool>(reducedMotion), {top, right, bottom, left}, scale});
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
@@ -1921,6 +1957,16 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSurface(JNIEnv* en
 JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jstring type, jstring detail) {
   return javaString(env, from(handle)->nativeEvent(id, nativeString(env, type), nativeString(env, detail)));
+}
+
+JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeWebEvent(JNIEnv* env, jobject, jlong handle, jstring op,
+                                                                          jdouble id, jstring json, jbyteArray data) {
+  std::optional<std::vector<uint8_t>> bytes;
+  if (data != nullptr) {
+    bytes.emplace(static_cast<size_t>(env->GetArrayLength(data)));
+    env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes->size()), reinterpret_cast<jbyte*>(bytes->data()));
+  }
+  return javaString(env, from(handle)->webEvent(nativeString(env, op), id, nativeString(env, json), std::move(bytes)));
 }
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {

@@ -12,6 +12,19 @@ import {
   queueCharacterData,
   queueChildList,
 } from "./dom/mutation.ts";
+import {
+  attachRangeDocument,
+  controlSelection,
+  moveCaretToEnd,
+  onControlSelection,
+  queueSelectionChange,
+  Range,
+  rangesChanged,
+  rangesInserted,
+  rangesRemoving,
+  selectControl,
+  Selection,
+} from "./dom/selection.ts";
 import { inlineStyle } from "./dom/style.ts";
 import { DOMTokenList } from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
@@ -22,7 +35,7 @@ import {
   ValidityState,
   valueAsNumber,
 } from "./validity.ts";
-import { attachChannel } from "./web/channel.ts";
+import { attachChannel, callHost, onHostEvent } from "./web/channel.ts";
 import {
   dispatch,
   DOMException,
@@ -39,7 +52,7 @@ import {
   TouchEvent,
   withEventHandlers,
 } from "./web/events.ts";
-import { FormData } from "./web/form-data.ts";
+import { File, FileList, FormData } from "./web/form-data.ts";
 
 export type Backend = {
   apply: (words: Uint32Array, strings: Array<string>) => void;
@@ -716,6 +729,8 @@ function urlPart(element: SNElement): URL | null {
   }
 }
 
+const SELECTABLE = new Set(["text", "search", "url", "tel", "password"]);
+
 const NOT_TEXT = new Set([
   "checkbox",
   "radio",
@@ -776,6 +791,7 @@ export class SNElement extends SNContainer {
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
   private validityObject: ValidityState | null = null;
+  private fileList: FileList | null = null;
   readonly kind = "element";
   readonly tag: string;
   readonly namespaceURI: string;
@@ -802,6 +818,19 @@ export class SNElement extends SNContainer {
         get: () => this.templateFragment(),
         enumerable: true,
       });
+  }
+
+  private selection(action: string): {
+    start: number;
+    end: number;
+    direction: string;
+  } {
+    if (!this.isSelectable)
+      throw new DOMException(
+        `Failed to ${action} 'HTMLInputElement': The input element's type ('${this.type}') does not support selection.`,
+        "InvalidStateError",
+      );
+    return { ...controlSelection(this) };
   }
 
   override get nodeName(): string {
@@ -1136,7 +1165,9 @@ export class SNElement extends SNContainer {
     return willValidate(this);
   }
 
-  collectFormEntries(submitter: SNElement | null): Array<[string, string]> {
+  collectFormEntries(
+    submitter: SNElement | null,
+  ): Array<[string, string | File]> {
     return formEntries(this, submitter);
   }
 
@@ -1173,6 +1204,10 @@ export class SNElement extends SNContainer {
       return textOf(this).trim();
     const value = this.attributes.get("value");
     if (this.tag !== "input") return value ?? "";
+    if (this.type === "file") {
+      const first = this.fileList?.[0];
+      return first == null ? "" : `C:\\fakepath\\${first.name}`;
+    }
     if (value == null && (this.type === "checkbox" || this.type === "radio"))
       return "on";
     return sanitizeValue(this.type, value ?? "", this.attributes);
@@ -1184,6 +1219,17 @@ export class SNElement extends SNContainer {
         option.selected = option.value === next;
       return;
     }
+    if (this.tag === "input" && this.type === "file") {
+      if (next !== "")
+        throw new DOMException(
+          "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.",
+          "InvalidStateError",
+        );
+      this.fileList = null;
+      markValidity();
+      return;
+    }
+    const previous = this.value;
     this.isValueDirty = true;
     this.isUserEdited = false;
     writeAttribute(
@@ -1192,6 +1238,7 @@ export class SNElement extends SNContainer {
       next,
       this.tag !== "input" && this.tag !== "textarea",
     );
+    if (this.isSelectable && this.value !== previous) moveCaretToEnd(this);
   }
 
   get defaultValue(): string {
@@ -1286,22 +1333,128 @@ export class SNElement extends SNContainer {
     );
   }
 
-  get files(): null {
-    return null;
+  get files(): FileList | null {
+    if (this.tag !== "input" || this.type !== "file") return null;
+    this.fileList ??= new FileList();
+    return this.fileList;
   }
 
-  get selectionStart(): number {
-    return this.value.length;
+  set files(list: FileList | null) {
+    if (
+      this.tag !== "input" ||
+      this.type !== "file" ||
+      !(list instanceof FileList)
+    )
+      return;
+    this.fileList = list;
+    markValidity();
   }
 
-  get selectionEnd(): number {
-    return this.value.length;
+  get isSelectable(): boolean {
+    return (
+      this.tag === "textarea" ||
+      (this.tag === "input" && SELECTABLE.has(this.type))
+    );
   }
 
-  setSelectionRange(): void {}
+  get isFocused(): boolean {
+    return focus.element === this;
+  }
+
+  get selectionStart(): number | null {
+    return this.isSelectable ? controlSelection(this).start : null;
+  }
+
+  set selectionStart(value: number | null) {
+    const { end, direction } = this.selection(
+      "set the 'selectionStart' property on",
+    );
+    const start = Number(value) >>> 0;
+    this.setSelectionRange(start, Math.max(start, end), direction);
+  }
+
+  get selectionEnd(): number | null {
+    return this.isSelectable ? controlSelection(this).end : null;
+  }
+
+  set selectionEnd(value: number | null) {
+    const { start, direction } = this.selection(
+      "set the 'selectionEnd' property on",
+    );
+    this.setSelectionRange(start, Number(value) >>> 0, direction);
+  }
+
+  get selectionDirection(): string | null {
+    return this.isSelectable ? controlSelection(this).direction : null;
+  }
+
+  set selectionDirection(value: string | null) {
+    const { start, end } = this.selection(
+      "set the 'selectionDirection' property on",
+    );
+    this.setSelectionRange(start, end, String(value));
+  }
+
+  setSelectionRange(start: number, end: number, direction = "none"): void {
+    this.selection("execute 'setSelectionRange' on");
+    selectControl(this, start >>> 0, end >>> 0, direction);
+  }
+
+  setRangeText(
+    replacement: string,
+    from?: number,
+    to?: number,
+    mode = "preserve",
+  ): void {
+    const current = this.selection("execute 'setRangeText' on");
+    const start = from == null ? current.start : from >>> 0;
+    const end = to == null ? current.end : to >>> 0;
+    if (start > end)
+      throw new DOMException(
+        `Failed to execute 'setRangeText' on '${this.tag === "textarea" ? "HTMLTextAreaElement" : "HTMLInputElement"}': The provided start value (${start}) is larger than the provided end value (${end}).`,
+        "IndexSizeError",
+      );
+    const value = this.value;
+    const head = Math.min(start, value.length);
+    const tail = Math.min(end, value.length);
+    const text = replacement;
+    this.value = value.slice(0, head) + text + value.slice(tail);
+    const delta = text.length - (tail - head);
+    const newEnd = head + text.length;
+    let [selectStart, selectEnd] = [current.start, current.end];
+    switch (mode) {
+      case "select": {
+        [selectStart, selectEnd] = [head, newEnd];
+        break;
+      }
+      case "start": {
+        [selectStart, selectEnd] = [head, head];
+        break;
+      }
+      case "end": {
+        [selectStart, selectEnd] = [newEnd, newEnd];
+        break;
+      }
+      default: {
+        if (selectStart > tail) selectStart += delta;
+        else if (selectStart > head) selectStart = head;
+        if (selectEnd > tail) selectEnd += delta;
+        else if (selectEnd > head) selectEnd = newEnd;
+      }
+    }
+    selectControl(this, selectStart, selectEnd, current.direction, {
+      isForced: true,
+    });
+  }
 
   select(): void {
+    const wasFocused = this.isFocused;
     this.focus();
+    if (!this.isSelectable) return;
+    const { start, end } = controlSelection(this);
+    if (!wasFocused && start === 0 && end === this.value.length)
+      queueSelectionChange(this);
+    selectControl(this, 0, this.value.length, "none");
   }
 
   get tabIndex(): number {
@@ -1566,6 +1719,7 @@ export class SNText extends SNNode {
     queueCharacterData(this, this.value);
     if (next === this.value) return;
     this.value = next;
+    rangesChanged(this, next.length);
     bridge.emit(OP.setText, this.nodeId, bridge.string(next));
     if (this.parent instanceof SNElement && this.parent.tag === "option")
       markValidity();
@@ -1597,6 +1751,7 @@ export class SNComment extends SNNode {
   set data(text: string) {
     queueCharacterData(this, this.value);
     this.value = text;
+    rangesChanged(this, text.length);
   }
 
   get length(): number {
@@ -1614,31 +1769,64 @@ head.next = body;
 body.parent = html;
 body.prev = head;
 
-type Selection = {
+export const selection = new Selection(() => {
+  const element = focus.element;
+  return element?.isSelectable === true ? element : null;
+});
+
+onControlSelection((control, { start, end, direction }) => {
+  callHost("selection.set", control.nodeId, { start, end, direction });
+});
+
+function pickFiles(input: SNElement): void {
+  callHost("file.pick", input.nodeId, {
+    accept: input.attributes.get("accept") ?? "",
+    multiple: input.attributes.has("multiple"),
+    capture: input.attributes.get("capture") ?? null,
+  });
+}
+
+type PickedFile = {
+  name: string;
   type: string;
-  rangeCount: number;
-  isCollapsed: boolean;
-  anchorNode: null;
-  focusNode: null;
-  removeAllRanges: () => void;
-  addRange: () => void;
-  getRangeAt: () => never;
-  toString: () => string;
+  size: number;
+  lastModified: number;
 };
 
-export const selection: Selection = {
-  type: "None",
-  rangeCount: 0,
-  isCollapsed: true,
-  anchorNode: null,
-  focusNode: null,
-  removeAllRanges: () => {},
-  addRange: () => {},
-  getRangeAt: () => {
-    throw new DOMException("No range at index 0.", "IndexSizeError");
-  },
-  toString: () => "",
-};
+onHostEvent("file.picked", (id, { files }, data) => {
+  const input = bridge.element(id);
+  if (input == null) return;
+  if (!Array.isArray(files)) {
+    fire(input, "cancel", { bubbles: true });
+    return;
+  }
+  const bytes = new Uint8Array(data ?? new ArrayBuffer(0));
+  let offset = 0;
+  const picked: Array<File> = [];
+  for (const file of files as Array<PickedFile>) {
+    picked.push(
+      new File([bytes.subarray(offset, offset + file.size)], file.name, {
+        type: file.type,
+        lastModified: file.lastModified,
+      }),
+    );
+    offset += file.size;
+  }
+  input.files = new FileList(picked);
+  fire(input, "input", { bubbles: true, composed: true });
+  fire(input, "change", { bubbles: true });
+});
+
+onHostEvent("selection", (id, detail) => {
+  const element = bridge.element(id);
+  if (element?.isSelectable !== true) return;
+  const start = Number(detail.start);
+  const end = Number(detail.end);
+  selectControl(element, start, end, String(detail.direction ?? "none"), {
+    isSelectFired: start !== end,
+    isPushed: false,
+  });
+});
 
 export class SNDocument extends EventTarget {
   static readonly DOCUMENT_NODE = DOCUMENT_NODE;
@@ -1780,6 +1968,10 @@ export class SNDocument extends EventTarget {
 
   createComment(data: string): SNComment {
     return createComment(data);
+  }
+
+  createRange(): Range {
+    return new Range();
   }
 
   createDocumentFragment(): SNFragment {
@@ -1941,6 +2133,7 @@ withEventHandlers(SNNode);
 withEventHandlers(SNDocument);
 
 export const document = new SNDocument();
+attachRangeDocument(document);
 
 function roots(): {
   html: SNElement;
@@ -2214,8 +2407,10 @@ function placeNode(
     if (isMoveRecorded)
       queueChildList(previous, [], [node], node.prev, node.next);
     keepObserving(node, previous);
+    rangesRemoving(node, previous);
   }
   attach(parent, node, anchor);
+  rangesInserted(node, parent);
   bridge.emit(OP.insert, parent.nodeId, node.nodeId, anchor?.nodeId ?? NONE);
   markValidity();
   styleChanged(previous);
@@ -2293,6 +2488,7 @@ export function removeNode(node: SNChild, isRecorded = true): void {
   if (parent != null) {
     if (isRecorded) queueChildList(parent, [], [node], node.prev, node.next);
     keepObserving(node, parent);
+    rangesRemoving(node, parent);
   }
   detach(node);
   bridge.removed(node);
@@ -2351,7 +2547,7 @@ function controlEntries(
   control: SNElement,
   name: string,
   submitter: SNElement | null,
-): Array<[string, string]> {
+): Array<[string, string | File]> {
   if (
     control.tag === "button" ||
     ["submit", "image", "reset", "button"].includes(control.type)
@@ -2371,7 +2567,10 @@ function controlEntries(
         : [];
     }
     case "file": {
-      return [];
+      const files = [...(control.files ?? [])];
+      return files.length === 0
+        ? [[name, new File([], "", { type: "application/octet-stream" })]]
+        : files.map((file) => [name, file]);
     }
     default: {
       return [[name, control.value]];
@@ -2382,8 +2581,8 @@ function controlEntries(
 function formEntries(
   form: SNElement,
   submitter: SNElement | null,
-): Array<[string, string]> {
-  const entries: Array<[string, string]> = [];
+): Array<[string, string | File]> {
+  const entries: Array<[string, string | File]> = [];
   for (const control of formControls(form)) {
     const name = control.attributes.get("name");
     if (
@@ -2424,7 +2623,12 @@ function formTarget(
 
 function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const { action, method } = formTarget(form, submitter);
-  const params = new URLSearchParams(formEntries(form, submitter));
+  const params = new URLSearchParams(
+    formEntries(form, submitter).map(([name, value]) => [
+      name,
+      typeof value === "string" ? value : value.name,
+    ]),
+  );
   if (method === "get") {
     const url = new URL(action);
     url.search = params.toString();
@@ -2680,7 +2884,7 @@ function isMissing(element: SNElement): boolean {
       return isRequired && !element.checked;
     }
     case "file": {
-      return isRequired;
+      return isRequired && (element.files?.length ?? 0) === 0;
     }
     default: {
       return isRequired && element.value === "";
@@ -2770,12 +2974,30 @@ function invalidControls(form: SNElement): Array<[SNElement, Check]> {
   return invalid;
 }
 
+const bubble: { id: number | null } = { id: null };
+
+function hideBubble(): void {
+  if (bubble.id == null) return;
+  callHost("bubble.hide", bubble.id);
+  bubble.id = null;
+}
+
 function reveal(element: SNElement): void {
   focusElement(element, false);
   if (!element.isConnected) return;
   const rect = element.getBoundingClientRect();
   const height = nativeHost()?.viewport?.()[1] ?? 0;
   if (rect.top < 0 || rect.bottom > height) element.scrollIntoView();
+  hideBubble();
+  bubble.id = element.nodeId;
+  const anchor = element.getBoundingClientRect();
+  callHost("bubble.show", element.nodeId, {
+    message: element.validationMessage,
+    x: anchor.x,
+    y: anchor.y,
+    width: anchor.width,
+    height: anchor.height,
+  });
 }
 
 function isValidAfterReport(form: SNElement): boolean {
@@ -2933,6 +3155,7 @@ function focusElement(
   const previous = focus.element;
   const host = nativeHost();
   if (previous != null) {
+    if (bubble.id === previous.nodeId) hideBubble();
     commitChange(previous);
     focus.element = null;
     setFocusState(previous, 0);
@@ -2968,7 +3191,7 @@ function labeledControl(label: SNElement): SNElement | null {
 function hasActivation(element: SNElement): boolean {
   switch (element.tag) {
     case "input": {
-      return ["checkbox", "radio", "submit", "reset", "image"].includes(
+      return ["checkbox", "radio", "submit", "reset", "image", "file"].includes(
         element.type,
       );
     }
@@ -3088,6 +3311,10 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     if (control == null || isInside(control, target)) return;
     if (control.isTextControl) focusElement(control, false);
     else click(control);
+    return;
+  }
+  if (activator.tag === "input" && activator.type === "file") {
+    pickFiles(activator);
     return;
   }
   const form = activator.form;
@@ -3282,7 +3509,16 @@ export function hostInput(id: number, value: string): void {
     keyCode: 229,
   };
   fire(element, "keydown", key);
+  if (bubble.id === id) hideBubble();
+  const selected = element.isSelectable
+    ? { ...controlSelection(element) }
+    : null;
   element.value = value;
+  if (selected != null)
+    selectControl(element, selected.start, selected.end, selected.direction, {
+      isSelectFired: false,
+      isPushed: false,
+    });
   element.isUserEdited = true;
   markValidity();
   if (element === focus.element) focus.isEdited = true;
@@ -3321,14 +3557,17 @@ export function emulateTyping(
 ): void {
   if (focus.element !== element) hostFocused(element.nodeId);
   const [first = "", ...rest] = text.split("\n");
-  if (first !== "") hostInput(element.nodeId, element.value + first);
+  const append = (suffix: string): void => {
+    hostInput(element.nodeId, element.value + suffix);
+    moveCaretToEnd(element);
+  };
+  if (first !== "") append(first);
   for (const segment of rest) {
     settle();
     const isDefault = shouldInsertKey(element.nodeId, "Enter");
     settle();
-    if (isDefault && element.tag === "textarea")
-      hostInput(element.nodeId, `${element.value}\n`);
-    if (segment !== "") hostInput(element.nodeId, element.value + segment);
+    if (isDefault && element.tag === "textarea") append("\n");
+    if (segment !== "") append(segment);
   }
   settle();
 }

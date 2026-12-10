@@ -1205,4 +1205,307 @@ export const probes: Record<string, () => unknown> = {
     ];
     return out;
   },
+  async textSelection() {
+    const out: Array<unknown> = [];
+    const log: Array<string> = [];
+    const wait = async (): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const input = document.createElement("input");
+    input.setAttribute("value", "hello");
+    document.body.append(input);
+    const onDocument = (event: Event): void => {
+      log.push(`document ${(event.target as Node).nodeName}`);
+    };
+    document.addEventListener("selectionchange", onDocument);
+    input.addEventListener("selectionchange", (event) => {
+      log.push(`input selectionchange ${event.bubbles}`);
+    });
+    input.addEventListener("select", (event) => {
+      log.push(`select ${event.bubbles} ${event.cancelable}`);
+    });
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.value = "world!";
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.setSelectionRange(1, 3);
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+      [...log],
+    ]);
+    await wait();
+    out.push(log.splice(0).sort());
+    input.setSelectionRange(1, 3);
+    await wait();
+    out.push(log.splice(0).sort());
+    input.setSelectionRange(5, 2, "backward");
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.setSelectionRange(0, 100, "sideways" as "none");
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      input.selectionDirection,
+    ]);
+    input.selectionStart = 2;
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.selectionEnd = 1;
+    out.push([input.selectionStart, input.selectionEnd]);
+    input.setRangeText("XY", 0, 2, "select");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    input.setRangeText("Z");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    input.setRangeText("Q", 1, 1, "end");
+    out.push([input.value, input.selectionStart, input.selectionEnd]);
+    out.push(attempt(() => input.setRangeText("Q", 5, 1)));
+    await wait();
+    out.push(log.splice(0).sort());
+    input.select();
+    out.push([
+      input.selectionStart,
+      input.selectionEnd,
+      document.activeElement === input,
+      [...log],
+    ]);
+    await wait();
+    out.push(log.splice(0).sort());
+    const selection = getSelection();
+    if (selection == null) return out;
+    out.push([
+      selection.type,
+      selection.rangeCount,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset === [...document.body.childNodes].indexOf(input),
+      selection.focusNode === selection.anchorNode,
+      selection.focusOffset === selection.anchorOffset,
+      selection.isCollapsed,
+      selection.toString(),
+    ]);
+    const number = document.createElement("input");
+    number.type = "number";
+    document.body.append(number);
+    out.push([
+      number.selectionStart,
+      number.selectionEnd,
+      number.selectionDirection,
+    ]);
+    out.push(attempt(() => number.setSelectionRange(0, 1)));
+    out.push(
+      attempt(() => {
+        number.selectionStart = 1;
+      }),
+    );
+    const email = document.createElement("input");
+    email.type = "email";
+    out.push(email.selectionStart);
+    const area = document.createElement("textarea");
+    area.textContent = "line1\nline2";
+    document.body.append(area);
+    out.push([area.selectionStart, area.selectionEnd]);
+    input.blur();
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "some text here";
+    document.body.append(paragraph);
+    const text = paragraph.firstChild as Text;
+    selection.removeAllRanges();
+    out.push([selection.type, selection.rangeCount, selection.anchorNode]);
+    selection.selectAllChildren(paragraph);
+    out.push([
+      selection.type,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset,
+      selection.focusOffset,
+      selection.toString(),
+    ]);
+    selection.collapse(text, 4);
+    out.push([
+      selection.type,
+      selection.anchorNode?.nodeName,
+      selection.anchorOffset,
+      selection.isCollapsed,
+    ]);
+    selection.extend(text, 9);
+    out.push([selection.type, selection.toString(), selection.direction]);
+    selection.extend(text, 0);
+    out.push([
+      selection.toString(),
+      selection.anchorOffset,
+      selection.focusOffset,
+      selection.direction,
+    ]);
+    const range = document.createRange();
+    range.setStart(text, 5);
+    range.setEnd(text, 9);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    out.push([
+      selection.toString(),
+      selection.getRangeAt(0) === range,
+      selection.containsNode(paragraph, true),
+      selection.containsNode(paragraph, false),
+    ]);
+    out.push(attempt(() => selection.getRangeAt(3)));
+    await wait();
+    out.push(log.splice(0).sort());
+    document.removeEventListener("selectionchange", onDocument);
+    selection.removeAllRanges();
+    for (const node of [input, number, area, paragraph]) node.remove();
+    return out;
+  },
+  ranges() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const host = document.createElement("div");
+    host.innerHTML = "<p>alpha <b>bold</b> omega</p><p>second</p>";
+    document.body.append(host);
+    const first = host.children[0] as HTMLElement;
+    const second = host.children[1] as HTMLElement;
+    const alpha = first.firstChild as Text;
+    const bold = first.children[0] as HTMLElement;
+    const omega = first.lastChild as Text;
+    const describe = (range: Range): unknown => [
+      range.startContainer.nodeName,
+      range.startOffset,
+      range.endContainer.nodeName,
+      range.endOffset,
+      range.collapsed,
+      range.commonAncestorContainer.nodeName,
+      range.toString(),
+    ];
+    const out: Array<unknown> = [];
+    const range = document.createRange();
+    out.push(describe(range));
+    range.setStart(alpha, 2);
+    range.setEnd(omega, 3);
+    out.push(describe(range));
+    out.push([
+      range.comparePoint(bold, 0),
+      range.comparePoint(alpha, 1),
+      range.comparePoint(second, 0),
+    ]);
+    out.push([
+      range.isPointInRange(alpha, 3),
+      range.intersectsNode(bold),
+      range.intersectsNode(second),
+    ]);
+    out.push(attempt(() => range.setStart(alpha, 99)));
+    const clone = range.cloneRange();
+    clone.collapse(true);
+    out.push(describe(clone));
+    out.push([
+      range.compareBoundaryPoints(Range.START_TO_START, clone),
+      range.compareBoundaryPoints(Range.END_TO_END, clone),
+    ]);
+    const contents = range.cloneContents();
+    out.push([contents.childNodes.length, contents.textContent]);
+    const sub = document.createRange();
+    sub.selectNodeContents(second);
+    out.push(describe(sub));
+    sub.selectNode(second);
+    out.push(describe(sub));
+    sub.setEnd(first, 0);
+    out.push(describe(sub));
+    const live = document.createRange();
+    live.setStart(first, 1);
+    live.setEnd(first, 3);
+    bold.remove();
+    out.push(describe(live));
+    first.insertBefore(document.createElement("i"), first.firstChild);
+    out.push(describe(live));
+    omega.data = "o";
+    const tail = document.createRange();
+    tail.setStart(omega, 1);
+    tail.setEnd(omega, 1);
+    omega.data = "";
+    out.push(describe(tail));
+    const extract = document.createRange();
+    extract.setStart(alpha, 1);
+    extract.setEnd(second.firstChild as Text, 3);
+    const fragment = extract.extractContents();
+    out.push([fragment.textContent, host.getHTML(), describe(extract)]);
+    const insert = document.createRange();
+    insert.setStart(first.lastChild as Text, 1);
+    const span = document.createElement("span");
+    span.textContent = "X";
+    insert.insertNode(span);
+    out.push([host.getHTML(), describe(insert)]);
+    const wrap = document.createRange();
+    wrap.selectNodeContents(span);
+    wrap.surroundContents(document.createElement("em"));
+    out.push([host.getHTML(), describe(wrap)]);
+    const removal = document.createRange();
+    removal.selectNodeContents(host);
+    removal.deleteContents();
+    out.push([host.getHTML(), describe(removal)]);
+    host.remove();
+    return out;
+  },
+  fileInputs() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return [name, message];
+      }
+    };
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    input.type = "file";
+    input.name = "upload";
+    input.required = true;
+    const text = document.createElement("input");
+    text.type = "text";
+    form.append(input);
+    document.body.append(form);
+    const entries = [...new FormData(form)].map(([name, value]) =>
+      typeof value === "string"
+        ? [name, value]
+        : [name, value.name, value.type, value.size, String(value)],
+    );
+    const result = [
+      [
+        input.files?.length,
+        input.files?.item(0),
+        String(input.files),
+        input.value,
+      ],
+      [text.files],
+      attempt(() => {
+        input.value = "x";
+      }),
+      attempt(() => {
+        input.value = "";
+        return input.value;
+      }),
+      [input.validity.valueMissing, input.validationMessage],
+      entries,
+      [input.selectionStart, input.type],
+    ];
+    form.remove();
+    return result;
+  },
 };

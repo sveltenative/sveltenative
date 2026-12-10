@@ -6,6 +6,7 @@ export type HostEnv = {
   width?: number;
   height?: number;
   reducedMotion?: boolean;
+  scale?: number;
 };
 
 export type CoreStats = {

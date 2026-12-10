@@ -236,6 +236,7 @@ export class HeadlessHost {
     };
     const natives = new HeadlessNatives(core, () => this.env);
     const web = new HeadlessWeb(this.session);
+    web.scale = this.env.scale ?? 3;
     this.web = web;
     let isStepping = false;
     const step = (): void => {

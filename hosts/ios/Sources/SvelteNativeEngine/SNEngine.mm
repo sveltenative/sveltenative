@@ -492,6 +492,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1])];
     return jsi::Value::undefined();
   });
+  method(host, "web", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    NSString *result = [engine->_delegate engineWeb:string(rt, args[0])
+                                                 id:args[1].asNumber()
+                                               json:string(rt, args[2])
+                                               data:count >= 4 ? bodyData(rt, args[3]) : nil];
+    return jsi::Value(jsString(rt, result));
+  });
   method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return randomBytes(rt, args[0]);
   });
@@ -634,6 +641,17 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   NSString *out = @"";
   enter(self, [&](jsi::Runtime &rt) {
     jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
+    if (result.isString()) out = string(rt, result);
+  });
+  return out;
+}
+
+- (NSString *)webEvent:(NSString *)op id:(double)target json:(NSString *)json data:(nullable NSData *)data {
+  NSString *out = @"";
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value buffer =
+        data == nil ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, data.bytes, data.length));
+    jsi::Value result = callHost(rt, "webEvent", jsString(rt, op), target, jsString(rt, json), std::move(buffer));
     if (result.isString()) out = string(rt, result);
   });
   return out;

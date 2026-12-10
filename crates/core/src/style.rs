@@ -35,6 +35,7 @@ pub struct Env {
     pub coarse_pointer: bool,
     pub reduced_motion: bool,
     pub safe_area: [f32; 4],
+    pub scale: f32,
 }
 
 impl Default for Env {
@@ -48,6 +49,7 @@ impl Default for Env {
             coarse_pointer: true,
             reduced_motion: false,
             safe_area: [0.0; 4],
+            scale: 1.0,
         }
     }
 }
@@ -2233,6 +2235,24 @@ fn substitute_env(value: &str, env: &Env) -> String {
     out
 }
 
+fn media_resolution(token: &Token) -> Option<f32> {
+    let Token::Dimension { value, unit, .. } = token else {
+        return None;
+    };
+    match unit.to_ascii_lowercase().as_str() {
+        "dppx" | "x" => Some(*value),
+        "dpi" => Some(value / 96.0),
+        "dpcm" => Some(value * 2.54 / 96.0),
+        _ => None,
+    }
+}
+
+fn media_value(token: &Token, env: &Env) -> Option<(f32, bool)> {
+    media_resolution(token)
+        .map(|value| (value, true))
+        .or_else(|| media_length(token, env).map(|value| (value, false)))
+}
+
 fn media_length(token: &Token, env: &Env) -> Option<f32> {
     match token {
         Token::Dimension { value, unit, .. } => {
@@ -2261,7 +2281,20 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
                 _ => String::new(),
             };
             let length = media_length(&token, env);
+            let resolution = media_resolution(&token);
+            let ratio = match token {
+                Token::Number { value, .. } => Some(value),
+                _ => None,
+            };
             return Ok(match name.as_str() {
+                "min-resolution" => resolution.is_some_and(|r| env.scale >= r - 0.001),
+                "max-resolution" => resolution.is_some_and(|r| env.scale <= r + 0.001),
+                "resolution" => resolution.is_some_and(|r| (env.scale - r).abs() < 0.001),
+                "-webkit-min-device-pixel-ratio" => ratio.is_some_and(|r| env.scale >= r - 0.001),
+                "-webkit-max-device-pixel-ratio" => ratio.is_some_and(|r| env.scale <= r + 0.001),
+                "-webkit-device-pixel-ratio" => {
+                    ratio.is_some_and(|r| (env.scale - r).abs() < 0.001)
+                }
                 "min-width" => length.is_some_and(|l| env.width >= l),
                 "max-width" => length.is_some_and(|l| env.width <= l),
                 "min-height" => length.is_some_and(|l| env.height >= l),
@@ -2282,17 +2315,17 @@ fn media_feature(input: &mut Parser, env: &Env) -> Result<bool, ParseError<()>> 
         }
         let op = media_op(input)?;
         let length =
-            media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
         return Ok(compare_feature(&name, op, length, env, false));
     }
     input.reset(&state);
-    let length = media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+    let length = media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
     let op = media_op(input)?;
     let name = input.expect_ident()?.to_ascii_lowercase();
     let mut result = compare_feature(&name, op, length, env, true);
     if let Ok(second) = input.try_parse(media_op) {
         let other =
-            media_length(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
+            media_value(&input.next()?.clone(), env).ok_or_else(|| ParseError::custom(()))?;
         result = result && compare_feature(&name, second, other, env, false);
     }
     Ok(result)
@@ -2313,10 +2346,17 @@ fn media_op(input: &mut Parser) -> Result<&'static str, ParseError<()>> {
     Ok(first)
 }
 
-fn compare_feature(name: &str, op: &str, length: f32, env: &Env, reversed: bool) -> bool {
-    let actual = match name {
-        "width" => env.width,
-        "height" => env.height,
+fn compare_feature(
+    name: &str,
+    op: &str,
+    (length, is_resolution): (f32, bool),
+    env: &Env,
+    reversed: bool,
+) -> bool {
+    let actual = match (name, is_resolution) {
+        ("width", false) => env.width,
+        ("height", false) => env.height,
+        ("resolution", true) => env.scale,
         _ => return false,
     };
     let (a, b) = if reversed {
