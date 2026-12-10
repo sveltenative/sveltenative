@@ -3069,14 +3069,14 @@ impl Styler {
         &self,
         lookup: &Lookup,
         id: NodeId,
-        pseudo: Pseudo,
+        pseudo: PseudoElement,
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
     ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, Some(PseudoElement::of(pseudo)), &mut matched);
-        if matched.is_empty() && pseudo != Pseudo::Marker {
+        self.collect(lookup, id, Some(pseudo), &mut matched);
+        if matched.is_empty() && pseudo != PseudoElement::Marker {
             return None;
         }
         let (style, _) = self.resolve(lookup, id, true, matched, parent, initial, env);

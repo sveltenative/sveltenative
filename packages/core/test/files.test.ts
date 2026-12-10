@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { AXNode } from "#a11y";
 import { document } from "#renderer";
 import { FormData } from "#web/form-data";
 import { render } from "@sveltenative/core/headless";
@@ -51,6 +52,28 @@ it("picks files through the native picker and submits them with the form", async
     ["photos", "a.png"],
     ["photos", "b.jpg"],
   ]);
+  expect(fileButton(app.a11y())).toEqual({
+    name: "Choose Files",
+    value: "2 files",
+  });
+  input.value = "";
+  expect(fileButton(app.a11y())).toEqual({
+    name: "Choose Files",
+    value: "No file chosen",
+  });
   form.remove();
   await app.destroy();
 });
+
+function fileButton(
+  node: AXNode,
+): { name: string | undefined; value: string | undefined } | null {
+  if (node.role === "button" && node.name?.startsWith("Choose") === true)
+    return { name: node.name, value: node.value };
+  const children = node.children ?? [];
+  for (const child of children) {
+    const found = fileButton(child);
+    if (found != null) return found;
+  }
+  return null;
+}

@@ -417,6 +417,42 @@ input[type="file" i] {
   background-color: initial;
 }
 
+input:is([type="button" i], [type="submit" i], [type="reset" i]),
+input[type="file" i]::file-selector-button {
+  padding-block: 1px;
+  padding-inline: 6px;
+  border: 2px outset buttonborder;
+  background-color: buttonface;
+  color: buttontext;
+  text-align: center;
+  box-sizing: border-box;
+  white-space: pre;
+  user-select: none;
+}
+
+input:is([type="button" i], [type="submit" i], [type="reset" i]):disabled,
+input[type="file" i]:disabled::file-selector-button {
+  color: rgba(16, 16, 16, 0.3);
+  background-color: rgba(239, 239, 239, 0.3);
+  border-color: rgba(118, 118, 118, 0.3);
+}
+
+input[type="file" i] {
+  align-items: baseline;
+  color: inherit;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+input[type="file" i]::file-selector-button {
+  display: inline-block;
+  margin: 0;
+  margin-inline-end: 4px;
+  font: 13.3333px Arial;
+  font-size: inherit;
+  white-space: nowrap;
+}
+
 input[type="checkbox" i],
 input[type="radio" i] {
   margin: 3px 3px 3px 4px;
