@@ -115,6 +115,9 @@ impl Router {
     }
 
     pub fn channel(&mut self, runtime: u32) -> (u32, u32) {
+        if !self.runtimes.contains_key(&runtime) {
+            return (0, 0);
+        }
         let first = self.create(runtime, None, None);
         let second = self.create(runtime, Some(first), None);
         if let Some(port) = self.ports.get_mut(&first) {
@@ -124,6 +127,9 @@ impl Router {
     }
 
     pub fn join(&mut self, runtime: u32, name: &str) -> u32 {
+        if !self.runtimes.contains_key(&runtime) {
+            return 0;
+        }
         let id = self.create(runtime, None, Some(name.to_owned()));
         self.groups.entry(name.to_owned()).or_default().push(id);
         id

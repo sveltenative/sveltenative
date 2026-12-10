@@ -4,6 +4,10 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <sveltenative.h>
+#include <sveltenative_workers.hpp>
+#include <android/looper.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
 
 #include <sys/random.h>
 
@@ -341,6 +345,86 @@ class Chunk : public jsi::MutableBuffer {
   std::vector<uint8_t> bytes_;
 };
 
+class WorkerScripts {
+ public:
+  WorkerScripts(JNIEnv* env, jobject owner) {
+    env->GetJavaVM(&vm_);
+    owner_ = env->NewGlobalRef(owner);
+    jclass type = env->GetObjectClass(owner);
+    method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
+    env->DeleteLocalRef(type);
+  }
+  WorkerScripts(const WorkerScripts&) = delete;
+  WorkerScripts& operator=(const WorkerScripts&) = delete;
+
+  ~WorkerScripts() {
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+      if (vm_->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+      attached = true;
+    }
+    env->DeleteGlobalRef(owner_);
+    if (attached) vm_->DetachCurrentThread();
+  }
+
+  void attach() const {
+    JNIEnv* env = nullptr;
+    vm_->AttachCurrentThread(&env, nullptr);
+  }
+
+  void detach() const { vm_->DetachCurrentThread(); }
+
+  std::optional<std::vector<uint8_t>> fetch(const std::string& url) const {
+    JNIEnv* env = nullptr;
+    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return std::nullopt;
+    jstring address = env->NewStringUTF(url.c_str());
+    auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(owner_, method_, address));
+    env->DeleteLocalRef(address);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return std::nullopt;
+    }
+    if (bytes == nullptr) return std::nullopt;
+    std::vector<uint8_t> out(static_cast<size_t>(env->GetArrayLength(bytes)));
+    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
+    env->DeleteLocalRef(bytes);
+    return out;
+  }
+
+ private:
+  JavaVM* vm_ = nullptr;
+  jobject owner_ = nullptr;
+  jmethodID method_ = nullptr;
+};
+
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(JNIEnv* env, jobject owner) {
+  auto scripts = std::make_shared<WorkerScripts>(env, owner);
+  auto platform = std::make_shared<sveltenative::WorkerPlatform>();
+  platform->name = "android";
+  platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->log = [](sveltenative::LogLevel level, const std::string& message) {
+    static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
+                                     ANDROID_LOG_ERROR};
+    __android_log_print(priorities[static_cast<int>(level)], TAG, "%s", message.c_str());
+  };
+  platform->random = [](uint8_t* bytes, size_t length) {
+    size_t filled = 0;
+    while (filled < length) {
+      ssize_t got = getrandom(bytes + filled, length - filled, 0);
+      if (got < 0) {
+        if (errno == EINTR) continue;
+        return false;
+      }
+      filled += static_cast<size_t>(got);
+    }
+    return true;
+  };
+  platform->enterThread = [scripts] { scripts->attach(); };
+  platform->leaveThread = [scripts] { scripts->detach(); };
+  return platform;
+}
+
 struct Host {
   JavaVM* vm;
   jobject owner;
@@ -385,6 +469,10 @@ struct Host {
   std::string languages;
   SnCore* core = nullptr;
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+  ALooper* looper = nullptr;
+  int portsFd = -1;
+  uint32_t ports = 0;
+  std::unique_ptr<sveltenative::Workers> workers;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
   std::map<int32_t, jsi::Function> frames;
@@ -1389,6 +1477,7 @@ struct Host {
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "storage", storage);
+    workers->install(rt, bridge);
     global.setProperty(rt, "__sveltenative", bridge);
 
     jsi::Object console(rt);
@@ -1692,6 +1781,23 @@ Host* from(jlong handle) {
   return reinterpret_cast<Host*>(handle);
 }
 
+void wakePorts(void* context) {
+  eventfd_write(static_cast<Host*>(context)->portsFd, 1);
+}
+
+int drainPorts(int fd, int, void* data) {
+  eventfd_t value = 0;
+  eventfd_read(fd, &value);
+  auto* host = static_cast<Host*>(data);
+  for (int round = 0; round < 64; ++round) {
+    bool more = true;
+    host->enter([&] { more = host->workers->deliver(*host->runtime); });
+    if (!more) return 1;
+  }
+  eventfd_write(fd, 1);
+  return 1;
+}
+
 }  // namespace
 
 extern "C" {
@@ -1752,6 +1858,12 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   env->DeleteLocalRef(type);
   host->core = sn_core_new(host, measureText);
+  host->looper = ALooper_forThread();
+  ALooper_acquire(host->looper);
+  host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
+  host->ports = sn_ports_attach(wakePorts, host, 0);
+  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(env, owner), host->ports);
   host->runtime = facebook::hermes::makeHermesRuntime(
       ::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
   host->install();
@@ -2051,12 +2163,18 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFireTimer(JNIEnv*,
 
 JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
   Host* host = from(handle);
+  host->workers->terminateAll();
+  sn_ports_detach(host->ports);
+  ALooper_removeFd(host->looper, host->portsFd);
+  ALooper_release(host->looper);
+  close(host->portsFd);
   host->timers.clear();
   host->frames.clear();
   host->running.clear();
   host->swept.reset();
   host->shot.reset();
   host->runtime.reset();
+  host->workers.reset();
   sn_core_free(host->core);
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);

@@ -6,6 +6,7 @@
 #import <os/log.h>
 
 #include <SvelteNativeCore/sveltenative.h>
+#include <SvelteNativeCore/sveltenative_workers.hpp>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
@@ -88,6 +89,73 @@ double footprint() {
   return static_cast<double>(info.phys_footprint);
 }
 
+struct PortsWake {
+  __weak SNEngine *engine;
+};
+
+NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *files) {
+  if (base == nil || files.length == 0) return nil;
+  if (![url.scheme isEqual:base.scheme] || ![url.host isEqual:base.host]) return nil;
+  if (!(url.port == base.port || [url.port isEqual:base.port])) return nil;
+  NSString *root = files.stringByStandardizingPath;
+  NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
+  if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
+  BOOL isDirectory = NO;
+  if (![NSFileManager.defaultManager fileExistsAtPath:file isDirectory:&isDirectory] || isDirectory) return nil;
+  return file;
+}
+
+std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
+  if (data == nil) return std::nullopt;
+  auto start = static_cast<const uint8_t *>(data.bytes);
+  return std::vector<uint8_t>(start, start + data.length);
+}
+
+std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+  @autoreleasepool {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
+    if (url == nil) return std::nullopt;
+    if (NSString *file = bundledFile(url, base, files)) {
+      if ([file.pathExtension isEqual:@"js"]) {
+        NSString *bytecode = [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:bytecode]) return bytesOf([NSData dataWithContentsOfFile:bytecode]);
+      }
+      return bytesOf([NSData dataWithContentsOfFile:file]);
+    }
+    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    __block NSData *body = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+          dataTaskWithURL:url
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+          NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+          if (error == nil && status >= 200 && status < 300) body = data;
+          dispatch_semaphore_signal(done);
+        }];
+    [task resume];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return bytesOf(body);
+  }
+}
+
+std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files) {
+  auto platform = std::make_shared<sveltenative::WorkerPlatform>();
+  platform->name = "ios";
+  NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
+  NSString *root = [files copy];
+  platform->fetch = [base, root](const std::string &url) { return fetchScript(url, base, root); };
+  platform->log = [](sveltenative::LogLevel level, const std::string &message) {
+    static const os_log_type_t types[] = {OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_ERROR,
+                                          OS_LOG_TYPE_FAULT};
+    report(types[static_cast<int>(level)], message);
+  };
+  platform->random = [](uint8_t *bytes, size_t length) {
+    return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
+  };
+  return platform;
+}
+
 template <typename... Args>
 jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
   jsi::Value found = rt.global().getPropertyAsObject(rt, "__sveltenative").getProperty(rt, name);
@@ -106,7 +174,15 @@ constexpr uint32_t TickChanged = 4;
 
 @interface SNEngine ()
 - (void)tick:(CADisplayLink *)link;
+- (void)drainPorts;
 @end
+
+static void wakePorts(void *context) {
+  __weak SNEngine *engine = static_cast<PortsWake *>(context)->engine;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [engine drainPorts];
+  });
+}
 
 @implementation SNFrameTarget
 - (void)tick:(CADisplayLink *)link {
@@ -131,6 +207,9 @@ constexpr uint32_t TickChanged = 4;
   bool _batching;
   bool _appliedInBatch;
   double _viewport[2];
+  PortsWake *_portsWake;
+  uint32_t _ports;
+  std::unique_ptr<sveltenative::Workers> _workers;
 }
 
 template <typename Body>
@@ -277,10 +356,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                         name:(NSString *)name
                      baseURL:(NSString *)baseURL
                          url:(NSString *)url
+                       files:(NSString *)files
                     delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
     _delegate = delegate;
+    _portsWake = new PortsWake{self};
+    _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
+    _workers = std::make_unique<sveltenative::Workers>(workerPlatform(baseURL, files), _ports);
     _runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).withES6BlockScoping(true).build());
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -289,9 +372,25 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 
 - (void)dealloc {
   [_link invalidate];
+  _workers->terminateAll();
+  sn_ports_detach(_ports);
+  delete _portsWake;
   _frames.clear();
   _timers.clear();
   _runtime.reset();
+  _workers.reset();
+}
+
+- (void)drainPorts {
+  for (int round = 0; round < 64; round++) {
+    bool more = true;
+    enter(self, [&](jsi::Runtime &rt) { more = _workers->deliver(rt); });
+    if (!more) return;
+  }
+  __weak SNEngine *weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weak drainPorts];
+  });
 }
 
 - (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
@@ -541,6 +640,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value::undefined();
   });
   host.setProperty(rt, "storage", storage);
+  _workers->install(rt, host);
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
