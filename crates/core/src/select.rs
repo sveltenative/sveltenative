@@ -77,6 +77,7 @@ pub enum PseudoClass {
     InRange,
     OutOfRange,
     Open,
+    Dir(bool),
     Never(&'static str),
 }
 
@@ -139,6 +140,13 @@ impl ToCss for PseudoClass {
             Self::InRange => ":in-range",
             Self::OutOfRange => ":out-of-range",
             Self::Open => ":open",
+            Self::Dir(rtl) => {
+                if *rtl {
+                    ":dir(rtl)"
+                } else {
+                    ":dir(ltr)"
+                }
+            }
             Self::Never(name) => return write!(dest, ":{name}"),
         })
     }
@@ -279,6 +287,25 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         })
     }
 
+    fn parse_non_ts_functional_pseudo_class(
+        &self,
+        name: &str,
+        parser: &mut Parser<'i>,
+        _after_part: bool,
+    ) -> Result<PseudoClass, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("dir") {
+            let direction = parser.expect_ident()?.to_ascii_lowercase();
+            match direction.as_str() {
+                "ltr" => return Ok(PseudoClass::Dir(false)),
+                "rtl" => return Ok(PseudoClass::Dir(true)),
+                _ => {}
+            }
+        }
+        Err(ParseError::custom(
+            SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+        ))
+    }
+
     fn parse_pseudo_element(&self, name: &str) -> Result<PseudoElement, ParseError<Self::Error>> {
         Ok(match &*name.to_ascii_lowercase() {
             "before" => PseudoElement::Before,
@@ -373,6 +400,25 @@ impl<'a> El<'a> {
             }
         };
         is_editable && data.attr("readonly").is_none() && data.attr("disabled").is_none()
+    }
+
+    fn directionality(&self) -> bool {
+        let mut current = Some(self.id);
+        while let Some(id) = current {
+            let Some(element) = self.tree.element(id) else {
+                break;
+            };
+            match element.attr("dir").map(str::to_ascii_lowercase).as_deref() {
+                Some("ltr") => return false,
+                Some("rtl") => return true,
+                _ => {}
+            }
+            if let Some(rtl) = crate::auto_direction(self.tree, id) {
+                return rtl;
+            }
+            current = self.tree.node(id).parent;
+        }
+        false
     }
 
     fn has_focus_within(&self) -> bool {
@@ -501,6 +547,7 @@ impl selectors::Element for El<'_> {
             PseudoClass::Open => {
                 matches!(&*data.tag, "details" | "dialog") && data.attr("open").is_some()
             }
+            PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Never(_) => false,
         }
     }

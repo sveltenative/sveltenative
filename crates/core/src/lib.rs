@@ -858,7 +858,7 @@ impl Core {
                     self.animation.resample(id, parent_style)
                 };
                 let is_resample = resampled.is_some();
-                let mut style = match resampled {
+                let style = match resampled {
                     Some(style) => style,
                     None => {
                         let lookup = container::Lookup {
@@ -920,9 +920,6 @@ impl Core {
                         animated
                     }
                 };
-                if let Some(rtl) = auto_direction(&self.tree, id) {
-                    style.rtl = rtl;
-                }
                 if id == HTML && style.font_size != rem {
                     rem = style.font_size;
                     force_children = true;

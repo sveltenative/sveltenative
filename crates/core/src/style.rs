@@ -661,6 +661,10 @@ fn four<'a>(parts: &[&'a str]) -> Option<[&'a str; 4]> {
     })
 }
 
+fn is_inline_relative(name: &str) -> bool {
+    name.contains("inline") || name.starts_with("border-start-") || name.starts_with("border-end-")
+}
+
 pub(crate) fn logical(name: &str) -> Option<String> {
     let map = |suffix: &str| match suffix {
         "block-start" => Some("top"),
@@ -3585,6 +3589,19 @@ impl Styler {
             parent.vars.clone()
         };
 
+        let mut rtl = (!is_pseudo)
+            .then(|| crate::auto_direction(lookup.tree, id))
+            .flatten()
+            .unwrap_or(parent.rtl);
+        for m in matched.iter().filter(|m| m.declaration.name == "direction") {
+            let value = substitute(&m.declaration.value, &vars, 0).unwrap_or_default();
+            match value.trim() {
+                "rtl" => rtl = true,
+                "ltr" | "initial" => rtl = false,
+                "inherit" | "unset" | "revert" | "revert-layer" => rtl = parent.rtl,
+                _ => {}
+            }
+        }
         let mut declared: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
         for m in matched
@@ -3593,7 +3610,13 @@ impl Styler {
         {
             let value = substitute(&m.declaration.value, &vars, 0)
                 .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
+            let flips = rtl && is_inline_relative(&m.declaration.name);
             for (longhand, v) in expand(&m.declaration.name, value.trim()) {
+                let longhand = if flips {
+                    computed::flip(&longhand)
+                } else {
+                    longhand
+                };
                 if m.declaration.important && !important.contains(&longhand) {
                     important.push(longhand.clone());
                 }
@@ -3669,6 +3692,7 @@ impl Styler {
                 apply(&mut style, name, value, &units);
             }
         }
+        style.rtl = rtl;
         let is_out_of_flow = matches!(style.position, Position::Absolute | Position::Fixed);
         if is_out_of_flow
             || matches!(

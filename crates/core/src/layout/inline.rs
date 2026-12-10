@@ -300,23 +300,19 @@ fn transform(out: &mut String, ch: char, transform: TextTransform, word_start: &
     *word_start = ch.is_whitespace();
 }
 
-fn controls(style: &ComputedStyle, auto: bool) -> (&'static str, &'static str) {
+fn controls(style: &ComputedStyle) -> (&'static str, &'static str) {
     let (isolate, embed, override_) = if style.rtl {
         ("\u{2067}", "\u{202B}", "\u{202E}")
     } else {
         ("\u{2066}", "\u{202A}", "\u{202D}")
     };
-    let isolate = if auto { "\u{2068}" } else { isolate };
     match style.unicode_bidi {
         UnicodeBidi::Normal => ("", ""),
         UnicodeBidi::Embed => (embed, "\u{202C}"),
         UnicodeBidi::Isolate => (isolate, "\u{2069}"),
         UnicodeBidi::BidiOverride => (override_, "\u{202C}"),
-        UnicodeBidi::IsolateOverride => match (style.rtl, auto) {
-            (_, true) => ("\u{2068}", "\u{2069}"),
-            (true, false) => ("\u{2067}\u{202E}", "\u{202C}\u{2069}"),
-            (false, false) => ("\u{2066}\u{202D}", "\u{202C}\u{2069}"),
-        },
+        UnicodeBidi::IsolateOverride if style.rtl => ("\u{2067}\u{202E}", "\u{202C}\u{2069}"),
+        UnicodeBidi::IsolateOverride => ("\u{2066}\u{202D}", "\u{202C}\u{2069}"),
         UnicodeBidi::Plaintext => ("\u{2068}", "\u{2069}"),
     }
 }
@@ -501,8 +497,7 @@ impl Layout<'_> {
             pending: false,
             word_start: true,
         };
-        let auto = self.dir_auto(style_of);
-        let plaintext = root_style.unicode_bidi == UnicodeBidi::Plaintext || auto;
+        let plaintext = root_style.unicode_bidi == UnicodeBidi::Plaintext;
         if matches!(
             root_style.unicode_bidi,
             UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride
@@ -541,10 +536,6 @@ impl Layout<'_> {
         };
         self.segment(&mut inline, base);
         Box::new(inline)
-    }
-
-    fn dir_auto(&self, element: NodeId) -> bool {
-        crate::auto_direction(self.tree, element).is_some()
     }
 
     fn inline_node(
@@ -603,7 +594,7 @@ impl Layout<'_> {
                         let inline_box =
                             self.inline_box(node, Some(&builder.boxes[usize::from(owner)]), owner);
                         builder.boxes.push(inline_box);
-                        let (open, close) = controls(style, self.dir_auto(node));
+                        let (open, close) = controls(style);
                         builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
                         let nodes: Vec<NodeId> = self.tree.children(node).collect();
                         for child in nodes {

@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-09: right-to-left layout
+
+- The cascade works out each element's direction before it expands declarations: it starts from the parent's direction (or from the first strong character for `dir="auto"` and `<bdi>`), then applies the winning `direction` declaration. An author's `direction` overrides `dir="auto"`, as in Chromium. Inline-relative properties (`*-inline-*`, `border-start-*-radius`, and `border-end-*-radius`) then map to the physical side for that direction. The result takes part in the cascade with the physical properties, in declaration order. Inline layout takes the paragraph direction from the computed `direction` instead of treating `dir="auto"` as `unicode-bidi: plaintext`.
+- `:dir()` matches the element's directionality from the `dir` attribute, as the HTML spec defines it, not from the CSS `direction`.
+- Flex and grid rows, `text-align: start` and `end`, and absolute `inset-inline-*` already followed `direction` through Taffy and the inline layout. The `Direction` oracle fixture now covers them with the logical properties.
+- Text shaping handles bidi on both hosts. The core runs the Unicode bidi algorithm, splits each line into runs at level boundaries, and passes every run to the host with its direction. iOS shapes a right-to-left run with CoreText inside RLO and PDF. Android draws it with `Canvas.drawTextRun` and `isRtl`, so Arabic keeps its joined forms in both.
+- Only `horizontal-tb` is supported, since the core doesn't parse `writing-mode`.
+- Prior art checked: Chromium's `CSSDirectionAwareResolver` and its logical property groups, WebKit's direction-aware property mapping, and React Native's `start` and `end` style props, which flip with `I18nManager.isRTL` for the whole app rather than per element.
+
 ### 2026-12-09: IndexedDB and the Cache API
 
 - IndexedDB is fake-indexeddb (6.2.9, Apache-2.0, pure JS, 1370 of 1683 web-platform-tests by its README, where Safari passes 89.7%), wrapped at runtime rather than patched, since a pnpm patch wouldn't reach users. Because the wrapper hooks a few of its private internals (`FDBTransaction._start` and `_abort`, each object store's `RecordStore` `put`, `delete`, and `clear`, `IDBFactory._databases` and `_connectionQueues`), a fake-indexeddb upgrade needs the library tests to pass before it lands. Because its npm package doesn't ship the web-platform-tests, we run each library's own basic usage instead (idb, Dexie with `liveQuery` and a version upgrade, localForage's IndexedDB driver, and TanStack Query's async-storage persister over idb-keyval and `experimental_createQueryPersister`).
@@ -343,7 +352,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
-- The cascade maps logical properties such as `margin-inline-start` to the left or right side without looking at `direction`, so in right-to-left text they land on the wrong side.
 - A relatively positioned inline element ignores a percentage `top` or `bottom`.
 - An element with no `font-family` reports `system-ui` from `getComputedStyle`, because that is what both hosts draw, while Chromium reports its default font.
 - The core ignores images in `content` and `@counter-style` rules.
