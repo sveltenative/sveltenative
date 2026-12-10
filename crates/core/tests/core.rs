@@ -894,7 +894,7 @@ fn svg_drawings_change_only_with_their_subtree() {
     core.update();
     let key = core.drawing_key(svg);
     assert_ne!(key, 0);
-    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(2));
+    assert_eq!(core.drawing(svg).map(|list| list.commands.len()), Some(3));
 
     let mut more = Builder::new();
     more.next = 100;
@@ -992,7 +992,10 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     core.update();
     assert_eq!(core.drawing_key(svg), 0);
     let list = core.svg_image(svg, [48.0, 48.0]).expect("an svg");
-    let [sveltenative_core::vector::Command::Stroke { shape, .. }] = list.commands.as_slice()
+    let [
+        sveltenative_core::vector::Command::Stroke { shape, .. },
+        sveltenative_core::vector::Command::Shape { .. },
+    ] = list.commands.as_slice()
     else {
         panic!("one stroke: {:?}", list.commands);
     };

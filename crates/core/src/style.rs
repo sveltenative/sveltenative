@@ -412,7 +412,7 @@ pub struct ComputedStyle {
     pub svg: Rc<Svg>,
     pub generated: Rc<Generated>,
     pub collapse: bool,
-    pub pointer_events: bool,
+    pub pointer_events: u8,
     pub touch_action: u8,
     pub user_select: u8,
     pub snap: Rc<Snap>,
@@ -575,7 +575,7 @@ impl ComputedStyle {
             svg: Rc::new(Svg::default()),
             generated: Rc::new(Generated::default()),
             collapse: false,
-            pointer_events: true,
+            pointer_events: 0,
             touch_action: TOUCH_AUTO,
             user_select: 0,
             snap: Rc::new(Snap::default()),
@@ -729,6 +729,19 @@ fn touch_action_css(action: u8) -> String {
 }
 
 pub const USER_SELECT: [&str; 4] = ["auto", "none", "text", "all"];
+pub const POINTER_EVENTS: [&str; 11] = [
+    "auto",
+    "none",
+    "visiblepainted",
+    "visiblefill",
+    "visiblestroke",
+    "visible",
+    "painted",
+    "fill",
+    "stroke",
+    "all",
+    "bounding-box",
+];
 
 const INHERITED: &[&str] = &[
     "color",
@@ -2241,11 +2254,13 @@ impl ComputedStyle {
                 true
             }
             "pointer-events" => {
-                self.pointer_events = match value {
-                    "auto" => true,
-                    "none" => false,
-                    _ => return false,
+                let Some(index) = POINTER_EVENTS
+                    .iter()
+                    .position(|keyword| keyword.eq_ignore_ascii_case(value))
+                else {
+                    return false;
                 };
+                self.pointer_events = index as u8;
                 true
             }
             "user-select" => {
@@ -2661,7 +2676,7 @@ impl ComputedStyle {
                 (false, true) => "collapse",
             }
             .to_owned(),
-            "pointer-events" => if self.pointer_events { "auto" } else { "none" }.to_owned(),
+            "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "object-fit" => ObjectFit::KEYWORDS

@@ -212,7 +212,9 @@ impl Planner<'_> {
                     | vector::Command::Picture { node, .. }
                     | vector::Command::Text { node, .. }
                     | vector::Command::Shape {
-                        node, hit: true, ..
+                        node,
+                        painted: true,
+                        ..
                     } => Some(*node),
                     _ => None,
                 })
@@ -3902,7 +3904,7 @@ impl Core {
                 &run_commands(list, pieces, wraps),
                 lx + frame.x,
                 ly + frame.y,
-                |shape| self.takes_hit(shape),
+                |shape| self.hit_rule(shape),
             );
         }
         let children = if clipped { &[] } else { tree.children(index) };
@@ -3964,7 +3966,7 @@ impl Core {
             && let Some(drawing) = self.drawings.get(&node.id)
             && drawing.members.is_empty()
             && let Some(list) = self.drawn(node.id)
-            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.takes_hit(shape))
+            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.hit_rule(shape))
         {
             return Some(shape);
         }
@@ -3979,7 +3981,7 @@ impl Core {
             )
             && style.is_some_and(|style| {
                 style.visible
-                    && style.pointer_events
+                    && style.pointer_events != 1
                     && !(node.id == node.style_of
                         && matches!(
                             style.display,
@@ -4007,10 +4009,49 @@ impl Core {
         if stacking { None } else { search(below) }
     }
 
-    fn takes_hit(&self, shape: NodeId) -> bool {
-        self.style(shape)
-            .is_some_and(|style| style.visible && style.pointer_events)
-            && !self.is_blocked(shape)
+    fn hit_rule(&self, shape: NodeId) -> Option<vector::HitRule> {
+        let style = self.style(shape)?;
+        if self.is_blocked(shape) {
+            return None;
+        }
+        let tag = self.tree.element(shape).map(|element| element.tag.as_str());
+        let geometry = !matches!(tag, Some("image" | "text" | "tspan" | "textPath"));
+        let (visible, painted, fill, stroke, bbox) = match (style.pointer_events, geometry) {
+            (0 | 2, _) => (true, true, true, true, false),
+            (5, _) | (3 | 4, false) => (true, false, true, true, false),
+            (3, true) => (true, false, true, false, false),
+            (4, true) => (true, false, false, true, false),
+            (6, _) => (false, true, true, true, false),
+            (9, _) | (7 | 8, false) => (false, false, true, true, false),
+            (7, true) => (false, false, true, false, false),
+            (8, true) => (false, false, false, true, false),
+            (10, _) => (false, false, false, false, true),
+            _ => return None,
+        };
+        if visible && !style.visible {
+            return None;
+        }
+        let fill = fill && (!painted || !matches!(style.svg.fill, svg::SvgPaint::None));
+        let stroke = stroke && (!painted || !matches!(style.svg.stroke, svg::SvgPaint::None));
+        let rule = match tag {
+            Some("image") => vector::HitRule {
+                fill: true,
+                bbox,
+                ..vector::HitRule::default()
+            },
+            _ if !geometry => vector::HitRule {
+                fill: fill || stroke,
+                bbox,
+                ..vector::HitRule::default()
+            },
+            _ => vector::HitRule {
+                fill,
+                stroke,
+                bbox,
+                even_odd: style.svg.fill_rule == 1,
+            },
+        };
+        (rule.fill || rule.stroke || rule.bbox).then_some(rule)
     }
 
     fn within_rounded(style: &ComputedStyle, point: [f32; 2], size: [f32; 2], inset: bool) -> bool {

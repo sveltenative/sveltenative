@@ -442,6 +442,12 @@ impl Core {
             commands: list
                 .commands
                 .iter()
+                .filter(|command| {
+                    !matches!(
+                        command,
+                        sveltenative_core::vector::Command::Shape { painted: true, .. }
+                    )
+                })
                 .map(|command| svg_command(&list, command))
                 .collect(),
         })
