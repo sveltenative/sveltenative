@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import {
+  didRequestClose,
   document,
   flush,
   html,
@@ -49,6 +50,7 @@ import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { elementInterface, installCustomElements } from "./custom-elements.ts";
+import { installDialogs } from "./dialog.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { HTMLElement } from "./html-element.ts";
@@ -875,10 +877,12 @@ export function installWindow(): void {
     ...installStyleSheets(),
     ...installTraversal(),
     ...installCustomElements(),
+    ...installDialogs(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
   host.back = () => {
+    if (didRequestClose()) return true;
     if (history.index === 0) return false;
     history.back();
     return true;

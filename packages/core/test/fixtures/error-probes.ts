@@ -199,6 +199,58 @@ export const errorProbes: Record<
     element.remove();
     return out;
   },
+  async dialogErrors() {
+    const caught = async (run: Run): Promise<string> => {
+      try {
+        await run();
+        return "no error";
+      } catch (error) {
+        const { name, message } = error as { name: string; message: string };
+        return `${name}: ${message}`;
+      }
+    };
+    const attached = <Tag extends "dialog" | "div">(
+      tag: Tag,
+      popover: string | null,
+    ): HTMLElementTagNameMap[Tag] => {
+      const element = document.createElement(tag);
+      if (popover != null) element.setAttribute("popover", popover);
+      document.body.append(element);
+      return element;
+    };
+    const modal = attached("dialog", null);
+    modal.showModal();
+    const plain = attached("dialog", null);
+    plain.show();
+    const popoverDialog = attached("dialog", "auto");
+    popoverDialog.showPopover();
+    const modalPopover = attached("dialog", "manual");
+    modalPopover.showModal();
+    const detached = document.createElement("div");
+    detached.popover = "auto";
+    const results = [
+      await caught(() => modal.show()),
+      await caught(() => plain.showModal()),
+      await caught(() => popoverDialog.showModal()),
+      await caught(() => popoverDialog.show()),
+      await caught(() => document.createElement("dialog").showModal()),
+      await caught(() => modalPopover.showPopover()),
+      await caught(() => modalPopover.hidePopover()),
+      await caught(() => attached("div", null).showPopover()),
+      await caught(() => attached("div", null).hidePopover()),
+      await caught(() => attached("div", null).togglePopover()),
+      await caught(() => detached.showPopover()),
+      await caught(() => detached.togglePopover()),
+      await caught(() => detached.hidePopover()),
+      await caught(() => attached("div", "auto").hidePopover()),
+      await caught(() =>
+        Reflect.apply(HTMLDialogElement.prototype.close, {}, []),
+      ),
+    ];
+    for (const element of [modal, plain, popoverDialog, modalPopover])
+      element.remove();
+    return results;
+  },
   async tokenListErrors() {
     const caught = async (run: Run): Promise<string> => {
       try {

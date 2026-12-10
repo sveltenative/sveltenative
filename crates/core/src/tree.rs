@@ -105,6 +105,8 @@ impl State {
     pub const OUT_OF_RANGE: u16 = 256;
     pub const CONTEXT_MENU: u16 = 512;
     pub const UNDEFINED: u16 = 1024;
+    pub const MODAL: u16 = 2048;
+    pub const POPOVER_OPEN: u16 = 4096;
 
     pub fn has(self, flag: u16) -> bool {
         self.0 & flag != 0

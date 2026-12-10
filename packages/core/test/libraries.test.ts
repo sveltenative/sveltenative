@@ -51,7 +51,7 @@ describe("web component libraries", () => {
     await app.destroy();
   });
 
-  it("runs Web Awesome's button and input", async () => {
+  it("runs Web Awesome's button, input, and dialog", async () => {
     const app = render(Libraries, { viewport: { width: 390, height: 844 } });
     await settle();
     const open = byName(app, "wa-button");
@@ -74,6 +74,27 @@ describe("web component libraries", () => {
     expect(app.text(app.find((element) => element.className === "typed"))).toBe(
       "Ada",
     );
+
+    const dialog = byName(app, "wa-dialog");
+    const native = inside(dialog, "dialog");
+    expect(native.hasAttribute("open")).toBe(false);
+    Reflect.set(dialog, "open", true);
+    await settle();
+    app.advance(1000);
+    await settle();
+    expect(native.hasAttribute("open")).toBe(true);
+    expect(native.matches(":modal")).toBe(true);
+    expect(
+      app.rect(app.find((element) => element.className === "body")).height,
+    ).toBeGreaterThan(0);
+    expect(app.press(input, "Escape")).toBe(false);
+    for (let frame = 0; frame < 3; frame++) {
+      await settle();
+      app.advance(500);
+    }
+    await settle();
+    expect(native.hasAttribute("open")).toBe(false);
+    expect(Reflect.get(dialog, "open")).toBe(false);
     await app.destroy();
   });
 });
