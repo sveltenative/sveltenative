@@ -148,7 +148,7 @@ fn svg_command(
             out.kind = "text".to_owned();
             out.node = Some(*node);
             out.transform = floats(transform);
-            out.bounds = Some(floats(&run.bounds()));
+            out.bounds = Some(floats(&run.cells()));
             out.paint = run.fill.map(|fill| fill.to_css());
             return out;
         }
