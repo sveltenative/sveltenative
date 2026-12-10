@@ -1,14 +1,14 @@
 import { createRequire } from "node:module";
-import process from "node:process";
+import { platform } from "./platform.ts";
 
-const name = `@sveltenative/core-${process.platform}-${process.arch}${process.platform === "linux" ? "-gnu" : ""}`;
+const name = `@sveltenative/core-${platform}`;
 
 function load(): unknown {
   try {
     return createRequire(import.meta.url)(name);
   } catch (error) {
     throw new Error(
-      `${name} failed to load because Svelte Native has no prebuilt core for ${process.platform}-${process.arch}`,
+      `${name} failed to load because Svelte Native has no prebuilt core for ${platform}`,
       { cause: error },
     );
   }

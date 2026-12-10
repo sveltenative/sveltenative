@@ -58,6 +58,7 @@ enum SvgPaint {
   case none
   case color(CGColor?)
   case gradient(SvgGradient)
+  case pattern(CGImage, CGAffineTransform)
 }
 
 enum SvgCommand {
@@ -67,8 +68,7 @@ enum SvgCommand {
   case pop
   case image(CGImage?, CGRect)
   case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool)
-  case text(
-    String, TextStyle, CGPoint, CGAffineTransform, fill: CGColor?, stroke: CGColor?, width: CGFloat)
+  case text(String, TextStyle, CGPoint, CGAffineTransform, fill: SvgPaint, stroke: SvgPaint, width: CGFloat)
 }
 
 struct SvgDrawing {
@@ -139,6 +139,9 @@ struct SvgDrawing {
           end: CGPoint(x: CGFloat(paint.end.0), y: CGFloat(paint.end.1)), startRadius: CGFloat(paint.start_radius),
           radius: CGFloat(paint.radius), transform: affine(paint.transform), gradient: gradient, spread: paint.spread,
           colors: colors, locations: locations))
+    case 4:
+      guard let tile = image(paint.pixels, width: paint.pixel_width, height: paint.pixel_height) else { return .none }
+      return .pattern(tile, affine(paint.transform))
     default: return .none
     }
   }
@@ -158,12 +161,10 @@ struct SvgDrawing {
         phase: CGFloat(command.dash_offset))
     case 6:
       let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
-      let stroke = command.stroke_color.a > 0 ? command.stroke_color.cgColor : nil
       return .text(
         String(decoding: bytes, as: UTF8.self), TextStyle(command.font),
         CGPoint(x: CGFloat(command.rect.0), y: CGFloat(command.rect.1)), affine(command.path.transform),
-        fill: command.paint.kind == 1 ? command.paint.color.cgColor : nil, stroke: stroke,
-        width: CGFloat(command.width))
+        fill: paint(command.paint), stroke: paint(command.stroke_paint), width: CGFloat(command.width))
     case 5:
       let rect = CGRect(
         x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
@@ -188,9 +189,13 @@ struct SvgDrawing {
 
 extension SvgDrawing {
   fileprivate static func bitmap(_ command: SnSvgCommand) -> CGImage? {
-    let width = Int(command.pixel_width)
-    let height = Int(command.pixel_height)
-    guard width > 0, height > 0, let pixels = command.pixels,
+    image(command.pixels, width: command.pixel_width, height: command.pixel_height)
+  }
+
+  fileprivate static func image(_ pixels: UnsafePointer<UInt8>?, width: UInt32, height: UInt32) -> CGImage? {
+    let width = Int(width)
+    let height = Int(height)
+    guard width > 0, height > 0, let pixels,
       let space = CGColorSpace(name: CGColorSpace.sRGB),
       let provider = CGDataProvider(data: Data(bytes: pixels, count: width * height * 4) as CFData)
     else { return nil }
@@ -334,18 +339,25 @@ extension SvgDrawing {
         context.saveGState()
         context.concatenate(transform)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        if let fill {
+        for (paint, mode) in [(fill, CGTextDrawingMode.fill), (stroke, .stroke)] {
+          if mode == .stroke && width <= 0 { continue }
+          context.saveGState()
           context.textPosition = origin
-          context.setFillColor(fill)
-          context.setTextDrawingMode(.fill)
-          CTLineDraw(line, context)
-        }
-        if let stroke, width > 0 {
-          context.textPosition = origin
-          context.setStrokeColor(stroke)
           context.setLineWidth(width)
-          context.setTextDrawingMode(.stroke)
-          CTLineDraw(line, context)
+          switch paint {
+          case .none: break
+          case .color(let color):
+            guard let color else { break }
+            context.setFillColor(color)
+            context.setStrokeColor(color)
+            context.setTextDrawingMode(mode)
+            CTLineDraw(line, context)
+          case .gradient, .pattern:
+            context.setTextDrawingMode(mode == .fill ? .clip : .strokeClip)
+            CTLineDraw(line, context)
+            Self.cover(context, paint)
+          }
+          context.restoreGState()
         }
         context.restoreGState()
       case .picture(let href, let rect, let transform, let align, let slice):
@@ -393,31 +405,49 @@ extension SvgDrawing {
       guard let color else { return }
       context.setFillColor(color)
       context.fillPath(using: rule)
-    case .gradient(let gradient):
-      guard let drawn = gradient.gradient else { return }
+    case .gradient, .pattern:
       context.clip(using: rule)
-      context.concatenate(gradient.transform)
-      let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-      if let (spread, low, high) = gradient.spreading(over: context.boundingBoxOfClipPath) {
-        let at = { (t: CGFloat) in
-          CGPoint(
-            x: gradient.start.x + (gradient.end.x - gradient.start.x) * t,
-            y: gradient.start.y + (gradient.end.y - gradient.start.y) * t)
-        }
-        if gradient.radial {
-          context.drawRadialGradient(
-            spread, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: at(high),
-            endRadius: gradient.startRadius + (gradient.radius - gradient.startRadius) * high, options: options)
-        } else {
-          context.drawLinearGradient(spread, start: at(low), end: at(high), options: options)
-        }
-      } else if gradient.radial {
-        context.drawRadialGradient(
-          drawn, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: gradient.end,
-          endRadius: gradient.radius, options: options)
-      } else {
-        context.drawLinearGradient(drawn, start: gradient.start, end: gradient.end, options: options)
+      cover(context, paint)
+    }
+  }
+
+  private static func cover(_ context: CGContext, _ paint: SvgPaint) {
+    switch paint {
+    case .gradient(let gradient): shade(context, gradient)
+    case .pattern(let tile, let transform):
+      let height = CGFloat(tile.height)
+      context.concatenate(transform)
+      context.translateBy(x: 0, y: height)
+      context.scaleBy(x: 1, y: -1)
+      context.interpolationQuality = .high
+      context.draw(tile, in: CGRect(x: 0, y: 0, width: CGFloat(tile.width), height: height), byTiling: true)
+    default: break
+    }
+  }
+
+  private static func shade(_ context: CGContext, _ gradient: SvgGradient) {
+    guard let drawn = gradient.gradient else { return }
+    context.concatenate(gradient.transform)
+    let options: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+    if let (spread, low, high) = gradient.spreading(over: context.boundingBoxOfClipPath) {
+      let at = { (t: CGFloat) in
+        CGPoint(
+          x: gradient.start.x + (gradient.end.x - gradient.start.x) * t,
+          y: gradient.start.y + (gradient.end.y - gradient.start.y) * t)
       }
+      if gradient.radial {
+        context.drawRadialGradient(
+          spread, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: at(high),
+          endRadius: gradient.startRadius + (gradient.radius - gradient.startRadius) * high, options: options)
+      } else {
+        context.drawLinearGradient(spread, start: at(low), end: at(high), options: options)
+      }
+    } else if gradient.radial {
+      context.drawRadialGradient(
+        drawn, startCenter: gradient.start, startRadius: gradient.startRadius, endCenter: gradient.end,
+        endRadius: gradient.radius, options: options)
+    } else {
+      context.drawLinearGradient(drawn, start: gradient.start, end: gradient.end, options: options)
     }
   }
 }

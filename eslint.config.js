@@ -110,6 +110,7 @@ export default antfu(
     files: [
       "**/vite.ts",
       "packages/core/src/plugins.ts",
+      "packages/core/src/vite-intl.ts",
       "packages/core/src/vite-workers.ts",
       "packages/core/src/web/indexeddb.ts",
       "apps/*/api.ts",
@@ -117,7 +118,12 @@ export default antfu(
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    files: ["scripts/**", "apps/*/test/**", "tools/oracle/test/**"],
+    files: [
+      "scripts/**",
+      "apps/*/test/**",
+      "tools/oracle/test/**",
+      "packages/core/test/date-locales.test.ts",
+    ],
     rules: { "node/no-process-env": "off" },
   },
   { files: ["**/dev/driver.ts"], rules: { "no-eval": "off" } },

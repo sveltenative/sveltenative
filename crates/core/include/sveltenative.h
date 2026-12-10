@@ -312,6 +312,9 @@ typedef struct {
   uint8_t spread;
   const SnStop *stops;
   size_t stop_count;
+  const uint8_t *pixels;
+  uint32_t pixel_width;
+  uint32_t pixel_height;
 } SnSvgPaint;
 
 typedef struct {
@@ -338,7 +341,7 @@ typedef struct {
   uint8_t align;
   bool slice;
   SnFont font;
-  SnColor stroke_color;
+  SnSvgPaint stroke_paint;
 } SnSvgCommand;
 
 typedef struct {

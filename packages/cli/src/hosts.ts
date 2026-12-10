@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "cross-spawn";
 import {
   cpSync,
   existsSync,
@@ -10,7 +10,7 @@ import {
 import { createRequire } from "node:module";
 import path from "node:path";
 
-const SKIPPED = /^main\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
 
 export const DEV_APP = "dev.sveltenative.devapp";
 
@@ -39,7 +39,9 @@ export function host(platform: NativePlatform): Host {
 }
 
 export function run(command: string, args: Array<string>, cwd: string): void {
-  execFileSync(command, args, { cwd, stdio: "inherit" });
+  const { status, error } = spawnSync(command, args, { cwd, stdio: "inherit" });
+  if (error != null) throw error;
+  if (status !== 0) throw new Error(`${command} exited with ${status}`);
 }
 
 export function write(file: string, text: string | Uint8Array): void {

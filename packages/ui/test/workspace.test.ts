@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { createServer, normalizePath } from "vite";
 import { expect, it } from "vitest";
 
 it("maps bits-ui to the native components for a workspace package that does not depend on the ui package", async () => {
@@ -22,7 +22,11 @@ it("maps bits-ui to the native components for a workspace package that does not 
   });
   mkdirSync(library);
   writeFileSync(path.join(app, "package.json"), '{ "name": "app" }');
-  symlinkSync(ui, path.join(app, "node_modules", "@sveltenative", "ui"));
+  symlinkSync(
+    ui,
+    path.join(app, "node_modules", "@sveltenative", "ui"),
+    "junction",
+  );
   const importer = path.join(library, "menu.ts");
   writeFileSync(importer, 'export * from "bits-ui";');
   const server = await createServer({
@@ -36,9 +40,11 @@ it("maps bits-ui to the native components for a workspace package that does not 
     const resolved =
       await server.environments.native?.pluginContainer.resolveId(
         "bits-ui",
-        importer,
+        normalizePath(importer),
       );
-    expect(resolved?.id).toBe(path.join(ui, "src", "native", "bits.ts"));
+    expect(resolved?.id).toBe(
+      normalizePath(path.join(ui, "src", "native", "bits.ts")),
+    );
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

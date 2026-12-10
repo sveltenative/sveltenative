@@ -517,6 +517,14 @@ class Worker {
 
 inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &host) {
   namespace jsi = facebook::jsi;
+  host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    if (count < 1 || !platform_->fetch) return jsi::Value(false);
+    std::string url = args[0].asString(rt).utf8(rt);
+    std::optional<std::vector<uint8_t>> bytes = platform_->fetch(url);
+    if (!bytes) return jsi::Value(false);
+    rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
+    return jsi::Value(true);
+  }));
   host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
     jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);

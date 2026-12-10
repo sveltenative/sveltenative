@@ -107,6 +107,12 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   ) {
     var cursor = if (rtl) width else 0f
     for (segment in segments(text, paint, family, weight, italic)) {
+      if (segment.paint !== paint) {
+        segment.paint.color = paint.color
+        segment.paint.shader = paint.shader
+        segment.paint.style = paint.style
+        segment.paint.strokeWidth = paint.strokeWidth
+      }
       var start = segment.start
       while (start < segment.end) {
         var end = if (wordSpacing == 0f) segment.end else start

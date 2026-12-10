@@ -531,6 +531,7 @@ pub const SN_SVG_PAINT_NONE: u8 = 0;
 pub const SN_SVG_PAINT_COLOR: u8 = 1;
 pub const SN_SVG_PAINT_LINEAR: u8 = 2;
 pub const SN_SVG_PAINT_RADIAL: u8 = 3;
+pub const SN_SVG_PAINT_PATTERN: u8 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -556,6 +557,9 @@ pub struct SnSvgPaint {
     pub spread: u8,
     pub stops: *const SnStop,
     pub stop_count: usize,
+    pub pixels: *const u8,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
 }
 
 #[repr(C)]
@@ -584,7 +588,7 @@ pub struct SnSvgCommand {
     pub align: u8,
     pub slice: bool,
     pub font: SnFont,
-    pub stroke_color: SnColor,
+    pub stroke_paint: SnSvgPaint,
 }
 
 #[repr(C)]
@@ -2377,7 +2381,11 @@ pub(crate) fn svg_path(
     }
 }
 
-fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPaint {
+fn svg_paint(
+    paint: Option<&crate::vector::Paint>,
+    stops: &[SnStop],
+    bitmaps: &[crate::vector::Bitmap],
+) -> SnSvgPaint {
     use crate::vector::{Paint, span};
     let mut out = SnSvgPaint {
         kind: SN_SVG_PAINT_NONE,
@@ -2390,6 +2398,9 @@ fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPai
         spread: 0,
         stops: stops.as_ptr(),
         stop_count: 0,
+        pixels: std::ptr::null(),
+        pixel_width: 0,
+        pixel_height: 0,
     };
     match paint {
         None => {}
@@ -2431,6 +2442,14 @@ fn svg_paint(paint: Option<&crate::vector::Paint>, stops: &[SnStop]) -> SnSvgPai
             out.stops = stops[span(*range)].as_ptr();
             out.stop_count = range.1;
         }
+        Some(Paint::Pattern { tile, transform }) => {
+            let tile = &bitmaps[*tile];
+            out.kind = SN_SVG_PAINT_PATTERN;
+            out.transform = *transform;
+            out.pixels = tile.pixels.as_ptr();
+            out.pixel_width = tile.width;
+            out.pixel_height = tile.height;
+        }
     }
     out
 }
@@ -2462,9 +2481,11 @@ pub unsafe extern "C" fn sn_border_dash(
 /// (x, y, width, height in the border box). A picture command draws the image at the URL in `text`
 /// into `rect` through `path.transform`, fitted by `align` (0 for `none`, then `xMinYMin` through
 /// `xMaxYMax` row by row) and `slice`. A text command draws the string in `text` in `font` through
-/// `path.transform`, with its baseline starting at `rect[0]`, `rect[1]`, filled with `paint` when
-/// that is a color and stroked `width` wide in `stroke_color` when that isn't transparent. `key`
-/// matches the node's `svg` field, and is 0 when the node draws no SVG.
+/// `path.transform`, with its baseline starting at `rect[0]`, `rect[1]`, filled with `paint` and
+/// stroked `width` wide with `stroke_paint`, each in `path.transform` coordinates like a shape's
+/// paint, and skipped when its kind is none. A pattern paint tiles `pixels`, premultiplied RGBA rows
+/// of `pixel_width` by `pixel_height`, with `transform` mapping tile pixels into the paint's
+/// coordinates; the tile already holds the paint's opacity. `key` matches the node's `svg` field, and is 0 when the node draws no SVG.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
     let SnCore {
@@ -2575,7 +2596,7 @@ pub(crate) fn export_svg(
         kind: SN_SVG_POP,
         node: u32::MAX,
         path: empty_path,
-        paint: svg_paint(None, svg_stops),
+        paint: svg_paint(None, svg_stops, &list.bitmaps),
         width: 0.0,
         cap: 0,
         join: 0,
@@ -2604,7 +2625,7 @@ pub(crate) fn export_svg(
             numeric: 0,
             features: SnStr::of(""),
         },
-        stroke_color: Rgba::TRANSPARENT.into(),
+        stroke_paint: svg_paint(None, svg_stops, &list.bitmaps),
     };
     let push = |opacity: f32, clips: (usize, usize)| SnSvgCommand {
         kind: SN_SVG_PUSH,
@@ -2622,7 +2643,7 @@ pub(crate) fn export_svg(
                 out.node = *node;
                 out.path = svg_path(list, shape);
                 out.path.transform = moved(&shape.transform);
-                out.paint = svg_paint(Some(paint), svg_stops);
+                out.paint = svg_paint(Some(paint), svg_stops, &list.bitmaps);
             }
             Command::Stroke {
                 node,
@@ -2635,7 +2656,7 @@ pub(crate) fn export_svg(
                 out.node = *node;
                 out.path = svg_path(list, shape);
                 out.path.transform = moved(&shape.transform);
-                out.paint = svg_paint(Some(paint), svg_stops);
+                out.paint = svg_paint(Some(paint), svg_stops, &list.bitmaps);
                 out.width = stroke.width;
                 out.cap = stroke.cap;
                 out.join = stroke.join;
@@ -2673,15 +2694,17 @@ pub(crate) fn export_svg(
                 out.pixel_height = bitmap.height;
             }
             Command::Shape { .. } | Command::Foreign { .. } => continue,
-            Command::Text { run, .. }
-                if list.runs[*run].fill.is_none() && list.runs[*run].stroke.is_none() =>
-            {
-                continue;
-            }
+            Command::Text {
+                fill: None,
+                stroke: None,
+                ..
+            } => continue,
             Command::Text {
                 node,
                 run,
                 transform,
+                fill,
+                stroke,
             } => {
                 let run = &list.runs[*run];
                 out.kind = SN_SVG_TEXT;
@@ -2700,13 +2723,10 @@ pub(crate) fn export_svg(
                 out.font.italic = run.italic;
                 out.font.letter_spacing = run.letter_spacing;
                 out.font.features = SnStr::of(&run.features);
-                if let Some(fill) = run.fill {
-                    out.paint.kind = SN_SVG_PAINT_COLOR;
-                    out.paint.color = fill.into();
-                }
-                if let Some((color, width)) = run.stroke {
-                    out.stroke_color = color.into();
-                    out.width = width;
+                out.paint = svg_paint(fill.as_ref(), svg_stops, &list.bitmaps);
+                if let Some((paint, width)) = stroke {
+                    out.stroke_paint = svg_paint(Some(paint), svg_stops, &list.bitmaps);
+                    out.width = *width;
                 }
             }
             Command::Picture {

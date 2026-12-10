@@ -35,6 +35,8 @@ You'll need:
 - for iOS (on a Mac), Xcode 26 or later with an iOS 26 or later simulator, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - for Android, the Android SDK with an emulator on Android 9 (API level 28) or later, and JDK 21. Because Gradle finds JDK 21 on its own, `JAVA_HOME` can point to another version
 
+Android and web development work on macOS or Windows. iOS needs a Mac, because the dev app and release builds use Xcode.
+
 You don't need Rust or the Android NDK, since the hosts come prebuilt.
 
 ## Options

@@ -75,6 +75,7 @@ const rows: Array<[string, number]> = [
   ["JavaScript bundle", script.length],
   ["JavaScript bundle, gzipped", gzipSync(script).length],
   ["Hermes bytecode", size(path.join(native, "main.hbc"))],
+  ["Intl bytecode, loaded on first use", size(path.join(native, "intl.hbc"))],
   ["iOS app, installed", size(ios)],
   ["iOS app, zipped download", zipped(ios)],
   ["Android APK, all ABIs", size(apk)],
