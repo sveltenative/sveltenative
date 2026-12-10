@@ -28,7 +28,11 @@ import {
   Selection,
 } from "./dom/selection.ts";
 import { inlineStyle } from "./dom/style.ts";
-import { DOMTokenList } from "./dom/token-list.ts";
+import {
+  DOMTokenList,
+  HYPERLINK_RELATIONS,
+  LINK_RELATIONS,
+} from "./dom/token-list.ts";
 import { windowTarget } from "./dom/window-target.ts";
 import {
   rangeState,
@@ -832,6 +836,7 @@ export class SNElement extends SNContainer {
     new Set<object>(),
   ] as const;
   private tokenList: DOMTokenList | null = null;
+  private relations: DOMTokenList | null = null;
   private datasetProxy: Record<string, string | undefined> | null = null;
   private templateContent: SNFragment | null = null;
   private validityObject: ValidityState | null = null;
@@ -954,6 +959,19 @@ export class SNElement extends SNContainer {
   get classList(): DOMTokenList {
     this.tokenList ??= new DOMTokenList(this, "class");
     return this.tokenList;
+  }
+
+  get relList(): DOMTokenList | undefined {
+    if (this.relations != null) return this.relations;
+    const supported =
+      this.localName === "link"
+        ? LINK_RELATIONS
+        : ["a", "area", "form"].includes(this.localName)
+          ? HYPERLINK_RELATIONS
+          : null;
+    if (supported == null) return undefined;
+    this.relations = new DOMTokenList(this, "rel", supported);
+    return this.relations;
   }
 
   get style(): CSSStyleDeclaration {

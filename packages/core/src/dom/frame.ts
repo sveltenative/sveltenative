@@ -11,7 +11,7 @@ import { deserialize, serializeMessage, transferList } from "#web/clone";
 import { dispatch, DOMException, Event, MessageEvent } from "#web/events";
 import { IntersectionObserver } from "#web/intersection";
 import { decode, encode, FRAME_VIEW, shell } from "./frame-wire.ts";
-import { DOMTokenList } from "./token-list.ts";
+import { DOMTokenList, SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
 const FORWARDED = [
@@ -373,7 +373,8 @@ export function installFrames(): void {
     sandbox: {
       configurable: true,
       get(this: SNElement) {
-        const found = tokens.get(this) ?? new DOMTokenList(this, "sandbox");
+        const found =
+          tokens.get(this) ?? new DOMTokenList(this, "sandbox", SANDBOX_FLAGS);
         tokens.set(this, found);
         return found;
       },

@@ -140,14 +140,34 @@ function isFailure(value: unknown): value is { error: string } {
   );
 }
 
-function fail(name: string): never {
-  if (name === "TypeError") throw new TypeError("Invalid animation argument.");
-  throw new DOMException(`The animation cannot do that now.`, name);
+function fail(error: string, context: string): never {
+  const split = error.indexOf(": ");
+  const name = error.slice(0, split);
+  const message = `${context}${error.slice(split + 2)}`;
+  if (name === "TypeError") throw new TypeError(message);
+  throw new DOMException(message, name);
 }
+
+function executing(method: string, owner: string): string {
+  return `Failed to execute '${method}' on '${owner}': `;
+}
+
+function setting(property: string): string {
+  return `Failed to set the '${property}' property on 'Animation': `;
+}
+
+function finiteOf(value: unknown, context: string): number {
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(`${context}The provided double value is non-finite.`);
+  return number;
+}
+
+const creating = { context: "Failed to construct 'KeyframeEffect': " };
 
 const pump = { isQueued: false };
 
-function call(body: Record<string, unknown>): unknown {
+function call(body: Record<string, unknown>, context = ""): unknown {
   const host = nativeHost();
   if (host?.animations == null)
     throw new DOMException(
@@ -160,7 +180,7 @@ function call(body: Record<string, unknown>): unknown {
     pump.isQueued = true;
     queueMicrotask(pumpEvents);
   }
-  if (isFailure(result)) fail(result.error);
+  if (isFailure(result)) fail(result.error, context);
   return result;
 }
 
@@ -196,19 +216,41 @@ function camel(name: string): string {
 
 const RESERVED = new Set(["offset", "easing", "composite"]);
 
-function frameOf(keyframe: Keyframe): WireFrame {
+const FRAME_COMPOSITES = new Set(["replace", "add", "accumulate", "auto"]);
+
+function offsetOf(value: unknown, context: string): number | null {
+  if (value == null) return null;
+  if (typeof value !== "number")
+    throw new TypeError(
+      `${context}timeline offset must be of the form [timeline-range-name] <percentage>`,
+    );
+  return value;
+}
+
+function frameCompositeOf(
+  value: unknown,
+  owner: string,
+  context: string,
+): string {
+  if (value == null) return "auto";
+  const text = String(value);
+  if (FRAME_COMPOSITES.has(text)) return text;
+  throw new TypeError(
+    `${context}Failed to read the 'composite' property from '${owner}': The provided value '${text}' is not a valid enum value of type CompositeOperationOrAuto.`,
+  );
+}
+
+function frameOf(keyframe: Keyframe, context: string): WireFrame {
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(keyframe)) {
     if (value == null || RESERVED.has(key)) continue;
     values[kebab(key)] = String(value);
   }
   const { offset, easing, composite } = keyframe;
-  if (offset != null && typeof offset !== "number")
-    throw new TypeError("Keyframe offsets must be numbers.");
   return {
-    offset: offset ?? null,
-    easing: typeof easing === "string" ? easing : "linear",
-    composite: typeof composite === "string" ? composite : "auto",
+    offset: offsetOf(offset, context),
+    easing: easing == null ? "linear" : String(easing),
+    composite: frameCompositeOf(composite, "BaseKeyframe", context),
     values,
   };
 }
@@ -222,67 +264,87 @@ function spacedOffset(index: number, count: number): number {
   return count === 1 ? 1 : index / (count - 1);
 }
 
-function indexedFrames(keyframes: Keyframe): Array<WireFrame> {
+function indexedFrames(keyframes: Keyframe, context: string): Array<WireFrame> {
+  const composites = listOf(keyframes.composite).map((value) =>
+    frameCompositeOf(value, "BasePropertyIndexedKeyframe", context),
+  );
   const byOffset = new Map<number, WireFrame>();
   for (const [key, raw] of Object.entries(keyframes)) {
     if (raw == null || RESERVED.has(key)) continue;
     const values = listOf(raw);
     for (const [index, value] of values.entries()) {
       const at = spacedOffset(index, values.length);
-      const frame = byOffset.get(at) ?? frameOf({});
+      const frame = byOffset.get(at) ?? frameOf({}, context);
       frame.values[kebab(key)] = String(value);
       byOffset.set(at, frame);
     }
   }
-  const offsets = listOf(keyframes.offset);
+  const offsets = listOf(keyframes.offset).map((value) =>
+    offsetOf(value, context),
+  );
   const easings = listOf(keyframes.easing);
   const ordered = [...byOffset].toSorted(([a], [b]) => a - b);
   for (const [index, [at, frame]] of ordered.entries()) {
-    const offset = offsets[index];
     const easing = easings[index % Math.max(1, easings.length)];
-    frame.offset = typeof offset === "number" ? offset : at;
-    if (typeof easing === "string") frame.easing = easing;
-    if (typeof keyframes.composite === "string")
-      frame.composite = keyframes.composite;
+    const composite = composites[index % Math.max(1, composites.length)];
+    frame.offset = offsets[index] ?? at;
+    if (easing != null) frame.easing = String(easing);
+    if (composite != null) frame.composite = composite;
   }
   return ordered.map(([, frame]) => frame);
 }
 
-function framesOf(keyframes: unknown): Array<WireFrame> {
+function framesOf(keyframes: unknown, context: string): Array<WireFrame> {
   if (keyframes == null) return [];
-  if (Array.isArray(keyframes)) {
-    const out: Array<WireFrame> = [];
-    for (const keyframe of keyframes) {
-      if (typeof keyframe !== "object" || keyframe == null)
-        throw new TypeError("Keyframes must be objects.");
-      out.push(frameOf(keyframe as Keyframe));
-    }
-    return out;
-  }
   if (typeof keyframes !== "object")
-    throw new TypeError("Keyframes must be an object or an array.");
-  return indexedFrames(keyframes as Keyframe);
+    throw new TypeError(`${context}parameter 1 is not of type 'object'.`);
+  if (!Array.isArray(keyframes))
+    return indexedFrames(keyframes as Keyframe, context);
+  const out: Array<WireFrame> = [];
+  for (const keyframe of keyframes as Array<unknown>) {
+    if (keyframe != null && typeof keyframe !== "object")
+      throw new TypeError(
+        `${context}Keyframes must be objects, or null or undefined`,
+      );
+    out.push(frameOf((keyframe ?? {}) as Keyframe, context));
+  }
+  return out;
 }
 
 const COMPOSITES: Array<CompositeOperation> = ["replace", "add", "accumulate"];
 
-function compositeOf(value: unknown): CompositeOperation {
-  const found = COMPOSITES.find((composite) => composite === value);
-  if (found != null) return found;
-  throw new TypeError(
-    `The provided value '${String(value)}' is not a valid enum value of type CompositeOperation.`,
-  );
+function compositeOf(value: unknown): CompositeOperation | null {
+  return COMPOSITES.find((composite) => composite === String(value)) ?? null;
 }
 
+const NUMERIC_TIMING = new Set([
+  "delay",
+  "endDelay",
+  "iterationStart",
+  "iterations",
+]);
+
 function timingOf(options: unknown): Partial<Record<string, unknown>> {
-  if (typeof options === "number") return { duration: options };
+  if (typeof options === "number") return { duration: encode(options) };
   if (typeof options !== "object" || options == null) return {};
   const out: Partial<Record<string, unknown>> = {};
   for (const key of TIMING_KEYS) {
     const value: unknown = Reflect.get(options, key);
-    if (value !== undefined) out[key] = encode(value);
+    if (value === undefined) continue;
+    const isNumeric =
+      NUMERIC_TIMING.has(key) ||
+      (key === "duration" && typeof value !== "string");
+    out[key] = isNumeric ? encode(Number(value)) : String(value);
   }
   return out;
+}
+
+function validate(
+  frames: Array<WireFrame>,
+  timing: Partial<Record<string, unknown>>,
+  context: string,
+): void {
+  call({ op: "validate", frames, timing }, context);
 }
 
 function timingFrom(wire: WireTiming): Timing {
@@ -541,12 +603,20 @@ class KeyframeEffect extends AnimationEffect {
 
   constructor(target: SNElement | null, keyframes: unknown, options?: unknown) {
     super();
+    const { context } = creating;
     this.element = target;
-    this.frames = framesOf(keyframes);
+    this.frames = framesOf(keyframes, context);
     this.timing = timingOf(options);
-    if (typeof options !== "object" || options == null) return;
-    const composite: unknown = Reflect.get(options, "composite");
-    if (composite != null) this.localComposite = compositeOf(composite);
+    const composite = option(options, "composite");
+    if (composite !== undefined) {
+      const found = compositeOf(composite);
+      if (found == null)
+        throw new TypeError(
+          `${context}Failed to read the 'composite' property from 'KeyframeEffectOptions': The provided value '${String(composite)}' is not a valid enum value of type CompositeOperation.`,
+        );
+      this.localComposite = found;
+    }
+    validate(this.frames, this.timing, context);
   }
 
   private bound(): number | null {
@@ -559,7 +629,9 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   set composite(composite: CompositeOperation) {
-    this.localComposite = compositeOf(composite);
+    const found = compositeOf(composite);
+    if (found == null) return;
+    this.localComposite = found;
     const id = this.bound();
     if (id != null) call({ op: "composite", id, value: this.localComposite });
   }
@@ -632,13 +704,15 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   updateTiming(timing: Partial<Timing> = {}): void {
+    const context = executing("updateTiming", "AnimationEffect");
     const next = timingOf(timing);
     const id = this.bound();
     if (id == null) {
+      validate(this.frames, { ...this.timing, ...next }, context);
       Object.assign(this.timing, next);
       return;
     }
-    call({ op: "timing", id, value: next });
+    call({ op: "timing", id, value: next }, context);
   }
 
   getKeyframes(): Array<Record<string, unknown>> {
@@ -666,9 +740,12 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   setKeyframes(keyframes: unknown): void {
-    this.frames = framesOf(keyframes);
+    const context = executing("setKeyframes", "KeyframeEffect");
+    const frames = framesOf(keyframes, context);
     const id = this.bound();
-    if (id != null) call({ op: "frames", id, value: this.frames });
+    if (id == null) validate(frames, this.timing, context);
+    else call({ op: "frames", id, value: frames }, context);
+    this.frames = frames;
   }
 }
 
@@ -759,29 +836,36 @@ class SNAnimation extends EventTarget {
     return this.coreId == null ? null : stateOf(this.coreId);
   }
 
-  private ensureCore(shouldPlay: boolean): number | null {
+  private ensureCore(context: string): number | null {
     if (this.coreId != null) return this.coreId;
     if (!(this.currentEffect instanceof KeyframeEffect)) return null;
-    const state = call({
-      op: "animate",
-      play: shouldPlay,
-      ...this.currentEffect.wire(),
-      ...this.timelineWire(),
-    }) as State;
+    const state = call(
+      {
+        op: "animate",
+        play: false,
+        ...this.currentEffect.wire(),
+        ...this.timelineWire(),
+      },
+      context,
+    ) as State;
     this.bind(state.id);
     return state.id;
   }
 
-  private act(op: string, value?: unknown): State | null {
-    const id = this.ensureCore(false);
+  private act(op: string, context: string, value?: unknown): State | null {
+    const id = this.ensureCore(context);
     if (id == null) return null;
-    const state = call({ op, id, value: encode(value) }) as State | null;
+    const state = call(
+      { op, id, value: encode(value) },
+      context,
+    ) as State | null;
     if (state != null) this.refresh(state);
     return state;
   }
 
   private coreTime(value: Numberish | null, name: string): number | null {
     if (value == null) return null;
+    if (!(value instanceof CSSUnitValue)) finiteOf(value, setting(name));
     const state = this.state();
     const isProgress =
       state?.timeline === "scroll" || this.timeline instanceof ScrollTimeline;
@@ -823,7 +907,7 @@ class SNAnimation extends EventTarget {
 
   set effect(effect: AnimationEffect | null) {
     if (effect === this.currentEffect) return;
-    if (effect == null && this.coreId != null) this.act("detach");
+    if (effect == null && this.coreId != null) this.act("detach", "");
     this.currentEffect = effect;
   }
 
@@ -845,7 +929,11 @@ class SNAnimation extends EventTarget {
   }
 
   set currentTime(value: Numberish | null) {
-    this.act("currentTime", this.coreTime(value, "currentTime"));
+    this.act(
+      "currentTime",
+      setting("currentTime"),
+      this.coreTime(value, "currentTime"),
+    );
   }
 
   get startTime(): Numberish | null {
@@ -858,7 +946,11 @@ class SNAnimation extends EventTarget {
   }
 
   set startTime(value: Numberish | null) {
-    this.act("startTime", this.coreTime(value, "startTime"));
+    this.act(
+      "startTime",
+      setting("startTime"),
+      this.coreTime(value, "startTime"),
+    );
   }
 
   get playbackRate(): number {
@@ -867,7 +959,8 @@ class SNAnimation extends EventTarget {
   }
 
   set playbackRate(value: number) {
-    this.act("playbackRate", value);
+    const context = setting("playbackRate");
+    this.act("playbackRate", context, finiteOf(value, context));
   }
 
   get finished(): Promise<SNAnimation> {
@@ -883,32 +976,32 @@ class SNAnimation extends EventTarget {
   }
 
   play(): void {
-    this.ensureCore(false);
-    this.act("play");
+    this.act("play", executing("play", "Animation"));
   }
 
   pause(): void {
-    this.act("pause");
+    this.act("pause", executing("pause", "Animation"));
   }
 
   reverse(): void {
-    this.act("reverse");
+    this.act("reverse", executing("reverse", "Animation"));
   }
 
   finish(): void {
-    this.act("finish");
+    this.act("finish", executing("finish", "Animation"));
   }
 
   cancel(): void {
-    if (this.coreId != null) this.act("cancel");
+    if (this.coreId != null) this.act("cancel", "");
   }
 
   persist(): void {
-    this.act("persist");
+    this.act("persist", "");
   }
 
   updatePlaybackRate(rate: number): void {
-    this.act("updatePlaybackRate", rate);
+    const context = executing("updatePlaybackRate", "Animation");
+    this.act("updatePlaybackRate", context, finiteOf(rate, context));
   }
 
   commitStyles(): void {
@@ -933,7 +1026,7 @@ class SNAnimation extends EventTarget {
 
   abortFinished(): void {
     this.finishedDeferred.reject(
-      new DOMException("The animation was canceled.", "AbortError"),
+      new DOMException("The user aborted a request.", "AbortError"),
     );
     this.finishedDeferred = new Deferred();
   }
@@ -944,7 +1037,7 @@ class SNAnimation extends EventTarget {
 
   abortReady(): void {
     this.readyDeferred.reject(
-      new DOMException("The animation was canceled.", "AbortError"),
+      new DOMException("The user aborted a request.", "AbortError"),
     );
     this.readyDeferred = new Deferred();
     this.readyDeferred.resolve(this);
@@ -1067,7 +1160,14 @@ function animate(
   keyframes: unknown,
   options: unknown,
 ): SNAnimation {
-  const effect = new KeyframeEffect(element, keyframes, options);
+  const context = executing("animate", "Element");
+  creating.context = context;
+  let effect: KeyframeEffect;
+  try {
+    effect = new KeyframeEffect(element, keyframes, options);
+  } finally {
+    creating.context = "Failed to construct 'KeyframeEffect': ";
+  }
   const timeline = option(options, "timeline");
   const animation = new SNAnimation(
     effect,
@@ -1079,12 +1179,15 @@ function animate(
   const rangeEnd = rangeOf(option(options, "rangeEnd"));
   if (rangeStart != null) animation.range.rangeStart = rangeStart;
   if (rangeEnd != null) animation.range.rangeEnd = rangeEnd;
-  const state = call({
-    op: "animate",
-    play: true,
-    ...effect.wire(),
-    ...animation.timelineWire(),
-  }) as State;
+  const state = call(
+    {
+      op: "animate",
+      play: true,
+      ...effect.wire(),
+      ...animation.timelineWire(),
+    },
+    context,
+  ) as State;
   animation.bind(state.id);
   animation.refresh(state);
   return animation;

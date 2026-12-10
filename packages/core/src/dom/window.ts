@@ -15,7 +15,7 @@ import {
 } from "#renderer";
 import { ValidityState } from "#validity";
 import { callHost, onHostEvent } from "#web/channel";
-import { deserialize, serialize } from "#web/clone";
+import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { hostDataStore, StorageManager } from "#web/data-store";
 import {
   CustomEvent,
@@ -154,17 +154,19 @@ class History {
     url: string | URL | null | undefined,
     isReplace: boolean,
   ): void {
+    const prefix = `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': `;
+    const { bytes } = serializeMessage(state, [], prefix);
     const next =
-      url == null ? this.current.url : new URL(String(url), this.current.url);
-    if (next.origin !== this.current.url.origin)
+      url == null ? this.current.url : URL.parse(String(url), this.current.url);
+    if (next?.origin !== this.current.url.origin)
       throw new DOMException(
-        `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${this.current.url.origin}'.`,
+        `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${this.current.url.origin}' and URL '${this.current.url.href}'.`,
         "SecurityError",
       );
     this.put(
       {
         url: next,
-        state: structuredClone(state),
+        state: deserialize(bytes, []),
         document: this.document,
         scrollRestoration: this.current.scrollRestoration,
       },

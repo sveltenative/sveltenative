@@ -803,7 +803,9 @@ impl Engine {
             Some(0.0)
         } else if rate < 0.0 && auto_rewind && current.is_none_or(|t| t <= 0.0 || t > end) {
             if end.is_infinite() {
-                return Err("InvalidStateError");
+                return Err(
+                    "InvalidStateError: Cannot play reversed Animation with infinite target effect end.",
+                );
             }
             Some(end)
         } else if rate == 0.0 && current.is_none() {
@@ -844,7 +846,9 @@ impl Engine {
                 0.0
             } else {
                 if a.end().is_infinite() {
-                    return Err("InvalidStateError");
+                    return Err(
+                        "InvalidStateError: Cannot play reversed Animation with infinite target effect end.",
+                    );
                 }
                 a.end()
             };
@@ -859,8 +863,13 @@ impl Engine {
         let now = self.time();
         let a = &mut self.animations[i];
         let rate = a.effective_rate();
-        if rate == 0.0 || (rate > 0.0 && a.end().is_infinite()) {
-            return Err("InvalidStateError");
+        if rate == 0.0 {
+            return Err("InvalidStateError: Cannot finish Animation with a playbackRate of 0.");
+        }
+        if rate > 0.0 && a.end().is_infinite() {
+            return Err(
+                "InvalidStateError: Cannot finish Animation with an infinite target effect end.",
+            );
         }
         Self::apply_pending_rate(a);
         let limit = if a.rate > 0.0 { a.end() } else { 0.0 };
@@ -921,7 +930,7 @@ impl Engine {
         let Some(time) = time else {
             let a = &self.animations[i];
             return if a.current_time(self.time()).is_some() {
-                Err("TypeError")
+                Err("TypeError: currentTime may not be changed from resolved to unresolved")
             } else {
                 Ok(())
             };

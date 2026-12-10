@@ -167,7 +167,10 @@ export default antfu(
     rules: { "svelte/no-at-html-tags": "off" },
   },
   {
-    files: ["packages/core/test/fixtures/dom-probes.ts"],
+    files: [
+      "packages/core/test/fixtures/dom-probes.ts",
+      "packages/core/test/fixtures/error-probes.ts",
+    ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",
       "unicorn/prefer-dom-node-remove": "off",
@@ -183,6 +186,15 @@ export default antfu(
       "unicorn/no-unnecessary-global-this": "off",
       "unicorn/prefer-single-call": "off",
       "unicorn/require-array-sort-compare": "off",
+    },
+  },
+  {
+    files: ["packages/core/test/fixtures/error-probes.ts"],
+    rules: {
+      "ts/unbound-method": "off",
+      "unicorn/no-invalid-dom-token": "off",
+      "unicorn/no-invalid-fetch-options": "off",
+      "unicorn/no-invalid-response-options": "off",
     },
   },
   {

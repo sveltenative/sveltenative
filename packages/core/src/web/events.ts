@@ -402,6 +402,10 @@ export class CustomEvent<T = unknown> extends Event {
   readonly detail: T | null;
 
   constructor(type: string, init: EventInit & { detail?: T } = {}) {
+    if (arguments.length === 0)
+      throw new TypeError(
+        "Failed to construct 'CustomEvent': 1 argument required, but only 0 present.",
+      );
     super(type, init);
     this.detail = init.detail ?? null;
   }
@@ -838,9 +842,7 @@ export class AbortSignal extends EventTarget {
   static timeout(milliseconds: number): AbortSignal {
     const controller = new AbortController();
     setTimeout(() => {
-      controller.abort(
-        new DOMException("The operation timed out.", "TimeoutError"),
-      );
+      controller.abort(new DOMException("signal timed out", "TimeoutError"));
     }, milliseconds);
     return controller.signal;
   }
