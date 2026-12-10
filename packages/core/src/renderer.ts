@@ -5217,6 +5217,10 @@ function displaySize(select: SNElement): number {
   return select.attributes.has("multiple") ? 4 : 1;
 }
 
+function isMenuList(select: SNElement): boolean {
+  return !select.attributes.has("multiple") && displaySize(select) <= 1;
+}
+
 function setSelectedness(option: SNElement, isSelected: boolean): void {
   const state = isSelected ? SELECTED_STATE : 0;
   if (option.selectedState === state) return;
@@ -5976,7 +5980,7 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     return;
   }
   if (activator.tag === "select") {
-    openPicker(activator);
+    activateSelect(activator, target);
     return;
   }
   if (activator.tag === "input" && activator.type === "file") {
@@ -5984,6 +5988,11 @@ function activateAfterClick(activator: SNElement, target: SNElement): void {
     return;
   }
   if (dialogs.hooks?.didInvoke(activator) !== true) activateForm(activator);
+}
+
+function activateSelect(select: SNElement, target: SNElement): void {
+  if (isMenuList(select)) openPicker(select);
+  else pickFromList(select, target);
 }
 
 function activateForm(activator: SNElement): void {
@@ -6663,7 +6672,7 @@ function didSelectKey(
     isDisabledControl(select)
   )
     return true;
-  if (key === " " || key === "Enter") {
+  if ((key === " " || key === "Enter") && isMenuList(select)) {
     openPicker(select);
     return true;
   }
@@ -6697,16 +6706,37 @@ function pickOptions(select: SNElement, picked: Array<SNElement>): void {
   fireChange(select);
 }
 
+function pickFromList(select: SNElement, target: SNElement): void {
+  if (isDisabledControl(select)) return;
+  const option = closest(target, (element) => element.tag === "option");
+  if (
+    option == null ||
+    ownerSelect(option) !== select ||
+    isDisabledControl(option)
+  )
+    return;
+  if (!select.attributes.has("multiple")) {
+    pickOptions(select, [option]);
+    return;
+  }
+  const selected = selectedOptionsOf(select);
+  pickOptions(
+    select,
+    option.selected
+      ? selected.filter((other) => other !== option)
+      : [...selected, option],
+  );
+}
+
 const pickers = new WeakMap<SNElement, NativeView>();
 
 function pickerEntries(select: SNElement): Array<MenuEntry> {
-  const kind = select.attributes.has("multiple") ? "checkbox" : "radio";
   const top: Array<MenuEntry> = [];
   const sections = new Map<SNElement, Array<MenuEntry>>();
   for (const [index, option] of optionsOf(select).entries()) {
     const group = closest(option, (element) => element.tag === "optgroup");
     const item: MenuEntry = {
-      kind,
+      kind: "radio",
       id: String(index),
       title: option.label,
       checked: option.selected,
@@ -6741,7 +6771,7 @@ function openPicker(select: SNElement): void {
   if (view == null) {
     view = new NativeView(
       "menu",
-      { anchor: select.nodeId, mode: "select", open: false },
+      { anchor: select.nodeId, mode: "picker", open: false },
       (type, detail) => {
         switch (type) {
           case "menu-request": {
@@ -6750,19 +6780,8 @@ function openPicker(select: SNElement): void {
           }
           case "select": {
             const option = optionsOf(select)[Number(detail.id)];
-            const isMultiple = select.attributes.has("multiple");
             if (option != null && !isDisabledControl(option))
-              pickOptions(
-                select,
-                isMultiple
-                  ? option.selected
-                    ? selectedOptionsOf(select).filter(
-                        (other) => other !== option,
-                      )
-                    : [...selectedOptionsOf(select), option]
-                  : [option],
-              );
-            if (isMultiple) return { keep: true, items: pickerEntries(select) };
+              pickOptions(select, [option]);
             setExpanded(select, false);
             return { keep: false };
           }

@@ -25,7 +25,7 @@ it("opens a native picker on tap and fires input then change for a pick", async 
   const one = byClass(app, "one") as HTMLSelectElement;
   app.tap(one);
   const [menu] = app.surfaces();
-  expect(menu?.props.mode).toBe("select");
+  expect(menu?.props.mode).toBe("picker");
   expect(menu?.items).toEqual([
     { kind: "radio", id: "0", title: "Apple", checked: false, disabled: false },
     { kind: "radio", id: "1", title: "Pear", checked: true, disabled: false },
@@ -54,15 +54,14 @@ it("opens a native picker on tap and fires input then change for a pick", async 
   await app.destroy();
 });
 
-it("toggles options of a multiple select and keeps its picker open", async () => {
+it("toggles tapped options of a listbox in place, as Chrome does on touch", async () => {
   const app = render(Select);
-  app.tap(byClass(app, "many"));
-  app.select("A");
-  const [menu] = app.surfaces();
-  expect(
-    menu?.items?.map((item) => item.kind === "checkbox" && item.checked),
-  ).toEqual([true, true]);
-  app.select("B");
+  const many = byClass(app, "many") as HTMLSelectElement;
+  const [a, b] = [...many.options];
+  if (a == null || b == null) throw new Error("missing options");
+  app.tap(a);
+  expect(app.surfaces()).toEqual([]);
+  app.tap(b);
   expect(app.text(byClass(app, "state"))).toBe(
     "pear|a|input:many:a change:many:a input:many:a change:many:a",
   );

@@ -16,6 +16,10 @@ pub struct Measured {
 
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
+
+    fn menu_list_arrow(&self) -> f32 {
+        15.0
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -120,5 +124,9 @@ impl TextMeasurer for Ahem {
             },
             max_char_width: ascent,
         }
+    }
+
+    fn menu_list_arrow(&self) -> f32 {
+        11.0
     }
 }

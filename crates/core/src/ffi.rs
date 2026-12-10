@@ -249,6 +249,7 @@ pub struct SnLayer {
 }
 
 pub const MENU_LIST: u8 = 5;
+pub const MENU_LIST_BUTTON: u8 = 6;
 
 #[repr(C)]
 pub struct SnPaint {
@@ -831,7 +832,14 @@ fn node_of(
             TextAlign::Justify => 3,
             _ => 0,
         },
-        control: control.map_or(if menu { MENU_LIST } else { 0 }, Control::code),
+        control: control.map_or(
+            match (menu, style.author_box) {
+                (false, _) => 0,
+                (true, false) => MENU_LIST,
+                (true, true) => MENU_LIST_BUTTON,
+            },
+            Control::code,
+        ),
         checked,
         pressed,
         focused,

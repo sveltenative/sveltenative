@@ -13,8 +13,6 @@ const NO_GENERATED: [&str; 12] = [
     "object", "wbr",
 ];
 
-pub const MENU_LIST_ARROW: f32 = 11.0;
-
 const MARKER_PROPERTIES: [&str; 14] = [
     "color",
     "font-size",
@@ -242,7 +240,7 @@ impl Core {
                 inner.padding[0] = Len::px(1.0);
                 inner.padding[2] = Len::px(1.0);
                 inner.padding[start] = Len::px(4.0);
-                inner.padding[end] = Len::px(1.0 + MENU_LIST_ARROW);
+                inner.padding[end] = Len::px(1.0 + self.measurer.menu_list_arrow());
             }
             return Some(inner);
         }

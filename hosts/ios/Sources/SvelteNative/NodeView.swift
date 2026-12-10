@@ -318,6 +318,7 @@ final class NodeView: UIView {
   private(set) static var filtered = 0
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
+  private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
 
@@ -454,7 +455,7 @@ final class NodeView: UIView {
     var innerColors = node.borderInnerColors
     var borderStyles = node.borderStyles
     var radii = node.radii
-    if node.visible, node.appearance, node.isTextControl {
+    if node.visible, node.appearance, node.isTextControl || node.control == 5 {
       let line = node.isDark ? SnColor(r: 0.17, g: 0.17, b: 0.18, a: 1) : SnColor(r: 0.88, g: 0.88, b: 0.89, a: 1)
       widths = Array(repeating: 1 / scale, count: 4)
       borderColors = Array(repeating: line, count: 4)
@@ -716,22 +717,31 @@ final class NodeView: UIView {
       toggle = nil
     }
 
-    if node.visible, node.appearance, node.control == 5 {
+    if node.visible, node.appearance, node.control == 5 || node.control == 6 {
       let arrow = menuArrow ?? CAShapeLayer()
       if menuArrow == nil {
         arrow.fillColor = nil
-        arrow.lineWidth = 2
         arrow.lineCap = .butt
         arrow.lineJoin = .miter
         layer.addSublayer(arrow)
         menuArrow = arrow
       }
-      let x = node.rtl ? node.borderWidths[3] + 6 : size.width - node.borderWidths[1] - 6
-      let y = (size.height / 2).rounded(.down) + 0.5
+      let box = Self.menuArrowBox
+      let scaled = (box * scale).rounded()
+      let width = scale < scaled / box ? scaled : box * scale
+      let arrowSize = Int(8 * width / box)
+      let device = { (points: CGFloat) in Int(points * scale) }
+      let left = node.rtl
+        ? Int(CGFloat(device(node.borderWidths[3])) + (width - CGFloat(arrowSize)) / 2)
+        : Int(CGFloat(device(size.width) - device(node.borderWidths[1])) - (width + CGFloat(arrowSize)) / 2)
+      let height = arrowSize / 2
+      let top = device(size.height) / 2 - height / 2
+      let point = { (x: Int, y: Int) in CGPoint(x: CGFloat(x) / scale, y: CGFloat(y) / scale) }
       let path = CGMutablePath()
-      path.move(to: CGPoint(x: x - 3.875, y: y - 2.125))
-      path.addLine(to: CGPoint(x: x, y: y + 1.75))
-      path.addLine(to: CGPoint(x: x + 3.875, y: y - 2.125))
+      path.move(to: point(left, top))
+      path.addLine(to: point(left + arrowSize / 2, top + height))
+      path.addLine(to: point(left + arrowSize, top))
+      arrow.lineWidth = 2 / scale
       arrow.contentsScale = scale
       arrow.frame = CGRect(origin: .zero, size: size)
       arrow.path = path
