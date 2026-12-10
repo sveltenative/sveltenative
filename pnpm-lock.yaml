@@ -515,9 +515,6 @@ importers:
       web-streams-polyfill:
         specifier: 4.5.1
         version: 4.5.1
-      whatwg-url-minimum:
-        specifier: 0.2.0
-        version: 0.2.0
       ws:
         specifier: ^8.23.1
         version: 8.23.1
@@ -3551,9 +3548,6 @@ packages:
     resolution: {integrity: sha512-pFmV/G8K9uKW3I3xx3vqpKYLBer7K1wZej5uU66zhtjzG1bfE6e+OHNxhmGb9UsXe+geX4/lndxJDgs7wbYO9g==}
     engines: {node: '>= 8'}
 
-  whatwg-url-minimum@0.2.0:
-    resolution: {integrity: sha512-BtjXU1caNcCFfETP2DhqSeVPfRDl2MTUitI107RE34rJXjR/izfUtR5IoTFOK1WqjNLXbbeqaCH/mQAOLjpc8g==}
-
   which@2.0.2:
     resolution: {integrity: sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==}
     engines: {node: '>= 8'}
@@ -6498,8 +6492,6 @@ snapshots:
   web-streams-polyfill@3.3.3: {}
 
   web-streams-polyfill@4.5.1: {}
-
-  whatwg-url-minimum@0.2.0: {}
 
   which@2.0.2:
     dependencies:

@@ -58,7 +58,6 @@
     "tough-cookie": "6.1.0",
     "vitefu": "^1.1.4",
     "web-streams-polyfill": "4.5.1",
-    "whatwg-url-minimum": "0.2.0",
     "ws": "^8.23.1",
     "xpath": "0.1.0"
   },

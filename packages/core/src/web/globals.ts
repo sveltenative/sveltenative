@@ -1,10 +1,10 @@
-import { URL } from "whatwg-url-minimum";
 import { Cache, CacheStorage, createCacheStorage } from "./caches.ts";
 import { define, native } from "./common.ts";
 import { hostDataStore } from "./data-store.ts";
 import { createIndexedDB } from "./indexeddb.ts";
 import { serveEngine } from "./storage-server.ts";
 import { createStorage, sessionBackend } from "./storage.ts";
+import { URL } from "./url/url.ts";
 
 const origin = new URL(native?.url ?? native?.baseURL ?? "about:blank").origin;
 

@@ -153,7 +153,7 @@ A request body can be a `ReadableStream` (with `duplex: "half"`), which the host
 
 `URL.createObjectURL()` returns a `blob:` URL for a `Blob` or `File`, which `URL.revokeObjectURL()` releases. The URL works anywhere a browser accepts one: `fetch`, `XMLHttpRequest`, the `src` of an `<img>`, `<video>`, or `<audio>`, a CSS `url()`, a worker script, and `<a download>`. Any runtime in the app can read a URL that another one created, until it's revoked or the runtime that created it ends.
 
-`URL` and `URLSearchParams` (from `whatwg-url-minimum`), `structuredClone`, `crypto.getRandomValues`, and `crypto.randomUUID` are there too. The random values come from the platform's secure random source, but there's no `crypto.subtle`.
+`URL` and `URLSearchParams` (which parse URLs the way Chromium does), `structuredClone`, `crypto.getRandomValues`, and `crypto.randomUUID` are there too. The random values come from the platform's secure random source, but there's no `crypto.subtle`.
 
 ## WebSocket, EventSource, and XMLHttpRequest
 
