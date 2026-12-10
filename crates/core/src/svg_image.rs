@@ -186,7 +186,11 @@ pub fn render(data: &[u8], viewport: [f32; 2], pixels: [u32; 2]) -> Option<Pixma
         font_size: FONT_SIZE,
         ..Default::default()
     };
-    let Ok(tree) = usvg::Tree::from_data_nested(data, &options, &usvg::Resolvers::default()) else {
+    let Ok(tree) = usvg::Tree::from_data_nested(
+        data,
+        &options,
+        &crate::vector::resolvers(&crate::vector::Sources::default()),
+    ) else {
         return Some(pixmap);
     };
     let size = tree.size();

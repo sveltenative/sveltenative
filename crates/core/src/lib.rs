@@ -426,6 +426,7 @@ pub struct Core {
     html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
+    image_generation: u64,
     images_changed: bool,
     foreign: rustc_hash::FxHashMap<NodeId, paint::Affine>,
     members: rustc_hash::FxHashMap<NodeId, Member>,
@@ -488,6 +489,7 @@ impl Core {
             html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
+            image_generation: 0,
             images_changed: false,
             foreign: rustc_hash::FxHashMap::default(),
             members: rustc_hash::FxHashMap::default(),
@@ -2193,13 +2195,15 @@ impl Core {
             {
                 continue;
             }
-            let markup = match glyph {
+            let mut markup = match glyph {
                 Some((glyph, color)) => vector::Markup {
                     text: glyph::markup(glyph, size, color),
                     ..vector::Markup::default()
                 },
                 None => vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
             };
+            self.resolve_sources(&mut markup);
+            let previous = self.drawings.get(&id);
             if previous.is_some_and(|drawing| drawing.markup == markup && drawing.offset == offset)
             {
                 continue;
@@ -2657,6 +2661,24 @@ impl Core {
         *slot = image.map(|pixmap| Rc::new(mask::Picture::Raster(pixmap)));
         self.images_changed = true;
         self.dirty = true;
+        self.image_generation += 1;
+        for (&root, drawing) in &self.drawings {
+            if drawing.markup.sources.wanted.iter().any(|href| href == url) {
+                self.redraw.insert(root);
+            }
+        }
+    }
+
+    fn resolve_sources(&mut self, markup: &mut vector::Markup) {
+        if markup.sources.wanted.is_empty() {
+            return;
+        }
+        markup.sources.generation = self.image_generation;
+        for href in markup.sources.wanted.clone() {
+            if let Some(picture) = self.image(&Rc::from(href.as_str())) {
+                markup.sources.insert(&href, &picture);
+            }
+        }
     }
 
     fn image(&mut self, url: &Rc<str>) -> Decoded {
@@ -3030,11 +3052,9 @@ impl Core {
         self.tree
             .element(id)
             .filter(|element| element.svg && element.tag == "svg" && self.styles[id].is_some())?;
-        Some(vector::build(
-            &vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref()),
-            [0.0, 0.0],
-            self.env.scale,
-        ))
+        let mut markup = vector::markup(&self.tree, &self.styles, id, size, self.measurer.as_ref());
+        self.resolve_sources(&mut markup);
+        Some(vector::build(&markup, [0.0, 0.0], self.env.scale))
     }
 
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
