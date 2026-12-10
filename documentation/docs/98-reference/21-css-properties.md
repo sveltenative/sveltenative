@@ -300,14 +300,16 @@ These properties are not supported:
 
 ## CSS Inline
 
-| Property         | Values                                                                                                       | Not supported |
-| ---------------- | ------------------------------------------------------------------------------------------------------------ | ------------- |
-| `line-height`    | `normal`, `<number>`, `<length>`, `<percentage>`                                                             |               |
-| `vertical-align` | `baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, `<percentage>`, `<length>` |               |
+| Property             | Values                                                                                                              | Not supported |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `alignment-baseline` | `baseline`, `alphabetic`, `ideographic`, `middle`, `central`, `mathematical`, `text-before-edge`, `text-after-edge` |               |
+| `baseline-shift`     | `<length-percentage>`, `sub`, `super`, `baseline`                                                                   |               |
+| `line-height`        | `normal`, `<number>`, `<length>`, `<percentage>`                                                                    |               |
+| `vertical-align`     | `baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, `<percentage>`, `<length>`        |               |
 
 These properties are not supported:
 
-`alignment-baseline`, `baseline-shift`, `baseline-source`, `initial-letter`, `initial-letter-align`, `text-box`, `text-box-edge`, `text-box-trim`
+`baseline-source`, `initial-letter`, `initial-letter-align`, `text-box`, `text-box-edge`, `text-box-trim`
 
 ## CSS Lists and Counters
 
