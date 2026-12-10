@@ -1493,6 +1493,13 @@ impl Layout<'_> {
                 Control::TextArea => bottom,
                 Control::TextField => centered(),
             },
+            _ if self
+                .tree
+                .element(element)
+                .is_some_and(crate::tree::Element::is_menu_list) =>
+            {
+                centered()
+            }
             _ => {
                 let flex_like = matches!(
                     style.display,

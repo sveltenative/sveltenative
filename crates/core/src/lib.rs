@@ -92,6 +92,10 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "lang",
     "cellpadding",
     "border",
+    "selected",
+    "multiple",
+    "size",
+    "label",
 ];
 
 fn stale(code: u32, id: NodeId) {
@@ -421,7 +425,11 @@ impl Core {
 
     pub fn pseudo_node(&mut self, id: NodeId, tag: &str) -> Option<NodeId> {
         self.update();
-        let input = self.tree.element(id)?.labeled_input();
+        let element = self.tree.element(id)?;
+        if !element.svg && matches!(element.tag.as_str(), "select" | "optgroup") {
+            return None;
+        }
+        let input = element.labeled_input();
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -555,7 +563,12 @@ impl Core {
     fn content_changed(&mut self, parent: NodeId) {
         let mut current = Some(parent);
         while let Some(id) = current {
-            if auto_direction(&self.tree, id).is_some() {
+            if auto_direction(&self.tree, id).is_some()
+                || self
+                    .tree
+                    .element(id)
+                    .is_some_and(|element| element.tag == "select" && !element.svg)
+            {
                 self.invalidate(id, RESTYLE_SUBTREE);
             }
             current = self.tree.get(id).and_then(|node| node.parent);
@@ -1117,6 +1130,13 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
         if STATE_ATTRIBUTES.contains(&name) {
             self.element_changed(id);
+            if self
+                .tree
+                .element(id)
+                .is_some_and(|element| matches!(element.tag.as_str(), "option" | "optgroup"))
+            {
+                self.content_changed(id);
+            }
         } else {
             self.attribute_restyle(id, name, before);
         }
@@ -3720,6 +3740,20 @@ impl Core {
 
     pub fn absolute_fragments(&mut self, id: NodeId) -> Vec<Frame> {
         self.update();
+        if self
+            .tree
+            .get(id)
+            .is_some_and(|node| matches!(node.kind, Kind::Text(_)))
+            && std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
+                .take(3)
+                .any(|id| {
+                    self.tree
+                        .element(id)
+                        .is_some_and(|element| element.tag == "select" && !element.svg)
+                })
+        {
+            return Vec::new();
+        }
         let fragments = self.fragments(id);
         let Some(class) = fragments.first().map(|fragment| fragment.paint.class()) else {
             return Vec::new();

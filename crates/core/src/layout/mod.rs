@@ -979,6 +979,17 @@ impl<'a> Layout<'a> {
         if let Some(input) = element.and_then(crate::tree::Element::labeled_input) {
             self.size_labeled(id, input, style, &mut node_style);
         }
+        if let Some(element) = element.filter(|element| element.tag == "select" && !element.svg) {
+            self.size_select(id, element.is_menu_list(), style, &mut node_style);
+        } else if is_pseudo(id)
+            && let Some(select) = self.tree.node(id).parent.filter(|&select| {
+                self.tree
+                    .element(select)
+                    .is_some_and(crate::tree::Element::is_menu_list)
+            })
+        {
+            self.size_menu_label(select, style, &mut node_style);
+        }
         if id == HTML && node_style.display == TaffyDisplay::Block {
             node_style.display = TaffyDisplay::FlowRoot;
         }
@@ -1342,6 +1353,10 @@ impl<'a> Layout<'a> {
                         .is_some_and(|element| element.tag == "summary")
                 })
             });
+        let menu = self
+            .tree
+            .element(id)
+            .is_some_and(crate::tree::Element::is_menu_list);
         let lifted = if id == HTML {
             self.state
                 .top_layer
@@ -1356,6 +1371,7 @@ impl<'a> Layout<'a> {
             .children(id)
             .filter(move |&child| {
                 Some(child) != outside
+                    && (!menu || is_pseudo(child))
                     && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
                     && !self.state.is_lifted(self.tree, child)
             })
@@ -1790,6 +1806,105 @@ impl<'a> Layout<'a> {
             self.lay_out_foreign(b, output.size);
         }
         output
+    }
+
+    fn size_select(
+        &mut self,
+        id: NodeId,
+        menu: bool,
+        style: &ComputedStyle,
+        node: &mut taffy::Style,
+    ) {
+        let edges = |style: &ComputedStyle, a: usize, b: usize| {
+            if style.box_sizing == taffy::BoxSizing::BorderBox {
+                style.padding[a].px + style.padding[b].px + style.border(a) + style.border(b)
+            } else {
+                0.0
+            }
+        };
+        if style.width.is_none() && !style.display.is_inline_level() {
+            node.size.width = Dimension::fit_content();
+        }
+        if menu {
+            node.display = TaffyDisplay::Flex;
+            if style.min_height.is_none() {
+                let font = self.state.fonts.id(style, self.measurer);
+                let line = style.used_line_height(self.state.fonts.metrics(font).line_height);
+                let inner = if style.appearance { 2.0 } else { 0.0 };
+                node.min_size.height =
+                    LengthPercentageAuto::length(line + inner + edges(style, 0, 2));
+            }
+            return;
+        }
+        if style.height.is_some() {
+            return;
+        }
+        let Some(element) = self.tree.element(id) else {
+            return;
+        };
+        let rows = element.display_size() as f32;
+        let mut item: f32 = 0.0;
+        let mut items: Vec<NodeId> = Vec::new();
+        for child in self.tree.element_children(id) {
+            match self.tree.element(child).map(|element| element.tag.as_str()) {
+                Some("option") => items.push(child),
+                Some("optgroup") => {
+                    items.push(child);
+                    items.extend(self.tree.element_children(child).filter(|&option| {
+                        self.tree
+                            .element(option)
+                            .is_some_and(|element| element.tag == "option")
+                    }));
+                }
+                _ => {}
+            }
+        }
+        for child in items {
+            let target = if self
+                .tree
+                .element(child)
+                .is_some_and(|element| element.tag == "optgroup")
+            {
+                self.tree.pseudo(child, Pseudo::Before)
+            } else {
+                Some(child)
+            };
+            let Some(option) = target.and_then(|target| self.style(target)) else {
+                continue;
+            };
+            if option.display == Display::None {
+                continue;
+            }
+            let font = self.state.fonts.id(option, self.measurer);
+            let line = option.used_line_height(self.state.fonts.metrics(font).line_height);
+            let floor = option.min_height.map_or(0.0, |min| min.px);
+            let content = line.max(floor);
+            item = item.max(
+                content
+                    + option.padding[0].px
+                    + option.padding[2].px
+                    + option.border(0)
+                    + option.border(2),
+            );
+        }
+        if item == 0.0 {
+            let font = self.state.fonts.id(style, self.measurer);
+            item = style.used_line_height(self.state.fonts.metrics(font).line_height) + 1.0;
+        }
+        node.size.height = Dimension::length(item * rows + edges(style, 0, 2));
+    }
+
+    fn size_menu_label(&mut self, select: NodeId, style: &ComputedStyle, node: &mut taffy::Style) {
+        let font = self.state.fonts.id(style, self.measurer);
+        let mut widest: f32 = 0.0;
+        for option in self.tree.options(select) {
+            let mut label = self.tree.option_label(option);
+            if self.tree.node(option).parent != Some(select) {
+                label.insert_str(0, "    ");
+            }
+            widest = widest.max(self.state.fonts.width(font, &label, style, self.measurer));
+        }
+        node.size.width = Dimension::length((widest - 1e-3).ceil().max(0.0));
     }
 
     fn size_labeled(

@@ -490,7 +490,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
 - The core ignores images in `content` and `@counter-style` rules.
 - `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
-- A `<select>` with no options collapses to its borders, while Chromium keeps room for the drop-down arrow.
 - Only the darwin-arm64 binding has run, while the darwin-x64 and linux-x64-gnu bindings build but are untested. There is no binding for Windows or for Linux on arm64.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.

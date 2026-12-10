@@ -300,11 +300,13 @@ fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> b
         return true;
     }
     tag == "option"
-        && tree
-            .node(id)
-            .parent
-            .and_then(|parent| tree.element(parent))
-            .is_some_and(|parent| parent.tag == "optgroup" && parent.attr("disabled").is_some())
+        && std::iter::successors(tree.node(id).parent, |&parent| tree.node(parent).parent)
+            .take(2)
+            .filter_map(|parent| tree.element(parent))
+            .any(|parent| {
+                matches!(parent.tag.as_str(), "optgroup" | "select")
+                    && parent.attr("disabled").is_some()
+            })
 }
 
 fn in_closed_details(tree: &Tree, id: NodeId) -> bool {
@@ -1363,7 +1365,14 @@ impl Accessibility {
         forced: bool,
     ) -> Vec<NodeId> {
         let mut out = Vec::new();
-        let mut children: Vec<NodeId> = names.tree.children(id).collect();
+        let internal = names.tree.element(id).is_some_and(|element| {
+            !element.svg && matches!(element.tag.as_str(), "select" | "optgroup")
+        });
+        let mut children: Vec<NodeId> = names
+            .tree
+            .children(id)
+            .filter(|&child| !internal || !is_pseudo(child))
+            .collect();
         if names
             .core
             .style(id)
@@ -1496,7 +1505,9 @@ impl Accessibility {
         }
         let disabled = natively_disabled(tree, id, element, ctx);
         let visible = option_like || shown(style);
-        let focusable = !blocked && !disabled && visible && self.focusable(names, id, element, ctx);
+        let option = element.tag == "option" && ctx.in_select.is_some();
+        let focusable =
+            !blocked && (option || !disabled) && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
@@ -1930,9 +1941,11 @@ impl Accessibility {
                     Some(parent)
                 }
             });
-            let selected =
-                select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
-            node.set_selected(selected);
+            if !disabled {
+                let selected =
+                    select.is_some_and(|select| name::selected_options(tree, select).contains(&id));
+                node.set_selected(selected);
+            }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
                 Some(value) => node.set_selected(value.trim().eq_ignore_ascii_case("true")),
@@ -2096,7 +2109,7 @@ impl Accessibility {
         {
             node.set_modal();
         }
-        if tag == "select" && role::is_multiline_select(element)
+        if tag == "select" && element.attr("multiple").is_some()
             || is_true(element, "aria-multiselectable")
         {
             node.set_multiselectable();

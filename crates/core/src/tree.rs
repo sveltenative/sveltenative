@@ -201,6 +201,29 @@ impl Element {
         }
     }
 
+    pub fn display_size(&self) -> u32 {
+        let size = self
+            .attr("size")
+            .and_then(|size| {
+                size.trim_matches(|c: char| c.is_ascii_whitespace())
+                    .parse::<u32>()
+                    .ok()
+            })
+            .filter(|&size| size > 0);
+        size.unwrap_or(if self.attr("multiple").is_some() {
+            4
+        } else {
+            1
+        })
+    }
+
+    pub fn is_menu_list(&self) -> bool {
+        self.tag == "select"
+            && !self.svg
+            && self.attr("multiple").is_none()
+            && self.display_size() <= 1
+    }
+
     pub fn labeled_input(&self) -> Option<LabeledInput> {
         if self.tag != "input" || self.svg {
             return None;
@@ -503,6 +526,96 @@ impl Tree {
                 }
                 _ => false,
             }
+    }
+
+    pub fn options(&self, select: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for child in self.element_children(select) {
+            match self.element(child).map(|element| element.tag.as_str()) {
+                Some("option") => out.push(child),
+                Some("optgroup") => out.extend(self.element_children(child).filter(|&option| {
+                    self.element(option)
+                        .is_some_and(|element| element.tag == "option")
+                })),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub fn selected_options(&self, select: NodeId) -> Vec<NodeId> {
+        let Some(element) = self.element(select) else {
+            return Vec::new();
+        };
+        let options = self.options(select);
+        let mut selected: Vec<NodeId> = options
+            .iter()
+            .copied()
+            .filter(|&option| {
+                self.element(option)
+                    .is_some_and(|option| option.attr("selected").is_some())
+            })
+            .collect();
+        if element.attr("multiple").is_some() {
+            return selected;
+        }
+        if selected.len() > 1 {
+            selected.drain(..selected.len() - 1);
+        }
+        if selected.is_empty()
+            && element.display_size() == 1
+            && let Some(&first) = options.iter().find(|&&option| !self.is_disabled(option))
+        {
+            selected.push(first);
+        }
+        selected
+    }
+
+    pub fn is_selected(&self, option: NodeId) -> bool {
+        let mut parent = self.node(option).parent;
+        if parent
+            .and_then(|id| self.element(id))
+            .is_some_and(|element| element.tag == "optgroup")
+        {
+            parent = parent.and_then(|id| self.node(id).parent);
+        }
+        match parent.filter(|&id| {
+            self.element(id)
+                .is_some_and(|element| element.tag == "select")
+        }) {
+            Some(select) => self.selected_options(select).contains(&option),
+            None => self
+                .element(option)
+                .is_some_and(|element| element.attr("selected").is_some()),
+        }
+    }
+
+    pub fn option_label(&self, option: NodeId) -> String {
+        if let Some(label) = self
+            .element(option)
+            .and_then(|element| element.attr("label"))
+            .filter(|label| !label.is_empty())
+        {
+            return label.to_owned();
+        }
+        let mut text = String::new();
+        let mut stack: Vec<NodeId> = self.children(option).collect();
+        stack.reverse();
+        while let Some(id) = stack.pop() {
+            match &self.node(id).kind {
+                Kind::Text(value) => text.push_str(value),
+                Kind::Element(element) if element.tag != "script" && !element.svg => {
+                    let start = stack.len();
+                    stack.extend(self.children(id).filter(|&child| !is_pseudo(child)));
+                    stack[start..].reverse();
+                }
+                _ => {}
+            }
+        }
+        text.split(|c: char| c.is_ascii_whitespace())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn in_disabled_fieldset(&self, id: NodeId) -> bool {
