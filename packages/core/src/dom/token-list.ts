@@ -62,63 +62,97 @@ export const SANDBOX_FLAGS: ReadonlySet<string> = new Set([
   "allow-top-navigation-by-user-activation",
 ]);
 
+type ListState = {
+  owner: Owner;
+  attribute: string;
+  supported: ReadonlySet<string> | null;
+  indexed: number;
+};
+
+const states = new WeakMap<DOMTokenList, ListState>();
+
+function stateOf(list: DOMTokenList): ListState {
+  const state = states.get(list);
+  if (state == null) throw new TypeError("Illegal invocation");
+  return state;
+}
+
+function tokensOf(list: DOMTokenList): Array<string> {
+  const { owner, attribute } = stateOf(list);
+  const value = owner.getAttribute(attribute) ?? "";
+  return [
+    ...new Set(value.split(/[\t\n\f\r ]+/).filter((token) => token !== "")),
+  ];
+}
+
+function write(list: DOMTokenList, tokens: Array<string>): void {
+  const { owner, attribute } = stateOf(list);
+  owner.setAttribute(attribute, tokens.join(" "));
+}
+
+export function syncIndices(list: DOMTokenList): void {
+  const state = stateOf(list);
+  const tokens = tokensOf(list);
+  for (let index = state.indexed; index < tokens.length; index++)
+    Object.defineProperty(list, index, {
+      configurable: true,
+      enumerable: true,
+      get: () => tokensOf(list)[index],
+    });
+  for (let index = tokens.length; index < state.indexed; index++)
+    Reflect.deleteProperty(list, index);
+  state.indexed = tokens.length;
+}
+
 export class DOMTokenList {
-  private readonly owner: Owner;
-  private readonly attribute: string;
-  private readonly supported: ReadonlySet<string> | null;
+  [index: number]: string | undefined;
 
   constructor(
     owner: Owner,
     attribute: string,
     supported: ReadonlySet<string> | null = null,
   ) {
-    this.owner = owner;
-    this.attribute = attribute;
-    this.supported = supported;
-  }
-
-  private tokens(): Array<string> {
-    const value = this.owner.getAttribute(this.attribute) ?? "";
-    return [
-      ...new Set(value.split(/[\t\n\f\r ]+/).filter((token) => token !== "")),
-    ];
-  }
-
-  private write(tokens: Array<string>): void {
-    this.owner.setAttribute(this.attribute, tokens.join(" "));
+    states.set(this, { owner, attribute, supported, indexed: 0 });
+    syncIndices(this);
   }
 
   get length(): number {
-    return this.tokens().length;
+    return tokensOf(this).length;
   }
 
   get value(): string {
-    return this.owner.getAttribute(this.attribute) ?? "";
+    const { owner, attribute } = stateOf(this);
+    return owner.getAttribute(attribute) ?? "";
   }
 
   set value(value: string) {
-    this.owner.setAttribute(this.attribute, value);
+    const { owner, attribute } = stateOf(this);
+    owner.setAttribute(attribute, value);
   }
 
   item(index: number): string | null {
-    return this.tokens()[index] ?? null;
+    return tokensOf(this)[index] ?? null;
   }
 
   contains(token: string): boolean {
-    return this.tokens().includes(token);
+    return tokensOf(this).includes(token);
   }
 
   add(...tokens: Array<string>): void {
     for (const token of tokens) invalid(token, "add");
-    const list = this.tokens();
+    const list = tokensOf(this);
     for (const token of tokens) if (!list.includes(token)) list.push(token);
-    this.write(list);
+    write(this, list);
   }
 
   remove(...tokens: Array<string>): void {
     for (const token of tokens) invalid(token, "remove");
-    if (this.owner.getAttribute(this.attribute) == null) return;
-    this.write(this.tokens().filter((token) => !tokens.includes(token)));
+    const { owner, attribute } = stateOf(this);
+    if (owner.getAttribute(attribute) == null) return;
+    write(
+      this,
+      tokensOf(this).filter((token) => !tokens.includes(token)),
+    );
   }
 
   toggle(token: string, isForced?: boolean): boolean {
@@ -138,41 +172,42 @@ export class DOMTokenList {
   replace(token: string, next: string): boolean {
     invalid(token, "replace");
     invalid(next, "replace");
-    const list = this.tokens();
+    const list = tokensOf(this);
     const index = list.indexOf(token);
     if (index === -1) return false;
     const replaced = list
       .map((item) => (item === token ? next : item))
       .filter((item, position, all) => all.indexOf(item) === position);
-    this.write(replaced);
+    write(this, replaced);
     return true;
   }
 
   supports(token: string): boolean {
-    if (this.supported == null)
+    const { supported } = stateOf(this);
+    if (supported == null)
       throw new TypeError(
         `${context("supports")}DOMTokenList has no supported tokens.`,
       );
-    return this.supported.has(token.toLowerCase());
+    return supported.has(token.toLowerCase());
   }
 
   forEach(
     callback: (value: string, index: number, list: DOMTokenList) => void,
   ): void {
-    for (const [index, token] of this.tokens().entries())
+    for (const [index, token] of tokensOf(this).entries())
       callback(token, index, this);
   }
 
   entries(): IterableIterator<[number, string]> {
-    return this.tokens().entries();
+    return tokensOf(this).entries();
   }
 
   keys(): IterableIterator<number> {
-    return this.tokens().keys();
+    return tokensOf(this).keys();
   }
 
   values(): IterableIterator<string> {
-    return this.tokens().values();
+    return tokensOf(this).values();
   }
 
   toString(): string {
@@ -183,3 +218,8 @@ export class DOMTokenList {
     return this.values();
   }
 }
+
+Object.defineProperty(DOMTokenList.prototype, Symbol.toStringTag, {
+  configurable: true,
+  value: "DOMTokenList",
+});

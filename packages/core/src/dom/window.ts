@@ -4,6 +4,7 @@ import {
   beginFrame,
   didRequestClose,
   document,
+  elementWithId,
   flush,
   html,
   HTMLDocument,
@@ -13,6 +14,7 @@ import {
   onLayout,
   scrollToFragment,
   selection,
+  slots,
   SNCharacterData,
   SNComment,
   SNDocument,
@@ -22,7 +24,6 @@ import {
   SNText,
   SVGAnimatedString,
 } from "#renderer";
-import { ValidityState } from "#validity";
 import { callHost, hasHostChannel, onHostEvent } from "#web/channel";
 import {
   ClipboardEvent,
@@ -38,7 +39,11 @@ import {
   serialize,
   serializeMessage,
 } from "#web/clone";
-import { hostDataStore, StorageManager } from "#web/data-store";
+import {
+  createStorageManager,
+  hostDataStore,
+  StorageManager,
+} from "#web/data-store";
 import {
   CustomEvent,
   dispatch,
@@ -52,22 +57,27 @@ import {
   InputEvent,
   KeyboardEvent,
   makePassiveByDefault,
+  MediaQueryListEvent,
   MouseEvent,
   PageTransitionEvent,
   PointerEvent,
   PopStateEvent,
   SnapEvent,
   SubmitEvent,
+  ToggleEvent,
   Touch,
   TouchEvent,
   TouchList,
+  trust,
   UIEvent,
   uncaughtEvent,
   userActivation,
   UserActivation,
   withEventHandlers,
 } from "#web/events";
+import { FileList } from "#web/form-data";
 import { DOMRectReadOnly } from "#web/geometry";
+import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { installSharing } from "#web/share";
 import { installAnimations } from "./animation.ts";
@@ -76,16 +86,21 @@ import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
+import { PermissionsPolicy } from "./document-members.ts";
+import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
 import { installFrames } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installScripts } from "./script.ts";
-import { Range, Selection } from "./selection.ts";
+import { CaretPosition, Range, Selection } from "./selection.ts";
+import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
 import { installStyleSheets } from "./stylesheet.ts";
-import { installSvgText } from "./svg-text.ts";
+import { installSvg } from "./svg-dom.ts";
+import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
+import { ValidityState } from "./validity-state.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Entry = {
@@ -120,20 +135,23 @@ function withoutHash(url: URL): string {
 }
 
 function fireOnWindow(event: Event): void {
-  event.isTrusted = true;
+  trust(event);
   dispatch(windowTarget, event);
 }
 
 function followFragment(url: URL): void {
   const id = decodeURIComponent(url.hash.slice(1));
-  const target =
-    id === ""
-      ? undefined
-      : document.querySelectorAll("[id]").find((element) => element.id === id);
-  scrollToFragment(target ?? null, id === "" || id === "top");
+  const target = id === "" ? null : elementWithId(html, id);
+  scrollToFragment(target, id === "" || id === "top");
 }
 
-class History {
+function illegalConstructor(name: string): TypeError {
+  return new TypeError(`Failed to construct '${name}': Illegal constructor`);
+}
+
+const INTERNAL = Symbol("window");
+
+class SessionHistory {
   entries: Array<Entry> = [];
   index = 0;
   document = 0;
@@ -165,18 +183,6 @@ class History {
     if (value !== "auto" && value !== "manual") return;
     this.current.scrollRestoration = value;
     this.save();
-  }
-
-  pushState(state: unknown, _unused: string, url?: string | URL | null): void {
-    this.add(state, url, false);
-  }
-
-  replaceState(
-    state: unknown,
-    _unused: string,
-    url?: string | URL | null,
-  ): void {
-    this.add(state, url, true);
   }
 
   add(
@@ -293,7 +299,61 @@ class History {
   }
 }
 
-const history = new History();
+const session = new SessionHistory();
+const histories = slotted<SessionHistory>();
+
+class History {
+  constructor(token?: symbol) {
+    if (token !== INTERNAL) throw illegalConstructor("History");
+    histories.slots.set(this, session);
+  }
+
+  get length(): number {
+    return histories.slot(this).length;
+  }
+
+  get scrollRestoration(): ScrollRestoration {
+    return histories.slot(this).scrollRestoration;
+  }
+
+  set scrollRestoration(value: string) {
+    histories.slot(this).scrollRestoration = value;
+  }
+
+  get state(): unknown {
+    return histories.slot(this).state;
+  }
+
+  back(): void {
+    histories.slot(this).back();
+  }
+
+  forward(): void {
+    histories.slot(this).forward();
+  }
+
+  go(delta = 0): void {
+    histories.slot(this).go(delta);
+  }
+
+  pushState(state: unknown, unused: string, url?: string | URL | null): void {
+    histories.slot(this).add(state, url, false);
+    void unused;
+  }
+
+  replaceState(
+    state: unknown,
+    unused: string,
+    url?: string | URL | null,
+  ): void {
+    histories.slot(this).add(state, url, true);
+    void unused;
+  }
+}
+
+idl(History);
+
+const history = new History(INTERNAL);
 
 function queueHashChange(oldURL: URL, newURL: URL): void {
   setTimeout(() => {
@@ -314,112 +374,139 @@ function unload(url: URL, commit: () => void): void {
 }
 
 function navigate(href: string, isReplace: boolean): void {
-  const current = history.current.url;
+  const current = session.current.url;
   const next = new URL(href, current);
   if (next.origin !== current.origin) {
     connected().openURL?.(next.href);
     return;
   }
   if (withoutHash(next) === withoutHash(current) && next.hash !== "") {
-    history.add(null, next, isReplace);
+    session.add(null, next, isReplace);
     followFragment(next);
     fireOnWindow(new PopStateEvent("popstate", { state: null }));
     if (next.hash !== current.hash) queueHashChange(current, next);
     return;
   }
   unload(next, () => {
-    history.put(
+    session.put(
       { url: next, state: null, document: 0, scrollRestoration: "auto" },
       isReplace,
     );
   });
 }
 
+function navigateTo(edit: (url: URL) => void): void {
+  const next = new URL(session.current.url);
+  edit(next);
+  navigate(next.href, false);
+}
+
+const LOCATION_MEMBERS: PropertyDescriptorMap =
+  Object.getOwnPropertyDescriptors({
+    get ancestorOrigins(): Array<string> {
+      return [];
+    },
+    get href(): string {
+      return session.current.url.href;
+    },
+    set href(value: string) {
+      navigate(value, false);
+    },
+    get origin(): string {
+      return session.current.url.origin;
+    },
+    get protocol(): string {
+      return session.current.url.protocol;
+    },
+    set protocol(value: string) {
+      navigateTo((url) => {
+        url.protocol = value;
+      });
+    },
+    get host(): string {
+      return session.current.url.host;
+    },
+    set host(value: string) {
+      navigateTo((url) => {
+        url.host = value;
+      });
+    },
+    get hostname(): string {
+      return session.current.url.hostname;
+    },
+    set hostname(value: string) {
+      navigateTo((url) => {
+        url.hostname = value;
+      });
+    },
+    get port(): string {
+      return session.current.url.port;
+    },
+    set port(value: string) {
+      navigateTo((url) => {
+        url.port = value;
+      });
+    },
+    get pathname(): string {
+      return session.current.url.pathname;
+    },
+    set pathname(value: string) {
+      navigateTo((url) => {
+        url.pathname = value;
+      });
+    },
+    get search(): string {
+      return session.current.url.search;
+    },
+    set search(value: string) {
+      navigateTo((url) => {
+        url.search = value;
+      });
+    },
+    get hash(): string {
+      return session.current.url.hash;
+    },
+    set hash(value: string) {
+      navigateTo((url) => {
+        url.hash = value;
+      });
+    },
+    assign(url: string | URL): void {
+      navigate(String(url), false);
+    },
+    reload(): void {
+      session.go(0);
+    },
+    replace(url: string | URL): void {
+      navigate(String(url), true);
+    },
+    toString(): string {
+      return session.current.url.href;
+    },
+  });
+
+for (const descriptor of Object.values(LOCATION_MEMBERS)) {
+  descriptor.configurable = false;
+  if ("value" in descriptor) descriptor.writable = false;
+}
+
 class Location {
-  private get url(): URL {
-    return history.current.url;
-  }
-
-  get href(): string {
-    return this.url.href;
-  }
-
-  set href(value: string) {
-    navigate(value, false);
-  }
-
-  get origin(): string {
-    return this.url.origin;
-  }
-
-  get protocol(): string {
-    return this.url.protocol;
-  }
-
-  get host(): string {
-    return this.url.host;
-  }
-
-  get hostname(): string {
-    return this.url.hostname;
-  }
-
-  get port(): string {
-    return this.url.port;
-  }
-
-  get pathname(): string {
-    return this.url.pathname;
-  }
-
-  set pathname(value: string) {
-    const next = new URL(this.url);
-    next.pathname = value;
-    navigate(next.href, false);
-  }
-
-  get search(): string {
-    return this.url.search;
-  }
-
-  set search(value: string) {
-    const next = new URL(this.url);
-    next.search = value;
-    navigate(next.href, false);
-  }
-
-  get hash(): string {
-    return this.url.hash;
-  }
-
-  set hash(value: string) {
-    const next = new URL(this.url);
-    next.hash = value;
-    navigate(next.href, false);
-  }
-
-  get ancestorOrigins(): Array<string> {
-    return [];
-  }
-
-  assign(url: string | URL): void {
-    navigate(String(url), false);
-  }
-
-  replace(url: string | URL): void {
-    navigate(String(url), true);
-  }
-
-  reload(): void {
-    history.go(0);
-  }
-
-  toString(): string {
-    return this.href;
+  constructor(token?: symbol) {
+    if (token !== INTERNAL) throw illegalConstructor("Location");
+    Object.defineProperties(this, {
+      valueOf: { value: Reflect.get(Object.prototype, "valueOf") as unknown },
+      ...LOCATION_MEMBERS,
+      [Symbol.toPrimitive]: { value: undefined },
+    });
   }
 }
 
-const location = new Location();
+idl(Location);
+
+const location = new Location(INTERNAL) as Location & {
+  href: string;
+  origin: string;
+};
 
 const reporting = { isActive: false };
 
@@ -444,27 +531,36 @@ function reportError(error: unknown): void {
   }
 }
 
-type MediaListener = (event: Event) => void;
+const mediaQueries = slotted<{ media: string; matches: boolean }>();
 
 class MediaQueryList extends EventTarget {
-  readonly media: string;
-  matches: boolean;
-  onchange: MediaListener | null = null;
+  declare onchange: ((event: Event) => void) | null;
 
-  constructor(media: string) {
+  constructor(token?: symbol, media = "") {
     super();
-    this.media = media;
-    this.matches = doesMediaMatch(media);
+    if (token !== INTERNAL) throw illegalConstructor("MediaQueryList");
+    mediaQueries.slots.set(this, { media, matches: doesMediaMatch(media) });
   }
 
-  addListener(listener: MediaListener): void {
-    this.addEventListener("change", listener);
+  get media(): string {
+    return mediaQueries.slot(this).media;
   }
 
-  removeListener(listener: MediaListener): void {
-    this.removeEventListener("change", listener);
+  get matches(): boolean {
+    return mediaQueries.slot(this).matches;
+  }
+
+  addListener(listener: ((event: Event) => void) | null): void {
+    if (listener != null) this.addEventListener("change", listener);
+  }
+
+  removeListener(listener: ((event: Event) => void) | null): void {
+    if (listener != null) this.removeEventListener("change", listener);
   }
 }
+
+withEventHandlers(MediaQueryList, ["change"]);
+idl(MediaQueryList);
 
 function doesMediaMatch(media: string): boolean {
   return nativeHost()?.mediaMatches?.(media) ?? false;
@@ -473,7 +569,7 @@ function doesMediaMatch(media: string): boolean {
 const mediaLists = new Set<WeakRef<MediaQueryList>>();
 
 function matchMedia(media: string): MediaQueryList {
-  const list = new MediaQueryList(media);
+  const list = new MediaQueryList(INTERNAL, media);
   mediaLists.add(new WeakRef(list));
   return list;
 }
@@ -492,76 +588,130 @@ function refreshMedia(): void {
       mediaLists.delete(reference);
       continue;
     }
-    const isMatches = doesMediaMatch(list.media);
-    if (isMatches === list.matches) continue;
-    list.matches = isMatches;
-    const event = new Event("change");
-    Object.assign(event, { matches: isMatches, media: list.media });
-    list.dispatchEvent(event);
+    const query = mediaQueries.slot(list);
+    const isMatches = doesMediaMatch(query.media);
+    if (isMatches === query.matches) continue;
+    query.matches = isMatches;
+    list.dispatchEvent(
+      new MediaQueryListEvent("change", {
+        matches: isMatches,
+        media: query.media,
+      }),
+    );
   }
 }
 
-type Size = { inlineSize: number; blockSize: number };
-type ResizeEntry = {
+const sizes = slotted<{ inlineSize: number; blockSize: number }>();
+
+class ResizeObserverSize {
+  constructor(token?: symbol, inlineSize = 0, blockSize = 0) {
+    if (token !== INTERNAL) throw illegalConstructor("ResizeObserverSize");
+    sizes.slots.set(this, { inlineSize, blockSize });
+  }
+
+  get inlineSize(): number {
+    return sizes.slot(this).inlineSize;
+  }
+
+  get blockSize(): number {
+    return sizes.slot(this).blockSize;
+  }
+}
+
+idl(ResizeObserverSize);
+
+const resizeEntries = slotted<{
   target: SNElement;
   contentRect: DOMRectReadOnly;
-  borderBoxSize: Array<Size>;
-  contentBoxSize: Array<Size>;
-  devicePixelContentBoxSize: Array<Size>;
-};
+  boxSize: ReadonlyArray<ResizeObserverSize>;
+}>();
+
+class ResizeObserverEntry {
+  constructor(token?: symbol, target?: SNElement) {
+    if (token !== INTERNAL || target == null)
+      throw illegalConstructor("ResizeObserverEntry");
+    const rect = target.getBoundingClientRect();
+    resizeEntries.slots.set(this, {
+      target,
+      contentRect: new DOMRectReadOnly(0, 0, rect.width, rect.height),
+      boxSize: Object.freeze([
+        new ResizeObserverSize(INTERNAL, rect.width, rect.height),
+      ]),
+    });
+  }
+
+  get target(): SNElement {
+    return resizeEntries.slot(this).target;
+  }
+
+  get contentRect(): DOMRectReadOnly {
+    return resizeEntries.slot(this).contentRect;
+  }
+
+  get contentBoxSize(): ReadonlyArray<ResizeObserverSize> {
+    return resizeEntries.slot(this).boxSize;
+  }
+
+  get borderBoxSize(): ReadonlyArray<ResizeObserverSize> {
+    return resizeEntries.slot(this).boxSize;
+  }
+
+  get devicePixelContentBoxSize(): ReadonlyArray<ResizeObserverSize> {
+    return resizeEntries.slot(this).boxSize;
+  }
+}
+
+idl(ResizeObserverEntry);
+
+type ResizeCallback = (
+  entries: Array<ResizeObserverEntry>,
+  observer: ResizeObserver,
+) => void;
 
 const resizeObservers = new Set<ResizeObserver>();
+const resizes = slotted<{
+  callback: ResizeCallback;
+  sizes: Map<SNElement, string | null>;
+}>();
+
+function checkResize(observer: ResizeObserver): void {
+  const slot = resizes.slot(observer);
+  const entries: Array<ResizeObserverEntry> = [];
+  for (const [target, previous] of slot.sizes) {
+    const rect = target.getBoundingClientRect();
+    const key = `${rect.width}x${rect.height}`;
+    if (key === previous) continue;
+    slot.sizes.set(target, key);
+    entries.push(new ResizeObserverEntry(INTERNAL, target));
+  }
+  if (entries.length > 0) slot.callback(entries, observer);
+}
 
 class ResizeObserver {
-  private readonly callback: (
-    entries: Array<ResizeEntry>,
-    observer: ResizeObserver,
-  ) => void;
+  constructor(callback: ResizeCallback) {
+    resizes.slots.set(this, { callback, sizes: new Map() });
+  }
 
-  private readonly sizes = new Map<SNElement, string | null>();
-
-  constructor(
-    callback: (entries: Array<ResizeEntry>, observer: ResizeObserver) => void,
-  ) {
-    this.callback = callback;
+  disconnect(): void {
+    resizes.slot(this).sizes.clear();
+    resizeObservers.delete(this);
   }
 
   observe(target: SNElement): void {
-    if (!this.sizes.has(target)) this.sizes.set(target, null);
+    const { sizes: observed } = resizes.slot(this);
+    if (!observed.has(target)) observed.set(target, null);
     resizeObservers.add(this);
     queueMicrotask(() => {
-      this.check();
+      checkResize(this);
     });
   }
 
   unobserve(target: SNElement): void {
-    this.sizes.delete(target);
-  }
-
-  disconnect(): void {
-    this.sizes.clear();
-    resizeObservers.delete(this);
-  }
-
-  check(): void {
-    const entries: Array<ResizeEntry> = [];
-    for (const [target, previous] of this.sizes) {
-      const rect = target.getBoundingClientRect();
-      const key = `${rect.width}x${rect.height}`;
-      if (key === previous) continue;
-      this.sizes.set(target, key);
-      const size = [{ inlineSize: rect.width, blockSize: rect.height }];
-      entries.push({
-        target,
-        contentRect: new DOMRectReadOnly(0, 0, rect.width, rect.height),
-        borderBoxSize: size,
-        contentBoxSize: size,
-        devicePixelContentBoxSize: size,
-      });
-    }
-    if (entries.length > 0) this.callback(entries, this);
+    resizes.slot(this).sizes.delete(target);
   }
 }
+
+idl(ResizeObserver);
 
 const rendering = { isQueued: false };
 
@@ -571,7 +721,7 @@ onLayout(() => {
   queueMicrotask(() => {
     rendering.isQueued = false;
     refreshMedia();
-    for (const observer of resizeObservers) observer.check();
+    for (const observer of resizeObservers) checkResize(observer);
   });
 });
 
@@ -587,13 +737,13 @@ export function getComputedStyle(
     const slot = HIGHLIGHTED.indexOf(name);
     if (isSelection && slot !== -1) {
       const result = nativeHost()?.text?.(
-        JSON.stringify({ op: "highlight", node: element.nodeId }),
+        JSON.stringify({ op: "highlight", node: slots(element).nodeId }),
       );
       const colors =
         result == null ? null : (JSON.parse(result) as Array<string> | null);
       return colors?.[slot] ?? null;
     }
-    return nativeHost()?.computed?.(element.nodeId, name) ?? null;
+    return nativeHost()?.computed?.(slots(element).nodeId, name) ?? null;
   });
 }
 
@@ -607,26 +757,30 @@ function interfaceGlobals(): Record<string, unknown> {
     DocumentFragment: SNFragment,
     Document: SNDocument,
     HTMLDocument,
+    ...methodGlobals(),
     SVGAnimatedString,
     ShadowRoot: SNShadowRoot,
+    CaretPosition,
+    DOMTokenList,
+    FileList,
+    PermissionsPolicy,
   };
 }
 
 function scrollPosition(axis: "x" | "y"): number {
-  return html.scrollPosition[axis];
+  return slots(html).scrollPosition[axis];
 }
 
+const keyboard = { inset: 0 };
+
 class VisualViewport extends EventTarget {
-  keyboard = 0;
-  onresize: ((event: Event) => void) | null = null;
-  onscroll: ((event: Event) => void) | null = null;
+  declare onresize: ((event: Event) => void) | null;
+  declare onscroll: ((event: Event) => void) | null;
+  declare onscrollend: ((event: Event) => void) | null;
 
-  get width(): number {
-    return nativeHost()?.viewport?.()[0] ?? 0;
-  }
-
-  get height(): number {
-    return Math.max(0, (nativeHost()?.viewport?.()[1] ?? 0) - this.keyboard);
+  constructor(token?: symbol) {
+    super();
+    if (token !== INTERNAL) throw illegalConstructor("VisualViewport");
   }
 
   get offsetLeft(): number {
@@ -645,30 +799,41 @@ class VisualViewport extends EventTarget {
     return scrollPosition("y");
   }
 
+  get width(): number {
+    return nativeHost()?.viewport?.()[0] ?? 0;
+  }
+
+  get height(): number {
+    return Math.max(0, (nativeHost()?.viewport?.()[1] ?? 0) - keyboard.inset);
+  }
+
   get scale(): number {
     return 1;
   }
 }
 
-const visualViewport = new VisualViewport();
+withEventHandlers(VisualViewport, ["resize", "scroll", "scrollend"]);
+idl(VisualViewport);
+
+const visualViewport = new VisualViewport(INTERNAL);
 
 export function hasHistoryEntry(delta: number): boolean {
-  return history.entries[history.index + delta] != null;
+  return session.entries[session.index + delta] != null;
 }
 
 export function keyboardChanged(inset: number): void {
-  if (inset === visualViewport.keyboard) return;
-  visualViewport.keyboard = inset;
+  if (inset === keyboard.inset) return;
+  keyboard.inset = inset;
   keyboardMoved(inset);
   const event = new Event("resize");
-  event.isTrusted = true;
+  trust(event);
   dispatch(visualViewport, event);
 }
 
 export function viewportResized(): void {
   fireOnWindow(new Event("resize"));
   const event = new Event("resize");
-  event.isTrusted = true;
+  trust(event);
   dispatch(visualViewport, event);
 }
 
@@ -679,6 +844,65 @@ function windowScroll(
   html.scrollTo(x, y);
 }
 
+const navigators = slotted<Record<string, unknown>>();
+
+function navigatorMember(key: string, value: unknown): PropertyDescriptor {
+  if (typeof value !== "function") {
+    const get = function (this: object): unknown {
+      return navigators.slot(this)[key];
+    };
+    Object.defineProperty(get, "name", { value: `get ${key}` });
+    return { get, enumerable: true, configurable: true };
+  }
+  const method = function (this: object, ...args: Array<unknown>): unknown {
+    navigators.slot(this);
+    return Reflect.apply(
+      value as (...values: Array<unknown>) => unknown,
+      this,
+      args,
+    );
+  };
+  Object.defineProperty(method, "name", { value: key });
+  return {
+    value: method,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  };
+}
+
+class Navigator {
+  constructor(token?: symbol, fields: Record<string, unknown> = {}) {
+    if (token !== INTERNAL) throw illegalConstructor("Navigator");
+    navigators.slots.set(this, fields);
+    for (const [key, value] of Object.entries(fields))
+      Object.defineProperty(
+        Navigator.prototype,
+        key,
+        navigatorMember(key, value),
+      );
+  }
+}
+
+idl(Navigator);
+
+class Screen extends EventTarget {
+  constructor(token?: symbol) {
+    super();
+    if (token !== INTERNAL) throw illegalConstructor("Screen");
+  }
+
+  get width(): number {
+    return nativeHost()?.viewport?.()[0] ?? 0;
+  }
+
+  get height(): number {
+    return nativeHost()?.viewport?.()[1] ?? 0;
+  }
+}
+
+idl(Screen);
+
 function installStorageManager(): { storage?: StorageManager } {
   const store = hostDataStore(location.origin);
   if (store == null) return {};
@@ -687,15 +911,14 @@ function installStorageManager(): { storage?: StorageManager } {
     writable: true,
     configurable: true,
   });
-  return { storage: new StorageManager(store) };
+  return { storage: createStorageManager(store) };
 }
 
 export function installWindow(): void {
   const host = nativeHost();
-  history.load(initialURL());
+  session.load(initialURL());
   installFrames();
   installCanvas();
-  installSvgText();
   installMedia();
   installScripts();
   const define = (name: string, value: unknown): void => {
@@ -720,36 +943,32 @@ export function installWindow(): void {
       ? [...host.languages]
       : ["en-US"],
   );
-  define("navigator", {
-    userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
-    language: languages[0],
-    languages,
-    onLine: true,
-    cookieEnabled: true,
-    maxTouchPoints: 5,
-    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
-    platform: host?.platform ?? "",
-    vendor: "",
-    webdriver: false,
-    userActivation,
-    ...installSharing(host, () => location.href),
-    ...(hasHostChannel() &&
-      installClipboard({
-        platform: host?.platform ?? "",
-        hasFocus: () => document.hasFocus(),
-        baseURL: () => document.baseURI,
-        stage: stagedHtml,
-      })),
-    ...installStorageManager(),
-  });
-  define("screen", {
-    get width() {
-      return nativeHost()?.viewport?.()[0] ?? 0;
-    },
-    get height() {
-      return nativeHost()?.viewport?.()[1] ?? 0;
-    },
-  });
+  define(
+    "navigator",
+    new Navigator(INTERNAL, {
+      userAgent: `Mozilla/5.0 (${host?.platform ?? "native"}) SvelteNative`,
+      language: languages[0],
+      languages,
+      onLine: true,
+      cookieEnabled: true,
+      maxTouchPoints: 5,
+      hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+      platform: host?.platform ?? "",
+      vendor: "",
+      webdriver: false,
+      userActivation,
+      ...installSharing(host, () => location.href),
+      ...(hasHostChannel() &&
+        installClipboard({
+          platform: host?.platform ?? "",
+          hasFocus: () => document.hasFocus(),
+          baseURL: () => document.baseURI,
+          stage: stagedHtml,
+        })),
+      ...installStorageManager(),
+    }),
+  );
+  define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => {
       screenScale.value ??= Number(callHost("scale")) || null;
@@ -786,9 +1005,14 @@ export function installWindow(): void {
   define("Selection", Selection);
   define("Range", Range);
   define("ResizeObserver", ResizeObserver);
+  define("ResizeObserverEntry", ResizeObserverEntry);
+  define("ResizeObserverSize", ResizeObserverSize);
   define("MutationObserver", MutationObserver);
   define("MutationRecord", MutationRecord);
   define("MediaQueryList", MediaQueryList);
+  define("MediaQueryListEvent", MediaQueryListEvent);
+  define("Navigator", Navigator);
+  define("Screen", Screen);
   define("Location", Location);
   define("History", History);
   define("scrollTo", windowScroll);
@@ -850,6 +1074,7 @@ export function installWindow(): void {
     PageTransitionEvent,
     ErrorEvent,
     EventTarget,
+    ToggleEvent,
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
@@ -865,21 +1090,23 @@ export function installWindow(): void {
     ...installCustomElements(),
     ...installDialogs(),
     ...installCollections(),
+    ...installStyleMaps((element) => getComputedStyle(element)),
+    ...installSvg(),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   if (host == null) return;
   host.back = () => {
     if (didRequestClose()) return true;
-    if (history.index === 0) return false;
-    history.back();
+    if (session.index === 0) return false;
+    session.back();
     return true;
   };
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   host.visibility = (isHidden) => {
-    document.visibilityState = isHidden ? "hidden" : "visible";
+    slots(document).visibilityState = isHidden ? "hidden" : "visible";
     const event = new Event("visibilitychange", { bubbles: true });
-    event.isTrusted = true;
+    trust(event);
     dispatch(document, event);
     fireOnWindow(
       new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
@@ -888,6 +1115,3 @@ export function installWindow(): void {
     );
   };
 }
-
-withEventHandlers(MediaQueryList);
-withEventHandlers(VisualViewport);

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dom, internals } from "#headless-internals";
+import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document, flush } from "#renderer";
 import { pickerLabel } from "#temporal";
 import { resetActivation } from "#web/events";
@@ -48,8 +48,10 @@ it("labels temporal inputs with Chromium's en-US fields", () => {
 it("takes a textarea's default value from its child text", async () => {
   const app = render(Pickers);
   const { core } = internals(app);
-  const area = (id: string): number =>
-    document.querySelector(`#${id}`)?.nodeId ?? -1;
+  const area = (id: string): number => {
+    const found = document.querySelector(`#${id}`);
+    return found == null ? -1 : nodeIdOf(found);
+  };
   expect(core.attribute(area("static"), "value")).toBe("multi\nline");
   expect(core.attribute(area("dynamic"), "value")).toBe("first");
   const edit = document.querySelector("button");
@@ -79,7 +81,7 @@ it("asks the native picker and applies its choice like Chromium", async () => {
   }).toThrow("HTMLInputElement::showPicker() requires user activation.");
   app.tap(dom(input));
   expect(web.picker).toEqual({
-    id: input.nodeId,
+    id: nodeIdOf(input),
     type: "date",
     value: "2026-12-10",
     min: "2026-01-01",

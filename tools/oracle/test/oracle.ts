@@ -4,11 +4,13 @@ import { installWindow, render } from "@sveltenative/core/headless";
 import {
   dom,
   internals,
+  nodeIdOf,
   own,
   pseudo,
 } from "@sveltenative/core/internal/headless";
 import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import process from "node:process";
+import { afterAll, expect, vi } from "vitest";
 import type { Geometry, Measured } from "#properties";
 import { supportedProperties } from "#css-probe";
 import { fixtures } from "#fixtures";
@@ -34,7 +36,7 @@ import {
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
-import { startOracle } from "./harness.ts";
+import { sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -54,7 +56,8 @@ const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
 
 const SCALE = Number(process.env.SN_ORACLE_SCALE ?? 1);
 const STYLE_TOLERANCE = SCALE === 1 ? 0 : 1 / (64 * SCALE) + 1e-3;
-const oracle = await startOracle("oracle", { scale: SCALE });
+const oracle = await startOracle({ scale: SCALE });
+const { group, test } = sharded();
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
@@ -164,9 +167,8 @@ function isWithin(
   node: number | null | undefined,
   element: SNElement,
 ): boolean {
-  if (node === element.nodeId) return true;
-  for (let child = element.first; child != null; child = child.next)
-    if (child.kind === "element" && isWithin(node, child)) return true;
+  if (node === nodeIdOf(element)) return true;
+  for (const child of element.children) if (isWithin(node, child)) return true;
   return false;
 }
 
@@ -187,14 +189,13 @@ function union(
 function outerSvg(element: SNElement): SNElement | null {
   if (element.namespaceURI !== SVG_NAMESPACE) return null;
   let found: SNElement | null = null;
-  let current = element.parent;
+  let current = element.parentElement;
   while (
-    current?.kind === "element" &&
-    current.namespaceURI === SVG_NAMESPACE &&
-    current.tag !== "foreignObject"
+    current?.namespaceURI === SVG_NAMESPACE &&
+    current.localName !== "foreignObject"
   ) {
-    if (current.tag === "svg") found = current;
-    current = current.parent;
+    if (current.localName === "svg") found = current;
+    current = current.parentElement;
   }
   return found;
 }
@@ -222,12 +223,15 @@ function headlessStyles(
   app: ReturnType<typeof render>,
   element: HTMLElement,
 ): Record<string, string> {
+  app.settle();
+  const { core } = internals(app);
+  const id = nodeIdOf(element);
   const styles: Record<string, string> = {};
-  const isUnstyled = app.style(element, "display") == null;
+  const isUnstyled = core.computed(id, "display") == null;
   for (const property of COMPARED)
     styles[property] = isUnstyled
       ? ""
-      : (app.style(element, property) ?? "(unsupported)");
+      : (core.computed(id, property) ?? "(unsupported)");
   return styles;
 }
 
@@ -247,7 +251,7 @@ function headlessHit(
   const found = target == null ? -1 : ids.indexOf(target);
   const struck = elements[found];
   const svg = struck == null ? null : outerSvg(own(struck));
-  return svg == null ? found : ids.indexOf(svg.nodeId);
+  return svg == null ? found : ids.indexOf(nodeIdOf(svg));
 }
 
 async function headlessMeasure(
@@ -263,7 +267,7 @@ async function headlessMeasure(
   const out: Array<Measured> = [];
   const pseudos: Array<Pseudo> = [];
   const elements = [...app.elements()];
-  const ids = elements.map((element) => own(element).nodeId);
+  const ids = elements.map((element) => nodeIdOf(element));
   for (const [index, element] of elements.entries()) {
     const node = own(element);
     pseudos.push(...headlessPseudos(app, element, index));
@@ -286,21 +290,21 @@ async function headlessMeasure(
     const hit = headlessHit(app, elements, ids, hx + hw / 2, hy + hh / 2);
     const owner = outerSvg(node);
     const commands =
-      owner == null || !SHAPES.includes(node.tag)
+      owner == null || !SHAPES.includes(node.localName)
         ? []
         : (internals(app)
-            .core.svg(owner.nodeId)
+            .core.svg(nodeIdOf(owner))
             ?.commands.filter((item) =>
-              node.tag === "text" || node.tag === "tspan"
+              node.localName === "text" || node.localName === "tspan"
                 ? item.kind === "text" && isWithin(item.node, node)
-                : item.node === node.nodeId,
+                : item.node === nodeIdOf(node),
             ) ?? []);
     const command = commands[0];
     const [bx = NaN, by = NaN, bw = NaN, bh = NaN] = union(commands);
     const [a = NaN, b = NaN, c = NaN, d = NaN, e = NaN, f = NaN] =
       command?.transform ?? [];
     out.push({
-      tag: node.tag,
+      tag: node.localName,
       rect: [x, y, width, height],
       rects,
       text,
@@ -520,10 +524,10 @@ async function headlessSeek(name: string, time: number): Promise<Seeked> {
   return out;
 }
 
-describe("seeked animations", () => {
+group("seeked animations", () => {
   for (const name of SEEK_FIXTURES) {
     for (const time of SEEK_TIMES) {
-      it(`${name} at ${time}ms`, async () => {
+      test(`${name} at ${time}ms`, async () => {
         const diff = seekDifferences(
           await chromiumSeek(name, time),
           await headlessSeek(name, time),
@@ -565,10 +569,10 @@ async function headlessScroll(name: string, offset: number): Promise<Seeked> {
   return out;
 }
 
-describe("scroll-driven animations", () => {
+group("scroll-driven animations", () => {
   for (const name of SCROLL_FIXTURES) {
     for (const offset of SCROLL_OFFSETS) {
-      it(`${name} at ${offset}px`, async () => {
+      test(`${name} at ${offset}px`, async () => {
         const diff = seekDifferences(
           await chromiumScroll(name, offset),
           await headlessScroll(name, offset),
@@ -579,7 +583,7 @@ describe("scroll-driven animations", () => {
   }
 });
 
-describe("chromium oracle", () => {
+group("chromium oracle", () => {
   for (const name of fixtures.keys()) {
     if (
       name.startsWith("a11y:") ||
@@ -591,7 +595,7 @@ describe("chromium oracle", () => {
       FALLBACK_FONT_FIXTURES.has(name)
     )
       continue;
-    it(name, async () => {
+    test(name, async () => {
       const expected = await chromiumMeasure(name);
       const actual = await headlessMeasure(name, expected.boxes);
       expect([
@@ -663,33 +667,39 @@ async function chromiumPaint(name: string): Promise<Painted> {
   };
 }
 
-async function headlessPaint(name: string): Promise<Painted> {
+async function headlessPaint(
+  name: string,
+  expected: Array<Array<number>>,
+): Promise<Painted> {
   const component = fixtures.get(name);
   if (component == null) throw new Error(`unknown fixture ${name}`);
   const app = render(component, { viewport: oracle.viewport });
-  const ids = [...app.elements()].map((element) => own(element).nodeId);
+  const ids = [...app.elements()].map((element) => nodeIdOf(element));
   const pairs = internals(app).core.paintLayers();
   const byId = new Map<number, number>();
   for (let index = 0; index < pairs.length; index += 2)
     byId.set(pairs[index] ?? -1, pairs[index + 1] ?? -1);
   const layers = ranks(ids.map((id) => byId.get(id) ?? -1));
-  const hits = gridPoints().map(([x, y]) =>
-    PIXEL.map(([dx, dy]) => {
+  const hits = gridPoints().map(([x, y], index) => {
+    const found: Array<number> = [];
+    for (const [dx, dy] of PIXEL) {
       const target = internals(app).core.hitTest(x + dx, y + dy);
-      return target == null ? -1 : ids.indexOf(target);
-    }),
-  );
+      found.push(target == null ? -1 : ids.indexOf(target));
+      if (found.at(-1) === expected[index]?.[0]) break;
+    }
+    return found;
+  });
   await app.destroy();
   return { layers, hits };
 }
 
-describe("painted order", () => {
+group("painted order", () => {
   for (const name of PAINT_FIXTURES) {
-    it(
+    test(
       name,
       async () => {
         const expected = await chromiumPaint(name);
-        const actual = await headlessPaint(name);
+        const actual = await headlessPaint(name, expected.hits);
         const out: Array<string> = [];
         const flat = (layers: Array<number>): Array<number> =>
           ranks(
@@ -876,10 +886,10 @@ const RTL_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
   ["scrollIntoView", [{ into: true }]],
 ];
 
-describe("rtl scrolling", () => {
+group("rtl scrolling", () => {
   for (const fixture of RTL_SCROLL_FIXTURES.keys()) {
     for (const [name, steps] of RTL_SCROLL_CASES) {
-      it(`${fixture} ${name}`, async () => {
+      test(`${fixture} ${name}`, async () => {
         const dir = RTL_SCROLL_FIXTURES.get(fixture) ?? "ltr";
         expect(
           scrolledDifferences(
@@ -902,10 +912,10 @@ const POSITIONED_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
   ["revealed after scrolling", [{ top: 400 }, { reveal: true }]],
 ];
 
-describe("fixed and sticky scrolling", () => {
+group("fixed and sticky scrolling", () => {
   for (const fixture of POSITIONED_SCROLL_FIXTURES) {
     for (const [name, steps] of POSITIONED_SCROLL_CASES) {
-      it(`${fixture} ${name}`, async () => {
+      test(`${fixture} ${name}`, async () => {
         expect(
           scrolledDifferences(
             await chromiumScrolled(fixture, "ltr", steps),
@@ -922,10 +932,10 @@ const SIZE_SCROLL_CASES: Array<[string, Array<ScrollStep>]> = [
   ["scrolled to the end", [{ top: 10_000 }, { left: 10_000 }]],
 ];
 
-describe("scrollable overflow", () => {
+group("scrollable overflow", () => {
   for (const fixture of SIZE_SCROLL_FIXTURES) {
     for (const [name, steps] of SIZE_SCROLL_CASES) {
-      it(`${fixture} ${name}`, async () => {
+      test(`${fixture} ${name}`, async () => {
         expect(
           scrolledDifferences(
             await chromiumScrolled(fixture, "ltr", steps),

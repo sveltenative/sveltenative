@@ -423,7 +423,7 @@ impl Core {
                 let is_clock = input == LabeledInput::Clock;
                 let mut icon = ComputedStyle::inheriting(style, initial);
                 icon.display = Display::Block;
-                let side = Len::px(crate::device::round_unit(
+                let side = Len::px(crate::device::trunc_unit(
                     icon.font_size * if is_clock { 1.05 } else { 1.0 },
                 ));
                 icon.width = Some(side);

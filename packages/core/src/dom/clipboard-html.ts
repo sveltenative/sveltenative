@@ -4,6 +4,7 @@ import {
   document,
   flush,
   nodesOf,
+  slots,
   SNComment,
   SNElement,
   SNFragment,
@@ -254,7 +255,7 @@ class Layout {
     const known = this.runsCache.get(text);
     if (known != null) return known;
     const found =
-      textQuery<Array<Run>>({ op: "rendered", node: text.nodeId }) ?? [];
+      textQuery<Array<Run>>({ op: "rendered", node: slots(text).nodeId }) ?? [];
     this.runsCache.set(text, found);
     return found;
   }
@@ -315,8 +316,10 @@ class Layout {
     const known = this.declaredCache.get(element);
     if (known != null) return known;
     const found =
-      textQuery<Array<Declared>>({ op: "declared", node: element.nodeId }) ??
-      [];
+      textQuery<Array<Declared>>({
+        op: "declared",
+        node: slots(element).nodeId,
+      }) ?? [];
     this.declaredCache.set(element, found);
     return found;
   }
@@ -421,7 +424,7 @@ class Layout {
     )
       if (
         node instanceof SNElement &&
-        (node.tag === "br" || this.isBlock(node))
+        (slots(node).tag === "br" || this.isBlock(node))
       )
         return false;
     return true;
@@ -533,7 +536,7 @@ function pastLastNodeOf(position: Position): Node | null {
 }
 
 function isUrlAttribute(element: SNElement, name: string): boolean {
-  return URL_ATTRIBUTES[element.tag]?.includes(name) === true;
+  return URL_ATTRIBUTES[slots(element).tag]?.includes(name) === true;
 }
 
 function resolved(element: SNElement, name: string, value: string): string {
@@ -557,7 +560,7 @@ class Accumulator {
 
   private attributes(element: SNElement, isStyleSkipped: boolean): string {
     let out = "";
-    for (const [name, value] of element.attributes.entries()) {
+    for (const [name, value] of slots(element).attributes.entries()) {
       if (isStyleSkipped && name === "style") continue;
       out += ` ${name}="${escape(resolved(element, name, value), true)}"`;
     }
@@ -570,7 +573,7 @@ class Accumulator {
       style == null || style.isEmpty
         ? ""
         : ` style="${escape(style.asText(), true)}"`;
-    return `<${element.tag}${attributes}${styled}>`;
+    return `<${slots(element).tag}${attributes}${styled}>`;
   }
 
   appendElement(element: SNElement, style: PropertySet | null): void {
@@ -578,8 +581,8 @@ class Accumulator {
   }
 
   appendEndTag(element: SNElement): void {
-    if (isHtml(element) && VOID_TAGS.has(element.tag)) return;
-    this.result += `</${element.tag}>`;
+    if (isHtml(element) && VOID_TAGS.has(slots(element).tag)) return;
+    this.result += `</${slots(element).tag}>`;
   }
 
   pushMarkup(markup: string): void {
@@ -829,7 +832,8 @@ class Traverser {
     )
       return true;
     return inclusiveAncestors(node).some(
-      (ancestor) => ancestor instanceof SNElement && ancestor.tag === "select",
+      (ancestor) =>
+        ancestor instanceof SNElement && slots(ancestor).tag === "select",
     );
   }
 
@@ -837,8 +841,8 @@ class Traverser {
     return (
       isLast &&
       node instanceof SNElement &&
-      !TABLE_PARTS.has(node.tag) &&
-      !(isHtml(node) && VOID_TAGS.has(node.tag)) &&
+      !TABLE_PARTS.has(slots(node).tag) &&
+      !(isHtml(node) && VOID_TAGS.has(slots(node).tag)) &&
       !this.containsOnlyBr(node) &&
       this.markup.layout.isBlock(node)
     );
@@ -932,7 +936,7 @@ class Traverser {
     if (
       pastEnd == null ||
       !(node instanceof SNElement) ||
-      !TABLE_PARTS.has(node.tag) ||
+      !TABLE_PARTS.has(slots(node).tag) ||
       !isDescendantOf(pastEnd, node)
     )
       return true;
@@ -953,7 +957,7 @@ class Traverser {
     if (this.accumulator == null) return;
     if (node instanceof SNText) {
       const parent = parentOf(node);
-      if (parent?.tag === "textarea") {
+      if (slots(parent)?.tag === "textarea") {
         this.accumulator.appendRawText(node);
         return;
       }
@@ -984,7 +988,7 @@ class Traverser {
     return (
       children.length === 1 &&
       children[0] instanceof SNElement &&
-      children[0].tag === "br"
+      slots(children[0]).tag === "br"
     );
   }
 
@@ -1106,16 +1110,16 @@ class Markup {
   private retainedAncestor(common: Node): SNElement | null {
     const block = this.layout.enclosingBlock(common);
     if (block == null || !isHtml(block)) return null;
-    if (block.tag === "tbody" || block.tag === "tr")
+    if (slots(block).tag === "tbody" || slots(block).tag === "tr")
       return (
         inclusiveAncestors(block)
           .slice(1)
           .find(
             (ancestor): ancestor is SNElement =>
-              ancestor instanceof SNElement && ancestor.tag === "table",
+              ancestor instanceof SNElement && slots(ancestor).tag === "table",
           ) ?? null
       );
-    return RETAINED_BLOCKS.has(block.tag) ? block : null;
+    return RETAINED_BLOCKS.has(slots(block).tag) ? block : null;
   }
 
   private highestAncestor(firstNode: Node | null): SNElement | null {
@@ -1136,7 +1140,7 @@ class Markup {
           .slice(1)
           .find(
             (ancestor): ancestor is SNElement =>
-              ancestor instanceof SNElement && LISTS.has(ancestor.tag),
+              ancestor instanceof SNElement && LISTS.has(slots(ancestor).tag),
           ) ?? null;
     const check = special ?? common;
     if (this.layout.hasLayout(check)) {
@@ -1147,7 +1151,7 @@ class Markup {
         if (
           ancestor instanceof SNElement &&
           isHtml(ancestor) &&
-          PRESENTATIONAL.has(ancestor.tag)
+          PRESENTATIONAL.has(slots(ancestor).tag)
         )
           highest = ancestor;
       }
@@ -1157,7 +1161,7 @@ class Markup {
       (ancestor): ancestor is SNElement =>
         ancestor instanceof SNElement &&
         isHtml(ancestor) &&
-        ancestor.tag === "a",
+        slots(ancestor).tag === "a",
     );
     return anchor ?? special;
   }
@@ -1165,14 +1169,16 @@ class Markup {
   private parentTag(lastClosed: Node | null): Node | null {
     if (lastClosed instanceof SNText) {
       const parent = parentOf(lastClosed);
-      return parent != null && isHtml(parent) && PRESENTATIONAL.has(parent.tag)
+      return parent != null &&
+        isHtml(parent) &&
+        PRESENTATIONAL.has(slots(parent).tag)
         ? parent
         : null;
     }
     if (!(lastClosed instanceof SNElement)) return null;
-    const wanted = TABLE_PARTS.has(lastClosed.tag)
+    const wanted = TABLE_PARTS.has(slots(lastClosed).tag)
       ? new Set(["table"])
-      : LIST_ITEMS.has(lastClosed.tag)
+      : LIST_ITEMS.has(slots(lastClosed).tag)
         ? LISTS
         : null;
     if (wanted == null) return null;
@@ -1181,7 +1187,7 @@ class Markup {
         .slice(1)
         .find(
           (ancestor) =>
-            ancestor instanceof SNElement && wanted.has(ancestor.tag),
+            ancestor instanceof SNElement && wanted.has(slots(ancestor).tag),
         ) ?? null
     );
   }
@@ -1206,7 +1212,7 @@ class Markup {
   private endsBeforeParagraph(lastClosed: Node | null): boolean {
     const text = this.end.node;
     if (
-      (lastClosed instanceof SNElement && lastClosed.tag === "br") ||
+      (lastClosed instanceof SNElement && slots(lastClosed).tag === "br") ||
       !(text instanceof SNText) ||
       this.layout.hasRenderedBefore(text, this.end.offset)
     )
@@ -1219,7 +1225,7 @@ class Markup {
     const common = commonAncestor(this.start.node, this.end.node);
     const body = inclusiveAncestors(common).find(
       (ancestor): ancestor is SNElement =>
-        ancestor instanceof SNElement && ancestor.tag === "body",
+        ancestor instanceof SNElement && slots(ancestor).tag === "body",
     );
     return body != null && this.isSameRange(body) ? body : null;
   }
@@ -1267,7 +1273,8 @@ class Markup {
     const from = this.start.node === text ? this.start.offset : 0;
     const to = this.end.node === text ? this.end.offset : text.data.length;
     const isInSelect = inclusiveAncestors(text).some(
-      (ancestor) => ancestor instanceof SNElement && ancestor.tag === "select",
+      (ancestor) =>
+        ancestor instanceof SNElement && slots(ancestor).tag === "select",
     );
     const content = isInSelect
       ? this.textSlice(text)
@@ -1353,7 +1360,7 @@ class PlainText {
     if (
       display.startsWith("inline") ||
       display.startsWith("table-") ||
-      node.tag === "body"
+      slots(node).tag === "body"
     )
       return false;
     return (
@@ -1405,7 +1412,8 @@ class PlainText {
       const from = node === this.start.node ? this.start.offset : 0;
       const to = node === this.end.node ? this.end.offset : node.data.length;
       this.emit(this.layout.plainText(node, from, to));
-    } else if (node instanceof SNElement && node.tag === "br") this.emit("\n");
+    } else if (node instanceof SNElement && slots(node).tag === "br")
+      this.emit("\n");
     else this.representOffsetZero(node);
   }
 
@@ -1428,7 +1436,7 @@ class PlainText {
     )
       return;
     if (!this.out.endsWith("\n")) this.emit("\n");
-    if (node instanceof SNElement && node.tag === "p") this.emit("\n");
+    if (node instanceof SNElement && slots(node).tag === "p") this.emit("\n");
   }
 
   private visit(node: Node): Node | null {

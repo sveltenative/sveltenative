@@ -8,7 +8,7 @@ installWindow();
 const FIXTURE = "ScriptTimelines";
 const OFFSETS = [0, 150, 300, 500];
 
-const oracle = await startOracle("timelines");
+const oracle = await startOracle();
 const { page } = oracle;
 
 afterAll(async () => {

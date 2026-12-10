@@ -1,6 +1,5 @@
 import { StyleSheet } from "@emotion/sheet";
 import { afterEach, expect, it, vi } from "vitest";
-import { installAdoptedStyleSheets } from "#dom/stylesheet";
 import { installWindow } from "#dom/window";
 import { flush, nativeHost, onFlush } from "#renderer";
 import { render } from "@sveltenative/core/headless";
@@ -117,8 +116,7 @@ it("loads link stylesheets with fetch, applies them, and hides rules of other or
 
 it("applies one adopted sheet in every scope that adopts it, and edits reach each", () => {
   const color = probe("shared-probe");
-  const shadow = {} as { adoptedStyleSheets: Array<CSSStyleSheet> };
-  installAdoptedStyleSheets(shadow, 41);
+  const shadow = document.createElement("div").attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(".shared-probe { color: rgb(1, 1, 1); }");
   document.adoptedStyleSheets = [sheet];

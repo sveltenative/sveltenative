@@ -1,4 +1,10 @@
+import { methodProbes } from "./method-probes.ts";
+import { reflectionProbes } from "./reflection-probes.ts";
+import { styleMapProbes } from "./style-map-probes.ts";
+import { svgProbes } from "./svg-probes.ts";
+
 export const probes: Record<string, () => unknown> = {
+  ...methodProbes,
   documentAll() {
     const all: HTMLAllCollection = Reflect.get(document, "all");
     const box = document.createElement("div");
@@ -3964,4 +3970,638 @@ export const probes: Record<string, () => unknown> = {
     host.remove();
     return out;
   },
+  nodeLists() {
+    const attempt = (run: () => unknown): unknown => {
+      try {
+        return run();
+      } catch (error) {
+        const { name, message } = error as Error;
+        return `${name}: ${message}`;
+      }
+    };
+    const tag = (value: unknown): string =>
+      Object.prototype.toString.call(value);
+    const box = document.createElement("div");
+    box.innerHTML =
+      '<p class="a" id="one">x</p>text<p class="a b" name="two"></p><span></span>';
+    document.body.append(box);
+    const { childNodes, children } = box;
+    const live = (
+      method: "getElementsByTagName" | "getElementsByClassName",
+      name: string,
+    ): HTMLCollection => box[method](name);
+    const byTag = live("getElementsByTagName", "p");
+    const byClass = live("getElementsByClassName", "a");
+    const query = box.querySelectorAll("p");
+    const before = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    box.append(document.createElement("p"));
+    box.firstElementChild?.classList.remove("a");
+    const after = [
+      childNodes.length,
+      children.length,
+      byTag.length,
+      byClass.length,
+      query.length,
+    ];
+    const seen: Array<string> = [];
+    childNodes.forEach((node, index) => {
+      seen.push(`${index}:${node.nodeName}`);
+    });
+    const out = {
+      tags: [childNodes, children, byTag, query].map((value) => tag(value)),
+      same: [
+        box.childNodes === childNodes,
+        box.children === children,
+        live("getElementsByTagName", "p") === byTag,
+        live("getElementsByClassName", "a") === byClass,
+        box.querySelectorAll("p") === query,
+      ],
+      before,
+      after,
+      seen,
+      indexed: [
+        childNodes[0]?.nodeName,
+        children[1]?.id,
+        (Reflect.get(children, "one") as Element | undefined)?.id,
+        (Reflect.get(children, "two") as Element | undefined)?.nodeName,
+        children.namedItem("one")?.nodeName,
+      ],
+      own: [
+        Object.getOwnPropertyNames(childNodes),
+        Object.getOwnPropertyNames(children),
+      ],
+      keys: [[...childNodes.keys()], [...children].length, [...query].length],
+      types: [
+        childNodes instanceof NodeList,
+        query instanceof NodeList,
+        children instanceof HTMLCollection,
+        Array.isArray(childNodes),
+        typeof Reflect.get(childNodes, "map"),
+        typeof Reflect.get(children, "forEach"),
+        Object.is(
+          Reflect.get(NodeList.prototype, "forEach"),
+          Array.prototype.forEach,
+        ),
+        NodeList.prototype[Symbol.iterator] === Array.prototype.values,
+        HTMLCollection.prototype[Symbol.iterator] === Array.prototype.values,
+      ],
+      errors: [
+        attempt(() => new (NodeList as unknown as new () => unknown)()),
+        attempt(() =>
+          (childNodes as unknown as { item: () => unknown }).item(),
+        ),
+        attempt(
+          () =>
+            new (class {
+              constructor() {
+                (children as unknown as Record<number, unknown>)[0] = null;
+              }
+            })(),
+        ),
+      ],
+    };
+    box.remove();
+    return out;
+  },
+  customElementAdoption() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    const xml = document.implementation.createDocument(null, "root");
+    const name = (value: unknown): string =>
+      value === document
+        ? "main"
+        : value === other
+          ? "other"
+          : value === xml
+            ? "xml"
+            : "unknown";
+    class AdoptionProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id} ${name(this.ownerDocument)}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        log.push(
+          `adopted ${this.id} ${args.length} ${name(args[0])} ${name(args[1])} ${name(this.ownerDocument)} ${this.isConnected}`,
+        );
+      }
+    }
+    customElements.define("adoption-probe", AdoptionProbe);
+    const make = (id: string): HTMLElement => {
+      const element = document.createElement("adoption-probe");
+      element.id = id;
+      return element;
+    };
+    const step = (label: string, run: () => void): void => {
+      log.push(label);
+      run();
+    };
+    const a = make("a");
+    step("detached", () => other.adoptNode(a));
+    step("same", () => other.adoptNode(a));
+    step("back", () => document.adoptNode(a));
+    step("connect", () => {
+      document.body.append(a);
+    });
+    step("connected", () => other.adoptNode(a));
+    step("main body", () => {
+      document.body.append(a);
+    });
+    const outer = make("outer");
+    outer.append(make("inner"));
+    const host = make("host");
+    host.attachShadow({ mode: "open" }).append(make("shadowed"));
+    outer.append(host);
+    document.body.append(outer);
+    step("subtree", () => other.adoptNode(outer));
+    step("xml", () => xml.adoptNode(outer));
+    step("back to main", () => {
+      document.body.append(outer);
+    });
+    step("import", () => other.importNode(make("clone"), true));
+    const fragment = document.createDocumentFragment();
+    fragment.append(make("loose"));
+    step("fragment", () => other.adoptNode(fragment));
+    a.remove();
+    outer.remove();
+    return log;
+  },
+  focusRemoval() {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const run = (markup: string, act: () => void): Array<string> => {
+      box.innerHTML = markup;
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const { signal } = controller;
+      const record =
+        (where: string) =>
+        (event: Event): void => {
+          const target = event.target as Element;
+          const related = (event as FocusEvent).relatedTarget as Element | null;
+          const active = document.activeElement;
+          log.push(
+            `${where} ${event.type} ${target.id} ${related?.id ?? null} ${target.isConnected} ${active?.id === "" ? active.localName : active?.id} ${event.eventPhase} ${event.isTrusted}`,
+          );
+        };
+      for (const type of ["blur", "focusout", "focus", "focusin", "change"]) {
+        document.addEventListener(type, record("capture"), {
+          capture: true,
+          signal,
+        });
+        document.addEventListener(type, record("bubble"), { signal });
+      }
+      const target = box.querySelector("#a");
+      target?.addEventListener("blur", record("target"), { signal });
+      target?.addEventListener("focusout", record("target"), { signal });
+      (target as HTMLElement | null)?.focus();
+      log.length = 0;
+      act();
+      const active = document.activeElement;
+      log.push(`after ${active?.id === "" ? active.localName : active?.id}`);
+      controller.abort();
+      return log;
+    };
+    const $ = (id: string): HTMLElement => box.querySelector(`#${id}`)!;
+    const field =
+      '<div id="wrap"><input id="a"><input id="b"></div><div id="other"></div>';
+    const out = {
+      self: run(field, () => {
+        $("a").remove();
+      }),
+      ancestor: run(field, () => {
+        $("wrap").remove();
+      }),
+      innerHTML: run(field, () => {
+        $("wrap").innerHTML = "<p>x</p>";
+      }),
+      textContent: run(field, () => {
+        $("wrap").textContent = "x";
+      }),
+      replaceWith: run(field, () => {
+        $("a").replaceWith(document.createElement("span"));
+      }),
+      moved: run(field, () => {
+        $("other").append($("a"));
+      }),
+      movedBefore: run(field, () => {
+        Reflect.apply(
+          Reflect.get($("other"), "moveBefore") as (
+            ...args: Array<unknown>
+          ) => unknown,
+          $("other"),
+          [$("a"), null],
+        );
+      }),
+      refocused: run(field, () => {
+        const b = $("b");
+        $("a").addEventListener("blur", () => {
+          b.focus();
+        });
+        $("a").remove();
+      }),
+      button: run('<div id="wrap"><button id="a">x</button></div>', () => {
+        $("wrap").remove();
+      }),
+      unfocused: run(field, () => {
+        $("b").remove();
+      }),
+    };
+    box.remove();
+    return out;
+  },
+  focusEventSequence() {
+    const box = document.createElement("div");
+    box.innerHTML = '<input id="x"><input id="y">';
+    document.body.append(box);
+    const log: Array<string> = [];
+    const controller = new AbortController();
+    for (const type of [
+      "blur",
+      "focusout",
+      "DOMFocusOut",
+      "focus",
+      "focusin",
+      "DOMFocusIn",
+    ])
+      document.addEventListener(
+        type,
+        (event) => {
+          const focus = event as FocusEvent;
+          const target = event.target as Element;
+          const related = focus.relatedTarget as Element | null;
+          log.push(
+            `${type} ${target.id} ${event.constructor.name} ${event.bubbles} ${event.cancelable} ${event.composed} ${related?.id ?? null} ${(focus.view as unknown) === globalThis} ${focus.detail} ${event.isTrusted}`,
+          );
+        },
+        { capture: true, signal: controller.signal },
+      );
+    box.querySelector<HTMLElement>("#x")?.focus();
+    box.querySelector<HTMLElement>("#y")?.focus();
+    box.querySelector<HTMLElement>("#y")?.blur();
+    controller.abort();
+    box.remove();
+    return log;
+  },
+  async focusFixup() {
+    const scenarios: Record<string, [string, (a: HTMLElement) => void]> = {
+      hidden: [
+        "input",
+        (a) => {
+          a.hidden = true;
+        },
+      ],
+      hiddenParent: [
+        "input",
+        (a) => {
+          a.parentElement!.hidden = true;
+        },
+      ],
+      display: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+        },
+      ],
+      visibility: [
+        "input",
+        (a) => {
+          a.style.visibility = "hidden";
+        },
+      ],
+      inert: [
+        "input",
+        (a) => {
+          a.parentElement!.inert = true;
+        },
+      ],
+      disabled: [
+        "button",
+        (a) => {
+          (a as HTMLButtonElement).disabled = true;
+        },
+      ],
+      tabindex: [
+        "div",
+        (a) => {
+          a.removeAttribute("tabindex");
+        },
+      ],
+      className: [
+        "input",
+        (a) => {
+          a.className = "gone";
+        },
+      ],
+      layoutRead: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          void a.offsetWidth;
+        },
+      ],
+      restored: [
+        "input",
+        (a) => {
+          a.style.display = "none";
+          setTimeout(() => {
+            a.style.display = "";
+          }, 0);
+        },
+      ],
+    };
+    const out: Record<string, Array<string>> = {};
+    for (const [name, [tag, act]] of Object.entries(scenarios)) {
+      const box = document.createElement("div");
+      box.innerHTML = `<style>.gone { display: none }</style><div><${tag} id="a" tabindex="0"></${tag}></div>`;
+      document.body.append(box);
+      const a = box.querySelector<HTMLElement>("#a") ?? box;
+      a.focus();
+      const log: Array<string> = [];
+      const controller = new AbortController();
+      const active = (): string => {
+        const element = document.activeElement;
+        return element?.id === "" ? element.localName : (element?.id ?? "");
+      };
+      for (const type of [
+        "blur",
+        "focusout",
+        "DOMFocusOut",
+        "focus",
+        "focusin",
+      ])
+        document.addEventListener(
+          type,
+          (event) => {
+            log.push(
+              `${type} ${(event.target as Element).id} ${active()} ${event.isTrusted}`,
+            );
+          },
+          { capture: true, signal: controller.signal },
+        );
+      log.push(`start ${active()}`);
+      act(a);
+      log.push(`sync ${active()}`);
+      await Promise.resolve();
+      log.push(`microtask ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      log.push(`task ${active()}`);
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      log.push(`frame ${active()}`);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      log.push(`later ${active()}`);
+      controller.abort();
+      box.remove();
+      out[name] = log;
+    }
+    return out;
+  },
+  foreignDocumentCallbacks() {
+    const log: Array<string> = [];
+    const other = document.implementation.createHTMLDocument("o");
+    class ForeignProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(
+          `connected ${this.id} ${this.ownerDocument === document ? "main" : "other"}`,
+        );
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(): void {
+        log.push(`adopted ${this.id}`);
+      }
+    }
+    customElements.define("foreign-probe", ForeignProbe);
+    const a = document.createElement("foreign-probe");
+    a.id = "a";
+    const root = a.attachShadow({ mode: "open" });
+    const inner = document.createElement("span");
+    root.append(inner);
+    other.body.append(a);
+    log.push(
+      `in other ${a.isConnected} ${inner.isConnected} ${root.isConnected}`,
+    );
+    a.remove();
+    log.push(`removed ${a.isConnected} ${inner.isConnected}`);
+    other.body.append(a);
+    other.body.textContent = "";
+    const made = other.createElement("foreign-probe");
+    made.id = "made";
+    log.push(
+      `made ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.append(made);
+    log.push(
+      `made connected ${made instanceof ForeignProbe} ${made.matches(":defined")}`,
+    );
+    other.body.innerHTML = '<foreign-probe id="parsed"></foreign-probe>';
+    const parsed = other.body.firstElementChild as HTMLElement;
+    log.push(`parsed ${parsed instanceof ForeignProbe}`);
+    document.body.append(parsed);
+    log.push(
+      `parsed in main ${parsed instanceof ForeignProbe} ${parsed.matches(":defined")}`,
+    );
+    parsed.remove();
+    const source = document.createElement("foreign-probe");
+    source.id = "source";
+    const imported = other.importNode(source);
+    const mainImport = document.importNode(source);
+    const cloned = source.cloneNode();
+    log.push(
+      `clones ${imported instanceof ForeignProbe} ${imported.matches(":defined")} ${mainImport instanceof ForeignProbe} ${cloned instanceof ForeignProbe}`,
+    );
+    document.body.append(imported);
+    log.push(`imported in main ${imported instanceof ForeignProbe}`);
+    imported.remove();
+    return log;
+  },
+  templateContentDocument() {
+    const log: Array<string> = [];
+    const documents: { inert: Document | null } = { inert: null };
+    class TemplateProbe extends HTMLElement {
+      connectedCallback(): void {
+        log.push(`connected ${this.id}`);
+      }
+
+      disconnectedCallback(): void {
+        log.push(`disconnected ${this.id}`);
+      }
+
+      adoptedCallback(...args: Array<unknown>): void {
+        const name = (value: unknown): string =>
+          value === document
+            ? "main"
+            : value === documents.inert
+              ? "inert"
+              : "?";
+        log.push(`adopted ${this.id} ${name(args[0])} ${name(args[1])}`);
+      }
+    }
+    customElements.define("template-probe", TemplateProbe);
+    const template = document.createElement("template");
+    const second = document.createElement("template");
+    const inertDocument = template.content.ownerDocument;
+    documents.inert = inertDocument;
+    log.push(
+      `documents ${inertDocument === document} ${inertDocument === second.content.ownerDocument} ${inertDocument.defaultView === null} ${inertDocument instanceof Document} ${inertDocument.constructor.name} ${inertDocument.contentType} ${inertDocument.childNodes.length} ${template.ownerDocument === document}`,
+    );
+    template.innerHTML =
+      '<template-probe id="parsed"></template-probe><p>x</p>';
+    const parsed = template.content.firstElementChild as HTMLElement;
+    log.push(
+      `parsed ${parsed instanceof TemplateProbe} ${parsed.ownerDocument === inertDocument}`,
+    );
+    const live = document.createElement("template-probe");
+    live.id = "live";
+    document.body.append(live);
+    template.content.append(live);
+    log.push(`moved in ${live.ownerDocument === inertDocument}`);
+    document.body.append(live);
+    log.push(`moved out ${live.ownerDocument === document}`);
+    live.remove();
+    const copy = document.importNode(template.content, true);
+    const copied = copy.firstElementChild as HTMLElement;
+    log.push(
+      `imported ${copied instanceof TemplateProbe} ${copied.ownerDocument === document}`,
+    );
+    const cloned = template.content.cloneNode(true) as DocumentFragment;
+    log.push(
+      `cloned ${(cloned.firstElementChild as HTMLElement) instanceof TemplateProbe} ${cloned.ownerDocument === inertDocument}`,
+    );
+    const shell = document.createElement("div");
+    shell.innerHTML = "<template><b>y</b></template>";
+    const nested = shell.firstElementChild as HTMLTemplateElement;
+    log.push(
+      `nested ${nested.content.ownerDocument === inertDocument} ${(nested.content.firstChild as Element).ownerDocument === inertDocument}`,
+    );
+    return log;
+  },
+  optionFactory() {
+    const out: Record<string, unknown> = {};
+    try {
+      Reflect.apply(Option as unknown as () => unknown, undefined, []);
+      out.call = "no throw";
+    } catch (error) {
+      out.call = `${(error as Error).name}: ${(error as Error).message}`;
+    }
+    const option = Reflect.construct(Option, [
+      "a",
+      "b",
+      "yes",
+      0,
+    ]) as HTMLOptionElement;
+    out.made = [
+      option.text,
+      option.value,
+      option.defaultSelected,
+      option.selected,
+      option instanceof Option,
+      option instanceof HTMLOptionElement,
+      Object.getPrototypeOf(option) === HTMLOptionElement.prototype,
+    ];
+    out.shape = [
+      Option.name,
+      Option.length,
+      Option.prototype === HTMLOptionElement.prototype,
+      Reflect.get(Option.prototype, "constructor") === HTMLOptionElement,
+      Object.getPrototypeOf(Option) === Function.prototype,
+      Object.getOwnPropertyNames(Option).toSorted(),
+      ...[
+        Object.getOwnPropertyDescriptor(Option, "prototype"),
+        Object.getOwnPropertyDescriptor(globalThis, "Option"),
+      ].map((descriptor) => [
+        descriptor?.writable,
+        descriptor?.enumerable,
+        descriptor?.configurable,
+      ]),
+    ];
+    const empty = new Option();
+    out.empty = [empty.text, empty.value, empty.hasAttribute("value")];
+    return out;
+  },
+  formCollections() {
+    const form = document.createElement("form");
+    form.innerHTML =
+      '<input name="pick" type="radio" value="a"><input name="pick" type="radio" value="b" checked><input name="solo" id="solo"><fieldset><button name="go"></button></fieldset><select name="s"><option>x</option><option selected>y</option><optgroup><option>z</option></optgroup></select><label for="solo">L</label>';
+    document.body.append(form);
+    const { elements } = form;
+    const select = form.querySelector("select")!;
+    const { options } = select;
+    const pick = elements.namedItem("pick") as RadioNodeList;
+    const fieldset = form.querySelector("fieldset")!;
+    const solo = form.querySelector<HTMLInputElement>("#solo")!;
+    const out: Record<string, unknown> = {
+      tags: [
+        elements,
+        options,
+        select.selectedOptions,
+        pick,
+        fieldset.elements,
+        solo.labels ?? null,
+      ].map((value) => Object.prototype.toString.call(value)),
+      same: [
+        form.elements === elements,
+        select.options === options,
+        Object.is(select.selectedOptions, select.selectedOptions),
+        Object.is(solo.labels, solo.labels),
+      ],
+      lengths: [
+        elements.length,
+        options.length,
+        select.selectedOptions.length,
+        pick.length,
+        fieldset.elements.length,
+        solo.labels?.length,
+      ],
+      pick: pick.value,
+      named: [
+        Object.prototype.toString.call(elements.namedItem("solo")),
+        elements.namedItem("nothing"),
+      ],
+      indexed: [options[1]?.textContent, options.selectedIndex],
+    };
+    pick.value = "a";
+    out.picked = [
+      pick.value,
+      form.querySelector<HTMLInputElement>('[value="a"]')!.checked,
+    ];
+    options.length = 5;
+    out.grown = [options.length, select.length];
+    Reflect.set(options, 1, null);
+    out.removed = [
+      options.length,
+      [...options].map((option) => option.textContent),
+    ];
+    const extra = document.createElement("option");
+    extra.textContent = "w";
+    options.add(extra, 0);
+    options.remove(4);
+    out.edited = [...options].map((option) => option.textContent);
+    options.length = 1;
+    out.shrunk = [options.length, select.selectedIndex];
+    form.remove();
+    return out;
+  },
+  ...styleMapProbes,
+  ...svgProbes,
+  ...reflectionProbes,
 };
