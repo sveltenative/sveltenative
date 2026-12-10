@@ -63,7 +63,7 @@ function reading(
   return outcome;
 }
 
-export class XPathResult {
+class XPathResult {
   static readonly ANY_TYPE = 0;
   static readonly NUMBER_TYPE = 1;
   static readonly STRING_TYPE = 2;
@@ -260,7 +260,7 @@ function scalarType(value: XPathEvaluationResult): number {
   return 2;
 }
 
-export class XPathExpression {
+class XPathExpression {
   constructor(token?: symbol) {
     if (token !== TOKEN)
       throw new TypeError(
@@ -345,7 +345,7 @@ const evaluatorMembers = {
   },
 };
 
-export class XPathEvaluator {}
+class XPathEvaluator {}
 
 function defineMembers(target: object, lengths: Record<string, number>): void {
   for (const [name, value] of Object.entries(evaluatorMembers)) {

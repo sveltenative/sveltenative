@@ -452,7 +452,7 @@ function argument(method: string, args: Array<unknown>): unknown {
   return args[0];
 }
 
-export class Sanitizer {
+class Sanitizer {
   constructor(...args: Array<unknown>) {
     const [value = "default"] = args;
     if (value == null || typeof value !== "object") {

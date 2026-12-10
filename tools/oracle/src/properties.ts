@@ -285,7 +285,7 @@ export const PSEUDO_PROPERTIES = [
 export const TOLERANCE = 1 / 64 + 1e-4;
 export const GEOMETRY_TOLERANCE = 1e-3;
 export const TEXT_GEOMETRY_TOLERANCE = 0.5;
-export const COLOR_TOLERANCE = 5e-4;
+const COLOR_TOLERANCE = 5e-4;
 
 const COLOR_FUNCTION = /\b(?:color|lab|lch|oklab|oklch)\([^)]*\)/g;
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g;
@@ -312,9 +312,8 @@ export function isNearStyle(
   tolerance: number,
 ): boolean {
   if (
-    want == null ||
     got == null ||
-    want.replaceAll(NUMBER, "0") !== got.replaceAll(NUMBER, "0")
+    want?.replaceAll(NUMBER, "0") !== got.replaceAll(NUMBER, "0")
   )
     return want === got;
   const actual = numbersOf(got);
@@ -331,9 +330,8 @@ export function isSameStyle(
 ): boolean {
   if (want === got) return true;
   if (
-    want == null ||
     got == null ||
-    want.replaceAll(COLOR_FUNCTION, "()") !==
+    want?.replaceAll(COLOR_FUNCTION, "()") !==
       got.replaceAll(COLOR_FUNCTION, "()")
   )
     return false;

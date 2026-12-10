@@ -112,13 +112,13 @@ function call(
   });
 }
 
-export function definitionOf(element: SNElement): Definition | undefined {
+function definitionOf(element: SNElement): Definition | undefined {
   return states.get(element) === "custom"
     ? definitions.get(element)
     : undefined;
 }
 
-export function customCall(
+function customCall(
   element: SNElement,
   name: string,
   args: Array<unknown>,
@@ -400,7 +400,7 @@ function built(
   };
 }
 
-export class CustomElementRegistry {
+class CustomElementRegistry {
   define(
     name: string,
     constructor: unknown,
@@ -486,7 +486,7 @@ export class CustomElementRegistry {
   }
 }
 
-export const customElements = new CustomElementRegistry();
+const customElements = new CustomElementRegistry();
 
 const associations = new WeakMap<
   SNElement,
@@ -591,7 +591,7 @@ function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
 }
 
-export class CustomStateSet {
+class CustomStateSet {
   declare keys: () => SetIterator<string>;
   declare [Symbol.iterator]: () => SetIterator<string>;
 
@@ -678,7 +678,7 @@ function associated(internals: ElementInternals, method: string): SNElement {
   return element;
 }
 
-export class ElementInternals {
+class ElementInternals {
   constructor(token?: symbol, element?: SNElement) {
     if (token !== INTERNALS || element == null)
       throw illegalConstructor("ElementInternals");

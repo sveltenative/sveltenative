@@ -90,7 +90,7 @@ function pseudoOf(
   return found;
 }
 
-export class CSSPseudoElement {
+class CSSPseudoElement {
   constructor(token?: symbol) {
     if (token !== TOKEN)
       throw new TypeError(
